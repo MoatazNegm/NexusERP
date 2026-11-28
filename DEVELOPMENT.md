@@ -994,6 +994,13 @@ Common rules: no stored money figure and no existing calculation changes. Every 
 - Visible only to the payment roles (`finance`, `admin`, `management`, the gate of `cancel-payment`); other roles that can open Finance Operations through a role mapping see 'Generate Receipt' only.
 - Sheets FB259-FB263.
 
+### B. Ledger tab: date range, account filter, totals, print and Excel
+
+- `GeneralLedgerView` (`components/FinanceModule.tsx`): a filter bar under 'Add Entry' with From / To (`gl-from`, `gl-to`, both days included; a row's day is its local day, a plain `YYYY-MM-DD` date stays as it is, the Account Status rule; a row without a valid date is left out only while a date filter is set), an account picker (`gl-account`: the configured ledger accounts plus every account shown in the From or To column) and 'Clear' (`gl-clear`). The account filter keeps the rows whose shown From (`fromAccount`, else `category`) or To column is that account; a description naming the account does not match (the search box still does). It works together with the search box. A start date after the end date shows a message (`gl-range-error`) and the date filter is not applied. `gl-filter-summary` = 'Rows shown: N of M'.
+- The three totals cards (Total Additions, Total Costs, Net Balance) follow the filtered rows with the unchanged rule (ADDITION adds; COST and REFUND are costs; OPENING and TRANSFER are not counted, an opening row keeps its badge). The balance-sheet block above them is not filtered (it is the company position).
+- 'Print' / 'Excel' (`gl-print`, `gl-excel`): the rows shown (filters, search and column sort applied) with date, description, from, to, source, type, amount, user, and the three totals lines; the header names the account (or 'All accounts'), the range (or 'All dates') and the search text.
+- Sheets FB264-FB268.
+
 ## Backup segregation & streaming archives (.nxarchive v2)
 
 Two backup endpoints, two scopes — do not collapse them.

@@ -15,6 +15,7 @@ import { useTableSort, SortTh, SortDiv, sortRows, asDate } from './useTableSort'
 import { extractCostSheetMetrics, extractCostSheetProjectMetrics } from './ProcurementModule';
 import { TaxClearancesView } from './TaxClearancesView';
 import { InitialBalancesView, FinancialPositionView, AccountStatusView } from './FinanceBalances';
+import { printReport, exportReportExcel, ReportMeta, ReportTable, fileStamp } from '../utils/reportExport';
 
 // v1.0001245: status columns sort by the rank of the shown label (workflow order), not by the raw code text.
 // Unknown codes go after the known ones; an empty status stays last (sortRows keeps empty values last).
@@ -1050,14 +1051,83 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
     });
   }, [unifiedEntries, searchQuery]);
 
+  // R36 item B (finance user request 2026-11-28): date range and account filter on top of the search. A row is in the range when
+  // its local day (a plain YYYY-MM-DD date stays as it is, the same rule as Account Status) is between From and To, both days
+  // included; the account filter keeps the rows that name the account as From (or the shown From: category) or To. The totals
+  // follow the filtered rows (same rule as before: ADDITION adds, COST / REFUND cost, OPENING and TRANSFER are not counted).
+  const [glFrom, setGlFrom] = useState('');
+  const [glTo, setGlTo] = useState('');
+  const [glAccount, setGlAccount] = useState('');
+  const glDay = (d: any): string => {
+    const s0 = String(d || '').trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(s0)) return s0;
+    const t0 = new Date(s0);
+    if (!s0 || isNaN(t0.getTime())) return '';
+    return `${t0.getFullYear()}-${String(t0.getMonth() + 1).padStart(2, '0')}-${String(t0.getDate()).padStart(2, '0')}`;
+  };
+  const glRangeError = glFrom && glTo && glFrom > glTo ? (language === 'ar' ? `تاريخ البداية ${glFrom} بعد تاريخ النهاية ${glTo}` : `The start date ${glFrom} is after the end date ${glTo}`) : null;
+  const glAccountOptions = useMemo(() => {
+    const set = new Set<string>();
+    (ledgerAccounts || []).forEach(a => { const v = String(a || '').trim(); if (v) set.add(v); });
+    unifiedEntries.forEach(e => { [e.fromAccount || e.category, e.toAccount].forEach((v: any) => { const x = String(v || '').trim(); if (x) set.add(x); }); });
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [unifiedEntries, ledgerAccounts]);
+  const glFiltered = useMemo(() => filteredEntries.filter(e => {
+    if (!glRangeError && (glFrom || glTo)) {
+      const d = glDay(e.date);
+      if (!d) return false;
+      if (glFrom && d < glFrom) return false;
+      if (glTo && d > glTo) return false;
+    }
+    if (glAccount) {
+      const shownFrom = String(e.fromAccount || e.category || '').trim(), to = String(e.toAccount || '').trim();
+      if (shownFrom !== glAccount && to !== glAccount) return false;
+    }
+    return true;
+  }), [filteredEntries, glFrom, glTo, glAccount, glRangeError]);
+
   const totals = useMemo(() => {
-    return filteredEntries.reduce((acc, curr) => {
+    return glFiltered.reduce((acc, curr) => {
       if (curr.type === 'ADDITION') acc.additions += curr.amount;
       // R34: opening balances are not cash movements; round 4 (D7): a TRANSFER moves money between accounts, it is no cost
       else if (curr.type === 'COST' || curr.type === 'REFUND') acc.costs += curr.amount;
       return acc;
     }, { additions: 0, costs: 0 });
-  }, [filteredEntries]);
+  }, [glFiltered]);
+
+  const glSorted = glSort.sort('gl', glFiltered, {
+    date: (e: any) => asDate(e.date), description: (e: any) => e.description,
+    from: (e: any) => e.fromAccount || e.category, to: (e: any) => e.toAccount,
+    source: (e: any) => e.source, type: (e: any) => e.type, amount: (e: any) => Number(e.amount), user: (e: any) => e.user,
+  });
+  // R36 item B: the printed / exported rows are the rows on the screen (filters, search and sort applied) and the totals cards.
+  const glTypeLabel = (ty: string) => language === 'ar'
+    ? ({ ADDITION: 'إضافة', OPENING: 'رصيد افتتاحي', TRANSFER: 'تحويل', REFUND: 'استرداد', COST: 'تكلفة' } as any)[ty] || ty
+    : ty;
+  const glSourceLabel = (so: string) => language === 'ar' ? (({ Manual: 'يدوي', Customer: 'عميل', Supplier: 'مورد' } as any)[so] || so) : so;
+  const glReport = (): { meta: ReportMeta; table: ReportTable } => {
+    const isAr = language === 'ar';
+    const lines: string[] = [];
+    if (searchQuery.trim()) lines.push(`${isAr ? 'البحث' : 'Search'}: ${searchQuery.trim()}`);
+    const meta: ReportMeta = {
+      company: config.settings.companyName || 'Nexus ERP', title: isAr ? 'دفتر الأستاذ' : 'General Ledger',
+      account: glAccount || (isAr ? 'كل الحسابات' : 'All accounts'),
+      range: (glFrom || glTo) && !glRangeError ? `${glFrom || '…'} → ${glTo || '…'}` : (isAr ? 'كل التواريخ' : 'All dates'),
+      printedBy: currentUser?.username || '', isAr, lines,
+    };
+    const blank = (label: string, v: number) => ['', label, '', '', '', '', v, ''];
+    const table: ReportTable = {
+      sheetName: isAr ? 'دفتر الأستاذ' : 'Ledger',
+      columns: [{ label: isAr ? 'التاريخ' : 'Date' }, { label: isAr ? 'البيان' : 'Description' }, { label: isAr ? 'من حساب' : 'From account' }, { label: isAr ? 'إلى حساب' : 'To account' },
+        { label: isAr ? 'المصدر' : 'Source' }, { label: isAr ? 'النوع' : 'Type' }, { label: isAr ? 'المبلغ' : 'Amount', align: 'end' }, { label: isAr ? 'المستخدم' : 'User' }],
+      rows: glSorted.map((e: any) => [glDay(e.date) || String(e.date || ''), e.description || '', e.fromAccount || e.category || '-', e.toAccount || '-', glSourceLabel(e.source), glTypeLabel(e.type) + (e.accountStatusOnly ? (isAr ? ' (عرض فقط)' : ' (display only)') : ''), Number(e.amount) || 0, e.user || '']),
+      footer: [blank(isAr ? 'إجمالي الإضافات' : 'Total additions', totals.additions), blank(isAr ? 'إجمالي التكاليف' : 'Total costs', totals.costs), blank(isAr ? 'الصافي' : 'Net balance', totals.additions - totals.costs)],
+      emptyText: isAr ? 'لا توجد قيود' : 'No records',
+    };
+    return { meta, table };
+  };
+  const glPrint = () => { const { meta, table } = glReport(); printReport(meta, [table]); };
+  const glExcel = () => { const { meta, table } = glReport(); exportReportExcel(`ledger_${fileStamp(meta.account || '')}_${fileStamp(meta.range || '')}.xlsx`, meta, [table]); };
 
   const handleAddEntry = async () => {
     if (!amount || !description || !fromAccount || !toAccount) { 
@@ -1458,6 +1528,32 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
         </button>
       </div>
 
+      {/* R36 item B: date range, account filter, print and Excel (the totals cards above follow the same filter) */}
+      <div className="bg-white p-4 md:p-6 rounded-[2rem] border border-slate-200 shadow-sm space-y-3" data-testid="gl-filters" dir={language === 'ar' ? 'rtl' : 'ltr'}>
+        <div className="flex flex-col lg:flex-row lg:items-end gap-3">
+          <label className="flex flex-col gap-1 min-w-0"><span className="text-[10px] font-black text-slate-500 uppercase tracking-widest">{language === 'ar' ? 'من' : 'From'}</span>
+            <input type="date" data-testid="gl-from" value={glFrom} onChange={e => setGlFrom(e.target.value)} className="px-4 py-3 min-h-[44px] bg-white border-2 border-slate-100 rounded-2xl outline-none focus:border-blue-500 font-bold text-sm" /></label>
+          <label className="flex flex-col gap-1 min-w-0"><span className="text-[10px] font-black text-slate-500 uppercase tracking-widest">{language === 'ar' ? 'إلى' : 'To'}</span>
+            <input type="date" data-testid="gl-to" value={glTo} onChange={e => setGlTo(e.target.value)} className="px-4 py-3 min-h-[44px] bg-white border-2 border-slate-100 rounded-2xl outline-none focus:border-blue-500 font-bold text-sm" /></label>
+          <label className="flex flex-col gap-1 min-w-0 lg:w-80"><span className="text-[10px] font-black text-slate-500 uppercase tracking-widest">{language === 'ar' ? 'الحساب' : 'Account'}</span>
+            <select data-testid="gl-account" value={glAccount} onChange={e => setGlAccount(e.target.value)} className="px-4 py-3 min-h-[44px] bg-white border-2 border-slate-100 rounded-2xl outline-none focus:border-blue-500 font-bold text-sm">
+              <option value="">{language === 'ar' ? 'كل الحسابات' : 'All accounts'}</option>
+              {glAccountOptions.map(a => <option key={a} value={a}>{a}</option>)}
+            </select></label>
+          <button data-testid="gl-clear" onClick={() => { setGlFrom(''); setGlTo(''); setGlAccount(''); }} className="px-5 py-3 min-h-[44px] bg-slate-100 text-slate-600 rounded-2xl text-[10px] font-black uppercase tracking-widest hover:bg-slate-200 inline-flex items-center justify-center gap-2">
+            <i className="fa-solid fa-eraser"></i> {language === 'ar' ? 'مسح الفلتر' : 'Clear'}</button>
+          <span className="flex-1"></span>
+          <button data-testid="gl-print" onClick={glPrint} className="px-5 py-3 min-h-[44px] bg-slate-900 text-white rounded-2xl text-[10px] font-black uppercase tracking-widest hover:bg-black inline-flex items-center justify-center gap-2">
+            <i className="fa-solid fa-print"></i> {language === 'ar' ? 'طباعة' : 'Print'}</button>
+          <button data-testid="gl-excel" onClick={glExcel} className="px-5 py-3 min-h-[44px] bg-emerald-600 text-white rounded-2xl text-[10px] font-black uppercase tracking-widest hover:bg-emerald-700 inline-flex items-center justify-center gap-2">
+            <i className="fa-solid fa-file-excel"></i> Excel</button>
+        </div>
+        {glRangeError && <div className="p-3 bg-rose-50 text-rose-600 rounded-2xl text-xs font-bold border border-rose-100" data-testid="gl-range-error">{glRangeError}</div>}
+        <div className="text-[10px] font-bold text-slate-400" data-testid="gl-filter-summary">
+          {language === 'ar' ? `القيود المعروضة: ${glFiltered.length} من ${unifiedEntries.length}` : `Rows shown: ${glFiltered.length} of ${unifiedEntries.length}`}
+        </div>
+      </div>
+
       <div className="bg-white rounded-[2.5rem] border border-slate-200 shadow-sm overflow-hidden"><div data-testid="ledger-gl-scroll" className="overflow-x-auto">
         <table data-testid="ledger-gl-table" className="w-full min-w-[900px] text-start" dir={language === 'ar' ? 'rtl' : 'ltr'}>
           <thead className="bg-slate-50 text-[10px] font-black uppercase text-slate-400 tracking-widest border-b border-slate-100">
@@ -1473,11 +1569,7 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-50">
-            {glSort.sort('gl', filteredEntries, {
-              date: (e: any) => asDate(e.date), description: (e: any) => e.description,
-              from: (e: any) => e.fromAccount || e.category, to: (e: any) => e.toAccount,
-              source: (e: any) => e.source, type: (e: any) => e.type, amount: (e: any) => Number(e.amount), user: (e: any) => e.user,
-            }).map(entry => (
+            {glSorted.map(entry => (
               // R35 round 3 (validator 2 N3): a display-only row (accountStatusOnly: a dated wallet move written for Finance > Account Status,
               // no balance changes) is shown muted with a 'display only' badge
               <tr key={entry.id} data-testid={entry.accountStatusOnly ? 'ledger-row-display-only' : undefined} data-display-only={entry.accountStatusOnly ? 'true' : undefined}
@@ -1547,9 +1639,9 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
                 </td>
               </tr>
             ))}
-            {filteredEntries.length === 0 && (
+            {glFiltered.length === 0 && (
               <tr>
-                <td colSpan={5} className="px-8 py-20 text-center text-slate-300 italic font-black uppercase tracking-widest text-xs">
+                <td colSpan={8} data-testid="gl-no-records" className="px-8 py-20 text-center text-slate-300 italic font-black uppercase tracking-widest text-xs">
                   {t("finance.ledger.noRecords")}
                 </td>
               </tr>
@@ -4022,7 +4114,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
           <div className="w-full xl:w-96">
             <div className="relative">
               <input
-                type="text" placeholder={t("finance.history.searchHistory") || (language === 'ar' ? 'بحث في دفتر الأستاذ...' : "Search ledger...")}
+                type="text" data-testid="ledger-search" placeholder={t("finance.history.searchHistory") || (language === 'ar' ? 'بحث في دفتر الأستاذ...' : "Search ledger...")}
                 className="w-full px-5 py-3 pl-12 bg-white border-2 border-slate-100 rounded-2xl outline-none focus:border-blue-500 font-bold transition-all shadow-sm"
                 value={search} onChange={e => setSearch(e.target.value)}
               />
