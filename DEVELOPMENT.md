@@ -988,6 +988,12 @@ Common rules: no stored money figure and no existing calculation changes. Every 
 - Printed list: the accounts shown (search and group pill applied, screen order) with opening, entered, paid, balance at end, movement count, and a totals line (plain sum of the rows shown). Printed account statement: opening line (range start), the movements in date order with entered / paid / running balance, closing line (range end, entered and paid totals, balance at end); a range without movements prints one 'No movements in this range' line and opening = closing. Excel of the list: sheet 1 = the list with totals, sheet 2 = the statement of every shown account (account name on each line).
 - Sheets FB254-FB258 (driver `/home/erp/qc/fb/finance_fb.py`).
 
+### E2. 'Void payment' button on customer payments (screen only)
+
+- Finance > Orders > 'Paid: ...' (payment history / receipts window): each payment row has 'Void payment / إلغاء الدفعة' (`void-payment-<index>`, the payment's position in `order.payments`, also when the list is sorted) next to 'Generate Receipt'. It opens the existing decision dialog with type `cancelPayment` (title 'Void payment / إلغاء الدفعة', the receipt, amount and date, a warning, reason 'Reason for the void (required) / سبب الإلغاء (إلزامي)', confirm 'Confirm void / تأكيد إلغاء الدفعة'; an empty reason is refused on screen). Confirm calls the existing `dataService.cancelPayment(orderId, index, reason)` = dispatch action `cancel-payment`: no new server code and no new calculation. The server keeps its rules (finance gate, wallet-transfer rows refused, blanket take-back, `order.voidedPayments`, order log, Account Status pair on the payment and void dates); its refusal text is shown in the dialog.
+- Visible only to the payment roles (`finance`, `admin`, `management`, the gate of `cancel-payment`); other roles that can open Finance Operations through a role mapping see 'Generate Receipt' only.
+- Sheets FB259-FB263.
+
 ## Backup segregation & streaming archives (.nxarchive v2)
 
 Two backup endpoints, two scopes — do not collapse them.
