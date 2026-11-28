@@ -13,7 +13,8 @@
 //  - manual ledger entries (COST / ADDITION), customer advances, customer refunds, opening balances, tax settlements: db.ledger.
 //  - invoice events (tax invoice, Gov. e-invoice, dispatch receipt, full payment reconciled) from the order log, without an amount.
 //  - an order history 'payment' entry without a matching payment (old data) is listed once as a payment (marked legacy).
-//  - display-only rows of Account Status (accountStatusOnly) are not money events and are not listed.
+//  - display-only rows of Account Status (accountStatusOnly) are not money events and are not listed, except the wallet money a payment void
+//    took back (R36 round 2, calc G4), listed as an automatic wallet move.
 import { orderFxRate, paymentLE } from './orderMoney.js';
 
 const r2 = (x) => Math.round((Number(x) + Number.EPSILON) * 100) / 100;
@@ -38,7 +39,12 @@ export const OPS_DIRECTION_LABELS = { in: ['In', 'وارد'], out: ['Out', 'من
 
 const INVOICE_LOG = (m) => m.includes('Official Tax Invoice Generated') || m.includes('Gov. E-Invoice requested') || m.includes('Gov. E-Invoice Attached')
     || m.includes('Finance Partial Receipt for Dispatch') || m.includes('Full payment reconciled');
-const isVoidRow = (e) => Boolean(e.voidOfPayment) || String(e.description || '').startsWith('Payment VOIDED') || String(e.category || '') === 'Customer Payment Reversal';
+// R36 round 2 (G2): the voidOfPayment flag marks a void's ledger rows; rows written before the flag existed are read by the words
+// 'Payment VOIDED' at the start of their description (only on the row types a void wrote). The generic ledger POST / PUT can neither
+// write nor add / remove those words (server.js ledgerCreateRefusal / ledgerLockRefusal), so the description is no money switch.
+const LEGACY_VOID_TYPES = ['REFUND', 'DEDUCTION', 'TRANSFER'];
+const isVoidRow = (e) => Boolean(e.voidOfPayment) || String(e.category || '') === 'Customer Payment Reversal'
+    || (LEGACY_VOID_TYPES.includes(String(e.type || '').toUpperCase()) && String(e.description || '').startsWith('Payment VOIDED'));
 
 export const computeOperationsLog = (db) => {
     const orders = (db && db.orders) || [], ledger = (db && db.ledger) || [], sps = (db && db.supplierPayments) || [];
@@ -79,18 +85,38 @@ export const computeOperationsLog = (db) => {
                     user: p.user || '', reference: p.receiptNumber || '', description: (p.memo || 'Wallet transfer') + cur, paymentIndex: idx });
                 return;
             }
-            const wp = p.receiptNumber ? walletPart.get(`${o.id}|${p.receiptNumber}`) : 0;
-            push({ id: `pay_${o.id}_${idx}`, date: p.date || '', type: 'CUSTOMER_PAYMENT', direction: 'in', amount: le, ...oBase(o),
+            // R36 round 2 (calc G3): a payment partly or fully paid from the customer wallet brings in only its cash part; the wallet
+            // part is no new money (it came in earlier, as the advance). The cash part is the 'in' row, the wallet part a 'move' row,
+            // so Total in = the money that really reached Cash / Bank.
+            const wp = r2(Math.min(Math.max(0, p.receiptNumber ? (walletPart.get(`${o.id}|${p.receiptNumber}`) || 0) : 0), Math.max(0, le)));
+            const cash = r2(le - wp);
+            if (wp > 0.004) push({ id: cash > 0.004 ? `payw_${o.id}_${idx}` : `pay_${o.id}_${idx}`, date: p.date || '', type: 'WALLET_TRANSFER', direction: 'move', amount: wp, ...oBase(o),
+                fromAccount: `Customer ${o.customerName || ''} / wallet`, toAccount: poLabel(o), user: p.user || '', reference: p.receiptNumber || '',
+                description: `${p.memo || 'Payment'}${cur} - ${wp.toFixed(2)} L.E. paid from the customer wallet (no new money)`, paymentIndex: idx });
+            if (cash > 0.004 || wp <= 0.004) push({ id: `pay_${o.id}_${idx}`, date: p.date || '', type: 'CUSTOMER_PAYMENT', direction: 'in', amount: cash, ...oBase(o),
                 fromAccount: `Customer ${o.customerName || ''}`, toAccount: poLabel(o), user: p.user || '', reference: p.receiptNumber || '',
-                description: (p.memo || 'Payment') + cur + (wp ? ` - of which ${wp.toFixed(2)} L.E. from the customer wallet` : ''), paymentIndex: idx });
+                description: (p.memo || 'Payment') + cur + (wp > 0.004 ? ` - payment ${le.toFixed(2)} L.E., of which ${wp.toFixed(2)} L.E. from the customer wallet (listed as a move); cash ${cash.toFixed(2)} L.E.` : ''), paymentIndex: idx });
         });
         (Array.isArray(o.voidedPayments) ? o.voidedPayments : []).forEach((v, i) => {
             if (!v) return;
             const amt = r2(Number(v.amountLE) || 0);
-            push({ id: `vpay_${o.id}_${i}`, date: v.date || '', type: 'CUSTOMER_PAYMENT', direction: 'in', amount: amt, ...oBase(o), fromAccount: `Customer ${o.customerName || ''}`, toAccount: poLabel(o),
-                user: '', reference: v.receiptNumber || '', description: `${v.memo || 'Payment'} - voided on ${String(v.voidedAt || '').slice(0, 10)}`, voided: true });
-            push({ id: `void_${o.id}_${i}`, date: v.voidedAt || '', type: 'PAYMENT_VOID', direction: 'out', amount: amt, ...oBase(o), fromAccount: poLabel(o), toAccount: `Customer ${o.customerName || ''}`,
-                user: v.user || '', reference: v.receiptNumber || '', reason: v.reason || '', description: `Payment ${v.receiptNumber || ''} voided`.replace('  ', ' ') });
+            // R36 round 2 (calc G3): a voided payment's cash part came in and went out; its wallet part (pay-from-wallet) moved from the
+            // customer wallet to the PO and back (moves, not counted in Total in / out). Older records without cashLE: the whole amount.
+            const hasCash = v.cashLE !== undefined && v.cashLE !== null && Number.isFinite(Number(v.cashLE));
+            const cash = hasCash ? r2(Math.max(0, Number(v.cashLE))) : amt, wp = hasCash ? r2(Math.max(0, amt - cash)) : 0;
+            const vd = String(v.voidedAt || '').slice(0, 10);
+            if (cash > 0.004 || wp <= 0.004) {
+                push({ id: `vpay_${o.id}_${i}`, date: v.date || '', type: 'CUSTOMER_PAYMENT', direction: 'in', amount: cash, ...oBase(o), fromAccount: `Customer ${o.customerName || ''}`, toAccount: poLabel(o),
+                    user: '', reference: v.receiptNumber || '', description: `${v.memo || 'Payment'} - voided on ${vd}${wp > 0.004 ? ` (cash part; ${wp.toFixed(2)} L.E. was paid from the customer wallet)` : ''}`, voided: true });
+                push({ id: `void_${o.id}_${i}`, date: v.voidedAt || '', type: 'PAYMENT_VOID', direction: 'out', amount: cash, ...oBase(o), fromAccount: poLabel(o), toAccount: `Customer ${o.customerName || ''}`,
+                    user: v.user || '', reference: v.receiptNumber || '', reason: v.reason || '', description: `Payment ${v.receiptNumber || ''} voided`.replace('  ', ' ') });
+            }
+            if (wp > 0.004) {
+                push({ id: `vpayw_${o.id}_${i}`, date: v.date || '', type: 'WALLET_TRANSFER', direction: 'move', amount: wp, ...oBase(o), fromAccount: `Customer ${o.customerName || ''} / wallet`, toAccount: poLabel(o),
+                    user: '', reference: v.receiptNumber || '', description: `${v.memo || 'Payment'} - ${wp.toFixed(2)} L.E. paid from the customer wallet - voided on ${vd}`, voided: true });
+                push({ id: `voidw_${o.id}_${i}`, date: v.voidedAt || '', type: 'PAYMENT_VOID', direction: 'move', amount: wp, ...oBase(o), fromAccount: poLabel(o), toAccount: `Customer ${o.customerName || ''} / wallet`,
+                    user: v.user || '', reference: v.receiptNumber || '', reason: v.reason || '', description: `Payment ${v.receiptNumber || ''} voided: ${wp.toFixed(2)} L.E. returned to the customer wallet`.replace('  ', ' ') });
+            }
         });
         // an order history 'payment' entry with no payment of its receipt (old data): listed once, as a payment
         const rc = orderReceipts.get(o.id) || new Set();
@@ -110,7 +136,19 @@ export const computeOperationsLog = (db) => {
     });
 
     ledger.forEach(e => {
-        if (!e || e.accountStatusOnly) return;
+        if (!e) return;
+        // R36 round 2 (calc G4): a payment void that took money back from the customer general wallet (the surplus above the PO gross,
+        // a blanket close overpayment) records that wallet change only as a display-only wallet row of Account Status; it is listed as an
+        // automatic wallet move (no amount in Total in / out). The other display-only rows stay out (their money is listed elsewhere).
+        if (e.accountStatusOnly) {
+            if (e.journalAction === 'cancel-payment' || (!e.journalAction && String(e.description || '').startsWith('cancel-payment on PO '))) {
+                const oj = e.orderId ? byId.get(e.orderId) : null;
+                push({ id: `led_${e.id}`, date: e.date || '', type: 'WALLET_MOVE', direction: 'move', amount: Math.abs(r2(Number(e.amount) || 0)), fromAccount: e.fromAccount || '', toAccount: e.toAccount || '',
+                    user: e.user || '', reference: e.id || '', description: e.description || 'Payment void: wallet money taken back', customerName: e.customerName || (oj ? oj.customerName : '') || '',
+                    ...(oj ? oBase(oj) : {}), ledgerId: e.id });
+            }
+            return;
+        }
         const cat = String(e.category || ''), typ = String(e.type || '').toUpperCase(), id = String(e.id || '');
         const amt = r2(Number(e.amount) || 0);
         const o = e.orderId ? byId.get(e.orderId) : null;

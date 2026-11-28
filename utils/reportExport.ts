@@ -27,6 +27,10 @@ export interface ReportMeta {
   printedAt?: Date;
   isAr: boolean;
   lines?: string[];
+  // R36 round 2 (validation 1, W2): the label of the 'account' header line when the report filters by something else (e.g. Type)
+  accountLabel?: string;
+  // R36 round 2 (W1): wide reports (many columns) print on an A4 landscape page so the columns are wide enough for whole words
+  landscape?: boolean;
 }
 
 export const fmtMoney = (n: number) => (Number(n) || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -48,7 +52,7 @@ export const buildReportHtml = (meta: ReportMeta, tables: ReportTable[]): string
   const head = (cols: number) => `<tr class="rh"><th colspan="${cols}">
       <div class="co">${esc(meta.company)}</div>
       <div class="ti">${esc(meta.title)}</div>
-      ${meta.account ? `<div class="me">${t.account}: <b>${esc(meta.account)}</b></div>` : ''}
+      ${meta.account ? `<div class="me">${esc(meta.accountLabel || t.account)}: <b>${esc(meta.account)}</b></div>` : ''}
       ${meta.range ? `<div class="me">${t.range}: <b dir="ltr">${esc(meta.range)}</b></div>` : ''}
       ${(meta.lines || []).map(l => `<div class="me">${esc(l)}</div>`).join('')}
       <div class="me">${t.printedBy}: <b>${esc(meta.printedBy)}</b> &nbsp; ${t.printedAt}: <b dir="ltr">${esc(at)}</b></div>
@@ -68,7 +72,7 @@ export const buildReportHtml = (meta: ReportMeta, tables: ReportTable[]): string
   return `<!doctype html><html lang="${meta.isAr ? 'ar' : 'en'}" dir="${meta.isAr ? 'rtl' : 'ltr'}"><head><meta charset="utf-8">
 <title>${esc(meta.title)}</title>
 <style>
-@page { size: A4; margin: 12mm 10mm; }
+@page { size: A4${meta.landscape ? ' landscape' : ''}; margin: 12mm 10mm; }
 * { box-sizing: border-box; }
 body { margin: 0; font-family: Tahoma, 'Segoe UI', 'Noto Sans Arabic', 'DejaVu Sans', Arial, sans-serif; font-size: 10.5px; color: #0f172a; }
 table.rt { width: 100%; border-collapse: collapse; page-break-inside: auto; }
@@ -82,7 +86,7 @@ tr.rh th { text-align: start; font-weight: normal; padding: 0 0 8px 0; border-bo
 .me { font-size: 10px; color: #334155; }
 tr.hd th { text-align: start; font-size: 11.5px; font-weight: 800; padding: 8px 4px 4px; }
 tr.ch th { text-align: start; background: #f1f5f9; border: 1px solid #cbd5e1; padding: 5px 4px; font-size: 10px; }
-td { border: 1px solid #e2e8f0; padding: 4px; vertical-align: top; word-break: break-word; }
+td { border: 1px solid #e2e8f0; padding: 4px; vertical-align: top; word-break: normal; overflow-wrap: break-word; hyphens: none; }
 .n { text-align: end; white-space: nowrap; }
 tr.ft td { font-weight: 800; background: #f8fafc; border-top: 2px solid #94a3b8; }
 td.em { text-align: center; font-style: italic; color: #64748b; padding: 10px; }
@@ -120,7 +124,7 @@ const safeSheet = (s: string, used: Set<string>) => {
 export const reportAoa = (meta: ReportMeta, tb: ReportTable): Cell[][] => {
   const t = L(meta.isAr);
   const aoa: Cell[][] = [[meta.company], [meta.title]];
-  if (meta.account) aoa.push([t.account, meta.account]);
+  if (meta.account) aoa.push([meta.accountLabel || t.account, meta.account]);
   if (meta.range) aoa.push([t.range, meta.range]);
   (meta.lines || []).forEach(l => aoa.push([l]));
   aoa.push([t.printedBy, meta.printedBy, t.printedAt, stampOf(meta.printedAt || new Date())]);

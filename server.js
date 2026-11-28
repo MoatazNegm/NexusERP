@@ -5140,7 +5140,11 @@ const orderFraction = (o) => {
 const addToCollection = (col) => (req, res) => {
     { const gm = genericMoneyWriteGate(req, col, null, req.body); if (gm) return res.status(403).json({ error: gm }); }
     { const sr = systemMoneyRowRefusal(col, null, req.body); if (sr) return res.status(400).json({ error: sr }); }
-    if (col === 'ledger') { const rr = ledgerRoleRefusal(req, null, req.body); if (rr) return res.status(403).json({ error: rr }); } // R36 item P
+    if (col === 'ledger') { // R36 item P, round 2 (G1, G3, G4): role gate from what the row really is; no system ids, money flags or void marker
+        const dbL = getDb(req);
+        const rr = ledgerRoleRefusal(req, dbL, null, req.body); if (rr) return res.status(403).json({ error: rr });
+        const cr = ledgerCreateRefusal(dbL, req.body); if (cr) return res.status(400).json({ error: cr });
+    }
     const db = getDb(req);
     if (!db[col]) db[col] = [];
     // v1.0001238 (P8): a client ENC: value in a sensitive settings field is dropped (no stored record on create).
@@ -5157,6 +5161,7 @@ const addToCollection = (col) => (req, res) => {
     if (col === 'orders') delete newItem.movedLeftoverShared; // v1.0001223: server-owned share-model marker (validator 17 G3d)
     if (col === 'orders') { delete newItem.surplusAtSpread; delete newItem.surplusAtSpreadLE; } // v1.0001225: server-owned (validator 19 G3f)
     if (col === 'orders') delete newItem.voidedPayments; // R35 round 2 (G1): server-owned (cancel-payment only)
+    if (col === 'orders') delete newItem.reopenHistory; // R36 round 2 (calc G5): server-owned (rollback-to-logged only)
     const user = req.headers['x-user'] || 'System';
     // R36 item P: audit trail of a generic ledger write (server-owned logs)
     if (col === 'ledger') newItem.logs = [createAuditLog(`Ledger entry created: ${String(newItem.type || '').toUpperCase()} ${Number(newItem.amount) || 0} (${newItem.fromAccount || '-'} -> ${newItem.toAccount || '-'})`, undefined, user)];
@@ -5506,7 +5511,7 @@ const updateInCollection = (col) => (req, res) => {
     }
     { const sr = systemMoneyRowRefusal(col, oldItem, req.body); if (sr) return res.status(400).json({ error: sr }); }
     if (col === 'ledger') { // R36 item P: role gate for non-customer-money rows, locked money fields on every row
-        const rr = ledgerRoleRefusal(req, oldItem, req.body); if (rr) return res.status(403).json({ error: rr });
+        const rr = ledgerRoleRefusal(req, db, oldItem, req.body); if (rr) return res.status(403).json({ error: rr });
         const lk = ledgerLockRefusal(oldItem, req.body); if (lk) return res.status(400).json({ error: lk });
     }
     let updated = { ...oldItem, ...req.body };
@@ -5519,6 +5524,7 @@ const updateInCollection = (col) => (req, res) => {
     if (col === 'orders') ['surplusAtSpread', 'surplusAtSpreadLE'].forEach(k => { if (oldItem[k] !== undefined) updated[k] = oldItem[k]; else delete updated[k]; });
     // R35 round 2 (G1): the voided payments (dated history for Finance > Account Status) are server-owned (cancel-payment only)
     if (col === 'orders') { if (oldItem.voidedPayments !== undefined) updated.voidedPayments = oldItem.voidedPayments; else delete updated.voidedPayments; }
+    if (col === 'orders') { if (oldItem.reopenHistory !== undefined) updated.reopenHistory = oldItem.reopenHistory; else delete updated.reopenHistory; } // R36 round 2 (calc G5)
     if (col === 'orders' && req.body.orderDate !== undefined && req.body.orderDate !== null && req.body.orderDate !== '' && isNaN(new Date(req.body.orderDate).getTime())) {
         return res.status(400).json({ error: 'Invalid orderDate.' });
     }
@@ -6371,18 +6377,102 @@ const systemMoneyRowRefusal = (col, oldItem, body) => {
 // No screen or server flow used the generic PUT to change those fields (dataService.updateLedgerEntry has no caller; the money actions
 // write db.ledger directly), so nothing that worked before stops working except a hand-made API edit of a money field.
 const LEDGER_WRITE_ROLES = ['finance', 'management', 'admin'];
-const LEDGER_LOCKED_FIELDS = ['amount', 'type', 'fromAccount', 'toAccount', 'account', 'accountKey', 'date', 'category', 'orderId', 'poNumber', 'customerName', 'receiptNumber'];
-const ledgerRoleRefusal = (req, oldItem, body) => {
-    if ((oldItem && isCustomerMoneyLedgerEntry(oldItem)) || isCustomerMoneyLedgerEntry({ ...(oldItem || {}), ...(body || {}) })) return null;
-    const r = finRolesOf(req);
-    if (r.some(x => LEDGER_WRITE_ROLES.includes(x)) || isAdminUser(req)) return null;
-    const who = String(req.headers['x-user'] || '').trim() || 'an unknown user';
-    return `refused: wrong role: ledger entries are written by finance / management / admin; ${who} (role ${r.length ? r.join(', ') : 'none'}) is refused`;
+// R36 round 2 (validation 1, G1): the gate is chosen from what the row REALLY is, never from the client's category or orderId.
+//  - generic POST: the only customer money row it may create is a ledger payment that names an EXISTING order (orderId, internal
+//    number or customer reference; it books the order payment). It is a payment, so it has the payment role set of record-payment
+//    (finance / management / admin; crm and sales are refused). Every other row (a COST or an ADDITION whatever its category, an
+//    ADDITION naming an order that does not exist = plain bank money) is a ledger entry: finance / management / admin.
+//  - generic PUT: the STORED row decides. A customer money row the app wrote itself (an order payment ADDITION linked to an existing
+//    order, a customer refund / advance / wallet transfer / payment reversal, a display-only wallet row) keeps the customer money
+//    gate (crm may still edit its description, as before); every other row needs finance / management / admin.
+//  - a caller with no known role (an unknown user name) is refused on every generic ledger write.
+const ledgerOrderOf = (db, e) => {
+    if (!e) return null;
+    const orders = (db && db.orders) || [];
+    if (e.orderId) { const o = orders.find(x => x && x.id === e.orderId); if (o) return o; }
+    const k = e.poNumber ? String(e.poNumber).trim().toLowerCase() : '';
+    if (!k) return null;
+    return orders.find(x => x && (String(x.internalOrderNumber || '').trim().toLowerCase() === k || String(x.customerReferenceNumber || '').trim().toLowerCase() === k)) || null;
 };
+const ledgerIsOrderPaymentRow = (db, e, stored) => {
+    if (!e || String(e.type || '').toUpperCase() !== 'ADDITION' || String(e.category || '') === 'Supplier Refund' || e.orderNotFound) return false;
+    if (stored) {
+        const linked = ((db && db.orders) || []).some(o => o && (o.payments || []).some(p => p && p.ledgerEntryId === e.id));
+        return linked || Boolean(e.orderId && ((db && db.orders) || []).some(o => o && o.id === e.orderId));
+    }
+    return Boolean(ledgerOrderOf(db, e));
+};
+const ledgerIsStoredCustomerMoneyRow = (db, e) => Boolean(e) && (Boolean(systemLedgerShape(e)) || ledgerIsOrderPaymentRow(db, e, true));
+const ledgerRoleRefusal = (req, db, oldItem, body) => {
+    const r = finRolesOf(req);
+    const admin = isAdminUser(req);
+    const who = String(req.headers['x-user'] || '').trim() || 'an unknown user';
+    const refuse = (what, roles) => `refused: wrong role: ${what} ${roles}; ${who} (role ${r.length ? r.join(', ') : 'none'}) is refused`;
+    if (!r.length && !admin) return refuse('ledger entries are written by', 'finance / management / admin');
+    if (oldItem) {
+        if (ledgerIsStoredCustomerMoneyRow(db, oldItem)) return (r.some(x => CUSTOMER_MONEY_ROLES.includes(x)) || admin) ? null : refuse('a customer money ledger entry is changed by', 'crm / finance / management / admin');
+    } else if (ledgerIsOrderPaymentRow(db, body || {}, false)) {
+        return (r.some(x => PAYMENT_MONEY_ROLES.includes(x)) || admin) ? null : refuse('a ledger payment on an order is booked by', 'finance / management / admin (the same roles as recording a payment)');
+    }
+    if (r.some(x => LEDGER_WRITE_ROLES.includes(x)) || admin) return null;
+    return refuse('ledger entries are written by', 'finance / management / admin');
+};
+// R36 round 2 (G2): 'Payment VOIDED' at the start of a description marks the ledger rows of a payment void written before the voids
+// carried the voidOfPayment flag (old data, still read by Cash / Bank and the operations log). The marker is no free text: the generic
+// POST cannot start a description with it and the generic PUT can neither add nor remove it.
+const VOID_MARK = 'Payment VOIDED';
+const hasVoidMark = (s) => String(s || '').trim().startsWith(VOID_MARK);
+// The same holds for the automatic wallet moves the customer statement finds by their description (surplus above the PO gross,
+// blanket close overpayment, cancel / reopen of an order): their leading words are kept as written by the app (text may be added
+// after them), and no other row can be given them.
+const AUTO_DESC_MARKERS = [
+    { types: ['REFUND', 'DEDUCTION', 'TRANSFER'], re: /^Payment VOIDED/ },
+    { types: ['TRANSFER'], re: /^PO [^:]*: payment above the PO gross/ },
+    { types: ['TRANSFER'], re: /^Blanket close [^:]*:/ },
+    { types: ['TRANSFER'], re: /^Cancelled PO [^:]*:/ },
+    { types: ['TRANSFER'], re: /^Reopened PO [^:]*:/ },
+];
+const descMarker = (type, desc) => {
+    const t = String(type || '').toUpperCase(), d = String(desc || '');
+    for (const m of AUTO_DESC_MARKERS) { if (!m.types.includes(t)) continue; const x = d.match(m.re); if (x) return x[0]; }
+    return '';
+};
+// R36 round 2 (G3): the generic PUT changes the description (and free notes) only. Every other field is refused when its value
+// differs from the stored one (a client echoing the row unchanged is no change): amount, type, accounts, date, category and the money
+// links, and the money flags (voidOfPayment, voidRecorded, walletTransfer, accountStatusOnly, orderNotFound, fromKey / toKey), the user,
+// the receipt and any field the row did not have. logs is server-owned (ignored), id is checked earlier.
+const LEDGER_EDITABLE_FIELDS = ['description', 'notes'];
 const ledgerLockRefusal = (oldItem, body) => {
     const b = body || {};
-    const changed = LEDGER_LOCKED_FIELDS.filter(k => b[k] !== undefined && JSON.stringify(b[k]) !== JSON.stringify(oldItem[k]));
-    return changed.length ? `Refused: the generic ledger edit cannot change the amount, type, accounts, date or money links of a ledger row; only its description may change (refused: ${changed.join(', ')}). Correct a wrong entry with a new entry.` : null;
+    const changed = Object.keys(b).filter(k => !LEDGER_EDITABLE_FIELDS.includes(k) && k !== 'id' && k !== 'logs' && JSON.stringify(b[k]) !== JSON.stringify(oldItem[k]));
+    if (changed.length) return `Refused: the generic ledger edit cannot change the amount, type, accounts, date, money links or money flags of a ledger row; only its description may change (refused: ${changed.join(', ')}). Correct a wrong entry with a new entry.`;
+    if (b.description !== undefined) {
+        const mOld = descMarker(oldItem.type, oldItem.description), mNew = descMarker(oldItem.type, b.description);
+        const vOld = hasVoidMark(oldItem.description), vNew = hasVoidMark(b.description);
+        if (vOld !== vNew) return `Refused: the words "${VOID_MARK}" at the start of a ledger description mark the rows of a payment void; a description edit cannot ${vOld ? 'remove' : 'add'} them (it would change Cash / Bank). Keep the start of the description as it is.`;
+        if (mOld !== mNew) return mOld ? `Refused: this ledger row was written by the app (${mOld}); its description must keep those leading words, text may be added after them.` : `Refused: the words "${mNew}" at the start of a ledger description mark an automatic wallet move of the app; a description edit cannot add them.`;
+        if (oldItem.accountStatusOnly) { const lead = String(oldItem.description || '').split(':')[0]; if (lead && !String(b.description).startsWith(lead + ':')) return `Refused: this display-only wallet row was written by the app (${lead}); its description must keep those leading words, text may be added after them.`; }
+    }
+    return null;
+};
+// R36 round 2 (G3, G4): the generic POST never sets what only the app writes: a system row id (led_ / sp_ledg_ / adv_cust_ / ob_ ...)
+// or the id of a row that already exists (Cash / Bank and the operations log skip some prefixes, and an order payment points at its
+// ledger row by id), the money flags, or the void marker in the description.
+const LEDGER_SYSTEM_ID_PREFIXES = ['led_', 'sp_ledg_', 'adv_cust_', 'ob_', 'sp_open_', 'sp_', 'nt_'];
+const LEDGER_SERVER_FLAGS = ['voidOfPayment', 'voidRecorded', 'walletTransfer', 'accountStatusOnly', 'orderNotFound', 'fromKey', 'toKey', 'ledgerEntryId', 'supplierPaymentId', 'isOpening'];
+const ledgerCreateRefusal = (db, body) => {
+    const b = body || {};
+    if (b.id !== undefined && b.id !== null && b.id !== '') {
+        const id = String(b.id);
+        const pre = LEDGER_SYSTEM_ID_PREFIXES.find(p => id.startsWith(p));
+        if (pre) return `Refused: the ledger id "${id}" starts with "${pre}", which only the app's own money actions use; leave the id out (the app gives one).`;
+        if (((db && db.ledger) || []).some(e => e && String(e.id) === id)) return `Refused: a ledger row with the id "${id}" already exists; leave the id out (the app gives one).`;
+    }
+    const flags = LEDGER_SERVER_FLAGS.filter(f => b[f] !== undefined && b[f] !== null && b[f] !== false && b[f] !== '');
+    if (flags.length) return `Refused: ${flags.join(', ')} ${flags.length > 1 ? 'are' : 'is'} set only by the app's own money actions; the generic ledger entry cannot send ${flags.length > 1 ? 'them' : 'it'}.`;
+    if (hasVoidMark(b.description)) return `Refused: a ledger description cannot start with "${VOID_MARK}"; those words mark the rows of a payment void (use Void payment on the order).`;
+    { const m = descMarker(b.type, b.description); if (m) return `Refused: a ledger description cannot start with "${m}"; those words mark an automatic wallet move of the app.`; }
+    return null;
 };
 const ledgerAuditOnUpdate = (oldItem, updated, body, user) => {
     const logs = Array.isArray(oldItem.logs) ? oldItem.logs.slice() : [];
@@ -7643,7 +7733,7 @@ const accStJournalWrite = (db, before, customerName, ctx, user) => {
         if (!plus.length && !minus.length) return 0;
         const what = ctx.what || 'Order action';
         // no orderId / receipt: Cash / Bank and the order's money rows never read it; the generic ledger write refuses to create or change it
-        const base = { type: 'TRANSFER', category: 'Account Transfer', walletTransfer: true, accountStatusOnly: true, customerName };
+        const base = { type: 'TRANSFER', category: 'Account Transfer', walletTransfer: true, accountStatusOnly: true, customerName, ...(ctx.action ? { journalAction: ctx.action } : {}) }; // R36 round 2 (calc G4): the action that wrote it
         // a one-sided change (money left / entered the customer's wallets): for a payment void the other side is the bank reversal
         const outside = ctx.outside || '';
         const row = (amt, f, t) => ledgerPush(db, { ...base, amount: r2w(amt), fromKey: f ? f.k : undefined, toKey: t ? t.k : undefined, fromAccount: f ? f.v.label : outside, toAccount: t ? t.v.label : outside,
@@ -7718,15 +7808,60 @@ const computeStatement = (db, kind, id, from, to, tzMin) => {
             }
             const fx = orderFxAP(o);
             const committed = o.blanketOrder ? 0 : r2w(r2w(orderCommitmentGrossAP(o) - (o.appliesWithholdingTax ? orderWhtAmountAP(o) : 0)) * fx);
-            add(o.orderDate || o.dataEntryTimestamp || '', committed, `${label}: order value (gross${o.appliesWithholdingTax ? ', net of 1% withholding' : ''})${o.invoiceNumber ? ' - invoice ' + o.invoiceNumber : ''}`, o.id, { kind: 'ORDER' });
+            const valueText = `order value (gross${o.appliesWithholdingTax ? ', net of 1% withholding' : ''})${o.invoiceNumber ? ' - invoice ' + o.invoiceNumber : ''}`;
+            // R36 round 2 (calc G5): an order that was rolled back / reopened carries its earlier order date(s) (reopenHistory). Its value is
+            // owed from the FIRST order date; a cancel takes it off on the cancel day (and the paid money that moved to the general wallet
+            // comes back on the PO side) and the reopen puts it back on the reopen day (the order date now). Old reopens without that
+            // record keep the order date only (the earlier date was never stored).
+            const rh = Array.isArray(o.reopenHistory) ? o.reopenHistory.filter(Boolean) : [];
+            let curStart = o.orderDate || o.dataEntryTimestamp || '';
+            if (rh.length) {
+                let prevVal = null, prevLeft = 0;
+                rh.forEach((h, i) => {
+                    const v = r2w(Number(h.previousCommittedLE) || 0);
+                    if (i === 0) add(h.previousOrderDate || '', v, `${label}: ${valueText}`, o.id, { kind: 'ORDER' });
+                    else if (Math.abs(v - prevVal) > 0.004) add(rh[i - 1].reopenedAt || '', r2w(v - prevVal), `${label}: order value changed after the rollback`, o.id, { kind: 'ORDER' });
+                    if (h.wasCancelled) {
+                        const moved = r2w(Number(h.movedBeforeLE) || 0), left = r2w(Number(h.leftAfterLE) || 0);
+                        add(h.cancelledAt || h.reopenedAt || '', -v, `${label}: order cancelled - its value is no longer owed`, o.id, { kind: 'CANCEL' });
+                        add(h.cancelledAt || h.reopenedAt || '', r2w(moved - prevLeft), `${label}: order cancelled - paid money moved to the customer general wallet`, o.id, { kind: 'CANCEL' });
+                        add(h.reopenedAt || '', v, `${label}: order reopened - its value is owed again`, o.id, { kind: 'REOPEN' });
+                        add(h.reopenedAt || '', -r2w(moved - left), `${label}: order reopened - paid money taken back from the customer general wallet`, o.id, { kind: 'REOPEN' });
+                        prevLeft = left;
+                    }
+                    prevVal = v;
+                });
+                if (Math.abs(committed - prevVal) > 0.004) add(rh[rh.length - 1].reopenedAt || curStart, r2w(committed - prevVal), `${label}: order value changed after the rollback`, o.id, { kind: 'ORDER' });
+            } else add(curStart, committed, `${label}: ${valueText}`, o.id, { kind: 'ORDER' });
             (o.payments || []).forEach(p => { if (p) add(p.date || o.orderDate || '', -paymentLE(p, fx), `${label}: ${p.transfer ? (Number(p.amount) < 0 ? 'wallet transfer out of the PO' : 'wallet transfer into the PO') : 'payment'}${p.receiptNumber ? ' ' + p.receiptNumber : ''}${p.memo ? ' - ' + p.memo : ''}`, p.receiptNumber || o.id, { kind: p.transfer ? 'WALLET' : 'PAYMENT' }); });
             (Array.isArray(o.voidedPayments) ? o.voidedPayments : []).forEach(v => {
                 if (!v) return;
                 add(v.date || o.orderDate || '', -(Number(v.amountLE) || 0), `${label}: payment ${v.receiptNumber || ''} (voided later)`, v.receiptNumber || o.id, { kind: 'PAYMENT' });
                 add(v.voidedAt || '', Number(v.amountLE) || 0, `${label}: payment ${v.receiptNumber || ''} voided${v.reason ? ' - ' + v.reason : ''}`, v.receiptNumber || o.id, { kind: 'VOID' });
+                // R36 round 2 (calc G1): the surplus above the PO gross (or the blanket close overpayment) the void took back from the
+                // customer general wallet onto the PO, on the void date. New voids store it (surplusBackLE / closeTakeBackLE); older
+                // voids are read from the order log the void wrote at the same time.
+                let back = 0, closeBack = 0;
+                if (v.surplusBackLE !== undefined) { back = Number(v.surplusBackLE) || 0; closeBack = Number(v.closeTakeBackLE) || 0; }
+                else {
+                    const tv = Date.parse(v.voidedAt || '');
+                    if (Number.isFinite(tv)) (o.logs || []).forEach(l => {
+                        const tl = Date.parse((l && l.timestamp) || ''); const m = String((l && l.message) || '');
+                        if (!Number.isFinite(tl) || Math.abs(tl - tv) > 10000) return;
+                        let x = m.match(/^Payment voided: ([\d.,]+) [^(]*?(?:\(([\d.,]+) L\.E\.\) )?of the surplus taken back from the customer general wallet/);
+                        if (x) back += Number(String(x[2] || x[1]).replace(/,/g, '')) || 0;
+                        x = m.match(/^Payment voided on closed blanket contract ([^ :(]+)(?: \(call-off ([^)]+)\))?: ([\d.,]+) L\.E\. of the close overpayment taken/);
+                        if (x && (!x[2] || x[2] === o.internalOrderNumber)) closeBack += Number(String(x[3]).replace(/,/g, '')) || 0;
+                    });
+                }
+                if (back > 0.004) add(v.voidedAt || '', -back, `${label}: payment ${v.receiptNumber || ''} voided - ${r2w(back).toFixed(2)} L.E. of the surplus taken back from the customer general wallet onto the PO`, v.receiptNumber || o.id, { kind: 'SURPLUS_BACK' });
+                if (closeBack > 0.004) add(v.voidedAt || '', -closeBack, `${label}: payment ${v.receiptNumber || ''} voided - ${r2w(closeBack).toFixed(2)} L.E. of the blanket close overpayment taken back from the customer general wallet`, v.receiptNumber || o.id, { kind: 'SURPLUS_BACK' });
             });
             ledger.filter(e => e && e.type === 'TRANSFER' && !e.accountStatusOnly && String(e.description || '').startsWith(`PO ${o.internalOrderNumber}: payment above the PO gross`))
                 .forEach(e => add(e.date, Number(e.amount) || 0, `${label}: paid above the PO gross, moved to the customer general wallet`, e.id, { kind: 'SURPLUS' }));
+            // R36 round 2 (calc G2): the overpayment a blanket close moved to the customer general wallet, on the close date
+            ledger.filter(e => e && e.type === 'TRANSFER' && !e.accountStatusOnly && e.orderId === o.id && String(e.description || '').startsWith(`Blanket close ${o.internalOrderNumber}: overpayment`))
+                .forEach(e => add(e.date, Number(e.amount) || 0, `${label}: blanket close - overpayment moved to the customer general wallet`, e.id, { kind: 'SURPLUS' }));
         });
         ledger.forEach(e => {
             if (!e) return;
@@ -7773,10 +7908,34 @@ const computeStatement = (db, kind, id, from, to, tzMin) => {
         });
         ledger.forEach(e => { if (e && e.type === 'OPENING' && e.accountKey === `AP:${sup.id}`) add(e.date, Number(e.amount) || 0, e.description || 'Opening balance', e.id, { kind: 'OPENING' }); });
     }
-    const withDay = mv.map(m => ({ ...m, day: accStDay(m.date, tzMin) }));
+    let withDay = mv.map(m => ({ ...m, day: accStDay(m.date, tzMin) }));
+    // R36 round 2 (calc G2): a customer's receivable never goes below 0 (AR = max(0, owed - paid) per customer, plus AR openings):
+    // money paid above what the customer owes is customer credit, not a negative receivable. The dated rows follow the same rule: at
+    // the end of each day on which the rows would take the balance below 0 (or use such credit up), one row 'customer credit' is
+    // added, so every running balance at a day's end is the receivable of that day and the rows add up from the opening to the
+    // closing (no undated part from the 0 floor). Openings stay outside the floor, as in AR.
+    if (kind === 'customer') {
+        const isDated = withDay.filter(m => m.day).map((m, i) => ({ m, i })).sort((x, y) => String(x.m.date).localeCompare(String(y.m.date)) || (x.i - y.i)).map(x => x.m);
+        const out = [];
+        let raw = 0, shown = 0, dayRaw = 0;
+        for (let k = 0; k < isDated.length; k++) {
+            const m = isDated[k];
+            out.push(m);
+            if (m.kind !== 'OPENING') { raw = r2w(raw + m.amount); dayRaw = r2w(dayRaw + m.amount); }
+            const last = k === isDated.length - 1 || isDated[k + 1].day !== m.day;
+            if (!last) continue;
+            const want = Math.max(0, raw);
+            const adj = r2w(want - shown - dayRaw);
+            if (Math.abs(adj) > 0.004) out.push({ date: m.date, day: m.day, amount: adj, kind: 'CREDIT', ref: '', description: adj > 0
+                ? `Paid above what the customer owes: ${adj.toFixed(2)} kept as customer credit (the receivable does not go below 0)`
+                : `Covered by the customer's credit from earlier payments: ${(-adj).toFixed(2)}` });
+            shown = want; dayRaw = 0;
+        }
+        withDay = out.concat(withDay.filter(m => !m.day));
+    }
     const dated = withDay.filter(m => m.day);
     const sumOf = (arr) => r2w(arr.reduce((t, m) => t + m.amount, 0));
-    const inRange = dated.filter(m => m.day >= from && m.day <= to).sort((x, y) => String(x.date).localeCompare(String(y.date)));
+    const inRange = dated.map((m, i) => ({ m, i })).filter(x => x.m.day >= from && x.m.day <= to).sort((x, y) => String(x.m.date).localeCompare(String(y.m.date)) || (x.i - y.i)).map(x => x.m);
     const closing = r2w(current - sumOf(dated.filter(m => m.day > to)));
     const debit = r2w(inRange.filter(m => m.amount > 0).reduce((t, m) => t + m.amount, 0));
     const credit = r2w(inRange.filter(m => m.amount < 0).reduce((t, m) => t - m.amount, 0));
@@ -8584,6 +8743,20 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 const nowIso = new Date().toISOString();
                 const todayDate = nowIso.split('T')[0];
 
+                // R36 round 2 (calc G5): the rollback moves the order date to today; the date and value before it (and, for a reopened
+                // cancelled order, the cancel date) are kept so the customer statement can date the order value, the cancel and the
+                // reopen on their own days (a closed month keeps its figures). Server-owned (the generic order edit cannot write it).
+                const movedLEOf = (o) => (o.paymentMovedToWalletLE !== undefined && o.paymentMovedToWalletLE !== null && Number.isFinite(Number(o.paymentMovedToWalletLE))) ? Number(o.paymentMovedToWalletLE) : (Number(o.paymentMovedToWallet) || 0) * orderFxAP(o);
+                {
+                    const wasRejected = rollbackOld.status === OrderStatus.REJECTED;
+                    const rejLog = wasRejected ? (rollbackOld.logs || []).filter(l => l && String(l.message || '').startsWith('ORDER REJECTED')).slice(-1)[0] : null;
+                    const fxR = orderFxAP(rollbackOld);
+                    const comR = rollbackOld.blanketOrder ? 0 : r2w(r2w(orderCommitmentGrossAP(rollbackOld) - (rollbackOld.appliesWithholdingTax ? orderWhtAmountAP(rollbackOld) : 0)) * fxR);
+                    order.reopenHistory = Array.isArray(order.reopenHistory) ? order.reopenHistory : [];
+                    order.reopenHistory.push({ previousOrderDate: rollbackOld.orderDate || rollbackOld.dataEntryTimestamp || null, previousCommittedLE: comR, wasCancelled: wasRejected,
+                        cancelledAt: wasRejected ? ((rejLog && rejLog.timestamp) || rollbackOld.rejectedAt || null) : null, reopenedAt: nowIso, user,
+                        movedBeforeLE: wasRejected ? r2w(movedLEOf(rollbackOld)) : 0, leftAfterLE: 0 });
+                }
                 order.status = OrderStatus.LOGGED;
                 order.dataEntryTimestamp = nowIso;
                 order.orderDate = todayDate;
@@ -8761,6 +8934,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     }
                 }
                 const orderTypeDesc = order.blanketOrder ? 'Blanket Order' : 'Standard Order';
+                { const hR = Array.isArray(order.reopenHistory) ? order.reopenHistory[order.reopenHistory.length - 1] : null; if (hR && hR.wasCancelled) hR.leftAfterLE = r2w(movedLEOf(order)); } // R36 round 2 (calc G5)
                 order.logs.push(createAuditLog(`Rollback to Logged (${orderTypeDesc}): SLA reset from scratch, BoM components and cost sheets cleared. Reason: ${payload?.reason || 'Manual rollback'}`, order.status, user));
 
                 // Notification for Rollback
@@ -9782,6 +9956,19 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
             }
 
             case 'cancel-payment':
+                // R36 round 2 (validation 1, G5): the Void window names one payment (receipt and amount). When the caller sends that
+                // receipt (the screen always does) the payment at the index must still be that payment; if another user voided or
+                // changed a payment meanwhile the void is refused and nothing changes (a void never hits a payment nobody chose).
+                if (payload && payload.receiptNumber !== undefined && payload.receiptNumber !== null) {
+                    const want = String(payload.receiptNumber).trim();
+                    const atIdx = order.payments && order.payments[payload.index];
+                    const amtOk = !(payload.amount !== undefined && payload.amount !== null && payload.amount !== '' && atIdx && Math.abs((Number(atIdx.amount) || 0) - (Number(payload.amount) || 0)) > 0.004);
+                    if (!atIdx || String(atIdx.receiptNumber || '').trim() !== want || !amtOk) {
+                        const now = (order.payments || []).findIndex(p => p && want && String(p.receiptNumber || '').trim() === want);
+                        const state = now >= 0 && now === Number(payload.index) ? `its amount changed` : now >= 0 ? `it is still on the order, at another position` : `it is no longer on the order (already voided or removed)`;
+                        throw new Error(`Refused: the payment shown in this window (${want || 'no receipt'}) changed since the window was opened - ${state}. Nothing was voided. Close the window and open the payment history again. / مرفوض: تغيّرت الدفعة المعروضة في هذه النافذة (${want || 'بدون إيصال'}) منذ فتحها، ولم يتم إلغاء أي دفعة. أغلق النافذة وافتح سجل الدفعات من جديد.`);
+                    }
+                }
                 if (!order.payments || !order.payments[payload.index]) throw new Error("Payment index not found");
                 // R34 round 8 (validator 7, defect 1): a wallet-transfer row (money moved between the customer's own accounts, no cash)
                 // is never voided: a void would drop the PO money without giving it back to the source wallet (transfer in) or bring
@@ -10024,7 +10211,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 const poBeforeVoid = poWalletOf();
                 order.payments.splice(payload.index, 1);
                 order.voidedPayments = Array.isArray(order.voidedPayments) ? order.voidedPayments : [];
-                order.voidedPayments.push({ receiptNumber: removed.receiptNumber || null, date: removed.date || order.orderDate || null, memo: removed.memo || null, amount: Number(removed.amount) || 0, amountLE: r2w(vPlan.pvLE), cashLE: r2w(vPlan.c), walletLE: r2w(vPlan.w), voidedAt: new Date().toISOString(), user, reason: payload.reason || 'Correction' });
+                order.voidedPayments.push({ receiptNumber: removed.receiptNumber || null, date: removed.date || order.orderDate || null, memo: removed.memo || null, amount: Number(removed.amount) || 0, amountLE: r2w(vPlan.pvLE), cashLE: r2w(vPlan.c), walletLE: r2w(vPlan.w), voidedAt: new Date().toISOString(), user, reason: payload.reason || 'Correction', surplusBackLE: 0 }); // R36 round 2: surplusBackLE / closeTakeBackLE set below
                 if (closedTakeBack) {
                     const { rootC, custC, backLE, keepLE, keepOC } = closedTakeBack;
                     custC.walletBalances = custC.walletBalances || {};
@@ -10032,6 +10219,8 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     custC.walletBalance = r2w((Number(custC.walletBalance) || 0) - backLE);
                     rootC.surplusMovedToWallet = keepOC;
                     rootC.surplusMovedToWalletLE = keepLE;
+                    // R36 round 2 (calc G1): the close overpayment this void took back, dated by the void (customer statement row)
+                    { const vpC = order.voidedPayments[order.voidedPayments.length - 1]; if (vpC) { vpC.closeTakeBackLE = r2w(backLE); vpC.closeRootId = rootC.id; } }
                     const msgC = `Payment voided on closed blanket contract ${rootC.internalOrderNumber}${order !== rootC ? ` (call-off ${order.internalOrderNumber})` : ''}: ${backLE.toFixed(2)} L.E. of the close overpayment taken back from the customer general wallet.`;
                     order.logs.push(createAuditLog(msgC, order.status, user));
                     if (order !== rootC) { rootC.logs = rootC.logs || []; rootC.logs.push(createAuditLog(msgC, rootC.status, user)); }
@@ -10050,6 +10239,8 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 // R34 round 5 (item 4): in L.E. the surplus kept is what the PO still holds above its gross in L.E.
                 if (vPlan.backSOC > 0.004 && custV) {
                     takeGeneral(vPlan.backSLE);
+                    // R36 round 2 (calc G1): the surplus this void took back from the general wallet, dated by the void (customer statement row)
+                    { const vpS = order.voidedPayments[order.voidedPayments.length - 1]; if (vpS) vpS.surplusBackLE = r2w((Number(vpS.surplusBackLE) || 0) + vPlan.backSLE); }
                     order.surplusMovedToWallet = vPlan.keepSOC;
                     order.surplusMovedToWalletLE = vPlan.keepSLE;
                     order.logs.push(createAuditLog(`Payment voided: ${vPlan.backSOC.toFixed(2)} ${curVd}${curVd !== 'L.E.' ? ` (${vPlan.backSLE.toFixed(2)} L.E.)` : ''} of the surplus taken back from the customer general wallet.`, order.status, user));
@@ -11018,7 +11209,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
 
         db.orders[index] = order;
         // R35 round 2 (G3): dated display-only rows for wallet changes this action made without a money row of its own
-        accStJournalWrite(db, accStBefore, order.customerName, { what: `${action} on PO ${order.internalOrderNumber || order.id}`, orderId: order.id, poNumber: order.internalOrderNumber, outside: action === 'cancel-payment' ? 'Bank Account' : '' }, user);
+        accStJournalWrite(db, accStBefore, order.customerName, { what: `${action} on PO ${order.internalOrderNumber || order.id}`, action, orderId: order.id, poNumber: order.internalOrderNumber, outside: action === 'cancel-payment' ? 'Bank Account' : '' }, user);
         if (writeDb(db, getDbPath(req))) {
             res.json(order);
         } else {

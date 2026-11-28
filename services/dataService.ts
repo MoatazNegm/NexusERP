@@ -1006,8 +1006,10 @@ class DataService {
     return this.dispatchAction(id, 'void-invoice', { reason });
   }
 
-  async cancelPayment(id: string, index: number, reason: string) {
-    return this.dispatchAction(id, 'cancel-payment', { index, reason });
+  // R36 round 2 (G5): the receipt and amount of the payment the Void window shows go with the index; the server refuses the void when
+  // the payment at that index is no longer that payment (another user voided one meanwhile).
+  async cancelPayment(id: string, index: number, reason: string, receiptNumber?: string, amount?: number) {
+    return this.dispatchAction(id, 'cancel-payment', { index, reason, ...(receiptNumber !== undefined ? { receiptNumber } : {}), ...(amount !== undefined ? { amount } : {}) });
   }
 
   async revertInvoicedOrderToSourcing(id: string, reason: string) {

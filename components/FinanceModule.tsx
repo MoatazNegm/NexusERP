@@ -3474,7 +3474,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
           break;
         }
         case 'cancelInvoice': await dataService.cancelInvoice(decisionModal.entityId, comment); break;
-        case 'cancelPayment': await dataService.cancelPayment(decisionModal.entityId, decisionModal.extraData.index, comment); break;
+        case 'cancelPayment': await dataService.cancelPayment(decisionModal.entityId, decisionModal.extraData.index, comment, decisionModal.extraData.receiptNumber ?? '', Number(decisionModal.extraData.amount)); break; // R36 round 2 (G5)
         case 'revertToSourcing': await dataService.revertInvoicedOrderToSourcing(decisionModal.entityId, comment); break;
       }
       await fetchData();
@@ -8370,7 +8370,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
               const report = (): { meta: ReportMeta; table: ReportTable } => ({
                 meta: {
                   company: config.settings.companyName || 'Nexus ERP', title: isAr ? 'سجل العمليات المالية' : 'Financial operations log',
-                  account: historyType ? typeLabel(historyType) : (isAr ? 'كل الأنواع' : 'All types'),
+                  account: historyType ? typeLabel(historyType) : (isAr ? 'كل الأنواع' : 'All types'), accountLabel: isAr ? 'النوع' : 'Type', landscape: true, // R36 round 2 (W1, W2)
                   range: (historyFrom || historyTo) && !rangeErr ? `${historyFrom || '…'} → ${historyTo || '…'}` : (isAr ? 'كل التواريخ' : 'All dates'),
                   printedBy: currentUser?.username || '', isAr, lines: historySearch.trim() ? [`${isAr ? 'البحث' : 'Search'}: ${historySearch.trim()}`] : [],
                 },
@@ -9024,7 +9024,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
               </div>
             </div>
 
-            {errorMsg && <div className="mb-6 p-4 bg-rose-50 text-rose-600 rounded-2xl text-xs font-bold border border-rose-100 flex items-center gap-3 animate-pulse"><i className="fa-solid fa-circle-exclamation"></i>{errorMsg}</div>}
+            {errorMsg && <div data-testid="decision-error" className="mb-6 p-4 bg-rose-50 text-rose-600 rounded-2xl text-xs font-bold border border-rose-100 flex items-center gap-3 animate-pulse"><i className="fa-solid fa-circle-exclamation"></i>{errorMsg}</div>}
 
             {decisionModal.type === 'payment' ? (() => {
               const paymentOrder = orders.find(o => o.id === decisionModal.entityId);

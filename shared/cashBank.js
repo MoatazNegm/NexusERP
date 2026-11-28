@@ -17,7 +17,10 @@ import { isInternalStockOrder, orderFxRate, paymentLE } from './orderMoney.js';
 const isInternalOrderCB = isInternalStockOrder;
 const fxCB = orderFxRate;
 const r2 = (x) => Math.round((Number(x) + Number.EPSILON) * 100) / 100;
-const isVoidRefund = (e) => Boolean(e.voidOfPayment) || String(e.description || '').startsWith('Payment VOIDED');
+// R36 round 2 (G2): a void's ledger rows carry voidOfPayment; rows written before that flag existed are read by the words 'Payment VOIDED'
+// at the start of the description. The generic ledger POST / PUT can neither write nor add / remove those words (server.js
+// ledgerCreateRefusal / ledgerLockRefusal), so an edit of the description never moves Cash / Bank.
+const isVoidRefund = (e) => Boolean(e.voidOfPayment) || (['REFUND', 'DEDUCTION'].includes(String(e.type || '').toUpperCase()) && String(e.description || '').startsWith('Payment VOIDED'));
 
 export const computeCashBank = (orders = [], ledger = [], supplierPayments = []) => {
     const led = Array.isArray(ledger) ? ledger : [];
