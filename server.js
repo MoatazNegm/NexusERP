@@ -7548,12 +7548,17 @@ const computeAccountStatus = (db, from, to, tzMin, query) => {
         const paid = r2w(inRange.filter(m => m.amount < 0).reduce((s, m) => s - m.amount, 0));
         const closing = r2w(a.balance - after);
         const opening = r2w(closing - entered + paid);
+        // R36 item A (finance user request 2026-11-28): running balance after each movement, in date order (the order of the list):
+        // opening + the movements up to and including this one. The last one equals 'closing' (opening + entered - paid). No new figure:
+        // it is the same opening and the same movements, added up row by row.
+        let run = opening;
+        const balances = inRange.map(m => { run = r2w(run + m.amount); return run; });
         return {
             key: a.key, group: a.group, kind: a.kind, walletType: a.walletType, label: a.label, labelAr: a.labelAr,
             customerName: a.customerName, supplierName: a.supplierName, orderNumber: a.orderNumber, customerReference: a.customerReference, projectName: a.projectName,
             currentBalance: a.balance, openingBalance: opening, entered, paid, net: r2w(entered - paid), closingBalance: closing,
             movementCount: inRange.length, undated: r2w(a.balance - sumOf(dated)),
-            movements: inRange.map(m => ({ date: m.date, day: m.day, amount: m.amount, entered: m.amount > 0 ? m.amount : 0, paid: m.amount < 0 ? r2w(-m.amount) : 0, source: m.source, description: m.description, ref: m.ref }))
+            movements: inRange.map((m, i) => ({ date: m.date, day: m.day, amount: m.amount, entered: m.amount > 0 ? m.amount : 0, paid: m.amount < 0 ? r2w(-m.amount) : 0, balance: balances[i], source: m.source, description: m.description, ref: m.ref }))
         };
     });
     return list;

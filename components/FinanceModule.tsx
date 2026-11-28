@@ -6505,7 +6505,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
       ) : activeTab === 'financial_position' ? (
         <FinancialPositionView refreshKey={refreshKey} />
       ) : activeTab === 'account_status' ? (
-        <AccountStatusView refreshKey={refreshKey} />
+        <AccountStatusView refreshKey={refreshKey} companyName={config.settings.companyName} printedBy={currentUser?.username} />
       ) : activeTab !== 'ledger' && activeTab !== 'history' && activeTab !== 'contracts' && activeTab !== 'customer_wallets' && activeTab !== 'blanket_history' && activeTab !== 'stock_orders' ? (
       <div className="space-y-4">
         {activeTab === 'orders' && (

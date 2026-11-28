@@ -4,6 +4,7 @@ import { useLanguage } from '../contexts/LanguageContext';
 import { DashboardCard } from './DashboardCard';
 import { accountMatches } from '../shared/accountSearch';
 import { useTableSort, SortTh, asDate } from './useTableSort';
+import { printReport, exportReportExcel, ReportMeta, ReportTable, fileStamp } from '../utils/reportExport';
 
 // R34 (user order 2026-11-08): Finance "Initial Balances" tab, Finance "Balances & Stock Value" report and the
 // Dashboard cards. Figures come from GET /api/v1/finance/position (server computes every account and the stock value).
@@ -611,7 +612,7 @@ export const FinancialPositionView: React.FC<{ refreshKey?: number }> = ({ refre
 // --- Finance > Account Status (R35, user order 2026-11-15) ---
 // Per money account: opening balance before the range, Entered (money in), Paid (money out) and the balance at the end of the
 // range; default range = the current month; search by any part of the account name (English, Arabic or any other language).
-interface StatusMove { date: string; day: string; amount: number; entered: number; paid: number; source: string; description: string; ref: string }
+interface StatusMove { date: string; day: string; amount: number; entered: number; paid: number; balance?: number; source: string; description: string; ref: string }
 interface StatusAccount { key: string; group: Account['group']; walletType?: string; label: string; labelAr: string; customerName?: string; supplierName?: string; orderNumber?: string; customerReference?: string; projectName?: string; currentBalance: number; openingBalance: number; entered: number; paid: number; net: number; closingBalance: number; movementCount: number; undated: number; movements: StatusMove[] }
 
 const pad2 = (n: number) => String(n).padStart(2, '0');
@@ -620,7 +621,7 @@ export const currentMonthRange = (d = new Date()) => {
   return { from: `${y}-${pad2(m + 1)}-01`, to: `${y}-${pad2(m + 1)}-${pad2(new Date(y, m + 1, 0).getDate())}` };
 };
 
-export const AccountStatusView: React.FC<{ refreshKey?: number }> = ({ refreshKey }) => {
+export const AccountStatusView: React.FC<{ refreshKey?: number; companyName?: string; printedBy?: string }> = ({ refreshKey, companyName, printedBy }) => {
   const { language } = useLanguage();
   const isAr = language === 'ar';
   const cur = useCur();
@@ -673,11 +674,68 @@ export const AccountStatusView: React.FC<{ refreshKey?: number }> = ({ refreshKe
   const undatedNote = (u: number) => isAr ? `يشمل ${fmt(u)} ${cur} بدون حركة مؤرخة (ضمن رصيد أول الفترة)` : `Includes ${fmt(u)} ${cur} with no dated movement (in the opening balance)`;
   const money = (n: number, cls = 'text-slate-800') => <span className={n < 0 ? 'text-rose-600' : cls}>{fmt(n)} {cur}</span>;
   const movesWord = (n: number) => isAr ? 'حركة' : (n === 1 ? 'movement' : 'movements');
+  // R36 item A (finance user request 2026-11-28): print and Excel of the list and of one account (a dated account statement with a
+  // running balance). The rows are the screen figures: the same accounts in the same order, the same opening / entered / paid /
+  // balance at end, the same movements in date order; the running balance is the server's (opening + the movements up to that row).
+  // Only the printed list adds a totals line, the plain sum of the rows shown.
+  const rr2 = (x: number) => Math.round((Number(x) + Number.EPSILON) * 100) / 100;
+  const rangeText = data ? `${data.from} → ${data.to}` : `${applied.from} → ${applied.to}`;
+  const metaFor = (title: string, account?: string): ReportMeta => ({ company: companyName || 'Nexus ERP', title, account, range: rangeText, printedBy: printedBy || '', isAr });
+  const listTitle = isAr ? 'حالة الحسابات' : 'Account Status';
+  const stmtTitle = isAr ? 'كشف حساب' : 'Account statement';
+  const listTable = (): ReportTable => {
+    const tot = (f: (a: StatusAccount) => number) => rr2(sortedShown.reduce((s, a) => s + (Number(f(a)) || 0), 0));
+    return {
+      sheetName: isAr ? 'الحسابات' : 'Accounts',
+      columns: [{ label: isAr ? 'الحساب' : 'Account' }, { label: isAr ? 'المجموعة' : 'Group' }, { label: isAr ? 'رصيد أول الفترة' : 'Opening balance', align: 'end' },
+        { label: isAr ? 'وارد' : 'Entered (in)', align: 'end' }, { label: isAr ? 'منصرف' : 'Paid (out)', align: 'end' }, { label: isAr ? 'رصيد آخر الفترة' : 'Balance at end', align: 'end' },
+        { label: isAr ? 'عدد الحركات' : 'Movements', align: 'end', money: false }],
+      rows: sortedShown.map(a => [name(a) + (a.customerReference ? ` (${isAr ? 'أمر شراء العميل' : 'Customer PO'}: ${a.customerReference})` : ''), asGroupLabel(a.group), a.openingBalance, a.entered, a.paid, a.closingBalance, a.movementCount]),
+      footer: sortedShown.length ? [[isAr ? `الإجمالي (${sortedShown.length} حساب)` : `Total (${sortedShown.length} accounts shown)`, '', tot(a => a.openingBalance), tot(a => a.entered), tot(a => a.paid), tot(a => a.closingBalance), tot(a => a.movementCount)]] : [],
+      emptyText: isAr ? 'لا توجد حسابات مطابقة' : 'No matching accounts',
+    };
+  };
+  const stmtColumns = [{ label: isAr ? 'التاريخ' : 'Date' }, { label: isAr ? 'البيان' : 'Description' }, { label: isAr ? 'وارد' : 'Entered', align: 'end' as const },
+    { label: isAr ? 'منصرف' : 'Paid', align: 'end' as const }, { label: isAr ? 'الرصيد' : 'Balance', align: 'end' as const }];
+  const stmtRows = (a: StatusAccount) => {
+    const rows: (string | number | null)[][] = [[data?.from || applied.from, isAr ? 'رصيد أول الفترة' : 'Opening balance', null, null, a.openingBalance]];
+    if (!a.movements.length) rows.push(['', isAr ? 'لا توجد حركات في هذه الفترة' : 'No movements in this range', null, null, null]);
+    a.movements.forEach(m => rows.push([m.day, m.description, m.entered || null, m.paid || null, m.balance ?? null]));
+    return rows;
+  };
+  const stmtTable = (a: StatusAccount, heading?: string): ReportTable => ({
+    heading, sheetName: name(a), columns: stmtColumns, rows: stmtRows(a),
+    footer: [[data?.to || applied.to, isAr ? 'رصيد آخر الفترة' : 'Balance at end', a.entered, a.paid, a.closingBalance]],
+  });
+  const printList = () => printReport(metaFor(listTitle), [listTable()]);
+  const excelList = () => {
+    // sheet 1: the list; sheet 2: every shown account's statement one after the other (account name on each line)
+    const all: (string | number | null)[][] = [];
+    sortedShown.forEach(a => stmtRows(a).concat([[data?.to || applied.to, isAr ? 'رصيد آخر الفترة' : 'Balance at end', a.entered, a.paid, a.closingBalance]]).forEach(r => all.push([name(a), ...r])));
+    const moves: ReportTable = { sheetName: isAr ? 'الحركات' : 'Movements', columns: [{ label: isAr ? 'الحساب' : 'Account' }, ...stmtColumns], rows: all };
+    exportReportExcel(`account-status_${fileStamp(rangeText)}.xlsx`, metaFor(listTitle), [listTable(), moves]);
+  };
+  const printAccount = (a: StatusAccount) => printReport(metaFor(stmtTitle, name(a)), [stmtTable(a)]);
+  const excelAccount = (a: StatusAccount) => exportReportExcel(`account-statement_${fileStamp(name(a))}_${fileStamp(rangeText)}.xlsx`, metaFor(stmtTitle, name(a)), [stmtTable(a)]);
+  const actBtn = 'px-4 py-2 min-h-[40px] rounded-xl text-[10px] font-black uppercase tracking-widest inline-flex items-center justify-center gap-2 transition-all';
+  const StatementActions: React.FC<{ a: StatusAccount }> = ({ a }) => (
+    <div className="flex flex-wrap items-center gap-2 mb-2" data-testid={`as-stmt-actions-${a.key}`}>
+      <span className="text-[10px] font-black text-slate-500 uppercase tracking-widest" data-testid={`as-stmt-open-${a.key}`}>{isAr ? 'رصيد أول الفترة' : 'Opening balance'}: {money(a.openingBalance, 'text-slate-700')}</span>
+      <span className="text-[10px] font-black text-slate-500 uppercase tracking-widest" data-testid={`as-stmt-close-${a.key}`}>{isAr ? 'رصيد آخر الفترة' : 'Balance at end'}: {money(a.closingBalance, 'text-slate-700')}</span>
+      <span className="flex-1"></span>
+      <button onClick={(e) => { e.stopPropagation(); printAccount(a); }} data-testid={`as-print-account-${a.key}`} className={`${actBtn} bg-slate-900 text-white hover:bg-black`}>
+        <i className="fa-solid fa-print"></i> {isAr ? 'طباعة كشف الحساب' : 'Print this account'}
+      </button>
+      <button onClick={(e) => { e.stopPropagation(); excelAccount(a); }} data-testid={`as-excel-account-${a.key}`} className={`${actBtn} bg-emerald-600 text-white hover:bg-emerald-700`}>
+        <i className="fa-solid fa-file-excel"></i> Excel
+      </button>
+    </div>
+  );
   // R35 round 2 (validator 1 G4): a PO wallet also shows the customer's own PO reference (searchable as well)
   const refLine = (a: StatusAccount, tid: string) => a.customerReference ? <div className="text-[10px] font-bold text-slate-500 break-words mt-0.5" data-testid={tid}>{isAr ? 'أمر شراء العميل' : 'Customer PO'}: {a.customerReference}</div> : null;
   // R35 round 2 (validator 1 G6): on phones / tablets (cards) each movement is stacked: date and amount on one line, the description
   // below, so Entered / Paid are readable without a sideways swipe inside the card.
-  const MovesStacked: React.FC<{ a: StatusAccount }> = ({ a }) => (
+  const MovesStacked: React.FC<{ a: StatusAccount }> = ({ a }) => (<><StatementActions a={a} />{
     a.movements.length === 0 ? (
       <div className="text-[10px] font-bold text-slate-300 italic uppercase" data-testid={`as-moves-empty-${a.key}`}>{isAr ? 'لا توجد حركات في هذه الفترة' : 'No movements in this range'}</div>
     ) : (
@@ -691,13 +749,14 @@ export const AccountStatusView: React.FC<{ refreshKey?: number }> = ({ refreshKe
                 : <span className="text-xs font-black text-rose-600 whitespace-nowrap">{isAr ? 'منصرف' : 'Paid'} {fmt(m.paid)}</span>}
             </div>
             <div className="text-[11px] font-bold text-slate-700 break-words">{m.description}</div>
+            {m.balance !== undefined && <div className="text-[10px] font-bold text-slate-500 whitespace-nowrap" data-testid={`as-cmove-bal-${a.key}-${i}`}>{isAr ? 'الرصيد' : 'Balance'} {money(m.balance, 'text-slate-600')}</div>}
           </li>
         ))}
       </ul>
     )
-  );
+  }</>);
 
-  const Moves: React.FC<{ a: StatusAccount }> = ({ a }) => (
+  const Moves: React.FC<{ a: StatusAccount }> = ({ a }) => (<><StatementActions a={a} />{
     a.movements.length === 0 ? (
       <div className="text-[10px] font-bold text-slate-300 italic uppercase" data-testid={`as-moves-empty-${a.key}`}>{isAr ? 'لا توجد حركات في هذه الفترة' : 'No movements in this range'}</div>
     ) : (
@@ -709,6 +768,7 @@ export const AccountStatusView: React.FC<{ refreshKey?: number }> = ({ refreshKe
               <SortTh sorter={asSort} table={`asMoves-${a.key}`} col="description" className="px-4 py-3">{isAr ? 'البيان' : 'Description'}</SortTh>
               <SortTh sorter={asSort} table={`asMoves-${a.key}`} col="entered" className="px-4 py-3 text-end">{isAr ? 'وارد' : 'Entered'}</SortTh>
               <SortTh sorter={asSort} table={`asMoves-${a.key}`} col="paid" className="px-4 py-3 text-end">{isAr ? 'منصرف' : 'Paid'}</SortTh>
+              <th className="px-4 py-3 text-end" title={isAr ? 'الرصيد بعد الحركة (بترتيب التاريخ)' : 'Balance after the movement (in date order)'}>{isAr ? 'الرصيد' : 'Balance'}</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-50">
@@ -720,13 +780,14 @@ export const AccountStatusView: React.FC<{ refreshKey?: number }> = ({ refreshKe
                 <td className="px-4 py-3 text-xs font-bold text-slate-700 break-words">{m.description}</td>
                 <td className="px-4 py-3 text-end text-xs font-black text-emerald-600 whitespace-nowrap">{m.entered ? fmt(m.entered) : '-'}</td>
                 <td className="px-4 py-3 text-end text-xs font-black text-rose-600 whitespace-nowrap">{m.paid ? fmt(m.paid) : '-'}</td>
+                <td className="px-4 py-3 text-end text-xs font-black whitespace-nowrap" data-testid={`as-move-bal-${a.key}`}>{m.balance !== undefined ? money(m.balance) : '-'}</td>
               </tr>
             ))}
           </tbody>
         </table>
       </div>
     )
-  );
+  }</>);
 
   const dateInput = (value: string, onChange: (v: string) => void, label: string, testid: string) => (
     <label className="flex flex-col gap-1 min-w-0">
@@ -764,6 +825,14 @@ export const AccountStatusView: React.FC<{ refreshKey?: number }> = ({ refreshKe
           <button onClick={() => { setFrom(month.from); setTo(month.to); setApplied({ from: month.from, to: month.to }); }} data-testid="as-month"
             className="px-5 py-3 min-h-[44px] bg-slate-100 text-slate-600 rounded-2xl text-[10px] font-black uppercase tracking-widest hover:bg-slate-200 transition-all inline-flex items-center justify-center gap-2 shrink-0">
             <i className="fa-solid fa-calendar-day"></i> {isAr ? 'الشهر الحالي' : 'This month'}
+          </button>
+          <button onClick={printList} disabled={!data} data-testid="as-print-list" title={isAr ? 'طباعة الحسابات المعروضة للفترة المطبقة' : 'Print the accounts shown for the applied range'}
+            className="px-5 py-3 min-h-[44px] bg-slate-900 text-white rounded-2xl text-[10px] font-black uppercase tracking-widest hover:bg-black transition-all inline-flex items-center justify-center gap-2 shrink-0 disabled:opacity-40">
+            <i className="fa-solid fa-print"></i> {isAr ? 'طباعة' : 'Print'}
+          </button>
+          <button onClick={excelList} disabled={!data} data-testid="as-excel-list" title={isAr ? 'تصدير الحسابات المعروضة وحركاتها إلى Excel' : 'Export the accounts shown and their movements to Excel'}
+            className="px-5 py-3 min-h-[44px] bg-emerald-600 text-white rounded-2xl text-[10px] font-black uppercase tracking-widest hover:bg-emerald-700 transition-all inline-flex items-center justify-center gap-2 shrink-0 disabled:opacity-40">
+            <i className="fa-solid fa-file-excel"></i> Excel
           </button>
           <div className="md:ml-auto w-full md:w-auto" data-testid="as-search-wrap">
             <div className="relative w-full xl:w-96">
