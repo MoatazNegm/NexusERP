@@ -15,7 +15,8 @@ import { useTableSort, SortTh, SortDiv, sortRows, asDate } from './useTableSort'
 import { extractCostSheetMetrics, extractCostSheetProjectMetrics } from './ProcurementModule';
 import { TaxClearancesView } from './TaxClearancesView';
 import { InitialBalancesView, FinancialPositionView, AccountStatusView } from './FinanceBalances';
-import { printReport, exportReportExcel, ReportMeta, ReportTable, fileStamp } from '../utils/reportExport';
+import { printReport, exportReportExcel, ReportMeta, ReportTable, fileStamp, stampOf } from '../utils/reportExport';
+import { computeOperationsLog, filterOperations, opsDay, OPS_TYPES, OPS_TYPE_LABELS, OPS_DIRECTION_LABELS } from '../shared/operationsLog';
 
 // v1.0001245: status columns sort by the rank of the shown label (workflow order), not by the raw code text.
 // Unknown codes go after the known ones; an empty status stays last (sortRows keeps empty values last).
@@ -1770,6 +1771,10 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [historySearch, setHistorySearch] = useState('');
+  // R36 item F: type filter and date range of the financial operations log
+  const [historyType, setHistoryType] = useState('');
+  const [historyFrom, setHistoryFrom] = useState('');
+  const [historyTo, setHistoryTo] = useState('');
   const [blanketHistorySearch, setBlanketHistorySearch] = useState('');
   const [customerWalletSearch, setCustomerWalletSearch] = useState('');
   const [projectWalletSearch, setProjectWalletSearch] = useState('');
@@ -8295,7 +8300,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                   {language === 'ar' ? 'سجل العمليات المالية' : 'Financial Transaction History'}
                 </div>
                 <div className="text-[10px] text-slate-500 font-bold uppercase mt-1">
-                  {language === 'ar' ? 'عرض للقراءة فقط لكافة الأنشطة والتغييرات المالية' : 'Read-only view of all financial activities and changes'}
+                  {language === 'ar' ? 'عرض للقراءة فقط لكل العمليات المالية، كل عملية مرة واحدة: دفعات العملاء وإلغاؤها، مدفوعات ومرتجعات الموردين، القيود اليدوية، الدفعات المقدمة والمردودات والتحويلات، الأرصدة الافتتاحية وسداد الضرائب، وأحداث الفواتير' : 'Read-only list of every money event, each once: customer payments and voids, supplier payments and refunds, manual ledger entries, advances, refunds and wallet transfers, opening balances and tax settlements, plus invoice events'}
                 </div>
                 <div className="text-[8px] text-slate-400 font-bold uppercase mt-1">
                   {language === 'ar' ? 'لا توجد أزرار تشغيلية - للعرض فقط' : 'No operational buttons - view only'}
@@ -8303,259 +8308,198 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
               </div>
             </div>
 
-            {/* Sorting Controls */}
-            <div className="flex gap-4 mb-6">
-              <div className="flex items-center gap-2">
-                <span className="text-xs font-bold text-slate-600 uppercase tracking-widest">
-                  {language === 'ar' ? 'ترتيب حسب:' : 'Sort by:'}
-                </span>
-                <select
-                  data-testid="history-sort-key"
-                  value={historySort.key}
-                  onChange={(e) => setHistorySort({ key: e.target.value, direction: historySort.direction })}
-                  className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm font-medium focus:border-blue-500 outline-none"
-                >
-                  <option value="timestamp">{t("finance.history.dateTime") || (language === 'ar' ? 'التاريخ والوقت' : 'Date / Time')}</option>
-                  <option value="orderNumber">{t("finance.history.poNumber") || (language === 'ar' ? 'رقم أمر الشراء' : 'PO Number')}</option>
-                  <option value="customerName">{t("finance.history.customer") || (language === 'ar' ? 'العميل' : 'Customer')}</option>
-                  <option value="type">{t("finance.history.transactionType") || (language === 'ar' ? 'نوع المعاملة' : 'Transaction Type')}</option>
-                  <option value="amount">{t("common.amount") || (language === 'ar' ? 'المبلغ' : "Amount")}</option>
-                  <option value="revenue">{t("finance.history.poRevenue") || (language === 'ar' ? 'إيراد أمر الشراء' : 'PO Revenue')}</option>
-                </select>
-                <button
-                  data-testid="history-sort-dir"
-                  onClick={() => setHistorySort({ ...historySort, direction: historySort.direction === 'asc' ? 'desc' : 'asc' })}
-                  className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm font-medium hover:bg-slate-100 transition-all"
-                >
-                  {historySort.direction === 'asc' ? '↑' : '↓'}
-                </button>
-              </div>
-            </div>
-
-            {/* Read-only Transaction History - No Operational Buttons */}
-            <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 mb-6">
-              <div className="flex items-center gap-3">
-                <div className="w-8 h-8 rounded-lg bg-amber-100 text-amber-600 flex items-center justify-center">
-                  <i className="fa-solid fa-info-circle"></i>
-                </div>
-                <div>
-                  <div className="text-sm font-bold text-amber-800 uppercase tracking-widest">
-                    {language === 'ar' ? 'عرض السجل (للقراءة فقط)' : 'Read-Only History View'}
-                  </div>
-                  <div className="text-xs text-amber-700 mt-1">
-                    {language === 'ar' ? 'يعرض هذا التبويب سجل المعاملات المالية فقط. لإدارة الطلبات، يرجى الانتقال إلى تبويب الطلبات أو الفوترة.' : 'This tab shows only financial transaction records. For order management, use the Orders or Billing Details tabs.'}
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <div className="space-y-4">
-              {(() => {
-                let allHistoryEntries = [];
-
-                // Collect order history entries (only financial transactions)
-                orders.forEach(o => {
-                  if (o.status === OrderStatus.REJECTED || o.customerName === 'Internal Stock' || (typeof o.customerReferenceNumber === 'string' && o.customerReferenceNumber.startsWith('STOCK-'))) return;
-                  // Include custom history entries (only payment-related)
-                  if (o.history && Array.isArray(o.history)) {
-                    o.history.forEach(entry => {
-                      // Only include payment history entries
-                      if (entry.type === 'payment') {
-                        allHistoryEntries.push({
-                          orderId: o.id,
-                          orderNumber: o.internalOrderNumber,
-                          customerReferenceNumber: o.customerReferenceNumber,
-                          customerName: o.customerName,
-                          orderStatus: o.status,
-                          ...entry
-                        });
-                      }
-                    });
-                  }
-
-                  // Include only financial transaction logs (payments, invoices, authorizations)
-                  if (o.logs && Array.isArray(o.logs)) {
-                    o.logs.forEach(log => {
-                      const message = log.message || '';
-
-                      // Only include pure financial transactions - payments, invoices, and finance authorizations
-                      const isFinancialTransaction =
-                        (message.includes('Payment of') && message.includes('recorded')) ||
-                        (message.includes('Official Tax Invoice Generated')) ||
-                        (message.includes('Gov. E-Invoice requested') || message.includes('Gov. E-Invoice Attached')) ||
-                        (message.includes('Finance Partial Receipt for Dispatch')) ||
-                        (message.includes('Full payment reconciled')) ||
-                        (message.includes('Payment recorded:') && message.includes('L.E.'));
-
-                      if (isFinancialTransaction && !message.includes('[SYSTEM]') && !message.includes('[AUTO]')) {
-                        allHistoryEntries.push({
-                          orderId: o.id,
-                          orderNumber: o.internalOrderNumber,
-                          customerReferenceNumber: o.customerReferenceNumber,
-                          customerName: o.customerName,
-                          orderStatus: log.status || o.status,
-                          type: message.includes('Payment') ? 'payment' :
-                                message.includes('Invoice') ? 'invoice' :
-                                message.includes('Finance') ? 'authorization' :
-                                'transaction',
-                          message: message,
-                          timestamp: log.timestamp,
-                          user: log.user || 'System'
-                        });
-                      }
-                    });
-                  }
-
-                  // Include payments from the payments array (as separate entries)
-                  if (o.payments && Array.isArray(o.payments)) {
-                    o.payments.forEach((payment, idx) => {
-                      allHistoryEntries.push({
-                        orderId: o.id,
-                        orderNumber: o.internalOrderNumber,
-                        customerReferenceNumber: o.customerReferenceNumber,
-                        customerName: o.customerName,
-                        orderStatus: o.status,
-                        type: 'payment',
-                        amount: payment.amount,
-                        message: language === 'ar' ? `تم تسجيل دفعة: ${payment.amount.toLocaleString()} ${getOrderCurrency(o) === 'L.E.' ? 'ج.م' : getOrderCurrency(o)}` : `Payment recorded: ${payment.amount.toLocaleString()} ${getOrderCurrency(o)}`,
-                        timestamp: payment.date || new Date().toISOString(),
-                        user: payment.user || 'System',
-                        receiptNumber: payment.receiptNumber || `RCV-${o.internalOrderNumber ? o.internalOrderNumber.replace(/[^\w]/g, '').slice(-6) : '000000'}-${String(idx + 1).padStart(2, '0')}-${Date.now().toString().slice(-4)}`
-                      });
-                    });
-                  }
-                });
-
-                // Filter by search term if provided
-                if (historySearch.trim()) {
-                  const searchTerm = historySearch.trim().toLowerCase();
-                  allHistoryEntries = allHistoryEntries.filter(entry => {
-                    const searchableText = [
-                      entry.orderNumber || '',
-                      entry.customerReferenceNumber || '',
-                      entry.customerName || '',
-                      entry.orderStatus || '',
-                      entry.type || '',
-                      entry.message || '',
-                      entry.amount ? entry.amount.toString() : '',
-                      entry.receiptNumber || '',
-                      entry.user || '',
-                      new Date(entry.timestamp).toLocaleString()
-                    ].join(' ').toLowerCase();
-
-                    return searchableText.includes(searchTerm);
-                  });
+            {/* R36 item F (finance user request 2026-11-28): every money event ONCE (shared/operationsLog.js, the same list as
+                GET /api/v1/finance/operations-log), with a type filter, a date range (local day, both days included), print and Excel.
+                The 'Sort by' list keeps its own state (v1.0001247). */}
+            {(() => {
+              const isAr = language === 'ar';
+              const typeLabel = (ty: string) => (OPS_TYPE_LABELS[ty] || [ty, ty])[isAr ? 1 : 0];
+              const dirLabel = (d: string) => (OPS_DIRECTION_LABELS[d] || [d, d])[isAr ? 1 : 0];
+              const rangeErr = historyFrom && historyTo && historyFrom > historyTo ? (isAr ? `تاريخ البداية ${historyFrom} بعد تاريخ النهاية ${historyTo}` : `The start date ${historyFrom} is after the end date ${historyTo}`) : null;
+              let allHistoryEntries: any[] = filterOperations(computeOperationsLog({ orders, ledger: ledgerEntries, supplierPayments }), {
+                from: rangeErr ? '' : historyFrom, to: rangeErr ? '' : historyTo, types: historyType ? [historyType] : null,
+              }).map(r => ({ ...r, timestamp: r.date, message: r.description }));
+              if (historySearch.trim()) {
+                const searchTerm = historySearch.trim().toLowerCase();
+                allHistoryEntries = allHistoryEntries.filter(entry => [
+                  entry.orderNumber, entry.customerReference, entry.customerName, entry.supplierName, entry.orderStatus, entry.type, typeLabel(entry.type),
+                  entry.description, entry.reason, entry.fromAccount, entry.toAccount, entry.amount !== null && entry.amount !== undefined ? String(entry.amount) : '',
+                  entry.reference, entry.user, new Date(entry.date).toLocaleString()
+                ].join(' ').toLowerCase().includes(searchTerm));
+              }
+              const orderRevenue = (orderId: string) => {
+                const o = orders.find(x => x.id === orderId);
+                return o ? (o.items?.reduce((sum, item) => sum + (getItemEffectiveQty(item) * item.pricePerUnit * (1 + (item.taxPercent / 100))), 0) || 0) : 0;
+              };
+              const historyValue = (e: any): unknown => {
+                switch (historySort.key) {
+                  case 'orderNumber': return e.orderNumber;
+                  case 'customerName': return e.customerName || e.supplierName;
+                  case 'type': return typeLabel(e.type);
+                  case 'amount': return e.amount;
+                  case 'revenue': return e.orderId ? orderRevenue(e.orderId) : '';
+                  default: return asDate(e.timestamp);
                 }
-
-                // Sort based on the History tab's own sort selection.
-                // v1.0001247 (user report 2026-11-25): this list shared the Orders tab's sort state, so choosing a History sort
-                // key ('timestamp', 'orderNumber', ...) made the Orders headers sort on a field the orders do not have (no
-                // effect) and an Orders header key left History on its default; an invalid timestamp (NaN) or an amount kept as
-                // text broke the compare. It uses its own state and the shared sortRows rule now (empty last, stable ties).
-                const orderRevenue = (orderId: string) => {
-                  const o = orders.find(x => x.id === orderId);
-                  return o ? (o.items?.reduce((sum, item) =>
-                    sum + (getItemEffectiveQty(item) * item.pricePerUnit * (1 + (item.taxPercent / 100))), 0) || 0) : 0;
-                };
-                const historyValue = (e: any): unknown => {
-                  switch (historySort.key) {
-                    case 'orderNumber': return e.orderNumber;
-                    case 'customerName': return e.customerName;
-                    case 'type': return e.type;
-                    case 'amount': return e.amount;
-                    case 'revenue': return orderRevenue(e.orderId);
-                    default: return asDate(e.timestamp);
-                  }
-                };
-                allHistoryEntries = sortRows(allHistoryEntries, historyValue, historySort.direction);
-
-                if (allHistoryEntries.length === 0) {
-                  return (
-                    <div className="text-center py-20 text-slate-400 italic">
-                      <i className="fa-solid fa-receipt text-5xl mb-4 opacity-20"></i>
-                      <div className="text-sm font-bold uppercase tracking-widest">{language === 'ar' ? 'لم يتم العثور على معاملات مالية' : 'No financial transactions found'}</div>
-                      <div className="text-xs font-medium mt-2">{language === 'ar' ? 'ستظهر أنشطة المدفوعات والفواتير هنا' : 'Payment and invoice activities will appear here'}</div>
+              };
+              allHistoryEntries = sortRows(allHistoryEntries, historyValue, historySort.direction);
+              const cur = isAr ? 'ج.م' : 'L.E.';
+              const accountsOf = (e: any) => [e.fromAccount, e.toAccount].filter(Boolean).join(' → ');
+              const partyOf = (e: any) => [e.orderNumber, e.customerName || e.supplierName].filter(Boolean).join(' · ');
+              const sumDir = (d: string) => Math.round(allHistoryEntries.filter(e => e.direction === d && typeof e.amount === 'number').reduce((t, e) => t + e.amount, 0) * 100) / 100;
+              const report = (): { meta: ReportMeta; table: ReportTable } => ({
+                meta: {
+                  company: config.settings.companyName || 'Nexus ERP', title: isAr ? 'سجل العمليات المالية' : 'Financial operations log',
+                  account: historyType ? typeLabel(historyType) : (isAr ? 'كل الأنواع' : 'All types'),
+                  range: (historyFrom || historyTo) && !rangeErr ? `${historyFrom || '…'} → ${historyTo || '…'}` : (isAr ? 'كل التواريخ' : 'All dates'),
+                  printedBy: currentUser?.username || '', isAr, lines: historySearch.trim() ? [`${isAr ? 'البحث' : 'Search'}: ${historySearch.trim()}`] : [],
+                },
+                table: {
+                  sheetName: isAr ? 'سجل العمليات' : 'Operations',
+                  columns: [{ label: isAr ? 'التاريخ والوقت' : 'Date / time' }, { label: isAr ? 'النوع' : 'Type' }, { label: isAr ? 'الحساب / الحسابات' : 'Account(s)' },
+                    { label: isAr ? 'المبلغ' : 'Amount', align: 'end' }, { label: isAr ? 'الاتجاه' : 'Direction' }, { label: isAr ? 'المستخدم' : 'User' },
+                    { label: isAr ? 'المرجع' : 'Reference' }, { label: isAr ? 'الطلب / العميل / المورد' : 'Order / customer / supplier' }, { label: isAr ? 'البيان / السبب' : 'Description / reason' }],
+                  rows: allHistoryEntries.map(e => [isNaN(new Date(e.date).getTime()) ? String(e.date || '') : stampOf(new Date(e.date)), typeLabel(e.type) + (e.legacy ? (isAr ? ' (قديم)' : ' (old data)') : ''), accountsOf(e),
+                    typeof e.amount === 'number' ? e.amount : null, dirLabel(e.direction), e.user || '', e.reference || '', partyOf(e), [e.description, e.reason].filter(Boolean).join(' - ')]),
+                  footer: [['', isAr ? `عدد العمليات: ${allHistoryEntries.length}` : `Operations: ${allHistoryEntries.length}`, '', null, '', '', '', '', ''],
+                    ['', isAr ? 'إجمالي الوارد' : 'Total in', '', sumDir('in'), '', '', '', '', ''], ['', isAr ? 'إجمالي المنصرف' : 'Total out', '', sumDir('out'), '', '', '', '', '']],
+                  emptyText: isAr ? 'لم يتم العثور على معاملات مالية' : 'No financial transactions found',
+                },
+              });
+              const doPrint = () => { const r = report(); printReport(r.meta, [r.table]); };
+              const doExcel = () => { const r = report(); exportReportExcel(`operations-log_${fileStamp(r.meta.account || '')}_${fileStamp(r.meta.range || '')}.xlsx`, r.meta, [r.table]); };
+              const inputCls = 'px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm font-medium focus:border-blue-500 outline-none';
+              return (
+                <>
+                  {/* Sorting Controls */}
+                  <div className="flex flex-wrap gap-4 mb-6 items-end">
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs font-bold text-slate-600 uppercase tracking-widest">
+                        {language === 'ar' ? 'ترتيب حسب:' : 'Sort by:'}
+                      </span>
+                      <select data-testid="history-sort-key" value={historySort.key} onChange={(e) => setHistorySort({ key: e.target.value, direction: historySort.direction })} className={inputCls}>
+                        <option value="timestamp">{t("finance.history.dateTime") || (language === 'ar' ? 'التاريخ والوقت' : 'Date / Time')}</option>
+                        <option value="orderNumber">{t("finance.history.poNumber") || (language === 'ar' ? 'رقم أمر الشراء' : 'PO Number')}</option>
+                        <option value="customerName">{t("finance.history.customer") || (language === 'ar' ? 'العميل' : 'Customer')}</option>
+                        <option value="type">{t("finance.history.transactionType") || (language === 'ar' ? 'نوع المعاملة' : 'Transaction Type')}</option>
+                        <option value="amount">{t("common.amount") || (language === 'ar' ? 'المبلغ' : "Amount")}</option>
+                        <option value="revenue">{t("finance.history.poRevenue") || (language === 'ar' ? 'إيراد أمر الشراء' : 'PO Revenue')}</option>
+                      </select>
+                      <button data-testid="history-sort-dir" onClick={() => setHistorySort({ ...historySort, direction: historySort.direction === 'asc' ? 'desc' : 'asc' })}
+                        className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm font-medium hover:bg-slate-100 transition-all">
+                        {historySort.direction === 'asc' ? '↑' : '↓'}
+                      </button>
                     </div>
-                  );
-                }
+                    <label className="flex flex-col gap-1"><span className="text-[10px] font-black text-slate-500 uppercase tracking-widest">{isAr ? 'النوع' : 'Type'}</span>
+                      <select data-testid="history-type" value={historyType} onChange={e => setHistoryType(e.target.value)} className={inputCls}>
+                        <option value="">{isAr ? 'كل الأنواع' : 'All types'}</option>
+                        {OPS_TYPES.map(ty => <option key={ty} value={ty}>{typeLabel(ty)}</option>)}
+                      </select></label>
+                    <label className="flex flex-col gap-1"><span className="text-[10px] font-black text-slate-500 uppercase tracking-widest">{isAr ? 'من' : 'From'}</span>
+                      <input type="date" data-testid="history-from" value={historyFrom} onChange={e => setHistoryFrom(e.target.value)} className={inputCls} /></label>
+                    <label className="flex flex-col gap-1"><span className="text-[10px] font-black text-slate-500 uppercase tracking-widest">{isAr ? 'إلى' : 'To'}</span>
+                      <input type="date" data-testid="history-to" value={historyTo} onChange={e => setHistoryTo(e.target.value)} className={inputCls} /></label>
+                    <button data-testid="history-clear" onClick={() => { setHistoryType(''); setHistoryFrom(''); setHistoryTo(''); }} className="px-3 py-2 bg-slate-100 text-slate-600 rounded-lg text-xs font-bold hover:bg-slate-200">{isAr ? 'مسح الفلتر' : 'Clear'}</button>
+                    <span className="flex-1"></span>
+                    <button data-testid="history-print" onClick={doPrint} className="px-4 py-2 bg-slate-900 text-white rounded-lg text-xs font-black uppercase hover:bg-black inline-flex items-center gap-2"><i className="fa-solid fa-print"></i> {isAr ? 'طباعة' : 'Print'}</button>
+                    <button data-testid="history-excel" onClick={doExcel} className="px-4 py-2 bg-emerald-600 text-white rounded-lg text-xs font-black uppercase hover:bg-emerald-700 inline-flex items-center gap-2"><i className="fa-solid fa-file-excel"></i> Excel</button>
+                  </div>
+                  {rangeErr && <div className="mb-4 p-3 bg-rose-50 text-rose-600 rounded-xl text-xs font-bold border border-rose-100" data-testid="history-range-error">{rangeErr}</div>}
+                  <div className="mb-4 text-[10px] font-bold text-slate-500 uppercase tracking-widest" data-testid="history-summary">
+                    {isAr ? `العمليات: ${allHistoryEntries.length} · إجمالي الوارد ${sumDir('in').toLocaleString()} ج.م · إجمالي المنصرف ${sumDir('out').toLocaleString()} ج.م` : `Operations: ${allHistoryEntries.length} · total in ${sumDir('in').toLocaleString()} L.E. · total out ${sumDir('out').toLocaleString()} L.E.`}
+                  </div>
 
-                return allHistoryEntries.map((entry, idx) => {
-                  const order = orders.find(o => o.id === entry.orderId);
-                  return (
-                    <div key={`${entry.orderId}-${entry.timestamp}-${idx}`} data-testid="finance-history-entry" data-order-number={entry.orderNumber || ''} data-amount={entry.amount ?? ''} className="bg-slate-50 rounded-xl border border-slate-200 p-6 hover:bg-white hover:shadow-sm transition-all">
-                      <div className="flex items-start justify-between gap-6">
-                        <div className="flex-1">
-                          <div className="flex items-center gap-3 mb-3">
-                            <div className={`w-10 h-10 rounded-xl flex items-center justify-center text-lg ${
-                              entry.type === 'payment' ? 'bg-emerald-100 text-emerald-600' :
-                              entry.type === 'invoice' ? 'bg-blue-100 text-blue-600' :
-                              entry.type === 'authorization' ? 'bg-amber-100 text-amber-600' :
-                              'bg-slate-100 text-slate-600'
-                            }`}>
-                              <i className={`fa-solid ${
-                                entry.type === 'payment' ? 'fa-money-bill-wave' :
-                                entry.type === 'invoice' ? 'fa-file-invoice' :
-                                entry.type === 'authorization' ? 'fa-check-circle' :
-                                'fa-circle-info'
-                              }`}></i>
-                            </div>
-                            <div>
-                              <div className="font-black text-slate-800 text-base uppercase tracking-tight">
-                                {entry.type === 'payment' ? `${entry.amount?.toLocaleString()} ${language === 'ar' ? 'ج.م' : 'L.E.'} ${language === 'ar' ? 'دفعة مسددة' : 'Payment'}` :
-                                 entry.type === 'invoice' ? (language === 'ar' ? 'تم إصدار الفاتورة الضريبية' : 'Tax Invoice Generated') :
-                                 entry.type === 'authorization' ? (language === 'ar' ? 'اعتماد مالي' : 'Finance Authorization') :
-                                 (t("finance.history.financialTransaction") || (language === 'ar' ? 'معاملة مالية' : 'Financial Transaction'))}
-                              </div>
-                              <div className="text-[10px] text-slate-500 font-bold uppercase tracking-widest flex items-center gap-2 flex-wrap">
-                                <span>{entry.orderNumber}</span>
-                                {entry.customerReferenceNumber && (
-                                  <span className="text-slate-400 font-bold normal-case text-[9px] bg-slate-200/60 px-1 py-0.5 rounded">
-                                    {language === 'ar' ? 'أمر شراء:' : 'PO:'} {entry.customerReferenceNumber}
-                                  </span>
-                                )}
-                                <span>•</span>
-                                <span>{entry.customerName}</span>
-                                <span>•</span>
-                                <span>{entry.orderStatus?.replace(/_/g, ' ')}</span>
-                              </div>
-                            </div>
-                          </div>
-                          <div className="text-sm text-slate-700 font-medium leading-relaxed mb-3">
-                            {entry.message}
-                          </div>
-                          {entry.receiptNumber && (
-                            <div className="text-xs font-bold text-emerald-600 uppercase tracking-widest bg-emerald-50 px-3 py-1 rounded-lg inline-block">
-                              {language === 'ar' ? 'إيصال:' : 'Receipt:'} {entry.receiptNumber}
-                            </div>
-                          )}
+                  {/* Read-only Transaction History - No Operational Buttons */}
+                  <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 mb-6">
+                    <div className="flex items-center gap-3">
+                      <div className="w-8 h-8 rounded-lg bg-amber-100 text-amber-600 flex items-center justify-center">
+                        <i className="fa-solid fa-info-circle"></i>
+                      </div>
+                      <div>
+                        <div className="text-sm font-bold text-amber-800 uppercase tracking-widest">
+                          {language === 'ar' ? 'عرض السجل (للقراءة فقط)' : 'Read-Only History View'}
                         </div>
-                        <div className="flex items-start justify-end gap-3">
-                          <div className="text-end">
-                            <div className="text-[9px] text-slate-400 font-bold uppercase tracking-widest">
-                              {new Date(entry.timestamp).toLocaleString(language === 'ar' ? 'ar-EG' : 'en-US')}
-                            </div>
-                            <div className="text-xs font-bold text-slate-600 mt-1">
-                              {entry.user}
-                            </div>
-                          </div>
-                          {/* Only show receipt download for payment entries - no other operational buttons */}
-                          {entry.type === 'payment' && entry.receiptNumber && order && (
-                            <button
-                              onClick={() => generateReceiptPDF(order, entry)}
-                              className="px-3 py-2 bg-blue-600 text-white rounded-lg text-[9px] font-black uppercase shadow-sm hover:bg-blue-700 transition-all flex items-center gap-1"
-                              title={language === 'ar' ? "تحميل إيصال PDF" : "Download Receipt PDF"}
-                            >
-                              <i className="fa-solid fa-file-pdf"></i>
-                              {language === 'ar' ? 'إيصال استلام' : 'Receipt'}
-                            </button>
-                          )}
+                        <div className="text-xs text-amber-700 mt-1">
+                          {language === 'ar' ? 'يعرض هذا التبويب سجل المعاملات المالية فقط. لإدارة الطلبات، يرجى الانتقال إلى تبويب الطلبات أو الفوترة.' : 'This tab shows only financial transaction records. For order management, use the Orders or Billing Details tabs.'}
                         </div>
                       </div>
                     </div>
-                  );
-                });
-              })()}
-            </div>
+                  </div>
+
+                  <div className="space-y-4">
+                    {allHistoryEntries.length === 0 ? (
+                      <div className="text-center py-20 text-slate-400 italic" data-testid="history-empty">
+                        <i className="fa-solid fa-receipt text-5xl mb-4 opacity-20"></i>
+                        <div className="text-sm font-bold uppercase tracking-widest">{language === 'ar' ? 'لم يتم العثور على معاملات مالية' : 'No financial transactions found'}</div>
+                        <div className="text-xs font-medium mt-2">{language === 'ar' ? 'ستظهر هنا كل العمليات المالية' : 'Every money event will appear here'}</div>
+                      </div>
+                    ) : allHistoryEntries.map((entry, idx) => {
+                      const order = entry.orderId ? orders.find(o => o.id === entry.orderId) : undefined;
+                      const isPayment = entry.type === 'CUSTOMER_PAYMENT';
+                      const amt = typeof entry.amount === 'number' ? entry.amount : null;
+                      const heading = isPayment
+                        ? `${amt !== null ? amt.toLocaleString() : ''} ${isAr ? 'ج.م' : 'L.E.'} ${isAr ? 'دفعة مسددة' : 'Payment'}`
+                        : entry.type === 'INVOICE' ? (/Invoice/i.test(entry.description) ? (isAr ? 'تم إصدار الفاتورة الضريبية' : 'Tax Invoice Generated') : (isAr ? 'اعتماد مالي' : 'Finance Authorization'))
+                        : `${amt !== null ? amt.toLocaleString() : ''} ${cur} ${typeLabel(entry.type)}`;
+                      const tone = entry.direction === 'in' ? 'bg-emerald-100 text-emerald-600' : entry.direction === 'out' ? 'bg-rose-100 text-rose-600' : entry.direction === 'move' ? 'bg-slate-100 text-slate-600' : entry.direction === 'opening' ? 'bg-blue-100 text-blue-600' : 'bg-amber-100 text-amber-600';
+                      const receiptPay = isPayment && entry.reference && order && !entry.voided ? ((order.payments || []).find((p: any) => p.receiptNumber === entry.reference) || { amount: entry.amount, date: entry.date, receiptNumber: entry.reference, user: entry.user, memo: entry.description }) : null;
+                      return (
+                        <div key={`${entry.id}-${idx}`} data-testid="finance-history-entry" data-op-type={entry.type} data-op-id={entry.id} data-order-number={entry.orderNumber || ''} data-amount={entry.amount ?? ''} className="bg-slate-50 rounded-xl border border-slate-200 p-6 hover:bg-white hover:shadow-sm transition-all">
+                          <div className="flex items-start justify-between gap-6">
+                            <div className="flex-1 min-w-0">
+                              <div className="flex items-center gap-3 mb-3">
+                                <div className={`w-10 h-10 rounded-xl flex items-center justify-center text-lg shrink-0 ${tone}`}>
+                                  <i className={`fa-solid ${isPayment ? 'fa-money-bill-wave' : entry.type === 'PAYMENT_VOID' ? 'fa-ban' : entry.type.startsWith('SUPPLIER') ? 'fa-truck-field' : entry.type === 'INVOICE' ? 'fa-file-invoice' : entry.type === 'OPENING' ? 'fa-flag-checkered' : entry.type.startsWith('WALLET') ? 'fa-right-left' : 'fa-book'}`}></i>
+                                </div>
+                                <div className="min-w-0">
+                                  <div className="font-black text-slate-800 text-base uppercase tracking-tight" data-testid="history-heading">{heading}</div>
+                                  <div className="text-[10px] text-slate-500 font-bold uppercase tracking-widest flex items-center gap-2 flex-wrap">
+                                    <span className="px-1.5 py-0.5 rounded bg-white border border-slate-200 normal-case" data-testid="history-type-badge">{typeLabel(entry.type)}{entry.legacy ? (isAr ? ' (قديم)' : ' (old data)') : ''}</span>
+                                    {entry.direction !== 'none' && <span data-testid="history-direction">{dirLabel(entry.direction)}</span>}
+                                    {entry.orderNumber && <span>{entry.orderNumber}</span>}
+                                    {entry.customerReference && (
+                                      <span className="text-slate-400 font-bold normal-case text-[9px] bg-slate-200/60 px-1 py-0.5 rounded">
+                                        {language === 'ar' ? 'أمر شراء:' : 'PO:'} {entry.customerReference}
+                                      </span>
+                                    )}
+                                    {(entry.customerName || entry.supplierName) && <><span>•</span><span>{entry.customerName || entry.supplierName}</span></>}
+                                    {entry.orderStatus && <><span>•</span><span>{String(entry.orderStatus).replace(/_/g, ' ')}</span></>}
+                                  </div>
+                                </div>
+                              </div>
+                              {accountsOf(entry) && <div className="text-xs font-bold text-blue-700 mb-1 break-words" data-testid="history-accounts">{accountsOf(entry)}</div>}
+                              <div className="text-sm text-slate-700 font-medium leading-relaxed mb-1 break-words">{entry.description}</div>
+                              {entry.reason && <div className="text-xs font-bold text-rose-700 mb-2 break-words" data-testid="history-reason">{isAr ? 'السبب:' : 'Reason:'} {entry.reason}</div>}
+                              {entry.reference && (
+                                <div className="text-xs font-bold text-emerald-600 uppercase tracking-widest bg-emerald-50 px-3 py-1 rounded-lg inline-block">
+                                  {isPayment || entry.type === 'PAYMENT_VOID' ? (language === 'ar' ? 'إيصال:' : 'Receipt:') : (isAr ? 'مرجع:' : 'Ref:')} {entry.reference}
+                                </div>
+                              )}
+                            </div>
+                            <div className="flex items-start justify-end gap-3">
+                              <div className="text-end">
+                                <div className="text-[9px] text-slate-400 font-bold uppercase tracking-widest">
+                                  {new Date(entry.timestamp).toLocaleString(language === 'ar' ? 'ar-EG' : 'en-US')}
+                                </div>
+                                <div className="text-xs font-bold text-slate-600 mt-1">{entry.user}</div>
+                              </div>
+                              {/* Only the receipt download for payment entries - no other operational buttons */}
+                              {receiptPay && order && (
+                                <button onClick={() => generateReceiptPDF(order, receiptPay)}
+                                  className="px-3 py-2 bg-blue-600 text-white rounded-lg text-[9px] font-black uppercase shadow-sm hover:bg-blue-700 transition-all flex items-center gap-1"
+                                  title={language === 'ar' ? "تحميل إيصال PDF" : "Download Receipt PDF"}>
+                                  <i className="fa-solid fa-file-pdf"></i>
+                                  {language === 'ar' ? 'إيصال استلام' : 'Receipt'}
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </>
+              );
+            })()}
           </div>
         </div>
       ) : null}

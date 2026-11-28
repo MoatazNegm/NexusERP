@@ -1,0 +1,181 @@
+// Financial operations log (R36 item F, finance user request 2026-11-28). ONE list of every money event, each event ONCE, for the
+// Finance > Transaction History tab (client) and GET /api/v1/finance/operations-log (server). Read only: no figure of any other
+// feature is computed or changed here; amounts are the event amounts in L.E. as stored (an order payment x its order rate).
+// Sources and the rule that keeps each event once:
+//  - customer payments: order.payments (cash and pay-from-wallet; the ledger ADDITION / TRANSFER rows that record-payment or a ledger
+//    payment wrote for the same receipt are the same event and are skipped). A payment of a cancelled (REJECTED) order is listed too.
+//  - payment voids: order.voidedPayments = the payment on its date + the void on the void date (reason, user); the ledger reversal
+//    rows of that void (voidRecorded) are skipped. Voids recorded before voidedPayments existed are listed from their ledger rows.
+//  - wallet transfers: the ledger TRANSFER of the wallet-transfer action (one row with its from / to accounts); the payment rows it
+//    wrote on the orders (transfer: true, same receipt) are skipped. Automatic wallet moves of the app (surplus above the PO gross,
+//    cancel / reopen / blanket close moves, the withholding display transfer) are listed as 'automatic wallet move'.
+//  - supplier payments and supplier refunds: db.supplierPayments (an opening supplier advance is listed by its OPENING ledger row).
+//  - manual ledger entries (COST / ADDITION), customer advances, customer refunds, opening balances, tax settlements: db.ledger.
+//  - invoice events (tax invoice, Gov. e-invoice, dispatch receipt, full payment reconciled) from the order log, without an amount.
+//  - an order history 'payment' entry without a matching payment (old data) is listed once as a payment (marked legacy).
+//  - display-only rows of Account Status (accountStatusOnly) are not money events and are not listed.
+import { orderFxRate, paymentLE } from './orderMoney.js';
+
+const r2 = (x) => Math.round((Number(x) + Number.EPSILON) * 100) / 100;
+
+export const OPS_TYPES = ['CUSTOMER_PAYMENT', 'PAYMENT_VOID', 'WALLET_TRANSFER', 'WALLET_MOVE', 'CUSTOMER_ADVANCE', 'CUSTOMER_REFUND',
+    'SUPPLIER_PAYMENT', 'SUPPLIER_REFUND', 'MANUAL_ENTRY', 'OPENING', 'TAX_SETTLEMENT', 'INVOICE'];
+export const OPS_TYPE_LABELS = {
+    CUSTOMER_PAYMENT: ['Customer payment', 'دفعة عميل'],
+    PAYMENT_VOID: ['Payment void', 'إلغاء دفعة'],
+    WALLET_TRANSFER: ['Wallet transfer', 'تحويل بين المحافظ'],
+    WALLET_MOVE: ['Automatic wallet move', 'تحويل تلقائي للمحفظة'],
+    CUSTOMER_ADVANCE: ['Customer advance', 'دفعة مقدمة من عميل'],
+    CUSTOMER_REFUND: ['Customer refund', 'رد مبلغ لعميل'],
+    SUPPLIER_PAYMENT: ['Supplier payment', 'دفعة لمورد'],
+    SUPPLIER_REFUND: ['Supplier refund', 'مرتجع من مورد'],
+    MANUAL_ENTRY: ['Manual ledger entry', 'قيد يدوي'],
+    OPENING: ['Opening balance', 'رصيد افتتاحي'],
+    TAX_SETTLEMENT: ['Tax settlement', 'سداد ضرائب'],
+    INVOICE: ['Invoice event', 'حدث فاتورة'],
+};
+export const OPS_DIRECTION_LABELS = { in: ['In', 'وارد'], out: ['Out', 'منصرف'], move: ['Move', 'تحويل'], opening: ['Opening', 'افتتاحي'], none: ['-', '-'] };
+
+const INVOICE_LOG = (m) => m.includes('Official Tax Invoice Generated') || m.includes('Gov. E-Invoice requested') || m.includes('Gov. E-Invoice Attached')
+    || m.includes('Finance Partial Receipt for Dispatch') || m.includes('Full payment reconciled');
+const isVoidRow = (e) => Boolean(e.voidOfPayment) || String(e.description || '').startsWith('Payment VOIDED') || String(e.category || '') === 'Customer Payment Reversal';
+
+export const computeOperationsLog = (db) => {
+    const orders = (db && db.orders) || [], ledger = (db && db.ledger) || [], sps = (db && db.supplierPayments) || [];
+    const rows = [];
+    const byId = new Map();
+    orders.forEach(o => { if (o && o.id) byId.set(o.id, o); });
+    // receipts of the payments (live and voided) per order, and all payment receipts, for the de-duplication
+    const orderReceipts = new Map();
+    const allReceipts = new Set();
+    const paymentLedgerIds = new Set();
+    orders.forEach(o => {
+        if (!o) return;
+        const set = new Set();
+        (o.payments || []).forEach(p => { if (p && p.receiptNumber) { set.add(String(p.receiptNumber)); allReceipts.add(String(p.receiptNumber)); } if (p && p.ledgerEntryId) paymentLedgerIds.add(p.ledgerEntryId); });
+        (Array.isArray(o.voidedPayments) ? o.voidedPayments : []).forEach(v => { if (v && v.receiptNumber) { set.add(String(v.receiptNumber)); allReceipts.add(String(v.receiptNumber)); } });
+        orderReceipts.set(o.id, set);
+    });
+    // wallet-transfer ledger rows (the action writes ONE row with the receipt it also put on the order payment rows)
+    const transferReceipts = new Set(ledger.filter(e => e && e.type === 'TRANSFER' && e.walletTransfer && !e.accountStatusOnly && !isVoidRow(e) && e.receiptNumber).map(e => String(e.receiptNumber)));
+    // the wallet part of a pay-from-wallet payment (ledger TRANSFER with orderId + receipt), shown as a note on the payment
+    const walletPart = new Map();
+    ledger.forEach(e => { if (e && e.type === 'TRANSFER' && e.orderId && e.receiptNumber && !isVoidRow(e)) { const k = `${e.orderId}|${e.receiptNumber}`; walletPart.set(k, r2((walletPart.get(k) || 0) + (Number(e.amount) || 0))); } });
+    const push = (r) => rows.push({ amount: null, fromAccount: '', toAccount: '', user: '', reference: '', reason: '', description: '', orderId: '', orderNumber: '', customerReference: '', customerName: '', supplierName: '', orderStatus: '', legacy: false, ...r });
+    const oBase = (o) => ({ orderId: o.id, orderNumber: o.internalOrderNumber || '', customerReference: o.customerReferenceNumber ? String(o.customerReferenceNumber) : '', customerName: o.customerName || '', orderStatus: o.status || '' });
+    const poLabel = (o) => `Customer ${o.customerName || ''} / PO ${o.internalOrderNumber || o.id}`;
+
+    orders.forEach(o => {
+        if (!o) return;
+        const fx = orderFxRate(o);
+        (o.payments || []).forEach((p, idx) => {
+            if (!p) return;
+            const le = r2(paymentLE(p, fx));
+            const cur = (o.currency && o.currency !== 'L.E.' && fx !== 1) ? ` (${Number(p.amount) || 0} ${o.currency} at rate ${fx})` : '';
+            if (p.transfer) {
+                if (p.receiptNumber && transferReceipts.has(String(p.receiptNumber))) return; // listed once by its ledger TRANSFER
+                push({ id: `pay_${o.id}_${idx}`, date: p.date || '', type: 'WALLET_TRANSFER', direction: 'move', amount: Math.abs(le), ...oBase(o),
+                    fromAccount: le >= 0 ? `Customer ${o.customerName || ''} / wallet` : poLabel(o), toAccount: le >= 0 ? poLabel(o) : `Customer ${o.customerName || ''} / wallet`,
+                    user: p.user || '', reference: p.receiptNumber || '', description: (p.memo || 'Wallet transfer') + cur, paymentIndex: idx });
+                return;
+            }
+            const wp = p.receiptNumber ? walletPart.get(`${o.id}|${p.receiptNumber}`) : 0;
+            push({ id: `pay_${o.id}_${idx}`, date: p.date || '', type: 'CUSTOMER_PAYMENT', direction: 'in', amount: le, ...oBase(o),
+                fromAccount: `Customer ${o.customerName || ''}`, toAccount: poLabel(o), user: p.user || '', reference: p.receiptNumber || '',
+                description: (p.memo || 'Payment') + cur + (wp ? ` - of which ${wp.toFixed(2)} L.E. from the customer wallet` : ''), paymentIndex: idx });
+        });
+        (Array.isArray(o.voidedPayments) ? o.voidedPayments : []).forEach((v, i) => {
+            if (!v) return;
+            const amt = r2(Number(v.amountLE) || 0);
+            push({ id: `vpay_${o.id}_${i}`, date: v.date || '', type: 'CUSTOMER_PAYMENT', direction: 'in', amount: amt, ...oBase(o), fromAccount: `Customer ${o.customerName || ''}`, toAccount: poLabel(o),
+                user: '', reference: v.receiptNumber || '', description: `${v.memo || 'Payment'} - voided on ${String(v.voidedAt || '').slice(0, 10)}`, voided: true });
+            push({ id: `void_${o.id}_${i}`, date: v.voidedAt || '', type: 'PAYMENT_VOID', direction: 'out', amount: amt, ...oBase(o), fromAccount: poLabel(o), toAccount: `Customer ${o.customerName || ''}`,
+                user: v.user || '', reference: v.receiptNumber || '', reason: v.reason || '', description: `Payment ${v.receiptNumber || ''} voided`.replace('  ', ' ') });
+        });
+        // an order history 'payment' entry with no payment of its receipt (old data): listed once, as a payment
+        const rc = orderReceipts.get(o.id) || new Set();
+        const hasPayments = (o.payments || []).length > 0 || (Array.isArray(o.voidedPayments) && o.voidedPayments.length > 0);
+        (Array.isArray(o.history) ? o.history : []).forEach((h, i) => {
+            if (!h || h.type !== 'payment') return;
+            if (h.receiptNumber ? rc.has(String(h.receiptNumber)) : hasPayments) return;
+            const a = Number(h.amount);
+            push({ id: `hist_${o.id}_${i}`, date: h.timestamp || '', type: 'CUSTOMER_PAYMENT', direction: 'in', amount: Number.isFinite(a) ? r2(a * fx) : null, ...oBase(o),
+                orderStatus: h.status || o.status || '', fromAccount: `Customer ${o.customerName || ''}`, toAccount: poLabel(o), user: h.user || '', reference: h.receiptNumber || '', description: h.message || 'Payment', legacy: true });
+        });
+        (o.logs || []).forEach((l, i) => {
+            const m = String((l && l.message) || '');
+            if (!INVOICE_LOG(m) || m.includes('[SYSTEM]') || m.includes('[AUTO]')) return;
+            push({ id: `log_${o.id}_${i}`, date: l.timestamp || '', type: 'INVOICE', direction: 'none', ...oBase(o), orderStatus: l.status || o.status || '', user: l.user || '', description: m });
+        });
+    });
+
+    ledger.forEach(e => {
+        if (!e || e.accountStatusOnly) return;
+        const cat = String(e.category || ''), typ = String(e.type || '').toUpperCase(), id = String(e.id || '');
+        const amt = r2(Number(e.amount) || 0);
+        const o = e.orderId ? byId.get(e.orderId) : null;
+        const base = { id: `led_${id}`, date: e.date || '', amount: Math.abs(amt), fromAccount: e.fromAccount || '', toAccount: e.toAccount || '', user: e.user || '', reference: e.receiptNumber || id,
+            description: e.description || cat || typ, reason: e.reason || '', customerName: e.customerName || (o ? o.customerName : '') || '', ...(o ? { orderId: o.id, orderNumber: o.internalOrderNumber || '', customerReference: o.customerReferenceNumber ? String(o.customerReferenceNumber) : '', orderStatus: o.status || '' } : { orderNumber: e.poNumber || '' }), ledgerId: id };
+        if (id.startsWith('sp_ledg_') || cat === 'Supplier Payment' || cat === 'Supplier Refund') return; // listed from supplierPayments
+        if (typ === 'OPENING') { push({ ...base, type: 'OPENING', direction: 'opening', amount: amt, toAccount: e.account || e.toAccount || '' }); return; }
+        if (isVoidRow(e)) {
+            if (e.voidRecorded) return; // the void is listed from order.voidedPayments
+            push({ ...base, type: 'PAYMENT_VOID', direction: typ === 'TRANSFER' ? 'move' : 'out', legacy: true });
+            return;
+        }
+        if (cat === 'Customer Advance' || id.startsWith('adv_cust_')) { push({ ...base, type: 'CUSTOMER_ADVANCE', direction: 'in', toAccount: e.account || e.toAccount || '' }); return; }
+        if (typ === 'REFUND') { push({ ...base, type: 'CUSTOMER_REFUND', direction: 'out' }); return; }
+        if (typ === 'TRANSFER') {
+            if (e.orderId && e.receiptNumber) {
+                if ((orderReceipts.get(e.orderId) || new Set()).has(String(e.receiptNumber))) return; // part of that order payment
+                push({ ...base, type: 'WALLET_TRANSFER', direction: 'move', legacy: true });
+                return;
+            }
+            if (e.walletTransfer) { push({ ...base, type: 'WALLET_TRANSFER', direction: 'move' }); return; }
+            push({ ...base, type: 'WALLET_MOVE', direction: 'move' });
+            return;
+        }
+        if (typ === 'COST' && cat === 'Tax Settlement') { push({ ...base, type: 'TAX_SETTLEMENT', direction: 'out' }); return; }
+        if (typ === 'ADDITION') {
+            const isPay = (e.orderId && byId.has(e.orderId) && (!e.receiptNumber || (orderReceipts.get(e.orderId) || new Set()).has(String(e.receiptNumber)) || paymentLedgerIds.has(id)))
+                || paymentLedgerIds.has(id) || (e.receiptNumber && allReceipts.has(String(e.receiptNumber)) && e.orderId);
+            if (isPay) return; // the order payment row is the event
+            if (e.orderId && byId.has(e.orderId)) { push({ ...base, type: 'CUSTOMER_PAYMENT', direction: 'in', legacy: true }); return; } // payment removed before voids were kept
+            push({ ...base, type: 'MANUAL_ENTRY', direction: 'in' });
+            return;
+        }
+        if (typ === 'COST') { push({ ...base, type: 'MANUAL_ENTRY', direction: 'out' }); return; }
+        push({ ...base, type: 'MANUAL_ENTRY', direction: 'none' });
+    });
+
+    sps.forEach(sp => {
+        if (!sp || sp.isOpening) return;
+        const amt = r2(Number(sp.amount) || 0);
+        const allocs = Array.from(new Set((sp.allocations || []).map(a => a && (a.orderNumber || a.poNumber)).filter(Boolean))).join(', ');
+        const common = { id: `sp_${sp.id}`, date: sp.date || '', amount: Math.abs(amt), supplierName: sp.supplierName || '', user: sp.user || '', reference: sp.id, orderNumber: sp.poNumber || allocs || '', description: sp.memo || '' };
+        if (sp.isRefund || amt < 0) push({ ...common, type: 'SUPPLIER_REFUND', direction: 'in', fromAccount: `Supplier ${sp.supplierName || ''}`, toAccount: 'Cash / Bank', description: sp.memo || 'Supplier refund' });
+        else push({ ...common, type: 'SUPPLIER_PAYMENT', direction: 'out', fromAccount: 'Cash / Bank', toAccount: `Supplier ${sp.supplierName || ''}${sp.poNumber ? ' / PO ' + sp.poNumber : ''}`, description: sp.memo || 'Supplier payment' });
+    });
+    return rows;
+};
+
+// The local day of a row (a plain YYYY-MM-DD date stays as it is; tzMin = the browser's getTimezoneOffset()), '' when not a date.
+export const opsDay = (d, tzMin = null) => {
+    const s = String(d || '').trim();
+    if (!s) return '';
+    if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+    const t = Date.parse(s);
+    if (!Number.isFinite(t)) return '';
+    const off = tzMin === null || tzMin === undefined ? new Date(t).getTimezoneOffset() : Number(tzMin) || 0;
+    return new Date(t - off * 60000).toISOString().slice(0, 10);
+};
+export const filterOperations = (rows, { from = '', to = '', types = null, tzMin = null } = {}) => rows.filter(r => {
+    if (types && types.length && !types.includes(r.type)) return false;
+    if (from || to) {
+        const d = opsDay(r.date, tzMin);
+        if (!d) return false;
+        if (from && d < from) return false;
+        if (to && d > to) return false;
+    }
+    return true;
+});

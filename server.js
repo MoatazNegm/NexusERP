@@ -48,6 +48,7 @@ import { AI_PROVIDERS, CLAUDE_MODELS, CLAUDE_MODEL_IDS, DEFAULT_CLAUDE_MODEL, AI
 import { computeStockValue } from './shared/stockValue.js';
 import { computeCashBank, cashBankMovements, legacyVoidOrigin } from './shared/cashBank.js';
 import { accountMatches } from './shared/accountSearch.js';
+import { computeOperationsLog, filterOperations, OPS_TYPES } from './shared/operationsLog.js';
 import { computeReceivables, computePayables, orderPaidInLE, orderReceivableLE, closedContractCoverage } from './shared/arap.js';
 import { isInternalStockOrder, orderPaymentsLE, isRealizedSale, ownLinesAreSales, paymentLE, blanketRootOf, callOffsOfBlanket, trimRef, resolveBlanketLink, blanketLinkRefusal, blanketLinkMap, isRejectedStatus, sameCustomerName } from './shared/orderMoney.js';
 import { S3Client, ListBucketsCommand, CreateBucketCommand, PutObjectCommand } from '@aws-sdk/client-s3';
@@ -7634,6 +7635,30 @@ app.get('/api/v1/finance/account-status', (req, res) => {
     const q = String(req.query.q || '');
     const accounts = computeAccountStatus(db, from, to, tzMin, q);
     res.json({ generatedAt: new Date().toISOString(), from, to, today, defaultFrom: monthStart, defaultTo: monthEnd, query: q, accounts });
+});
+
+// R36 item F (finance user request 2026-11-28): the complete financial operations log, every money event ONCE (shared/operationsLog.js,
+// the same list as Finance > Transaction History). Read: finance, management and admin. Query: from, to (YYYY-MM-DD, inclusive, the
+// user's local day by tz = getTimezoneOffset() minutes; a plain date stays as it is; without from / to every row), type (one or more
+// type codes, comma separated). Rows are newest first. Read only: no figure changes.
+app.get('/api/v1/finance/operations-log', (req, res) => {
+    const roles = finRolesOf(req);
+    if (!roles.some(r => ['finance', 'management', 'admin'].includes(r))) return res.status(403).json({ error: 'Refused: the financial operations log is for finance and management' });
+    const from = String(req.query.from || '').trim(), to = String(req.query.to || '').trim();
+    if (from && !accStValidDay(from)) return res.status(400).json({ error: `Refused: invalid start date '${from}' (use YYYY-MM-DD)` });
+    if (to && !accStValidDay(to)) return res.status(400).json({ error: `Refused: invalid end date '${to}' (use YYYY-MM-DD)` });
+    if (from && to && from > to) return res.status(400).json({ error: `Refused: the start date ${from} is after the end date ${to}` });
+    const types = String(req.query.type || '').split(',').map(x => x.trim().toUpperCase()).filter(Boolean);
+    const bad = types.filter(t => !OPS_TYPES.includes(t));
+    if (bad.length) return res.status(400).json({ error: `Refused: unknown type ${bad.join(', ')} (use ${OPS_TYPES.join(', ')})` });
+    const tzRaw = req.query.tz;
+    const tzMin = (tzRaw !== undefined && tzRaw !== '' && Number.isFinite(Number(tzRaw)) && Math.abs(Number(tzRaw)) <= 900) ? Number(tzRaw) : 0;
+    const db = getDb(req);
+    const all = computeOperationsLog(db);
+    const rows = filterOperations(all, { from, to, types, tzMin }).sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+    const counts = {};
+    rows.forEach(r => { counts[r.type] = (counts[r.type] || 0) + 1; });
+    res.json({ generatedAt: new Date().toISOString(), from: from || null, to: to || null, types, total: rows.length, counts, rows });
 });
 
 const COLLECTIONS = ['customers', 'orders', 'inventory', 'suppliers', 'procurement', 'userGroups', 'users', 'notifications', 'settings', 'modules', 'ledger', 'contracts'];
