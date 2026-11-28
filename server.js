@@ -5140,6 +5140,7 @@ const orderFraction = (o) => {
 const addToCollection = (col) => (req, res) => {
     { const gm = genericMoneyWriteGate(req, col, null, req.body); if (gm) return res.status(403).json({ error: gm }); }
     { const sr = systemMoneyRowRefusal(col, null, req.body); if (sr) return res.status(400).json({ error: sr }); }
+    if (col === 'ledger') { const rr = ledgerRoleRefusal(req, null, req.body); if (rr) return res.status(403).json({ error: rr }); } // R36 item P
     const db = getDb(req);
     if (!db[col]) db[col] = [];
     // v1.0001238 (P8): a client ENC: value in a sensitive settings field is dropped (no stored record on create).
@@ -5157,6 +5158,8 @@ const addToCollection = (col) => (req, res) => {
     if (col === 'orders') { delete newItem.surplusAtSpread; delete newItem.surplusAtSpreadLE; } // v1.0001225: server-owned (validator 19 G3f)
     if (col === 'orders') delete newItem.voidedPayments; // R35 round 2 (G1): server-owned (cancel-payment only)
     const user = req.headers['x-user'] || 'System';
+    // R36 item P: audit trail of a generic ledger write (server-owned logs)
+    if (col === 'ledger') newItem.logs = [createAuditLog(`Ledger entry created: ${String(newItem.type || '').toUpperCase()} ${Number(newItem.amount) || 0} (${newItem.fromAccount || '-'} -> ${newItem.toAccount || '-'})`, undefined, user)];
 
     // CX16: two records created in the same millisecond must never share an id.
     if (!req.body.id) { let n_ = 0; const base_ = newItem.id; while (db[col].some(x => x.id === newItem.id)) newItem.id = `${base_}_${++n_}`; }
@@ -5502,7 +5505,12 @@ const updateInCollection = (col) => (req, res) => {
         return res.status(400).json({ error: `Refused: the id of a ledger row cannot change (stored ${oldItem.id}); the generic ledger edit may send it only unchanged.` });
     }
     { const sr = systemMoneyRowRefusal(col, oldItem, req.body); if (sr) return res.status(400).json({ error: sr }); }
+    if (col === 'ledger') { // R36 item P: role gate for non-customer-money rows, locked money fields on every row
+        const rr = ledgerRoleRefusal(req, oldItem, req.body); if (rr) return res.status(403).json({ error: rr });
+        const lk = ledgerLockRefusal(oldItem, req.body); if (lk) return res.status(400).json({ error: lk });
+    }
     let updated = { ...oldItem, ...req.body };
+    if (col === 'ledger') updated = ledgerAuditOnUpdate(oldItem, updated, req.body, user);
     // v1.0001218: the delivered supplier POs a reopened cancelled order kept are server-owned (only reject-order / rollback-to-logged write them).
     if (col === 'orders') { if (oldItem.keptSupplierPos !== undefined) updated.keptSupplierPos = oldItem.keptSupplierPos; else delete updated.keptSupplierPos; }
     // v1.0001223 (validator 17 G3d): the share-model marker is server-owned as well (only rollback-to-logged / cancel-payment write it).
@@ -6349,6 +6357,41 @@ const systemMoneyRowRefusal = (col, oldItem, body) => {
         if (changed.length) return `Refused: the ${changed.includes('payments') ? 'payments' : 'moved-to-wallet figures'} of an order change only through the money actions (record-payment, cancel-payment, wallet transfer, a ledger payment naming the PO); the generic order ${oldItem ? 'edit' : 'create'} cannot ${oldItem ? 'change' : 'set'} ${changed.join(', ')}.`;
     }
     return null;
+};
+// R36 item P (finance user request 2026-11-28, protection part of GAP item E1): the generic ledger writes (POST / PUT /api/v1/ledger).
+//  1. Role gate: a ledger row that is no customer money (manual COST / ADDITION, tax settlement, other) is written or edited only by
+//     finance, management or admin (an admin through a group too). Customer money rows keep their own gate (genericMoneyWriteGate:
+//     finance, management, admin, crm), so its messages and the crm description edit stay as they were. Runs after the existing checks.
+//  2. Locked fields: the generic PUT never changes the amount, type, accounts (fromAccount / toAccount / account / accountKey), date or
+//     the money links (category, orderId, poNumber, customerName, receiptNumber) of ANY ledger row: they decide Cash / Bank, the other
+//     ledger accounts, the company costs and the order payments. Only the description (and other free fields) may change. A field sent
+//     unchanged (a client echoing the row) is no change. A correction is a new entry.
+//  3. Audit: every row written by the generic POST gets logs[0] 'Ledger entry created ...' (user, time); every generic PUT that changes
+//     something appends 'Description changed from "<old>" to "<new>"' (and the other changed free fields). logs is server-owned.
+// No screen or server flow used the generic PUT to change those fields (dataService.updateLedgerEntry has no caller; the money actions
+// write db.ledger directly), so nothing that worked before stops working except a hand-made API edit of a money field.
+const LEDGER_WRITE_ROLES = ['finance', 'management', 'admin'];
+const LEDGER_LOCKED_FIELDS = ['amount', 'type', 'fromAccount', 'toAccount', 'account', 'accountKey', 'date', 'category', 'orderId', 'poNumber', 'customerName', 'receiptNumber'];
+const ledgerRoleRefusal = (req, oldItem, body) => {
+    if ((oldItem && isCustomerMoneyLedgerEntry(oldItem)) || isCustomerMoneyLedgerEntry({ ...(oldItem || {}), ...(body || {}) })) return null;
+    const r = finRolesOf(req);
+    if (r.some(x => LEDGER_WRITE_ROLES.includes(x)) || isAdminUser(req)) return null;
+    const who = String(req.headers['x-user'] || '').trim() || 'an unknown user';
+    return `refused: wrong role: ledger entries are written by finance / management / admin; ${who} (role ${r.length ? r.join(', ') : 'none'}) is refused`;
+};
+const ledgerLockRefusal = (oldItem, body) => {
+    const b = body || {};
+    const changed = LEDGER_LOCKED_FIELDS.filter(k => b[k] !== undefined && JSON.stringify(b[k]) !== JSON.stringify(oldItem[k]));
+    return changed.length ? `Refused: the generic ledger edit cannot change the amount, type, accounts, date or money links of a ledger row; only its description may change (refused: ${changed.join(', ')}). Correct a wrong entry with a new entry.` : null;
+};
+const ledgerAuditOnUpdate = (oldItem, updated, body, user) => {
+    const logs = Array.isArray(oldItem.logs) ? oldItem.logs.slice() : [];
+    const b = body || {};
+    if (b.description !== undefined && String(b.description) !== String(oldItem.description ?? '')) logs.push(createAuditLog(`Description changed from "${oldItem.description ?? ''}" to "${b.description}"`, undefined, user));
+    const other = Object.keys(b).filter(k => !['description', 'id', 'logs'].includes(k) && JSON.stringify(b[k]) !== JSON.stringify(oldItem[k]));
+    if (other.length) logs.push(createAuditLog(`Ledger entry updated: ${other.map(k => `${k} "${oldItem[k] ?? ''}" -> "${b[k]}"`).join(', ')}`, undefined, user));
+    if (logs.length) updated.logs = logs; else delete updated.logs;
+    return updated;
 };
 app.post('/api/v1/customers/:id/wallet-transfer', (req, res) => {
     const gateW = customerMoneyGate(req, 'a customer wallet transfer');
