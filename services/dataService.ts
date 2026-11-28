@@ -169,6 +169,13 @@ class DataService {
     if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.error || `Failed to fetch the account status: ${res.statusText}`); }
     return res.json();
   }
+  // R36 item C: dated customer receivable / supplier payable statement (read only)
+  async getStatement(kind: 'customer' | 'supplier', id: string, from: string, to: string): Promise<any> {
+    const qs = new URLSearchParams({ kind, id, from, to, tz: String(new Date().getTimezoneOffset()) });
+    const res = await fetch(`${BACKEND_URL}/api/v1/finance/statement?${qs.toString()}`, { headers: this.getAuthHeaders() });
+    if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.error || `Failed to fetch the statement: ${res.statusText}`); }
+    return res.json();
+  }
   async getOpeningBalances(): Promise<any[]> {
     const res = await fetch(`${BACKEND_URL}/api/v1/finance/opening-balances`, { headers: this.getAuthHeaders() });
     if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.error || `Failed to fetch opening balances: ${res.statusText}`); }

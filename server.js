@@ -49,7 +49,7 @@ import { computeStockValue } from './shared/stockValue.js';
 import { computeCashBank, cashBankMovements, legacyVoidOrigin } from './shared/cashBank.js';
 import { accountMatches } from './shared/accountSearch.js';
 import { computeOperationsLog, filterOperations, OPS_TYPES } from './shared/operationsLog.js';
-import { computeReceivables, computePayables, orderPaidInLE, orderReceivableLE, closedContractCoverage } from './shared/arap.js';
+import { computeReceivables, computePayables, orderPaidInLE, orderReceivableLE, closedContractCoverage, orderCommitmentGrossAP, orderWhtAmountAP, orderFxAP } from './shared/arap.js';
 import { isInternalStockOrder, orderPaymentsLE, isRealizedSale, ownLinesAreSales, paymentLE, blanketRootOf, callOffsOfBlanket, trimRef, resolveBlanketLink, blanketLinkRefusal, blanketLinkMap, isRejectedStatus, sameCustomerName } from './shared/orderMoney.js';
 import { S3Client, ListBucketsCommand, CreateBucketCommand, PutObjectCommand } from '@aws-sdk/client-s3';
 
@@ -7635,6 +7635,137 @@ app.get('/api/v1/finance/account-status', (req, res) => {
     const q = String(req.query.q || '');
     const accounts = computeAccountStatus(db, from, to, tzMin, q);
     res.json({ generatedAt: new Date().toISOString(), from, to, today, defaultFrom: monthStart, defaultTo: monthEnd, query: q, accounts });
+});
+
+// R36 item C (finance user request 2026-11-28): dated customer receivable / supplier payable statements. Read only.
+// The closing balance at the end of a range is the CURRENT figure of the account in Balances & Stock Value (customer: AR of that customer,
+// shared/arap.js computeReceivables byCustomer, incl. AR openings; supplier: AP of that supplier, computePayables bySupplier, GROSS = net +
+// tax, incl. AP openings) minus the dated movements after the range; opening = closing - debit + credit of the range (the Account Status
+// rule). So a range that ends today closes exactly on the Balances & Stock Value figure. Movements (debit = the account owes more):
+//  customer: + each open order's committed gross in L.E. (net of the 1% withholding the customer keeps; a blanket contract commits
+//    nothing itself) on its order date; - each payment on the order (cash, pay-from-wallet, wallet transfer in; a transfer out of the PO
+//    is a +) on its date; a voided payment - on its date and + on the void date; + the surplus the app moved to the general wallet
+//    (ledger TRANSFER 'PO <n>: payment above the PO gross ...') on its date; + / - AR openings on their date.
+//  supplier: + each issued supplier PO line (same lines as AP) gross on its issue date (procurementStartedAt); - what each supplier payment
+//    allocated to those lines, on the payment date, and later allocations / releases on their own dates (allocationMoves); AP openings.
+// A part of the current figure that no dated movement explains (e.g. a closed blanket contract's coverage, the 0-floor of AR per
+// customer) is reported as 'undated' and sits in the opening balance. Info lines (no effect on the balance) show money that sits in the
+// customer / supplier GENERAL wallet instead: customer advances and refunds, a cancelled order's paid money, supplier advances and refunds.
+const STMT_EXCLUDED_COMP = ['CANCELLED', 'NEW', 'PENDING_OFFER', 'RFP_SENT', 'AWARDED'];
+const computeStatement = (db, kind, id, from, to, tzMin) => {
+    const orders = db.orders || [], ledger = db.ledger || [], sps = db.supplierPayments || [];
+    const mv = [], info = [];
+    const add = (date, amount, description, ref, extra) => { const a = r2w(amount); if (Math.abs(a) > 0.004) mv.push({ date: date || '', amount: a, description, ref: ref || '', ...(extra || {}) }); };
+    const note = (date, amount, description, ref) => info.push({ date: date || '', amount: r2w(amount), description, ref: ref || '' });
+    let name = '', current = 0;
+    if (kind === 'customer') {
+        const c = (db.customers || []).find(x => x && x.id === id);
+        if (!c) return { error: `Refused: customer ${id} not found`, status: 404 };
+        name = c.name;
+        const ar = computeReceivables(orders, ledger, db.customers || []);
+        const row = ar.byCustomer.find(r => r.customerName === c.name);
+        current = row ? r2w(row.receivable) : 0;
+        orders.forEach(o => {
+            if (!o || o.customerName !== c.name || isInternalStockOrder(o)) return;
+            const label = `PO ${o.internalOrderNumber || o.id}${o.customerReferenceNumber ? ' (' + String(o.customerReferenceNumber).trim() + ')' : ''}`;
+            if (o.status === OrderStatus.REJECTED) {
+                ledger.filter(e => e && e.type === 'TRANSFER' && e.orderId === o.id && String(e.description || '').startsWith('Cancelled PO '))
+                    .forEach(e => note(e.date, Number(e.amount) || 0, `${label} cancelled: paid money moved to the customer general wallet`, e.id));
+                return;
+            }
+            const fx = orderFxAP(o);
+            const committed = o.blanketOrder ? 0 : r2w(r2w(orderCommitmentGrossAP(o) - (o.appliesWithholdingTax ? orderWhtAmountAP(o) : 0)) * fx);
+            add(o.orderDate || o.dataEntryTimestamp || '', committed, `${label}: order value (gross${o.appliesWithholdingTax ? ', net of 1% withholding' : ''})${o.invoiceNumber ? ' - invoice ' + o.invoiceNumber : ''}`, o.id, { kind: 'ORDER' });
+            (o.payments || []).forEach(p => { if (p) add(p.date || o.orderDate || '', -paymentLE(p, fx), `${label}: ${p.transfer ? (Number(p.amount) < 0 ? 'wallet transfer out of the PO' : 'wallet transfer into the PO') : 'payment'}${p.receiptNumber ? ' ' + p.receiptNumber : ''}${p.memo ? ' - ' + p.memo : ''}`, p.receiptNumber || o.id, { kind: p.transfer ? 'WALLET' : 'PAYMENT' }); });
+            (Array.isArray(o.voidedPayments) ? o.voidedPayments : []).forEach(v => {
+                if (!v) return;
+                add(v.date || o.orderDate || '', -(Number(v.amountLE) || 0), `${label}: payment ${v.receiptNumber || ''} (voided later)`, v.receiptNumber || o.id, { kind: 'PAYMENT' });
+                add(v.voidedAt || '', Number(v.amountLE) || 0, `${label}: payment ${v.receiptNumber || ''} voided${v.reason ? ' - ' + v.reason : ''}`, v.receiptNumber || o.id, { kind: 'VOID' });
+            });
+            ledger.filter(e => e && e.type === 'TRANSFER' && !e.accountStatusOnly && String(e.description || '').startsWith(`PO ${o.internalOrderNumber}: payment above the PO gross`))
+                .forEach(e => add(e.date, Number(e.amount) || 0, `${label}: paid above the PO gross, moved to the customer general wallet`, e.id, { kind: 'SURPLUS' }));
+        });
+        ledger.forEach(e => {
+            if (!e) return;
+            if (e.type === 'OPENING' && e.accountKey === `AR:${c.id}`) add(e.date, Number(e.amount) || 0, e.description || 'Opening balance', e.id, { kind: 'OPENING' });
+            const toSelf = String(e.account || e.toAccount || '').startsWith(`Customer ${c.name} /`);
+            if (e.type === 'ADDITION' && String(e.id || '').startsWith('adv_cust_') && toSelf) note(e.date, Number(e.amount) || 0, `Advance to the customer wallet: ${e.description || ''}`, e.id);
+            if (e.type === 'REFUND' && e.customerName === c.name && !e.voidOfPayment) note(e.date, -(Number(e.amount) || 0), `Refund from the customer wallet: ${e.description || ''}`, e.id);
+        });
+    } else {
+        const sup = (db.suppliers || []).find(x => x && x.id === id);
+        if (!sup) return { error: `Refused: supplier ${id} not found`, status: 404 };
+        name = sup.name;
+        const ap = computePayables(db);
+        const row = ap.bySupplier.find(r => r.supplierId === sup.id);
+        current = row ? r2w(row.payable) : 0;
+        const compIds = new Set();
+        orders.forEach(o => {
+            if (!o) return;
+            const rejected = o.status === OrderStatus.REJECTED;
+            const comps = [];
+            (o.items || []).forEach(it => (it.components || []).forEach(comp => { if (!rejected || isKeptDeliveredPo(comp)) comps.push(comp); }));
+            (o.keptSupplierPos || []).forEach(comp => { if (isKeptDeliveredPo(comp)) comps.push(comp); });
+            comps.forEach(comp => {
+                if (!comp || comp.supplierId !== sup.id) return;
+                if (!(comp.source === 'PROCUREMENT' || comp.source === 'CONSUMED') || STMT_EXCLUDED_COMP.includes(comp.status)) return;
+                const tax = comp.taxPercent !== undefined && comp.taxPercent !== null ? Number(comp.taxPercent) : 14;
+                const qty = (comp.quantity || 0) + (comp.allocatedQty || 0);
+                compIds.add(comp.id);
+                add(comp.procurementStartedAt || comp.statusUpdatedAt || o.orderDate || '', qty * (comp.unitCost || 0) * (1 + tax / 100),
+                    `Supplier PO ${comp.poNumber || ''} - ${comp.description || comp.name || 'item'} (${qty} x ${Number(comp.unitCost || 0).toFixed(2)} + VAT ${tax}%) - order ${o.internalOrderNumber || o.id}`, comp.id, { kind: 'PO' });
+            });
+        });
+        sps.forEach(sp => {
+            if (!sp || sp.supplierId !== sup.id) return;
+            const moves = (Array.isArray(sp.allocationMoves) ? sp.allocationMoves : []).filter(m => m && Number.isFinite(Number(m.du)) && compIds.has(m.componentId));
+            const cur = (sp.allocations || []).filter(a => a && compIds.has(a.componentId));
+            const atPay = cur.reduce((t, a) => t + (Number(a.amount) || 0), 0) + moves.reduce((t, m) => t + Number(m.du), 0);
+            const label = sp.isRefund ? 'Supplier refund' : sp.isOpening ? 'Opening supplier advance' : 'Supplier payment';
+            add(sp.date, -atPay, `${label} ${r2w(Math.abs(Number(sp.amount) || 0)).toFixed(2)}${sp.memo ? ' - ' + sp.memo : ''} (allocated to its POs)`, sp.id, { kind: 'PAYMENT' });
+            moves.forEach(m => add(m.date, Number(m.du), `${label} ${Number(m.du) < 0 ? 'allocated to' : 'released from'} PO ${m.orderNumber || ''}`, sp.id, { kind: 'ALLOCATION' }));
+            const advance = r2w((Number(sp.amount) || 0) - atPay);
+            if (sp.isRefund) note(sp.date, Number(sp.amount) || 0, `Supplier refund received${sp.memo ? ': ' + sp.memo : ''} (from the supplier general wallet)`, sp.id);
+            else if (Math.abs(advance) > 0.004) note(sp.date, advance, `${label}${sp.memo ? ' - ' + sp.memo : ''}: part not allocated to a PO (supplier general wallet)`, sp.id);
+        });
+        ledger.forEach(e => { if (e && e.type === 'OPENING' && e.accountKey === `AP:${sup.id}`) add(e.date, Number(e.amount) || 0, e.description || 'Opening balance', e.id, { kind: 'OPENING' }); });
+    }
+    const withDay = mv.map(m => ({ ...m, day: accStDay(m.date, tzMin) }));
+    const dated = withDay.filter(m => m.day);
+    const sumOf = (arr) => r2w(arr.reduce((t, m) => t + m.amount, 0));
+    const inRange = dated.filter(m => m.day >= from && m.day <= to).sort((x, y) => String(x.date).localeCompare(String(y.date)));
+    const closing = r2w(current - sumOf(dated.filter(m => m.day > to)));
+    const debit = r2w(inRange.filter(m => m.amount > 0).reduce((t, m) => t + m.amount, 0));
+    const credit = r2w(inRange.filter(m => m.amount < 0).reduce((t, m) => t - m.amount, 0));
+    const opening = r2w(closing - debit + credit);
+    let run = opening;
+    const rows = inRange.map(m => { run = r2w(run + m.amount); return { date: m.date, day: m.day, description: m.description, debit: m.amount > 0 ? m.amount : 0, credit: m.amount < 0 ? r2w(-m.amount) : 0, balance: run, ref: m.ref, kind: m.kind }; });
+    const infoRows = info.map(x => ({ ...x, day: accStDay(x.date, tzMin) })).filter(x => !x.day || (x.day >= from && x.day <= to)).sort((x, y) => String(x.date).localeCompare(String(y.date)));
+    return { kind, id, name, from, to, currentBalance: current, openingBalance: opening, debit, credit, closingBalance: closing, undated: r2w(current - sumOf(dated)), rows, infoRows,
+        figureName: kind === 'customer' ? 'Accounts receivable (Balances & Stock Value)' : 'Accounts payable, gross (Balances & Stock Value)' };
+};
+// Read: finance, management and admin. Query: kind (customer | supplier), id, from, to (YYYY-MM-DD, inclusive; default the current month),
+// tz (getTimezoneOffset() minutes).
+app.get('/api/v1/finance/statement', (req, res) => {
+    const roles = finRolesOf(req);
+    if (!roles.some(r => ['finance', 'management', 'admin'].includes(r))) return res.status(403).json({ error: 'Refused: account statements are for finance and management' });
+    const kind = String(req.query.kind || '').trim().toLowerCase();
+    if (!['customer', 'supplier'].includes(kind)) return res.status(400).json({ error: "Refused: kind must be 'customer' or 'supplier'" });
+    const id = String(req.query.id || '').trim();
+    if (!id) return res.status(400).json({ error: 'Refused: id is required' });
+    const tzRaw = req.query.tz;
+    const tzMin = (tzRaw !== undefined && tzRaw !== '' && Number.isFinite(Number(tzRaw)) && Math.abs(Number(tzRaw)) <= 900) ? Number(tzRaw) : 0;
+    const hd = String(req.headers['x-sandbox-today'] || '').slice(0, 10);
+    const today = (isSandbox(req) && accStValidDay(hd)) ? hd : accStDay(new Date().toISOString(), tzMin);
+    const [yy, mm] = today.split('-').map(Number);
+    const monthStart = `${today.slice(0, 7)}-01`, monthEnd = `${today.slice(0, 7)}-${String(new Date(Date.UTC(yy, mm, 0)).getUTCDate()).padStart(2, '0')}`;
+    const from = String(req.query.from || '').trim() || monthStart, to = String(req.query.to || '').trim() || monthEnd;
+    if (!accStValidDay(from)) return res.status(400).json({ error: `Refused: invalid start date '${from}' (use YYYY-MM-DD)` });
+    if (!accStValidDay(to)) return res.status(400).json({ error: `Refused: invalid end date '${to}' (use YYYY-MM-DD)` });
+    if (from > to) return res.status(400).json({ error: `Refused: the start date ${from} is after the end date ${to}` });
+    const r = computeStatement(getDb(req), kind, id, from, to, tzMin);
+    if (r.error) return res.status(r.status || 400).json({ error: r.error });
+    res.json({ generatedAt: new Date().toISOString(), today, ...r });
 });
 
 // R36 item F (finance user request 2026-11-28): the complete financial operations log, every money event ONCE (shared/operationsLog.js,

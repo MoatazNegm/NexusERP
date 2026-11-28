@@ -15,6 +15,7 @@ import { useTableSort, SortTh, SortDiv, sortRows, asDate } from './useTableSort'
 import { extractCostSheetMetrics, extractCostSheetProjectMetrics } from './ProcurementModule';
 import { TaxClearancesView } from './TaxClearancesView';
 import { InitialBalancesView, FinancialPositionView, AccountStatusView } from './FinanceBalances';
+import { StatementModal } from './FinanceStatement';
 import { printReport, exportReportExcel, ReportMeta, ReportTable, fileStamp, stampOf } from '../utils/reportExport';
 import { computeOperationsLog, filterOperations, opsDay, OPS_TYPES, OPS_TYPE_LABELS, OPS_DIRECTION_LABELS } from '../shared/operationsLog';
 
@@ -1773,6 +1774,8 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
   const [historySearch, setHistorySearch] = useState('');
   // R36 item F: type filter and date range of the financial operations log
   const [historyType, setHistoryType] = useState('');
+  // R36 item C: dated customer / supplier statement window
+  const [stmtTarget, setStmtTarget] = useState<{ kind: 'customer' | 'supplier'; id: string; name: string } | null>(null);
   const [historyFrom, setHistoryFrom] = useState('');
   const [historyTo, setHistoryTo] = useState('');
   const [blanketHistorySearch, setBlanketHistorySearch] = useState('');
@@ -4602,6 +4605,15 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                                     <span>{language === 'ar' ? `الطلبات (${ca.orderCount})` : `Orders (${ca.orderCount})`}</span>
                                     <i className={`fa-solid fa-chevron-${isExpanded ? 'up' : 'down'} text-[8px]`}></i>
                                   </button>
+                                  <button
+                                    type="button" data-testid={`cust-statement-${ca.customer.id}`}
+                                    onClick={() => setStmtTarget({ kind: 'customer', id: ca.customer.id, name: ca.customer.name })}
+                                    className="px-3 py-1.5 rounded-xl text-[9px] font-black uppercase bg-indigo-50 border border-indigo-200 text-indigo-700 hover:bg-indigo-100 transition-all inline-flex items-center gap-1 cursor-pointer"
+                                    title={language === 'ar' ? 'كشف حساب العميل بالتاريخ مع الطباعة' : 'Dated customer statement with print'}
+                                  >
+                                    <i className="fa-solid fa-file-lines text-[8px]"></i>
+                                    <span>{language === 'ar' ? 'كشف حساب' : 'Statement'}</span>
+                                  </button>
                                 </div>
                               </td>
                             </tr>
@@ -5890,6 +5902,15 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                                 >
                                   <i className="fa-solid fa-credit-card text-[8px]"></i>
                                   <span>{language === 'ar' ? 'كشف الحساب' : 'Statement'}</span>
+                                </button>
+                                <button
+                                  type="button" data-testid={`sup-statement-${sa.supplier.id}`}
+                                  onClick={() => setStmtTarget({ kind: 'supplier', id: sa.supplier.id, name: sa.supplier.name })}
+                                  className="ms-1 px-3 py-1.5 rounded-xl text-[9px] font-black uppercase bg-indigo-50 border border-indigo-200 text-indigo-700 hover:bg-indigo-100 transition-all inline-flex items-center gap-1.5 cursor-pointer"
+                                  title={language === 'ar' ? 'كشف حساب المورد بالتاريخ (إجمالي شامل الضريبة) مع الطباعة' : 'Dated supplier statement (gross) with print'}
+                                >
+                                  <i className="fa-solid fa-file-lines text-[8px]"></i>
+                                  <span>{language === 'ar' ? 'كشف بالتاريخ' : 'Dated statement'}</span>
                                 </button>
                               </td>
                             </tr>
@@ -9340,6 +9361,10 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
             )}
           </div>
         </div>
+      )}
+
+      {stmtTarget && (
+        <StatementModal kind={stmtTarget.kind} id={stmtTarget.id} name={stmtTarget.name} onClose={() => setStmtTarget(null)} companyName={config.settings.companyName} printedBy={currentUser?.username} />
       )}
 
       {/* Payment History / Receipts Modal */}
