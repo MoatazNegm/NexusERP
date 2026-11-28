@@ -6379,9 +6379,9 @@ const systemMoneyRowRefusal = (col, oldItem, body) => {
 const LEDGER_WRITE_ROLES = ['finance', 'management', 'admin'];
 // R36 round 2 (validation 1, G1): the gate is chosen from what the row REALLY is, never from the client's category or orderId.
 //  - generic POST: the only customer money row it may create is a ledger payment that names an EXISTING order (orderId, internal
-//    number or customer reference; it books the order payment). It is a payment, so it has the payment role set of record-payment
-//    (finance / management / admin; crm and sales are refused). Every other row (a COST or an ADDITION whatever its category, an
-//    ADDITION naming an order that does not exist = plain bank money) is a ledger entry: finance / management / admin.
+//    number or customer reference; it books the order payment). It keeps the customer money roles it had (crm / finance / management /
+//    admin, R34 round 7, sheet FB69). Every other row (a COST or an ADDITION whatever its category, an ADDITION naming an order that
+//    does not exist = plain bank money) is a ledger entry: finance / management / admin.
 //  - generic PUT: the STORED row decides. A customer money row the app wrote itself (an order payment ADDITION linked to an existing
 //    order, a customer refund / advance / wallet transfer / payment reversal, a display-only wallet row) keeps the customer money
 //    gate (crm may still edit its description, as before); every other row needs finance / management / admin.
@@ -6412,7 +6412,8 @@ const ledgerRoleRefusal = (req, db, oldItem, body) => {
     if (oldItem) {
         if (ledgerIsStoredCustomerMoneyRow(db, oldItem)) return (r.some(x => CUSTOMER_MONEY_ROLES.includes(x)) || admin) ? null : refuse('a customer money ledger entry is changed by', 'crm / finance / management / admin');
     } else if (ledgerIsOrderPaymentRow(db, body || {}, false)) {
-        return (r.some(x => PAYMENT_MONEY_ROLES.includes(x)) || admin) ? null : refuse('a ledger payment on an order is booked by', 'finance / management / admin (the same roles as recording a payment)');
+        // kept as before (R34 round 7, sheet FB69): a ledger payment naming an existing order is customer money (crm may book it)
+        return (r.some(x => CUSTOMER_MONEY_ROLES.includes(x)) || admin) ? null : refuse('a ledger payment on an order is booked by', 'crm / finance / management / admin');
     }
     if (r.some(x => LEDGER_WRITE_ROLES.includes(x)) || admin) return null;
     return refuse('ledger entries are written by', 'finance / management / admin');
