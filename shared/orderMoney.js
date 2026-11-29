@@ -6,7 +6,9 @@
 export const isInternalStockOrder = (o) => {
     if (!o) return false;
     const cust = String(o.customerName || '').trim().toLowerCase();
-    const ref = typeof o.customerReferenceNumber === 'string' ? o.customerReferenceNumber.trim().toUpperCase() : '';
+    // R36 round 3d (validation 5, O4): a cancel renames the reference rej_<date>_STOCK-...; a reopen keeps that name, so the
+    // rej_<date>_ prefix(es) are dropped before the test (the server's isStockOrder already read it that way).
+    const ref = typeof o.customerReferenceNumber === 'string' ? o.customerReferenceNumber.trim().toUpperCase().replace(/^(REJ_[\d-]+_)+/, '') : '';
     return cust === 'internal stock' || ref.startsWith('STOCK-');
 };
 
