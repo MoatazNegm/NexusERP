@@ -15,7 +15,7 @@
 //  - an order history 'payment' entry without a matching payment (old data) is listed once as a payment (marked legacy).
 //  - display-only rows of Account Status (accountStatusOnly) are not money events and are not listed, except the wallet money a payment void
 //    took back (R36 round 2, calc G4), listed as an automatic wallet move.
-import { orderFxRate, paymentLE } from './orderMoney.js';
+import { orderFxRate, paymentLE, isInternalStockOrder } from './orderMoney.js';
 
 const r2 = (x) => Math.round((Number(x) + Number.EPSILON) * 100) / 100;
 
@@ -71,6 +71,12 @@ export const computeOperationsLog = (db) => {
     const oBase = (o) => ({ orderId: o.id, orderNumber: o.internalOrderNumber || '', customerReference: o.customerReferenceNumber ? String(o.customerReferenceNumber) : '', customerName: o.customerName || '', orderStatus: o.status || '' });
     const poLabel = (o) => `Customer ${o.customerName || ''} / PO ${o.internalOrderNumber || o.id}`;
 
+    // R36 round 3 fix (validation 3, V3-G1): money on an internal stock order (shared isInternalStockOrder, the test Cash / Bank uses)
+    // is no customer cash: Cash / Bank leaves it out, so its rows are listed with direction 'none' (shown, not in Total in / out).
+    // New payments on such an order are refused (ledger booking, record-payment); this keeps rows stored earlier in agreement.
+    const INTERNAL_NOTE = ' (internal stock order: not customer cash, not in Cash / Bank)';
+    const internalIds = new Set(orders.filter(o => o && o.id && isInternalStockOrder(o)).map(o => o.id));
+    const pushO = (o, r) => push(internalIds.has(o.id) && (r.direction === 'in' || r.direction === 'out') ? { ...r, direction: 'none', description: `${r.description || ''}${INTERNAL_NOTE}` } : r);
     orders.forEach(o => {
         if (!o) return;
         const fx = orderFxRate(o);
@@ -93,7 +99,7 @@ export const computeOperationsLog = (db) => {
             if (wp > 0.004) push({ id: cash > 0.004 ? `payw_${o.id}_${idx}` : `pay_${o.id}_${idx}`, date: p.date || '', type: 'WALLET_TRANSFER', direction: 'move', amount: wp, ...oBase(o),
                 fromAccount: `Customer ${o.customerName || ''} / wallet`, toAccount: poLabel(o), user: p.user || '', reference: p.receiptNumber || '',
                 description: `${p.memo || 'Payment'}${cur} - ${wp.toFixed(2)} L.E. paid from the customer wallet (no new money)`, paymentIndex: idx });
-            if (cash > 0.004 || wp <= 0.004) push({ id: `pay_${o.id}_${idx}`, date: p.date || '', type: 'CUSTOMER_PAYMENT', direction: 'in', amount: cash, ...oBase(o),
+            if (cash > 0.004 || wp <= 0.004) pushO(o, { id: `pay_${o.id}_${idx}`, date: p.date || '', type: 'CUSTOMER_PAYMENT', direction: 'in', amount: cash, ...oBase(o),
                 fromAccount: `Customer ${o.customerName || ''}`, toAccount: poLabel(o), user: p.user || '', reference: p.receiptNumber || '',
                 description: (p.memo || 'Payment') + cur + (wp > 0.004 ? ` - payment ${le.toFixed(2)} L.E., of which ${wp.toFixed(2)} L.E. from the customer wallet (listed as a move); cash ${cash.toFixed(2)} L.E.` : ''), paymentIndex: idx });
         });
@@ -106,9 +112,9 @@ export const computeOperationsLog = (db) => {
             const cash = hasCash ? r2(Math.max(0, Number(v.cashLE))) : amt, wp = hasCash ? r2(Math.max(0, amt - cash)) : 0;
             const vd = String(v.voidedAt || '').slice(0, 10);
             if (cash > 0.004 || wp <= 0.004) {
-                push({ id: `vpay_${o.id}_${i}`, date: v.date || '', type: 'CUSTOMER_PAYMENT', direction: 'in', amount: cash, ...oBase(o), fromAccount: `Customer ${o.customerName || ''}`, toAccount: poLabel(o),
+                pushO(o, { id: `vpay_${o.id}_${i}`, date: v.date || '', type: 'CUSTOMER_PAYMENT', direction: 'in', amount: cash, ...oBase(o), fromAccount: `Customer ${o.customerName || ''}`, toAccount: poLabel(o),
                     user: '', reference: v.receiptNumber || '', description: `${v.memo || 'Payment'} - voided on ${vd}${wp > 0.004 ? ` (cash part; ${wp.toFixed(2)} L.E. was paid from the customer wallet)` : ''}`, voided: true });
-                push({ id: `void_${o.id}_${i}`, date: v.voidedAt || '', type: 'PAYMENT_VOID', direction: 'out', amount: cash, ...oBase(o), fromAccount: poLabel(o), toAccount: `Customer ${o.customerName || ''}`,
+                pushO(o, { id: `void_${o.id}_${i}`, date: v.voidedAt || '', type: 'PAYMENT_VOID', direction: 'out', amount: cash, ...oBase(o), fromAccount: poLabel(o), toAccount: `Customer ${o.customerName || ''}`,
                     user: v.user || '', reference: v.receiptNumber || '', reason: v.reason || '', description: `Payment ${v.receiptNumber || ''} voided`.replace('  ', ' ') });
             }
             if (wp > 0.004) {
@@ -125,7 +131,7 @@ export const computeOperationsLog = (db) => {
             if (!h || h.type !== 'payment') return;
             if (h.receiptNumber ? rc.has(String(h.receiptNumber)) : hasPayments) return;
             const a = Number(h.amount);
-            push({ id: `hist_${o.id}_${i}`, date: h.timestamp || '', type: 'CUSTOMER_PAYMENT', direction: 'in', amount: Number.isFinite(a) ? r2(a * fx) : null, ...oBase(o),
+            pushO(o, { id: `hist_${o.id}_${i}`, date: h.timestamp || '', type: 'CUSTOMER_PAYMENT', direction: 'in', amount: Number.isFinite(a) ? r2(a * fx) : null, ...oBase(o),
                 orderStatus: h.status || o.status || '', fromAccount: `Customer ${o.customerName || ''}`, toAccount: poLabel(o), user: h.user || '', reference: h.receiptNumber || '', description: h.message || 'Payment', legacy: true });
         });
         (o.logs || []).forEach((l, i) => {
@@ -158,7 +164,7 @@ export const computeOperationsLog = (db) => {
         if (typ === 'OPENING') { push({ ...base, type: 'OPENING', direction: 'opening', amount: amt, toAccount: e.account || e.toAccount || '' }); return; }
         if (isVoidRow(e)) {
             if (e.voidRecorded) return; // the void is listed from order.voidedPayments
-            push({ ...base, type: 'PAYMENT_VOID', direction: typ === 'TRANSFER' ? 'move' : 'out', legacy: true });
+            (o ? (r) => pushO(o, r) : push)({ ...base, type: 'PAYMENT_VOID', direction: typ === 'TRANSFER' ? 'move' : 'out', legacy: true });
             return;
         }
         if (cat === 'Customer Advance' || id.startsWith('adv_cust_')) { push({ ...base, type: 'CUSTOMER_ADVANCE', direction: 'in', toAccount: e.account || e.toAccount || '' }); return; }
@@ -178,7 +184,7 @@ export const computeOperationsLog = (db) => {
             const isPay = (e.orderId && byId.has(e.orderId) && (!e.receiptNumber || (orderReceipts.get(e.orderId) || new Set()).has(String(e.receiptNumber)) || paymentLedgerIds.has(id)))
                 || paymentLedgerIds.has(id) || (e.receiptNumber && allReceipts.has(String(e.receiptNumber)) && e.orderId);
             if (isPay) return; // the order payment row is the event
-            if (e.orderId && byId.has(e.orderId)) { push({ ...base, type: 'CUSTOMER_PAYMENT', direction: 'in', legacy: true }); return; } // payment removed before voids were kept
+            if (e.orderId && byId.has(e.orderId)) { pushO(o, { ...base, type: 'CUSTOMER_PAYMENT', direction: 'in', legacy: true }); return; } // payment removed before voids were kept
             push({ ...base, type: 'MANUAL_ENTRY', direction: 'in' });
             return;
         }
