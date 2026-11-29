@@ -8,7 +8,9 @@ import { printReport, exportReportExcel, ReportMeta, ReportTable, fileStamp, fmt
 // a range that ends today equals the AR / AP figure of that customer / supplier in Balances & Stock Value. Read only.
 interface StmtRow { date: string; day: string; description: string; debit: number; credit: number; balance: number; ref: string; kind?: string }
 interface InfoRow { date: string; day: string | null; amount: number; description: string; ref: string }
-interface Stmt { kind: string; id: string; name: string; from: string; to: string; currentBalance: number; openingBalance: number; debit: number; credit: number; closingBalance: number; undated: number; rows: StmtRow[]; infoRows: InfoRow[]; today: string }
+interface Stmt { kind: string; id: string; name: string; from: string; to: string; currentBalance: number; openingBalance: number; debit: number; credit: number; closingBalance: number; undated: number; rows: StmtRow[]; infoRows: InfoRow[]; today: string; needsReview?: ReviewMark[] }
+// R36 round 3k (LIMITS-coder-16 6c): the customer-level needs-review mark (shared/reviewMark.js), shown on screen, in print and in Excel
+interface ReviewMark { en: string; ar: string; order?: string; receipt?: string }
 
 const pad2 = (n: number) => String(n).padStart(2, '0');
 const monthOf = (d = new Date()) => ({ from: `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-01`, to: `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate())}` });
@@ -40,6 +42,7 @@ export const StatementModal: React.FC<{ kind: 'customer' | 'supplier'; id: strin
   const creditL = isCust ? (isAr ? 'دائن (مدفوع)' : 'Credit (paid)') : (isAr ? 'مدفوع للمورد' : 'Paid to the supplier');
   const figureL = isCust ? (isAr ? 'الذمم المدينة في "الأرصدة وقيمة المخزون"' : 'Receivable in Balances & Stock Value') : (isAr ? 'الذمم الدائنة في "الأرصدة وقيمة المخزون"' : 'Payable in Balances & Stock Value');
   const m = (n: number) => `${fmtMoney(n)} ${cur}`;
+  const reviewLines = (data && Array.isArray(data.needsReview) ? data.needsReview : []).map(r => (isAr ? r.ar : r.en) || r.en || '');
   const table = (): ReportTable[] => {
     if (!data) return [];
     const rows: (string | number | null)[][] = [[data.from, isAr ? 'رصيد أول الفترة' : 'Opening balance', null, null, data.openingBalance]];
@@ -60,7 +63,7 @@ export const StatementModal: React.FC<{ kind: 'customer' | 'supplier'; id: strin
     return out;
   };
   const meta = (): ReportMeta => ({ company: companyName || 'Nexus ERP', title, account: name, range: data ? `${data.from} → ${data.to}` : '', printedBy: printedBy || '', isAr,
-    lines: data ? [`${figureL}: ${m(data.currentBalance)}`].concat(Math.abs(data.undated) > 0.004 ? [isAr ? `منه ${m(data.undated)} بدون حركة مؤرخة (ضمن رصيد أول الفترة)` : `Includes ${m(data.undated)} with no dated movement (in the opening balance)`] : []) : [] });
+    lines: data ? reviewLines.concat([`${figureL}: ${m(data.currentBalance)}`]).concat(Math.abs(data.undated) > 0.004 ? [isAr ? `منه ${m(data.undated)} بدون حركة مؤرخة (ضمن رصيد أول الفترة)` : `Includes ${m(data.undated)} with no dated movement (in the opening balance)`] : []) : [] });
   const btn = 'px-4 py-2 min-h-[40px] rounded-xl text-[10px] font-black uppercase tracking-widest inline-flex items-center justify-center gap-2 transition-all';
   const inp = 'px-3 py-2 min-h-[40px] bg-white border-2 border-slate-100 rounded-xl outline-none focus:border-blue-500 font-bold text-sm';
   return (
@@ -92,6 +95,7 @@ export const StatementModal: React.FC<{ kind: 'customer' | 'supplier'; id: strin
             <div className="p-3 rounded-xl bg-blue-50 col-span-2 md:col-span-1"><div className="text-blue-500 uppercase text-[9px]">{figureL}</div><div data-testid="stmt-current">{m(data.currentBalance)}</div></div>
           </div>
         )}
+        {reviewLines.length > 0 && <div className="mb-2 p-2 rounded-xl bg-amber-50 border border-amber-200 text-[11px] font-black text-amber-700" data-testid="stmt-review">{reviewLines.map((t, i) => <div key={i} data-testid="stmt-review-line"><i className="fa-solid fa-triangle-exclamation"></i> {t}</div>)}</div>}
         {data && Math.abs(data.undated) > 0.004 && <div className="mb-2 text-[10px] font-bold text-amber-600" data-testid="stmt-undated">{isAr ? `يشمل ${m(data.undated)} بدون حركة مؤرخة (ضمن رصيد أول الفترة)` : `Includes ${m(data.undated)} with no dated movement (in the opening balance)`}</div>}
         <div className="flex-1 overflow-auto rounded-2xl border border-slate-100">
           {data && (

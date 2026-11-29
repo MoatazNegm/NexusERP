@@ -8372,13 +8372,17 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
               const cur = isAr ? 'ج.م' : 'L.E.';
               const accountsOf = (e: any) => [e.fromAccount, e.toAccount].filter(Boolean).join(' → ');
               const partyOf = (e: any) => [e.orderNumber, e.customerName || e.supplierName].filter(Boolean).join(' · ');
+              // R36 round 3k (LIMITS-coder-16 6c): rows of a customer with an older void / reopen record carry the one needs-review mark
+              // (shared/reviewMark.js via shared/operationsLog.js): shown on the row, above the list, in print and in Excel
+              const reviewOf = (e: any) => e && e.needsReview ? ((isAr ? e.needsReview.ar : e.needsReview.en) || e.needsReview.en || '') : '';
+              const opsReviewLines = Array.from(new Set(allHistoryEntries.map(reviewOf).filter(Boolean))) as string[];
               const sumDir = (d: string) => Math.round(allHistoryEntries.filter(e => e.direction === d && typeof e.amount === 'number').reduce((t, e) => t + e.amount, 0) * 100) / 100;
               const report = (): { meta: ReportMeta; table: ReportTable } => ({
                 meta: {
                   company: config.settings.companyName || 'Nexus ERP', title: isAr ? 'سجل العمليات المالية' : 'Financial operations log',
                   account: historyType ? typeLabel(historyType) : (isAr ? 'كل الأنواع' : 'All types'), accountLabel: isAr ? 'النوع' : 'Type', landscape: true, // R36 round 2 (W1, W2)
                   range: (historyFrom || historyTo) && !rangeErr ? `${historyFrom || '…'} → ${historyTo || '…'}` : (isAr ? 'كل التواريخ' : 'All dates'),
-                  printedBy: currentUser?.username || '', isAr, lines: historySearch.trim() ? [`${isAr ? 'البحث' : 'Search'}: ${historySearch.trim()}`] : [],
+                  printedBy: currentUser?.username || '', isAr, lines: (historySearch.trim() ? [`${isAr ? 'البحث' : 'Search'}: ${historySearch.trim()}`] : []).concat(opsReviewLines),
                 },
                 table: {
                   sheetName: isAr ? 'سجل العمليات' : 'Operations',
@@ -8386,7 +8390,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                     { label: isAr ? 'المبلغ' : 'Amount', align: 'end' }, { label: isAr ? 'الاتجاه' : 'Direction' }, { label: isAr ? 'المستخدم' : 'User' },
                     { label: isAr ? 'المرجع' : 'Reference' }, { label: isAr ? 'الطلب / العميل / المورد' : 'Order / customer / supplier' }, { label: isAr ? 'البيان / السبب' : 'Description / reason' }],
                   rows: allHistoryEntries.map(e => [isNaN(new Date(e.date).getTime()) ? String(e.date || '') : stampOf(new Date(e.date)), typeLabel(e.type) + (e.legacy ? (isAr ? ' (قديم)' : ' (old data)') : ''), accountsOf(e),
-                    typeof e.amount === 'number' ? e.amount : null, dirLabel(e.direction), e.user || '', e.reference || '', partyOf(e), [e.description, e.reason].filter(Boolean).join(' - ')]),
+                    typeof e.amount === 'number' ? e.amount : null, dirLabel(e.direction), e.user || '', e.reference || '', partyOf(e), [e.description, e.reason, reviewOf(e)].filter(Boolean).join(' - ')]),
                   footer: [['', isAr ? `عدد العمليات: ${allHistoryEntries.length}` : `Operations: ${allHistoryEntries.length}`, '', null, '', '', '', '', ''],
                     ['', isAr ? 'إجمالي الوارد' : 'Total in', '', sumDir('in'), '', '', '', '', ''], ['', isAr ? 'إجمالي المنصرف' : 'Total out', '', sumDir('out'), '', '', '', '', '']],
                   emptyText: isAr ? 'لم يتم العثور على معاملات مالية' : 'No financial transactions found',
@@ -8452,6 +8456,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                     </div>
                   </div>
 
+                  {opsReviewLines.length > 0 && <div className="mb-4 p-3 rounded-xl bg-amber-50 border border-amber-200 text-[11px] font-black text-amber-700" data-testid="history-review">{opsReviewLines.map((t, i) => <div key={i} data-testid="history-review-line"><i className="fa-solid fa-triangle-exclamation"></i> {t}</div>)}</div>}
                   <div className="space-y-4">
                     {allHistoryEntries.length === 0 ? (
                       <div className="text-center py-20 text-slate-400 italic" data-testid="history-empty">
@@ -8495,6 +8500,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                               </div>
                               {accountsOf(entry) && <div className="text-xs font-bold text-blue-700 mb-1 break-words" data-testid="history-accounts">{accountsOf(entry)}</div>}
                               <div className="text-sm text-slate-700 font-medium leading-relaxed mb-1 break-words">{entry.description}</div>
+                              {reviewOf(entry) && <div className="text-xs font-black text-amber-700 mb-1 break-words" data-testid="history-row-review"><i className="fa-solid fa-triangle-exclamation"></i> {reviewOf(entry)}</div>}
                               {entry.reason && <div className="text-xs font-bold text-rose-700 mb-2 break-words" data-testid="history-reason">{isAr ? 'السبب:' : 'Reason:'} {entry.reason}</div>}
                               {entry.reference && (
                                 <div className="text-xs font-bold text-emerald-600 uppercase tracking-widest bg-emerald-50 px-3 py-1 rounded-lg inline-block">

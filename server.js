@@ -50,6 +50,7 @@ import { safeMailError, mailSentWith } from './shared/mailError.js';
 import { computeCashBank, cashBankMovements, legacyVoidOrigin, legacyVoidGroups, isLegacyVoidReversal } from './shared/cashBank.js';
 import { accountMatches } from './shared/accountSearch.js';
 import { computeOperationsLog, filterOperations, OPS_TYPES } from './shared/operationsLog.js';
+import { olderRecordMarks } from './shared/reviewMark.js'; // R36 round 3k: the one needs-review rule
 import { computeReceivables, computePayables, orderPaidInLE, orderReceivableLE, closedContractCoverage, orderCommitmentGrossAP, orderWhtAmountAP, orderFxAP } from './shared/arap.js';
 import { isInternalStockOrder, isInternalStockMoneyOrder, isRenamedStockOrder, orderPaymentsLE, isRealizedSale, ownLinesAreSales, paymentLE, blanketRootOf, callOffsOfBlanket, trimRef, resolveBlanketLink, blanketLinkRefusal, blanketLinkMap, isRejectedStatus, sameCustomerName } from './shared/orderMoney.js';
 import { S3Client, ListBucketsCommand, CreateBucketCommand, PutObjectCommand } from '@aws-sdk/client-s3';
@@ -8208,8 +8209,13 @@ const computeAccountStatus = (db, from, to, tzMin, query) => {
     const { accounts } = computeFinanceAccounts(db);
     const byKey = new Map();
     computeAccountMovements(db).forEach(m => { if (!byKey.has(m.key)) byKey.set(m.key, []); byKey.get(m.key).push(m); });
+    // R36 round 3k (LIMITS-coder-16 6c): the needs-review mark is ONE customer-level rule (shared/reviewMark.js): every account of a
+    // customer with an older void / reopen record that is not linked to its own payment is marked; no other account is marked (the
+    // row notes of the held-row and void-split readings are kept only on marked accounts, as detail)
+    const olderMarks = olderRecordMarks(db.orders || [], db.ledger || []);
     const list = accounts.filter(accStIncluded).filter(a => accountMatches(a, query)).map(a => {
-        const mv = (byKey.get(a.key) || []).map(m => ({ ...m, day: accStDay(m.date, tzMin) }));
+        const cMark = a.group === 'customer' ? (olderMarks.get(String(a.customerName || '').trim()) || null) : null;
+        const mv = (byKey.get(a.key) || []).map(m => ({ ...m, day: accStDay(m.date, tzMin), ...(cMark ? {} : { review: undefined }) }));
         const dated = mv.filter(m => m.day);
         const sumOf = (arr) => r2w(arr.reduce((s, m) => s + m.amount, 0));
         const inRange = dated.filter(m => m.day >= from && m.day <= to).sort((x, y) => String(x.date).localeCompare(String(y.date)));
@@ -8227,7 +8233,7 @@ const computeAccountStatus = (db, from, to, tzMin, query) => {
             key: a.key, group: a.group, kind: a.kind, walletType: a.walletType, label: a.label, labelAr: a.labelAr,
             customerName: a.customerName, supplierName: a.supplierName, orderNumber: a.orderNumber, customerReference: a.customerReference, projectName: a.projectName,
             currentBalance: a.balance, openingBalance: opening, entered, paid, net: r2w(entered - paid), closingBalance: closing,
-            movementCount: inRange.length, undated: r2w(a.balance - sumOf(dated)), ...(mv.some(m => m.review) ? { needsReview: Array.from(new Set(mv.filter(m => m.review).map(m => m.review))) } : {}),
+            movementCount: inRange.length, undated: r2w(a.balance - sumOf(dated)), ...(cMark ? { needsReview: [cMark, ...Array.from(new Set(mv.filter(m => m.review).map(m => m.review)))] } : {}),
             movements: inRange.map((m, i) => ({ date: m.date, day: m.day, amount: m.amount, entered: m.amount > 0 ? m.amount : 0, paid: m.amount < 0 ? r2w(-m.amount) : 0, balance: balances[i], source: m.source, description: m.description, ref: m.ref, ...(m.review ? { needsReview: m.review } : {}) }))
         };
     });
@@ -8741,7 +8747,10 @@ const computeStatement = (db, kind, id, from, to, tzMin) => {
     let run = opening;
     const rows = inRange.map(m => { run = r2w(run + m.amount); return { date: m.date, day: m.day, description: m.description, debit: m.amount > 0 ? m.amount : 0, credit: m.amount < 0 ? r2w(-m.amount) : 0, balance: run, ref: m.ref, kind: m.kind }; });
     const infoRows = info.map(x => ({ ...x, day: accStDay(x.date, tzMin) })).filter(x => !x.day || (x.day >= from && x.day <= to)).sort((x, y) => String(x.date).localeCompare(String(y.date)));
+    // R36 round 3k (LIMITS-coder-16 6c): the customer statement carries the same customer-level needs-review mark as Account Status
+    const stMark = kind === 'customer' ? (olderRecordMarks(orders, ledger).get(String(name || '').trim()) || null) : null;
     return { kind, id, name, from, to, currentBalance: current, openingBalance: opening, debit, credit, closingBalance: closing, undated: r2w(current - sumOf(dated)), rows, infoRows,
+        ...(stMark ? { needsReview: [stMark] } : {}),
         figureName: kind === 'customer' ? 'Accounts receivable (Balances & Stock Value)' : 'Accounts payable, gross (Balances & Stock Value)' };
 };
 // Read: finance, management and admin. Query: kind (customer | supplier), id, from, to (YYYY-MM-DD, inclusive; default the current month),
@@ -8786,10 +8795,13 @@ app.get('/api/v1/finance/operations-log', (req, res) => {
     const tzMin = (tzRaw !== undefined && tzRaw !== '' && Number.isFinite(Number(tzRaw)) && Math.abs(Number(tzRaw)) <= 900) ? Number(tzRaw) : 0;
     const db = getDb(req);
     const all = computeOperationsLog(db);
+    // R36 round 3k (LIMITS-coder-16 6c): rows of a customer with an older void / reopen record carry the needs-review mark
+    // (shared/operationsLog.js); reviewCustomers lists every marked customer, also one whose rows are outside the range
+    const oMarks = olderRecordMarks(db.orders || [], db.ledger || []);
     const rows = filterOperations(all, { from, to, types, tzMin }).sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
     const counts = {};
     rows.forEach(r => { counts[r.type] = (counts[r.type] || 0) + 1; });
-    res.json({ generatedAt: new Date().toISOString(), from: from || null, to: to || null, types, total: rows.length, counts, rows });
+    res.json({ generatedAt: new Date().toISOString(), from: from || null, to: to || null, types, total: rows.length, counts, rows, reviewCustomers: Array.from(oMarks.values()) });
 });
 
 const COLLECTIONS = ['customers', 'orders', 'inventory', 'suppliers', 'procurement', 'userGroups', 'users', 'notifications', 'settings', 'modules', 'ledger', 'contracts'];

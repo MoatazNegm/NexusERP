@@ -17,6 +17,7 @@
 //    took back (R36 round 2, calc G4), listed as an automatic wallet move.
 import { orderFxRate, paymentLE, isInternalStockMoneyOrder } from './orderMoney.js';
 import { legacyVoidGroups } from './cashBank.js';
+import { olderRecordMarks } from './reviewMark.js';
 
 const r2 = (x) => Math.round((Number(x) + Number.EPSILON) * 100) / 100;
 
@@ -70,7 +71,15 @@ export const computeOperationsLog = (db) => {
     // which ledger ADDITION / TRANSFER (not the receipt number alone, it can repeat after a void) and which ADDITION an older void undid.
     const lvg = legacyVoidGroups(orders, ledger);
     const walletPart = new Map();
-    ledger.forEach(e => { if (e && e.type === 'TRANSFER' && e.orderId && e.receiptNumber && !isVoidRow(e) && (!byId.has(e.orderId) || lvg.liveTransfers.has(e))) { const k = `${e.orderId}|${e.receiptNumber}`; walletPart.set(k, r2((walletPart.get(k) || 0) + (Number(e.amount) || 0))); } });
+    // R36 round 3k (CALC13-G3): a TRANSFER owned by a live payment (legacyVoidGroups trfOwner) is that payment's wallet part only; a later
+    // payment that reuses the receipt number (after a void) no longer shows it (before: K2 'in' 300 too low and an invented wallet move)
+    const walletByPay = new Map();
+    ledger.forEach(e => {
+        if (!(e && e.type === 'TRANSFER' && e.orderId && e.receiptNumber && !isVoidRow(e) && (!byId.has(e.orderId) || lvg.liveTransfers.has(e)))) return;
+        const own = byId.has(e.orderId) ? lvg.trfOwner.get(e) : null;
+        if (own && own.live && own.rec) { walletByPay.set(own.rec, r2((walletByPay.get(own.rec) || 0) + (Number(e.amount) || 0))); return; }
+        const k = `${e.orderId}|${e.receiptNumber}`; walletPart.set(k, r2((walletPart.get(k) || 0) + (Number(e.amount) || 0)));
+    });
     const push = (r) => rows.push({ amount: null, fromAccount: '', toAccount: '', user: '', reference: '', reason: '', description: '', orderId: '', orderNumber: '', customerReference: '', customerName: '', supplierName: '', orderStatus: '', legacy: false, ...r });
     const oBase = (o) => ({ orderId: o.id, orderNumber: o.internalOrderNumber || '', customerReference: o.customerReferenceNumber ? String(o.customerReferenceNumber) : '', customerName: o.customerName || '', orderStatus: o.status || '' });
     const poLabel = (o) => `Customer ${o.customerName || ''} / PO ${o.internalOrderNumber || o.id}`;
@@ -99,7 +108,7 @@ export const computeOperationsLog = (db) => {
             // R36 round 2 (calc G3): a payment partly or fully paid from the customer wallet brings in only its cash part; the wallet
             // part is no new money (it came in earlier, as the advance). The cash part is the 'in' row, the wallet part a 'move' row,
             // so Total in = the money that really reached Cash / Bank.
-            const wp = r2(Math.min(Math.max(0, p.receiptNumber ? (walletPart.get(`${o.id}|${p.receiptNumber}`) || 0) : 0), Math.max(0, le)));
+            const wp = r2(Math.min(Math.max(0, walletByPay.has(p) ? walletByPay.get(p) : (p.receiptNumber ? (walletPart.get(`${o.id}|${p.receiptNumber}`) || 0) : 0)), Math.max(0, le)));
             const cash = r2(le - wp);
             if (wp > 0.004) push({ id: cash > 0.004 ? `payw_${o.id}_${idx}` : `pay_${o.id}_${idx}`, date: p.date || '', type: 'WALLET_TRANSFER', direction: 'move', amount: wp, ...oBase(o),
                 fromAccount: `Customer ${o.customerName || ''} / wallet`, toAccount: poLabel(o), user: p.user || '', reference: p.receiptNumber || '',
@@ -213,6 +222,10 @@ export const computeOperationsLog = (db) => {
         if (sp.isRefund || amt < 0) push({ ...common, type: 'SUPPLIER_REFUND', direction: 'in', fromAccount: `Supplier ${sp.supplierName || ''}`, toAccount: 'Cash / Bank', description: sp.memo || 'Supplier refund' });
         else push({ ...common, type: 'SUPPLIER_PAYMENT', direction: 'out', fromAccount: 'Cash / Bank', toAccount: `Supplier ${sp.supplierName || ''}${sp.poNumber ? ' / PO ' + sp.poNumber : ''}`, description: sp.memo || 'Supplier payment' });
     });
+    // R36 round 3k (LIMITS-coder-16 6c): the rows of a customer with an older void / reopen record not linked to its own payment
+    // (shared/reviewMark.js, the one needs-review rule) carry the mark: on such data a wallet move can be missing or extra
+    const oMarks = olderRecordMarks(orders, ledger);
+    if (oMarks.size) rows.forEach(r => { const mk = r.customerName ? oMarks.get(String(r.customerName).trim()) : null; if (mk) r.needsReview = mk; });
     return rows;
 };
 

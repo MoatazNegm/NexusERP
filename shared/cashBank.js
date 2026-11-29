@@ -242,12 +242,19 @@ export const cashBankMovements = (orders = [], ledger = [], supplierPayments = [
     const rows = [];
     const byId = new Map();
     (orders || []).forEach(o => { if (o && o.id) byId.set(o.id, o); });
-    const walletPart = new Map(); // orderId|receipt -> L.E.
+    const walletPart = new Map(); // orderId|receipt -> L.E. (wallet TRANSFERs no live payment of the order owns)
     const lvgM = legacyVoidGroups(orders, led); // R36 round 3f: the shared matching rule (see legacyVoidGroups)
+    // R36 round 3k (CALC13-G3): the wallet part is taken off the payment that OWNS the TRANSFER (legacyVoidGroups trfOwner: payId, else
+    // the same request), never off the first payment that carries the same receipt number. A receipt repeats after a void while the
+    // first wallet payment is still live (RC1: wallet payment W1 and later cash payment K2 with the same receipt): before, W1 took
+    // both wallet parts and K2 none (Cash / Bank day-ends 100 too low, then 100 too high).
+    const walletByPay = new Map(); // live payment record -> L.E.
     led.forEach(e => {
         if (!e || e.type !== 'TRANSFER' || !e.orderId || !e.receiptNumber) return;
         const o = byId.get(e.orderId);
         if (o && !lvgM.liveTransfers.has(e)) return;
+        const own = o ? lvgM.trfOwner.get(e) : null;
+        if (own && own.live && own.rec) { walletByPay.set(own.rec, (walletByPay.get(own.rec) || 0) + (Number(e.amount) || 0)); return; }
         const k = `${e.orderId}|${e.receiptNumber}`;
         walletPart.set(k, (walletPart.get(k) || 0) + (Number(e.amount) || 0));
     });
@@ -262,7 +269,8 @@ export const cashBankMovements = (orders = [], ledger = [], supplierPayments = [
             if (!p || p.transfer) return;
             let amt = paymentLE(p, fx);
             const k = p.receiptNumber ? `${o.id}|${p.receiptNumber}` : null;
-            if (k && walletPart.has(k) && !taken.has(k)) { amt -= walletPart.get(k); taken.add(k); }
+            if (walletByPay.has(p)) amt -= walletByPay.get(p);
+            else if (k && walletPart.has(k) && !taken.has(k)) { amt -= walletPart.get(k); taken.add(k); }
             if (Math.abs(amt) > 0.004) rows.push({ date: p.date || o.orderDate || '', amount: r2(amt), source: 'ORDER_PAYMENT', description: `Customer payment ${o.customerName || ''} - PO ${o.internalOrderNumber || o.id}${p.receiptNumber ? ' (' + p.receiptNumber + ')' : ''}`, ref: o.id });
         });
         // R35 round 2 (validator 1 G1): a VOIDED payment keeps its history: its cash part came in on the payment date and went out on
