@@ -1,17 +1,14 @@
 import { CustomerOrder, CustomerOrderItem, ManufacturingComponent, DEFAULT_CURRENCY, OrderStatus } from './types';
 import type { Options } from 'html2canvas';
+import { isInternalStockOrder } from './shared/orderMoney';
 
 export const getItemEffectiveQty = (item: CustomerOrderItem): number => {
     const qty = item.alteredQty !== undefined && item.alteredQty !== null ? item.alteredQty : item.quantity;
     return qty || 1;
 };
 
-export const isStockOrder = (order?: Partial<CustomerOrder> | null): boolean => {
-    if (!order) return false;
-    const cust = order.customerName?.trim().toLowerCase();
-    const po = typeof order.customerReferenceNumber === 'string' ? order.customerReferenceNumber.trim().toUpperCase() : '';
-    return cust === 'internal stock' || po.startsWith('STOCK-');
-};
+// R36 round 3e (validation 6, OB5): the shared order reading (shared/orderMoney.js isInternalStockOrder, also drops rej_<date>_), the same test as the server
+export const isStockOrder = (order?: Partial<CustomerOrder> | null): boolean => isInternalStockOrder(order as any);
 
 export type PoClassification = 'Stock' | 'Blanket' | 'Trade' | 'Manufacturing';
 

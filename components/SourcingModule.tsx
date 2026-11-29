@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import { isInternalStockOrder } from '../shared/orderMoney';
 import { dataService } from '../services/dataService';
 import { CustomerOrder, OrderStatus, AppConfig, User, Customer, CustomerOrderItem } from '../types';
 import { getItemEffectiveQty, getOrderConversionRate, getOrderPoType, getPoTypeConfig } from '../utils';
@@ -117,8 +118,8 @@ const SourcingModuleInner: React.FC<SourcingModuleProps> = ({ config, refreshKey
   const eligibleOrders = useMemo(() => {
     return orders.filter(o => {
       if (o.status === OrderStatus.REJECTED || (o.status as string) === 'REJECTED') return false;
-      if (o.customerName?.trim().toLowerCase() === 'internal stock') return false;
-      if (typeof o.customerReferenceNumber === 'string' && o.customerReferenceNumber.startsWith('STOCK-')) return false;
+      // R36 round 3e (validation 6, OB5): the shared order reading (shared/orderMoney.js isInternalStockOrder, also drops rej_<date>_), the same test as the server
+      if (isInternalStockOrder(o as any)) return false;
 
       // Include all open orders in the pipeline or orders with items in hub/authorized
       const isFulfilled = o.status === OrderStatus.FULFILLED || (o.status as string) === 'FULFILLED';

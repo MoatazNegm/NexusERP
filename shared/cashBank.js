@@ -12,9 +12,11 @@
 // A cancelled (rejected) PO keeps its paid cash in the company (it moved to the customer general wallet), so its
 // payments still count until they are voided or refunded.
 
-import { isInternalStockOrder, orderFxRate, paymentLE } from './orderMoney.js';
+import { isInternalStockMoneyOrder, orderFxRate, paymentLE } from './orderMoney.js';
 // R34 round 5 (validator 4, item 7): the internal-stock test is the shared helper (also used by AR, stock value and the server).
-const isInternalOrderCB = isInternalStockOrder;
+// R36 round 3e (CALC6-G1): the money reading (isInternalStockMoneyOrder): money a cancelled STOCK- order (rej_<date>_STOCK-...) holds
+// stays customer cash, as every earlier version booked it; the operations log and the customer wallets use the same reading.
+const isInternalOrderCB = isInternalStockMoneyOrder;
 const fxCB = orderFxRate;
 const r2 = (x) => Math.round((Number(x) + Number.EPSILON) * 100) / 100;
 // R36 round 2 (G2): a void's ledger rows carry voidOfPayment; rows written before that flag existed are read by the words 'Payment VOIDED'

@@ -23,6 +23,7 @@ import {
   SandboxMember,
   ProjectWallet
 } from '../types';
+import { isInternalStockOrder } from '../shared/orderMoney';
 import { MOCK_ORDERS, MOCK_CUSTOMERS, MOCK_INVENTORY, MOCK_SUPPLIERS, INITIAL_USER_GROUPS, DEFAULT_USERS, INITIAL_CONFIG } from '../constants';
 import { orderModelsByHealth, settingsSaveBody } from '../shared/aiModels.js';
 
@@ -1046,7 +1047,7 @@ class DataService {
         if ((o.status || '').toLowerCase().includes(q)) return true;
         if ((o.status || '').toLowerCase().replace(/_/g, ' ').includes(q)) return true;
         if ((o.orderDate || '').toLowerCase().includes(q)) return true;
-        const isStock = (o.customerName || '').trim().toLowerCase() === 'internal stock' || (o.customerReferenceNumber || '').trim().toUpperCase().startsWith('STOCK-');
+        const isStock = isInternalStockOrder(o as any); // R36 round 3e (validation 6, OB5): the shared order reading (shared/orderMoney.js isInternalStockOrder, also drops rej_<date>_), the same test as the server
         if (isStock && (q === 'stock' || q === 'stock order' || q === 'stock orders' || q === 'internal stock')) return true;
 
         // Blanket / Non-Blanket keyword search

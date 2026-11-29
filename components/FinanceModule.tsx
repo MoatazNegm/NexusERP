@@ -6,7 +6,7 @@ import { getItemEffectiveQty, getOrderConversionRate, getOrderCurrency, getStatu
 import { isMarginBreach } from '../shared/margin';
 import { computeCashBank } from '../shared/cashBank';
 import { computeReceivables, computePayables, orderPaidInAP, orderPaidInLE, orderWhtAmountAP, orderFxAP, keptDeliveredPoCostByOrder } from '../shared/arap';
-import { paymentLE, orderPaymentsLE, isRealizedSale, ownLinesAreSales } from '../shared/orderMoney';
+import { paymentLE, orderPaymentsLE, isRealizedSale, ownLinesAreSales, isInternalStockOrder, isRenamedStockOrder } from '../shared/orderMoney';
 import { STATUS_CONFIG, getDynamicOrderStatusStyle } from '../constants';
 import { useLanguage, LanguageProvider } from '../contexts/LanguageContext';
 import { LanguageToggle } from './LanguageToggle';
@@ -744,7 +744,11 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
     let costsWithoutPayable = 0;
     let stockPoPurchases = 0;
 
-    const isInternal = (o: any) => String(o.customerName || '').trim().toLowerCase() === 'internal stock' || (typeof o.customerReferenceNumber === 'string' && o.customerReferenceNumber.startsWith('STOCK-'));
+    // R36 round 3e (validation 6, OB5): the shared order reading (shared/orderMoney.js isInternalStockOrder, also drops rej_<date>_), the same test as the server
+    // CALC6-G1: the customer money a cancelled STOCK- order still holds (isRenamedStockOrder) is in the customer general wallet, as in the
+    // financial position (Initial Balances), so it is added to the customer wallets line below instead of the open-order line.
+    const isInternal = (o: any) => isInternalStockOrder(o);
+    let renamedStockMoney = 0;
     const arAll = computeReceivables(orders as any[], entries, customers as any[]);
     const apAll = computePayables({ orders: orders as any[], supplierPayments: (supplierPayments || []) as any[], suppliers: suppliers as any[], ledger: entries });
     const arByOrder = new Map<string, number>();
@@ -775,6 +779,7 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
         // stock orders: no sale; what the company bought for stock is an asset (it is in AP until paid); money received on them sits
         // with the order like an open order
         stockPoPurchases += apOwnByOrder(o.id);
+        if (isRenamedStockOrder(o)) { renamedStockMoney += orderPaidInLE(o); return; }
         openOrders += orderPaidInLE(o) + (arByOrder.get(o.id) || 0); // round 5 item 4: L.E. received (exact amountLE)
         return;
       }
@@ -888,6 +893,7 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
       totalCustomerWallets += (Number(stored !== undefined ? stored : (c.walletBalance || 0)) || 0) - g1;
       g1CostsInWallets += g1;
     });
+    totalCustomerWallets += renamedStockMoney; // CALC6-G1
 
     const isTaxCost = (e: any) => e.type === 'COST' && (
         e.category === 'Tax Settlement' ||
@@ -2993,7 +2999,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
   const stockOrders = useMemo(() => {
     return orders.filter(o =>
       o.status !== OrderStatus.REJECTED &&
-      (o.customerName === 'Internal Stock' || (typeof o.customerReferenceNumber === 'string' && o.customerReferenceNumber.startsWith('STOCK-')))
+      isInternalStockOrder(o as any) // R36 round 3e (validation 6, OB5): the shared order reading (shared/orderMoney.js isInternalStockOrder, also drops rej_<date>_), the same test as the server
     );
   }, [orders]);
 
@@ -3168,7 +3174,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
   const filteredOrders = useMemo(() => {
     const q = search.toLowerCase().trim();
     const filtered = ordersWithPL.filter(o => {
-      if (o.customerName === 'Internal Stock' || (typeof o.customerReferenceNumber === 'string' && o.customerReferenceNumber.startsWith('STOCK-'))) return false;
+      if (isInternalStockOrder(o as any)) return false; // R36 round 3e (validation 6, OB5): the shared order reading (shared/orderMoney.js isInternalStockOrder, also drops rej_<date>_), the same test as the server
       if ([OrderStatus.FULFILLED, OrderStatus.REJECTED].includes(o.status)) return false;
       if (!q) return true;
 

@@ -548,7 +548,7 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
     // 3. Post-Review Stock Orders (Internal Stock orders where technical review is completed)
     const stockOrders = (orders || []).filter(o =>
       o.id !== selectedOrder?.id &&
-      ((o.customerName && o.customerName.trim().toLowerCase() === 'internal stock') || (typeof o.customerReferenceNumber === 'string' && o.customerReferenceNumber.trim().toUpperCase().startsWith('STOCK-'))) &&
+      isInternalStockOrder(o as any) && // R36 round 3e (validation 6, OB5): the shared order reading (shared/orderMoney.js isInternalStockOrder, also drops rej_<date>_), the same test as the server
       (Boolean(o.technicalReviewFinishedAt) || (o.status && o.status !== OrderStatus.LOGGED && o.status !== OrderStatus.TECHNICAL_REVIEW))
     );
 

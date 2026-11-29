@@ -1,4 +1,5 @@
 import React, { useState, useMemo } from 'react';
+import { isInternalStockOrder } from '../shared/orderMoney';
 import { useLanguage } from '../contexts/LanguageContext';
 import { CustomerOrder, ManufacturingComponent, Supplier, ReplacementRequest, OrderStatus } from '../types';
 
@@ -149,8 +150,7 @@ export const PartHistory: React.FC<PartHistoryProps> = ({ orders, suppliers }) =
             if (order.status === OrderStatus.REJECTED || (order.status as string) === 'REJECTED') return;
             order.items.forEach(item => {
                 (item.components || []).forEach(comp => {
-                    const isStockOrder = (order.customerName && order.customerName.trim().toLowerCase() === 'internal stock') ||
-                        (typeof order.customerReferenceNumber === 'string' && order.customerReferenceNumber.trim().toUpperCase().startsWith('STOCK-'));
+                    const isStockOrder = isInternalStockOrder(order as any); // R36 round 3e (validation 6, OB5): the shared order reading (shared/orderMoney.js isInternalStockOrder, also drops rej_<date>_), the same test as the server
 
                     let compQty = Number(comp.quantity) || 0;
                     if (isStockOrder) {

@@ -15,7 +15,7 @@
 //  - an order history 'payment' entry without a matching payment (old data) is listed once as a payment (marked legacy).
 //  - display-only rows of Account Status (accountStatusOnly) are not money events and are not listed, except the wallet money a payment void
 //    took back (R36 round 2, calc G4), listed as an automatic wallet move.
-import { orderFxRate, paymentLE, isInternalStockOrder } from './orderMoney.js';
+import { orderFxRate, paymentLE, isInternalStockMoneyOrder } from './orderMoney.js';
 
 const r2 = (x) => Math.round((Number(x) + Number.EPSILON) * 100) / 100;
 
@@ -75,7 +75,8 @@ export const computeOperationsLog = (db) => {
     // is no customer cash: Cash / Bank leaves it out, so its rows are listed with direction 'none' (shown, not in Total in / out).
     // New payments on such an order are refused (ledger booking, record-payment); this keeps rows stored earlier in agreement.
     const INTERNAL_NOTE = ' (internal stock order: not customer cash, not in Cash / Bank)';
-    const internalIds = new Set(orders.filter(o => o && o.id && isInternalStockOrder(o)).map(o => o.id));
+    // R36 round 3e (CALC6-G1): the money reading of Cash / Bank (isInternalStockMoneyOrder): money a cancelled STOCK- order holds is customer cash
+    const internalIds = new Set(orders.filter(o => o && o.id && isInternalStockMoneyOrder(o)).map(o => o.id));
     const pushO = (o, r) => push(internalIds.has(o.id) && (r.direction === 'in' || r.direction === 'out') ? { ...r, direction: 'none', description: `${r.description || ''}${INTERNAL_NOTE}` } : r);
     orders.forEach(o => {
         if (!o) return;
@@ -127,9 +128,14 @@ export const computeOperationsLog = (db) => {
         // an order history 'payment' entry with no payment of its receipt (old data): listed once, as a payment
         const rc = orderReceipts.get(o.id) || new Set();
         const hasPayments = (o.payments || []).length > 0 || (Array.isArray(o.voidedPayments) && o.voidedPayments.length > 0);
+        // R36 round 3e (calculation validation 6, CALC6-G2): a payment voided before order.voidedPayments existed (f9df83f) keeps its own
+        // ledger rows (the ADDITION of its cash part, the TRANSFER of its wallet part, both with its receipt); they are listed below as the
+        // payment (legacy), so its history entry with the same receipt is the same event and is not listed again (it was counted twice).
+        const ledgerReceipts = new Set(ledger.filter(e => e && e.orderId === o.id && e.receiptNumber && !e.accountStatusOnly && !isVoidRow(e)
+            && (String(e.type || '').toUpperCase() === 'ADDITION' || String(e.type || '').toUpperCase() === 'TRANSFER')).map(e => String(e.receiptNumber)));
         (Array.isArray(o.history) ? o.history : []).forEach((h, i) => {
             if (!h || h.type !== 'payment') return;
-            if (h.receiptNumber ? rc.has(String(h.receiptNumber)) : hasPayments) return;
+            if (h.receiptNumber ? (rc.has(String(h.receiptNumber)) || ledgerReceipts.has(String(h.receiptNumber))) : hasPayments) return;
             const a = Number(h.amount);
             pushO(o, { id: `hist_${o.id}_${i}`, date: h.timestamp || '', type: 'CUSTOMER_PAYMENT', direction: 'in', amount: Number.isFinite(a) ? r2(a * fx) : null, ...oBase(o),
                 orderStatus: h.status || o.status || '', fromAccount: `Customer ${o.customerName || ''}`, toAccount: poLabel(o), user: h.user || '', reference: h.receiptNumber || '', description: h.message || 'Payment', legacy: true });

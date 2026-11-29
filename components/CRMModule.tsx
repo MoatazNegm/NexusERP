@@ -224,15 +224,22 @@ export const CRMModule: React.FC<CRMModuleProps> = ({ refreshKey, currentUser })
     e.preventDefault();
     if (!custForm.name) return;
 
-    if (editingCustomer?.id) {
-      // Fix: Pass currentUser.username as the third argument
-      // R34 round 7 (validator 6, defect 8): the customer form never writes wallet money (wallet changes go through the finance
-      // money actions); the walletBalance shown in the list is a computed figure, so it is not sent back.
-      const { walletBalance: _wb, ...custFields } = custForm as any;
-      await dataService.updateCustomer(editingCustomer.id, custFields);
-    } else {
-      // Fix: Pass currentUser.username as the second argument
-      await dataService.addCustomer(custForm);
+    // R36 round 3e (validation 6, OB2): a refused save (e.g. a rename to 'Internal Stock' of a customer whose orders hold money, or a
+    // duplicate name) shows the server's reason, the same way as the merge; the form stays open with the typed values.
+    try {
+      if (editingCustomer?.id) {
+        // Fix: Pass currentUser.username as the third argument
+        // R34 round 7 (validator 6, defect 8): the customer form never writes wallet money (wallet changes go through the finance
+        // money actions); the walletBalance shown in the list is a computed figure, so it is not sent back.
+        const { walletBalance: _wb, ...custFields } = custForm as any;
+        await dataService.updateCustomer(editingCustomer.id, custFields);
+      } else {
+        // Fix: Pass currentUser.username as the second argument
+        await dataService.addCustomer(custForm);
+      }
+    } catch (err: any) {
+      alert("Save failed: " + (err && err.message ? err.message : String(err)));
+      return;
     }
 
     await loadCustomers();
