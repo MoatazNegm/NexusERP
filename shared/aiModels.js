@@ -88,5 +88,12 @@ export const settingsSaveBody = (settings, opts) => {
     body.openaiConfig = oa;
   }
   if (!o.aiProvider) delete body.aiProvider;
+  // R37 (v1.0001249): the relay (mail) settings travel only with the relay save ({ relay: true }); every other save leaves
+  // them out, so the server keeps what is stored. The response-only fields of the masked relay view are never sent.
+  if (!o.relay) delete body.emailConfig;
+  else if (body.emailConfig && typeof body.emailConfig === 'object') {
+    const { hasPassword, adminOnly, ...ec } = body.emailConfig;
+    body.emailConfig = ec;
+  }
   return body;
 };

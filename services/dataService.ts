@@ -1346,46 +1346,42 @@ class DataService {
     return { notificationsSent, errorsHandled };
   }
 
+  // R37 (v1.0001249): the test mail sends the destination shown on screen and only a password the user TYPED (never a saved
+  // one: the browser does not hold it). The server uses the saved password only for the saved destination. No Authorization
+  // header is sent (the old fixed header was refused by the server as an invalid API key).
   async sendTestEmail(recipient: string, config: EmailConfig, onLog?: (msg: string, type: 'tx' | 'rx' | 'err') => void) {
-    return this.sendEmailRelay(
-      [recipient],
-      "NEXUS-ERP: System Relay Test",
-      "This is a verification email from your Nexus ERP backend node. If you received this, your SMTP relay configuration is 100% active and functional.",
-      config,
-      onLog
-    );
+    return this.sendEmailRelay([recipient], 'NEXUS-ERP: System Relay Test', 'This is a relay test message from Nexus ERP.', config, onLog);
   }
 
   async sendEmailRelay(to: string[], subject: string, body: string, config: EmailConfig, onLog?: (msg: string, type: 'tx' | 'rx' | 'err') => void) {
     const log = (msg: string, type: 'tx' | 'rx' | 'err' = 'rx') => { if (onLog) onLog(msg, type); };
     try {
       log(`API POST /api/v1/relay/dispatch`, 'tx');
-
       const backendUrl = import.meta.env.VITE_BACKEND_URL || '';
       const response = await fetch(`${backendUrl}/api/v1/relay/dispatch`, {
         method: 'POST',
-        headers: { 
-          'Content-Type': 'application/json', 
-          'Authorization': 'Bearer ARTIFACT_TOKEN',
+        headers: {
+          'Content-Type': 'application/json',
           'x-user': this.getCurrentUser()
         },
         body: JSON.stringify({
           Host: config.smtpServer,
           Port: config.smtpPort,
           Username: config.username,
-          Password: config.password,
+          UseSsl: !!config.useSsl,
+          Password: config.password || '',
           To: to.join(','),
           From: config.senderEmail,
           Subject: subject,
           Body: body
         })
       });
-
       if (!response.ok) {
         const errData = await response.json().catch(() => ({}));
-        throw new Error(errData.error || "Dispatch Failed");
+        throw new Error(errData.error || `Dispatch failed (HTTP ${response.status})`);
       }
-      log(`API 200 OK`, 'rx');
+      const ok = await response.json().catch(() => ({}));
+      log(`API ${response.status} ${ok.message || 'OK'}`, 'rx');
       return true;
     } catch (err: any) {
       log(`Error: ${err.message}`, 'err');
@@ -1420,7 +1416,7 @@ class DataService {
   // so a browser with stale settings cannot overwrite a newer model list (the server keeps what is stored) and a non-admin
   // with a stale view is not refused for a field he did not touch. The AI Engine OpenAI save passes { openai: true }, the
   // provider switch passes { aiProvider: true }. The response-only fields of the masked key view are never sent.
-  async updateSettings(settings: any, opts: { openai?: boolean; aiProvider?: boolean } = {}) {
+  async updateSettings(settings: any, opts: { openai?: boolean; aiProvider?: boolean; relay?: boolean } = {}) {
     const body: any = settingsSaveBody(settings, opts);
     const existing = await this.get<any>('settings');
     if (existing.length > 0) {
