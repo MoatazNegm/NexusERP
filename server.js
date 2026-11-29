@@ -7825,11 +7825,17 @@ const computeStatement = (db, kind, id, from, to, tzMin) => {
         orders.forEach(o => {
             if (!o || o.customerName !== c.name || isInternalStockOrder(o)) return;
             const label = `PO ${o.internalOrderNumber || o.id}${o.customerReferenceNumber ? ' (' + String(o.customerReferenceNumber).trim() + ')' : ''}`;
-            if (o.status === OrderStatus.REJECTED) {
+            // R36 round 3 (validation 2, V2-G6): a cancelled (REJECTED) order gets the same dated rows as a live one (its value from the
+            // order date, its payments on their dates) plus, on the cancel day, its value taken off and the paid money this cancel moved
+            // to the customer general wallet (see the cancel rows after the payments below). Before, it only got the info note, so a
+            // period before the cancel showed nothing owed and no payment. The info note stays.
+            const isRej = o.status === OrderStatus.REJECTED;
+            if (isRej) {
                 ledger.filter(e => e && e.type === 'TRANSFER' && e.orderId === o.id && String(e.description || '').startsWith('Cancelled PO '))
                     .forEach(e => note(e.date, Number(e.amount) || 0, `${label} cancelled: paid money moved to the customer general wallet`, e.id));
-                return;
             }
+            // the surplus rows carry the order number of the time of the payment; a cancel renames it rej_<date>_<number>
+            const numNow = isRej ? String(o.internalOrderNumber || '').replace(/^(rej_\d{4}-\d{2}-\d{2}_)+/, '') : o.internalOrderNumber;
             const fx = orderFxAP(o);
             const committed = o.blanketOrder ? 0 : r2w(r2w(orderCommitmentGrossAP(o) - (o.appliesWithholdingTax ? orderWhtAmountAP(o) : 0)) * fx);
             const valueText = `order value (gross${o.appliesWithholdingTax ? ', net of 1% withholding' : ''})${o.invoiceNumber ? ' - invoice ' + o.invoiceNumber : ''}`;
@@ -7881,11 +7887,24 @@ const computeStatement = (db, kind, id, from, to, tzMin) => {
                 if (back > 0.004) add(v.voidedAt || '', -back, `${label}: payment ${v.receiptNumber || ''} voided - ${r2w(back).toFixed(2)} L.E. of the surplus taken back from the customer general wallet onto the PO`, v.receiptNumber || o.id, { kind: 'SURPLUS_BACK' });
                 if (closeBack > 0.004) add(v.voidedAt || '', -closeBack, `${label}: payment ${v.receiptNumber || ''} voided - ${r2w(closeBack).toFixed(2)} L.E. of the blanket close overpayment taken back from the customer general wallet`, v.receiptNumber || o.id, { kind: 'SURPLUS_BACK' });
             });
-            ledger.filter(e => e && e.type === 'TRANSFER' && !e.accountStatusOnly && String(e.description || '').startsWith(`PO ${o.internalOrderNumber}: payment above the PO gross`))
+            ledger.filter(e => e && e.type === 'TRANSFER' && !e.accountStatusOnly && String(e.description || '').startsWith(`PO ${numNow}: payment above the PO gross`))
                 .forEach(e => add(e.date, Number(e.amount) || 0, `${label}: paid above the PO gross, moved to the customer general wallet`, e.id, { kind: 'SURPLUS' }));
             // R36 round 2 (calc G2): the overpayment a blanket close moved to the customer general wallet, on the close date
-            ledger.filter(e => e && e.type === 'TRANSFER' && !e.accountStatusOnly && e.orderId === o.id && String(e.description || '').startsWith(`Blanket close ${o.internalOrderNumber}: overpayment`))
+            ledger.filter(e => e && e.type === 'TRANSFER' && !e.accountStatusOnly && e.orderId === o.id && String(e.description || '').startsWith(`Blanket close ${numNow}: overpayment`))
                 .forEach(e => add(e.date, Number(e.amount) || 0, `${label}: blanket close - overpayment moved to the customer general wallet`, e.id, { kind: 'SURPLUS' }));
+            if (isRej) {
+                // V2-G6: the cancel day = the last 'ORDER REJECTED' log of the order (else its last 'Cancelled PO' transfer). What THIS cancel
+                // moved to the general wallet is paymentMovedByCancelLE (v1.0001221+); an order cancelled before that field existed moved
+                // all its moved money (paymentMovedToWallet), the same reading as the reopen.
+                const rejLog = (o.logs || []).filter(l => l && String(l.message || '').startsWith('ORDER REJECTED')).slice(-1)[0];
+                const cTr = ledger.filter(e => e && e.type === 'TRANSFER' && e.orderId === o.id && String(e.description || '').startsWith('Cancelled PO ')).slice(-1)[0];
+                const cancelAt = (rejLog && rejLog.timestamp) || (cTr && cTr.date) || '';
+                const leOr = (le, oc) => (le !== undefined && le !== null && Number.isFinite(Number(le))) ? Number(le) : (Number(oc) || 0) * fx;
+                const hasCredit = o.paymentMovedByCancel !== undefined && o.paymentMovedByCancel !== null;
+                const movedLE = r2w(hasCredit ? leOr(o.paymentMovedByCancelLE, o.paymentMovedByCancel) : leOr(o.paymentMovedToWalletLE, o.paymentMovedToWallet));
+                add(cancelAt, -committed, `${label}: order cancelled - its value is no longer owed`, o.id, { kind: 'CANCEL' });
+                add(cancelAt, movedLE, `${label}: order cancelled - paid money moved to the customer general wallet`, o.id, { kind: 'CANCEL' });
+            }
         });
         ledger.forEach(e => {
             if (!e) return;
