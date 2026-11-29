@@ -24,6 +24,112 @@ const r2 = (x) => Math.round((Number(x) + Number.EPSILON) * 100) / 100;
 // ledgerCreateRefusal / ledgerLockRefusal), so an edit of the description never moves Cash / Bank.
 const isVoidRefund = (e) => Boolean(e.voidOfPayment) || (['REFUND', 'DEDUCTION'].includes(String(e.type || '').toUpperCase()) && String(e.description || '').startsWith('Payment VOIDED'));
 
+// R36 round 3f (validation 7 V7-G1 / V7-G2, calculation check 8 CALC8-G1): ONE matching rule for the ledger rows of payments and of
+// voids recorded before order.voidedPayments existed (before f9df83f, v1.0001231). Cash / Bank, Account Status, the operations log
+// and the customer statement all read it, so they agree:
+//  1. Each payment still on the order (and each newer void record) owns at most ONE ledger ADDITION of its cash part and ONE ledger
+//     TRANSFER of its wallet part (orderId + receipt): the row linked by ledgerEntryId, else the row with its receipt number that is
+//     nearest in time. A receipt number alone is not enough: RCV-<order>-<index>-<4 ms digits> can repeat after a void (the index
+//     counts the payments now on the order), so a later live payment may carry the receipt of an older voided one.
+//     A payment that records its wallet part (walletPartLE / walletPart) owns an ADDITION only for a cash part and a TRANSFER only for
+//     a wallet part; a payment without those fields (older data) owns the nearest of each, as before.
+//  2. The reversal rows one older void wrote in the same moment (a DEDUCTION and / or a REFUND 'Payment VOIDED ...' of the order,
+//     within 5 seconds, at most one row of each type) are ONE void (a void on a reopened order wrote REFUND for the left money of an
+//     earlier cancel and DEDUCTION for the rest).
+//  3. The voids are matched in date order, each to ONE ADDITION of the order that no payment owns, dated on or before the void: the
+//     closest amount to the void's total first, then the latest. Each ADDITION serves one void only.
+const tMsCB = (d) => { const t = Date.parse(d || ''); return Number.isFinite(t) ? t : NaN; };
+const typCB = (e) => String((e && e.type) || '').toUpperCase();
+export const isLegacyVoidReversal = (e) => Boolean(e) && ['DEDUCTION', 'REFUND'].includes(typCB(e)) && isVoidRefund(e) && !e.voidRecorded && !e.accountStatusOnly
+    && Boolean(e.orderId) && Math.abs(Number(e.amount) || 0) > 0.004;
+const isPayTransferCB = (e) => Boolean(e) && typCB(e) === 'TRANSFER' && Boolean(e.orderId) && Boolean(e.receiptNumber) && !e.voidOfPayment && !e.accountStatusOnly
+    && !String(e.description || '').startsWith('Payment VOIDED');
+export const legacyVoidGroups = (orders = [], ledger = []) => {
+    const led = Array.isArray(ledger) ? ledger : [];
+    const byRow = new Map(), byOrder = new Map(), voidAdds = new Set(), liveTransfers = new Set();
+    const linked = new Set();
+    (orders || []).forEach(o => ((o && o.payments) || []).forEach(p => { if (p && p.ledgerEntryId) linked.add(p.ledgerEntryId); }));
+    const addsBy = new Map(), trfBy = new Map(), revsBy = new Map();
+    const put = (m, k, v) => { if (!m.has(k)) m.set(k, []); m.get(k).push(v); };
+    led.forEach((e, i) => {
+        if (!e || !e.orderId) return;
+        if (typCB(e) === 'ADDITION' && !e.accountStatusOnly && !(e.id && linked.has(e.id))) put(addsBy, e.orderId, e);
+        else if (isPayTransferCB(e)) put(trfBy, e.orderId, e);
+        else if (isLegacyVoidReversal(e)) put(revsBy, e.orderId, { e, i });
+    });
+    (orders || []).forEach(o => {
+        if (!o || !o.id) return;
+        const adds = addsBy.get(o.id) || [], trs = trfBy.get(o.id) || [], revs = revsBy.get(o.id) || [];
+        const fx = fxCB(o);
+        const owned = new Set();
+        const takeNearest = (list, rc, t, amt, maxMs = Infinity) => {
+            let best = null, bd = Infinity, ba = Infinity;
+            list.forEach(x => {
+                if (owned.has(x) || String(x.receiptNumber || '') !== rc) return;
+                const tx = tMsCB(x.date), d = (Number.isFinite(t) && Number.isFinite(tx)) ? Math.abs(tx - t) : Infinity;
+                if (d > maxMs) return;
+                const da = Math.abs((Number(x.amount) || 0) - amt);
+                if (best === null || d < bd || (d === bd && da < ba)) { best = x; bd = d; ba = da; }
+            });
+            if (best) owned.add(best);
+            return best;
+        };
+        const owners = [];
+        ((o.payments || [])).forEach(p => {
+            if (!p || p.transfer || !p.receiptNumber || p.ledgerEntryId) return;
+            const known = (p.walletPartLE !== undefined && p.walletPartLE !== null) || (p.walletPart !== undefined && p.walletPart !== null);
+            const w = known ? ((p.walletPartLE !== undefined && p.walletPartLE !== null) ? Number(p.walletPartLE) || 0 : (Number(p.walletPart) || 0) * fx) : null;
+            const le = paymentLE(p, fx);
+            owners.push({ live: true, rc: String(p.receiptNumber), t: tMsCB(p.date), cash: w === null ? null : r2(le - w), wallet: w });
+        });
+        (Array.isArray(o.voidedPayments) ? o.voidedPayments : []).forEach(v => {
+            if (!v || !v.receiptNumber) return;
+            const hasCash = v.cashLE !== undefined && v.cashLE !== null && Number.isFinite(Number(v.cashLE));
+            const cash = hasCash ? Number(v.cashLE) : null;
+            owners.push({ live: false, rc: String(v.receiptNumber), t: tMsCB(v.date), cash, wallet: hasCash ? r2((Number(v.amountLE) || 0) - cash) : null });
+        });
+        owners.sort((a, b) => (Number.isFinite(a.t) ? a.t : 0) - (Number.isFinite(b.t) ? b.t : 0));
+        // the rows of a payment are written in the same request as the payment: within 10 s first. An ADDITION falls back to the nearest
+        // one (older data). A TRANSFER falls back only for a payment that records a wallet part: a payment without the wallet fields
+        // (a cash payment, or a payment older than v1.0001205) owns a TRANSFER only from its own moment, so it never takes the wallet
+        // TRANSFER of an older voided payment that had the same receipt.
+        const NEAR = 10000;
+        [true, false].forEach(near => owners.forEach(w => {
+            if ((w.cash === null || w.cash > 0.004) && !w.add) w.add = takeNearest(adds, w.rc, w.t, w.cash === null ? 0 : w.cash, near ? NEAR : Infinity);
+            if ((w.wallet === null || w.wallet > 0.004) && !w.trf && (near || w.wallet !== null)) {
+                w.trf = takeNearest(trs, w.rc, w.t, w.wallet === null ? 0 : w.wallet, near ? NEAR : Infinity);
+                if (w.trf && w.live) liveTransfers.add(w.trf);
+            }
+        }));
+        if (!revs.length) return;
+        revs.sort((a, b) => String(a.e.date || '').localeCompare(String(b.e.date || '')) || (a.i - b.i));
+        const groups = [];
+        revs.forEach(({ e }) => {
+            const g = groups[groups.length - 1];
+            const t = tMsCB(e.date);
+            if (g && Number.isFinite(t) && Number.isFinite(g.t) && Math.abs(t - g.t) <= 5000 && !g.rows.some(x => typCB(x) === typCB(e))) { g.rows.push(e); g.total = r2(g.total + (Number(e.amount) || 0)); return; }
+            groups.push({ orderId: o.id, t, voidedAt: e.date || '', rows: [e], total: r2(Number(e.amount) || 0), addition: null });
+        });
+        const used = new Set();
+        groups.forEach(g => {
+            const cands = adds.filter(x => !owned.has(x) && !used.has(x) && String(x.date || '') <= String(g.voidedAt || '￿'))
+                .sort((a, b) => (Math.abs((Number(a.amount) || 0) - g.total) - Math.abs((Number(b.amount) || 0) - g.total)) || String(b.date || '').localeCompare(String(a.date || '')));
+            const a = cands[0] || null;
+            if (a) { used.add(a); voidAdds.add(a); }
+            g.addition = a;
+            g.date = a ? (a.date || g.voidedAt) : g.voidedAt;
+            g.cashLE = a ? r2(Number(a.amount) || 0) : g.total;
+            g.receiptNumber = a && a.receiptNumber ? String(a.receiptNumber) : '';
+            // the wallet part of that payment: its own TRANSFER (same receipt, nearest to the ADDITION, owned by no live payment)
+            const wt = g.receiptNumber ? takeNearest(trs, g.receiptNumber, tMsCB(a.date), 0) : null;
+            g.walletLE = wt ? r2(Number(wt.amount) || 0) : 0;
+            g.rows.forEach(e => byRow.set(e, g));
+        });
+        byOrder.set(o.id, groups);
+    });
+    return { byRow, byOrder, voidAdds, liveTransfers };
+};
+
 export const computeCashBank = (orders = [], ledger = [], supplierPayments = []) => {
     const led = Array.isArray(ledger) ? ledger : [];
     const byId = new Map();
@@ -32,11 +138,13 @@ export const computeCashBank = (orders = [], ledger = [], supplierPayments = [])
     // R34 round 7 (validator 6, defect 7): only while the payment with that receipt still exists on the order; a VOIDED pay-from-wallet
     // payment gave its wallet part back to the customer wallet (the advance money stays in Cash / Bank), so its TRANSFER no longer
     // takes anything off the order cash.
+    // R36 round 3f (V7-G2): "the payment" is the one that owns the TRANSFER (legacyVoidGroups rule 1), not any payment with that receipt.
+    const lvgCB = legacyVoidGroups(orders, led);
     const walletPartByOrder = new Map();
     led.forEach(e => {
         if (!e || e.type !== 'TRANSFER' || !e.orderId || !e.receiptNumber) return;
         const o = byId.get(e.orderId);
-        if (o && !(o.payments || []).some(p => p && p.receiptNumber && String(p.receiptNumber) === String(e.receiptNumber))) return;
+        if (o && !lvgCB.liveTransfers.has(e)) return;
         walletPartByOrder.set(e.orderId, (walletPartByOrder.get(e.orderId) || 0) + (Number(e.amount) || 0));
     });
     // R34 round 3 (validator 2, item 1): order payments are typed in the ORDER currency, so they are converted at the order rate;
@@ -100,10 +208,11 @@ export const cashBankMovements = (orders = [], ledger = [], supplierPayments = [
     const byId = new Map();
     (orders || []).forEach(o => { if (o && o.id) byId.set(o.id, o); });
     const walletPart = new Map(); // orderId|receipt -> L.E.
+    const lvgM = legacyVoidGroups(orders, led); // R36 round 3f: the shared matching rule (see legacyVoidGroups)
     led.forEach(e => {
         if (!e || e.type !== 'TRANSFER' || !e.orderId || !e.receiptNumber) return;
         const o = byId.get(e.orderId);
-        if (o && !(o.payments || []).some(p => p && p.receiptNumber && String(p.receiptNumber) === String(e.receiptNumber))) return;
+        if (o && !lvgM.liveTransfers.has(e)) return;
         const k = `${e.orderId}|${e.receiptNumber}`;
         walletPart.set(k, (walletPart.get(k) || 0) + (Number(e.amount) || 0));
     });
@@ -149,8 +258,11 @@ export const cashBankMovements = (orders = [], ledger = [], supplierPayments = [
         // R35 round 2 (G1), voids recorded before order.voidedPayments existed: the reversal row (DEDUCTION / REFUND of the void) gives the
         // cash part; it came in on the date of the payment's own ledger ADDITION (same order, no longer linked to a payment) and went out
         // on the reversal date. Without such an ADDITION both rows sit on the reversal date.
+        // R36 round 3f (V7-G1 / V7-G2): the ADDITION is the one legacyVoidGroups gave to this row's void (one ADDITION per void, the
+        // rows of one void share it); a row outside that rule (no order) keeps the earlier reading.
         if ((e.type === 'DEDUCTION' || e.type === 'REFUND') && isVoidRefund(e) && !e.voidRecorded && Math.abs(amt) > 0.004) {
-            const orig = legacyVoidOrigin(led, e, byId, paymentLedgerIds);
+            const gM = lvgM.byRow.get(e);
+            const orig = gM ? gM.date : legacyVoidOrigin(led, e, byId, paymentLedgerIds);
             rows.push({ ...base, date: orig || e.date || '', amount: r2(amt), source: 'ORDER_PAYMENT', description: `Customer payment (voided later) - ${e.poNumber ? 'PO ' + e.poNumber : (e.description || '')}` });
             rows.push({ ...base, amount: r2(-amt), source: 'PAYMENT_VOID' });
         }

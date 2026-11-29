@@ -16,6 +16,7 @@
 //  - display-only rows of Account Status (accountStatusOnly) are not money events and are not listed, except the wallet money a payment void
 //    took back (R36 round 2, calc G4), listed as an automatic wallet move.
 import { orderFxRate, paymentLE, isInternalStockMoneyOrder } from './orderMoney.js';
+import { legacyVoidGroups } from './cashBank.js';
 
 const r2 = (x) => Math.round((Number(x) + Number.EPSILON) * 100) / 100;
 
@@ -65,8 +66,11 @@ export const computeOperationsLog = (db) => {
     // wallet-transfer ledger rows (the action writes ONE row with the receipt it also put on the order payment rows)
     const transferReceipts = new Set(ledger.filter(e => e && e.type === 'TRANSFER' && e.walletTransfer && !e.accountStatusOnly && !isVoidRow(e) && e.receiptNumber).map(e => String(e.receiptNumber)));
     // the wallet part of a pay-from-wallet payment (ledger TRANSFER with orderId + receipt), shown as a note on the payment
+    // R36 round 3f (V7-G1 / V7-G2): the shared matching rule of Cash / Bank (shared/cashBank.js legacyVoidGroups): which payment owns
+    // which ledger ADDITION / TRANSFER (not the receipt number alone, it can repeat after a void) and which ADDITION an older void undid.
+    const lvg = legacyVoidGroups(orders, ledger);
     const walletPart = new Map();
-    ledger.forEach(e => { if (e && e.type === 'TRANSFER' && e.orderId && e.receiptNumber && !isVoidRow(e)) { const k = `${e.orderId}|${e.receiptNumber}`; walletPart.set(k, r2((walletPart.get(k) || 0) + (Number(e.amount) || 0))); } });
+    ledger.forEach(e => { if (e && e.type === 'TRANSFER' && e.orderId && e.receiptNumber && !isVoidRow(e) && (!byId.has(e.orderId) || lvg.liveTransfers.has(e))) { const k = `${e.orderId}|${e.receiptNumber}`; walletPart.set(k, r2((walletPart.get(k) || 0) + (Number(e.amount) || 0))); } });
     const push = (r) => rows.push({ amount: null, fromAccount: '', toAccount: '', user: '', reference: '', reason: '', description: '', orderId: '', orderNumber: '', customerReference: '', customerName: '', supplierName: '', orderStatus: '', legacy: false, ...r });
     const oBase = (o) => ({ orderId: o.id, orderNumber: o.internalOrderNumber || '', customerReference: o.customerReferenceNumber ? String(o.customerReferenceNumber) : '', customerName: o.customerName || '', orderStatus: o.status || '' });
     const poLabel = (o) => `Customer ${o.customerName || ''} / PO ${o.internalOrderNumber || o.id}`;
@@ -187,6 +191,9 @@ export const computeOperationsLog = (db) => {
         }
         if (typ === 'COST' && cat === 'Tax Settlement') { push({ ...base, type: 'TAX_SETTLEMENT', direction: 'out' }); return; }
         if (typ === 'ADDITION') {
+            // R36 round 3f (V7-G2): the ADDITION of a payment an older void undid is that payment's 'in' row, also when a later live
+            // payment repeats its receipt number (before, the receipt alone made it 'part of the live payment' and the 'in' was lost)
+            if (lvg.voidAdds.has(e) && o) { pushO(o, { ...base, type: 'CUSTOMER_PAYMENT', direction: 'in', legacy: true }); return; }
             const isPay = (e.orderId && byId.has(e.orderId) && (!e.receiptNumber || (orderReceipts.get(e.orderId) || new Set()).has(String(e.receiptNumber)) || paymentLedgerIds.has(id)))
                 || paymentLedgerIds.has(id) || (e.receiptNumber && allReceipts.has(String(e.receiptNumber)) && e.orderId);
             if (isPay) return; // the order payment row is the event
