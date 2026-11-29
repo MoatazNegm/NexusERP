@@ -120,10 +120,19 @@ export const legacyVoidGroups = (orders = [], ledger = []) => {
         // so a void / cancel / void or two voids on a reopened order within one second were joined into one void).
         const SAME_REQ = 50;
         const pairFits = (tot, at) => adds.some(x => !owned.has(x) && String(x.date || '') <= String(at || '\uffff') && Math.abs((Number(x.amount) || 0) - tot) <= 0.05);
+        // R36 round 3i (CALC11-G1): every older void wrote ONE order log line 'Payment of <amount> ... VOIDED' in its request, at the
+        // moment of its rows. Each reversal row belongs to the void whose log line is nearest in time; two rows are one void only when
+        // that is the same line. Two separate requests less than 50 ms apart (an API client or script: a void, a cancel and a void, or
+        // two voids on a reopened order) wrote two lines, so they stay two voids also when their total is a free ADDITION. An order
+        // without such lines keeps the 50 ms rule alone.
+        const voidLogT = ((o.logs || [])).filter(l => l && /^Payment of [\d.,]+ .*VOIDED/.test(String(l.message || ''))).map(l => tMsCB(l.timestamp)).filter(Number.isFinite);
+        const nearLog = (t) => { let bi = -1, bd = Infinity; voidLogT.forEach((x, i) => { const d = Math.abs(x - t); if (d < bd) { bd = d; bi = i; } }); return bi; };
+        const oneVoidLog = (t0, t1) => !voidLogT.length || nearLog(t0) === nearLog(t1);
         revs.forEach(({ e }) => {
             const g = groups[groups.length - 1];
             const t = tMsCB(e.date);
             if (g && Number.isFinite(t) && Number.isFinite(g.t) && Math.abs(t - g.t) <= SAME_REQ && !g.rows.some(x => typCB(x) === typCB(e))
+                && oneVoidLog(g.t, t)
                 && pairFits(r2(g.total + (Number(e.amount) || 0)), e.date)) { g.rows.push(e); g.total = r2(g.total + (Number(e.amount) || 0)); return; }
             groups.push({ orderId: o.id, t, voidedAt: e.date || '', rows: [e], total: r2(Number(e.amount) || 0), addition: null });
         });

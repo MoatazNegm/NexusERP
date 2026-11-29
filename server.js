@@ -7855,14 +7855,27 @@ const computeAccountMovements = (db) => {
             const cid = custIdByName.get(o.customerName);
             if (!cid) return;
             const refT = oldRefT.get(o.id) || [];
+            // R36 round 3i (V10-G1 / CALC11-G2): was the order cancelled when this log line was written? The line's own status
+            // (createAuditLog keeps the order status of that moment), else the last 'ORDER REJECTED' / reopen line before it.
+            let canSt = false;
+            const canAt = [];
             (o.logs || []).forEach(l => {
+                const msg = String((l && l.message) || '');
+                if (msg.startsWith('ORDER REJECTED')) canSt = true;
+                else if (/^(Reopen: |Rollback to Logged)/.test(msg)) canSt = false;
+                canAt.push(l && typeof l.status === 'string' && l.status ? l.status === OrderStatus.REJECTED : canSt);
+            });
+            (o.logs || []).forEach((l, li) => {
                 const msg = String((l && l.message) || ''), t = Date.parse((l && l.timestamp) || '');
                 const m = msg.match(surLog), ml = m ? null : msg.match(leftLog), mb = (m || ml) ? null : msg.match(closeLog);
                 if ((!m && !ml && !mb) || !Number.isFinite(t) || !ts.some(x => Math.abs(x - t) <= 10000) || newT.some(x => Math.abs(x - t) <= 10000)) return;
                 if (ml && refT.some(x => Math.abs(x - t) <= 10000)) return; // dated by its REFUND row already
                 // R36 round 3h (CALC10-G1): a void on a CANCELLED order refunded the whole payment (the surplus included) in its REFUND row
                 // 'Payment VOIDED (cancelled PO ...)', which is dated already; its surplus line is only information
-                if (m && (canRefT.get(o.id) || []).some(x => Math.abs(x - t) <= 10000)) return;
+                // R36 round 3i (V10-G1 / CALC11-G2): only a line written while the order was CANCELLED (its void is the one that wrote
+                // that REFUND); a void on a live or reopened order took its surplus back from the general wallet (no REFUND holds it),
+                // also when another void's cancelled-PO REFUND of the same order is a few seconds away.
+                if (m && canAt[li] && (canRefT.get(o.id) || []).some(x => Math.abs(x - t) <= 10000)) return;
                 if (mb) {
                     if (mb[2] ? mb[2] !== o.internalOrderNumber : mb[1] !== o.internalOrderNumber) return;
                     const rootB = mb[2] ? orders.find(r => r && r.customerName === o.customerName && r.internalOrderNumber === mb[1]) : o;
@@ -7885,8 +7898,11 @@ const computeAccountMovements = (db) => {
     // R36 round 3h (V9-G3): a pay-from-wallet written by c6fcea8 that reused the receipt of an older voided payment of the same order also
     // wrote a display-only row '+X added to the project' although the payment TOOK X from that project (its walletBuckets name it): a
     // write-time artefact of the receipt reuse. That row is left out; the payment's own project row is the money movement.
+    // R36 round 3i (V10-G2): also the form '... moved from Customer X / Self to Customer X / Project P' (fromKey = the same customer's
+    // general wallet), which c6fcea8 wrote instead when the project held money before the first payment, or a later payment was smaller.
+    const asoSelfOfTo = (e) => { const tk = String(e.toKey || '').split(':'); return Boolean(e.fromKey) && tk.length > 2 && String(e.fromKey) === `CUST_SELF:${tk[1]}`; };
     const asoReuseArtefact = (e) => {
-        if (!e.toKey || e.fromKey || !String(e.toKey).startsWith('CUST_PROJECT:')) return false;
+        if (!e.toKey || (e.fromKey && !asoSelfOfTo(e)) || !String(e.toKey).startsWith('CUST_PROJECT:')) return false;
         const mm = String(e.description || '').match(/^record-payment on PO (\S+): /);
         if (!mm) return false;
         const proj = String(e.toKey).split(':').slice(2).join(':');
@@ -7895,6 +7911,53 @@ const computeAccountMovements = (db) => {
         const p = (o.payments || []).find(q => q && q.date === e.date && q.walletBuckets && (Number(q.walletBuckets[proj]) || 0) > 0.004);
         if (!p || !p.receiptNumber) return false;
         return ledger.some(x => x && x !== e && x.orderId === o.id && String(x.receiptNumber || '') === String(p.receiptNumber) && String(x.date || '') < String(p.date || ''));
+    };
+    // R36 round 3i (V10-G3): a pay-from-wallet voided with a void record that does not keep the payment's bucket split (c6fcea8): its own
+    // TRANSFER and the void's wallet-part return TRANSFER (both labelled with the general wallet 'Self') take the split that the payment's
+    // order log line 'Applied X L.E. from Customer Wallet balance (<project> a, general wallet b)' names (same request, within 1 s; the
+    // parts must add up to the TRANSFER and name the customer's own buckets). Without such a line: as before (general wallet).
+    const vrecApplyRe = /^Applied ([\d.,]+) L\.E\. from Customer Wallet balance \((.+)\)\. Remaining wallet/;
+    const vrecSplit = (o, v, amtT) => {
+        if (!o || !v) return null;
+        if (v.walletBuckets && typeof v.walletBuckets === 'object' && Object.keys(v.walletBuckets).length) return null; // read elsewhere as before
+        const tv = Date.parse(v.date || '');
+        if (!Number.isFinite(tv)) return null;
+        const ls = (o.logs || []).filter(l => l && Math.abs(Date.parse(l.timestamp || '') - tv) <= 1000 && vrecApplyRe.test(String(l.message || '')));
+        if (ls.length !== 1) return null;
+        const cu = (db.customers || []).find(c => c && c.name === o.customerName);
+        const own = new Set(Object.keys((cu && cu.walletBalances) || {}).map(k => String(k).trim()));
+        const pr = String(ls[0].message).match(vrecApplyRe)[2];
+        const out = {};
+        let tot = 0, proj = false;
+        for (const part of pr.split(', ')) {
+            const pm = part.match(/^(.*\S) ([\d.,]+)$/);
+            if (!pm) return null;
+            const val = Number(pm[2].replace(/,/g, '')) || 0;
+            const k = pm[1] === 'general wallet' ? SELF_WALLET_KEY : pm[1].trim();
+            if (k !== SELF_WALLET_KEY) { if (!own.has(k)) return null; proj = true; }
+            out[k] = r2w((out[k] || 0) + val); tot = r2w(tot + val);
+        }
+        if (!proj || Math.abs(tot - amtT) > 0.05) return null;
+        return out;
+    };
+    const vrecOfPayT = (e, amtT) => {
+        const o = e.orderId ? orderById.get(e.orderId) : null;
+        if (!o || !e.receiptNumber || lvgA.liveTransfers.has(e)) return null;
+        const v = (Array.isArray(o.voidedPayments) ? o.voidedPayments : []).find(x => x && String(x.receiptNumber || '') === String(e.receiptNumber)
+            && Math.abs(Date.parse(x.date || '') - Date.parse(e.date || '')) <= 1000 && Math.abs((Number(x.walletLE) || 0) - amtT) <= 0.05);
+        return v ? vrecSplit(o, v, amtT) : null;
+    };
+    const vrecOfRetT = (e, amtT) => {
+        if (!e.voidOfPayment) return null;
+        const m = String(e.description || '').match(pfwVoidRe);
+        if (!m) return null;
+        for (const o of orders) {
+            if (!o || o.customerName !== e.customerName) continue;
+            const v = (Array.isArray(o.voidedPayments) ? o.voidedPayments : []).find(x => x && String(x.receiptNumber || '') === m[1]
+                && Math.abs(Date.parse(x.voidedAt || '') - Date.parse(e.date || '')) <= 1000 && Math.abs((Number(x.walletLE) || 0) - amtT) <= 0.05);
+            if (v) return vrecSplit(o, v, amtT);
+        }
+        return null;
     };
     ledger.forEach(e => {
         if (!e) return;
@@ -7963,11 +8026,16 @@ const computeAccountMovements = (db) => {
             // TRANSFER of an older voided payment that had the same receipt keeps its own amount
             const pfwPay = (e.type === 'TRANSFER' && e.orderId && e.receiptNumber && kf && (kf.startsWith('CUST_SELF:') || kf.startsWith('CUST_PROJECT:')) && lvgA.liveTransfers.has(e))
                 ? ((orderById.get(e.orderId) || {}).payments || []).find(p => p && p.receiptNumber && String(p.receiptNumber) === String(e.receiptNumber) && p.walletBuckets && typeof p.walletBuckets === 'object') : null;
-            if (pfwPay) {
+            const vsPay = (!pfwPay && e.type === 'TRANSFER' && kf && kf.startsWith('CUST_SELF:')) ? vrecOfPayT(e, amt) : null;
+            const vsRet = (e.type === 'TRANSFER' && kt && kt.startsWith('CUST_SELF:')) ? vrecOfRetT(e, amt) : null;
+            if (vsPay) {
+                Object.entries(vsPay).forEach(([bk, v]) => add(bk === SELF_WALLET_KEY ? kf : `CUST_PROJECT:${kf.split(':')[1]}:${bk}`, e.date, -(Number(v) || 0), 'WALLET_MOVE', desc, e.id));
+            } else if (pfwPay) {
                 const custId = kf.split(':')[1];
                 Object.entries(pfwPay.walletBuckets).forEach(([bk, v]) => add(bk === SELF_WALLET_KEY ? `CUST_SELF:${custId}` : `CUST_PROJECT:${custId}:${String(bk).trim()}`, e.date, -(Number(v) || 0), 'WALLET_MOVE', desc, e.id));
             } else if (kf && (kf.startsWith('CUST_SELF:') || kf.startsWith('CUST_PROJECT:'))) add(kf, e.date, -amt, e.type === 'REFUND' ? 'CUSTOMER_REFUND' : 'WALLET_MOVE', desc, e.id);
-            if (kt && (kt.startsWith('CUST_SELF:') || kt.startsWith('CUST_PROJECT:'))) add(kt, e.date, amt, 'WALLET_MOVE', desc, e.id);
+            if (vsRet) Object.entries(vsRet).forEach(([bk, v]) => add(bk === SELF_WALLET_KEY ? kt : `CUST_PROJECT:${kt.split(':')[1]}:${bk}`, e.date, Number(v) || 0, 'WALLET_MOVE', desc, e.id));
+            else if (kt && (kt.startsWith('CUST_SELF:') || kt.startsWith('CUST_PROJECT:'))) add(kt, e.date, amt, 'WALLET_MOVE', desc, e.id);
             // PO wallets: money the app moved between a PO and the customer wallet without a payment row (surplus above the PO gross,
             // paid money of a cancel); a wallet transfer into / out of a PO is a payment row on the order (counted below)
             // (only moves between the PO and the customer's general / project wallet; display transfers such as the 1% withholding
@@ -8207,6 +8275,38 @@ const legacyStatementVoids = (o, ledger, lvg = null) => {
         usedT.add(orig);
         out.push({ date: orig.date, voidedAt: e.date, amountLE: r2w(Number(orig.amount) || 0), cashLE: 0, receiptNumber: m[1], reason: '', legacyVoid: true });
     });
+    // R36 round 3i (CALC11-G3): an older void of a payment WHOLLY from the wallet on a CANCELLED order wrote no ledger row at all (the
+    // cancel had moved the money to the general wallet already), only its order log line 'Payment of <amount> L.E. VOIDED'. Such a line,
+    // written while the order was cancelled and with no void row, wallet-part return or newer void record within 1 s, is that void: its
+    // payment is the latest TRANSFER of the order before it with that amount that no live payment, no older void and no void above owns.
+    {
+        const tOf = (d) => Date.parse(d || '');
+        const near = [];
+        led.forEach(x => { if (x && x.voidOfPayment && !x.voidRecorded && !x.accountStatusOnly && (x.orderId === o.id || x.customerName === o.customerName)) near.push(tOf(x.date)); });
+        led.forEach(x => { if (x && x.orderId === o.id && ['REFUND', 'DEDUCTION'].includes(typ(x)) && String(x.description || '').startsWith('Payment VOIDED')) near.push(tOf(x.date)); });
+        (Array.isArray(o.voidedPayments) ? o.voidedPayments : []).forEach(v => { if (v) near.push(tOf(v.voidedAt)); });
+        out.forEach(v => near.push(tOf(v.voidedAt)));
+        const fx = orderFx(o);
+        let canSt = false;
+        (o.logs || []).forEach(l => {
+            const msg = String((l && l.message) || '');
+            if (msg.startsWith('ORDER REJECTED')) { canSt = true; return; }
+            if (/^(Reopen: |Rollback to Logged)/.test(msg)) { canSt = false; return; }
+            const mv = msg.match(/^Payment of ([\d.,]+) L\.E\. VOIDED/);
+            if (!mv) return;
+            const onCan = (l && typeof l.status === 'string' && l.status) ? l.status === OrderStatus.REJECTED : canSt;
+            const t = tOf(l.timestamp);
+            if (!onCan || !Number.isFinite(t) || near.some(x => Number.isFinite(x) && Math.abs(x - t) <= 1000)) return;
+            const a = r2w(Number(mv[1].replace(/,/g, '')) || 0);
+            const orig = led.filter(x => x && typ(x) === 'TRANSFER' && x.orderId === o.id && x.receiptNumber && !x.voidOfPayment && !x.accountStatusOnly
+                && !String(x.description || '').startsWith('Payment VOIDED') && !liveT.has(x) && !voidT.has(x) && !usedT.has(x)
+                && String(x.date || '') <= String(l.timestamp || '\uffff') && (Math.abs((Number(x.amount) || 0) - a) <= 0.05 || Math.abs((Number(x.amount) || 0) - a * fx) <= 0.05))
+                .sort((p, q) => String(q.date || '').localeCompare(String(p.date || '')))[0];
+            if (!orig) return;
+            usedT.add(orig);
+            out.push({ date: orig.date, voidedAt: l.timestamp, amountLE: r2w(Number(orig.amount) || 0), cashLE: 0, receiptNumber: String(orig.receiptNumber), reason: '', legacyVoid: true });
+        });
+    }
     return out;
 };
 const computeStatement = (db, kind, id, from, to, tzMin) => {
