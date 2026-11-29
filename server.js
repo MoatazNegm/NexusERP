@@ -46,6 +46,7 @@ import { isMarginBreach } from './shared/margin.js';
 import { ORDER_CANCEL_ROLES, ROLLBACK_TO_LOGGED_DENIED, rollbackToLoggedStateRefusal } from './shared/orderPermissions.js';
 import { AI_PROVIDERS, CLAUDE_MODELS, CLAUDE_MODEL_IDS, DEFAULT_CLAUDE_MODEL, AI_MODEL_NAME_RE, MAX_AI_MODELS, normalizeModelList, effectiveOpenAiModels, isOpenRouterUrl, modelListInputError } from './shared/aiModels.js';
 import { computeStockValue } from './shared/stockValue.js';
+import { safeMailError } from './shared/mailError.js';
 import { computeCashBank, cashBankMovements, legacyVoidOrigin } from './shared/cashBank.js';
 import { accountMatches } from './shared/accountSearch.js';
 import { computeReceivables, computePayables, orderPaidInLE, orderReceivableLE, closedContractCoverage } from './shared/arap.js';
@@ -3989,6 +3990,7 @@ const sendEmail = async (to, subject, body, config, req = null) => {
         return { success: false, error: "SMTP configuration missing" };
     }
 
+    try {
     const transporter = nodemailer.createTransport({
         host: config.smtpServer,
         port: config.smtpPort,
@@ -4002,7 +4004,7 @@ const sendEmail = async (to, subject, body, config, req = null) => {
         }
     });
 
-    try {
+        // (the transport is made inside the same try, so no error of a bad setting escapes unfiltered)
         await transporter.sendMail({
             from: `"${config.senderName}" <${config.senderEmail}>`,
             to: Array.isArray(to) ? to.join(',') : to,
@@ -4013,8 +4015,9 @@ const sendEmail = async (to, subject, body, config, req = null) => {
         console.log(`[Email] Alert sent to: ${to}`);
         return { success: true };
     } catch (err) {
-        console.error("[Email] Send failed:", err.message);
-        return { success: false, error: err.message };
+        const safe = safeMailError(err); // R37 G1: never the mail server's or the library's own text (it may repeat the login data in any form)
+        console.error('[Email]', safe.text);
+        return { success: false, error: safe.text, code: safe.code, smtpCode: safe.smtpCode };
     }
 };
 
@@ -11523,7 +11526,7 @@ app.post('/api/v1/relay/dispatch', async (req, res) => {
     ...dest, password, senderName: stored.senderName || 'Nexus System Alert', senderEmail: String(given(b.From) ? b.From : (stored.senderEmail || dest.username)).trim()
   }, req);
   if (result.success) res.json({ message: result.simulated ? 'Simulated (sandbox: no mail is sent)' : 'Sent', simulated: !!result.simulated });
-  else res.status(500).json({ error: relayErrorText(result.error, password) });
+  else res.status(500).json({ error: relayErrorText(result.error, password), code: result.code || 'EMAIL', smtpCode: result.smtpCode || 0 }); // R37 G1: fixed texts only (sendEmail)
 });
 
 app.get('/api/v1/auth/environments', (req, res) => {
