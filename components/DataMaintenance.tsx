@@ -28,6 +28,15 @@ interface DataMaintenanceProps {
 
 type SettingsTab = 'modules' | 'thresholds' | 'groups' | 'users' | 'intelligence' | 'integrations' | 'email' | 'ledger' | 'data' | 'help' | 'apikeys';
 
+// R37 (v1.0001249): the relay (mail) settings shown by the Relay Node tab, without any password (the server never sends it).
+type RelayDraft = { smtpServer: string; smtpPort: number; username: string; senderName: string; senderEmail: string; useSsl: boolean };
+const relayFromSaved = (ec: any): RelayDraft => ({
+  smtpServer: String(ec?.smtpServer || ''), smtpPort: Number(ec?.smtpPort) || 0, username: String(ec?.username || ''),
+  senderName: String(ec?.senderName || ''), senderEmail: String(ec?.senderEmail || ''), useSsl: !!ec?.useSsl
+});
+const RELAY_DEST_KEYS: (keyof RelayDraft)[] = ['smtpServer', 'smtpPort', 'username', 'useSsl'];
+const relayNorm = (v: any) => String(v).trim().toLowerCase();
+
 export const DataMaintenance: React.FC<DataMaintenanceProps> = ({ config, onConfigUpdate, onRefresh, currentUser, isAdmin }) => {
   const [activeTab, setActiveTab] = useState<SettingsTab>('modules');
   const [isProcessing, setIsProcessing] = useState(false);
@@ -204,6 +213,19 @@ export const DataMaintenance: React.FC<DataMaintenanceProps> = ({ config, onConf
   const [testEmailRecipient, setTestEmailRecipient] = useState('');
   const [isTestingEmail, setIsTestingEmail] = useState(false);
   const [showSmtpPassword, setShowSmtpPassword] = useState(false);
+  // R37: relay tab draft. The saved password never reaches the browser: relayPassword holds only what the user types now.
+  const relaySavedKey = JSON.stringify(relayFromSaved(config.settings.emailConfig));
+  const [relayDraft, setRelayDraft] = useState<RelayDraft>(() => relayFromSaved(config.settings.emailConfig));
+  const [relayPassword, setRelayPassword] = useState('');
+  const [relayRemovePassword, setRelayRemovePassword] = useState(false);
+  const [isSavingRelay, setIsSavingRelay] = useState(false);
+  const [relayStatus, setRelayStatus] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  useEffect(() => {
+    setRelayDraft(relayFromSaved(config.settings.emailConfig));
+    setRelayPassword('');
+    setRelayRemovePassword(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [relaySavedKey]);
   const [smtpLogs, setSmtpLogs] = useState<{ text: string, type: 'tx' | 'rx' | 'err', timestamp: string }[]>([]);
   const [auditLogs, setAuditLogs] = useState<{ text: string, type: 'info' | 'alert' | 'error' | 'success', timestamp: string }[]>([]);
   const [isAuditing, setIsAuditing] = useState(false);
@@ -951,23 +973,52 @@ export const DataMaintenance: React.FC<DataMaintenanceProps> = ({ config, onConf
     }
   };
 
-  const updateEmailConfig = (key: keyof EmailConfig, value: any) => {
-    const newConfig = {
-      ...config,
-      settings: {
-        ...config.settings,
-        emailConfig: {
-          ...config.settings.emailConfig,
-          [key]: value
-        }
-      }
-    };
-    onConfigUpdate(newConfig);
+  // R37: the relay fields change the draft only; the Save button stores them (the old handler changed the screen state only
+  // and never saved, so a change was lost on the next reload).
+  const relaySavedView = relayFromSaved(config.settings.emailConfig);
+  const relayHasSavedPassword = !!(config.settings.emailConfig as any)?.hasPassword;
+  const relayFieldsChanged = (Object.keys(relaySavedView) as (keyof RelayDraft)[]).some(k => String(relayDraft[k]) !== String(relaySavedView[k]));
+  const relayDestChanged = RELAY_DEST_KEYS.some(k => relayNorm(relayDraft[k]) !== relayNorm(relaySavedView[k]));
+  const relayDirty = relayFieldsChanged || relayPassword !== '' || relayRemovePassword;
+  const relayNeedsRetype = relayHasSavedPassword && relayDestChanged && relayPassword === '' && !relayRemovePassword;
+  const relayRetypeText = 'The server, port, account name or security mode changed: type the password again. The saved password is never sent to a different server.';
+
+  const updateEmailConfig = (key: keyof RelayDraft, value: any) => {
+    setRelayDraft(prev => ({ ...prev, [key]: value }));
+    setRelayStatus(null);
+  };
+
+  const handleSaveRelay = async () => {
+    if (!relayDirty || relayNeedsRetype || isSavingRelay) return;
+    setIsSavingRelay(true);
+    setRelayStatus(null);
+    try {
+      const emailConfig: any = { ...relayDraft, password: relayRemovePassword ? '' : relayPassword };
+      if (relayRemovePassword) emailConfig.passwordAction = 'remove';
+      const saved: any = await dataService.updateSettings({ ...config.settings, emailConfig }, { relay: true });
+      const shown = (saved && saved.emailConfig) ? saved.emailConfig : { ...relayDraft, hasPassword: relayRemovePassword ? false : (relayPassword !== '' || relayHasSavedPassword) };
+      onConfigUpdate({ ...config, settings: { ...config.settings, emailConfig: { ...shown, password: '' } } });
+      setRelayPassword('');
+      setRelayRemovePassword(false);
+      setShowSmtpPassword(false);
+      setRelayStatus({ type: 'success', text: 'Relay settings saved.' });
+      setMessage({ type: 'success', text: 'Relay settings saved.' });
+    } catch (e: any) {
+      const text = `Relay settings NOT saved: ${e?.message || 'the server did not accept the change.'}`;
+      setRelayStatus({ type: 'error', text });
+      setMessage({ type: 'error', text });
+    } finally {
+      setIsSavingRelay(false);
+    }
   };
 
   const handleTestEmail = async () => {
     if (!testEmailRecipient) {
-      setMessage({ type: 'error', text: 'Target email is required.' });
+      setMessage({ type: 'error', text: 'Enter a test recipient address first.' });
+      return;
+    }
+    if (relayNeedsRetype) {
+      setMessage({ type: 'error', text: relayRetypeText });
       return;
     }
     setIsTestingEmail(true);
@@ -977,12 +1028,12 @@ export const DataMaintenance: React.FC<DataMaintenanceProps> = ({ config, onConf
     try {
       await dataService.sendTestEmail(
         testEmailRecipient,
-        config.settings.emailConfig,
+        { ...relayDraft, password: relayRemovePassword ? '' : relayPassword } as EmailConfig,
         (text, type) => {
           setSmtpLogs(prev => [...prev, { text, type, timestamp: new Date().toLocaleTimeString() }]);
         }
       );
-      setMessage({ type: 'success', text: `Backend accepted dispatch. REAL email sent via QuickStor server.` });
+      setMessage({ type: 'success', text: 'Test mail dispatched by the backend relay.' });
     } catch (e: any) {
       setMessage({ type: 'error', text: e.message || 'API Communication Fault.' });
     } finally {
@@ -1805,45 +1856,90 @@ export const DataMaintenance: React.FC<DataMaintenanceProps> = ({ config, onConf
               </div>
 
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-10">
-                <div className="space-y-6">
-                  <div className="p-6 bg-slate-50 rounded-3xl border border-slate-200 space-y-4">
-                    <h5 className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Dispatch Credentials (Server-Side Only)</h5>
+                <div className="space-y-8">
+                  <div className="p-6 bg-slate-50 rounded-3xl border border-slate-200 space-y-4" data-testid="relay-settings">
+                    <h5 className="text-[10px] font-black text-slate-700 uppercase tracking-widest">Dispatch Credentials (Server-Side Only)</h5>
                     <div className="space-y-4">
                       <div className="grid grid-cols-3 gap-4">
                         <div className="col-span-2 space-y-1.5">
-                          <label className="text-[9px] font-black text-slate-500 uppercase">Target Host</label>
-                          <input className="w-full p-3 border rounded-xl bg-white font-bold text-sm" value={config.settings.emailConfig.smtpServer} onChange={e => updateEmailConfig('smtpServer', e.target.value)} />
+                          <label className="text-[9px] font-black text-slate-500 uppercase tracking-widest">Target Host</label>
+                          <input data-testid="relay-host" className="w-full p-3 border rounded-xl bg-white font-bold text-sm text-slate-700 focus:border-blue-500 outline-none" value={relayDraft.smtpServer} onChange={e => updateEmailConfig('smtpServer', e.target.value)} />
                         </div>
                         <div className="space-y-1.5">
                           <label className="text-[9px] font-black text-slate-500 uppercase tracking-widest">Port</label>
-                          <input type="number" className="w-full p-3 border rounded-xl bg-white font-black text-sm" value={config.settings.emailConfig.smtpPort} onChange={e => updateEmailConfig('smtpPort', parseInt(e.target.value) || 0)} />
+                          <input data-testid="relay-port" type="number" min={1} max={65535} className="w-full p-3 border rounded-xl bg-white font-bold text-sm text-slate-700 focus:border-blue-500 outline-none" value={relayDraft.smtpPort || ''} onChange={e => updateEmailConfig('smtpPort', parseInt(e.target.value) || 0)} />
                         </div>
                       </div>
+                      <label className="flex items-center gap-3 text-[10px] font-black text-slate-600 uppercase tracking-widest">
+                        <input data-testid="relay-ssl" type="checkbox" className="w-5 h-5 rounded border-slate-200 text-blue-600" checked={relayDraft.useSsl} onChange={e => updateEmailConfig('useSsl', e.target.checked)} />
+                        Use SSL/TLS (secure connection)
+                      </label>
                       <div className="space-y-1.5">
                         <label className="text-[9px] font-black text-slate-500 uppercase tracking-widest">Auth User</label>
-                        <input className="w-full p-3 border rounded-xl bg-white font-bold text-sm" value={config.settings.emailConfig.username} onChange={e => updateEmailConfig('username', e.target.value)} />
+                        <input data-testid="relay-username" className="w-full p-3 border rounded-xl bg-white font-bold text-sm text-slate-700 focus:border-blue-500 outline-none" value={relayDraft.username} onChange={e => updateEmailConfig('username', e.target.value)} />
                       </div>
                       <div className="space-y-1.5">
                         <label className="text-[9px] font-black text-slate-500 uppercase tracking-widest">Auth Password</label>
                         <div className="relative">
-                          <input type={showSmtpPassword ? "text" : "password"} className="w-full p-3 border rounded-xl bg-white font-bold text-sm outline-none" value={config.settings.emailConfig.password} onChange={e => updateEmailConfig('password', e.target.value)} />
-                          <button type="button" onClick={() => setShowSmtpPassword(!showSmtpPassword)} className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-blue-600 transition-colors">
+                          <input data-testid="relay-password" type={showSmtpPassword ? 'text' : 'password'} autoComplete="new-password" className="w-full p-3 border rounded-xl bg-white font-bold text-sm text-slate-700 focus:border-blue-500 outline-none" value={relayPassword} disabled={relayRemovePassword}
+                            placeholder={relayRemovePassword ? 'The saved password will be removed' : relayHasSavedPassword ? 'Leave blank to keep the saved password' : 'No password saved'}
+                            onChange={e => { setRelayPassword(e.target.value); setRelayStatus(null); }} />
+                          <button type="button" onClick={() => setShowSmtpPassword(!showSmtpPassword)} className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600" title="Show or hide what you type">
                             <i className={`fa-solid ${showSmtpPassword ? 'fa-eye-slash' : 'fa-eye'}`}></i>
                           </button>
                         </div>
+                        <p data-testid="relay-password-note" className="text-[9px] font-bold text-slate-500">
+                          {relayRemovePassword
+                            ? 'The saved password will be removed when you save. No password will be used.'
+                            : relayHasSavedPassword
+                              ? 'A password is saved. It is never shown. Leave the box blank to keep it, or type a new one to replace it.'
+                              : 'No password is saved.'}
+                        </p>
+                        {relayHasSavedPassword && (
+                          <button data-testid="relay-remove-password" type="button" onClick={() => { setRelayRemovePassword(v => !v); setRelayPassword(''); setRelayStatus(null); }}
+                            className="text-[9px] font-black uppercase tracking-widest text-rose-600 hover:text-rose-700">
+                            <i className={`fa-solid ${relayRemovePassword ? 'fa-rotate-left' : 'fa-trash'} mr-1`}></i>{relayRemovePassword ? 'Keep the saved password' : 'Remove the saved password'}
+                          </button>
+                        )}
+                        {relayNeedsRetype && <p data-testid="relay-retype" className="text-[9px] font-black text-rose-600">{relayRetypeText}</p>}
                       </div>
+                      <div className="grid grid-cols-2 gap-4">
+                        <div className="space-y-1.5">
+                          <label className="text-[9px] font-black text-slate-500 uppercase tracking-widest">Sender Name</label>
+                          <input data-testid="relay-sender-name" className="w-full p-3 border rounded-xl bg-white font-bold text-sm text-slate-700 focus:border-blue-500 outline-none" value={relayDraft.senderName} onChange={e => updateEmailConfig('senderName', e.target.value)} />
+                        </div>
+                        <div className="space-y-1.5">
+                          <label className="text-[9px] font-black text-slate-500 uppercase tracking-widest">Sender Address</label>
+                          <input data-testid="relay-sender-email" className="w-full p-3 border rounded-xl bg-white font-bold text-sm text-slate-700 focus:border-blue-500 outline-none" value={relayDraft.senderEmail} onChange={e => updateEmailConfig('senderEmail', e.target.value)} />
+                        </div>
+                      </div>
+                      {relayDirty && (
+                        <div className="pt-2 flex flex-wrap items-center gap-3">
+                          <button data-testid="relay-save" disabled={isSavingRelay || relayNeedsRetype} onClick={handleSaveRelay}
+                            className={`px-8 py-3 bg-blue-600 text-white rounded-xl font-black text-[10px] uppercase shadow-lg shadow-blue-200 transition-all ${(isSavingRelay || relayNeedsRetype) ? 'opacity-50 cursor-not-allowed' : 'hover:bg-blue-700'}`}>
+                            {isSavingRelay ? <><i className="fa-solid fa-circle-notch fa-spin mr-2"></i> Saving...</> : 'Save Relay Settings'}
+                          </button>
+                          <button data-testid="relay-discard" type="button" disabled={isSavingRelay} onClick={() => { setRelayDraft(relayFromSaved(config.settings.emailConfig)); setRelayPassword(''); setRelayRemovePassword(false); setRelayStatus(null); }}
+                            className="px-6 py-3 bg-white border border-slate-200 text-slate-600 rounded-xl font-black text-[10px] uppercase hover:bg-slate-50">Discard Changes</button>
+                        </div>
+                      )}
+                      {relayStatus && (
+                        <p data-testid="relay-status" className={`text-[10px] font-black ${relayStatus.type === 'success' ? 'text-emerald-600' : 'text-rose-600'}`}>
+                          <i className={`fa-solid ${relayStatus.type === 'success' ? 'fa-circle-check' : 'fa-circle-exclamation'} mr-1`}></i>{relayStatus.text}
+                        </p>
+                      )}
                     </div>
                   </div>
 
                   <div className="p-8 bg-blue-50 rounded-3xl border border-blue-100">
                     <h4 className="text-[10px] font-black text-blue-800 uppercase tracking-widest mb-4">API Execution Test</h4>
                     <div className="flex gap-2">
-                      <input type="email" className="flex-1 p-4 border rounded-2xl bg-white text-sm font-bold shadow-inner" placeholder="Recipient..." value={testEmailRecipient} onChange={e => setTestEmailRecipient(e.target.value)} />
-                      <button disabled={isTestingEmail} onClick={handleTestEmail} className="px-8 bg-slate-900 text-white rounded-2xl font-black text-[10px] uppercase shadow-lg hover:bg-black transition-all">
-                        {isTestingEmail ? <i className="fa-solid fa-circle-notch fa-spin"></i> : 'Dispatch'}
+                      <input data-testid="relay-test-recipient" type="email" className="flex-1 p-3 border rounded-xl bg-white font-bold text-sm outline-none focus:border-blue-500" placeholder="recipient@example.com" value={testEmailRecipient} onChange={e => setTestEmailRecipient(e.target.value)} />
+                      <button data-testid="relay-test" disabled={isTestingEmail || relayNeedsRetype} onClick={handleTestEmail} className="px-6 py-3 bg-blue-600 text-white rounded-xl font-black text-[10px] uppercase disabled:opacity-50">
+                        {isTestingEmail ? <i className="fa-solid fa-circle-notch fa-spin"></i> : 'Send Test'}
                       </button>
                     </div>
-                    <p className="text-[8px] text-blue-400 font-bold uppercase mt-4 text-center">Requests are routed via HTTPS/TLS to the Nexus API Gateway</p>
+                    <p className="text-[8px] text-blue-400 font-bold uppercase mt-4 text-center">The test uses the values on screen; with the password box blank it uses the saved password for the saved server only</p>
                   </div>
                 </div>
 

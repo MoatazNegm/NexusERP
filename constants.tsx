@@ -3,7 +3,7 @@ import { AppConfig, OrderStatus, Customer, InventoryItem, Supplier, User, UserGr
 import { getItemEffectiveQty } from './utils';
 
 // Application Version - Increment by 0.000001 for every code update
-export const APP_VERSION = '1.0001248';
+export const APP_VERSION = '1.0001249';
 
 export const INITIAL_CONFIG: AppConfig = {
   modules: {
@@ -59,7 +59,7 @@ export const INITIAL_CONFIG: AppConfig = {
       smtpServer: 'mail.quickstor.net',
       smtpPort: 465,
       username: 'erpalerts@quickstor.net',
-      password: 'YousefNadody123!',
+      password: '', // R37 (v1.0001249): no mail password in browser code; the server keeps the saved one
       senderName: 'Nexus System Alert',
       senderEmail: 'erpalerts@quickstor.net',
       useSsl: true

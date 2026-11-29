@@ -2034,6 +2034,114 @@ const maskClaudeConfig = (cfg) => {
     };
 };
 
+// R37 (v1.0001249): the relay (mail) password never leaves the server. Every settings reply (GET list/item, create and
+// update replies) carries emailConfig.password '' plus hasPassword; a non-admin gets no relay details at all (the Settings
+// screen is admin-only). Backups and the full archive carry no relay password (plain or encrypted); restores keep the saved
+// one. A save or a test mail with the password blank keeps the saved password ONLY for the same destination (server, port,
+// account name, security mode); a changed destination needs the password typed again (never sent to another server).
+const RELAY_ADMIN_ERROR = 'Admin privileges are required to change the relay (mail) settings.';
+const RELAY_TEST_ADMIN_ERROR = 'Admin privileges are required to send a relay test mail.';
+const RELAY_RETYPE_ERROR = 'The relay server, port, account name or security mode changed: type the password again. The saved password is never sent to a different server.';
+const relayObj = (ec) => (ec && typeof ec === 'object' && !Array.isArray(ec)) ? ec : {};
+const relayDest = (ec) => {
+    const c = relayObj(ec);
+    return JSON.stringify([String(c.smtpServer || '').trim().toLowerCase(), Number(c.smtpPort) || 0, String(c.username || '').trim().toLowerCase(), c.useSsl === true || c.useSsl === 'true']);
+};
+const relayPlain = (ec) => String(decryptValue(relayObj(ec).password || '') || '');
+const maskEmailConfig = (ec) => {
+    const { password, hasPassword, passwordAction, adminOnly, ...rest } = relayObj(ec);
+    return { ...rest, password: '', hasPassword: !!relayPlain(ec) };
+};
+const hiddenEmailConfig = () => ({ smtpServer: '', smtpPort: 0, username: '', password: '', senderName: '', senderEmail: '', useSsl: false, hasPassword: false, adminOnly: true });
+const relaySettingsOut = (req, body) => {
+    let admin = null;
+    const one = (s) => {
+        if (!s || typeof s !== 'object' || Array.isArray(s) || s.emailConfig === undefined) return s;
+        if (admin === null) admin = isAdminUser(req);
+        return { ...s, emailConfig: admin ? maskEmailConfig(s.emailConfig) : hiddenEmailConfig() };
+    };
+    return Array.isArray(body) ? body.map(one) : one(body);
+};
+// Wraps res.json of a settings route so that no reply can carry the relay password.
+const relayWrapJson = (req, res) => {
+    if (res.__relayWrapped) return;
+    res.__relayWrapped = true;
+    const j = res.json.bind(res);
+    res.json = (b) => j(relaySettingsOut(req, b));
+};
+// The relay part of a settings save (create or update). oldItem: the stored record (null on create). Returns
+// { body } (emailConfig replaced by the complete new relay config, password in plain for encryptSettings, or left out when
+// the body has none) or { status, error }.
+const RELAY_FIELDS = ['smtpServer', 'smtpPort', 'username', 'senderName', 'senderEmail', 'useSsl'];
+const relaySaveCheck = (req, oldItem, body) => {
+    if (!body || typeof body !== 'object' || body.emailConfig === undefined) return { body };
+    const inc = body.emailConfig;
+    if (!inc || typeof inc !== 'object' || Array.isArray(inc)) return { status: 400, error: 'emailConfig must be an object.' };
+    const oldEff = relayObj(resolveSettings({ settings: oldItem ? [oldItem] : [] }).emailConfig);
+    const txt = (k) => inc[k] !== undefined ? String(inc[k] === null ? '' : inc[k]).trim() : String(oldEff[k] || '').trim();
+    const next = {
+        smtpServer: txt('smtpServer'),
+        smtpPort: inc.smtpPort !== undefined ? Number(inc.smtpPort) : (Number(oldEff.smtpPort) || 0),
+        username: txt('username'),
+        senderName: txt('senderName'),
+        senderEmail: txt('senderEmail'),
+        useSsl: inc.useSsl !== undefined ? (inc.useSsl === true || inc.useSsl === 'true') : (oldEff.useSsl === true || oldEff.useSsl === 'true')
+    };
+    const sent = typeof inc.password === 'string' ? inc.password : '';
+    const typed = sent !== '' && !isCipherText(sent) && !isMaskedSecret(sent);
+    const remove = inc.passwordAction === 'remove';
+    const oldPlain = relayPlain(oldEff);
+    const destChanged = relayDest(next) !== relayDest(oldEff);
+    const pw = remove ? '' : (typed ? sent : oldPlain);
+    const oldNorm = { smtpServer: String(oldEff.smtpServer || '').trim(), smtpPort: Number(oldEff.smtpPort) || 0, username: String(oldEff.username || '').trim(), senderName: String(oldEff.senderName || '').trim(), senderEmail: String(oldEff.senderEmail || '').trim(), useSsl: oldEff.useSsl === true || oldEff.useSsl === 'true' };
+    const changed = remove ? !!oldPlain : (typed && sent !== oldPlain) || RELAY_FIELDS.some(k => String(next[k]) !== String(oldNorm[k]));
+    if (!isAdminUser(req)) {
+        if (changed) return { status: 403, error: RELAY_ADMIN_ERROR };
+        const { emailConfig, ...rest } = body; // nothing changed: the stored relay settings stay as they are
+        return { body: rest };
+    }
+    if (next.smtpServer && !(Number.isInteger(next.smtpPort) && next.smtpPort >= 1 && next.smtpPort <= 65535)) {
+        return { status: 400, error: 'The relay port must be a whole number from 1 to 65535.' };
+    }
+    if (!Number.isFinite(next.smtpPort)) next.smtpPort = 0;
+    if (!remove && !typed && oldPlain && destChanged) return { status: 400, error: RELAY_RETYPE_ERROR, code: 'RELAY_PASSWORD_RETYPE' };
+    return { body: { ...body, emailConfig: { ...next, password: pw } } };
+};
+// Restore: a restored settings record without a relay password keeps the saved one for the same destination (a backup made
+// since v1.0001249 never carries it); a restored record without any relay settings keeps the saved relay settings.
+const keepStoredRelayPassword = (rec, stored) => {
+    if (!rec || typeof rec !== 'object' || !stored || typeof stored !== 'object') return rec;
+    const old = stored.emailConfig;
+    if (!old || typeof old !== 'object') return rec;
+    const inc = rec.emailConfig;
+    if (inc === undefined || inc === null) { rec.emailConfig = { ...old }; return rec; }
+    if (typeof inc !== 'object') return rec;
+    const { hasPassword, passwordAction, adminOnly, ...clean } = inc;
+    rec.emailConfig = clean;
+    if (!clean.password && old.password && relayDest(clean) === relayDest(old)) rec.emailConfig = { ...clean, password: old.password };
+    return rec;
+};
+// Backups: a copy of a DB object whose settings records (and bundled sandboxes) carry no relay password.
+const stripRelayPasswordsDb = (dbObj) => {
+    if (!dbObj || typeof dbObj !== 'object') return dbObj;
+    const strip = (list) => Array.isArray(list) ? list.map(s => (s && typeof s === 'object' && s.emailConfig && typeof s.emailConfig === 'object') ? { ...s, emailConfig: { ...s.emailConfig, password: '' } } : s) : list;
+    const out = { ...dbObj };
+    if (out.settings !== undefined) out.settings = strip(out.settings);
+    ['_sandboxes', 'sandboxes'].forEach(k => {
+        if (out[k] && typeof out[k] === 'object') {
+            const m = {};
+            Object.entries(out[k]).forEach(([owner, sDb]) => { m[owner] = (sDb && typeof sDb === 'object') ? { ...sDb, settings: strip(sDb.settings) } : sDb; });
+            out[k] = m;
+        }
+    });
+    return out;
+};
+const relayErrorText = (msg, password) => {
+    let t = String(msg || 'Dispatch failed');
+    if (password) t = t.split(password).join('****');
+    return t.length > 300 ? t.slice(0, 297) + '...' : t;
+};
+
 // The Claude config that applies to a request (decrypted, server-side only). Sandboxes mirror the live AI settings like
 // Gemini/OpenAI do, except that a sandbox which saved its own Claude key uses that one (so a sandbox can be set up and tested
 // without touching the live settings).
@@ -4953,6 +5061,7 @@ const getCollection = (col) => (req, res) => {
 
     // Decrypt sensitive settings before sending to frontend (inheriting live AI settings in sandboxes)
     if (col === 'settings') {
+        relayWrapJson(req, res); // R37: no relay password in the reply
         const settingsList = db[col] || [];
         const resolved = resolveSettings(db, isSandbox(req));
         if (settingsList.length === 0) {
@@ -4995,6 +5104,7 @@ const getItemFromCollection = (col) => (req, res) => {
         return res.json(withBlanketDrawdown(calculateOrderHealth(item, settings), db.orders || []));
     }
     if (col === 'settings') {
+        relayWrapJson(req, res); // R37: no relay password in the reply
         const resolved = resolveSettings(db, isSandbox(req));
         let dec = item ? decryptSettings(item) : resolved;
         const liveAi = isSandbox(req) ? getLiveAiSettings() : null;
@@ -5143,6 +5253,8 @@ const addToCollection = (col) => (req, res) => {
     if (!db[col]) db[col] = [];
     // v1.0001238 (P8): a client ENC: value in a sensitive settings field is dropped (no stored record on create).
     if (col === 'settings') req.body = stripClientCipher(req.body, null).body;
+    // R37: relay settings on create: admin only when they differ, replies masked.
+    if (col === 'settings') { relayWrapJson(req, res); const rs = relaySaveCheck(req, null, req.body); if (rs.error) return res.status(rs.status).json({ error: rs.error, ...(rs.code ? { code: rs.code } : {}) }); req.body = rs.body; }
     if (col === 'orders') { const fq_ = orderFraction(req.body || {}); if (fq_ !== undefined) return res.status(400).json({ error: `Rejected: fraction ${fq_} is not allowed (whole units only).` }); }
     // R34 round 10 (validator 9, defect 2): a blanket contract is closed only by the finance close action; the generic create cannot
     // make an order that is already closed (no settlement would have run).
@@ -5474,6 +5586,8 @@ const updateInCollection = (col) => (req, res) => {
     let index = db[col].findIndex(it => it.id === req.params.id);
     // v1.0001238 (P8): a client ENC: value in a sensitive settings field keeps the stored secret (dropped on create).
     if (col === 'settings') req.body = stripClientCipher(req.body, index === -1 ? null : db[col][index]).body;
+    // R37: relay settings: admin only when they differ; blank password keeps the saved one for the same destination only.
+    if (col === 'settings') { relayWrapJson(req, res); const rs = relaySaveCheck(req, index === -1 ? null : db[col][index], req.body); if (rs.error) return res.status(rs.status).json({ error: rs.error, ...(rs.code ? { code: rs.code } : {}) }); req.body = rs.body; }
     if (index === -1) {
         if (col === 'settings' || col === 'modules') {
             const user = req.headers['x-user'] || 'System';
@@ -5635,9 +5749,7 @@ const updateInCollection = (col) => (req, res) => {
                 return res.status(403).json({ error: 'Admin privileges are required to change the AI integration settings.' });
             }
         }
-        if (oldItem.emailConfig?.password && (!req.body.emailConfig?.password || req.body.emailConfig.password === '')) {
-            merged.emailConfig = { ...(merged.emailConfig || {}), password: oldItem.emailConfig.password };
-        }
+        // R37: relaySaveCheck() (top of this handler) decided the relay password: keep (same destination), replace or remove.
         if (oldItem.companyLogo && (!req.body.companyLogo || req.body.companyLogo === '')) {
             merged.companyLogo = oldItem.companyLogo;
         }
@@ -10855,9 +10967,9 @@ app.get('/api/v1/backup', (req, res) => {
         } catch (e) {
             console.error("[Backup] Error bundling sandboxes:", e);
         }
-        res.json({ ...db, _sandboxes: sandboxes });
+        res.json(stripRelayPasswordsDb({ ...db, _sandboxes: sandboxes })); // R37: no relay password in a backup
     } else {
-        res.json(db);
+        res.json(stripRelayPasswordsDb(db));
     }
 });
 
@@ -10900,18 +11012,20 @@ app.get('/api/v1/full-backup', (req, res) => {
 
         if (isSandbox(req)) {
             const sandboxDb = getDb(req);
-            archive.append(JSON.stringify(sandboxDb, null, 2), { name: "db.json" });
+            archive.append(JSON.stringify(stripRelayPasswordsDb(sandboxDb), null, 2), { name: "db.json" }); // R37
             if (fs.existsSync(UPLOADS_BASE)) {
                 archive.directory(UPLOADS_BASE, 'uploads');
             }
         } else {
             const liveDb = readDb(DB_PATH);
-            archive.append(JSON.stringify(liveDb, null, 2), { name: "db.json" });
+            archive.append(JSON.stringify(stripRelayPasswordsDb(liveDb), null, 2), { name: "db.json" }); // R37
 
             try {
                 const files = fs.readdirSync(__dirname).filter(f => f.startsWith('db.sandbox.') && f.endsWith('.json') && !f.endsWith('.local.bak') && !f.endsWith('.tmp'));
                 for (const file of files) {
-                    archive.file(path.join(__dirname, file), { name: file });
+                    // R37: sandbox files go in without the relay password (an unreadable file is left out and logged)
+                    try { archive.append(JSON.stringify(stripRelayPasswordsDb(JSON.parse(fs.readFileSync(path.join(__dirname, file), 'utf8'))), null, 2), { name: file }); }
+                    catch (e) { console.error(`[Full Backup] Sandbox file ${file} left out (not readable as JSON): ${e.message}`); }
                 }
             } catch (e) {
                 console.error("[Full Backup] Error bundling sandboxes:", e);
@@ -10965,6 +11079,7 @@ app.post('/api/v1/restore', requireAdminFor(RESTORE_ADMIN_ERROR), async (req, re
             cleanDb.settings = [existingDb.settings?.[0] || resolveSettings(existingDb)];
         } else {
             const restoredSettings = cleanDb.settings[0];
+            keepStoredRelayPassword(restoredSettings, (existingDb.settings || [])[0]); // R37
             const restoredDbx = restoredSettings.dropboxConfig || {};
             if (!restoredDbx.refreshToken || !restoredDbx.appKey) {
                 restoredSettings.dropboxConfig = {
@@ -11026,6 +11141,7 @@ app.post('/api/v1/restore', requireAdminFor(RESTORE_ADMIN_ERROR), async (req, re
             for (const [owner, sDb] of Object.entries(sMap)) {
                 try {
                     const targetPath = getSandboxDbPath(owner);
+                    try { if (sDb && Array.isArray(sDb.settings) && sDb.settings[0] && fs.existsSync(targetPath)) keepStoredRelayPassword(sDb.settings[0], (JSON.parse(fs.readFileSync(targetPath, 'utf8')).settings || [])[0]); } catch {} // R37
                     applySchemaMigrations(sDb, targetPath);
                     writeDb(sDb, targetPath);
                 } catch (e) {
@@ -11108,6 +11224,7 @@ app.post('/api/v1/full-restore', requireAdminFor(RESTORE_ADMIN_ERROR), restoreDi
         const liveDb = readDb(DB_PATH);
         const ownerName = req.sandboxOwner;
         const existingSandboxDb = readDb(getDbPath(req));
+        if (Array.isArray(db.settings) && db.settings[0]) keepStoredRelayPassword(db.settings[0], (existingSandboxDb.settings || [])[0]); // R37
         const existingUsers = existingSandboxDb.users || [];
 
         db.users = db.users || [];
@@ -11172,6 +11289,7 @@ app.post('/api/v1/full-restore', requireAdminFor(RESTORE_ADMIN_ERROR), restoreDi
                 db.settings = [existingDb.settings?.[0] || resolveSettings(existingDb)];
             } else {
                 const restoredSettings = db.settings[0];
+                keepStoredRelayPassword(restoredSettings, (existingDb.settings || [])[0]); // R37
                 const restoredDbx = restoredSettings.dropboxConfig || {};
                 if (!restoredDbx.refreshToken || !restoredDbx.appKey) {
                     restoredSettings.dropboxConfig = {
@@ -11199,6 +11317,7 @@ app.post('/api/v1/full-restore', requireAdminFor(RESTORE_ADMIN_ERROR), restoreDi
             const sandboxDb = JSON.parse(fs.readFileSync(path.join(tempDir, file), 'utf8'));
             if (Array.isArray(sandboxDb.settings)) sandboxDb.settings = dropClaudeKeyCopies(sandboxDb.settings, fullRestoreClaudeKeys || (fullRestoreClaudeKeys = restoreClaudeKeys(req, [sandboxDb.settings]))); // v1.0001239 (G6)
             const targetSandboxPath = path.join(__dirname, file);
+            try { if (Array.isArray(sandboxDb.settings) && sandboxDb.settings[0] && fs.existsSync(targetSandboxPath)) keepStoredRelayPassword(sandboxDb.settings[0], (JSON.parse(fs.readFileSync(targetSandboxPath, 'utf8')).settings || [])[0]); } catch {} // R37
             applySchemaMigrations(sandboxDb, targetSandboxPath);
             writeDb(sandboxDb, targetSandboxPath);
           } catch (sbErr) {
@@ -11380,13 +11499,31 @@ app.post('/api/v1/restore-users-groups', requireAdminFor(USERS_GROUPS_ADMIN_ERRO
 });
 
 app.post('/api/v1/relay/dispatch', async (req, res) => {
-  const { Host, Port, Username, Password, To, From, Subject, Body } = req.body;
-  const result = await sendEmail(To, Subject, Body, {
-    smtpServer: Host, smtpPort: Port, username: Username, password: Password,
-    senderName: 'Nexus Relay', senderEmail: From || Username, useSsl: Port === 465
+  // R37 (v1.0001249): admin only; the browser never holds the saved relay password. A blank Password uses the saved one
+  // ONLY for the saved destination (server, port, account name, security mode); a changed destination needs it typed.
+  // No Authorization header is needed or read here (the old fixed browser header was refused as an invalid API key).
+  if (!isAdminUser(req)) return res.status(403).json({ error: RELAY_TEST_ADMIN_ERROR });
+  const b = (req.body && typeof req.body === 'object') ? req.body : {};
+  const stored = relayObj(resolveSettings(getDb(req), isSandbox(req)).emailConfig);
+  const given = (v) => v !== undefined && v !== null && String(v).trim() !== '';
+  const dest = {
+    smtpServer: String(given(b.Host) ? b.Host : (stored.smtpServer || '')).trim(),
+    smtpPort: Number(given(b.Port) ? b.Port : stored.smtpPort) || 0,
+    username: String(given(b.Username) ? b.Username : (stored.username || '')).trim(),
+    useSsl: typeof b.UseSsl === 'boolean' ? b.UseSsl : (stored.useSsl === true || stored.useSsl === 'true')
+  };
+  const to = String(b.To || '').trim();
+  if (!to) return res.status(400).json({ error: 'A test recipient is required.' });
+  const typed = typeof b.Password === 'string' && b.Password !== '' && !isCipherText(b.Password) && !isMaskedSecret(b.Password);
+  let password = '';
+  if (typed) password = b.Password;
+  else if (relayDest(dest) === relayDest(stored)) password = relayPlain(stored);
+  else if (relayPlain(stored)) return res.status(400).json({ error: RELAY_RETYPE_ERROR, code: 'RELAY_PASSWORD_RETYPE' });
+  const result = await sendEmail(to, String(b.Subject || 'NEXUS-ERP: System Relay Test'), String(b.Body || 'Relay test message.'), {
+    ...dest, password, senderName: stored.senderName || 'Nexus System Alert', senderEmail: String(given(b.From) ? b.From : (stored.senderEmail || dest.username)).trim()
   }, req);
-  if (result.success) res.json({ message: "Sent" });
-  else res.status(500).json({ error: result.error });
+  if (result.success) res.json({ message: result.simulated ? 'Simulated (sandbox: no mail is sent)' : 'Sent', simulated: !!result.simulated });
+  else res.status(500).json({ error: relayErrorText(result.error, password) });
 });
 
 app.get('/api/v1/auth/environments', (req, res) => {
