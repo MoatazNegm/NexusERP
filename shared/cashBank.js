@@ -56,6 +56,7 @@ const isPayTransferCB = (e) => Boolean(e) && typCB(e) === 'TRANSFER' && Boolean(
 export const legacyVoidGroups = (orders = [], ledger = []) => {
     const led = Array.isArray(ledger) ? ledger : [];
     const byRow = new Map(), byOrder = new Map(), voidAdds = new Set(), liveTransfers = new Set(), voidTransfers = new Set();
+    const trfOwner = new Map(); // R36 round 3j: wallet TRANSFER -> { live, rec } (the payment or void record that owns it)
     const linked = new Set();
     (orders || []).forEach(o => ((o && o.payments) || []).forEach(p => { if (p && p.ledgerEntryId) linked.add(p.ledgerEntryId); }));
     const addsBy = new Map(), trfBy = new Map(), revsBy = new Map();
@@ -71,10 +72,13 @@ export const legacyVoidGroups = (orders = [], ledger = []) => {
         const adds = addsBy.get(o.id) || [], trs = trfBy.get(o.id) || [], revs = revsBy.get(o.id) || [];
         const fx = fxCB(o);
         const owned = new Set();
-        const takeNearest = (list, rc, t, amt, maxMs = Infinity) => {
+        // R36 round 3j (V11-G1, CALC12 A1 / B1): a payment written from round 3j on carries payId, and so do its ledger rows: such a
+        // payment owns exactly the rows with its id, and a row with an id belongs to no other payment (no receipt or time guess)
+        const takeNearest = (list, rc, t, amt, maxMs = Infinity, pid = null) => {
             let best = null, bd = Infinity, ba = Infinity;
             list.forEach(x => {
                 if (owned.has(x) || String(x.receiptNumber || '') !== rc) return;
+                if (pid ? x.payId !== pid : Boolean(x.payId)) return;
                 const tx = tMsCB(x.date), d = (Number.isFinite(t) && Number.isFinite(tx)) ? Math.abs(tx - t) : Infinity;
                 if (d > maxMs) return;
                 const da = Math.abs((Number(x.amount) || 0) - amt);
@@ -89,13 +93,13 @@ export const legacyVoidGroups = (orders = [], ledger = []) => {
             const known = (p.walletPartLE !== undefined && p.walletPartLE !== null) || (p.walletPart !== undefined && p.walletPart !== null);
             const w = known ? ((p.walletPartLE !== undefined && p.walletPartLE !== null) ? Number(p.walletPartLE) || 0 : (Number(p.walletPart) || 0) * fx) : null;
             const le = paymentLE(p, fx);
-            owners.push({ live: true, rc: String(p.receiptNumber), t: tMsCB(p.date), cash: w === null ? null : r2(le - w), wallet: w });
+            owners.push({ live: true, rec: p, pid: p.payId || null, rc: String(p.receiptNumber), t: tMsCB(p.date), cash: w === null ? null : r2(le - w), wallet: w });
         });
         (Array.isArray(o.voidedPayments) ? o.voidedPayments : []).forEach(v => {
             if (!v || !v.receiptNumber) return;
             const hasCash = v.cashLE !== undefined && v.cashLE !== null && Number.isFinite(Number(v.cashLE));
             const cash = hasCash ? Number(v.cashLE) : null;
-            owners.push({ live: false, rc: String(v.receiptNumber), t: tMsCB(v.date), cash, wallet: hasCash ? r2((Number(v.amountLE) || 0) - cash) : null });
+            owners.push({ live: false, rec: v, pid: v.payId || null, rc: String(v.receiptNumber), t: tMsCB(v.date), cash, wallet: hasCash ? r2((Number(v.amountLE) || 0) - cash) : null });
         });
         owners.sort((a, b) => (Number.isFinite(a.t) ? a.t : 0) - (Number.isFinite(b.t) ? b.t : 0));
         // the rows of a payment are written in the same request as the payment: within 10 s first. An ADDITION falls back to the nearest
@@ -105,10 +109,11 @@ export const legacyVoidGroups = (orders = [], ledger = []) => {
         const NEAR = 10000;
         const OWN_REQ = 1000; // R36 round 3h: an older void's own wallet TRANSFER (same request as its ADDITION)
         [true, false].forEach(near => owners.forEach(w => {
-            if ((w.cash === null || w.cash > 0.004) && !w.add) w.add = takeNearest(adds, w.rc, w.t, w.cash === null ? 0 : w.cash, near ? NEAR : Infinity);
+            if ((w.cash === null || w.cash > 0.004) && !w.add) w.add = takeNearest(adds, w.rc, w.t, w.cash === null ? 0 : w.cash, (near && !w.pid) ? NEAR : Infinity, w.pid);
             if ((w.wallet === null || w.wallet > 0.004) && !w.trf && (near || w.wallet !== null)) {
-                w.trf = takeNearest(trs, w.rc, w.t, w.wallet === null ? 0 : w.wallet, near ? NEAR : Infinity);
+                w.trf = takeNearest(trs, w.rc, w.t, w.wallet === null ? 0 : w.wallet, (near && !w.pid) ? NEAR : Infinity, w.pid);
                 if (w.trf && w.live) liveTransfers.add(w.trf);
+                if (w.trf) trfOwner.set(w.trf, { live: w.live, rec: w.rec });
             }
         }));
         if (!revs.length) return;
@@ -150,14 +155,14 @@ export const legacyVoidGroups = (orders = [], ledger = []) => {
             // written in the same request as the ADDITION (R36 round 3g, CALC9-G2: within 10 s; never a later payment's TRANSFER)
             // R36 round 3h (CALC10-G4): within 1 s. A receipt repeats only at whole 10 s steps (its last 4 digits are milliseconds),
             // so with 10 s a later payment that reused the receipt exactly 10 s later still gave its TRANSFER to the older void.
-            const wt = g.receiptNumber ? takeNearest(trs, g.receiptNumber, tMsCB(a.date), 0, OWN_REQ) : null;
+            const wt = g.receiptNumber ? takeNearest(trs, g.receiptNumber, tMsCB(a.date), 0, OWN_REQ, a.payId || null) : null;
             g.walletLE = wt ? r2(Number(wt.amount) || 0) : 0;
             if (wt) voidTransfers.add(wt);
             g.rows.forEach(e => byRow.set(e, g));
         });
         byOrder.set(o.id, groups);
     });
-    return { byRow, byOrder, voidAdds, liveTransfers, voidTransfers };
+    return { byRow, byOrder, voidAdds, liveTransfers, voidTransfers, trfOwner };
 };
 
 export const computeCashBank = (orders = [], ledger = [], supplierPayments = []) => {

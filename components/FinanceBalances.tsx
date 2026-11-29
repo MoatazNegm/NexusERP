@@ -612,8 +612,10 @@ export const FinancialPositionView: React.FC<{ refreshKey?: number }> = ({ refre
 // --- Finance > Account Status (R35, user order 2026-11-15) ---
 // Per money account: opening balance before the range, Entered (money in), Paid (money out) and the balance at the end of the
 // range; default range = the current month; search by any part of the account name (English, Arabic or any other language).
-interface StatusMove { date: string; day: string; amount: number; entered: number; paid: number; balance?: number; source: string; description: string; ref: string }
-interface StatusAccount { key: string; group: Account['group']; walletType?: string; label: string; labelAr: string; customerName?: string; supplierName?: string; orderNumber?: string; customerReference?: string; projectName?: string; currentBalance: number; openingBalance: number; entered: number; paid: number; net: number; closingBalance: number; movementCount: number; undated: number; movements: StatusMove[] }
+// R36 round 3j: an older record the server cannot tie to one payment for certain carries a 'needs review' mark (order and receipt)
+interface ReviewMark { en: string; ar: string; order?: string; receipt?: string }
+interface StatusMove { date: string; day: string; amount: number; entered: number; paid: number; balance?: number; source: string; description: string; ref: string; needsReview?: ReviewMark }
+interface StatusAccount { key: string; group: Account['group']; walletType?: string; label: string; labelAr: string; customerName?: string; supplierName?: string; orderNumber?: string; customerReference?: string; projectName?: string; currentBalance: number; openingBalance: number; entered: number; paid: number; net: number; closingBalance: number; movementCount: number; undated: number; needsReview?: ReviewMark[]; movements: StatusMove[] }
 
 const pad2 = (n: number) => String(n).padStart(2, '0');
 export const currentMonthRange = (d = new Date()) => {
@@ -672,6 +674,9 @@ export const AccountStatusView: React.FC<{ refreshKey?: number; companyName?: st
   });
   // the part of the current balance no dated movement explains (it sits in every opening balance)
   const undatedNote = (u: number) => isAr ? `يشمل ${fmt(u)} ${cur} بدون حركة مؤرخة (ضمن رصيد أول الفترة)` : `Includes ${fmt(u)} ${cur} with no dated movement (in the opening balance)`;
+  const reviewText = (r?: ReviewMark) => r ? (isAr ? r.ar : r.en) : '';
+  const reviewNote = (a: StatusAccount) => (a.needsReview || []).map(reviewText).join(' | ');
+  const moveText = (m: StatusMove) => m.needsReview ? `${m.description} [${reviewText(m.needsReview)}]` : m.description;
   const money = (n: number, cls = 'text-slate-800') => <span className={n < 0 ? 'text-rose-600' : cls}>{fmt(n)} {cur}</span>;
   const movesWord = (n: number) => isAr ? 'حركة' : (n === 1 ? 'movement' : 'movements');
   // R36 item A (finance user request 2026-11-28): print and Excel of the list and of one account (a dated account statement with a
@@ -690,7 +695,7 @@ export const AccountStatusView: React.FC<{ refreshKey?: number; companyName?: st
       columns: [{ label: isAr ? 'الحساب' : 'Account' }, { label: isAr ? 'المجموعة' : 'Group' }, { label: isAr ? 'رصيد أول الفترة' : 'Opening balance', align: 'end' },
         { label: isAr ? 'وارد' : 'Entered (in)', align: 'end' }, { label: isAr ? 'منصرف' : 'Paid (out)', align: 'end' }, { label: isAr ? 'رصيد آخر الفترة' : 'Balance at end', align: 'end' },
         { label: isAr ? 'عدد الحركات' : 'Movements', align: 'end', money: false }],
-      rows: sortedShown.map(a => [name(a) + (a.customerReference ? ` (${isAr ? 'أمر شراء العميل' : 'Customer PO'}: ${a.customerReference})` : ''), asGroupLabel(a.group), a.openingBalance, a.entered, a.paid, a.closingBalance, a.movementCount]),
+      rows: sortedShown.map(a => [name(a) + (a.customerReference ? ` (${isAr ? 'أمر شراء العميل' : 'Customer PO'}: ${a.customerReference})` : '') + (a.needsReview && a.needsReview.length ? ` [${reviewNote(a)}]` : ''), asGroupLabel(a.group), a.openingBalance, a.entered, a.paid, a.closingBalance, a.movementCount]),
       footer: sortedShown.length ? [[isAr ? `الإجمالي (${sortedShown.length} حساب)` : `Total (${sortedShown.length} accounts shown)`, '', tot(a => a.openingBalance), tot(a => a.entered), tot(a => a.paid), tot(a => a.closingBalance), tot(a => a.movementCount)]] : [],
       emptyText: isAr ? 'لا توجد حسابات مطابقة' : 'No matching accounts',
     };
@@ -700,7 +705,8 @@ export const AccountStatusView: React.FC<{ refreshKey?: number; companyName?: st
   const stmtRows = (a: StatusAccount) => {
     const rows: (string | number | null)[][] = [[data?.from || applied.from, isAr ? 'رصيد أول الفترة' : 'Opening balance', null, null, a.openingBalance]];
     if (!a.movements.length) rows.push(['', isAr ? 'لا توجد حركات في هذه الفترة' : 'No movements in this range', null, null, null]);
-    a.movements.forEach(m => rows.push([m.day, m.description, m.entered || null, m.paid || null, m.balance ?? null]));
+    if (a.needsReview && a.needsReview.length) rows.push(['', reviewNote(a), null, null, null]);
+    a.movements.forEach(m => rows.push([m.day, moveText(m), m.entered || null, m.paid || null, m.balance ?? null]));
     return rows;
   };
   const stmtTable = (a: StatusAccount, heading?: string): ReportTable => ({
@@ -749,6 +755,7 @@ export const AccountStatusView: React.FC<{ refreshKey?: number; companyName?: st
                 : <span className="text-xs font-black text-rose-600 whitespace-nowrap">{isAr ? 'منصرف' : 'Paid'} {fmt(m.paid)}</span>}
             </div>
             <div className="text-[11px] font-bold text-slate-700 break-words">{m.description}</div>
+            {m.needsReview && <div className="text-[10px] font-black text-rose-600 break-words" data-testid={`as-cmove-review-${a.key}-${i}`}>{reviewText(m.needsReview)}</div>}
             {m.balance !== undefined && <div className="text-[10px] font-bold text-slate-500 whitespace-nowrap" data-testid={`as-cmove-bal-${a.key}-${i}`}>{isAr ? 'الرصيد' : 'Balance'} {money(m.balance, 'text-slate-600')}</div>}
           </li>
         ))}
@@ -777,7 +784,7 @@ export const AccountStatusView: React.FC<{ refreshKey?: number; companyName?: st
             }).map((m, i) => (
               <tr key={i}>
                 <td className="px-4 py-3 text-xs font-bold text-slate-500 whitespace-nowrap">{m.day}</td>
-                <td className="px-4 py-3 text-xs font-bold text-slate-700 break-words">{m.description}</td>
+                <td className="px-4 py-3 text-xs font-bold text-slate-700 break-words">{m.description}{m.needsReview && <div className="text-[10px] font-black text-rose-600 mt-0.5" data-testid={`as-move-review-${a.key}-${i}`}>{reviewText(m.needsReview)}</div>}</td>
                 <td className="px-4 py-3 text-end text-xs font-black text-emerald-600 whitespace-nowrap">{m.entered ? fmt(m.entered) : '-'}</td>
                 <td className="px-4 py-3 text-end text-xs font-black text-rose-600 whitespace-nowrap">{m.paid ? fmt(m.paid) : '-'}</td>
                 <td className="px-4 py-3 text-end text-xs font-black whitespace-nowrap" data-testid={`as-move-bal-${a.key}`}>{m.balance !== undefined ? money(m.balance) : '-'}</td>
@@ -900,7 +907,8 @@ export const AccountStatusView: React.FC<{ refreshKey?: number; companyName?: st
                         <td className="px-6 py-5"><div className="font-black text-slate-800 text-sm break-words">{name(a)}</div>
                           {refLine(a, `as-ref-${a.key}`)}
                           <div className="text-[9px] font-bold text-slate-400 uppercase mt-0.5">{a.movementCount} {movesWord(a.movementCount)}</div>
-                          {Math.abs(a.undated) > 0.004 && <div className="text-[9px] font-bold text-amber-600 mt-0.5" data-testid={`as-undated-${a.key}`}>{undatedNote(a.undated)}</div>}</td>
+                          {Math.abs(a.undated) > 0.004 && <div className="text-[9px] font-bold text-amber-600 mt-0.5" data-testid={`as-undated-${a.key}`}>{undatedNote(a.undated)}</div>}
+                          {a.needsReview && a.needsReview.length > 0 && <div className="text-[9px] font-black text-rose-600 mt-0.5 break-words" data-testid={`as-review-${a.key}`}>{reviewNote(a)}</div>}</td>
                         <td className="px-6 py-5">{groupBadge(a as any, language)}</td>
                         <td className="px-6 py-5 text-end text-xs font-bold whitespace-nowrap" data-testid={`as-open-${a.key}`}>{money(a.openingBalance, 'text-slate-500')}</td>
                         <td className="px-6 py-5 text-end text-sm font-black text-emerald-600 whitespace-nowrap" data-testid={`as-entered-${a.key}`}>{fmt(a.entered)} {cur}</td>
@@ -925,6 +933,7 @@ export const AccountStatusView: React.FC<{ refreshKey?: number; companyName?: st
                   <div className="shrink-0">{groupBadge(a as any, language)}</div>
                 </div>
                 {Math.abs(a.undated) > 0.004 && <div className="text-[10px] font-bold text-amber-600 break-words" data-testid={`as-card-undated-${a.key}`}>{undatedNote(a.undated)}</div>}
+                {a.needsReview && a.needsReview.length > 0 && <div className="text-[10px] font-black text-rose-600 break-words" data-testid={`as-card-review-${a.key}`}>{reviewNote(a)}</div>}
                 {([
                   [isAr ? 'رصيد أول الفترة' : 'Opening balance', money(a.openingBalance, 'text-slate-500')],
                   [isAr ? 'وارد' : 'Entered (in)', <span className="text-emerald-600">{fmt(a.entered)} {cur}</span>],
