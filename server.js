@@ -7833,12 +7833,18 @@ const computeAccountMovements = (db) => {
         // a void wrote no REFUND row for it (a void with a cash part did, dated already), only 'Payment voided: 150.00 L.E. of it was paid
         // money of the earlier cancel ...', and its wallet-part return TRANSFER names the whole payment
         const leftLog = /^Payment voided: ([\d.,]+) L\.E\. of it was paid money of the earlier cancel/;
+        // R36 round 3h (V9-G2 / CALC10-G3): the close overpayment of a CLOSED blanket contract that an older void took back from the
+        // general wallet (only this order log line tells it; the statement reads the same line): general wallet - and the contract PO + on
+        // the line's time
+        const closeLog = /^Payment voided on closed blanket contract ([^ :(]+)(?: \(call-off ([^)]+)\))?: ([\d.,]+) L\.E\. of the close overpayment taken/;
         const oldRefT = new Map();
         const oldVoidT = new Map();
+        const canRefT = new Map(); // R36 round 3h (CALC10-G1): REFUND rows of older voids on a cancelled order
         const putT = (oid, d) => { const t = Date.parse(d || ''); if (!oid || !Number.isFinite(t)) return; if (!oldVoidT.has(oid)) oldVoidT.set(oid, []); oldVoidT.get(oid).push(t); };
         ledger.forEach(x => {
             if (!x || x.voidRecorded || x.accountStatusOnly) return;
             if (isLegacyVoidReversal(x) && String(x.type || '').toUpperCase() === 'REFUND') { const t = Date.parse(x.date || ''); if (Number.isFinite(t)) { if (!oldRefT.has(x.orderId)) oldRefT.set(x.orderId, []); oldRefT.get(x.orderId).push(t); } }
+            if (isLegacyVoidReversal(x) && String(x.type || '').toUpperCase() === 'REFUND' && String(x.description || '').startsWith('Payment VOIDED (cancelled PO')) { const t = Date.parse(x.date || ''); if (Number.isFinite(t)) { if (!canRefT.has(x.orderId)) canRefT.set(x.orderId, []); canRefT.get(x.orderId).push(t); } }
             if (isLegacyVoidReversal(x)) putT(x.orderId, x.date);
             else if (x.type === 'TRANSFER' && x.voidOfPayment) { const m = String(x.description || '').match(pfwVoidRe); if (m) putT(rcOrder.get(m[1]), x.date); }
         });
@@ -7851,9 +7857,23 @@ const computeAccountMovements = (db) => {
             const refT = oldRefT.get(o.id) || [];
             (o.logs || []).forEach(l => {
                 const msg = String((l && l.message) || ''), t = Date.parse((l && l.timestamp) || '');
-                const m = msg.match(surLog), ml = m ? null : msg.match(leftLog);
-                if ((!m && !ml) || !Number.isFinite(t) || !ts.some(x => Math.abs(x - t) <= 10000) || newT.some(x => Math.abs(x - t) <= 10000)) return;
+                const m = msg.match(surLog), ml = m ? null : msg.match(leftLog), mb = (m || ml) ? null : msg.match(closeLog);
+                if ((!m && !ml && !mb) || !Number.isFinite(t) || !ts.some(x => Math.abs(x - t) <= 10000) || newT.some(x => Math.abs(x - t) <= 10000)) return;
                 if (ml && refT.some(x => Math.abs(x - t) <= 10000)) return; // dated by its REFUND row already
+                // R36 round 3h (CALC10-G1): a void on a CANCELLED order refunded the whole payment (the surplus included) in its REFUND row
+                // 'Payment VOIDED (cancelled PO ...)', which is dated already; its surplus line is only information
+                if (m && (canRefT.get(o.id) || []).some(x => Math.abs(x - t) <= 10000)) return;
+                if (mb) {
+                    if (mb[2] ? mb[2] !== o.internalOrderNumber : mb[1] !== o.internalOrderNumber) return;
+                    const rootB = mb[2] ? orders.find(r => r && r.customerName === o.customerName && r.internalOrderNumber === mb[1]) : o;
+                    if (!rootB) return;
+                    const xb = r2w(Number(String(mb[3]).replace(/,/g, '')) || 0);
+                    if (!(xb > 0.004)) return;
+                    const dscB = `Payment voided on PO ${o.internalOrderNumber || ''} (older record): ${xb.toFixed(2)} L.E. of the close overpayment of blanket contract ${rootB.internalOrderNumber || ''} taken back from the customer general wallet`;
+                    add(`CUST_SELF:${cid}`, l.timestamp, -xb, 'WALLET_MOVE', dscB, o.id);
+                    add(`PO:${rootB.id}`, l.timestamp, xb, 'WALLET_MOVE', dscB, rootB.id);
+                    return;
+                }
                 const x = r2w(Number(String(m ? (m[2] || m[1]) : ml[1]).replace(/,/g, '')) || 0);
                 if (!(x > 0.004)) return;
                 const dsc = `Payment voided on PO ${o.internalOrderNumber || ''} (older record): ${x.toFixed(2)} L.E. of ${m ? 'the surplus' : 'the paid money of an earlier cancel'} taken back from the customer general wallet`;
@@ -7862,6 +7882,20 @@ const computeAccountMovements = (db) => {
             });
         });
     }
+    // R36 round 3h (V9-G3): a pay-from-wallet written by c6fcea8 that reused the receipt of an older voided payment of the same order also
+    // wrote a display-only row '+X added to the project' although the payment TOOK X from that project (its walletBuckets name it): a
+    // write-time artefact of the receipt reuse. That row is left out; the payment's own project row is the money movement.
+    const asoReuseArtefact = (e) => {
+        if (!e.toKey || e.fromKey || !String(e.toKey).startsWith('CUST_PROJECT:')) return false;
+        const mm = String(e.description || '').match(/^record-payment on PO (\S+): /);
+        if (!mm) return false;
+        const proj = String(e.toKey).split(':').slice(2).join(':');
+        const o = orders.find(r => r && r.customerName === e.customerName && r.internalOrderNumber === mm[1]);
+        if (!o) return false;
+        const p = (o.payments || []).find(q => q && q.date === e.date && q.walletBuckets && (Number(q.walletBuckets[proj]) || 0) > 0.004);
+        if (!p || !p.receiptNumber) return false;
+        return ledger.some(x => x && x !== e && x.orderId === o.id && String(x.receiptNumber || '') === String(p.receiptNumber) && String(x.date || '') < String(p.date || ''));
+    };
     ledger.forEach(e => {
         if (!e) return;
         const amt = Number(e.amount) || 0;
@@ -7869,6 +7903,7 @@ const computeAccountMovements = (db) => {
         // R35 round 2 (validator 1 G3): a display-only wallet row (accountStatusOnly, written by an order action that changed a customer
         // wallet without a dated money row of its own) names its account keys; it changes no stored balance and nothing else reads it.
         if (e.accountStatusOnly) {
+            if (asoReuseArtefact(e)) return;
             if (e.toKey) add(e.toKey, e.date, amt, 'WALLET_MOVE', desc, e.id);
             if (e.fromKey) add(e.fromKey, e.date, -amt, 'WALLET_MOVE', desc, e.id);
             return;

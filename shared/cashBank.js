@@ -39,8 +39,12 @@ const isVoidRefund = (e) => Boolean(e.voidOfPayment) || (['REFUND', 'DEDUCTION']
 //     apart AND together they are the cash part of ONE payment, so a REFUND and a DEDUCTION are joined only when both hold: their total
 //     is the amount of an ADDITION of the order that no payment owns (dated on or before the void). Two separate voids of one order a few
 //     seconds apart (a void, a cancel, a void; or two voids on a reopened order) stay two voids (before: 5 seconds, any amounts).
-//     The wallet part of an older void (its own TRANSFER, same receipt) is looked for only within 10 seconds of its ADDITION (CALC9-G2:
-//     before, with no time limit, a void took the TRANSFER of a LATER payment that reused the receipt number).
+//     R36 round 3h (validation 9 V9-G1, calculation check 10 CALC10-G2): "one request" is one timestamp (at most 50 ms apart): the
+//     old app wrote every row of one void with the same timestamp, so two voids less than a second apart whose total happens to be a
+//     free ADDITION (e.g. the ADDITION of an earlier voided payment) stay two voids.
+//     The wallet part of an older void (its own TRANSFER, same receipt) is looked for only within 1 second of its ADDITION (CALC9-G2:
+//     before, with no time limit, a void took the TRANSFER of a LATER payment that reused the receipt number; round 3h, CALC10-G4:
+//     10 s was still too wide, since a receipt repeats exactly at whole 10 s steps).
 //  3. The voids are matched in date order, each to ONE ADDITION of the order that no payment owns, dated on or before the void: the
 //     closest amount to the void's total first, then the latest. Each ADDITION serves one void only.
 const tMsCB = (d) => { const t = Date.parse(d || ''); return Number.isFinite(t) ? t : NaN; };
@@ -99,6 +103,7 @@ export const legacyVoidGroups = (orders = [], ledger = []) => {
         // (a cash payment, or a payment older than v1.0001205) owns a TRANSFER only from its own moment, so it never takes the wallet
         // TRANSFER of an older voided payment that had the same receipt.
         const NEAR = 10000;
+        const OWN_REQ = 1000; // R36 round 3h: an older void's own wallet TRANSFER (same request as its ADDITION)
         [true, false].forEach(near => owners.forEach(w => {
             if ((w.cash === null || w.cash > 0.004) && !w.add) w.add = takeNearest(adds, w.rc, w.t, w.cash === null ? 0 : w.cash, near ? NEAR : Infinity);
             if ((w.wallet === null || w.wallet > 0.004) && !w.trf && (near || w.wallet !== null)) {
@@ -109,8 +114,11 @@ export const legacyVoidGroups = (orders = [], ledger = []) => {
         if (!revs.length) return;
         revs.sort((a, b) => String(a.e.date || '').localeCompare(String(b.e.date || '')) || (a.i - b.i));
         const groups = [];
-        // R36 round 3g (V8-G1 / CALC9-G3): one request (<= 1 s) and the pair's total is one free ADDITION of the order (see rule 2)
-        const SAME_REQ = 1000;
+        // R36 round 3g (V8-G1 / CALC9-G3): one request and the pair's total is one free ADDITION of the order (see rule 2)
+        // R36 round 3h (V9-G1 / CALC10-G2): one request = one timestamp. The old app wrote every row of one void with the same
+        // timestamp, so rows more than 50 ms apart are separate voids, also when their total matches a free ADDITION (before: 1 s,
+        // so a void / cancel / void or two voids on a reopened order within one second were joined into one void).
+        const SAME_REQ = 50;
         const pairFits = (tot, at) => adds.some(x => !owned.has(x) && String(x.date || '') <= String(at || '\uffff') && Math.abs((Number(x.amount) || 0) - tot) <= 0.05);
         revs.forEach(({ e }) => {
             const g = groups[groups.length - 1];
@@ -131,7 +139,9 @@ export const legacyVoidGroups = (orders = [], ledger = []) => {
             g.receiptNumber = a && a.receiptNumber ? String(a.receiptNumber) : '';
             // the wallet part of that payment: its own TRANSFER (same receipt, nearest to the ADDITION, owned by no live payment),
             // written in the same request as the ADDITION (R36 round 3g, CALC9-G2: within 10 s; never a later payment's TRANSFER)
-            const wt = g.receiptNumber ? takeNearest(trs, g.receiptNumber, tMsCB(a.date), 0, NEAR) : null;
+            // R36 round 3h (CALC10-G4): within 1 s. A receipt repeats only at whole 10 s steps (its last 4 digits are milliseconds),
+            // so with 10 s a later payment that reused the receipt exactly 10 s later still gave its TRANSFER to the older void.
+            const wt = g.receiptNumber ? takeNearest(trs, g.receiptNumber, tMsCB(a.date), 0, OWN_REQ) : null;
             g.walletLE = wt ? r2(Number(wt.amount) || 0) : 0;
             if (wt) voidTransfers.add(wt);
             g.rows.forEach(e => byRow.set(e, g));
