@@ -30,6 +30,14 @@ const STEPS = ['CONN', 'EHLO', 'HELO', 'LHLO', 'STARTTLS', 'AUTH PLAIN', 'AUTH L
 const NET = ['ECONNREFUSED', 'ECONNRESET', 'EHOSTUNREACH', 'ENETUNREACH', 'ENOTFOUND', 'EAI_AGAIN', 'EPIPE', 'ETIMEDOUT',
     'CERT_HAS_EXPIRED', 'DEPTH_ZERO_SELF_SIGNED_CERT', 'SELF_SIGNED_CERT_IN_CHAIN', 'UNABLE_TO_VERIFY_LEAF_SIGNATURE', 'ERR_SSL_WRONG_VERSION_NUMBER'];
 const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+// R37 gap G2 (v1.0001250, coder 3): a failed TLS handshake (SSL/TLS ticked against a plain mail server, or a server that
+// offers STARTTLS and then does not speak TLS or closes) reaches us as ESOCKET at CONN, because the mail library replaces
+// Node's TLS error code. It is told apart only by these fixed signs (OpenSSL's library name, fixed Node/OpenSSL wordings);
+// the result is the fixed ETLS text, so nothing from the error object is passed on here either.
+const TLS_FROM = ['ESOCKET', 'ECONNECTION', 'EMAIL'];
+const TLS_SIGNS = [/\bSSL routines\b/, /\bwrong version number\b/i, /before secure TLS connection was established/,
+    /\bERR_SSL_[A-Z0-9_]+\b/, /\bunknown protocol\b/i, /\bpacket length too long\b/i, /\bhandshake failure\b/i];
+const isTlsFailure = (e, msg) => e.library === 'SSL routines' || TLS_SIGNS.some(r => r.test(msg));
 
 // err: whatever the mail library threw (any type). Returns { code, smtpCode, step, cause, text }; text is the only thing
 // a reply, log line or stored record may carry.
@@ -48,6 +56,9 @@ export function safeMailError(err) {
     const msg = typeof e.message === 'string' ? e.message : (typeof err === 'string' ? err : '');
     const cause = NET.find(t => new RegExp('(^|[^A-Z_])' + t + '($|[^A-Z_])').test(msg)) || '';
     if (code === 'EAUTH' && step === 'API') code = 'ENOAUTH';
+    // R37 gap G2: a TLS handshake failure points at the SSL/TLS box and the port, not at an unreachable server. Only when no
+    // SMTP answer and no network cause other than an SSL one was found (a refused port or an unknown name stays as it is).
+    if (!smtpCode && (!cause || cause.startsWith('ERR_SSL_')) && TLS_FROM.includes(code) && isTlsFailure(e, msg)) code = 'ETLS';
     const parts = [code, smtpCode ? 'SMTP ' + smtpCode : '', step ? 'at ' + step : '', cause].filter(Boolean);
     return { code, smtpCode, step, cause, text: `Mail not sent (${parts.join(', ')}): ${REASONS[code]}.` };
 }
