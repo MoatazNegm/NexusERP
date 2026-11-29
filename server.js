@@ -46,7 +46,7 @@ import { isMarginBreach } from './shared/margin.js';
 import { ORDER_CANCEL_ROLES, ROLLBACK_TO_LOGGED_DENIED, rollbackToLoggedStateRefusal } from './shared/orderPermissions.js';
 import { AI_PROVIDERS, CLAUDE_MODELS, CLAUDE_MODEL_IDS, DEFAULT_CLAUDE_MODEL, AI_MODEL_NAME_RE, MAX_AI_MODELS, normalizeModelList, effectiveOpenAiModels, isOpenRouterUrl, modelListInputError } from './shared/aiModels.js';
 import { computeStockValue } from './shared/stockValue.js';
-import { safeMailError } from './shared/mailError.js';
+import { safeMailError, mailSentWith } from './shared/mailError.js';
 import { computeCashBank, cashBankMovements, legacyVoidOrigin } from './shared/cashBank.js';
 import { accountMatches } from './shared/accountSearch.js';
 import { computeReceivables, computePayables, orderPaidInLE, orderReceivableLE, closedContractCoverage } from './shared/arap.js';
@@ -4015,7 +4015,7 @@ const sendEmail = async (to, subject, body, config, req = null) => {
         console.log(`[Email] Alert sent to: ${to}`);
         return { success: true };
     } catch (err) {
-        const safe = safeMailError(err); // R37 G1: never the mail server's or the library's own text (it may repeat the login data in any form)
+        const safe = safeMailError(err, mailSentWith(config)); // R37 G1: never the mail server's or the library's own text (it may repeat the login data in any form)
         console.error('[Email]', safe.text);
         return { success: false, error: safe.text, code: safe.code, smtpCode: safe.smtpCode };
     }

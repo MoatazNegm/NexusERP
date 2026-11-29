@@ -38,10 +38,28 @@ const TLS_FROM = ['ESOCKET', 'ECONNECTION', 'EMAIL'];
 const TLS_SIGNS = [/\bSSL routines\b/, /\bwrong version number\b/i, /before secure TLS connection was established/,
     /\bERR_SSL_[A-Z0-9_]+\b/, /\bunknown protocol\b/i, /\bpacket length too long\b/i, /\bhandshake failure\b/i];
 const isTlsFailure = (e, msg) => e.library === 'SSL routines' || TLS_SIGNS.some(r => r.test(msg));
+// R37 gap G3 (v1.0001251, coder 4): SSL/TLS NOT ticked on a port that speaks TLS from the first byte (often 465). The
+// connection is made, the server waits for a TLS hello and the library waits for a greeting, so after 30 s it throws
+// ETIMEDOUT at CONN ("Greeting never received", a fixed library wording used only as a sign). The error cannot tell this
+// from a server that is truly silent, so the text still says it did not answer in time and only ADDS a hint, chosen from
+// the settings the sender used (SSL/TLS not ticked, the port). Fixed texts only.
+const GREETING_SIGN = /\bGreeting never received\b/;
+const SSL_OFF_HINT = 'if this port expects SSL/TLS from the first byte (often port 465), tick the SSL/TLS box and check the port';
+const SSL_OFF_HINT_465 = 'port 465 usually expects SSL/TLS from the first byte: tick the SSL/TLS box, or check the port';
 
-// err: whatever the mail library threw (any type). Returns { code, smtpCode, step, cause, text }; text is the only thing
-// a reply, log line or stored record may carry.
-export function safeMailError(err) {
+// R37 gap G3: the security mode and port the mail library really uses for these settings (it treats an unset secure on
+// port 465 as secure, and an empty port as 465 or 587). Only these two settings are read.
+export function mailSentWith(config) {
+    const c = (config && typeof config === 'object') ? config : {};
+    const port = Number(c.smtpPort) || 0;
+    const secure = typeof c.useSsl === 'undefined' ? port === 465 : !!c.useSsl;
+    return { secure, port: port || (secure ? 465 : 587) };
+}
+
+// err: whatever the mail library threw (any type). sent (optional): the settings the mail was sent with,
+// { secure: boolean, port: number }; without it no hint is added. Returns { code, smtpCode, step, cause, hint, text };
+// text is the only thing a reply, log line or stored record may carry.
+export function safeMailError(err, sent = {}) {
     const e = (err && typeof err === 'object') ? err : {};
     let code = (typeof e.code === 'string' && own(REASONS, e.code)) ? e.code : 'EMAIL';
     const rc = Number(e.responseCode);
@@ -59,6 +77,12 @@ export function safeMailError(err) {
     // R37 gap G2: a TLS handshake failure points at the SSL/TLS box and the port, not at an unreachable server. Only when no
     // SMTP answer and no network cause other than an SSL one was found (a refused port or an unknown name stays as it is).
     if (!smtpCode && (!cause || cause.startsWith('ERR_SSL_')) && TLS_FROM.includes(code) && isTlsFailure(e, msg)) code = 'ETLS';
+    // R37 gap G3: the greeting never came on a plain connection (SSL/TLS not ticked): add the SSL/TLS hint, keep the code.
+    const s = (sent && typeof sent === 'object') ? sent : {};
+    let hint = '';
+    if (code === 'ETIMEDOUT' && step === 'CONN' && !smtpCode && (!cause || cause === 'ETIMEDOUT') && s.secure === false
+        && GREETING_SIGN.test(msg)) hint = Number(s.port) === 465 ? SSL_OFF_HINT_465 : SSL_OFF_HINT;
     const parts = [code, smtpCode ? 'SMTP ' + smtpCode : '', step ? 'at ' + step : '', cause].filter(Boolean);
-    return { code, smtpCode, step, cause, text: `Mail not sent (${parts.join(', ')}): ${REASONS[code]}.` };
+    return { code, smtpCode, step, cause, hint: hint ? 'SSL_OFF' : '',
+        text: `Mail not sent (${parts.join(', ')}): ${REASONS[code]}${hint ? '; ' + hint : ''}.` };
 }
