@@ -33,9 +33,14 @@ const isVoidRefund = (e) => Boolean(e.voidOfPayment) || (['REFUND', 'DEDUCTION']
 //     counts the payments now on the order), so a later live payment may carry the receipt of an older voided one.
 //     A payment that records its wallet part (walletPartLE / walletPart) owns an ADDITION only for a cash part and a TRANSFER only for
 //     a wallet part; a payment without those fields (older data) owns the nearest of each, as before.
-//  2. The reversal rows one older void wrote in the same moment (a DEDUCTION and / or a REFUND 'Payment VOIDED ...' of the order,
-//     within 5 seconds, at most one row of each type) are ONE void (a void on a reopened order wrote REFUND for the left money of an
-//     earlier cancel and DEDUCTION for the rest).
+//  2. The reversal rows one older void wrote in the same request (a DEDUCTION and / or a REFUND 'Payment VOIDED ...' of the order,
+//     at most one row of each type) are ONE void (a void on a reopened order wrote REFUND for the left money of an earlier cancel and
+//     DEDUCTION for the rest). R36 round 3g (validation 8 V8-G1, calculation check 9 CALC9-G3): rows of one request are at most 1 second
+//     apart AND together they are the cash part of ONE payment, so a REFUND and a DEDUCTION are joined only when both hold: their total
+//     is the amount of an ADDITION of the order that no payment owns (dated on or before the void). Two separate voids of one order a few
+//     seconds apart (a void, a cancel, a void; or two voids on a reopened order) stay two voids (before: 5 seconds, any amounts).
+//     The wallet part of an older void (its own TRANSFER, same receipt) is looked for only within 10 seconds of its ADDITION (CALC9-G2:
+//     before, with no time limit, a void took the TRANSFER of a LATER payment that reused the receipt number).
 //  3. The voids are matched in date order, each to ONE ADDITION of the order that no payment owns, dated on or before the void: the
 //     closest amount to the void's total first, then the latest. Each ADDITION serves one void only.
 const tMsCB = (d) => { const t = Date.parse(d || ''); return Number.isFinite(t) ? t : NaN; };
@@ -46,7 +51,7 @@ const isPayTransferCB = (e) => Boolean(e) && typCB(e) === 'TRANSFER' && Boolean(
     && !String(e.description || '').startsWith('Payment VOIDED');
 export const legacyVoidGroups = (orders = [], ledger = []) => {
     const led = Array.isArray(ledger) ? ledger : [];
-    const byRow = new Map(), byOrder = new Map(), voidAdds = new Set(), liveTransfers = new Set();
+    const byRow = new Map(), byOrder = new Map(), voidAdds = new Set(), liveTransfers = new Set(), voidTransfers = new Set();
     const linked = new Set();
     (orders || []).forEach(o => ((o && o.payments) || []).forEach(p => { if (p && p.ledgerEntryId) linked.add(p.ledgerEntryId); }));
     const addsBy = new Map(), trfBy = new Map(), revsBy = new Map();
@@ -104,10 +109,14 @@ export const legacyVoidGroups = (orders = [], ledger = []) => {
         if (!revs.length) return;
         revs.sort((a, b) => String(a.e.date || '').localeCompare(String(b.e.date || '')) || (a.i - b.i));
         const groups = [];
+        // R36 round 3g (V8-G1 / CALC9-G3): one request (<= 1 s) and the pair's total is one free ADDITION of the order (see rule 2)
+        const SAME_REQ = 1000;
+        const pairFits = (tot, at) => adds.some(x => !owned.has(x) && String(x.date || '') <= String(at || '\uffff') && Math.abs((Number(x.amount) || 0) - tot) <= 0.05);
         revs.forEach(({ e }) => {
             const g = groups[groups.length - 1];
             const t = tMsCB(e.date);
-            if (g && Number.isFinite(t) && Number.isFinite(g.t) && Math.abs(t - g.t) <= 5000 && !g.rows.some(x => typCB(x) === typCB(e))) { g.rows.push(e); g.total = r2(g.total + (Number(e.amount) || 0)); return; }
+            if (g && Number.isFinite(t) && Number.isFinite(g.t) && Math.abs(t - g.t) <= SAME_REQ && !g.rows.some(x => typCB(x) === typCB(e))
+                && pairFits(r2(g.total + (Number(e.amount) || 0)), e.date)) { g.rows.push(e); g.total = r2(g.total + (Number(e.amount) || 0)); return; }
             groups.push({ orderId: o.id, t, voidedAt: e.date || '', rows: [e], total: r2(Number(e.amount) || 0), addition: null });
         });
         const used = new Set();
@@ -120,14 +129,16 @@ export const legacyVoidGroups = (orders = [], ledger = []) => {
             g.date = a ? (a.date || g.voidedAt) : g.voidedAt;
             g.cashLE = a ? r2(Number(a.amount) || 0) : g.total;
             g.receiptNumber = a && a.receiptNumber ? String(a.receiptNumber) : '';
-            // the wallet part of that payment: its own TRANSFER (same receipt, nearest to the ADDITION, owned by no live payment)
-            const wt = g.receiptNumber ? takeNearest(trs, g.receiptNumber, tMsCB(a.date), 0) : null;
+            // the wallet part of that payment: its own TRANSFER (same receipt, nearest to the ADDITION, owned by no live payment),
+            // written in the same request as the ADDITION (R36 round 3g, CALC9-G2: within 10 s; never a later payment's TRANSFER)
+            const wt = g.receiptNumber ? takeNearest(trs, g.receiptNumber, tMsCB(a.date), 0, NEAR) : null;
             g.walletLE = wt ? r2(Number(wt.amount) || 0) : 0;
+            if (wt) voidTransfers.add(wt);
             g.rows.forEach(e => byRow.set(e, g));
         });
         byOrder.set(o.id, groups);
     });
-    return { byRow, byOrder, voidAdds, liveTransfers };
+    return { byRow, byOrder, voidAdds, liveTransfers, voidTransfers };
 };
 
 export const computeCashBank = (orders = [], ledger = [], supplierPayments = []) => {
