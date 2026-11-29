@@ -5138,6 +5138,9 @@ const orderFraction = (o) => {
     return firstFraction(q);
 };
 const addToCollection = (col) => (req, res) => {
+    // R36 round 3 (validation 2, V2-G2 / V2-G5): the ledger type is stored in upper case (trimmed) before any gate, so the role gate,
+    // the order payment booking, Cash / Bank and the operations log all read the same type; other types are refused in ledgerCreateRefusal.
+    if (col === 'ledger' && req.body && typeof req.body.type === 'string') req.body.type = req.body.type.trim().toUpperCase();
     { const gm = genericMoneyWriteGate(req, col, null, req.body); if (gm) return res.status(403).json({ error: gm }); }
     { const sr = systemMoneyRowRefusal(col, null, req.body); if (sr) return res.status(400).json({ error: sr }); }
     if (col === 'ledger') { // R36 item P, round 2 (G1, G3, G4): role gate from what the row really is; no system ids, money flags or void marker
@@ -5288,29 +5291,10 @@ const addToCollection = (col) => (req, res) => {
             // customer reference. A customer reference is per customer: when the entry names a customer only that customer's orders
             // count, and a reference shared by orders of several customers without a customer name is refused (the money must not
             // land on another customer's order).
-            const poKeyL = newItem.poNumber ? String(newItem.poNumber).trim().toLowerCase() : '';
-            // R34 round 14 (validator 13, low): when the entry names a customer, the order it names by orderId or internal number
-            // must be that customer's order too (the same rule as the reference lookup). The named customer's own orders are
-            // searched (id > internal number > reference); an orderId or internal number that matches only ANOTHER customer's
-            // order is refused (400), so the money never lands on another customer's order under this customer's name.
-            const entryCust = trimRef(newItem.customerName);
-            const ofEntryCust = (o) => !entryCust || sameCustomerName(o.customerName, entryCust);
-            const custMismatch = (o, how) => `Refused: order ${o.internalOrderNumber || o.id} (named by ${how}) belongs to customer "${trimRef(o.customerName)}", but the ledger entry names customer "${entryCust}"; a payment is booked only on an order of the customer the entry names - correct the customer name or the order.`;
-            let targetOrder = (newItem.orderId && (db.orders || []).find(o => o.id === newItem.orderId)) || null;
-            if (targetOrder && !ofEntryCust(targetOrder)) return res.status(400).json({ error: custMismatch(targetOrder, `order id "${newItem.orderId}"`) });
-            if (!targetOrder && poKeyL) targetOrder = (db.orders || []).find(o => String(o.internalOrderNumber || '').trim().toLowerCase() === poKeyL && ofEntryCust(o)) || null;
-            if (!targetOrder && poKeyL) {
-                const byRef = (db.orders || []).filter(o => String(o.customerReferenceNumber || '').trim().toLowerCase() === poKeyL && (!trimRef(newItem.customerName) || sameCustomerName(o.customerName, newItem.customerName)));
-                const live = byRef.filter(o => !isRejectedStatus(o.status));
-                const pool = live.length ? live : byRef;
-                const custs = new Set(pool.map(o => trimRef(o.customerName).toLowerCase()));
-                if (custs.size > 1) return res.status(400).json({ error: `Refused: the customer reference "${String(newItem.poNumber).trim()}" names orders of ${custs.size} customers (${pool.map(o => `${o.internalOrderNumber} / ${o.customerName}`).join(', ')}); name the order by its internal number or give the customer name.` });
-                targetOrder = pool[0] || null;
-            }
-            if (!targetOrder && poKeyL && entryCust) {
-                const other = (db.orders || []).find(o => String(o.internalOrderNumber || '').trim().toLowerCase() === poKeyL);
-                if (other) return res.status(400).json({ error: custMismatch(other, `internal number "${String(newItem.poNumber).trim()}"`) });
-            }
+            // R36 round 3 (validation 2, V2-G1): the lookup is ledgerBookingTarget, the SAME one the role gate uses (ledgerIsOrderPaymentRow).
+            const bt = ledgerBookingTarget(db, newItem);
+            if (bt.error) return res.status(400).json({ error: bt.error });
+            let targetOrder = bt.order;
 
             // R34 round 8 (validator 7, defect 5): no payment into a cancelled (REJECTED) PO, the same rule as record-payment.
             if (targetOrder && targetOrder.status === 'REJECTED') return res.status(400).json({ error: `Refused: order ${targetOrder.internalOrderNumber} is cancelled (REJECTED); no payment can be booked on it - record a customer advance to the general wallet instead.` });
@@ -6386,13 +6370,37 @@ const LEDGER_WRITE_ROLES = ['finance', 'management', 'admin'];
 //    order, a customer refund / advance / wallet transfer / payment reversal, a display-only wallet row) keeps the customer money
 //    gate (crm may still edit its description, as before); every other row needs finance / management / admin.
 //  - a caller with no known role (an unknown user name) is refused on every generic ledger write.
-const ledgerOrderOf = (db, e) => {
-    if (!e) return null;
+// R36 round 3 (validation 2, V2-G1): ONE order lookup for the generic ledger POST, used by the role gate AND the booking, so the gate
+// never admits crm for an order the booking does not book on. { order } = the order the payment is booked on; { error } = the booking
+// refuses the entry (400); neither = no order: the entry is plain bank money (finance / management / admin only).
+// Priority (R34 round 13 / 14): orderId, then internal number, then customer reference. When the entry names a customer only that
+// customer's orders count (a reference of another customer's order is no order of this customer); an orderId or internal number that
+// matches only ANOTHER customer's order is refused, and a reference shared by orders of several customers without a customer name is
+// refused (the money must not land on another customer's order).
+const ledgerBookingTarget = (db, e) => {
+    const none = { order: null, error: null };
+    if (!e || !(e.orderId || e.poNumber)) return none;
     const orders = (db && db.orders) || [];
-    if (e.orderId) { const o = orders.find(x => x && x.id === e.orderId); if (o) return o; }
-    const k = e.poNumber ? String(e.poNumber).trim().toLowerCase() : '';
-    if (!k) return null;
-    return orders.find(x => x && (String(x.internalOrderNumber || '').trim().toLowerCase() === k || String(x.customerReferenceNumber || '').trim().toLowerCase() === k)) || null;
+    const poKeyL = e.poNumber ? String(e.poNumber).trim().toLowerCase() : '';
+    const entryCust = trimRef(e.customerName);
+    const ofEntryCust = (o) => !entryCust || sameCustomerName(o.customerName, entryCust);
+    const custMismatch = (o, how) => `Refused: order ${o.internalOrderNumber || o.id} (named by ${how}) belongs to customer "${trimRef(o.customerName)}", but the ledger entry names customer "${entryCust}"; a payment is booked only on an order of the customer the entry names - correct the customer name or the order.`;
+    let target = (e.orderId && orders.find(o => o && o.id === e.orderId)) || null;
+    if (target && !ofEntryCust(target)) return { order: null, error: custMismatch(target, `order id "${e.orderId}"`) };
+    if (!target && poKeyL) target = orders.find(o => o && String(o.internalOrderNumber || '').trim().toLowerCase() === poKeyL && ofEntryCust(o)) || null;
+    if (!target && poKeyL) {
+        const byRef = orders.filter(o => o && String(o.customerReferenceNumber || '').trim().toLowerCase() === poKeyL && (!entryCust || sameCustomerName(o.customerName, e.customerName)));
+        const live = byRef.filter(o => !isRejectedStatus(o.status));
+        const pool = live.length ? live : byRef;
+        const custs = new Set(pool.map(o => trimRef(o.customerName).toLowerCase()));
+        if (custs.size > 1) return { order: null, error: `Refused: the customer reference "${String(e.poNumber).trim()}" names orders of ${custs.size} customers (${pool.map(o => `${o.internalOrderNumber} / ${o.customerName}`).join(', ')}); name the order by its internal number or give the customer name.` };
+        target = pool[0] || null;
+    }
+    if (!target && poKeyL && entryCust) {
+        const other = orders.find(o => o && String(o.internalOrderNumber || '').trim().toLowerCase() === poKeyL);
+        if (other) return { order: null, error: custMismatch(other, `internal number "${String(e.poNumber).trim()}"`) };
+    }
+    return { order: target || null, error: null };
 };
 const ledgerIsOrderPaymentRow = (db, e, stored) => {
     if (!e || String(e.type || '').toUpperCase() !== 'ADDITION' || String(e.category || '') === 'Supplier Refund' || e.orderNotFound) return false;
@@ -6400,7 +6408,9 @@ const ledgerIsOrderPaymentRow = (db, e, stored) => {
         const linked = ((db && db.orders) || []).some(o => o && (o.payments || []).some(p => p && p.ledgerEntryId === e.id));
         return linked || Boolean(e.orderId && ((db && db.orders) || []).some(o => o && o.id === e.orderId));
     }
-    return Boolean(ledgerOrderOf(db, e));
+    // a new entry: the booking's own lookup decides (an entry the booking refuses keeps the customer money gate, then gets the 400)
+    const t = ledgerBookingTarget(db, e);
+    return Boolean(t.order || t.error);
 };
 const ledgerIsStoredCustomerMoneyRow = (db, e) => Boolean(e) && (Boolean(systemLedgerShape(e)) || ledgerIsOrderPaymentRow(db, e, true));
 const ledgerRoleRefusal = (req, db, oldItem, body) => {
@@ -6461,8 +6471,21 @@ const ledgerLockRefusal = (oldItem, body) => {
 // ledger row by id), the money flags, or the void marker in the description.
 const LEDGER_SYSTEM_ID_PREFIXES = ['led_', 'sp_ledg_', 'adv_cust_', 'ob_', 'sp_open_', 'sp_', 'nt_'];
 const LEDGER_SERVER_FLAGS = ['voidOfPayment', 'voidRecorded', 'walletTransfer', 'accountStatusOnly', 'orderNotFound', 'fromKey', 'toKey', 'ledgerEntryId', 'supplierPaymentId', 'isOpening'];
+// R36 round 3 (validation 2): the generic POST writes only these types (upper case, see addToCollection; OPENING has its own flow),
+// only a positive amount (V2-G3: the screen's Add Entry and the tax settlement send amounts above 0; a negative ADDITION on an order
+// took money off the order and out of Cash / Bank), and never the supplier payment / refund categories (V2-G4: only the supplier
+// payment and refund actions write those rows; Cash / Bank and the operations log count them from supplierPayments, so a generic row
+// with that category would be in no total and no log row).
+const LEDGER_POST_TYPES = ['ADDITION', 'COST', 'REFUND', 'TRANSFER', 'DEDUCTION'];
+const LEDGER_SUPPLIER_CATEGORIES = ['supplier payment', 'supplier refund'];
 const ledgerCreateRefusal = (db, body) => {
     const b = body || {};
+    if (typeof b.type !== 'string' || !LEDGER_POST_TYPES.includes(b.type)) return `Refused: the ledger entry type must be one of ${LEDGER_POST_TYPES.join(', ')} (got "${b.type === undefined ? '' : String(b.type)}").`;
+    { const okType = typeof b.amount === 'number' || (typeof b.amount === 'string' && b.amount.trim() !== '');
+      const amt = okType ? Number(b.amount) : NaN;
+      if (!Number.isFinite(amt) || !(amt > 0)) return `Refused: the amount of a ledger entry must be a number above 0 (got "${b.amount === undefined ? '' : String(b.amount)}"); a correction is a new entry of the other type.`; }
+    { const catN = String(b.category || '').trim().replace(/\s+/g, ' ').toLowerCase();
+      if (LEDGER_SUPPLIER_CATEGORIES.includes(catN)) return `Refused: the category "${String(b.category).trim()}" is written only by the supplier ${catN === 'supplier payment' ? 'payment' : 'refund'} action (Finance > Supplier Accounts); the generic ledger entry cannot use it.`; }
     if (b.id !== undefined && b.id !== null && b.id !== '') {
         const id = String(b.id);
         const pre = LEDGER_SYSTEM_ID_PREFIXES.find(p => id.startsWith(p));
