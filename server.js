@@ -7543,7 +7543,7 @@ const finLabelToKey = (label, db) => {
     return `LEDGER:${l}`;
 };
 // Build the full account list with balances. Groups: company, customer, supplier, ledger.
-const computeFinanceAccounts = (db) => {
+const computeFinanceAccounts = (db, opts = {}) => {
     const ledger = db.ledger || [];
     const orders = db.orders || [];
     const sps = db.supplierPayments || [];
@@ -7569,7 +7569,9 @@ const computeFinanceAccounts = (db) => {
             Object.entries(c.walletBalances || {}).forEach(([k, v]) => { if (k.trim() === p) stored += Number(v) || 0; });
             push({ key: `CUST_PROJECT:${c.id}:${p}`, group: 'customer', kind: 'liability', walletType: 'project', customerId: c.id, customerName: c.name, projectName: p, label: `${c.name} / Project ${p} (general)`, labelAr: `${c.name} / مشروع ${p} (عام)`, balance: stored });
         });
-        orders.filter(o => o.customerName === c.name && o.status !== OrderStatus.REJECTED && !finIsInternalOrder(o)).forEach(o => {
+        // R36 round 3p (LIMITS-coder-22 6): only Finance > Account Status asks for the PO wallets of cancelled (REJECTED) orders too
+        // (opts.withCancelledPoWallets); every other caller (Initial Balances, Balances & Stock Value, the journal snapshot) is unchanged.
+        orders.filter(o => o.customerName === c.name && (o.status !== OrderStatus.REJECTED || opts.withCancelledPoWallets) && !finIsInternalOrder(o)).forEach(o => {
             const ow = computeOrderWallet(o, orders, sps, ledger);
             push({ key: `PO:${o.id}`, group: 'customer', kind: 'liability', walletType: 'po', customerId: c.id, customerName: c.name, orderId: o.id, orderNumber: o.internalOrderNumber, customerReference: o.customerReferenceNumber ? String(o.customerReferenceNumber).trim() : undefined, projectName: ow.projectName, label: `${c.name} / PO ${o.internalOrderNumber || o.id}`, labelAr: `${c.name} / أمر ${o.internalOrderNumber || o.id}`, balance: ow.walletBalance });
         });
@@ -8169,7 +8171,11 @@ const computeAccountMovements = (db) => {
     orders.forEach(o => {
         // CALC6-G1: a reopened cancelled STOCK- order keeps its customer money rows (they go to the general wallet, see renamedSelfKey)
         const renamedStock = isRenamedStockOrder(o);
-        if (!o || o.status === OrderStatus.REJECTED || (finIsInternalOrder(o) && !renamedStock)) return;
+        // R36 round 3p (LIMITS-coder-22 6): a cancelled (REJECTED) customer order's PO wallet rows are dated too (its payments, voided
+        // payments and supplier payments, as on any order; its surplus / cancel moves out were already dated), so its account, listed by
+        // Account Status up to the cancel day, has no undated part. Only listed accounts read these rows: every other reader takes its
+        // account list without cancelled orders (computeFinanceAccounts without withCancelledPoWallets). A cancelled internal order: as before.
+        if (!o || (o.status === OrderStatus.REJECTED && finIsInternalOrder(o)) || (finIsInternalOrder(o) && !renamedStock)) return;
         const fx = orderFx(o);
         (o.payments || []).forEach(p => { if (p) add(`PO:${o.id}`, p.date || o.orderDate, paymentLE(p, fx), p.transfer ? 'WALLET_TRANSFER' : 'CUSTOMER_PAYMENT', p.memo || `Payment on PO ${o.internalOrderNumber || o.id}${p.receiptNumber ? ' (' + p.receiptNumber + ')' : ''}`, p.receiptNumber || ''); });
         // R35 round 2 (validator 1 G1): a voided payment stays on the PO from its date until the void (order.voidedPayments)
@@ -8234,14 +8240,30 @@ const computeAccountMovements = (db) => {
     return rows;
 };
 const computeAccountStatus = (db, from, to, tzMin, query) => {
-    const { accounts } = computeFinanceAccounts(db);
+    // R36 round 3p (LIMITS-coder-22 6, VALIDATION-CALC-18 G1): a cancelled (REJECTED) order's PO wallet held the order's money until the
+    // cancel moved it on; without that account the money of the days before the cancel was in no account (wallets + PO wallets below
+    // Cash / Bank on those days). It is listed for a range that ENDS on or before its cancel day (the local day of its last 'ORDER
+    // REJECTED' log, else of its last 'Cancelled PO' transfer: the statement's V2-G6 reading) and only when it holds or moves money in
+    // that range. A range that ends after the cancel day, and an order with no cancel record, list it as before (not at all). No figure
+    // of any other account and no stored figure changes.
+    const { accounts } = computeFinanceAccounts(db, { withCancelledPoWallets: true });
+    const cancelDayOf = new Map();
+    (db.orders || []).forEach(o => {
+        if (!o || o.status !== OrderStatus.REJECTED) return;
+        const rejLog = (o.logs || []).filter(l => l && String(l.message || '').startsWith('ORDER REJECTED')).slice(-1)[0];
+        const cTr = (db.ledger || []).filter(e => e && e.type === 'TRANSFER' && e.orderId === o.id && String(e.description || '').startsWith('Cancelled PO ')).slice(-1)[0];
+        cancelDayOf.set(o.id, accStDay((rejLog && rejLog.timestamp) || (cTr && cTr.date) || '', tzMin) || null);
+    });
+    const isCancelledPo = (a) => Boolean(a && a.group === 'customer' && a.walletType === 'po' && cancelDayOf.has(a.orderId));
+    const cancelledKeys = new Set(accounts.filter(isCancelledPo).map(a => a.key));
+    const shownAccounts = accounts.filter(a => !isCancelledPo(a) || (cancelDayOf.get(a.orderId) && to <= cancelDayOf.get(a.orderId)));
     const byKey = new Map();
     computeAccountMovements(db).forEach(m => { if (!byKey.has(m.key)) byKey.set(m.key, []); byKey.get(m.key).push(m); });
     // R36 round 3k (LIMITS-coder-16 6c): the needs-review mark is ONE customer-level rule (shared/reviewMark.js): every account of a
     // customer with an older void / reopen record that is not linked to its own payment is marked; no other account is marked (the
     // row notes of the held-row and void-split readings are kept only on marked accounts, as detail)
     const olderMarks = olderRecordMarks(db.orders || [], db.ledger || []);
-    const list = accounts.filter(accStIncluded).filter(a => accountMatches(a, query)).map(a => {
+    const list = shownAccounts.filter(accStIncluded).filter(a => accountMatches(a, query)).map(a => {
         const cMark = a.group === 'customer' ? (olderMarks.get(String(a.customerName || '').trim()) || null) : null;
         const mv = (byKey.get(a.key) || []).map(m => ({ ...m, day: accStDay(m.date, tzMin), ...(cMark ? {} : { review: undefined }) }));
         const dated = mv.filter(m => m.day);
@@ -8265,7 +8287,9 @@ const computeAccountStatus = (db, from, to, tzMin, query) => {
             movements: inRange.map((m, i) => ({ date: m.date, day: m.day, amount: m.amount, entered: m.amount > 0 ? m.amount : 0, paid: m.amount < 0 ? r2w(-m.amount) : 0, balance: balances[i], source: m.source, description: m.description, ref: m.ref, ...(m.review ? { needsReview: m.review } : {}) }))
         };
     });
-    return list;
+    // R36 round 3p: a cancelled order's account that neither holds nor moves money in the range is not listed (an order that never
+    // had money is never listed).
+    return list.filter(r => !cancelledKeys.has(r.key) || r.movementCount > 0 || Math.abs(Number(r.openingBalance) || 0) > 0.004 || Math.abs(Number(r.closingBalance) || 0) > 0.004);
 };
 // R35 round 2 (validator 1 G3): an order action (void, cancel, reopen, close, ...) can change a customer wallet (general, project or PO)
 // without a dated money row of its own (e.g. the void after a blanket close takes the close overpayment back from the general wallet).
