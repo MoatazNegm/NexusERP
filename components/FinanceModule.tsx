@@ -3481,7 +3481,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
       await fetchData();
       closeModals();
     } catch (e: any) {
-      setErrorMsg(e.message || "Action failed");
+      setErrorMsg((language === 'ar' && e && e.errorAr) ? e.errorAr : (e.message || "Action failed")); // R36 B3b (G1): Arabic refusal on an Arabic screen
     } finally {
       setIsProcessing(false);
     }
@@ -3518,7 +3518,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
       await fetchData();
       closeModals();
     } catch (e: any) {
-      setErrorMsg(voidRefusalText(e.message || "Action failed", language)); // R36 round 3n: Arabic void refusal text on an Arabic screen
+      setErrorMsg((language === 'ar' && e && e.errorAr) ? e.errorAr : voidRefusalText(e.message || "Action failed", language)); // R36 round 3n: Arabic void refusal text on an Arabic screen; R36 B3b (G1): server errorAr first
     } finally {
       setIsProcessing(false);
     }

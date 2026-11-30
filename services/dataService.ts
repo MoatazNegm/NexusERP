@@ -567,7 +567,10 @@ class DataService {
 
     if (!response.ok) {
       const err = await response.json();
-      throw new Error(err.error || `Action ${action} failed`);
+      // R36 B3b (validation B3-1 G1): keep the Arabic text of a refusal (errorAr) on the error, for an Arabic screen
+      const e: any = new Error(err.error || `Action ${action} failed`);
+      if (err.errorAr) e.errorAr = err.errorAr;
+      throw e;
     }
     return response.json();
   }

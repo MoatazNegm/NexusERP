@@ -7533,6 +7533,24 @@ app.put('/api/v1/finance/money-accounts', (req, res) => {
     (db.ledger || []).forEach(e => { if (e) [e.fromAccount, e.toAccount].forEach(l => { const s = String(l || '').trim().toLowerCase(); if (s) usedLabels.add(s); }); });
     const out = [];
     const seen = new Set();
+    // R36 B3b (validation B3-1 G3): the other ledger accounts configured in Settings > Ledger accounts are ledger account names too, even
+    // before any entry uses them; a money account with such a name would hide that account from Balances and read its costs as Cash / Bank.
+    const cfgLedger = new Set((((db.settings || [])[0] || {}).ledgerAccounts || []).map(a => String(a || '').trim().toLowerCase()).filter(Boolean));
+    // R36 B3b (validation B3-1 G2): the earlier names and ids of EVERY account in the saved list are known before any name is checked, so
+    // no account can take another account's earlier name (older records found by that name would move to it), whatever the list order.
+    const earlierOwner = new Map();
+    const idsInList = new Set();
+    for (const x of inList) {
+        const p = x && x.id && oldById.get(String(x.id));
+        if (!p) continue;
+        if (idsInList.has(p.id)) return res.status(400).json(maErr(`Refused: money account ${p.name} is in the list twice`, `مرفوض: حساب النقدية ${p.nameAr || p.name} مكرر في القائمة`).body);
+        idsInList.add(p.id);
+        const nowName = String((x && x.name) || '').trim(), nowAr = String((x && x.nameAr) || '').trim() || nowName;
+        const nowKeys = new Set([nowName, nowAr].map(v => v.toLowerCase()));
+        const label = { id: p.id, name: nowName || p.name, nameAr: nowAr || p.nameAr || p.name };
+        earlierOwner.set(String(p.id).toLowerCase(), { ...label, how: 'id' });
+        [p.name, p.nameAr, ...(p.aliases || [])].map(v => String(v || '').trim().toLowerCase()).filter(k => k && !nowKeys.has(k) && !earlierOwner.has(k)).forEach(k => earlierOwner.set(k, { ...label, how: 'earlier' }));
+    }
     for (const x of inList) {
         const name = String((x && x.name) || '').trim(), nameAr = String((x && x.nameAr) || '').trim() || name;
         const kind = String((x && x.kind) || '').trim();
@@ -7543,8 +7561,14 @@ app.put('/api/v1/finance/money-accounts', (req, res) => {
         for (const n of [name, nameAr]) {
             const k = n.toLowerCase();
             if (reserved.includes(k)) return res.status(400).json(maErr(`Refused: '${n}' is a reserved name`, `مرفوض: '${n}' اسم محجوز`).body);
+            { const eo = earlierOwner.get(k); if (eo && eo.id !== (prev && prev.id)) return res.status(400).json(maErr(eo.how === 'id'
+                ? `Refused: the name '${n}' is used twice: it is the id of money account ${eo.name}; choose another name`
+                : `Refused: the name '${n}' is used twice: it is an earlier name of money account ${eo.name} (older records found by that name belong to it); choose another name`,
+                eo.how === 'id' ? `مرفوض: الاسم '${n}' مستخدم مرتين: هو معرّف حساب النقدية ${eo.nameAr}؛ اختر اسماً آخر`
+                : `مرفوض: الاسم '${n}' مستخدم مرتين: هو اسم سابق لحساب النقدية ${eo.nameAr} (السجلات القديمة التي تحمل هذا الاسم تخصه)؛ اختر اسماً آخر`).body); }
             if (seen.has(k)) return res.status(400).json(maErr(`Refused: the name '${n}' is used twice`, `مرفوض: الاسم '${n}' مستخدم مرتين`).body);
             if (!own.has(k) && usedLabels.has(k)) return res.status(400).json(maErr(`Refused: '${n}' is already used as a ledger account name in recorded entries; choose another name`, `مرفوض: '${n}' مستخدم بالفعل كاسم حساب في قيود مسجلة؛ اختر اسماً آخر`).body);
+            if (!own.has(k) && cfgLedger.has(k)) return res.status(400).json(maErr(`Refused: '${n}' is an other ledger account configured in Settings > Ledger accounts; a money account with that name would hide it from the reports; choose another name`, `مرفوض: '${n}' حساب أستاذ آخر معرّف في الإعدادات > حسابات الأستاذ؛ حساب نقدية بهذا الاسم يخفيه من التقارير؛ اختر اسماً آخر`).body); // R36 B3b (G3)
         }
         const aliases = Array.from(new Set([...(prev ? (prev.aliases || []) : []), ...(prev ? [prev.name, prev.nameAr] : [])].map(s => String(s || '').trim()).filter(s => s && s !== name && s !== nameAr)));
         aliases.forEach(s => seen.add(s.toLowerCase()));
@@ -11853,7 +11877,9 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 // negative amount keeps its earlier handling.
                 if (isInternalStockOrder(order) && !(Number(payload && payload.amount) < 0)) throw new Error(`Refused: order ${order.internalOrderNumber} is an internal stock order; it takes no customer payment (internal stock money is not customer cash).`);
                 { const cpR = closedCallOffPaymentRefusal(db, order, r2w((Number(payload && payload.amount) || 0) * orderFx(order))); if (cpR) throw new Error(cpR); }
-                const maRp = maPick(db, payload && payload.moneyAccount); if (maRp && maRp.error) throw new Error(maRp.error); // R36 B3
+                // R36 B3b (validation B3-1 G1): answer the refusal with the English error AND the Arabic errorAr, as every other money write
+                // does (a thrown Error carried only the English text). Nothing is written before this point.
+                const maRp = maPick(db, payload && payload.moneyAccount); if (maRp && maRp.error) return res.status(400).json(maRp.body); // R36 B3
                 if (!order.payments) order.payments = [];
                 const paymentIndex = order.payments.length + 1;
                 // Create unique receipt number: RCV-{OrderNumber}-{PaymentIndex}-{Timestamp}
