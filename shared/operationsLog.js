@@ -96,6 +96,37 @@ export const computeOperationsLog = (db, opts = {}) => {
     // R36 round 3e (CALC6-G1): the money reading of Cash / Bank (isInternalStockMoneyOrder): money a cancelled STOCK- order holds is customer cash
     const internalIds = new Set(orders.filter(o => o && o.id && isInternalStockMoneyOrder(o)).map(o => o.id));
     const pushO = (o, r) => push(internalIds.has(o.id) && (r.direction === 'in' || r.direction === 'out') ? { ...r, direction: 'none', description: `${r.description || ''}${INTERNAL_NOTE}` } : r);
+    // R36 round 3m (LIMITS-coder-19 6A / 6B, CALC15 G-A / G-B): the wallet-part return row a void really wrote (ledger TRANSFER with
+    // voidOfPayment + walletTransfer): by the payment id, else (older records) by its receipt in the description within 1 s of the void.
+    // It names the wallet the money went back to (the customer whose wallet paid, also after an order move).
+    const retByPay = new Map(), retOld = [], payTrf = new Map(), payTrfOld = [];
+    ledger.forEach(e => {
+        if (!e || e.type !== 'TRANSFER' || e.accountStatusOnly) return;
+        if (e.voidOfPayment && e.walletTransfer) { if (e.payId) retByPay.set(String(e.payId), e); else retOld.push(e); }
+        else if (e.payId && e.orderId && !e.walletTransfer && !isVoidRow(e)) payTrf.set(String(e.payId), e);
+        else if (!e.payId && e.orderId && e.receiptNumber && !e.walletTransfer && !isVoidRow(e)) payTrfOld.push(e);
+    });
+    // a payment without payId (older version): its TRANSFER of the same order and receipt, written within 1 s of the payment; one customer only
+    const payTrfOf = (o, v) => {
+        if (v.payId) return payTrf.get(String(v.payId)) || null;
+        const tp = Date.parse(v.date || '');
+        const c = payTrfOld.filter(e => e.orderId === o.id && String(e.receiptNumber) === String(v.receiptNumber || '') && Math.abs(Date.parse(e.date || '') - tp) <= 1000);
+        return c.length && c.every(e => String(e.customerName || '').trim() === String(c[0].customerName || '').trim()) ? c[0] : null;
+    };
+    const RET_RE = /wallet part of (\S+) returned from PO /;
+    const voidReturnRow = (v) => {
+        if (v.payId) return retByPay.get(String(v.payId)) || null;
+        const tv = Date.parse(v.voidedAt || '');
+        return retOld.find(e => (String(e.description || '').match(RET_RE) || [])[1] === String(v.receiptNumber || '') && Math.abs(Date.parse(e.date || '') - tv) <= 1000) || null;
+    };
+    // the void's own order log line ('Payment of ... VOIDED', written in the same request) holds the order status at the void
+    const VOID_LOG = /^Payment of [\d.,]+ .*VOIDED/;
+    const voidOnCancelled = (o, v) => {
+        const tv = Date.parse(v.voidedAt || '');
+        const ls = (Array.isArray(o.logs) ? o.logs : []).filter(l => l && VOID_LOG.test(String(l.message || '')) && Math.abs(Date.parse(l.timestamp || '') - tv) <= 1000);
+        return ls.length > 0 && ls.every(l => String(l.status || '') === 'REJECTED');
+    };
+    const otherName = (e, o) => { const n = e ? String(e.customerName || '').trim() : ''; return n && n !== String(o.customerName || '').trim() ? n : ''; };
     orders.forEach(o => {
         if (!o) return;
         const fx = orderFxRate(o);
@@ -137,9 +168,16 @@ export const computeOperationsLog = (db, opts = {}) => {
                     user: v.user || '', reference: v.receiptNumber || '', reason: v.reason || '', description: `Payment ${v.receiptNumber || ''} voided`.replace('  ', ' ') });
             }
             if (wp > 0.004) {
-                push({ id: `vpayw_${o.id}_${i}`, date: v.date || '', type: 'WALLET_TRANSFER', direction: 'move', amount: wp, ...oBase(o), fromAccount: `Customer ${o.customerName || ''} / wallet`, toAccount: poLabel(o),
+                // R36 round 3m (6A): the wallet that paid (the payment's own TRANSFER, by payment id) and the wallet the void gave the money
+                // back to (its return row) are named as those rows name them; an order moved to another customer keeps its PO label.
+                const ret = voidReturnRow(v);
+                const payerP = otherName(payTrfOf(o, v), o), payerR = otherName(ret, o);
+                push({ id: `vpayw_${o.id}_${i}`, date: v.date || '', type: 'WALLET_TRANSFER', direction: 'move', amount: wp, ...oBase(o), ...(payerP ? { customerName: payerP } : {}), fromAccount: `Customer ${payerP || o.customerName || ''} / wallet`, toAccount: poLabel(o),
                     user: '', reference: v.receiptNumber || '', description: `${v.memo || 'Payment'} - ${wp.toFixed(2)} L.E. paid from the customer wallet - voided on ${vd}`, voided: true });
-                push({ id: `voidw_${o.id}_${i}`, date: v.voidedAt || '', type: 'PAYMENT_VOID', direction: 'move', amount: wp, ...oBase(o), fromAccount: poLabel(o), toAccount: `Customer ${o.customerName || ''} / wallet`,
+                // R36 round 3m (6B, CALC15 G-B): a void on a cancelled order moved no wallet money (the cancel had already moved the paid
+                // money to the general wallet; the void only refunds the cash part from there): no 'returned to the customer wallet' row
+                // when the void wrote no wallet-part return and its own log line shows the order cancelled.
+                if (ret || !voidOnCancelled(o, v)) push({ id: `voidw_${o.id}_${i}`, date: v.voidedAt || '', type: 'PAYMENT_VOID', direction: 'move', amount: wp, ...oBase(o), ...(payerR ? { customerName: payerR } : {}), fromAccount: poLabel(o), toAccount: `Customer ${payerR || o.customerName || ''} / wallet`,
                     user: v.user || '', reference: v.receiptNumber || '', reason: v.reason || '', description: `Payment ${v.receiptNumber || ''} voided: ${wp.toFixed(2)} L.E. returned to the customer wallet`.replace('  ', ' ') });
             }
         });

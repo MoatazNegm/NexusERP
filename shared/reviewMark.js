@@ -27,6 +27,10 @@ export const olderRecordsOfOrder = (o, ledgerByOrder, lvg = null) => {
     const reasons = new Set(), receipts = [];
     const vps = (Array.isArray(o.voidedPayments) ? o.voidedPayments : []).filter(Boolean);
     vps.forEach(v => { if (!v.payId && !has(v.cancelCreditBackLE)) { reasons.add('void-record'); if (v.receiptNumber) receipts.push(String(v.receiptNumber)); } });
+    // R36 round 3m (LIMITS-coder-19 6A): a void (any version from round 3m on) of a payment whose own ledger rows named no single paying
+    // customer while the order's rows name another customer than the current one: the wallet part went to the current customer
+    // unproven (payerUnsure). Never set when the payment carries its payment id (every payment of v1.0001254 and later).
+    vps.forEach(v => { if (v.payerUnsure === true) { reasons.add('void-payer'); if (v.receiptNumber) receipts.push(String(v.receiptNumber)); } });
     const logs = (Array.isArray(o.logs) ? o.logs : []).filter(Boolean).map(l => String(l.message || ''));
     const voidLines = logs.filter(m => VOID_LINE.test(m)).length;
     const legacyRows = (ledgerByOrder.get(o.id) || []).filter(isLegacyVoidReversal);
@@ -75,15 +79,23 @@ export const olderRecordMarks = (orders = [], ledger = []) => {
     byCust.forEach((c, cn) => {
         const order = Array.from(new Set(c.orders)).join(', ');
         const receipt = Array.from(new Set(c.receipts)).join(', ') || '-';
-        const what = [c.reasons.has('void-record') || c.reasons.has('void-no-record') ? 'void' : '', c.reasons.has('reopen') ? 'reopen' : ''].filter(Boolean);
+        const what = [c.reasons.has('void-record') || c.reasons.has('void-no-record') || c.reasons.has('void-payer') ? 'void' : '', c.reasons.has('reopen') ? 'reopen' : ''].filter(Boolean);
         const whatAr = [what.includes('void') ? 'إلغاء دفعة' : '', what.includes('reopen') ? 'إعادة فتح أمر' : ''].filter(Boolean);
+        // R36 round 3m (6A): the payer of a voided pay-from-wallet could not be named from its payment rows
+        const payerEn = c.reasons.has('void-payer') ? '; the wallet part of a voided payment went back to the customer of the order at the void because the payment rows name no single paying customer' : '';
+        const payerAr = c.reasons.has('void-payer') ? '؛ جزء المحفظة من دفعة ملغاة أُعيد إلى عميل الأمر وقت الإلغاء لأن قيود الدفعة لا تحدد عميلاً دافعاً واحداً' : '';
         const mv = Array.from(new Map(c.moved.map(m => [m.order, m])).values());
         const movedEn = mv.length ? '; ' + mv.map(m => `PO ${m.order} now belongs to customer ${m.now || '-'}`).join(', ') : '';
         const movedAr = mv.length ? '؛ ' + mv.map(m => `الأمر ${m.order} أصبح الآن للعميل ${m.now || '-'}`).join('، ') : '';
+        const onlyPayer = c.reasons.size === 1 && c.reasons.has('void-payer');
         out.set(cn, {
             order, receipt, rule: 'older-record', ...(mv.length ? { movedOrders: mv.map(m => m.order) } : {}),
-            en: `needs review: customer ${cn} has a ${what.join(' and ')} recorded by an older version on PO ${order}${receipt !== '-' ? ' (receipt ' + receipt + ')' : ''} that is not linked to its own payment${movedEn}; the figures of this customer are shown as read and are not proven`,
-            ar: `يحتاج إلى مراجعة: لدى العميل ${cn} ${whatAr.join(' و')} مسجل بإصدار أقدم على الأمر ${order}${receipt !== '-' ? ' (إيصال ' + receipt + ')' : ''} غير مربوط بدفعته${movedAr}؛ أرقام هذا العميل معروضة كما قُرئت وغير مؤكدة`
+            en: onlyPayer
+                ? `needs review: customer ${cn} has a void on PO ${order}${receipt !== '-' ? ' (receipt ' + receipt + ')' : ''} of a payment recorded by an older version${payerEn}${movedEn}; the figures of this customer are shown as read and are not proven`
+                : `needs review: customer ${cn} has a ${what.join(' and ')} recorded by an older version on PO ${order}${receipt !== '-' ? ' (receipt ' + receipt + ')' : ''} that is not linked to its own payment${payerEn}${movedEn}; the figures of this customer are shown as read and are not proven`,
+            ar: onlyPayer
+                ? `يحتاج إلى مراجعة: لدى العميل ${cn} إلغاء دفعة على الأمر ${order}${receipt !== '-' ? ' (إيصال ' + receipt + ')' : ''} لدفعة مسجلة بإصدار أقدم${payerAr}${movedAr}؛ أرقام هذا العميل معروضة كما قُرئت وغير مؤكدة`
+                : `يحتاج إلى مراجعة: لدى العميل ${cn} ${whatAr.join(' و')} مسجل بإصدار أقدم على الأمر ${order}${receipt !== '-' ? ' (إيصال ' + receipt + ')' : ''} غير مربوط بدفعته${payerAr}${movedAr}؛ أرقام هذا العميل معروضة كما قُرئت وغير مؤكدة`
         });
     });
     return out;
