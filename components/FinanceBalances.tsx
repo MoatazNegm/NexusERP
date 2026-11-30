@@ -3,6 +3,7 @@ import { dataService } from '../services/dataService';
 import { useLanguage } from '../contexts/LanguageContext';
 import { DashboardCard } from './DashboardCard';
 import { accountMatches } from '../shared/accountSearch';
+import { movementText } from '../shared/ledgerCorrection'; // R36 batch B2: Arabic movement descriptions
 import { useTableSort, SortTh, asDate } from './useTableSort';
 import { printReport, exportReportExcel, ReportMeta, ReportTable, fileStamp } from '../utils/reportExport';
 
@@ -676,7 +677,9 @@ export const AccountStatusView: React.FC<{ refreshKey?: number; companyName?: st
   const undatedNote = (u: number) => isAr ? `يشمل ${fmt(u)} ${cur} بدون حركة مؤرخة (ضمن رصيد أول الفترة)` : `Includes ${fmt(u)} ${cur} with no dated movement (in the opening balance)`;
   const reviewText = (r?: ReviewMark) => r ? (isAr ? r.ar : r.en) : '';
   const reviewNote = (a: StatusAccount) => (a.needsReview || []).map(reviewText).join(' | ');
-  const moveText = (m: StatusMove) => m.needsReview ? `${m.description} [${reviewText(m.needsReview)}]` : m.description;
+  // R36 batch B2 (screen check): the app writes movement descriptions in English; an Arabic screen shows the known phrases in Arabic
+  const moveDesc = (m: StatusMove) => movementText(m.description, isAr ? 'ar' : 'en');
+  const moveText = (m: StatusMove) => m.needsReview ? `${moveDesc(m)} [${reviewText(m.needsReview)}]` : moveDesc(m);
   const money = (n: number, cls = 'text-slate-800') => <span className={n < 0 ? 'text-rose-600' : cls}>{fmt(n)} {cur}</span>;
   const movesWord = (n: number) => isAr ? 'حركة' : (n === 1 ? 'movement' : 'movements');
   // R36 item A (finance user request 2026-11-28): print and Excel of the list and of one account (a dated account statement with a
@@ -754,7 +757,7 @@ export const AccountStatusView: React.FC<{ refreshKey?: number; companyName?: st
                 ? <span className="text-xs font-black text-emerald-600 whitespace-nowrap">{isAr ? 'وارد' : 'Entered'} {fmt(m.entered)}</span>
                 : <span className="text-xs font-black text-rose-600 whitespace-nowrap">{isAr ? 'منصرف' : 'Paid'} {fmt(m.paid)}</span>}
             </div>
-            <div className="text-[11px] font-bold text-slate-700 break-words">{m.description}</div>
+            <div className="text-[11px] font-bold text-slate-700 break-words">{moveDesc(m)}</div>
             {m.needsReview && <div className="text-[10px] font-black text-rose-600 break-words" data-testid={`as-cmove-review-${a.key}-${i}`}>{reviewText(m.needsReview)}</div>}
             {m.balance !== undefined && <div className="text-[10px] font-bold text-slate-500 whitespace-nowrap" data-testid={`as-cmove-bal-${a.key}-${i}`}>{isAr ? 'الرصيد' : 'Balance'} {money(m.balance, 'text-slate-600')}</div>}
           </li>
@@ -784,7 +787,7 @@ export const AccountStatusView: React.FC<{ refreshKey?: number; companyName?: st
             }).map((m, i) => (
               <tr key={i}>
                 <td className="px-4 py-3 text-xs font-bold text-slate-500 whitespace-nowrap">{m.day}</td>
-                <td className="px-4 py-3 text-xs font-bold text-slate-700 break-words">{m.description}{m.needsReview && <div className="text-[10px] font-black text-rose-600 mt-0.5" data-testid={`as-move-review-${a.key}-${i}`}>{reviewText(m.needsReview)}</div>}</td>
+                <td className="px-4 py-3 text-xs font-bold text-slate-700 break-words">{moveDesc(m)}{m.needsReview && <div className="text-[10px] font-black text-rose-600 mt-0.5" data-testid={`as-move-review-${a.key}-${i}`}>{reviewText(m.needsReview)}</div>}</td>
                 <td className="px-4 py-3 text-end text-xs font-black text-emerald-600 whitespace-nowrap">{m.entered ? fmt(m.entered) : '-'}</td>
                 <td className="px-4 py-3 text-end text-xs font-black text-rose-600 whitespace-nowrap">{m.paid ? fmt(m.paid) : '-'}</td>
                 <td className="px-4 py-3 text-end text-xs font-black whitespace-nowrap" data-testid={`as-move-bal-${a.key}`}>{m.balance !== undefined ? money(m.balance) : '-'}</td>

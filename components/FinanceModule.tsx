@@ -19,6 +19,7 @@ import { StatementModal } from './FinanceStatement';
 import { printReport, exportReportExcel, ReportMeta, ReportTable, fileStamp, stampOf } from '../utils/reportExport';
 import { computeOperationsLog, filterOperations, opsDay, OPS_TYPES, OPS_TYPE_LABELS, OPS_DIRECTION_LABELS } from '../shared/operationsLog';
 import { voidRefusalText } from '../shared/refusalAr';
+import { ledgerRowSource, ledgerReverseRefusal, correctionText } from '../shared/ledgerCorrection'; // R36 batch B2
 
 // v1.0001245: status columns sort by the rank of the shown label (workflow order), not by the raw code text.
 // Unknown codes go after the known ones; an empty status stays last (sortRows keeps empty values last).
@@ -665,6 +666,38 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
   // Only one of the two account pickers can be open at a time.
   const [openPicker, setOpenPicker] = useState<'from' | 'to' | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // R36 batch B2 (GAP E1): Reverse / Correct a manual ledger entry (server: POST /api/v1/ledger/:id/reverse | /correct, reason required)
+  const canFixLedger = (((currentUser as any)?.roles || []) as string[]).some(r => ['finance', 'management', 'admin'].includes(r));
+  const [fixRow, setFixRow] = useState<any | null>(null);
+  const [fixMode, setFixMode] = useState<'reverse' | 'correct'>('reverse');
+  const [fixReason, setFixReason] = useState('');
+  const [fixType, setFixType] = useState<'COST' | 'ADDITION'>('COST');
+  const [fixAmount, setFixAmount] = useState('');
+  const [fixDesc, setFixDesc] = useState('');
+  const [fixFrom, setFixFrom] = useState('');
+  const [fixTo, setFixTo] = useState('');
+  const [fixError, setFixError] = useState<string | null>(null);
+  const [fixBusy, setFixBusy] = useState(false);
+  const openFix = (row: any, mode: 'reverse' | 'correct') => {
+    setFixRow(row); setFixMode(mode); setFixReason(''); setFixError(null);
+    setFixType(String(row.type).toUpperCase() === 'ADDITION' ? 'ADDITION' : 'COST');
+    setFixAmount(String(row.amount ?? '')); setFixDesc(row.description || ''); setFixFrom(row.fromAccount || ''); setFixTo(row.toAccount || '');
+  };
+  const submitFix = async () => {
+    if (!fixRow) return;
+    if (!fixReason.trim()) { setFixError(language === 'ar' ? 'سبب العكس أو التصحيح إلزامي' : 'A reason is required'); return; }
+    setFixBusy(true); setFixError(null);
+    try {
+      if (fixMode === 'reverse') await dataService.reverseLedgerEntry(fixRow.id, fixReason.trim());
+      else await dataService.correctLedgerEntry(fixRow.id, { reason: fixReason.trim(), type: fixType, amount: parseFloat(fixAmount), description: fixDesc, fromAccount: fixFrom, toAccount: fixTo });
+      setFixRow(null);
+      onRefresh();
+    } catch (e: any) {
+      setFixError(correctionText(e.message || 'Failed', language));
+    } finally {
+      setFixBusy(false);
+    }
+  };
 
   // Group and sort customer POs (newest to oldest) for To Account selection
   const customersWithOrders = useMemo(() => {
@@ -979,7 +1012,9 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
       const toGroup = getAccountGroup(e.toAccount, config);
       all.push({
         ...e,
-        source: 'Manual',
+        // R36 batch B2 (screen check): the Source comes from the row's shape (shared/ledgerCorrection.js), not 'Manual' for every
+        // ledger row: automatic customer payment rows and the advance deposit are 'Customer', supplier refunds 'Supplier', tax rows 'Tax'.
+        source: ledgerRowSource(e),
         fromGroup,
         toGroup
       });
@@ -1113,7 +1148,7 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
   const glTypeLabel = (ty: string) => language === 'ar'
     ? ({ ADDITION: 'إضافة', OPENING: 'رصيد افتتاحي', TRANSFER: 'تحويل', REFUND: 'استرداد', COST: 'تكلفة' } as any)[ty] || ty
     : ty;
-  const glSourceLabel = (so: string) => language === 'ar' ? (({ Manual: 'يدوي', Customer: 'عميل', Supplier: 'مورد' } as any)[so] || so) : so;
+  const glSourceLabel = (so: string) => language === 'ar' ? (({ Manual: 'يدوي', Customer: 'عميل', Supplier: 'مورد', Tax: 'ضرائب', System: 'النظام' } as any)[so] || so) : so;
   const glReport = (): { meta: ReportMeta; table: ReportTable } => {
     const isAr = language === 'ar';
     const lines: string[] = [];
@@ -1575,6 +1610,7 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
               <SortTh sorter={glSort} table="gl" col="type" className="px-8 py-5">{t('finance.ledger.type')}</SortTh>
               <SortTh sorter={glSort} table="gl" col="amount" className="px-8 py-5 text-end">{t('finance.ledger.amount')}</SortTh>
               <SortTh sorter={glSort} table="gl" col="user" className="px-8 py-5">{t('finance.ledger.user')}</SortTh>
+              <th className="px-4 py-5">{language === 'ar' ? 'إجراءات' : 'Actions'}</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-50">
@@ -1617,10 +1653,11 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
                     entry.source === 'Customer' ? 'bg-emerald-50 text-emerald-600 border-emerald-100' :
                     'bg-rose-50 text-rose-600 border-rose-100'
                   }`}>
-                    {entry.source === 'Manual' ? (language === 'ar' ? 'يدوي' : 'Manual') :
-                     entry.source === 'Customer' ? (language === 'ar' ? 'عميل' : 'Customer') :
-                     entry.source === 'Supplier' ? (language === 'ar' ? 'مورد' : 'Supplier') : entry.source}
+                    <span data-testid="ledger-source-label">{glSourceLabel(entry.source)}</span>
                   </span>
+                  {entry.reversedBy && <span data-testid="ledger-reversed-badge" className="ms-1 inline-block px-2 py-0.5 rounded text-[8px] font-black uppercase border bg-slate-100 text-slate-500 border-slate-300">{language === 'ar' ? 'معكوس' : 'Reversed'}</span>}
+                  {entry.reversalOf && <span data-testid="ledger-reversal-badge" className="ms-1 inline-block px-2 py-0.5 rounded text-[8px] font-black uppercase border bg-amber-50 text-amber-700 border-amber-200">{language === 'ar' ? 'قيد عكسي' : 'Reversal'}</span>}
+                  {entry.correctionOf && <span data-testid="ledger-correction-badge" className="ms-1 inline-block px-2 py-0.5 rounded text-[8px] font-black uppercase border bg-indigo-50 text-indigo-700 border-indigo-200">{language === 'ar' ? 'تصحيح' : 'Correction'}</span>}
                 </td>
                 <td className="px-8 py-5">
                   {/* R34 round 5 (validator 4, item 2): a TRANSFER (money moved between accounts, no cost) and a REFUND have their own badge */}
@@ -1646,11 +1683,20 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
                 <td className="px-8 py-5 text-xs font-bold text-slate-500">
                   {entry.user}
                 </td>
+                <td className="px-4 py-5 whitespace-nowrap">
+                  {/* R36 batch B2 (GAP E1): Reverse / Correct only on a manual entry (shape rule, shared/ledgerCorrection.js) for finance / management / admin */}
+                  {canFixLedger && !ledgerReverseRefusal(entry) && (
+                    <div className="flex gap-1">
+                      <button data-testid={`ledger-reverse-${entry.id}`} onClick={() => openFix(entry, 'reverse')} className="px-2 py-1 rounded-lg text-[9px] font-black uppercase border bg-rose-50 text-rose-600 border-rose-200 hover:bg-rose-100">{language === 'ar' ? 'عكس القيد' : 'Reverse'}</button>
+                      <button data-testid={`ledger-correct-${entry.id}`} onClick={() => openFix(entry, 'correct')} className="px-2 py-1 rounded-lg text-[9px] font-black uppercase border bg-indigo-50 text-indigo-600 border-indigo-200 hover:bg-indigo-100">{language === 'ar' ? 'تصحيح' : 'Correct'}</button>
+                    </div>
+                  )}
+                </td>
               </tr>
             ))}
             {glFiltered.length === 0 && (
               <tr>
-                <td colSpan={8} data-testid="gl-no-records" className="px-8 py-20 text-center text-slate-300 italic font-black uppercase tracking-widest text-xs">
+                <td colSpan={9} data-testid="gl-no-records" className="px-8 py-20 text-center text-slate-300 italic font-black uppercase tracking-widest text-xs">
                   {t("finance.ledger.noRecords")}
                 </td>
               </tr>
@@ -1659,6 +1705,39 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
         </table></div>
       </div>
 
+      {/* R36 batch B2 (GAP E1): Reverse / Correct dialog. Reverse writes the opposite entry (type flipped, From and To swapped); Correct also
+          writes the new entry typed below. Both are dated today and linked to the original; a reason is required. */}
+      {fixRow && (
+        <div data-testid="ledger-fix-modal" className="fixed inset-0 bg-slate-900/60 backdrop-blur-md z-[210] flex items-center justify-center p-4" dir={language === 'ar' ? 'rtl' : 'ltr'}>
+          <div className="bg-white rounded-[2rem] shadow-2xl w-full max-w-xl p-8 border border-slate-100 max-h-[90vh] overflow-y-auto">
+            <h3 className="text-lg font-black text-slate-800 mb-1">{fixMode === 'reverse' ? (language === 'ar' ? 'عكس القيد' : 'Reverse entry') : (language === 'ar' ? 'تصحيح القيد' : 'Correct entry')}</h3>
+            <p className="text-[11px] font-bold text-slate-500 mb-4">
+              {language === 'ar'
+                ? `القيد الأصلي: ${fixRow.description || fixRow.id} - ${Number(fixRow.amount).toLocaleString()} ج.م (${fixRow.fromAccount || '-'} ← ${fixRow.toAccount || '-'}). يبقى القيد الأصلي ويُكتب قيد عكسي بتاريخ اليوم${fixMode === 'correct' ? ' ثم القيد الصحيح' : ''}.`
+                : `Original: ${fixRow.description || fixRow.id} - ${Number(fixRow.amount).toLocaleString()} L.E. (${fixRow.fromAccount || '-'} -> ${fixRow.toAccount || '-'}). The original stays; an opposite entry dated today is written${fixMode === 'correct' ? ', then the corrected entry' : ''}.`}
+            </p>
+            {fixError && <div data-testid="ledger-fix-error" className="mb-4 p-3 bg-rose-50 text-rose-600 rounded-xl text-xs font-bold border border-rose-100">{fixError}</div>}
+            {fixMode === 'correct' && (
+              <div className="space-y-3 mb-4">
+                <div className="flex gap-2">
+                  <button data-testid="ledger-fix-type-cost" onClick={() => setFixType('COST')} className={`flex-1 py-2 rounded-xl text-[10px] font-black uppercase border ${fixType === 'COST' ? 'bg-rose-600 text-white' : 'bg-white text-slate-500'}`}>{language === 'ar' ? 'تكلفة' : 'COST'}</button>
+                  <button data-testid="ledger-fix-type-addition" onClick={() => setFixType('ADDITION')} className={`flex-1 py-2 rounded-xl text-[10px] font-black uppercase border ${fixType === 'ADDITION' ? 'bg-emerald-600 text-white' : 'bg-white text-slate-500'}`}>{language === 'ar' ? 'إضافة' : 'ADDITION'}</button>
+                </div>
+                <input data-testid="ledger-fix-amount" type="number" value={fixAmount} onChange={e => setFixAmount(e.target.value)} placeholder={language === 'ar' ? 'المبلغ' : 'Amount'} className="w-full p-3 border rounded-xl text-sm font-bold" />
+                <input data-testid="ledger-fix-description" value={fixDesc} onChange={e => setFixDesc(e.target.value)} placeholder={language === 'ar' ? 'البيان' : 'Description'} className="w-full p-3 border rounded-xl text-sm font-bold" />
+                <input data-testid="ledger-fix-from" value={fixFrom} onChange={e => setFixFrom(e.target.value)} placeholder={language === 'ar' ? 'من حساب' : 'From account'} className="w-full p-3 border rounded-xl text-sm font-bold" />
+                <input data-testid="ledger-fix-to" value={fixTo} onChange={e => setFixTo(e.target.value)} placeholder={language === 'ar' ? 'إلى حساب' : 'To account'} className="w-full p-3 border rounded-xl text-sm font-bold" />
+              </div>
+            )}
+            <label className="text-[10px] font-black text-slate-500 uppercase">{language === 'ar' ? 'السبب (إلزامي)' : 'Reason (required)'}</label>
+            <textarea data-testid="ledger-fix-reason" value={fixReason} onChange={e => setFixReason(e.target.value)} className="w-full p-3 border rounded-xl text-sm font-bold h-20 mb-4" />
+            <div className="flex gap-3">
+              <button data-testid="ledger-fix-cancel" onClick={() => setFixRow(null)} className="flex-1 py-3 rounded-xl text-[10px] font-black uppercase border bg-white text-slate-500">{language === 'ar' ? 'إلغاء' : 'Cancel'}</button>
+              <button data-testid="ledger-fix-confirm" disabled={fixBusy} onClick={submitFix} className="flex-[2] py-3 rounded-xl text-[10px] font-black uppercase bg-rose-600 text-white disabled:opacity-50">{fixMode === 'reverse' ? (language === 'ar' ? 'تأكيد العكس' : 'Confirm reverse') : (language === 'ar' ? 'تأكيد التصحيح' : 'Confirm correction')}</button>
+            </div>
+          </div>
+        </div>
+      )}
       {showAddModal && (
         <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-md z-[200] flex items-center justify-center p-4">
           <div className="bg-white rounded-[2.5rem] shadow-2xl w-full max-w-2xl p-10 animate-in zoom-in-95 border border-slate-100 max-h-[90vh] overflow-y-auto custom-scrollbar">
@@ -1668,7 +1747,7 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
               </div>
               <div>
                 <h3 className="text-xl font-black text-slate-800 uppercase tracking-tight">{t('finance.ledger.addEntry')}</h3>
-                <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">{language === 'ar' ? 'تسجيل حركة محاسبية جديدة' : t('messages.loading')}</p>
+                <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">{language === 'ar' ? 'تسجيل حركة محاسبية جديدة' : 'Record a new accounting entry'}</p>
               </div>
             </div>
 
@@ -1844,6 +1923,21 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
   const [comment, setComment] = useState('');
   // R36 item E2: the payment roles (server gate of cancel-payment: finance; admin and management are always allowed)
   const canVoidPayments = ((currentUser?.roles || []) as string[]).some(r => ['finance', 'admin', 'management'].includes(r));
+  // R36 batch B2 (GAP E3): supplier payment correction dialog
+  const [supCorr, setSupCorr] = useState<{ pay: any; amount: string; reason: string; error: string | null; busy: boolean } | null>(null);
+  const submitSupCorr = async () => {
+    if (!supCorr) return;
+    if (!supCorr.reason.trim()) { setSupCorr({ ...supCorr, error: language === 'ar' ? 'سبب تصحيح دفعة المورد إلزامي' : 'A reason is required' }); return; }
+    setSupCorr({ ...supCorr, busy: true, error: null });
+    try {
+      await dataService.correctSupplierPayment(supCorr.pay.supplierId, supCorr.pay.id, parseFloat(supCorr.amount), supCorr.reason.trim());
+      setSupCorr(null);
+      await loadSupplierLedger(selectedSupplierIds);
+      await fetchData();
+    } catch (e: any) {
+      setSupCorr(prev => prev ? { ...prev, busy: false, error: correctionText(e.message || 'Failed', language) } : prev);
+    }
+  };
   const [paymentAmount, setPaymentAmount] = useState<string>('');
   const [dispatchReceiptInputs, setDispatchReceiptInputs] = useState<Record<string, string>>({});
   const [isProcessing, setIsProcessing] = useState(false);
@@ -2713,6 +2807,8 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
     });
   }, [supplierPOsList, supplierMetricFilter, supplierPoSearchQuery, supplierPoStatusFilter, supplierPoPaymentFilter]);
 
+  // R36 batch B2: supplier money paid but not yet allocated to a PO (unallocated advances; refunds and corrections already lowered them)
+  const supplierUnallocatedTotal = useMemo(() => Math.round((supplierPayments || []).reduce((t: number, p: any) => t + ((p && !p.isRefund && !p.isOpening) ? Math.max(0, Number(p.unallocatedAdvance) || 0) : 0), 0) * 100) / 100, [supplierPayments]);
   const supplierPoSummaryMetrics = useMemo(() => {
     return supplierPOsList.reduce((acc, po) => {
       acc.totalCount += 1;
@@ -3494,7 +3590,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
       await fetchData();
       closeModals();
     } catch (e: any) {
-      setErrorMsg(voidRefusalText(e.message || "Action failed", language)); // R36 round 3n: Arabic void refusal text on an Arabic screen
+      setErrorMsg(correctionText(voidRefusalText(e.message || "Action failed", language), language)); // R36 round 3n: Arabic void refusal text on an Arabic screen; B2: negative payment / invoice void refusals
     } finally {
       setIsProcessing(false);
     }
@@ -5247,10 +5343,14 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                 )}
               </div>
               <div className="text-xl font-black text-emerald-950 font-mono">
-                {supplierPoSummaryMetrics.totalPaid.toLocaleString(undefined, { maximumFractionDigits: 0 })}
+                <span data-testid="sup-paid-card-total">{(supplierPoSummaryMetrics.totalPaid + supplierUnallocatedTotal).toLocaleString(undefined, { maximumFractionDigits: 0 })}</span>
               </div>
               <div className="text-[8px] font-bold text-emerald-600 mt-1 uppercase">
                 {language === 'ar' ? 'إجمالي المدفوعات المسجلة (ج.م)' : 'Recorded Disbursements (L.E.)'}
+              </div>
+              {/* R36 batch B2 (screen check): a payment not yet allocated to a PO is paid money too (the card showed 0 against 300 unallocated) */}
+              <div data-testid="sup-paid-card-unallocated" className="text-[8px] font-bold text-emerald-700 mt-0.5">
+                {language === 'ar' ? `منها غير مخصص لأوامر شراء: ${supplierUnallocatedTotal.toLocaleString(undefined, { maximumFractionDigits: 2 })}` : `of which not allocated to a PO: ${supplierUnallocatedTotal.toLocaleString(undefined, { maximumFractionDigits: 2 })}`}
               </div>
             </div>
 
@@ -6145,7 +6245,12 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                                   <td className="px-6 py-4 text-sm font-black text-slate-800">{(p.amount || 0).toLocaleString()} {language === 'ar' ? 'ج.م' : 'L.E.'}</td>
                                   <td className="px-6 py-4 text-xs font-medium text-slate-500 truncate max-w-xs">{p.memo || '-'}</td>
                                   <td className="px-6 py-4 text-xs font-bold text-slate-500 uppercase">{p.user || '-'}</td>
-                                  <td className="px-6 py-4 text-end">
+                                  <td className="px-6 py-4 text-end whitespace-nowrap">
+                                    {/* R36 batch B2 (GAP E3): correct a supplier payment through a refund linked to it (reason required, at most its unallocated part) */}
+                                    {canVoidPayments && !p.isRefund && !p.isOpening && Number(p.unallocatedAdvance) > 0.004 && (
+                                      <button data-testid={`sup-correct-${p.id}`} onClick={(ev) => { ev.stopPropagation(); setSupCorr({ pay: p, amount: String(Math.round(Number(p.unallocatedAdvance) * 100) / 100), reason: '', error: null, busy: false }); }}
+                                        className="me-2 px-2 py-1 rounded-lg text-[9px] font-black uppercase border bg-rose-50 text-rose-600 border-rose-200 hover:bg-rose-100 not-italic">{language === 'ar' ? 'تصحيح الدفعة' : 'Correct payment'}</button>
+                                    )}
                                     <i className={`fa-solid fa-chevron-${expandedPaymentId === p.id ? 'up' : 'down'} text-slate-400 text-[10px]`}></i>
                                   </td>
                                 </tr>
@@ -9016,6 +9121,28 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
         </div>
       )}
 
+      {/* R36 batch B2 (GAP E3): supplier payment correction = a supplier refund linked to this payment (reason required) */}
+      {supCorr && (
+        <div data-testid="sup-correct-modal" className="fixed inset-0 bg-slate-900/60 backdrop-blur-md z-[210] flex items-center justify-center p-4" dir={language === 'ar' ? 'rtl' : 'ltr'}>
+          <div className="bg-white rounded-[2rem] shadow-2xl w-full max-w-lg p-8 border border-slate-100">
+            <h3 className="text-lg font-black text-slate-800 mb-1">{language === 'ar' ? 'تصحيح دفعة المورد' : 'Correct supplier payment'}</h3>
+            <p className="text-[11px] font-bold text-slate-500 mb-4">
+              {language === 'ar'
+                ? `الدفعة: ${supCorr.pay.memo || supCorr.pay.id} - ${Number(supCorr.pay.amount).toLocaleString()} ج.م، غير المخصص منها ${Number(supCorr.pay.unallocatedAdvance).toLocaleString()} ج.م. يُسجل مرتجع من المورد مرتبط بهذه الدفعة بتاريخ اليوم.`
+                : `Payment: ${supCorr.pay.memo || supCorr.pay.id} - ${Number(supCorr.pay.amount).toLocaleString()} L.E., unallocated ${Number(supCorr.pay.unallocatedAdvance).toLocaleString()} L.E. A supplier refund linked to this payment is recorded, dated today.`}
+            </p>
+            {supCorr.error && <div data-testid="sup-correct-error" className="mb-4 p-3 bg-rose-50 text-rose-600 rounded-xl text-xs font-bold border border-rose-100">{supCorr.error}</div>}
+            <label className="text-[10px] font-black text-slate-500 uppercase">{language === 'ar' ? 'المبلغ المسترد من المورد' : 'Amount taken back from the supplier'}</label>
+            <input data-testid="sup-correct-amount" type="number" value={supCorr.amount} onChange={e => setSupCorr({ ...supCorr, amount: e.target.value })} className="w-full p-3 border rounded-xl text-sm font-bold mb-3" />
+            <label className="text-[10px] font-black text-slate-500 uppercase">{language === 'ar' ? 'السبب (إلزامي)' : 'Reason (required)'}</label>
+            <textarea data-testid="sup-correct-reason" value={supCorr.reason} onChange={e => setSupCorr({ ...supCorr, reason: e.target.value })} className="w-full p-3 border rounded-xl text-sm font-bold h-20 mb-4" />
+            <div className="flex gap-3">
+              <button data-testid="sup-correct-cancel" onClick={() => setSupCorr(null)} className="flex-1 py-3 rounded-xl text-[10px] font-black uppercase border bg-white text-slate-500">{language === 'ar' ? 'إلغاء' : 'Cancel'}</button>
+              <button data-testid="sup-correct-confirm" disabled={supCorr.busy} onClick={submitSupCorr} className="flex-[2] py-3 rounded-xl text-[10px] font-black uppercase bg-rose-600 text-white disabled:opacity-50">{language === 'ar' ? 'تأكيد التصحيح' : 'Confirm correction'}</button>
+            </div>
+          </div>
+        </div>
+      )}
       {decisionModal && (
         <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-md z-[100] flex items-center justify-center p-4">
           <div className={`bg-white rounded-[2.5rem] shadow-2xl w-full p-8 md:p-10 animate-in zoom-in-95 border border-slate-100 max-h-[92vh] overflow-y-auto ${decisionModal.type === 'payment' ? 'max-w-2xl' : 'max-w-lg'}`}>
@@ -9352,7 +9479,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                     </div>
                   )}
                   <div className="space-y-1.5">
-                    <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest ml-1">{decisionModal.type === 'cancelPayment' ? (language === 'ar' ? 'سبب الإلغاء (إلزامي)' : 'Reason for the void (required)') : (t("finance.orders.paymentMemo") || (language === 'ar' ? 'بيان / مرجع السداد' : "Payment Memo / Reference"))}</label>
+                    <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest ml-1">{decisionModal.type === 'cancelPayment' || decisionModal.type === 'cancelInvoice' ? (language === 'ar' ? 'سبب الإلغاء (إلزامي)' : 'Reason for the void (required)') : !['payment', 'billing'].includes(decisionModal.type) ? (language === 'ar' ? 'السبب (إلزامي)' : 'Reason (required)') : (t("finance.orders.paymentMemo") || (language === 'ar' ? 'بيان / مرجع السداد' : "Payment Memo / Reference"))}</label>
                     <textarea data-testid="decision-comment"
                       placeholder={t("finance.ledger.whatIsThisFor") || (language === 'ar' ? 'البيان / الغرض...' : "What is this for?")}
                       className="w-full p-4 border rounded-2xl bg-slate-50 text-sm font-bold outline-none focus:ring-4 focus:ring-blue-50 focus:bg-white h-24"

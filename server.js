@@ -50,6 +50,7 @@ import { safeMailError, mailSentWith } from './shared/mailError.js';
 import { computeCashBank, cashBankMovements, legacyVoidOrigin, legacyVoidGroups, isLegacyVoidReversal } from './shared/cashBank.js';
 import { accountMatches } from './shared/accountSearch.js';
 import { computeOperationsLog, filterOperations, OPS_TYPES } from './shared/operationsLog.js';
+import { ledgerReverseRefusal, ledgerCorrectionEntryRefusal, ledgerCustomerMoneyRefusal, reversalTypeOf, supplierCorrectionRefusal } from './shared/ledgerCorrection.js'; // R36 batch B2
 import { olderRecordMarks } from './shared/reviewMark.js'; // R36 round 3k: the one needs-review rule
 import { computeReceivables, computePayables, orderPaidInLE, orderReceivableLE, closedContractCoverage, orderCommitmentGrossAP, orderWhtAmountAP, orderFxAP } from './shared/arap.js';
 import { isInternalStockOrder, isInternalStockMoneyOrder, isRenamedStockOrder, orderPaymentsLE, isRealizedSale, ownLinesAreSales, paymentLE, blanketRootOf, callOffsOfBlanket, trimRef, resolveBlanketLink, blanketLinkRefusal, blanketLinkMap, isRejectedStatus, sameCustomerName } from './shared/orderMoney.js';
@@ -4910,6 +4911,16 @@ const orderCommitmentGross = (order) => {
     // User ruling 2026-10-21 (22:08): the 1% withholding is not part of revenue, AR or AP; it is a separate Tax-tab line (base = NET).
     return r2w(gross > 0 ? gross : cost);
 };
+// R36 batch B2 (ERP-R36-WHTSURPLUS, decision 3.5 of QUEUE-PLAN-R38, accepted 2026-11-29; R30: withholding lowers the amount owed
+// at once): the money a PO keeps is the amount DUE = commitment gross minus the 1% withholding the customer keeps (the same
+// commitment AR uses). A payment above that amount due moves to the customer general wallet (1,000 net + 14% VAT, 1% withholding:
+// due 1,130; a payment of 1,200 moves 70, before 60). Every surplus step (record-payment, a ledger payment or wallet transfer into
+// the PO, the take-back of a void) uses this one base. Orders without withholding: unchanged (base = gross).
+const orderSurplusBase = (order) => {
+    const g = orderCommitmentGross(order);
+    if (!order || !order.appliesWithholdingTax || order.blanketOrder || order.blanketContractId) return g;
+    return r2w(g - (Number(orderWhtAmount(order)) || 0));
+};
 
 // --- CUSTOMER WALLET HELPER ---
 // Customer wallet = money held for the customer outside any PO (stored general/project advances) plus the money
@@ -6453,7 +6464,7 @@ function moveOrderSurplusToGeneralWallet(db, order, user, opts = {}) {
     // v1.0001220 (N1): paid money of a cancel still in the customer general wallet (a reopen could not take it back) is not on the PO.
     const leftOC = Number(order.paymentMovedToWallet) || 0;
     const totalPaid = (order.payments || []).reduce((s, p) => s + (Number(p.amount) || 0), 0) - leftOC;
-    const gross = orderCommitmentGross(order);
+    const gross = orderSurplusBase(order); // R36 B2: amount due (withholding kept by the customer is no surplus)
     const surplus = Math.round((totalPaid - (Number(order.surplusMovedToWallet) || 0) - gross) * 100) / 100;
     const custS = (db.customers || []).find(c => c.name === order.customerName);
     if (!(gross > 0 && surplus > 0.004 && custS)) return 0;
@@ -6718,6 +6729,9 @@ const LEDGER_POST_TYPES = ['ADDITION', 'COST', 'REFUND', 'TRANSFER', 'DEDUCTION'
 const LEDGER_SUPPLIER_CATEGORIES = ['supplier payment', 'supplier refund'];
 const ledgerCreateRefusal = (db, body) => {
     const b = body || {};
+    // R36 batch B2 (E1): the reversal / correction links are written only by POST /api/v1/ledger/:id/reverse and /correct.
+    { const cf = ['reversalOf', 'reversedBy', 'reversedAt', 'reversedByUser', 'reversalReason', 'correctionOf', 'correctedBy', 'correctionReason'].filter(f => b[f] !== undefined && b[f] !== null && b[f] !== false && b[f] !== '');
+      if (cf.length) return `Refused: ${cf.join(', ')} ${cf.length > 1 ? 'are' : 'is'} set only by the ledger Reverse / Correct actions; the generic ledger entry cannot send ${cf.length > 1 ? 'them' : 'it'}.`; }
     if (typeof b.type !== 'string' || !LEDGER_POST_TYPES.includes(b.type)) return `Refused: the ledger entry type must be one of ${LEDGER_POST_TYPES.join(', ')} (got "${b.type === undefined ? '' : String(b.type)}").`;
     { const okType = typeof b.amount === 'number' || (typeof b.amount === 'string' && b.amount.trim() !== '');
       const amt = okType ? Number(b.amount) : NaN;
@@ -6955,10 +6969,24 @@ app.post('/api/v1/supplierRefunds', (req, res) => {
         // PO (autoCover). A refund of opening money (isOpening advance) is opening money too: it never touches a customer wallet.
         // Only a refund above all unallocated advances stays as a negative unallocated amount on the refund record (as before).
         const { supplierPaymentId } = req.body || {};
+        // R36 batch B2 (GAP E3, decision 3.7: no real void of a supplier payment; correct it through this refund route): a refund
+        // that names correctionOf (a supplier payment id) is a CORRECTION of that one payment: finance / management / admin,
+        // reason required, at most the payment's unallocated part, taken only from that payment (never from other advances).
+        // Without correctionOf the refund works exactly as before.
+        const corrOfB2 = (req.body || {}).correctionOf;
+        let corrPayB2 = null;
+        const reasonB2 = String((req.body || {}).reason || '').trim();
+        if (corrOfB2 !== undefined && corrOfB2 !== null && corrOfB2 !== '') {
+            const rB2 = finRolesOf(req);
+            if (!(rB2.some(x => ['finance', 'management', 'admin'].includes(x)) || isAdminUser(req))) return res.status(403).json({ error: `Refused: supplier payments are corrected by finance / management / admin; ${user} (role ${rB2.length ? rB2.join(', ') : 'none'}) is refused.` });
+            corrPayB2 = db.supplierPayments.find(p => p && String(p.id) === String(corrOfB2)) || null;
+            const whyB2 = supplierCorrectionRefusal(corrPayB2, supplierId, amt, reasonB2);
+            if (whyB2) return res.status(400).json({ error: whyB2 });
+        }
         const advs = db.supplierPayments.filter(p => p && p.supplierId === supplierId && !p.isRefund && (Number(p.unallocatedAdvance) || 0) > 0.004)
             .sort((a, b) => (a.id === supplierPaymentId ? -1 : b.id === supplierPaymentId ? 1 : new Date(a.date).getTime() - new Date(b.date).getTime()));
         let restR = amt; const refundOf = [];
-        for (const p of advs) {
+        for (const p of (corrPayB2 ? [corrPayB2] : advs)) {
             if (restR <= 0.004) break;
             const take = Math.round(Math.min(restR, Number(p.unallocatedAdvance) || 0) * 100) / 100;
             p.unallocatedAdvance = Math.round(((Number(p.unallocatedAdvance) || 0) - take) * 100) / 100;
@@ -6970,10 +6998,100 @@ app.post('/api/v1/supplierRefunds', (req, res) => {
         const rec = { id: `sp_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`, supplierId, supplierName: supplier.name, amount: -amt, isRefund: true, date: date ? new Date(date).toISOString() : new Date().toISOString(), memo: memo || 'Supplier refund received', user, orderId: orderId || undefined, poNumber: poNumber || undefined, unallocatedAdvance: restR > 0.004 ? -restR : 0, allocations: [], refundOf, openingRefund: openingPart || undefined };
         db.supplierPayments.push(rec);
         ledgerPush(db, { type: 'ADDITION', amount: amt, description: `Supplier Refund received: ${supplier.name} - ${memo || 'Refund'}`, category: 'Supplier Refund', fromAccount: `Supplier ${supplier.name} / Advance`, toAccount: 'Bank Account', orderId: orderId || undefined, poNumber: poNumber || undefined }, user);
+        if (corrPayB2) {
+            const atB2 = new Date().toISOString();
+            rec.correctionOf = corrPayB2.id; rec.correctionReason = reasonB2;
+            rec.memo = `Supplier correction of payment ${corrPayB2.memo || corrPayB2.id}: ${reasonB2}`;
+            corrPayB2.corrections = Array.isArray(corrPayB2.corrections) ? corrPayB2.corrections : [];
+            corrPayB2.corrections.push({ refundId: rec.id, amount: amt, reason: reasonB2, user, at: atB2 });
+            const lrB2 = (db.ledger || [])[(db.ledger || []).length - 1];
+            if (lrB2 && lrB2.category === 'Supplier Refund') { lrB2.correctionOfSupplierPayment = corrPayB2.id; lrB2.description = `Supplier correction ${supplier.name} - payment ${corrPayB2.memo || corrPayB2.id} - ${reasonB2}`; }
+        }
         writeDb(db, getDbPath(req));
         return res.status(201).json(rec);
     } catch (err) {
         res.status(500).json({ error: err.message || "Failed to record supplier refund" });
+    }
+});
+
+// R36 batch B2 (GAP item E1, QUEUE-PLAN-R38 B2): Reverse / Correct a MANUAL ledger entry. Money rows are never edited or deleted:
+//  - POST /api/v1/ledger/:id/reverse { reason }: writes the opposite entry (COST <-> ADDITION, From and To swapped, same amount and
+//    category, dated now: no back-dating, decision 3.6), linked both ways (new row reversalOf, original reversedBy / reversedAt /
+//    reversedByUser / reversalReason), with a log line on both rows. Cash / Bank and every other account net to 0.
+//  - POST /api/v1/ledger/:id/correct { reason, type?, amount, description, fromAccount, toAccount, category? }: the reversal plus a new
+//    manual entry (correctionOf, original correctedBy), in one write.
+// Which rows: shared/ledgerCorrection.js ledgerReverseRefusal (the row's shape, never the screen's 'Manual' label); a row the
+// customer money gate treats as customer money is refused as well. Who: finance / management / admin. Reason required.
+const LEDGER_FIX_ROLES = ['finance', 'management', 'admin'];
+const ledgerFixGate = (req) => {
+    const r = finRolesOf(req);
+    if (r.some(x => LEDGER_FIX_ROLES.includes(x)) || isAdminUser(req)) return null;
+    const who = String(req.headers['x-user'] || '').trim() || 'unknown user';
+    return `Refused: ledger entries are reversed or corrected by finance / management / admin; ${who} (role ${r.length ? r.join(', ') : 'none'}) is refused.`;
+};
+const ledgerFixPrecheck = (req, db) => {
+    const orig = (db.ledger || []).find(e => e && String(e.id) === String(req.params.id));
+    if (!orig) return { code: 404, error: 'Refused: ledger row not found.' };
+    const reason = String((req.body || {}).reason || '').trim();
+    if (!reason) return { code: 400, error: 'Refused: a reason is required to reverse or correct a ledger entry.' };
+    const why = ledgerReverseRefusal(orig) || (ledgerIsStoredCustomerMoneyRow(db, orig) ? ledgerCustomerMoneyRefusal(orig.id) : null);
+    if (why) return { code: 400, error: why };
+    return { orig, reason };
+};
+const writeLedgerReversal = (db, orig, reason, user, nowIso) => {
+    const rev = { id: `ledger_rev_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, date: nowIso, user, type: reversalTypeOf(orig.type), amount: Number(orig.amount),
+        description: `Reversal of: ${orig.description || orig.id} - ${reason}`, fromAccount: orig.toAccount, toAccount: orig.fromAccount,
+        reversalOf: orig.id, reversalReason: reason, logs: [{ timestamp: nowIso, user, message: `Reversal of ledger row ${orig.id}. Reason: ${reason}` }] };
+    if (orig.category !== undefined && orig.category !== null && orig.category !== '') rev.category = orig.category;
+    orig.reversedBy = rev.id; orig.reversedAt = nowIso; orig.reversedByUser = user; orig.reversalReason = reason;
+    orig.logs = Array.isArray(orig.logs) ? orig.logs : [];
+    orig.logs.push({ timestamp: nowIso, user, message: `Reversed by ledger row ${rev.id}. Reason: ${reason}` });
+    if (!db.ledger) db.ledger = [];
+    db.ledger.push(rev);
+    return rev;
+};
+app.post('/api/v1/ledger/:id/reverse', (req, res) => {
+    try {
+        const gate = ledgerFixGate(req);
+        if (gate) return res.status(403).json({ error: gate });
+        const db = getDb(req);
+        const pc = ledgerFixPrecheck(req, db);
+        if (pc.error) return res.status(pc.code).json({ error: pc.error });
+        const user = String(req.headers['x-user'] || '').trim() || 'Finance';
+        const rev = writeLedgerReversal(db, pc.orig, pc.reason, user, new Date().toISOString());
+        if (!writeDb(db, getDbPath(req))) return res.status(503).json({ error: 'Refused: the database cannot be written now (read-only); nothing was reversed.' });
+        return res.status(201).json({ original: pc.orig, reversal: rev });
+    } catch (err) {
+        res.status(500).json({ error: err.message || 'Failed to reverse the ledger entry' });
+    }
+});
+app.post('/api/v1/ledger/:id/correct', (req, res) => {
+    try {
+        const gate = ledgerFixGate(req);
+        if (gate) return res.status(403).json({ error: gate });
+        const db = getDb(req);
+        const pc = ledgerFixPrecheck(req, db);
+        if (pc.error) return res.status(pc.code).json({ error: pc.error });
+        const b = req.body || {};
+        const n = { ...b, type: String(b.type || pc.orig.type || '').toUpperCase(), description: String(b.description || '').trim(),
+            fromAccount: String(b.fromAccount || '').trim(), toAccount: String(b.toAccount || '').trim(),
+            category: (b.category !== undefined ? b.category : pc.orig.category) };
+        delete n.reason;
+        const whyN = ledgerCorrectionEntryRefusal(n);
+        if (whyN) return res.status(400).json({ error: whyN });
+        const user = String(req.headers['x-user'] || '').trim() || 'Finance';
+        const nowIso = new Date().toISOString();
+        const rev = writeLedgerReversal(db, pc.orig, pc.reason, user, nowIso);
+        const ne = { id: `ledger_${Date.now()}_c${Math.random().toString(36).slice(2, 6)}`, date: nowIso, user, type: n.type, amount: Math.round(Number(n.amount) * 100) / 100,
+            description: n.description, fromAccount: n.fromAccount, toAccount: n.toAccount, correctionOf: pc.orig.id, correctionReason: pc.reason,
+            logs: [{ timestamp: nowIso, user, message: `Correction of ledger row ${pc.orig.id} (reversed by ${rev.id}). Reason: ${pc.reason}` }] };
+        if (n.category !== undefined && n.category !== null && n.category !== '') ne.category = n.category;
+        pc.orig.correctedBy = ne.id;
+        db.ledger.push(ne);
+        if (!writeDb(db, getDbPath(req))) return res.status(503).json({ error: 'Refused: the database cannot be written now (read-only); nothing was corrected.' });
+        return res.status(201).json({ original: pc.orig, reversal: rev, correction: ne });
+    } catch (err) {
+        res.status(500).json({ error: err.message || 'Failed to correct the ledger entry' });
     }
 });
 
@@ -10947,7 +11065,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                         ].sort((x, y) => x.t - y.t);
                         if (!allP.some(q => q.self) || allP.some(q => q.bad || !(q.a > 0) || !Number.isFinite(q.t))) return null;
                         for (let k = 1; k < allP.length; k++) if (allP[k].t - allP[k - 1].t <= 1000) return null;
-                        const gT = orderCommitmentGross(order);
+                        const gT = orderSurplusBase(order); // R36 B2
                         const run = (skip) => { let cum = 0; return allP.map(q => { if (skip && q.self) return 0; const s = Math.max(0, r2w(Math.min(q.a, cum + q.a - gT))); cum = r2w(cum + q.a); return s; }); };
                         const s0 = run(false), s1 = run(true);
                         const m = new Map();
@@ -11073,7 +11191,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     const shareOC = ocOf(shareLE, leftLE, leftOC);
                     let backSOC = 0, backSLE = 0, keepSOC = 0, keepSLE = 0, smPlan = null;
                     if (!order.blanketOrder && !order.blanketContractId && Number(order.surplusMovedToWallet) > 0) {
-                        const gross = orderCommitmentGross(order);
+                        const gross = orderSurplusBase(order); // R36 B2: amount due
                         // v1.0001223 (validator 17 G3c): the voided payment's own share leaves the left-over together with the payment, so
                         // the money still counted on the order after the void is the other payments minus the OTHER payments' left-over
                         // (left-over minus this share). Before, the whole left-over was subtracted: the surplus step kept too little, took too
@@ -11251,7 +11369,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                             if (ps.some(q => !q.x || q.x.transfer || !(Number(q.x.amount) > 0) || !Number.isFinite(q.t))) { rpWhy = 'a payment of this order is a wallet transfer'; return null; }
                             const sorted = ps.slice().sort((a, b) => (a.t - b.t) || (a.i - b.i));
                             for (let k = 1; k < sorted.length; k++) if (sorted[k].t - sorted[k - 1].t <= 1000) { rpWhy = 'two payments of this order were recorded within 1 second of each other, so their rows cannot be told apart'; return null; }
-                            const grossR = orderCommitmentGross(order);
+                            const grossR = orderSurplusBase(order); // R36 B2
                             const surOf = (skip) => {
                                 let cum = 0; const m = new Map();
                                 sorted.forEach(q => {
@@ -11688,6 +11806,11 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 }
                 break;
             }            case 'record-payment':
+                // R36 batch B2 (ERP-R36-NEGPAY): a payment is a number above 0 for every role (a negative amount took money off the
+                // order and out of Cash / Bank with no void record). A wrong payment is corrected with Void payment, then the right one.
+                { const amtP = (payload && (typeof payload.amount === 'number' || (typeof payload.amount === 'string' && payload.amount.trim() !== ''))) ? Number(payload.amount) : NaN;
+                  if (!Number.isFinite(amtP) || !(amtP > 0)) throw new Error(`Refused: the payment amount must be a number above 0 (got "${payload && payload.amount !== undefined ? String(payload.amount) : ''}"); to correct a payment use Void payment, then record the right payment.`);
+                  payload.amount = amtP; }
                 // R34 round 8 (validator 7, defect 5): a cancelled (REJECTED) PO takes no new money: its paid money already moved to the
                 // customer general wallet, a new payment would sit on a dead PO (Cash / Bank up, customer wallets not). Pay an advance
                 // into the general wallet instead.
@@ -12011,6 +12134,28 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 }
                 break;
 
+            case 'void-invoice': {
+                // R36 batch B2 (screen check, QUEUE-PLAN-R38 row 4): Finance > Orders 'Void' sent void-invoice, which no case handled
+                // ('Unknown action'), so no invoice could be voided and no reason was checked. Now: finance / management / admin only,
+                // reason required, only while the order is INVOICED with no Gov. e-invoice attached; the order goes back to the
+                // Issue Invoice stage, the voided invoice (number, L.E. figures, reason, user, time) is kept in order.voidedInvoices
+                // and the order log. Payments, wallets and ledger rows are not touched.
+                const rV = finRolesOf(req);
+                if (!(rV.some(x => ['finance', 'management', 'admin'].includes(x)) || isAdminUser(req))) throw new Error(`Refused: invoices are voided by finance / management / admin; ${user} (role ${rV.length ? rV.join(', ') : 'none'}) is refused.`);
+                const reasonV = String((payload && payload.reason) || '').trim();
+                if (!reasonV) throw new Error('Refused: a reason is required to void the invoice.');
+                if (!order.invoiceNumber) throw new Error(`Refused: order ${order.internalOrderNumber} has no issued invoice to void.`);
+                if (order.status !== OrderStatus.INVOICED) throw new Error(`Refused: the invoice of order ${order.internalOrderNumber} can be voided only while the order is INVOICED; it is now ${order.status}.`);
+                if ((order.logs || []).some(l => l && l.message && String(l.message).includes('Gov. E-Invoice Attached'))) throw new Error(`Refused: the invoice of order ${order.internalOrderNumber} has a Gov. e-invoice attached; it cannot be voided here.`);
+                const invV = order.invoiceNumber;
+                order.voidedInvoices = Array.isArray(order.voidedInvoices) ? order.voidedInvoices : [];
+                order.voidedInvoices.push({ invoiceNumber: invV, invoiceNetLE: order.invoiceNetLE, invoiceVatLE: order.invoiceVatLE, invoiceGrossLE: order.invoiceGrossLE, voidedAt: new Date().toISOString(), user, reason: reasonV });
+                ['invoiceNumber', 'invoiceCurrency', 'invoiceRate', 'invoiceNetLE', 'invoiceVatLE', 'invoiceGrossLE'].forEach(k => { delete order[k]; });
+                order.status = OrderStatus.ISSUE_INVOICE;
+                order.logs = order.logs || [];
+                order.logs.push(createAuditLog(`Invoice ${invV} voided (order back to Issue Invoice). Reason: ${reasonV}`, order.status, user));
+                break;
+            }
             case 'issue-invoice':
                 // CX16: an invoice is issued once; a repeat is refused and not logged.
                 if (order.invoiceNumber) throw new Error(`Refused: already invoiced (${order.invoiceNumber})`);

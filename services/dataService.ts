@@ -444,6 +444,23 @@ class DataService {
   async addLedgerEntry(entry: Omit<LedgerEntry, 'id'>) {
     return this.post<LedgerEntry>('ledger', entry);
   }
+  // R36 batch B2 (GAP E1): Reverse / Correct a manual ledger entry (reason required; the server decides which rows are manual)
+  async reverseLedgerEntry(id: string, reason: string) {
+    const res = await fetch(`${BACKEND_URL}/api/v1/ledger/${encodeURIComponent(id)}/reverse`, { method: 'POST', headers: this.getHeaders(), body: JSON.stringify({ reason }) });
+    if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.error || 'Reverse failed'); }
+    return res.json();
+  }
+  async correctLedgerEntry(id: string, body: { reason: string; type: 'COST' | 'ADDITION'; amount: number; description: string; fromAccount: string; toAccount: string }) {
+    const res = await fetch(`${BACKEND_URL}/api/v1/ledger/${encodeURIComponent(id)}/correct`, { method: 'POST', headers: this.getHeaders(), body: JSON.stringify(body) });
+    if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.error || 'Correct failed'); }
+    return res.json();
+  }
+  // R36 batch B2 (GAP E3): supplier payment correction = supplier refund linked to the payment (correctionOf), reason required
+  async correctSupplierPayment(supplierId: string, paymentId: string, amount: number, reason: string) {
+    const res = await fetch(`${BACKEND_URL}/api/v1/supplierRefunds`, { method: 'POST', headers: this.getHeaders(), body: JSON.stringify({ supplierId, amount, correctionOf: paymentId, reason, memo: reason }) });
+    if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.error || 'Supplier payment correction failed'); }
+    return res.json();
+  }
   async updateLedgerEntry(id: string, updates: Partial<LedgerEntry>) {
     return this.put<LedgerEntry>('ledger', id, updates);
   }
