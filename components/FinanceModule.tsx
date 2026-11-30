@@ -18,6 +18,7 @@ import { InitialBalancesView, FinancialPositionView, AccountStatusView } from '.
 import { StatementModal } from './FinanceStatement';
 import { printReport, exportReportExcel, ReportMeta, ReportTable, fileStamp, stampOf } from '../utils/reportExport';
 import { computeOperationsLog, filterOperations, opsDay, OPS_TYPES, OPS_TYPE_LABELS, OPS_DIRECTION_LABELS } from '../shared/operationsLog';
+import { voidRefusalText } from '../shared/refusalAr';
 
 // v1.0001245: status columns sort by the rank of the shown label (workflow order), not by the raw code text.
 // Unknown codes go after the known ones; an empty status stays last (sortRows keeps empty values last).
@@ -3493,7 +3494,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
       await fetchData();
       closeModals();
     } catch (e: any) {
-      setErrorMsg(e.message || "Action failed");
+      setErrorMsg(voidRefusalText(e.message || "Action failed", language)); // R36 round 3n: Arabic void refusal text on an Arabic screen
     } finally {
       setIsProcessing(false);
     }

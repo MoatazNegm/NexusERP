@@ -127,6 +127,39 @@ export const computeOperationsLog = (db, opts = {}) => {
         return ls.length > 0 && ls.every(l => String(l.status || '') === 'REJECTED');
     };
     const otherName = (e, o) => { const n = e ? String(e.customerName || '').trim() : ''; return n && n !== String(o.customerName || '').trim() ? n : ''; };
+    // R36 round 3n (LIMITS-coder-20 7D, VALIDATION-15 G1, VALIDATION-CALC-16 L1 / L2): the customer whose money a payment moved is the one
+    // its own ledger rows name (the ADDITION of its cash part, the TRANSFER of its wallet part: same payment id, else the same order and
+    // receipt written within 1 s of the payment), not the order's current customer (an accepted order edit can move the order later).
+    // Rows that name no single customer keep the order's customer.
+    const payRowsById = new Map(), payRowsOld = [];
+    ledger.forEach(e => {
+        if (!e || e.accountStatusOnly || e.walletTransfer || isVoidRow(e) || !e.orderId) return;
+        const t = String(e.type || '').toUpperCase();
+        if (t !== 'ADDITION' && t !== 'TRANSFER') return;
+        if (e.payId) { const k = String(e.payId); if (!payRowsById.has(k)) payRowsById.set(k, []); payRowsById.get(k).push(e); }
+        else if (e.receiptNumber) payRowsOld.push(e);
+    });
+    const payerName = (o, p) => {
+        let rs = p.payId ? (payRowsById.get(String(p.payId)) || []).filter(e => e.orderId === o.id) : [];
+        if (!rs.length && !p.payId) {
+            const tp = Date.parse(p.date || '');
+            rs = payRowsOld.filter(e => e.orderId === o.id && String(e.receiptNumber) === String(p.receiptNumber || '') && Math.abs(Date.parse(e.date || '') - tp) <= 1000);
+        }
+        const ns = new Set(rs.map(e => String(e.customerName || '').trim()).filter(Boolean));
+        const n = ns.size === 1 ? Array.from(ns)[0] : '';
+        return n && n !== String(o.customerName || '').trim() ? n : '';
+    };
+    // R36 round 3n (LIMITS-coder-20 7E, VALIDATION-15 G2, VALIDATION-CALC-16 L4): the REFUND rows a void wrote from a customer general wallet
+    // (the paid money of a cancelled order, or of an earlier cancel that a reopen could not take back): same order, within 1 s of the
+    // void, no other void of the order within 1 s. That part of the void left the general wallet, not the PO.
+    const SELF_RE = /^Customer (.+) \/ Self$/;
+    const voidRefunds = (o, v) => {
+        const tv = Date.parse(v.voidedAt || '');
+        if (!Number.isFinite(tv)) return [];
+        if ((Array.isArray(o.voidedPayments) ? o.voidedPayments : []).some(u => u && u !== v && Math.abs(Date.parse(u.voidedAt || '') - tv) <= 1000)) return [];
+        return ledger.filter(e => e && !e.accountStatusOnly && String(e.type || '').toUpperCase() === 'REFUND' && e.voidOfPayment && e.orderId === o.id
+            && SELF_RE.test(String(e.fromAccount || '').trim()) && Math.abs(Date.parse(e.date || '') - tv) <= 1000);
+    };
     orders.forEach(o => {
         if (!o) return;
         const fx = orderFxRate(o);
@@ -146,11 +179,12 @@ export const computeOperationsLog = (db, opts = {}) => {
             // so Total in = the money that really reached Cash / Bank.
             const wp = r2(Math.min(Math.max(0, walletByPay.has(p) ? walletByPay.get(p) : (p.receiptNumber ? (walletPart.get(`${o.id}|${p.receiptNumber}`) || 0) : 0)), Math.max(0, le)));
             const cash = r2(le - wp);
-            if (wp > 0.004) push({ id: cash > 0.004 ? `payw_${o.id}_${idx}` : `pay_${o.id}_${idx}`, date: p.date || '', type: 'WALLET_TRANSFER', direction: 'move', amount: wp, ...oBase(o),
-                fromAccount: `Customer ${o.customerName || ''} / wallet`, toAccount: poLabel(o), user: p.user || '', reference: p.receiptNumber || '',
+            const payerL = payerName(o, p); // R36 round 3n (7D)
+            if (wp > 0.004) push({ id: cash > 0.004 ? `payw_${o.id}_${idx}` : `pay_${o.id}_${idx}`, date: p.date || '', type: 'WALLET_TRANSFER', direction: 'move', amount: wp, ...oBase(o), ...(payerL ? { customerName: payerL } : {}),
+                fromAccount: `Customer ${payerL || o.customerName || ''} / wallet`, toAccount: poLabel(o), user: p.user || '', reference: p.receiptNumber || '',
                 description: `${p.memo || 'Payment'}${cur} - ${wp.toFixed(2)} L.E. paid from the customer wallet (no new money)`, paymentIndex: idx });
-            if (cash > 0.004 || wp <= 0.004) pushO(o, { id: `pay_${o.id}_${idx}`, date: p.date || '', type: 'CUSTOMER_PAYMENT', direction: 'in', amount: cash, ...oBase(o),
-                fromAccount: `Customer ${o.customerName || ''}`, toAccount: poLabel(o), user: p.user || '', reference: p.receiptNumber || '',
+            if (cash > 0.004 || wp <= 0.004) pushO(o, { id: `pay_${o.id}_${idx}`, date: p.date || '', type: 'CUSTOMER_PAYMENT', direction: 'in', amount: cash, ...oBase(o), ...(payerL ? { customerName: payerL } : {}),
+                fromAccount: `Customer ${payerL || o.customerName || ''}`, toAccount: poLabel(o), user: p.user || '', reference: p.receiptNumber || '',
                 description: (p.memo || 'Payment') + cur + (wp > 0.004 ? ` - payment ${le.toFixed(2)} L.E., of which ${wp.toFixed(2)} L.E. from the customer wallet (listed as a move); cash ${cash.toFixed(2)} L.E.` : ''), paymentIndex: idx });
         });
         (Array.isArray(o.voidedPayments) ? o.voidedPayments : []).forEach((v, i) => {
@@ -162,10 +196,22 @@ export const computeOperationsLog = (db, opts = {}) => {
             const cash = hasCash ? r2(Math.max(0, Number(v.cashLE))) : amt, wp = hasCash ? r2(Math.max(0, amt - cash)) : 0;
             const vd = String(v.voidedAt || '').slice(0, 10);
             if (cash > 0.004 || wp <= 0.004) {
-                pushO(o, { id: `vpay_${o.id}_${i}`, date: v.date || '', type: 'CUSTOMER_PAYMENT', direction: 'in', amount: cash, ...oBase(o), fromAccount: `Customer ${o.customerName || ''}`, toAccount: poLabel(o),
+                const payerV = payerName(o, v); // R36 round 3n (7D): the customer whose payment this was
+                pushO(o, { id: `vpay_${o.id}_${i}`, date: v.date || '', type: 'CUSTOMER_PAYMENT', direction: 'in', amount: cash, ...oBase(o), ...(payerV ? { customerName: payerV } : {}), fromAccount: `Customer ${payerV || o.customerName || ''}`, toAccount: poLabel(o),
                     user: '', reference: v.receiptNumber || '', description: `${v.memo || 'Payment'} - voided on ${vd}${wp > 0.004 ? ` (cash part; ${wp.toFixed(2)} L.E. was paid from the customer wallet)` : ''}`, voided: true });
-                pushO(o, { id: `void_${o.id}_${i}`, date: v.voidedAt || '', type: 'PAYMENT_VOID', direction: 'out', amount: cash, ...oBase(o), fromAccount: poLabel(o), toAccount: `Customer ${o.customerName || ''}`,
+                // R36 round 3n (7E): the part of the cash a void refunded from a customer general wallet is listed from that wallet (one row
+                // per REFUND row, naming its customer); only the rest left the PO
+                const rfs = cash > 0.004 ? voidRefunds(o, v) : [];
+                const rfT = r2(rfs.reduce((t, e) => t + (Number(e.amount) || 0), 0));
+                const useRf = rfs.length > 0 && rfT <= cash + 0.004;
+                const poPart = useRf ? r2(cash - rfT) : cash;
+                if (!useRf || poPart > 0.004) pushO(o, { id: `void_${o.id}_${i}`, date: v.voidedAt || '', type: 'PAYMENT_VOID', direction: 'out', amount: poPart, ...oBase(o), ...(payerV ? { customerName: payerV } : {}), fromAccount: poLabel(o), toAccount: `Customer ${payerV || o.customerName || ''}`,
                     user: v.user || '', reference: v.receiptNumber || '', reason: v.reason || '', description: `Payment ${v.receiptNumber || ''} voided`.replace('  ', ' ') });
+                if (useRf) rfs.forEach((e, k) => {
+                    const nm = String(e.fromAccount || '').trim().match(SELF_RE)[1].trim();
+                    pushO(o, { id: `voidg_${o.id}_${i}_${k}`, date: v.voidedAt || '', type: 'PAYMENT_VOID', direction: 'out', amount: r2(Number(e.amount) || 0), ...oBase(o), customerName: nm, fromAccount: `Customer ${nm} / Self`, toAccount: `Customer ${nm}`,
+                        user: v.user || '', reference: v.receiptNumber || '', reason: v.reason || '', description: `Payment ${v.receiptNumber || ''} voided: ${r2(Number(e.amount) || 0).toFixed(2)} L.E. refunded from the customer general wallet`.replace('  ', ' '), ledgerId: e.id });
+                });
             }
             if (wp > 0.004) {
                 // R36 round 3m (6A): the wallet that paid (the payment's own TRANSFER, by payment id) and the wallet the void gave the money
@@ -203,6 +249,28 @@ export const computeOperationsLog = (db, opts = {}) => {
         });
     });
 
+    // R36 round 3n (LIMITS-coder-20 7E, VALIDATION-CALC-16 L3): a void's display row of general-wallet money it took back as surplus
+    // ('cancel-payment on PO <n>: ... taken from Customer X / Self') went back onto that PO: the to-account is the PO (before: empty for
+    // a customer other than the order's current one, 'Bank Account' for the current one). Only when the PO is found by its number and
+    // one void of it at that time took surplus back on a live (not cancelled) order; otherwise the row keeps its own accounts.
+    const JR_RE = /^cancel-payment on PO (\S+): /;
+    const stripRej = (x) => String(x || '').trim().replace(/^(rej_\d{4}-\d{2}-\d{2}_)+/, '');
+    const journalTakeBackTo = (e) => {
+        if (!SELF_RE.test(String(e.fromAccount || '').trim()) || !(Number(e.amount) > 0)) return '';
+        const to = String(e.toAccount || '').trim();
+        if (to && to !== 'Bank Account') return '';
+        const m = String(e.description || '').match(JR_RE);
+        if (!m) return '';
+        const te = Date.parse(e.date || '');
+        const hits = [];
+        orders.forEach(o => {
+            if (!o || stripRej(o.internalOrderNumber) !== stripRej(m[1])) return;
+            (Array.isArray(o.voidedPayments) ? o.voidedPayments : []).forEach(v => {
+                if (v && Number(v.surplusBackLE) > 0.004 && Math.abs(Date.parse(v.voidedAt || '') - te) <= 1000 && !voidOnCancelled(o, v)) hits.push(o);
+            });
+        });
+        return hits.length === 1 ? poLabel(hits[0]) : '';
+    };
     ledger.forEach(e => {
         if (!e) return;
         // R36 round 2 (calc G4): a payment void that took money back from the customer general wallet (the surplus above the PO gross,
@@ -212,7 +280,8 @@ export const computeOperationsLog = (db, opts = {}) => {
             if (e.id && asoLeftOut.has(String(e.id))) return; // left out by Account Status (round 3l)
             if (e.journalAction === 'cancel-payment' || (!e.journalAction && String(e.description || '').startsWith('cancel-payment on PO '))) {
                 const oj = e.orderId ? byId.get(e.orderId) : null;
-                push({ id: `led_${e.id}`, date: e.date || '', type: 'WALLET_MOVE', direction: 'move', amount: Math.abs(r2(Number(e.amount) || 0)), fromAccount: e.fromAccount || '', toAccount: e.toAccount || '',
+                const toJ = journalTakeBackTo(e); // R36 round 3n (7E)
+                push({ id: `led_${e.id}`, date: e.date || '', type: 'WALLET_MOVE', direction: 'move', amount: Math.abs(r2(Number(e.amount) || 0)), fromAccount: e.fromAccount || '', toAccount: toJ || e.toAccount || '',
                     user: e.user || '', reference: e.id || '', description: e.description || 'Payment void: wallet money taken back', customerName: e.customerName || (oj ? oj.customerName : '') || '',
                     ...(oj ? oBase(oj) : {}), ledgerId: e.id });
             }
