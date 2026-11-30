@@ -31,8 +31,31 @@ const BACKEND_URL = import.meta.env.VITE_BACKEND_URL || '';
 // v1.0001242: the per-browser model speed history the AI callers record (same key as OrderManagement / AIAssistant).
 export const AI_MODEL_BENCHMARK_KEY = 'nexus_ocr_model_benchmarks_v2';
 
+// v1.0001262 (R36 sign-in batch): the server accepts only a signed-in session (cookie set by /api/v1/login) or an API
+// key; the x-user header alone is refused. When the server says the session is gone (401 with x-sign-in-required,
+// e.g. after a server restart or a sign-in as another user in another tab), drop the saved user and show the sign-in page.
+if (typeof window !== 'undefined' && !(window as any).__nexusSignInGuard) {
+  (window as any).__nexusSignInGuard = true;
+  const originalFetch = window.fetch.bind(window);
+  window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+    const res = await originalFetch(input, init);
+    if (res.status === 401 && res.headers.get('x-sign-in-required') === '1' && localStorage.getItem('nexus_user')) {
+      localStorage.removeItem('nexus_user');
+      window.location.reload();
+    }
+    return res;
+  };
+}
+
 class DataService {
   private appStartTime = Date.now();
+
+  // v1.0001262: ends the server session (the cookie is cleared by the server).
+  async signOut(): Promise<void> {
+    try {
+      await fetch(`${BACKEND_URL}/api/v1/logout`, { method: 'POST' });
+    } catch { /* signing out locally still works */ }
+  }
 
   private getAppOrigin(): string {
     if (typeof window === 'undefined') return '';
