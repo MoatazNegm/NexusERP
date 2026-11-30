@@ -12140,13 +12140,15 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 // reason required, only while the order is INVOICED with no Gov. e-invoice attached; the order goes back to the
                 // Issue Invoice stage, the voided invoice (number, L.E. figures, reason, user, time) is kept in order.voidedInvoices
                 // and the order log. Payments, wallets and ledger rows are not touched.
+                // (B2b, validation B2-1 G2: a Gov. e-invoice counts as attached when the order holds einvoiceFile OR the log line, the same test
+                // as the e-invoice check of the other order actions)
                 const rV = finRolesOf(req);
                 if (!(rV.some(x => ['finance', 'management', 'admin'].includes(x)) || isAdminUser(req))) throw new Error(`Refused: invoices are voided by finance / management / admin; ${user} (role ${rV.length ? rV.join(', ') : 'none'}) is refused.`);
                 const reasonV = String((payload && payload.reason) || '').trim();
                 if (!reasonV) throw new Error('Refused: a reason is required to void the invoice.');
                 if (!order.invoiceNumber) throw new Error(`Refused: order ${order.internalOrderNumber} has no issued invoice to void.`);
                 if (order.status !== OrderStatus.INVOICED) throw new Error(`Refused: the invoice of order ${order.internalOrderNumber} can be voided only while the order is INVOICED; it is now ${order.status}.`);
-                if ((order.logs || []).some(l => l && l.message && String(l.message).includes('Gov. E-Invoice Attached'))) throw new Error(`Refused: the invoice of order ${order.internalOrderNumber} has a Gov. e-invoice attached; it cannot be voided here.`);
+                if (Boolean(order.einvoiceFile) || (order.logs || []).some(l => l && l.message && String(l.message).includes('Gov. E-Invoice Attached'))) throw new Error(`Refused: the invoice of order ${order.internalOrderNumber} has a Gov. e-invoice attached; it cannot be voided here.`);
                 const invV = order.invoiceNumber;
                 order.voidedInvoices = Array.isArray(order.voidedInvoices) ? order.voidedInvoices : [];
                 order.voidedInvoices.push({ invoiceNumber: invV, invoiceNetLE: order.invoiceNetLE, invoiceVatLE: order.invoiceVatLE, invoiceGrossLE: order.invoiceGrossLE, voidedAt: new Date().toISOString(), user, reason: reasonV });

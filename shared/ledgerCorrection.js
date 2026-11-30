@@ -13,7 +13,7 @@
 //  - its category is not one the app's money actions write (customer payment / advance / refund / reversal, account transfer,
 //    withholding, supplier payment / refund, tax settlement / payment, opening balance);
 //  - neither account is a customer, supplier, tax or payable account (labels "Customer ...", "Supplier ...", "Accounts Payable",
-//    "Customer Deposit", any label holding "tax" or the Arabic word for tax).
+//    "Customer Deposit", any label holding "tax" or the Arabic word for tax in either form, ضريب- or ضرائب).
 // Customer payments are corrected with Void payment on the order, supplier payments with the supplier payment correction, tax
 // rows on the tax screen; the refusal says which.
 
@@ -28,7 +28,10 @@ const accountKind = (label) => {
     const low = l.toLowerCase();
     if (low.startsWith('customer ')) return 'customer';
     if (low.startsWith('supplier ') || low === 'accounts payable') return 'supplier';
-    if (low.includes('tax') || l.includes('ضريب')) return 'tax';
+    // B2b (validation B2-1, G1): the Arabic tax word has a singular stem (ضريب-) and a broken plural (ضرائب) that does not contain it;
+    // the app's own tax-authority label 'مصلحة الضرائب' and the VAT formula (tax paid = COST whose to-account holds 'tax' or 'ضرائب')
+    // use the plural, so both forms are tax accounts here.
+    if (low.includes('tax') || l.includes('ضريب') || l.includes('ضرائب')) return 'tax';
     return null;
 };
 const typeOf = (e) => String((e && e.type) || '').toUpperCase();
