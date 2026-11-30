@@ -4,10 +4,35 @@
 const RE_MANY = /^Refused: voiding payment (\S+) of PO (\S+) takes back ([\d.,]+) L\.E\. from a customer general wallet, but this order moved money to the general wallets of more than one customer/;
 const RE_SHORT = /^Refused: voiding payment (\S+) of PO (\S+) takes back ([\d.,]+) L\.E\. from the general wallet of customer (.+) \(this order's own rows put that money there\), but that wallet holds only ([\d.,]+) L\.E\. now\./;
 
+// R36 round 3o (LIMITS-coder-21 7A, 7B): the refusal names WHY the order's rows could not tie the money ('... whose money that is - WHY.')
+const WHY_AR = [
+    [/^an earlier void of this order \(receipt (\S+)\) took money back from customer general wallets and its record does not say how much came from which customer$/, (r) => `إلغاء سابق لدفعة على هذا الأمر (الإيصال ${r[1]}) استرد أموالاً من المحافظ العامة للعملاء ولا يبيّن سجله كم استُرد من كل عميل`],
+    [/^money that an earlier cancel of this order left in a customer general wallet is involved$/, () => 'توجد أموال تركها إلغاء سابق لهذا الأمر في المحفظة العامة لعميل'],
+    [/^the order is a blanket contract or a call-off$/, () => 'الأمر عقد إطاري أو طلب سحب منه'],
+    [/^the order is in a foreign currency$/, () => 'الأمر بعملة أجنبية وليس بالجنيه المصري'],
+    [/^the payment was paid \(partly\) from a customer wallet and the order is cancelled$/, () => 'الدفعة دُفعت كلها أو بعضها من محفظة العميل والأمر ملغى'],
+    [/^a payment of this order is a wallet transfer$/, () => 'إحدى دفعات هذا الأمر تحويل بين المحافظ'],
+    [/^two payments of this order were recorded within 1 second of each other, so their rows cannot be told apart$/, () => 'سُجّلت دفعتان على هذا الأمر بفارق أقل من ثانية، فلا يمكن التمييز بين سجلاتهما'],
+    [/^the surplus rows of one payment name more than one customer$/, () => 'سجلات الفائض لدفعة واحدة تذكر أكثر من عميل'],
+    [/^a payment's own surplus row does not match what the order's payments give it$/, () => 'سجل الفائض الخاص بإحدى الدفعات لا يطابق ما تعطيه لها دفعات الأمر'],
+    [/^the surplus the order records does not match its payments$/, () => 'الفائض المسجل على الأمر لا يطابق دفعاته'],
+    [/^a customer holds less of this order's money than its payments' surplus$/, () => 'يحتفظ عميل من أموال هذا الأمر بأقل من فائض دفعاته'],
+    [/^the paid money the cancel moved is not tied to one customer$/, () => 'الأموال المدفوعة التي حوّلها الإلغاء غير مرتبطة بعميل واحد'],
+    [/^a customer holds money of this order that no payment's surplus explains$/, () => 'يحتفظ عميل بأموال من هذا الأمر لا يفسرها فائض أي دفعة'],
+    [/^the parts do not add up to what the void takes back$/, () => 'الأجزاء لا تساوي ما يسترده الإلغاء'],
+];
+const RE_WHY = /so its rows do not say whose money that is - (.+?)\. Nothing was voided\./;
+const whyArabic = (s) => {
+    const w = s.match(RE_WHY);
+    if (!w) return '';
+    for (const [re, f] of WHY_AR) { const r = w[1].match(re); if (r) return ` - ${f(r)}`; }
+    return '';
+};
+
 export const arabicVoidRefusal = (msg) => {
     const s = String(msg || '');
     let m = s.match(RE_MANY);
-    if (m) return `مرفوض: إلغاء الدفعة ${m[1]} على أمر الشراء ${m[2]} يسترد ${m[3]} ج.م من المحفظة العامة لعميل، لكن هذا الأمر حوّل أموالاً إلى المحافظ العامة لأكثر من عميل (نُقل إلى عميل آخر)، ولا تبيّن سجلاته لمن هذه الأموال. لم يُلغَ شيء. أعد الأمر إلى العميل الذي يملك هذه الأموال، أو اطلب من المالية تسويتها بتحويل بين المحافظ أولاً.`;
+    if (m) return `مرفوض: إلغاء الدفعة ${m[1]} على أمر الشراء ${m[2]} يسترد ${m[3]} ج.م من المحفظة العامة لعميل، لكن هذا الأمر حوّل أموالاً إلى المحافظ العامة لأكثر من عميل (نُقل إلى عميل آخر)، ولا تبيّن سجلاته لمن هذه الأموال${whyArabic(s)}. لم يُلغَ شيء. أعد الأمر إلى العميل الذي يملك هذه الأموال، أو اطلب من المالية تسويتها بتحويل بين المحافظ أولاً.`;
     m = s.match(RE_SHORT);
     if (m) return `مرفوض: إلغاء الدفعة ${m[1]} على أمر الشراء ${m[2]} يسترد ${m[3]} ج.م من المحفظة العامة للعميل ${m[4]} (سجلات هذا الأمر نفسها وضعت هذه الأموال هناك)، لكن هذه المحفظة لا تحتوي الآن إلا على ${m[5]} ج.م. لم يُلغَ شيء. أضف المبلغ الناقص إلى هذه المحفظة أولاً، أو اطلب من المالية تصحيح الدفعة بطريقة أخرى.`;
     return null;

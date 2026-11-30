@@ -207,9 +207,11 @@ export const computeOperationsLog = (db, opts = {}) => {
                 const poPart = useRf ? r2(cash - rfT) : cash;
                 if (!useRf || poPart > 0.004) pushO(o, { id: `void_${o.id}_${i}`, date: v.voidedAt || '', type: 'PAYMENT_VOID', direction: 'out', amount: poPart, ...oBase(o), ...(payerV ? { customerName: payerV } : {}), fromAccount: poLabel(o), toAccount: `Customer ${payerV || o.customerName || ''}`,
                     user: v.user || '', reference: v.receiptNumber || '', reason: v.reason || '', description: `Payment ${v.receiptNumber || ''} voided`.replace('  ', ' ') });
+                // R36 round 3o (LIMITS-coder-21 7C): the money leaves the holder's general wallet (from-account and customer: the holder),
+                // but it is the voided payment's cash, so it goes back to the customer who paid it (to-account: the payer, as on the PO row)
                 if (useRf) rfs.forEach((e, k) => {
                     const nm = String(e.fromAccount || '').trim().match(SELF_RE)[1].trim();
-                    pushO(o, { id: `voidg_${o.id}_${i}_${k}`, date: v.voidedAt || '', type: 'PAYMENT_VOID', direction: 'out', amount: r2(Number(e.amount) || 0), ...oBase(o), customerName: nm, fromAccount: `Customer ${nm} / Self`, toAccount: `Customer ${nm}`,
+                    pushO(o, { id: `voidg_${o.id}_${i}_${k}`, date: v.voidedAt || '', type: 'PAYMENT_VOID', direction: 'out', amount: r2(Number(e.amount) || 0), ...oBase(o), customerName: nm, fromAccount: `Customer ${nm} / Self`, toAccount: `Customer ${payerV || o.customerName || nm}`,
                         user: v.user || '', reference: v.receiptNumber || '', reason: v.reason || '', description: `Payment ${v.receiptNumber || ''} voided: ${r2(Number(e.amount) || 0).toFixed(2)} L.E. refunded from the customer general wallet`.replace('  ', ' '), ledgerId: e.id });
                 });
             }

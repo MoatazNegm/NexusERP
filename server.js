@@ -10865,6 +10865,11 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 // 'Customer X / Self' -> PO (reopen), per customer named on them. One such customer other than the current one: that
                 // customer; none, or only the current one: the current customer as before; more than one: 'many' (the void is refused only
                 // when it would take money back, because the rows do not say whose money that is).
+                // R36 round 3o (LIMITS-coder-21 7A, 7B): what EARLIER voids of this order already took back from each customer's general
+                // wallet (vTBv, computed below). The holder net of the order's own move rows is taken net of that, so a customer whose
+                // part an earlier void already took back no longer counts as holding it (before: a second void on the same moved order
+                // saw the old holder and was refused, or took too much from one customer).
+                let vTBv = null;
                 const vHolder = (oH, nearT) => {
                     const curH = String((oH && oH.customerName) || '').trim();
                     const netH = new Map();
@@ -10882,11 +10887,79 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                         if (a1 && b1) netH.set(b1[1].trim(), r2w((netH.get(b1[1].trim()) || 0) + (Number(e.amount) || 0)));
                         else if (a2 && b2) netH.set(a2[1].trim(), r2w((netH.get(a2[1].trim()) || 0) - (Number(e.amount) || 0)));
                     });
+                    if (nearT === undefined && oH === order && vTBv && vTBv.sure) vTBv.by.forEach((a, nm) => netH.set(nm, r2w((netH.get(nm) || 0) - a)));
                     const posH = Array.from(netH.entries()).filter(([, v]) => v > 0.004).map(([k]) => k);
                     if (!posH.length || (posH.length === 1 && posH[0] === curH)) return { cust: null, many: false, amt: posH.length ? netH.get(posH[0]) : 0, cur: true };
                     if (posH.length === 1) { const cH = (db.customers || []).find(c => c && String(c.name || '').trim() === posH[0]) || null; return { cust: cH, many: false, amt: netH.get(posH[0]) }; }
                     return { cust: null, many: true, nets: posH.map(k => [k, netH.get(k)]) };
                 };
+                // R36 round 3o: the earlier voids' take-backs per customer. (1) REFUND rows of this order's voids out of 'Customer X / Self'
+                // (a void on a cancelled order, or of an earlier cancel's left money): exact, the row names the wallet. (2) The surplus a void
+                // took back on an order that was not cancelled writes no ledger row: from this version on the void record says per customer
+                // (genBackRule 1, genBackBy); for a record of an earlier version it is worked out by the same replay rule at the void's own
+                // time, only when that void was the FIRST void of the order that took money back (its rows were then untouched, so the
+                // earlier version's choice equals the replay). Otherwise (a later such void, a void record of an older version without
+                // its link, left money or a blanket close) 'sure' is false: nothing is guessed, a take-back from two or more holders is refused.
+                vTBv = (() => {
+                    const by = new Map(); let any = false, sure = true, rcpt = '';
+                    const add = (nm, a) => { if (!nm || !(Math.abs(Number(a) || 0) > 0.004)) return; by.set(nm, r2w((by.get(nm) || 0) + (Number(a) || 0))); any = true; };
+                    const SELF_V = /^Customer (.+) \/ Self$/;
+                    const vpsT = (Array.isArray(order.voidedPayments) ? order.voidedPayments : []).filter(Boolean);
+                    const tOf = (x) => Date.parse((x && x.voidedAt) || '');
+                    const rfAll = (db.ledger || []).filter(e => e && !e.accountStatusOnly && String(e.type || '').toUpperCase() === 'REFUND' && e.voidOfPayment && e.orderId === order.id && SELF_V.test(String(e.fromAccount || '').trim()));
+                    rfAll.forEach(e => add(String(e.fromAccount || '').trim().match(SELF_V)[1].trim(), Number(e.amount) || 0));
+                    const unsure = (v) => { sure = false; if (!rcpt) rcpt = String((v && v.receiptNumber) || '-'); };
+                    // the replay at the earlier void's own time: the payments on the order then (still there, or voided at or after it)
+                    const splitAt = (v, amt) => {
+                        if (orderFx(order) !== 1) return null;
+                        const tv = tOf(v);
+                        const allP = [
+                            ...(order.payments || []).filter(p => p && Date.parse(p.date || '') < tv).map(p => ({ a: Number(p.amount) || 0, t: Date.parse(p.date || ''), self: false, bad: Boolean(p.transfer) })),
+                            ...vpsT.filter(u => tOf(u) >= tv && Date.parse(u.date || '') < tv).map(u => ({ a: Number(u.amount) || 0, t: Date.parse(u.date || ''), self: u === v, bad: false }))
+                        ].sort((x, y) => x.t - y.t);
+                        if (!allP.some(q => q.self) || allP.some(q => q.bad || !(q.a > 0) || !Number.isFinite(q.t))) return null;
+                        for (let k = 1; k < allP.length; k++) if (allP[k].t - allP[k - 1].t <= 1000) return null;
+                        const gT = orderCommitmentGross(order);
+                        const run = (skip) => { let cum = 0; return allP.map(q => { if (skip && q.self) return 0; const s = Math.max(0, r2w(Math.min(q.a, cum + q.a - gT))); cum = r2w(cum + q.a); return s; }); };
+                        const s0 = run(false), s1 = run(true);
+                        const m = new Map();
+                        for (let k = 0; k < allP.length; k++) {
+                            const h = vHolder(order, allP[k].t);
+                            if (h.many) return null;
+                            const amtH = Number(h.amt) || 0;
+                            if (s0[k] > 0.004 ? Math.abs(amtH - s0[k]) > 0.01 : Math.abs(amtH) > 0.01) return null;
+                            const d = r2w(s0[k] - s1[k]);
+                            if (d > 0.004) {
+                                const nm = h.cust ? String(h.cust.name || '').trim() : (h.cur && amtH > 0.004 ? String(order.customerName || '').trim() : '');
+                                if (!nm) return null;
+                                m.set(nm, r2w((m.get(nm) || 0) + d));
+                            }
+                        }
+                        if (Math.abs(r2w(Array.from(m.values()).reduce((t, x) => t + x, 0)) - amt) > 0.01) return null;
+                        return Array.from(m.entries());
+                    };
+                    let earlierTook = false;
+                    vpsT.slice().sort((x, y) => tOf(x) - tOf(y)).forEach(v => {
+                        const rows = rfAll.filter(e => Math.abs(Date.parse(e.date || '') - tOf(v)) <= 1000);
+                        const sb = Number(v.surplusBackLE) || 0, lb = Number(v.leftBackLE) || 0, cb = Number(v.closeTakeBackLE) || 0;
+                        let took = rows.length > 0;
+                        if (v.genBackRule === 1) {
+                            Object.entries(v.genBackBy || {}).forEach(([nm, a]) => { if (Math.abs(Number(a) || 0) > 0.004) { add(nm, a); took = true; } });
+                        } else if (sb > 0.004 || lb > 0.004 || cb > 0.004 || rows.length) {
+                            const linked = Boolean(v.payId) || (v.cancelCreditBackLE !== undefined && v.cancelCreditBackLE !== null);
+                            const onCancelled = (Number(v.cancelCreditBackLE) || 0) > 0.004 || (rows.length > 0 && !(lb > 0.004));
+                            const rowless = onCancelled ? 0 : sb;
+                            if (!linked || lb > 0.004 || cb > 0.004 || !Number.isFinite(tOf(v))) unsure(v);
+                            else if (rowless > 0.004) {
+                                const sp = earlierTook ? null : splitAt(v, rowless);
+                                if (!sp) unsure(v); else sp.forEach(([nm, a]) => add(nm, a));
+                            }
+                            if (rowless > 0.004) took = true;
+                        }
+                        if (took) earlierTook = true;
+                    });
+                    return { by, any, sure, rcpt };
+                })();
                 const vHold = vHolder(order);
                 const accStBeforeX = new Map(); // the other customers whose wallets this void changes: their Account Status journal
                 [vPayerOther ? vPayer.cust : null, vHold.cust].forEach(c => { if (c && !accStBeforeX.has(c.name)) accStBeforeX.set(c.name, accStJournalSnapshot(db, c.name)); });
@@ -11100,7 +11173,9 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     // to the paying customer first lets the void run as on an order that never moved.
                     // two or more customers hold this order's moved money: a take-back that is only surplus and fits the surplus that the
                     // voided payment's OWN request moved is taken from the customer that move credited (the payment's own surplus)
-                    if (vHold.many && needG > 0.004 && !vp.movedPath && !(vp.fromL > 0.004)) {
+                    // R36 round 3o (LIMITS-coder-21 7B): not after an earlier void took money back from this order's holders: the payment's
+                    // own surplus row then still shows what it moved at payment time, not what it holds now (the replay below decides)
+                    if (vHold.many && needG > 0.004 && !vp.movedPath && !(vp.fromL > 0.004) && !(vTBv && vTBv.any)) {
                         const ownS = vHolder(order, Date.parse(vp.pv.date || ''));
                         if (!ownS.many && (ownS.cust || ownS.cur) && Number(ownS.amt) >= needG - 0.004) {
                             vHold.many = false; vHold.cust = ownS.cust;
@@ -11131,13 +11206,23 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     // and on a cancelled order the rest of the cash part comes from the customer the cancel credited. Taken only when the
                     // order's own rows tie every part to one customer: replay surplus = stored surplus = the rows of each payment, the cancel
                     // credit = the rows of one customer, the parts add up to what the void takes back. Otherwise the refusal below stays.
-                    if (vHold.many && needG > 0.004 && !(vp.fromL > 0.004) && !(vp.leftLE > 0.004) && !vp.perPay && !vp.smPlan && !closedTakeBack
-                        && orderFx(order) === 1 && !order.blanketOrder && !order.blanketContractId && !(vp.movedPath && vp.w > 0.004)) {
+                    // R36 round 3o (LIMITS-coder-21 7A, 7B): the refusal below says WHY the replay could not tie the money (rpWhy)
+                    let rpWhy = '';
+                    if (vHold.many && needG > 0.004) {
+                        if (vTBv && vTBv.any && !vTBv.sure) rpWhy = `an earlier void of this order (receipt ${vTBv.rcpt}) took money back from customer general wallets and its record does not say how much came from which customer`;
+                        else if (vp.fromL > 0.004 || vp.leftLE > 0.004 || vp.perPay || vp.smPlan) rpWhy = 'money that an earlier cancel of this order left in a customer general wallet is involved';
+                        else if (closedTakeBack || order.blanketOrder || order.blanketContractId) rpWhy = 'the order is a blanket contract or a call-off';
+                        else if (orderFx(order) !== 1) rpWhy = 'the order is in a foreign currency';
+                        else if (vp.movedPath && vp.w > 0.004) rpWhy = 'the payment was paid (partly) from a customer wallet and the order is cancelled';
+                    }
+                    if (vHold.many && needG > 0.004 && !rpWhy) {
+                        const tbAny = Boolean(vTBv && vTBv.any);
+                        const WHY_ROWS = "a payment's own surplus row does not match what the order's payments give it";
                         const rp = (() => {
                             const ps = (order.payments || []).map((x, i) => ({ x, i, t: Date.parse((x && x.date) || '') }));
-                            if (ps.some(q => !q.x || q.x.transfer || !(Number(q.x.amount) > 0) || !Number.isFinite(q.t))) return null;
+                            if (ps.some(q => !q.x || q.x.transfer || !(Number(q.x.amount) > 0) || !Number.isFinite(q.t))) { rpWhy = 'a payment of this order is a wallet transfer'; return null; }
                             const sorted = ps.slice().sort((a, b) => (a.t - b.t) || (a.i - b.i));
-                            for (let k = 1; k < sorted.length; k++) if (sorted[k].t - sorted[k - 1].t <= 1000) return null; // rows of two payments within 1 s cannot be told apart
+                            for (let k = 1; k < sorted.length; k++) if (sorted[k].t - sorted[k - 1].t <= 1000) { rpWhy = 'two payments of this order were recorded within 1 second of each other, so their rows cannot be told apart'; return null; }
                             const grossR = orderCommitmentGross(order);
                             const surOf = (skip) => {
                                 let cum = 0; const m = new Map();
@@ -11155,37 +11240,38 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                             for (const q of sorted) {
                                 const s = s0.get(q.i);
                                 const h = vHolder(order, q.t);
-                                if (h.many) return null;
+                                if (h.many) { rpWhy = 'the surplus rows of one payment name more than one customer'; return null; }
                                 const amtH = Number(h.amt) || 0;
+                                // after an earlier void the row still shows what the payment moved then; what it holds now can only be less
                                 if (s > 0.004) {
                                     const nm = h.cust ? String(h.cust.name || '').trim() : (h.cur && amtH > 0.004 ? curN : '');
-                                    if (!nm || Math.abs(amtH - s) > 0.01) return null;
+                                    if (!nm || (tbAny ? amtH < s - 0.01 : Math.abs(amtH - s) > 0.01)) { rpWhy = WHY_ROWS; return null; }
                                     holderS.set(q.i, nm); surBy.set(nm, r2w((surBy.get(nm) || 0) + s));
-                                } else if (Math.abs(amtH) > 0.01) return null;
+                                } else if (Math.abs(amtH) > 0.01 && !tbAny) { rpWhy = WHY_ROWS; return null; }
                                 sumS = r2w(sumS + s);
                             }
-                            if (Math.abs(sumS - (Number(order.surplusMovedToWallet) || 0)) > 0.01) return null;
+                            if (Math.abs(sumS - (Number(order.surplusMovedToWallet) || 0)) > 0.01) { rpWhy = 'the surplus the order records does not match its payments'; return null; }
                             const nets = new Map(vHold.nets || []);
                             const credBy = new Map();
                             for (const nm of new Set([...nets.keys(), ...surBy.keys()])) {
                                 const c = r2w((nets.get(nm) || 0) - (surBy.get(nm) || 0));
-                                if (c < -0.01) return null;
+                                if (c < -0.01) { rpWhy = 'a customer holds less of this order\'s money than its payments\' surplus'; return null; }
                                 if (c > 0.004) credBy.set(nm, c);
                             }
                             const credT = r2w(Array.from(credBy.values()).reduce((t, v) => t + v, 0));
-                            if (vp.rejected ? Math.abs(credT - (Number(vp.creditLE) || 0)) > 0.01 : credT > 0.01) return null;
+                            if (vp.rejected ? Math.abs(credT - (Number(vp.creditLE) || 0)) > 0.01 : credT > 0.01) { rpWhy = vp.rejected ? 'the paid money the cancel moved is not tied to one customer' : 'a customer holds money of this order that no payment\'s surplus explains'; return null; }
                             const surM = new Map();
                             sorted.forEach(q => { const d = r2w(s0.get(q.i) - s1.get(q.i)); if (d > 0.004) surM.set(holderS.get(q.i), r2w((surM.get(holderS.get(q.i)) || 0) + d)); });
                             const sur = Array.from(surM.entries());
-                            if (Math.abs(r2w(sur.reduce((t, [, a]) => t + a, 0)) - (Number(vp.backSLE) || 0)) > 0.01) return null;
+                            if (Math.abs(r2w(sur.reduce((t, [, a]) => t + a, 0)) - (Number(vp.backSLE) || 0)) > 0.01) { rpWhy = 'the parts do not add up to what the void takes back'; return null; }
                             const restT = r2w(needG - (Number(vp.backSLE) || 0));
                             let rest = [];
                             if (restT > 0.004) {
-                                if (!vp.movedPath || credBy.size !== 1) return null;
+                                if (!vp.movedPath || credBy.size !== 1) { rpWhy = 'the paid money the cancel moved is not tied to one customer'; return null; }
                                 const [cn, ca] = Array.from(credBy.entries())[0];
                                 const paidAfter = r2w(sorted.filter(q => q.i !== payload.index).reduce((t, q) => t + (Number(q.x.amount) || 0), 0));
                                 const credAfter = r2w(paidAfter - Array.from(s1.values()).reduce((t, v) => t + v, 0));
-                                if (Math.abs(r2w(ca - credAfter) - restT) > 0.01 || restT > ca + 0.004) return null;
+                                if (Math.abs(r2w(ca - credAfter) - restT) > 0.01 || restT > ca + 0.004) { rpWhy = 'the parts do not add up to what the void takes back'; return null; }
                                 rest = [[cn, restT]];
                             }
                             return { sur, rest };
@@ -11211,7 +11297,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                         }
                     }
                     if ((vHold.many && needG > 0.004) || (closedTakeBack && closedTakeBack.many)) {
-                        throw new Error(`Refused: voiding payment ${vp.pv.receiptNumber || payload.index} of PO ${order.internalOrderNumber} takes back ${r2w(needG + (closedTakeBack ? closedTakeBack.backLE : 0)).toFixed(2)} L.E. from a customer general wallet, but this order moved money to the general wallets of more than one customer (it was moved to another customer), so its rows do not say whose money that is. Nothing was voided. Move the order back to the customer that holds that money, or ask finance to settle it with a wallet transfer first.`);
+                        throw new Error(`Refused: voiding payment ${vp.pv.receiptNumber || payload.index} of PO ${order.internalOrderNumber} takes back ${r2w(needG + (closedTakeBack ? closedTakeBack.backLE : 0)).toFixed(2)} L.E. from a customer general wallet, but this order moved money to the general wallets of more than one customer (it was moved to another customer), so its rows do not say whose money that is${rpWhy ? ` - ${rpWhy}` : ''}. Nothing was voided. Move the order back to the customer that holds that money, or ask finance to settle it with a wallet transfer first.`);
                     }
                     if (needG > 0.004 && !vHold.split) {
                         const custG = vHold.cust || (db.customers || []).find(c => c.name === order.customerName); // R36 round 3m (6A)
@@ -11262,11 +11348,18 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 order.payments.splice(payload.index, 1);
                 order.voidedPayments = Array.isArray(order.voidedPayments) ? order.voidedPayments : [];
                 order.voidedPayments.push({ receiptNumber: removed.receiptNumber || null, date: removed.date || order.orderDate || null, memo: removed.memo || null, amount: Number(removed.amount) || 0, amountLE: r2w(vPlan.pvLE), cashLE: r2w(vPlan.c), walletLE: r2w(vPlan.w), voidedAt: new Date().toISOString(), user, reason: payload.reason || 'Correction', surplusBackLE: 0, cancelCreditBackLE: 0, leftBackLE: 0, idRule: 1, ...(removed.payId ? { payId: removed.payId } : {}), ...(removed.walletBuckets && typeof removed.walletBuckets === 'object' && Object.keys(removed.walletBuckets).length ? { payBuckets: { ...removed.walletBuckets } } : {}) }); // R36 round 2: surplusBackLE / closeTakeBackLE set below; round 3 fix (C3-G1): cancelCreditBackLE too; round 3c (V4-G1): leftBackLE too
+                // R36 round 3o (LIMITS-coder-21 7A, 7B): the general-wallet money this void takes back WITHOUT a ledger row of its own (the
+                // surplus step outside a cancelled order, a blanket close take-back), per customer, kept on the void record (genBackRule 1,
+                // genBackBy). A later void of the same order reads it to know what each customer still holds of this order's money.
+                const vGenBy = {};
+                { const vpG = order.voidedPayments[order.voidedPayments.length - 1]; if (vpG) { vpG.genBackRule = 1; vpG.genBackBy = vGenBy; } }
+                const genAdd = (cG, a) => { const nm = String((cG && cG.name) || '').trim(); if (!nm || !(Math.abs(Number(a) || 0) > 0.004)) return; vGenBy[nm] = r2w((Number(vGenBy[nm]) || 0) + (Number(a) || 0)); };
                 if (closedTakeBack) {
                     const { rootC, custC, backLE, keepLE, keepOC } = closedTakeBack;
                     custC.walletBalances = custC.walletBalances || {};
                     custC.walletBalances[SELF_WALLET_KEY] = r2w((Number(custC.walletBalances[SELF_WALLET_KEY]) || 0) - backLE);
                     custC.walletBalance = r2w((Number(custC.walletBalance) || 0) - backLE);
+                    genAdd(custC, backLE);
                     rootC.surplusMovedToWallet = keepOC;
                     rootC.surplusMovedToWalletLE = keepLE;
                     // R36 round 2 (calc G1): the close overpayment this void took back, dated by the void (customer statement row)
@@ -11291,6 +11384,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 // R34 round 5 (item 4): in L.E. the surplus kept is what the PO still holds above its gross in L.E.
                 if (vPlan.backSOC > 0.004 && custT) {
                     if (vHold.split) vHold.split.forEach(([cS, a]) => takeGeneral(a, cS)); else takeGeneral(vPlan.backSLE); // R36 round 3m (6A)
+                    if (!vPlan.movedPath) { if (vHold.split) vHold.split.forEach(([cS, a]) => genAdd(cS || custT, a)); else genAdd(custT, vPlan.backSLE); } // R36 round 3o
                     // R36 round 2 (calc G1): the surplus this void took back from the general wallet, dated by the void (customer statement row)
                     { const vpS = order.voidedPayments[order.voidedPayments.length - 1]; if (vpS) vpS.surplusBackLE = r2w((Number(vpS.surplusBackLE) || 0) + vPlan.backSLE); }
                     order.surplusMovedToWallet = vPlan.keepSOC;
