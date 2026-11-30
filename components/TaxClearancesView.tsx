@@ -2,6 +2,7 @@ import React, { useState, useMemo } from 'react';
 import { isInternalStockOrder } from '../shared/orderMoney';
 import { CustomerOrder, Customer, Supplier, LedgerEntry, OrderStatus } from '../types';
 import { dataService } from '../services/dataService';
+import { MoneyAccountSelect, useMoneyAccounts, moneyAccountMissingText } from './TreasuryBankView'; // R36 B3
 import { useTableSort, SortTh, sortRows, asDate } from './useTableSort';
 
 export interface TaxClearancesViewProps {
@@ -83,7 +84,8 @@ export const TaxClearancesView: React.FC<TaxClearancesViewProps> = ({
   const [payAmount, setPayAmount] = useState<string>('');
   const [payDate, setPayDate] = useState<string>(new Date().toISOString().split('T')[0]);
   const [payReceiptNo, setPayReceiptNo] = useState<string>('');
-  const [payFromAccount, setPayFromAccount] = useState<string>('Cash/Bank');
+  const [payFromAccount, setPayFromAccount] = useState<string>(''); // R36 B3: a money account id
+  const { list: moneyAccounts } = useMoneyAccounts();
   const [payMemo, setPayMemo] = useState<string>('');
   const [payReceiptFile, setPayReceiptFile] = useState<File | null>(null);
   const [isSubmittingPayment, setIsSubmittingPayment] = useState(false);
@@ -414,6 +416,8 @@ export const TaxClearancesView: React.FC<TaxClearancesViewProps> = ({
       return;
     }
 
+    if (!payFromAccount) { setPaymentModalError(moneyAccountMissingText(language === 'ar')); return; }
+    const payMa = (moneyAccounts || []).find(a => a.id === payFromAccount);
     setIsSubmittingPayment(true);
     setPaymentModalError(null);
     try {
@@ -430,8 +434,9 @@ export const TaxClearancesView: React.FC<TaxClearancesViewProps> = ({
         payMemo.trim() || (language === 'ar' ? 'سداد لمصلحة الضرائب المصرية' : 'Tax Authority Settlement'),
         payDate,
         payReceiptNo.trim() || undefined,
-        payFromAccount,
-        receiptFilePath
+        payMa ? payMa.name : 'Cash/Bank',
+        receiptFilePath,
+        payFromAccount
       );
 
       setShowPaymentModal(false);
@@ -1632,16 +1637,8 @@ export const TaxClearancesView: React.FC<TaxClearancesViewProps> = ({
                 <label className="block text-xs font-black uppercase text-slate-700 mb-1">
                   {language === 'ar' ? 'حساب السداد البنكي / الخزينة' : 'From Bank Account / Source'}
                 </label>
-                <select
-                  value={payFromAccount}
-                  onChange={e => setPayFromAccount(e.target.value)}
-                  className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-2xl text-xs font-bold text-slate-800 outline-none focus:border-indigo-500 cursor-pointer"
-                >
-                  <option value="Cash/Bank">{language === 'ar' ? 'النقدية بالبنك (Cash/Bank)' : 'Cash / Bank Account'}</option>
-                  <option value="CIB Bank Account">{language === 'ar' ? 'البنك التجاري الدولي (CIB)' : 'CIB Bank Account'}</option>
-                  <option value="NBE Bank Account">{language === 'ar' ? 'البنك الأهلي المصري (NBE)' : 'NBE Bank Account'}</option>
-                  <option value="Company Treasury">{language === 'ar' ? 'خزينة الشركة الرئيسية' : 'Company Treasury'}</option>
-                </select>
+                {/* R36 B3: the tax dialog choices are the money accounts (cash boxes / banks), so the payment lowers that money account inside Cash / Bank instead of creating another ledger account */}
+                <MoneyAccountSelect value={payFromAccount} onChange={setPayFromAccount} direction="out" testId="tax-money-account" />
               </div>
 
               {/* Memo / Description */}

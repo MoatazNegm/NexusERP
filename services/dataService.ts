@@ -163,6 +163,30 @@ class DataService {
     return res.json();
   }
   // R35: Finance > Account Status (from / to YYYY-MM-DD inclusive, tz = browser offset in minutes)
+  // R36 B3 (GAP D1 / D2): money accounts (cash boxes and banks), transfers between them and the Treasury & Bank report.
+  // Refusals carry an Arabic text (errorAr); the error thrown shows it on an Arabic screen.
+  private async moneyCall(path: string, init?: RequestInit): Promise<any> {
+    const res = await fetch(`${BACKEND_URL}/api/v1/finance/${path}`, { ...(init || {}), headers: init && init.body ? this.getHeaders() : this.getAuthHeaders() });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      const e: any = new Error(err.error || `Request failed: ${res.statusText}`);
+      e.errorAr = err.errorAr;
+      throw e;
+    }
+    return res.json();
+  }
+  async getMoneyAccounts(): Promise<any> { return this.moneyCall('money-accounts'); }
+  async saveMoneyAccounts(accounts: any[]): Promise<any> { return this.moneyCall('money-accounts', { method: 'PUT', body: JSON.stringify({ accounts }) }); }
+  async getTreasuryReport(from: string, to: string): Promise<any> {
+    const qs = new URLSearchParams({ from, to, tz: String(new Date().getTimezoneOffset()) });
+    return this.moneyCall(`treasury-report?${qs.toString()}`);
+  }
+  async getMoneyTransfers(): Promise<any[]> { return this.moneyCall('money-transfers'); }
+  async createMoneyTransfer(t: { fromAccount: string; toAccount: string; amount: number; date?: string; reason: string }): Promise<any> {
+    const qs = new URLSearchParams({ tz: String(new Date().getTimezoneOffset()) });
+    return this.moneyCall(`money-transfers?${qs.toString()}`, { method: 'POST', body: JSON.stringify(t) });
+  }
+
   async getAccountStatus(from: string, to: string, q = ''): Promise<any> {
     const qs = new URLSearchParams({ from, to, tz: String(new Date().getTimezoneOffset()) });
     if (q) qs.set('q', q);
@@ -190,8 +214,8 @@ class DataService {
     if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.error || `Failed to fetch opening balances: ${res.statusText}`); }
     return res.json();
   }
-  async reviewOpeningBalance(accountKey: string, amount: number, reason: string): Promise<any> {
-    return this.post<any>('finance/opening-balances/review', { accountKey, amount, reason });
+  async reviewOpeningBalance(accountKey: string, amount: number, reason: string, moneyAccount?: string): Promise<any> {
+    return this.post<any>('finance/opening-balances/review', { accountKey, amount, reason, ...(moneyAccount ? { moneyAccount } : {}) });
   }
   async confirmOpeningBalance(reviewToken: string): Promise<any> {
     return this.post<any>('finance/opening-balances/confirm', { reviewToken, confirm: true });
@@ -409,12 +433,13 @@ class DataService {
     date?: string,
     receiptFile?: string,
     orderId?: string,
-    poNumber?: string
+    poNumber?: string,
+    moneyAccount?: string
   ) {
     const res = await fetch(`${BACKEND_URL}/api/v1/supplierPayments`, {
       method: 'POST',
       headers: this.getHeaders(),
-      body: JSON.stringify({ supplierId, amount, memo, date, receiptFile, orderId, poNumber })
+      body: JSON.stringify({ supplierId, amount, memo, date, receiptFile, orderId, poNumber, ...(moneyAccount ? { moneyAccount } : {}) })
     });
     if (!res.ok) { const err = await res.json(); throw new Error(err.error || 'Payment failed'); }
     return res.json();
@@ -448,7 +473,7 @@ class DataService {
     return this.put<LedgerEntry>('ledger', id, updates);
   }
 
-  async recordTaxSettlement(amount: number, memo: string, date?: string, receiptNumber?: string, fromAccount?: string, receiptFile?: string) {
+  async recordTaxSettlement(amount: number, memo: string, date?: string, receiptNumber?: string, fromAccount?: string, receiptFile?: string, moneyAccount?: string) {
     const user = this.getCurrentUser();
     return this.addLedgerEntry({
       date: date || new Date().toISOString(),
@@ -460,8 +485,9 @@ class DataService {
       toAccount: 'Tax Authority / مصلحة الضرائب',
       user,
       receiptNumber: receiptNumber || undefined,
-      receiptFile: receiptFile || undefined
-    });
+      receiptFile: receiptFile || undefined,
+      ...(moneyAccount ? { moneyAccount } : {})
+    } as any);
   }
 
   async uploadWhtCertificate(file: File) {
@@ -978,15 +1004,15 @@ class DataService {
     return await response.json();
   }
 
-  async recordPayment(id: string, amount: number, memo: string, fromWallet?: boolean) {
-    return this.dispatchAction(id, 'record-payment', { amount, memo, fromWallet });
+  async recordPayment(id: string, amount: number, memo: string, fromWallet?: boolean, moneyAccount?: string) {
+    return this.dispatchAction(id, 'record-payment', { amount, memo, fromWallet, ...(moneyAccount ? { moneyAccount } : {}) });
   }
 
-  async recordCustomerAdvancePayment(customerId: string, amount: number, memo: string, date?: string, projectName?: string) {
+  async recordCustomerAdvancePayment(customerId: string, amount: number, memo: string, date?: string, projectName?: string, moneyAccount?: string) {
     const res = await fetch(`${BACKEND_URL}/api/v1/customers/${customerId}/advance-payment`, {
       method: 'POST',
       headers: this.getHeaders(),
-      body: JSON.stringify({ amount, memo, date, projectName })
+      body: JSON.stringify({ amount, memo, date, projectName, ...(moneyAccount ? { moneyAccount } : {}) })
     });
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));

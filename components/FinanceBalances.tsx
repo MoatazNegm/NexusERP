@@ -5,6 +5,7 @@ import { DashboardCard } from './DashboardCard';
 import { accountMatches } from '../shared/accountSearch';
 import { useTableSort, SortTh, asDate } from './useTableSort';
 import { printReport, exportReportExcel, ReportMeta, ReportTable, fileStamp } from '../utils/reportExport';
+import { MoneyAccountSelect } from './TreasuryBankView'; // R36 B3
 
 // R34 (user order 2026-11-08): Finance "Initial Balances" tab, Finance "Balances & Stock Value" report and the
 // Dashboard cards. Figures come from GET /api/v1/finance/position (server computes every account and the stock value).
@@ -237,6 +238,7 @@ export const InitialBalancesView: React.FC<{ refreshKey?: number; onChanged?: ()
   const [direction, setDirection] = useState<'+' | '-'>('+');
   const [amount, setAmount] = useState('');
   const [reason, setReason] = useState('');
+  const [obMoney, setObMoney] = useState(''); // R36 B3: the money account of an opening on Cash / Bank
   const [review, setReview] = useState<any | null>(null);
   const [busy, setBusy] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
@@ -245,7 +247,7 @@ export const InitialBalancesView: React.FC<{ refreshKey?: number; onChanged?: ()
 
   useEffect(() => { dataService.getOpeningBalances().then(setHistory).catch(() => setHistory([])); }, [refreshKey, pos]);
 
-  const openEntry = (a: Account) => { setTarget(a); setDirection('+'); setAmount(''); setReason(''); setReview(null); setFormError(null); setDone(null); };
+  const openEntry = (a: Account) => { setTarget(a); setDirection('+'); setAmount(''); setReason(''); setObMoney(''); setReview(null); setFormError(null); setDone(null); };
   const closeEntry = () => { setTarget(null); setReview(null); setFormError(null); };
 
   const handleReview = async () => {
@@ -255,9 +257,10 @@ export const InitialBalancesView: React.FC<{ refreshKey?: number; onChanged?: ()
     if (!raw || !/^\d+(\.\d+)?$/.test(raw) || !Number.isFinite(n) || n <= 0) { setFormError(isAr ? 'أدخل مبلغاً موجباً' : 'Enter a positive amount'); return; }
     if (!Number.isInteger(n)) { setFormError(isAr ? `مرفوض: الكسر ${n} غير مسموح (وحدات صحيحة فقط).` : `Rejected: fraction ${n} is not allowed (whole units only).`); return; }
     if (reason.trim().length < 3) { setFormError(isAr ? 'السبب إلزامي (3 أحرف على الأقل)' : 'A reason is required (at least 3 characters)'); return; }
+    if (target.key === 'BANK' && !obMoney) { setFormError(isAr ? 'اختر حساب النقدية (الخزينة أو البنك) لهذا الرصيد الافتتاحي، أو "غير محدد"' : 'Choose the money account (cash box or bank) of this opening, or "Unassigned"'); return; }
     setBusy(true); setFormError(null);
     try {
-      const r = await dataService.reviewOpeningBalance(target.key, direction === '-' ? -n : n, reason.trim());
+      const r = await dataService.reviewOpeningBalance(target.key, direction === '-' ? -n : n, reason.trim(), target.key === 'BANK' && obMoney !== 'UNASSIGNED' ? obMoney : undefined);
       setReview(r);
     } catch (e: any) { setFormError(e.message || 'Review failed'); }
     finally { setBusy(false); }
@@ -427,6 +430,7 @@ export const InitialBalancesView: React.FC<{ refreshKey?: number; onChanged?: ()
                     placeholder={isAr ? 'مثال: رصيد البنك في بداية التشغيل' : 'e.g. bank balance at go-live'}
                   />
                 </div>
+                {target && target.key === 'BANK' && <MoneyAccountSelect value={obMoney} onChange={setObMoney} allowUnassigned testId="ob-money-account" />}
               </div>
             ) : (
               <div className="space-y-3" data-testid="ob-review">
