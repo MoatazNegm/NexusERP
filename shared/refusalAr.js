@@ -29,9 +29,19 @@ const whyArabic = (s) => {
     return '';
 };
 
+// R36 round 3q (LIMITS-coder-23 7B): the void of a wallet-paid payment on a cancelled moved order whose payer or holder the rows do not tie
+const RE_UNTIED = /^Refused: voiding payment (\S+) of PO (\S+) gives back ([\d.,]+) L\.E\. that was paid from a customer wallet on this cancelled order, but the order's rows do not say for certain (.+?)\. Nothing was voided\./;
+const UNTIED_AR = {
+    "which customer's wallet paid it": 'أي عميل دفعت محفظته هذا المبلغ',
+    "which customer's general wallet the cancel credited": 'أي محفظة عامة لعميل أضاف إليها الإلغاء هذا المبلغ',
+    'where the wallet part is now': 'أين يوجد جزء المحفظة الآن',
+};
+
 export const arabicVoidRefusal = (msg) => {
     const s = String(msg || '');
-    let m = s.match(RE_MANY);
+    let m = s.match(RE_UNTIED);
+    if (m && UNTIED_AR[m[4]]) return `مرفوض: إلغاء الدفعة ${m[1]} على أمر الشراء ${m[2]} يعيد ${m[3]} ج.م دُفعت من محفظة عميل على هذا الأمر الملغى، لكن سجلات الأمر لا تبيّن بشكل مؤكد ${UNTIED_AR[m[4]]}. لم يُلغَ شيء.`;
+    m = s.match(RE_MANY);
     if (m) return `مرفوض: إلغاء الدفعة ${m[1]} على أمر الشراء ${m[2]} يسترد ${m[3]} ج.م من المحفظة العامة لعميل، لكن هذا الأمر حوّل أموالاً إلى المحافظ العامة لأكثر من عميل (نُقل إلى عميل آخر)، ولا تبيّن سجلاته لمن هذه الأموال${whyArabic(s)}. لم يُلغَ شيء. أعد الأمر إلى العميل الذي يملك هذه الأموال، أو اطلب من المالية تسويتها بتحويل بين المحافظ أولاً.`;
     m = s.match(RE_SHORT);
     if (m) return `مرفوض: إلغاء الدفعة ${m[1]} على أمر الشراء ${m[2]} يسترد ${m[3]} ج.م من المحفظة العامة للعميل ${m[4]} (سجلات هذا الأمر نفسها وضعت هذه الأموال هناك)، لكن هذه المحفظة لا تحتوي الآن إلا على ${m[5]} ج.م. لم يُلغَ شيء. أضف المبلغ الناقص إلى هذه المحفظة أولاً، أو اطلب من المالية تصحيح الدفعة بطريقة أخرى.`;

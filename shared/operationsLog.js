@@ -225,7 +225,10 @@ export const computeOperationsLog = (db, opts = {}) => {
                 // R36 round 3m (6B, CALC15 G-B): a void on a cancelled order moved no wallet money (the cancel had already moved the paid
                 // money to the general wallet; the void only refunds the cash part from there): no 'returned to the customer wallet' row
                 // when the void wrote no wallet-part return and its own log line shows the order cancelled.
-                if (ret || !voidOnCancelled(o, v)) push({ id: `voidw_${o.id}_${i}`, date: v.voidedAt || '', type: 'PAYMENT_VOID', direction: 'move', amount: wp, ...oBase(o), ...(payerR ? { customerName: payerR } : {}), fromAccount: poLabel(o), toAccount: `Customer ${payerR || o.customerName || ''} / wallet`,
+                // R36 round 3q (LIMITS-coder-23 7B): a return row out of a customer general wallet (the void of a wallet-paid payment on a
+                // cancelled moved order takes it from the wallet the cancel credited) names that wallet as the from-account, not the PO
+                const retFromW = ret && SELF_RE.test(String(ret.fromAccount || '').trim()) ? String(ret.fromAccount).trim() : '';
+                if (ret || !voidOnCancelled(o, v)) push({ id: `voidw_${o.id}_${i}`, date: v.voidedAt || '', type: 'PAYMENT_VOID', direction: 'move', amount: wp, ...oBase(o), ...(payerR ? { customerName: payerR } : {}), fromAccount: retFromW || poLabel(o), toAccount: `Customer ${payerR || o.customerName || ''} / wallet`,
                     user: v.user || '', reference: v.receiptNumber || '', reason: v.reason || '', description: `Payment ${v.receiptNumber || ''} voided: ${wp.toFixed(2)} L.E. returned to the customer wallet`.replace('  ', ' ') });
             }
         });

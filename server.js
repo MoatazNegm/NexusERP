@@ -8256,7 +8256,11 @@ const computeAccountStatus = (db, from, to, tzMin, query) => {
     });
     const isCancelledPo = (a) => Boolean(a && a.group === 'customer' && a.walletType === 'po' && cancelDayOf.has(a.orderId));
     const cancelledKeys = new Set(accounts.filter(isCancelledPo).map(a => a.key));
-    const shownAccounts = accounts.filter(a => !isCancelledPo(a) || (cancelDayOf.get(a.orderId) && to <= cancelDayOf.get(a.orderId)));
+    // R36 round 3q (LIMITS-coder-23 7A, checks 19 G1, supervisor decision 2026-11-30 08:17 (1)): the account is listed in EVERY range in
+    // which it holds or moves money (the filter at the end), also one that starts on or before the cancel day and ends after it, so
+    // adjacent ranges chain and wallets plus order accounts equal Cash / Bank at the opening too; a range in which it holds and moves
+    // nothing does not list it. An order with no cancel record is listed as before (not at all).
+    const shownAccounts = accounts.filter(a => !isCancelledPo(a) || Boolean(cancelDayOf.get(a.orderId)));
     const byKey = new Map();
     computeAccountMovements(db).forEach(m => { if (!byKey.has(m.key)) byKey.set(m.key, []); byKey.get(m.key).push(m); });
     // R36 round 3k (LIMITS-coder-16 6c): the needs-review mark is ONE customer-level rule (shared/reviewMark.js): every account of a
@@ -11353,9 +11357,38 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 // R36 round 3g (V8-G2 / A-2): every check passed; the part of the take-backs (close overpayment, surplus, a cancel's paid money,
                 // an earlier cancel's left money) that the stored general bucket does not hold is moved into it first from the customer's live
                 // cancelled-and-reopened STOCK- orders (oldest first; no cash, dated now, logged on both orders and the customer)
+                // R36 round 3q (LIMITS-coder-23 7B; supervisor decision 2026-11-30 08:17 (2)): on a cancelled order (movedPath) the wallet part
+                // of a pay-from-wallet payment sits in the general wallet that the cancel credited. When that is not the wallet of the customer
+                // who paid (the order was moved to another customer before the cancel), the void gives the wallet part back to the payer's
+                // wallet (the buckets the payment used) and takes it from the general wallet the cancel credited, with its own ledger TRANSFER
+                // (Account Status, the statement info lines and the operations log read it). Payer: the payment's own TRANSFER (vPayer, by
+                // payment id); holder: the order's own move rows (vHold). If either is not certain, or the holder's wallet no longer holds the
+                // money, the void is refused and nothing changes. Payer = holder (an order never moved, or moved after the cancel): unchanged.
+                let vWalletBack = null;
+                if (vPlan.movedPath && vPlan.w > 0.004) {
+                    const vpW = vPlan;
+                    const rcW = vpW.pv.receiptNumber || payload.index;
+                    const curNmW = String(order.customerName || '').trim();
+                    const holdW = vHold.cust || ((!vHold.many && vHold.cur && Number(vHold.amt) > 0.004) ? ((db.customers || []).find(c => c && String(c.name || '').trim() === curNmW) || null) : null);
+                    const payNmW = vPayer.cust ? String(vPayer.cust.name || '').trim() : '';
+                    const holdNmW = holdW ? String(holdW.name || '').trim() : '';
+                    const wGenW = r2w(Math.min(vpW.w, Math.max(0, r2w(vpW.backSLE + vpW.fromC + vpW.fromL - vpW.refundLE))));
+                    const untiedW = (why) => new Error(`Refused: voiding payment ${rcW} of PO ${order.internalOrderNumber} gives back ${vpW.w.toFixed(2)} L.E. that was paid from a customer wallet on this cancelled order, but the order's rows do not say for certain ${why}. Nothing was voided.`);
+                    const sameW = payNmW ? (holdNmW && payNmW === holdNmW) : (!vPayer.unsure && !vHold.many && (!holdNmW || holdNmW === curNmW));
+                    if (!sameW) {
+                        if (!payNmW) throw untiedW("which customer's wallet paid it");
+                        if (!holdW || vHold.many || vHold.split) throw untiedW("which customer's general wallet the cancel credited");
+                        if (wGenW < vpW.w - 0.004 || Number(vHold.amt) < wGenW - 0.01) throw untiedW('where the wallet part is now');
+                        const needW = r2w(vNeedG + wGenW);
+                        const inW = r2w(availableGeneralWallet(db, holdW) + renamedStockSpendable(db, holdW, order));
+                        if (inW < needW - 0.004) throw new Error(`Refused: voiding payment ${rcW} of PO ${order.internalOrderNumber} takes back ${needW.toFixed(2)} L.E. from the general wallet of customer ${holdNmW} (this order's own rows put that money there), but that wallet holds only ${Math.max(0, inW).toFixed(2)} L.E. now. Nothing was voided.`);
+                        vWalletBack = { from: holdW, to: vPayer.cust, amt: wGenW };
+                        [holdW, vPayer.cust].forEach(c => { if (c && String(c.name || '').trim() !== curNmW && !accStBeforeX.has(c.name)) accStBeforeX.set(c.name, accStJournalSnapshot(db, c.name)); });
+                    }
+                }
                 {
                     const custM = vHold.cust || (db.customers || []).find(c => c.name === order.customerName); // R36 round 3m (6A)
-                    const needM = r2w((closedTakeBack ? closedTakeBack.backLE : 0) + vNeedG - vBackToG);
+                    const needM = r2w((closedTakeBack ? closedTakeBack.backLE : 0) + vNeedG - vBackToG + (vWalletBack ? vWalletBack.amt : 0));
                     const availM = custM ? r2w(availableGeneralWallet(db, custM)) : 0;
                     if (custM && needM > 0.004 && availM < needM - 0.004) moveRenamedStockMoneyToGeneral(db, custM, r2w(needM - availM), user, `the void of payment ${order.payments[payload.index].receiptNumber || payload.index} of PO ${order.internalOrderNumber}`, order);
                 }
@@ -11463,6 +11496,25 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     // row states the whole cash part refunded.
                     if (vHold.splitRest) vHold.splitRest.forEach(([cS, aS]) => takeGeneral(aS, cS)); else takeGeneral(r2w(vPlan.refundLE - vPlan.backSLE)); // R36 round 3n (7A): the rest from the customer the cancel credited
                     if (vPlan.refundLE > 0.004) ledgerPush(db, { type: 'REFUND', amount: vPlan.refundLE, description: `Payment VOIDED (cancelled PO ${order.internalOrderNumber}): refunded from customer general wallet - ${payload.reason || 'Correction'}`, category: 'Customer Refunds', voidOfPayment: true, fromAccount: acctLabel(order.customerName, 'SELF', 'Self'), toAccount: 'Bank Account', customerName: order.customerName, orderId: order.id, poNumber: order.internalOrderNumber }, user);
+                    // R36 round 3q (7B): the wallet part back to the payer's wallet, out of the general wallet the cancel credited (planned above)
+                    if (vWalletBack) {
+                        const { from: cFW, to: cPW, amt: aWW } = vWalletBack;
+                        takeGeneral(aWW, cFW);
+                        cPW.walletBalances = cPW.walletBalances || {};
+                        const bkWW = (removed.walletBuckets && typeof removed.walletBuckets === 'object' && Object.keys(removed.walletBuckets).length) ? removed.walletBuckets : { [SELF_WALLET_KEY]: aWW };
+                        const bkSumWW = Object.values(bkWW).reduce((t, v) => t + (Number(v) || 0), 0) || aWW;
+                        let restWW = aWW;
+                        const keysWW = Object.keys(bkWW);
+                        keysWW.forEach((k, i) => {
+                            const part = i === keysWW.length - 1 ? restWW : r2w(aWW * (Number(bkWW[k]) || 0) / bkSumWW);
+                            restWW = r2w(restWW - part);
+                            cPW.walletBalances[k] = r2w((Number(cPW.walletBalances[k]) || 0) + part);
+                        });
+                        cPW.walletBalance = r2w((Number(cPW.walletBalance) || 0) + aWW);
+                        genAdd(cFW, aWW);
+                        ledgerPush(db, { type: 'TRANSFER', amount: aWW, description: `Payment VOIDED: wallet part of ${removed.receiptNumber || ''} returned from PO ${order.internalOrderNumber} to the wallet of customer ${cPW.name} that paid it, taken from the general wallet of customer ${cFW.name} that the cancel credited - ${(payload && payload.reason) || 'Correction'}`, category: 'Account Transfer', voidOfPayment: true, ...(removed.payId ? { payId: removed.payId } : {}), walletTransfer: true, fromAccount: `Customer ${cFW.name} / Self`, toAccount: `Customer ${cPW.name} / Self`, customerName: cPW.name }, user);
+                        order.logs.push(createAuditLog(`Payment voided: ${aWW.toFixed(2)} L.E. of it was paid from the wallet of customer ${cPW.name}; it went back to that wallet, taken from the general wallet of customer ${cFW.name} that the cancel credited.`, order.status, user));
+                    }
                     const restC = r2w(cashPartLEV - vPlan.refundLE);
                     if (restC > 0.004) ledgerPush(db, { type: 'DEDUCTION', amount: restC, description: `Payment VOIDED: ${order.customerName} - PO ${order.internalOrderNumber} - ${payload.reason || 'Correction'}${fxVd !== 1 ? ` (${(restC / fxVd).toFixed(2)} ${order.currency} at rate ${fxVd})` : ''}`, category: 'Customer Payment Reversal', fromAccount: 'Bank Account', toAccount: acctLabel(order.customerName, 'ORDER', order.internalOrderNumber), customerName: order.customerName, orderId: order.id, poNumber: order.internalOrderNumber, voidOfPayment: true }, user);
                 } else if (!removed.transfer && Number(removed.amount) > 0) {
