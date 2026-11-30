@@ -48,7 +48,12 @@ const LEGACY_VOID_TYPES = ['REFUND', 'DEDUCTION', 'TRANSFER'];
 const isVoidRow = (e) => Boolean(e.voidOfPayment) || String(e.category || '') === 'Customer Payment Reversal'
     || (LEGACY_VOID_TYPES.includes(String(e.type || '').toUpperCase()) && String(e.description || '').startsWith('Payment VOIDED'));
 
-export const computeOperationsLog = (db) => {
+// opts.asoLeftOut (R36 round 3l, VALIDATION-13 G1, LIMITS-coder-17 6A): the ledger ids (Set or array) of the held display rows that
+// Finance > Account Status leaves out (server.js computeAccountMovements: an older version's display row of a reused receipt, left out
+// when the customer's accounts add up to their stored balances without it). Such a row is no wallet move, so it is not listed here
+// either: ONE decision for both. The server route passes it; the screen gets it from GET /api/v1/finance/operations-log (asoLeftOut).
+export const computeOperationsLog = (db, opts = {}) => {
+    const asoLeftOut = new Set(Array.from((opts && opts.asoLeftOut) || []).map(String));
     const orders = (db && db.orders) || [], ledger = (db && db.ledger) || [], sps = (db && db.supplierPayments) || [];
     const rows = [];
     const byId = new Map();
@@ -166,6 +171,7 @@ export const computeOperationsLog = (db) => {
         // a blanket close overpayment) records that wallet change only as a display-only wallet row of Account Status; it is listed as an
         // automatic wallet move (no amount in Total in / out). The other display-only rows stay out (their money is listed elsewhere).
         if (e.accountStatusOnly) {
+            if (e.id && asoLeftOut.has(String(e.id))) return; // left out by Account Status (round 3l)
             if (e.journalAction === 'cancel-payment' || (!e.journalAction && String(e.description || '').startsWith('cancel-payment on PO '))) {
                 const oj = e.orderId ? byId.get(e.orderId) : null;
                 push({ id: `led_${e.id}`, date: e.date || '', type: 'WALLET_MOVE', direction: 'move', amount: Math.abs(r2(Number(e.amount) || 0)), fromAccount: e.fromAccount || '', toAccount: e.toAccount || '',

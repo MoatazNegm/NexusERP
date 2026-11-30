@@ -10,16 +10,19 @@
 //       older version (it moved the order date and kept no earlier date).
 // Then EVERY Account Status account of that customer (general wallet, project wallets, every PO account) and its customer statement
 // carry the mark (screen, print, Excel; English and Arabic), naming the order(s) and receipt(s) where known. Nothing else is marked.
+// Round 3l: "that customer" is every customer the order names: its current customer AND every customer named on a ledger row of the
+// order (an order moved to another customer by an accepted edit after the older void); a receipt is "known" when a void record or
+// reversal row holds it, or when the shared matching rule ties a void without a void record to its payment's ADDITION for certain.
 // The mark changes no figure. Data written only by v1.0001253 / v1.0001254 / this version is never marked (their voids and reopens
 // carry the link), so a mark always means: an older record is involved and the figure is shown as read, not proven.
-import { isLegacyVoidReversal } from './cashBank.js';
+import { isLegacyVoidReversal, legacyVoidGroups } from './cashBank.js';
 
 const VOID_LINE = /^Payment of [\d.,]+ .*VOIDED/;
 const REOPEN_LINE = /^Rollback to Logged/;
 const has = (v) => v !== undefined && v !== null;
 
 // per order: { reasons: Set('void-record' | 'void-no-record' | 'reopen'), receipts: [] } or null
-export const olderRecordsOfOrder = (o, ledgerByOrder) => {
+export const olderRecordsOfOrder = (o, ledgerByOrder, lvg = null) => {
     if (!o || !o.id) return null;
     const reasons = new Set(), receipts = [];
     const vps = (Array.isArray(o.voidedPayments) ? o.voidedPayments : []).filter(Boolean);
@@ -30,6 +33,10 @@ export const olderRecordsOfOrder = (o, ledgerByOrder) => {
     if (voidLines > vps.length || legacyRows.length) {
         reasons.add('void-no-record');
         legacyRows.forEach(e => { if (e.receiptNumber) receipts.push(String(e.receiptNumber)); });
+        // R36 round 3l (VALIDATION-13 G2, LIMITS-coder-17 6C): a void of a version that wrote no void record (3681b6d) has no receipt
+        // on its reversal row; the receipt of the voided payment is named only when the shared matching rule ties the void to its
+        // payment's ledger ADDITION for certain (legacyVoidGroups receiptCertain: one exact candidate receipt). Otherwise '-'.
+        ((lvg && lvg.byOrder.get(o.id)) || []).forEach(g => { if (g && g.receiptCertain && g.receiptNumber) receipts.push(String(g.receiptNumber)); });
     }
     const reopenLines = logs.filter(m => REOPEN_LINE.test(m)).length;
     const rh = (Array.isArray(o.reopenHistory) ? o.reopenHistory : []).filter(Boolean).length;
@@ -38,19 +45,31 @@ export const olderRecordsOfOrder = (o, ledgerByOrder) => {
 };
 
 // customerName -> { order, receipt, en, ar } (the mark object Account Status and the statement show)
+// R36 round 3l (CALC14 B, LIMITS-coder-17 6B): the mark goes to EVERY customer such an order's money rows name, not only the order's
+// current customer: an accepted order edit can move the order to another customer after the older void, while the void's wallet rows
+// (and so the wrong figures) stay with the first customer. The customers named are the order's current customer and the customerName
+// of every ledger row of the order (orderId). The figures are not rebuilt.
 export const olderRecordMarks = (orders = [], ledger = []) => {
     const ledgerByOrder = new Map();
     (Array.isArray(ledger) ? ledger : []).forEach(e => { if (e && e.orderId) { if (!ledgerByOrder.has(e.orderId)) ledgerByOrder.set(e.orderId, []); ledgerByOrder.get(e.orderId).push(e); } });
+    let lvg = null;
     const byCust = new Map();
     (orders || []).forEach(o => {
-        const r = olderRecordsOfOrder(o, ledgerByOrder);
+        if (!o || !o.id) return;
+        if (!lvg && (ledgerByOrder.get(o.id) || []).some(isLegacyVoidReversal)) lvg = legacyVoidGroups(orders, ledger);
+        const r = olderRecordsOfOrder(o, ledgerByOrder, lvg);
         if (!r) return;
-        const cn = String(o.customerName || '').trim();
-        if (!byCust.has(cn)) byCust.set(cn, { orders: [], receipts: [], reasons: new Set() });
-        const c = byCust.get(cn);
-        c.orders.push(o.internalOrderNumber || o.id);
-        c.receipts.push(...r.receipts);
-        r.reasons.forEach(x => c.reasons.add(x));
+        const cur = String(o.customerName || '').trim();
+        const names = new Set([cur]);
+        (ledgerByOrder.get(o.id) || []).forEach(e => { const n = String(e.customerName || '').trim(); if (n) names.add(n); });
+        names.forEach(cn => {
+            if (!byCust.has(cn)) byCust.set(cn, { orders: [], moved: [], receipts: [], reasons: new Set() });
+            const c = byCust.get(cn);
+            c.orders.push(o.internalOrderNumber || o.id);
+            if (cn !== cur) c.moved.push({ order: o.internalOrderNumber || o.id, now: cur });
+            c.receipts.push(...r.receipts);
+            r.reasons.forEach(x => c.reasons.add(x));
+        });
     });
     const out = new Map();
     byCust.forEach((c, cn) => {
@@ -58,10 +77,13 @@ export const olderRecordMarks = (orders = [], ledger = []) => {
         const receipt = Array.from(new Set(c.receipts)).join(', ') || '-';
         const what = [c.reasons.has('void-record') || c.reasons.has('void-no-record') ? 'void' : '', c.reasons.has('reopen') ? 'reopen' : ''].filter(Boolean);
         const whatAr = [what.includes('void') ? 'إلغاء دفعة' : '', what.includes('reopen') ? 'إعادة فتح أمر' : ''].filter(Boolean);
+        const mv = Array.from(new Map(c.moved.map(m => [m.order, m])).values());
+        const movedEn = mv.length ? '; ' + mv.map(m => `PO ${m.order} now belongs to customer ${m.now || '-'}`).join(', ') : '';
+        const movedAr = mv.length ? '؛ ' + mv.map(m => `الأمر ${m.order} أصبح الآن للعميل ${m.now || '-'}`).join('، ') : '';
         out.set(cn, {
-            order, receipt, rule: 'older-record',
-            en: `needs review: customer ${cn} has a ${what.join(' and ')} recorded by an older version on PO ${order}${receipt !== '-' ? ' (receipt ' + receipt + ')' : ''} that is not linked to its own payment; the figures of this customer are shown as read and are not proven`,
-            ar: `يحتاج إلى مراجعة: لدى العميل ${cn} ${whatAr.join(' و')} مسجل بإصدار أقدم على الأمر ${order}${receipt !== '-' ? ' (إيصال ' + receipt + ')' : ''} غير مربوط بدفعته؛ أرقام هذا العميل معروضة كما قُرئت وغير مؤكدة`
+            order, receipt, rule: 'older-record', ...(mv.length ? { movedOrders: mv.map(m => m.order) } : {}),
+            en: `needs review: customer ${cn} has a ${what.join(' and ')} recorded by an older version on PO ${order}${receipt !== '-' ? ' (receipt ' + receipt + ')' : ''} that is not linked to its own payment${movedEn}; the figures of this customer are shown as read and are not proven`,
+            ar: `يحتاج إلى مراجعة: لدى العميل ${cn} ${whatAr.join(' و')} مسجل بإصدار أقدم على الأمر ${order}${receipt !== '-' ? ' (إيصال ' + receipt + ')' : ''} غير مربوط بدفعته${movedAr}؛ أرقام هذا العميل معروضة كما قُرئت وغير مؤكدة`
         });
     });
     return out;

@@ -177,6 +177,14 @@ class DataService {
     if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.error || `Failed to fetch the statement: ${res.statusText}`); }
     return res.json();
   }
+  // R36 round 3l (LIMITS-coder-17 6A): the ledger ids of the held display rows Account Status leaves out; the operations log screen
+  // passes them to shared/operationsLog.js so it reads the same decision as the server (small request: one type only)
+  async getOperationsLogLeftOut(): Promise<string[]> {
+    const res = await fetch(`${BACKEND_URL}/api/v1/finance/operations-log?type=WALLET_MOVE`, { headers: this.getAuthHeaders() });
+    if (!res.ok) return [];
+    const j = await res.json().catch(() => ({}));
+    return Array.isArray(j && j.asoLeftOut) ? j.asoLeftOut.map(String) : [];
+  }
   async getOpeningBalances(): Promise<any[]> {
     const res = await fetch(`${BACKEND_URL}/api/v1/finance/opening-balances`, { headers: this.getAuthHeaders() });
     if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.error || `Failed to fetch opening balances: ${res.statusText}`); }

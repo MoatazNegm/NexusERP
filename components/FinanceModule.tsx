@@ -2854,6 +2854,13 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
     dataService.getMissingWht().then(setWhtMissing).catch(() => setWhtMissing(null));
     dataService.getAP().then(setApData).catch(() => setApData(null));
   }, [activeTab, orders, customers]);
+  // R36 round 3l (LIMITS-coder-17 6A): the held display rows Account Status leaves out (server decision, computeAccountMovements);
+  // the operations log below passes them to shared/operationsLog.js, so the screen lists the same rows as the API
+  const [opsLeftOut, setOpsLeftOut] = useState<string[]>([]);
+  useEffect(() => {
+    if (activeTab !== 'history') return;
+    dataService.getOperationsLogLeftOut().then(setOpsLeftOut).catch(() => setOpsLeftOut([]));
+  }, [activeTab, orders, ledgerEntries]);
 
   const projectWallets = useMemo(() => {
     const q = projectWalletSearch.trim().toLowerCase();
@@ -8343,7 +8350,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
               const typeLabel = (ty: string) => (OPS_TYPE_LABELS[ty] || [ty, ty])[isAr ? 1 : 0];
               const dirLabel = (d: string) => (OPS_DIRECTION_LABELS[d] || [d, d])[isAr ? 1 : 0];
               const rangeErr = historyFrom && historyTo && historyFrom > historyTo ? (isAr ? `تاريخ البداية ${historyFrom} بعد تاريخ النهاية ${historyTo}` : `The start date ${historyFrom} is after the end date ${historyTo}`) : null;
-              let allHistoryEntries: any[] = filterOperations(computeOperationsLog({ orders, ledger: ledgerEntries, supplierPayments }), {
+              let allHistoryEntries: any[] = filterOperations(computeOperationsLog({ orders, ledger: ledgerEntries, supplierPayments }, { asoLeftOut: opsLeftOut }), {
                 from: rangeErr ? '' : historyFrom, to: rangeErr ? '' : historyTo, types: historyType ? [historyType] : null,
               }).map(r => ({ ...r, timestamp: r.date, message: r.description }));
               if (historySearch.trim()) {

@@ -7944,6 +7944,10 @@ const computeAccountMovements = (db) => {
         return lv.length ? { o, rc: lv.map(v => v.receiptNumber).filter(Boolean).join(', ') || '-' } : null;
     };
     const asoHeld = [];
+    // R36 round 3l (VALIDATION-13 G1, CALC14 A, LIMITS-coder-17 6A): the ledger ids of the held display rows this reading LEAVES OUT
+    // (below: the customer's accounts add up to their stored balances without them). The operations log reads the same decision
+    // (rows.asoLeftOut; shared/operationsLog.js asoLeftOut), so a display row Account Status leaves out is no wallet move there either.
+    const asoLeftOut = new Set();
     // R36 round 3i (V10-G3): a pay-from-wallet voided with a void record that does not keep the payment's bucket split (c6fcea8): its own
     // TRANSFER and the void's wallet-part return TRANSFER (both labelled with the general wallet 'Self') take the split that the payment's
     // order log line 'Applied X L.E. from Customer Wallet balance (<project> a, general wallet b)' names (same request, within 1 s; the
@@ -8191,7 +8195,7 @@ const computeAccountMovements = (db) => {
             const dated = new Map(), heldD = new Map();
             rows.forEach(m => { if (!accStDay(m.date, 0)) return; dated.set(m.key, (dated.get(m.key) || 0) + m.amount); if (held.has(m)) heldD.set(m.key, (heldD.get(m.key) || 0) + m.amount); });
             const fits = (withRows) => Array.from(balOf.entries()).filter(([, x]) => x.c === cn).every(([k, x]) => Math.abs(x.b - (dated.get(k) || 0) + (withRows ? 0 : (heldD.get(k) || 0))) <= 0.05);
-            if (fits(false)) { for (let i = rows.length - 1; i >= 0; i--) if (held.has(rows[i])) rows.splice(i, 1); return; }
+            if (fits(false)) { for (let i = rows.length - 1; i >= 0; i--) if (held.has(rows[i])) rows.splice(i, 1); hs.forEach(h => { if (h.e && h.e.id) asoLeftOut.add(h.e.id); }); return; }
             if (fits(true)) return;
             const rcs = Array.from(new Set(hs.map(h => h.rq.rc))).join(', '), pos = Array.from(new Set(hs.map(h => h.rq.o.internalOrderNumber || ''))).join(', ');
             // R36 round 3j: the mark names the order and receipt (English and Arabic); screen, print and Excel show it on the account and the rows
@@ -8203,6 +8207,7 @@ const computeAccountMovements = (db) => {
         const isW = (k) => /^(CUST_SELF:|CUST_PROJECT:|PO:)/.test(String(k || ''));
         rows.forEach(m => { if (!isW(m.key) || m.review) return; vrecReview.forEach((txt, e) => { if (e && e.id && m.ref === e.id) m.review = txt; }); });
     }
+    rows.asoLeftOut = asoLeftOut;
     return rows;
 };
 const computeAccountStatus = (db, from, to, tzMin, query) => {
@@ -8794,14 +8799,16 @@ app.get('/api/v1/finance/operations-log', (req, res) => {
     const tzRaw = req.query.tz;
     const tzMin = (tzRaw !== undefined && tzRaw !== '' && Number.isFinite(Number(tzRaw)) && Math.abs(Number(tzRaw)) <= 900) ? Number(tzRaw) : 0;
     const db = getDb(req);
-    const all = computeOperationsLog(db);
+    // R36 round 3l (LIMITS-coder-17 6A): the held display rows Account Status leaves out (computeAccountMovements, one decision)
+    const asoLeftOut = computeAccountMovements(db).asoLeftOut || new Set();
+    const all = computeOperationsLog(db, { asoLeftOut });
     // R36 round 3k (LIMITS-coder-16 6c): rows of a customer with an older void / reopen record carry the needs-review mark
     // (shared/operationsLog.js); reviewCustomers lists every marked customer, also one whose rows are outside the range
     const oMarks = olderRecordMarks(db.orders || [], db.ledger || []);
     const rows = filterOperations(all, { from, to, types, tzMin }).sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
     const counts = {};
     rows.forEach(r => { counts[r.type] = (counts[r.type] || 0) + 1; });
-    res.json({ generatedAt: new Date().toISOString(), from: from || null, to: to || null, types, total: rows.length, counts, rows, reviewCustomers: Array.from(oMarks.values()) });
+    res.json({ generatedAt: new Date().toISOString(), from: from || null, to: to || null, types, total: rows.length, counts, rows, reviewCustomers: Array.from(oMarks.values()), asoLeftOut: Array.from(asoLeftOut) });
 });
 
 const COLLECTIONS = ['customers', 'orders', 'inventory', 'suppliers', 'procurement', 'userGroups', 'users', 'notifications', 'settings', 'modules', 'ledger', 'contracts'];

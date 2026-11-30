@@ -7,6 +7,6 @@ export interface OperationRow {
 export declare const OPS_TYPES: string[];
 export declare const OPS_TYPE_LABELS: Record<string, [string, string]>;
 export declare const OPS_DIRECTION_LABELS: Record<string, [string, string]>;
-export declare function computeOperationsLog(db: any): OperationRow[];
+export declare function computeOperationsLog(db: any, opts?: { asoLeftOut?: Iterable<string> | null }): OperationRow[];
 export declare function opsDay(d: any, tzMin?: number | null): string;
 export declare function filterOperations(rows: OperationRow[], opts?: { from?: string; to?: string; types?: string[] | null; tzMin?: number | null }): OperationRow[];

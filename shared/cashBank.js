@@ -151,6 +151,12 @@ export const legacyVoidGroups = (orders = [], ledger = []) => {
             g.date = a ? (a.date || g.voidedAt) : g.voidedAt;
             g.cashLE = a ? r2(Number(a.amount) || 0) : g.total;
             g.receiptNumber = a && a.receiptNumber ? String(a.receiptNumber) : '';
+            // R36 round 3l (VALIDATION-13 G2, LIMITS-coder-17 6C): the receipt of an older void is CERTAIN only when its ADDITION has exactly
+            // the void's total and every ADDITION of the order that could have been that payment (owned by no payment or void record, dated
+            // on or before the void, the same total within 0.05) carries that one receipt. Two candidates with different receipts, or an
+            // ADDITION of another amount, leave it uncertain ('-' in the needs-review mark; no guess). Read only by the mark text.
+            const exact = adds.filter(x => !owned.has(x) && String(x.date || '') <= String(g.voidedAt || '￿') && Math.abs((Number(x.amount) || 0) - g.total) <= 0.05);
+            g.receiptCertain = Boolean(a && g.receiptNumber && exact.includes(a) && exact.every(x => String(x.receiptNumber || '') === g.receiptNumber));
             // the wallet part of that payment: its own TRANSFER (same receipt, nearest to the ADDITION, owned by no live payment),
             // written in the same request as the ADDITION (R36 round 3g, CALC9-G2: within 10 s; never a later payment's TRANSFER)
             // R36 round 3h (CALC10-G4): within 1 s. A receipt repeats only at whole 10 s steps (its last 4 digits are milliseconds),
