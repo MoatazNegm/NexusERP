@@ -15,6 +15,12 @@
 //   A password session ends when the user is removed or the user's stored password changes (reset or change).
 // - G3: an identity with no roles may not write anything (every POST, PUT, PATCH, DELETE behind the gate: 403
 //   NO_ROLE); reads are unchanged. Order create keeps its own NO_ROLE text.
+// v1.0001264 (validator 28 gaps):
+// - S28-G1: for a session without live access the x-sandbox-owner header is no longer trusted at all: it is
+//   overwritten with the session's own sandbox (foreign values such as another user, "live", "self" or ".." too);
+//   a session that signed in to live and lost live access ends (401 LIVE_ACCESS_ENDED) with or without the header.
+// - S28-G2b: a direct API key (x-api-key or Bearer) whose user is no longer in the live users list is refused
+//   (401 INVALID_API_KEY, English and Arabic text), as its key sign-in and its sessions already are.
 import crypto from 'node:crypto';
 
 export const SESSION_COOKIE = 'nexus_sid';
@@ -43,6 +49,8 @@ export const NO_ROLE_WRITE_TEXT = 'This identity has no roles, so it may not cha
 export const NO_ROLE_WRITE_TEXT_AR = 'هذه الهوية ليس لها أي دور، فلا يمكنها تغيير أي شيء. اطلب من المسؤول إعطاء المستخدم دورًا.';
 export const LIVE_ENDED_TEXT = 'Your access to live data was removed. Please sign in again and choose a sandbox.';
 export const LIVE_ENDED_TEXT_AR = 'تم سحب صلاحية الوصول إلى البيانات الحية. يرجى تسجيل الدخول مرة أخرى واختيار بيئة تجريبية.';
+export const OWNER_REMOVED_TEXT = 'The API key is not valid: the user it belongs to was removed.';
+export const OWNER_REMOVED_TEXT_AR = 'مفتاح API غير صالح: تم حذف المستخدم الذي يخصه المفتاح.';
 export const SANDBOX_OWNER_HEADER = 'x-sandbox-owner';
 const READ_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
@@ -219,9 +227,11 @@ export function createIdentityGate({ findApiKey, readLiveDb, writeLiveDb, now = 
                     // The screen names another user than the one signed in (sign-in in another tab): sign in again.
                     return refuse(res, 401, 'SESSION_USER_MISMATCH', SIGN_IN_REQUIRED_TEXT, SIGN_IN_REQUIRED_TEXT_AR, true);
                 }
-                // G1: a request without the sandbox header targets LIVE data.
-                const toLive = !String(req.headers[SANDBOX_OWNER_HEADER] || '').trim();
-                if (toLive && !isPublicRoute(req.method, req.path) && !liveAllowed(found.s, liveDb)) {
+                // G1 (v1.0001264, S28-G1): a session WITHOUT live access never chooses its data by the sandbox
+                // header. Whatever the header says (none, another user, "live", "self", "..", a path), the request
+                // goes to the sandbox the session signed in to; a session that signed in to live and lost live
+                // access ends. Sessions WITH live access keep the header as before (the server's sandbox rules).
+                if (!isPublicRoute(req.method, req.path) && !liveAllowed(found.s, liveDb)) {
                     if (found.s.sandboxOwner) {
                         req.headers[SANDBOX_OWNER_HEADER] = found.s.sandboxOwner;   // to its own sandbox, as a direct key is
                     } else {
@@ -242,6 +252,14 @@ export function createIdentityGate({ findApiKey, readLiveDb, writeLiveDb, now = 
                 try { rec = findApiKey(secret); } catch { rec = null; }
                 if (!rec || rec.enabled === false || !rec.username) {
                     return refuse(res, 401, 'INVALID_API_KEY', 'The API key is not valid (unknown, disabled or revoked).', 'مفتاح API غير صالح (غير معروف أو معطل أو ملغى).', false);
+                }
+                // G2b (v1.0001264, S28-G2b): a key is only made for a listed user (key create refuses others), so a
+                // key whose user is no longer in the live users list belongs to a removed user: refused, as its key
+                // sign-in and its sessions are. (If the live data cannot be read, the key is refused too.)
+                let ownerListed = false;
+                try { ownerListed = !!findUser(readLiveDb(), rec.username); } catch { ownerListed = false; }
+                if (!ownerListed) {
+                    return refuse(res, 401, 'INVALID_API_KEY', OWNER_REMOVED_TEXT, OWNER_REMOVED_TEXT_AR, false);
                 }
                 keyRec = rec;
                 username = rec.username;
