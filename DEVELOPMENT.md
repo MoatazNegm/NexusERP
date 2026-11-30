@@ -1115,6 +1115,31 @@ Six fields are AES-256-CBC encrypted at rest in `db.json` using a key derived fr
 
 ---
 
+## Saved settings secrets are never sent back (v1.0001262, ERP-R37-SETTINGSLEAK)
+
+Rule (R37 standing rule, user 2026-11-29: "do not show the saved password after it is submitted"): after a secret is saved,
+no settings reply sends it back, not even as cipher text or a part of it. The reply says only whether it is set.
+
+- Fields (`shared/settingsSecrets.js`, `SETTINGS_SECRET_FIELDS`): `geminiConfig.apiKey`, `dropboxConfig.appSecret`,
+  `dropboxConfig.refreshToken`, `googleDriveConfig.clientSecret`, `googleDriveConfig.refreshToken`,
+  `localStorageConfig.secretKey`, `tursoAuthToken`. In every settings reply (GET list, GET item, POST create, PUT update,
+  sandbox replies that inherit the live AI settings) each is `''` and a flag `<field>Set` beside it says true (saved) or
+  false (not saved), e.g. `dropboxConfig.appSecretSet`, `tursoAuthTokenSet`. The flag is only added where the object exists.
+  Identifiers that are not secrets stay visible (`dropboxConfig.appKey`, `googleDriveConfig.clientId`,
+  `localStorageConfig.accessKey`, folder paths, URLs).
+- Other secrets keep their own rules: mail password `emailConfig.hasPassword` (R37 relay), OpenAI / Claude keys `hasKey`
+  (their `keyHint` with the last 4 characters is unchanged).
+- Saving (`prepareSettingsSave`, run before the existing cipher strip): the `<field>Set` flags are reply-only and never
+  stored. A secret sent blank (or left out) with its flag true means "unchanged": the stored value is kept. A typed value
+  replaces it. Blank with the flag false or missing behaves as before (most fields keep the stored value on a blank save;
+  the Google Drive sign-in `refreshToken` is cleared, which the page uses after a client id / secret change and on disconnect).
+- Screens (`components/DataMaintenance.tsx`): a secret input stays empty with a "saved" placeholder; when the flag is true the
+  page never falls back to a built-in default value (it sends blank, the server keeps the saved one); the Gemini badge shows
+  only "saved (hidden)" and the typed key is cleared after saving. The connection tests (Dropbox, Turso, AI) already use the
+  saved value when the field is blank.
+- Not covered here (reported separately): the admin backup download, and default storage values written into the front-end
+  source.
+
 ## Google Drive integration (per-customer instance)
 
 This app is distributed per customer copy (not SaaS), so each customer configures Google Drive from the UI:

@@ -51,6 +51,7 @@ import { computeCashBank, cashBankMovements, legacyVoidOrigin, legacyVoidGroups,
 import { accountMatches } from './shared/accountSearch.js';
 import { computeOperationsLog, filterOperations, OPS_TYPES } from './shared/operationsLog.js';
 import { olderRecordMarks } from './shared/reviewMark.js'; // R36 round 3k: the one needs-review rule
+import { settingsSecretsWrapJson, prepareSettingsSave } from './shared/settingsSecrets.js'; // ERP-R37-SETTINGSLEAK
 import { computeReceivables, computePayables, orderPaidInLE, orderReceivableLE, closedContractCoverage, orderCommitmentGrossAP, orderWhtAmountAP, orderFxAP } from './shared/arap.js';
 import { isInternalStockOrder, isInternalStockMoneyOrder, isRenamedStockOrder, orderPaymentsLE, isRealizedSale, ownLinesAreSales, paymentLE, blanketRootOf, callOffsOfBlanket, trimRef, resolveBlanketLink, blanketLinkRefusal, blanketLinkMap, isRejectedStatus, sameCustomerName } from './shared/orderMoney.js';
 import { S3Client, ListBucketsCommand, CreateBucketCommand, PutObjectCommand } from '@aws-sdk/client-s3';
@@ -5157,6 +5158,7 @@ const getCollection = (col) => (req, res) => {
     // Decrypt sensitive settings before sending to frontend (inheriting live AI settings in sandboxes)
     if (col === 'settings') {
         relayWrapJson(req, res); // R37: no relay password in the reply
+        settingsSecretsWrapJson(res); // ERP-R37-SETTINGSLEAK: saved secrets go out as '' plus a set / not set flag
         const settingsList = db[col] || [];
         const resolved = resolveSettings(db, isSandbox(req));
         if (settingsList.length === 0) {
@@ -5200,6 +5202,7 @@ const getItemFromCollection = (col) => (req, res) => {
     }
     if (col === 'settings') {
         relayWrapJson(req, res); // R37: no relay password in the reply
+        settingsSecretsWrapJson(res); // ERP-R37-SETTINGSLEAK
         const resolved = resolveSettings(db, isSandbox(req));
         let dec = item ? decryptSettings(item) : resolved;
         const liveAi = isSandbox(req) ? getLiveAiSettings() : null;
@@ -5358,6 +5361,7 @@ const addToCollection = (col) => (req, res) => {
     const db = getDb(req);
     if (!db[col]) db[col] = [];
     // v1.0001238 (P8): a client ENC: value in a sensitive settings field is dropped (no stored record on create).
+    if (col === 'settings') { req.body = prepareSettingsSave(req.body, null); settingsSecretsWrapJson(res); } // ERP-R37-SETTINGSLEAK: no set flags stored, replies redacted
     if (col === 'settings') req.body = stripClientCipher(req.body, null).body;
     // R37: relay settings on create: admin only when they differ, replies masked.
     if (col === 'settings') { relayWrapJson(req, res); const rs = relaySaveCheck(req, null, req.body); if (rs.error) return res.status(rs.status).json({ error: rs.error, ...(rs.code ? { code: rs.code } : {}) }); req.body = rs.body; }
@@ -5679,6 +5683,8 @@ const updateInCollection = (col) => (req, res) => {
     if (!db[col]) db[col] = [];
     let index = db[col].findIndex(it => it.id === req.params.id);
     // v1.0001238 (P8): a client ENC: value in a sensitive settings field keeps the stored secret (dropped on create).
+    // ERP-R37-SETTINGSLEAK: a secret sent back blank with its set flag true keeps the stored value; no set flags stored; replies redacted
+    if (col === 'settings') { req.body = prepareSettingsSave(req.body, index === -1 ? null : db[col][index]); settingsSecretsWrapJson(res); }
     if (col === 'settings') req.body = stripClientCipher(req.body, index === -1 ? null : db[col][index]).body;
     // R37: relay settings: admin only when they differ; blank password keeps the saved one for the same destination only.
     if (col === 'settings') { relayWrapJson(req, res); const rs = relaySaveCheck(req, index === -1 ? null : db[col][index], req.body); if (rs.error) return res.status(rs.status).json({ error: rs.error, ...(rs.code ? { code: rs.code } : {}) }); req.body = rs.body; }
