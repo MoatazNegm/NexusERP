@@ -6,6 +6,15 @@
 // sign-in (PUBLIC_ROUTES). An identity whose user has no roles may not create orders (403, code NO_ROLE).
 // Sessions live in server memory (only a SHA-256 of the session value is kept): a server restart signs everyone out
 // and the screen goes back to the sign-in page (services/dataService.ts).
+// v1.0001263 (validator 25 gaps G1-G3):
+// - G1: a session whose identity has no live access (user liveAccess false, a key without allowLive, or a user not in
+//   the live list that signed in to a sandbox) never reaches live data. A request without the sandbox header is sent
+//   to the sandbox the session signed in to (as a direct API key without live access is); a session that signed in
+//   to live and lost live access later ends (401 LIVE_ACCESS_ENDED, back to the sign-in page).
+// - G2: a session made by key sign-in is tied to that key: when the key is disabled or deleted the session ends (401).
+//   A password session ends when the user is removed or the user's stored password changes (reset or change).
+// - G3: an identity with no roles may not write anything (every POST, PUT, PATCH, DELETE behind the gate: 403
+//   NO_ROLE); reads are unchanged. Order create keeps its own NO_ROLE text.
 import crypto from 'node:crypto';
 
 export const SESSION_COOKIE = 'nexus_sid';
@@ -30,6 +39,12 @@ export const SIGN_IN_REQUIRED_TEXT = 'Sign-in required: this request has no sign
 export const SIGN_IN_REQUIRED_TEXT_AR = 'يلزم تسجيل الدخول: هذا الطلب ليس له جلسة دخول ولا مفتاح API صالح، واسم المستخدم في الترويسة x-user وحده لا يكفي.';
 export const NO_ROLE_TEXT = 'This identity has no roles, so it may not create orders. Ask an admin to give the user a role.';
 export const NO_ROLE_TEXT_AR = 'هذه الهوية ليس لها أي دور، فلا يمكنها إنشاء طلبات. اطلب من المسؤول إعطاء المستخدم دورًا.';
+export const NO_ROLE_WRITE_TEXT = 'This identity has no roles, so it may not change anything. Ask an admin to give the user a role.';
+export const NO_ROLE_WRITE_TEXT_AR = 'هذه الهوية ليس لها أي دور، فلا يمكنها تغيير أي شيء. اطلب من المسؤول إعطاء المستخدم دورًا.';
+export const LIVE_ENDED_TEXT = 'Your access to live data was removed. Please sign in again and choose a sandbox.';
+export const LIVE_ENDED_TEXT_AR = 'تم سحب صلاحية الوصول إلى البيانات الحية. يرجى تسجيل الدخول مرة أخرى واختيار بيئة تجريبية.';
+export const SANDBOX_OWNER_HEADER = 'x-sandbox-owner';
+const READ_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
 const normPath = (p) => {
     let s = String(p || '').toLowerCase();
@@ -64,10 +79,16 @@ export const apiKeyFromHeaders = (headers) => {
 const digest = (v) => crypto.createHash('sha256').update(String(v)).digest('hex');
 const sameName = (a, b) => String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase();
 const findUser = (db, name) => ((db && db.users) || []).find(u => sameName(u && u.username, name));
+const findKeyRow = (db, id) => ((db && db.apiKeys) || []).find(k => k && k.id === id);
+// A one-way mark of the user's stored credential: when it changes (password reset or change) the session ends.
+const credMark = (u) => digest('nexus-session|' + String((u && u.password) || ''));
 
 // deps: findApiKey(secret) -> key record or null; readLiveDb() -> live db object; writeLiveDb(db) -> bool; now() -> ms.
 export function createIdentityGate({ findApiKey, readLiveDb, writeLiveDb, now = () => Date.now() }) {
-    const sessions = new Map(); // sha256(session value) -> { username, knownUser, created, seen }
+    // sha256(session value) -> { username, knownUser, created, seen, keyId, sandboxOwner, live, cred }
+    //   keyId: the API key a key sign-in used (null for a password sign-in); sandboxOwner: the sandbox the sign-in
+    //   chose ('' for live); live: true when the sign-in was to live; cred: credMark of the user at sign-in.
+    const sessions = new Map();
 
     const prune = (t) => {
         for (const [k, s] of sessions) if (t - s.seen > SESSION_IDLE_MS || t - s.created > SESSION_MAX_MS) sessions.delete(k);
@@ -83,6 +104,31 @@ export function createIdentityGate({ findApiKey, readLiveDb, writeLiveDb, now = 
         if (!s) return null;
         if (t - s.seen > SESSION_IDLE_MS || t - s.created > SESSION_MAX_MS) { sessions.delete(k); return null; }
         return { key: k, s };
+    };
+    // Is the session still backed by its identity? (user still listed, same stored credential; key still there and on)
+    const sessionStillValid = (s, liveDb) => {
+        if (!liveDb) return true;   // live data unreadable: decided by liveAllowed below (no live access)
+        if (s.keyId) {
+            const k = findKeyRow(liveDb, s.keyId);
+            if (!k || k.enabled === false) return false;
+        }
+        if (s.knownUser) {
+            const u = findUser(liveDb, s.username);
+            if (!u) return false;
+            if (!s.keyId && s.cred && credMark(u) !== s.cred) return false;
+        }
+        return true;
+    };
+    // May this session read or write LIVE data right now?
+    const liveAllowed = (s, liveDb) => {
+        if (!liveDb) return false;
+        if (s.keyId) {
+            const k = findKeyRow(liveDb, s.keyId);
+            return !!k && k.enabled !== false && k.allowLive === true;
+        }
+        const u = findUser(liveDb, s.username);
+        if (u) return u.liveAccess !== false;
+        return s.live === true;      // not in the live list (factory sign-in): only when it signed in to live
     };
     const rolesOf = (username, keyRec) => {
         let db = null;
@@ -130,9 +176,26 @@ export function createIdentityGate({ findApiKey, readLiveDb, writeLiveDb, now = 
                     const old = lookupSession(cookieValue, t);
                     if (old) sessions.delete(old.key);
                     const value = crypto.randomBytes(32).toString('base64url');
-                    let knownUser = false;
-                    try { knownUser = !!findUser(readLiveDb(), body.username); } catch { knownUser = false; }
-                    sessions.set(digest(value), { username: body.username.trim(), knownUser, created: t, seen: t });
+                    let liveUser = null;
+                    try { liveUser = findUser(readLiveDb(), body.username) || null; } catch { liveUser = null; }
+                    const knownUser = !!liveUser;
+                    // G2: a key sign-in ties the session to its key (by id); no key record found means no session.
+                    const sent = req.body || {};
+                    let keyId = null;
+                    if (sent.apiKey && !sent.password) {
+                        let rec = null;
+                        try { rec = findApiKey(String(sent.apiKey).trim()); } catch { rec = null; }
+                        keyId = rec && rec.id ? rec.id : null;
+                        if (!keyId) return send(body);
+                    }
+                    const inSandbox = body.sandbox === true;
+                    sessions.set(digest(value), {
+                        username: body.username.trim(), knownUser, created: t, seen: t,
+                        keyId,
+                        sandboxOwner: inSandbox ? String(body.sandboxOwner || '').trim() : '',
+                        live: !inSandbox,
+                        cred: knownUser && !keyId ? credMark(liveUser) : null,
+                    });
                     res.set('Set-Cookie', cookieText(req, value, Math.floor(SESSION_MAX_MS / 1000)));
                 }
                 return send(body);
@@ -147,13 +210,25 @@ export function createIdentityGate({ findApiKey, readLiveDb, writeLiveDb, now = 
         if (found) {
             let liveDb = null;
             try { liveDb = readLiveDb(); } catch { liveDb = null; }
-            if (found.s.knownUser && liveDb && !findUser(liveDb, found.s.username)) {
-                sessions.delete(found.key);   // the user was deleted: the session ends
+            if (!sessionStillValid(found.s, liveDb)) {
+                // the user was removed or its password changed, or the key was disabled or deleted: the session ends
+                sessions.delete(found.key);
             } else {
                 const claimed = String(req.headers['x-user'] || '').trim();
                 if (claimed && claimed !== 'System' && !sameName(claimed, found.s.username)) {
                     // The screen names another user than the one signed in (sign-in in another tab): sign in again.
                     return refuse(res, 401, 'SESSION_USER_MISMATCH', SIGN_IN_REQUIRED_TEXT, SIGN_IN_REQUIRED_TEXT_AR, true);
+                }
+                // G1: a request without the sandbox header targets LIVE data.
+                const toLive = !String(req.headers[SANDBOX_OWNER_HEADER] || '').trim();
+                if (toLive && !isPublicRoute(req.method, req.path) && !liveAllowed(found.s, liveDb)) {
+                    if (found.s.sandboxOwner) {
+                        req.headers[SANDBOX_OWNER_HEADER] = found.s.sandboxOwner;   // to its own sandbox, as a direct key is
+                    } else {
+                        sessions.delete(found.key);
+                        res.set('Set-Cookie', cookieText(req, '', 0));
+                        return refuse(res, 401, 'LIVE_ACCESS_ENDED', LIVE_ENDED_TEXT, LIVE_ENDED_TEXT_AR, true);
+                    }
                 }
                 found.s.seen = t;
                 username = found.s.username;
@@ -180,8 +255,10 @@ export function createIdentityGate({ findApiKey, readLiveDb, writeLiveDb, now = 
             return refuse(res, 401, 'SIGN_IN_REQUIRED', SIGN_IN_REQUIRED_TEXT, SIGN_IN_REQUIRED_TEXT_AR, true);
         }
         req.headers['x-user'] = username;
-        if (isOrderCreate(req.method, req.path) && rolesOf(username, keyRec).length === 0) {
-            return refuse(res, 403, 'NO_ROLE', NO_ROLE_TEXT, NO_ROLE_TEXT_AR, false);
+        if (!READ_METHODS.has(String(req.method || '').toUpperCase()) && rolesOf(username, keyRec).length === 0) {
+            // G3: no roles, no writes (order create keeps its own wording)
+            if (isOrderCreate(req.method, req.path)) return refuse(res, 403, 'NO_ROLE', NO_ROLE_TEXT, NO_ROLE_TEXT_AR, false);
+            return refuse(res, 403, 'NO_ROLE', NO_ROLE_WRITE_TEXT, NO_ROLE_WRITE_TEXT_AR, false);
         }
         return next();
     };
