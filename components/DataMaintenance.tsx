@@ -1,5 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { dataService } from '../services/dataService';
+import { MoneyAccountsEditor } from './TreasuryBankView'; // R36 B3: money accounts (cash boxes and banks) in Settings
 import { CLAUDE_MODELS, DEFAULT_CLAUDE_MODEL, OPENROUTER_DEFAULT_MODELS, MAX_AI_MODELS, AI_MODEL_NAME_RE, isOpenRouterUrl, normalizeModelList } from '../shared/aiModels';
 import { AppConfig, UserGroup, UserRole, User, OpenAIConfig, EmailConfig, HelpLink, GoogleDriveConfig, LocalStorageConfig, StorageBackend, ApiKey, SandboxMember, DropboxConfig } from '../types';
 
@@ -3265,6 +3266,7 @@ export const DataMaintenance: React.FC<DataMaintenanceProps> = ({ config, onConf
 
           {activeTab === 'ledger' && (
             <div className="space-y-8">
+              <MoneyAccountsEditor />
               <div className="p-8 bg-gradient-to-r from-blue-50 to-indigo-50 rounded-[2.5rem] border border-blue-100">
                 <div className="flex items-center gap-4 mb-6">
                   <div className="w-14 h-14 bg-blue-600 rounded-2xl flex items-center justify-center text-white shadow-lg">

@@ -15,6 +15,7 @@ import { useTableSort, SortTh, SortDiv, sortRows, asDate } from './useTableSort'
 import { extractCostSheetMetrics, extractCostSheetProjectMetrics } from './ProcurementModule';
 import { TaxClearancesView } from './TaxClearancesView';
 import { InitialBalancesView, FinancialPositionView, AccountStatusView } from './FinanceBalances';
+import { TreasuryBankView, MoneyAccountSelect, moneyAccountMissingText } from './TreasuryBankView'; // R36 B3
 import { StatementModal } from './FinanceStatement';
 import { printReport, exportReportExcel, ReportMeta, ReportTable, fileStamp, stampOf } from '../utils/reportExport';
 import { computeOperationsLog, filterOperations, opsDay, OPS_TYPES, OPS_TYPE_LABELS, OPS_DIRECTION_LABELS } from '../shared/operationsLog';
@@ -81,7 +82,7 @@ interface FinanceModuleProps {
   currentUser: User;
 }
 
-type FinanceTab = 'orders' | 'stock_orders' | 'history' | 'blacklist_hold' | 'tax_clearances' | 'supplier_reporting' | 'ledger' | 'contracts' | 'customer_wallets' | 'project_wallets' | 'blanket_history' | 'initial_balances' | 'financial_position' | 'account_status';
+type FinanceTab = 'orders' | 'stock_orders' | 'history' | 'blacklist_hold' | 'tax_clearances' | 'supplier_reporting' | 'ledger' | 'contracts' | 'customer_wallets' | 'project_wallets' | 'blanket_history' | 'initial_balances' | 'financial_position' | 'account_status' | 'treasury_bank';
 
 const getStatusLimit = (order: CustomerOrder, settings: any) => {
   if (order.status === OrderStatus.DELIVERED) {
@@ -661,6 +662,7 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
   const [description, setDescription] = useState('');
   const [fromAccount, setFromAccount] = useState('');
   const [toAccount, setToAccount] = useState('');
+  const [entryMoneyAccount, setEntryMoneyAccount] = useState(''); // R36 B3: the cash box / bank of a manual addition or cost
   const [fromSelection, setFromSelection] = useState<LedgerAccountSelection>({ ...EMPTY_ACCOUNT_SELECTION });
   const [toSelection, setToSelection] = useState<LedgerAccountSelection>({ ...EMPTY_ACCOUNT_SELECTION });
   // Only one of the two account pickers can be open at a time.
@@ -1183,11 +1185,14 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
       setError(language === 'ar' ? 'أدخل مبلغاً صحيحاً موجباً' : 'Enter a valid positive amount'); 
       return; 
     }
+    // R36 B3: a manual addition or cost moves Cash / Bank, so it names the cash box / bank
+    if (!entryMoneyAccount) { setError(moneyAccountMissingText(language === 'ar')); return; }
 
     setLoading(true);
     setError(null);
     try {
       await dataService.addLedgerEntry({
+        moneyAccount: entryMoneyAccount,
         date: new Date().toISOString(),
         type,
         amount: amt,
@@ -1197,12 +1202,13 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
         orderId: toSelection.orderId || fromSelection.orderId || undefined,
         poNumber: toSelection.poNumber || fromSelection.poNumber || undefined,
         user: currentUser.username
-      });
+      } as any);
       setShowAddModal(false);
       setAmount('');
       setDescription('');
       setFromAccount('');
       setToAccount('');
+      setEntryMoneyAccount('');
       setFromSelection({ ...EMPTY_ACCOUNT_SELECTION });
       setToSelection({ ...EMPTY_ACCOUNT_SELECTION });
       setOpenPicker(null);
@@ -1819,6 +1825,7 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
                   onClose={() => setOpenPicker(null)}
                 />
               </div>
+              <MoneyAccountSelect value={entryMoneyAccount} onChange={setEntryMoneyAccount} direction={type === 'ADDITION' ? 'in' : 'out'} testId="ledger-money-account" />
             </div>
 
             <div className="mt-10 flex gap-3">
@@ -1992,6 +1999,8 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
   const [spAmount, setSpAmount] = useState('');
   const [spMemo, setSpMemo] = useState('');
   const [spDate, setSpDate] = useState(new Date().toISOString().split('T')[0]);
+  const [spMoneyAccount, setSpMoneyAccount] = useState(''); // R36 B3: paid from this cash box / bank (quick supplier payment)
+  const [spPoMoneyAccount, setSpPoMoneyAccount] = useState(''); // R36 B3: the same for the supplier PO payment window
   const [spLoading, setSpLoading] = useState(false);
   const [spError, setSpError] = useState<string | null>(null);
   const [expandedPaymentId, setExpandedPaymentId] = useState<string | null>(null);
@@ -2005,12 +2014,14 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
 
   // Customer Accounts & Advance Prepayment State
   const [useCustomerWallet, setUseCustomerWallet] = useState(false);
+  const [payMoneyAccount, setPayMoneyAccount] = useState(''); // R36 B3: the cash box / bank the order payment came into
   const [customerViewMode, setCustomerViewMode] = useState<'all_accounts' | 'blanket_settlements'>('all_accounts');
   const [customerAccountSearch, setCustomerAccountSearch] = useState('');
   const [advanceModalCustomer, setAdvanceModalCustomer] = useState<{ id: string; name: string; walletBalance?: number; walletBalances?: Record<string, number> } | null>(null);
   const [advanceAmount, setAdvanceAmount] = useState('');
   const [advanceMemo, setAdvanceMemo] = useState('');
   const [advanceDate, setAdvanceDate] = useState(new Date().toISOString().split('T')[0]);
+  const [advanceMoneyAccount, setAdvanceMoneyAccount] = useState(''); // R36 B3: received into this cash box / bank
   const [advanceProject, setAdvanceProject] = useState('');
   const [advanceLoading, setAdvanceLoading] = useState(false);
   const [expandedCustomerIds, setExpandedCustomerIds] = useState<Record<string, boolean>>({});
@@ -2159,11 +2170,13 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
     if (!singleId || singleId === 'all' || !spAmount) return;
     const amount = parseFloat(spAmount);
     if (isNaN(amount) || amount <= 0) { setSpError('Enter a valid amount'); return; }
+    if (!spMoneyAccount) { setSpError(moneyAccountMissingText(language === 'ar')); return; }
     setSpLoading(true);
     setSpError(null);
     try {
-      await dataService.recordSupplierPayment(singleId, amount, spMemo, spDate);
+      await dataService.recordSupplierPayment(singleId, amount, spMemo, spDate, undefined, undefined, undefined, spMoneyAccount);
       setSpAmount('');
+      setSpMoneyAccount('');
       setSpMemo(generatePaymentRef());
       await loadSupplierLedger(selectedSupplierIds);
       await fetchData();
@@ -2251,6 +2264,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
       return;
     }
 
+    if (!spPoMoneyAccount) { setSupplierPoPaymentModal(prev => prev ? { ...prev, error: moneyAccountMissingText(language === 'ar') } : null); return; }
     setSupplierPoPaymentModal(prev => prev ? { ...prev, loading: true, error: null } : null);
     try {
       await dataService.recordSupplierPayment(
@@ -2260,8 +2274,10 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
         date,
         receiptFile || undefined,
         po.orderId,
-        po.poNumber !== 'N/A' ? po.poNumber : undefined
+        po.poNumber !== 'N/A' ? po.poNumber : undefined,
+        spPoMoneyAccount
       );
+      setSpPoMoneyAccount('');
 
       await fetchData();
       if (selectedSupplierIds.length > 0) {
@@ -2841,6 +2857,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
       alert("Please enter a valid prepayment amount.");
       return;
     }
+    if (!advanceMoneyAccount) { alert(moneyAccountMissingText(language === 'ar')); return; }
     setAdvanceLoading(true);
     try {
       await dataService.recordCustomerAdvancePayment(
@@ -2848,8 +2865,10 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
         amt,
         advanceMemo.trim() || 'Customer advance deposit (prepayment)',
         advanceDate,
-        advanceProject.trim() || undefined
+        advanceProject.trim() || undefined,
+        advanceMoneyAccount
       );
+      setAdvanceMoneyAccount('');
       setAdvanceModalCustomer(null);
       setAdvanceAmount('');
       setAdvanceMemo('');
@@ -3533,10 +3552,13 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
       setErrorMsg("Amount must be greater than zero");
       return;
     }
+    // R36 B3: a cash payment names the cash box / bank it came into (a payment taken fully from the wallet moves no cash)
+    if (!useCustomerWallet && !payMoneyAccount) { setErrorMsg(moneyAccountMissingText(language === 'ar')); return; }
 
     setIsProcessing(true);
     try {
-      const updatedOrder = await dataService.recordPayment(decisionModal.entityId, amt, comment.trim() || 'Payment received', useCustomerWallet);
+      const updatedOrder = await dataService.recordPayment(decisionModal.entityId, amt, comment.trim() || 'Payment received', useCustomerWallet, payMoneyAccount || undefined);
+      setPayMoneyAccount('');
       let grossRev = 0;
       (updatedOrder.items || []).forEach((it: any) => grossRev += (getItemEffectiveQty(it) * it.pricePerUnit * (1 + (it.taxPercent / 100))));
       const totalPaidNow = (updatedOrder.payments || []).reduce((s: number, p: any) => s + p.amount, 0);
@@ -3555,7 +3577,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
       await fetchData();
       closeModals();
     } catch (e: any) {
-      setErrorMsg(e.message || "Action failed");
+      setErrorMsg((language === 'ar' && e && e.errorAr) ? e.errorAr : (e.message || "Action failed")); // R36 B3b (G1): Arabic refusal on an Arabic screen
     } finally {
       setIsProcessing(false);
     }
@@ -3580,7 +3602,9 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
         case 'payment': {
           const amt = parseFloat(paymentAmount) || 0;
           if (amt <= 0) throw new Error("Amount must be greater than zero");
-          await dataService.recordPayment(decisionModal.entityId, amt, comment.trim() || 'Payment received', useCustomerWallet);
+          if (!useCustomerWallet && !payMoneyAccount) throw new Error(moneyAccountMissingText(language === 'ar'));
+          await dataService.recordPayment(decisionModal.entityId, amt, comment.trim() || 'Payment received', useCustomerWallet, payMoneyAccount || undefined);
+          setPayMoneyAccount('');
           break;
         }
         case 'cancelInvoice': await dataService.cancelInvoice(decisionModal.entityId, comment); break;
@@ -3590,7 +3614,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
       await fetchData();
       closeModals();
     } catch (e: any) {
-      setErrorMsg(correctionText(voidRefusalText(e.message || "Action failed", language), language)); // R36 round 3n: Arabic void refusal text on an Arabic screen; B2: negative payment / invoice void refusals
+      setErrorMsg((language === 'ar' && e && e.errorAr) ? e.errorAr : correctionText(voidRefusalText(e.message || "Action failed", language), language)); // R36 round 3n: Arabic void refusal text on an Arabic screen; B2: negative payment / invoice void refusals; R36 B3b (G1): server errorAr first
     } finally {
       setIsProcessing(false);
     }
@@ -4206,7 +4230,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
         <div className="flex flex-col md:flex-row items-start md:items-center gap-4 w-full xl:w-auto overflow-hidden">
           <LanguageToggle />
           <div className="flex gap-1 p-1 bg-slate-200 rounded-2xl w-full shadow-inner overflow-x-auto" style={{ scrollbarWidth: 'thin' }}>
-          {(['orders', 'stock_orders', 'history', 'blacklist_hold', 'tax_clearances', 'supplier_reporting', 'ledger', 'contracts', 'blanket_history', 'customer_wallets', 'project_wallets', 'initial_balances', 'financial_position', 'account_status'] as const).map(tab => (
+          {(['orders', 'stock_orders', 'history', 'blacklist_hold', 'tax_clearances', 'supplier_reporting', 'ledger', 'contracts', 'blanket_history', 'customer_wallets', 'project_wallets', 'initial_balances', 'financial_position', 'account_status', 'treasury_bank'] as const).map(tab => (
             <button
               key={tab}
               data-testid={`finance-tab-${tab}`}
@@ -4219,7 +4243,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
           ))}
           </div>
         </div>
-        {activeTab === 'tax_clearances' || activeTab === 'initial_balances' || activeTab === 'financial_position' || activeTab === 'account_status' ? null : activeTab === 'history' ? (
+        {activeTab === 'tax_clearances' || activeTab === 'initial_balances' || activeTab === 'financial_position' || activeTab === 'account_status' || activeTab === 'treasury_bank' ? null : activeTab === 'history' ? (
           <div className="relative w-full xl:w-96">
             <input
               type="text" placeholder={t("finance.history.searchHistory") || (language === 'ar' ? 'بحث في سجل المعاملات...' : "Search transaction history...")}
@@ -6162,6 +6186,9 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                             value={spMemo} onChange={e => setSpMemo(e.target.value)}
                           />
                         </div>
+                        <div className="lg:w-1/4">
+                          <MoneyAccountSelect value={spMoneyAccount} onChange={setSpMoneyAccount} direction="out" testId="sp-money-account" />
+                        </div>
                         <div className="flex items-end">
                           <button
                             onClick={handleRecordPayment}
@@ -6612,6 +6639,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                         className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl font-bold text-xs outline-none focus:border-blue-500"
                       />
                     </div>
+                    <MoneyAccountSelect value={spPoMoneyAccount} onChange={setSpPoMoneyAccount} direction="out" testId="sp-po-money-account" />
                   </div>
 
                   {/* Upload Receipt / Invoice */}
@@ -6745,6 +6773,8 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
         <FinancialPositionView refreshKey={refreshKey} />
       ) : activeTab === 'account_status' ? (
         <AccountStatusView refreshKey={refreshKey} companyName={config.settings.companyName} printedBy={currentUser?.username} />
+      ) : activeTab === 'treasury_bank' ? (
+        <TreasuryBankView refreshKey={refreshKey} companyName={config.settings.companyName} printedBy={currentUser?.username} roles={(currentUser?.roles || []) as string[]} />
       ) : activeTab !== 'ledger' && activeTab !== 'history' && activeTab !== 'contracts' && activeTab !== 'customer_wallets' && activeTab !== 'blanket_history' && activeTab !== 'stock_orders' ? (
       <div className="space-y-4">
         {activeTab === 'orders' && (
@@ -9363,6 +9393,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                         value={paymentAmount} onChange={e => setPaymentAmount(e.target.value)}
                       />
                     </div>
+                    <MoneyAccountSelect value={payMoneyAccount} onChange={setPayMoneyAccount} direction="in" testId="payment-money-account" />
 
                     <div className="space-y-1.5">
                       <label className="text-[10px] font-black text-slate-600 uppercase tracking-widest ml-1">
@@ -9981,6 +10012,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                   onChange={e => setAdvanceMemo(e.target.value)}
                 />
               </div>
+              <MoneyAccountSelect value={advanceMoneyAccount} onChange={setAdvanceMoneyAccount} direction="in" testId="advance-money-account" />
 
               <div>
                 <label className="text-[10px] font-black uppercase tracking-widest text-slate-400 mb-1 block">

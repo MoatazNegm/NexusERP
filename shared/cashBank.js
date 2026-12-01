@@ -243,9 +243,11 @@ export const legacyVoidOrigin = (led, e, byId, paymentLedgerIds) => {
     cands.sort((a, b) => (Math.abs((Number(a.amount) || 0) - amt) - Math.abs((Number(b.amount) || 0) - amt)) || String(b.date || '').localeCompare(String(a.date || '')));
     return cands[0].date || null;
 };
-export const cashBankMovements = (orders = [], ledger = [], supplierPayments = []) => {
+// R36 B3: tagOf (optional) names the money account of each row's record (shared/moneyAccounts.js); without it the rows are unchanged.
+export const cashBankMovements = (orders = [], ledger = [], supplierPayments = [], tagOf = null) => {
     const led = Array.isArray(ledger) ? ledger : [];
     const rows = [];
+    const tg = typeof tagOf === 'function' ? (k, x) => ({ moneyAccount: tagOf(k, x) }) : () => ({});
     const byId = new Map();
     (orders || []).forEach(o => { if (o && o.id) byId.set(o.id, o); });
     const walletPart = new Map(); // orderId|receipt -> L.E. (wallet TRANSFERs no live payment of the order owns)
@@ -277,7 +279,7 @@ export const cashBankMovements = (orders = [], ledger = [], supplierPayments = [
             const k = p.receiptNumber ? `${o.id}|${p.receiptNumber}` : null;
             if (walletByPay.has(p)) amt -= walletByPay.get(p);
             else if (k && walletPart.has(k) && !taken.has(k)) { amt -= walletPart.get(k); taken.add(k); }
-            if (Math.abs(amt) > 0.004) rows.push({ date: p.date || o.orderDate || '', amount: r2(amt), source: 'ORDER_PAYMENT', description: `Customer payment ${o.customerName || ''} - PO ${o.internalOrderNumber || o.id}${p.receiptNumber ? ' (' + p.receiptNumber + ')' : ''}`, ref: o.id });
+            if (Math.abs(amt) > 0.004) rows.push({ date: p.date || o.orderDate || '', amount: r2(amt), source: 'ORDER_PAYMENT', description: `Customer payment ${o.customerName || ''} - PO ${o.internalOrderNumber || o.id}${p.receiptNumber ? ' (' + p.receiptNumber + ')' : ''}`, ref: o.id, ...tg('payment', p) });
         });
         // R35 round 2 (validator 1 G1): a VOIDED payment keeps its history: its cash part came in on the payment date and went out on
         // the void date (order.voidedPayments, written by cancel-payment). The pair nets to 0, so the balance is unchanged.
@@ -285,21 +287,21 @@ export const cashBankMovements = (orders = [], ledger = [], supplierPayments = [
             const c = r2(Number(v && v.cashLE) || 0);
             if (!v || Math.abs(c) <= 0.004) return;
             const rc = v.receiptNumber ? ' (' + v.receiptNumber + ')' : '';
-            rows.push({ date: v.date || o.orderDate || '', amount: c, source: 'ORDER_PAYMENT', description: `Customer payment ${o.customerName || ''} - PO ${o.internalOrderNumber || o.id}${rc}`, ref: o.id });
-            rows.push({ date: v.voidedAt || '', amount: -c, source: 'PAYMENT_VOID', description: `Payment voided${rc}: ${o.customerName || ''} - PO ${o.internalOrderNumber || o.id}${v.reason ? ' - ' + v.reason : ''}`, ref: o.id });
+            rows.push({ date: v.date || o.orderDate || '', amount: c, source: 'ORDER_PAYMENT', description: `Customer payment ${o.customerName || ''} - PO ${o.internalOrderNumber || o.id}${rc}`, ref: o.id, ...tg('void', v) });
+            rows.push({ date: v.voidedAt || '', amount: -c, source: 'PAYMENT_VOID', description: `Payment voided${rc}: ${o.customerName || ''} - PO ${o.internalOrderNumber || o.id}${v.reason ? ' - ' + v.reason : ''}`, ref: o.id, ...tg('void', v) });
         });
         // a wallet part whose receipt is on no cash payment of the order (only a transfer payment carries it) still comes off the order cash
         walletPart.forEach((v, k) => {
             if (taken.has(k) || !k.startsWith(`${o.id}|`)) return;
             const e = led.find(x => x && x.type === 'TRANSFER' && x.orderId === o.id && `${x.orderId}|${x.receiptNumber}` === k);
-            if (Math.abs(v) > 0.004) rows.push({ date: (e && e.date) || '', amount: r2(-v), source: 'ORDER_PAYMENT', description: `Wallet part of a payment - PO ${o.internalOrderNumber || o.id}`, ref: o.id });
+            if (Math.abs(v) > 0.004) rows.push({ date: (e && e.date) || '', amount: r2(-v), source: 'ORDER_PAYMENT', description: `Wallet part of a payment - PO ${o.internalOrderNumber || o.id}`, ref: o.id, ...tg('ledger', e) });
         });
     });
     const isOrderPaymentEntry = (e) => (e.orderId && byId.has(e.orderId)) || (e.id && paymentLedgerIds.has(e.id));
     led.forEach(e => {
         if (!e) return;
         const amt = Number(e.amount) || 0;
-        const base = { date: e.date || '', description: e.description || e.category || e.type, ref: e.id };
+        const base = { date: e.date || '', description: e.description || e.category || e.type, ref: e.id, ...tg(isVoidRefund(e) && !e.voidRecorded ? 'legacyVoid' : 'ledger', e) };
         if (e.type === 'ADDITION' && String(e.id || '').startsWith('adv_cust_')) rows.push({ ...base, amount: r2(amt), source: 'CUSTOMER_ADVANCE' });
         else if (e.type === 'REFUND' && !isVoidRefund(e)) rows.push({ ...base, amount: r2(-amt), source: 'CUSTOMER_REFUND' });
         else if (e.type === 'ADDITION' && !String(e.id || '').startsWith('adv_cust_') && !isOrderPaymentEntry(e) && e.category !== 'Supplier Refund') rows.push({ ...base, amount: r2(amt), source: 'LEDGER_ADDITION' });
@@ -319,7 +321,7 @@ export const cashBankMovements = (orders = [], ledger = [], supplierPayments = [
     (supplierPayments || []).forEach(p => {
         if (!p || p.isOpening) return;
         const amt = Number(p.amount) || 0;
-        if (Math.abs(amt) > 0.004) rows.push({ date: p.date || '', amount: r2(-amt), source: amt < 0 ? 'SUPPLIER_REFUND' : 'SUPPLIER_PAYMENT', description: `${amt < 0 ? 'Supplier refund' : 'Supplier payment'} ${p.supplierName || ''}${p.poNumber ? ' - PO ' + p.poNumber : ''}${p.memo ? ' - ' + p.memo : ''}`, ref: p.id });
+        if (Math.abs(amt) > 0.004) rows.push({ date: p.date || '', amount: r2(-amt), source: amt < 0 ? 'SUPPLIER_REFUND' : 'SUPPLIER_PAYMENT', description: `${amt < 0 ? 'Supplier refund' : 'Supplier payment'} ${p.supplierName || ''}${p.poNumber ? ' - PO ' + p.poNumber : ''}${p.memo ? ' - ' + p.memo : ''}`, ref: p.id, ...tg('supplier', p) });
     });
     return rows.filter(r => Math.abs(r.amount) > 0.004);
 };

@@ -54,6 +54,7 @@ import { createIdentityGate } from './shared/requestIdentity.js';
 import { ledgerReverseRefusal, ledgerCorrectionEntryRefusal, ledgerCustomerMoneyRefusal, reversalTypeOf, supplierCorrectionRefusal } from './shared/ledgerCorrection.js'; // R36 batch B2
 import { olderRecordMarks } from './shared/reviewMark.js'; // R36 round 3k: the one needs-review rule
 import { settingsSecretsWrapJson, prepareSettingsSave } from './shared/settingsSecrets.js'; // ERP-R37-SETTINGSLEAK
+import { UNASSIGNED_MONEY_ACCOUNT, UNASSIGNED_LABEL, moneyAccountsOf, findMoneyAccount, isMoneyAccountLabel, moneyAccountMovements, computeTreasuryReport, lowestBalanceFrom } from './shared/moneyAccounts.js'; // R36 B3
 import { computeReceivables, computePayables, orderPaidInLE, orderReceivableLE, closedContractCoverage, orderCommitmentGrossAP, orderWhtAmountAP, orderFxAP } from './shared/arap.js';
 import { isInternalStockOrder, isInternalStockMoneyOrder, isRenamedStockOrder, orderPaymentsLE, isRealizedSale, ownLinesAreSales, paymentLE, blanketRootOf, callOffsOfBlanket, trimRef, resolveBlanketLink, blanketLinkRefusal, blanketLinkMap, isRejectedStatus, sameCustomerName } from './shared/orderMoney.js';
 import { S3Client, ListBucketsCommand, CreateBucketCommand, PutObjectCommand } from '@aws-sdk/client-s3';
@@ -6938,6 +6939,7 @@ app.post('/api/v1/customers/:id/advance-payment', (req, res) => {
         }
         const customer = (db.customers || []).find(c => c.id === id || c.name === id);
         if (!customer) return res.status(404).json({ error: "Customer not found" });
+        const maAd = maPick(db, (req.body || {}).moneyAccount); if (maAd && maAd.error) return res.status(400).json(maAd.body); // R36 B3
 
         const projKey = (projectName && projectName.trim()) ? projectName.trim() : '(General Advance / Future Orders)';
         customer.walletBalances = customer.walletBalances || {};
@@ -6966,6 +6968,7 @@ app.post('/api/v1/customers/:id/advance-payment', (req, res) => {
             account: acctLabel(customer.name, projKey === SELF_WALLET_KEY ? 'SELF' : 'PROJECT', projKey === SELF_WALLET_KEY ? 'Self' : projKey),
             user
         });
+        if (maAd) db.ledger[db.ledger.length - 1].moneyAccount = maAd.id; // R36 B3: received into this cash box / bank
 
         writeDb(db, getDbPath(req));
         return res.json(computeCustomerWallet(customer, db.orders || [], db.supplierPayments || [], db));
@@ -6987,6 +6990,7 @@ app.post('/api/v1/customers/:id/refund', (req, res) => {
         if (!amt || isNaN(amt) || amt <= 0) return res.status(400).json({ error: "Positive refund amount is required" });
         const customer = (db.customers || []).find(c => c.id === req.params.id || c.name === req.params.id);
         if (!customer) return res.status(404).json({ error: "Customer not found" });
+        const maCr = maPick(db, (req.body || {}).moneyAccount); if (maCr && maCr.error) return res.status(400).json(maCr.body); // R36 B3
         customer.walletBalances = customer.walletBalances || {};
         const bal = customer.walletBalances[SELF_WALLET_KEY] || 0;
         // R34 round 4 (validator 3, D5, rule G1): the refund can pay out at most the AVAILABLE general wallet = stored general bucket
@@ -7005,6 +7009,7 @@ app.post('/api/v1/customers/:id/refund', (req, res) => {
         // R34 round 3 (validator 2, item 3): the stored total follows the bucket, so a later pay-from-wallet sees the refund.
         customer.walletBalance = Math.round(((Number(customer.walletBalance) || 0) - amt) * 100) / 100;
         ledgerPush(db, { type: 'REFUND', amount: amt, description: `Customer Refund: ${customer.name}${ord ? ` - PO ${ord.internalOrderNumber}` : ''} - ${memo || 'Refund of general wallet credit'}`, category: 'Customer Refunds', fromAccount: acctLabel(customer.name, 'SELF', 'Self'), toAccount: 'Bank Account', customerName: customer.name, orderId: ord ? ord.id : undefined, poNumber: ord ? ord.internalOrderNumber : undefined }, user);
+        if (maCr && db.ledger && db.ledger.length) db.ledger[db.ledger.length - 1].moneyAccount = maCr.id; // R36 B3: paid out of this cash box / bank
         writeDb(db, getDbPath(req));
         return res.json(computeCustomerWallet(customer, db.orders || [], db.supplierPayments || [], db));
     } catch (err) {
@@ -7022,6 +7027,7 @@ app.post('/api/v1/supplierRefunds', (req, res) => {
         if (!supplierId || !amt || isNaN(amt) || amt <= 0) return res.status(400).json({ error: "supplierId and a positive amount are required" });
         const supplier = (db.suppliers || []).find(s => s.id === supplierId);
         if (!supplier) return res.status(404).json({ error: "Supplier not found" });
+        const maSr = maPick(db, (req.body || {}).moneyAccount); if (maSr && maSr.error) return res.status(400).json(maSr.body); // R36 B3
         if (!db.supplierPayments) db.supplierPayments = [];
         // R34 round 3 (validator 2, item 4): the refund returns money of the supplier's unallocated advances, so it lowers those
         // advances (the one named by supplierPaymentId first, else the oldest first); a returned advance can no longer cover a later
@@ -7056,6 +7062,7 @@ app.post('/api/v1/supplierRefunds', (req, res) => {
         const openingPart = Math.round(refundOf.filter(r => r.isOpening).reduce((t, r) => t + r.amount, 0) * 100) / 100;
         const rec = { id: `sp_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`, supplierId, supplierName: supplier.name, amount: -amt, isRefund: true, date: date ? new Date(date).toISOString() : new Date().toISOString(), memo: memo || 'Supplier refund received', user, orderId: orderId || undefined, poNumber: poNumber || undefined, unallocatedAdvance: restR > 0.004 ? -restR : 0, allocations: [], refundOf, openingRefund: openingPart || undefined };
         db.supplierPayments.push(rec);
+        if (maSr) rec.moneyAccount = maSr.id; // R36 B3: the refund came into this cash box / bank
         ledgerPush(db, { type: 'ADDITION', amount: amt, description: `Supplier Refund received: ${supplier.name} - ${memo || 'Refund'}`, category: 'Supplier Refund', fromAccount: `Supplier ${supplier.name} / Advance`, toAccount: 'Bank Account', orderId: orderId || undefined, poNumber: poNumber || undefined }, user);
         if (corrPayB2) {
             const atB2 = new Date().toISOString();
@@ -7642,6 +7649,175 @@ app.post('/api/v1/ledger', (req, res, next) => {
     return next();
 });
 
+// --- R36 B3 (finance user request 2026-11-28 point 3; GAP D1 / D2): MONEY ACCOUNTS (cash boxes and banks), TRANSFERS, TREASURY & BANK ---
+// shared/moneyAccounts.js holds the rules. The money accounts split Cash / Bank only: the Cash / Bank formula is unchanged and the sum
+// of all money accounts (with "Unassigned") equals Cash / Bank on every day. A money action names its account in `moneyAccount` (id
+// or name); an unknown or closed account is refused; a request without one is booked to "Unassigned" (the screens require a choice).
+const maErr = (en, ar) => ({ error: en, errorAr: ar, body: { error: en, errorAr: ar } });
+const maPick = (db, raw, opts = {}) => {
+    if (raw === undefined || raw === null || String(raw).trim() === '') return null;
+    const v = String(raw).trim();
+    if (v.toUpperCase() === UNASSIGNED_MONEY_ACCOUNT || v === UNASSIGNED_LABEL.name || v === UNASSIGNED_LABEL.nameAr) {
+        if (opts.allowUnassigned) return { id: UNASSIGNED_MONEY_ACCOUNT, name: UNASSIGNED_LABEL.name, nameAr: UNASSIGNED_LABEL.nameAr };
+        return maErr('Refused: choose the cash box or bank the money went through ("Unassigned" is only for money recorded before money accounts existed)', 'مرفوض: اختر الخزينة أو البنك الذي مرت به الأموال ("غير محدد" فقط للأموال المسجلة قبل وجود حسابات النقدية)');
+    }
+    const a = findMoneyAccount(moneyAccountsOf(db), v);
+    if (!a) return maErr(`Refused: money account '${v.slice(0, 60)}' is not in the money-account list (Finance > Treasury & Bank > Money accounts)`, `مرفوض: حساب النقدية '${v.slice(0, 60)}' غير موجود في قائمة حسابات النقدية (المالية > الخزينة والبنوك > حسابات النقدية)`);
+    if (a.active === false && !opts.allowInactive) return maErr(`Refused: money account ${a.name} is closed (inactive); choose an active cash box or bank`, `مرفوض: حساب النقدية ${a.nameAr || a.name} مغلق (غير نشط)؛ اختر خزينة أو بنكاً نشطاً`);
+    return { id: a.id, name: a.name, nameAr: a.nameAr || a.name };
+};
+const maBankBalance = (db) => r2w(finCashBankBase(db) + openingSumFor(db.ledger || [], 'BANK'));
+const maTz = (req) => { const t = req.query && req.query.tz; return (t !== undefined && t !== '' && Number.isFinite(Number(t)) && Math.abs(Number(t)) <= 900) ? Number(t) : 0; };
+// A manual ledger entry (and a tax settlement) may name its money account; an unknown or closed one is refused. A tax settlement whose
+// From is a money account name (tax dialog: CIB, NBE, Company Treasury) is booked to that money account.
+app.post('/api/v1/ledger', (req, res, next) => {
+    const b = req.body || {};
+    const db = getDb(req);
+    const ma = maPick(db, b.moneyAccount);
+    if (ma && ma.error) return res.status(400).json(ma.body);
+    if (ma) b.moneyAccount = ma.id;
+    else if (String(b.category || '') === 'Tax Settlement') { const f = findMoneyAccount(moneyAccountsOf(db), b.fromAccount); if (f) b.moneyAccount = f.id; }
+    return next();
+});
+// The money account of a written ledger row changes only by a dated transfer (the history of the money accounts stays as it was).
+app.put('/api/v1/ledger/:id', (req, res, next) => {
+    const b = req.body || {};
+    if (!Object.prototype.hasOwnProperty.call(b, 'moneyAccount')) return next();
+    const db = getDb(req);
+    const e = (db.ledger || []).find(l => l && l.id === req.params.id);
+    if (e && String(e.moneyAccount || '') === String(b.moneyAccount || '')) return next();
+    const m = maErr('Refused: the money account of a recorded entry is not changed; move the money with a dated transfer between money accounts', 'مرفوض: لا يتغير حساب النقدية لقيد مسجل؛ انقل المبلغ بتحويل مؤرخ بين حسابات النقدية');
+    return res.status(400).json(m.body);
+});
+// The list: any user with a role may read it (the payment screens offer it); only admin saves it.
+app.get('/api/v1/finance/money-accounts', (req, res) => {
+    const roles = finRolesOf(req);
+    if (!roles.length) return res.status(403).json({ error: 'Refused: sign in to read the money accounts' });
+    const db = getDb(req);
+    res.json({ seeded: !Array.isArray(db.moneyAccounts), canEdit: roles.includes('admin'), unassigned: { id: UNASSIGNED_MONEY_ACCOUNT, ...UNASSIGNED_LABEL }, accounts: moneyAccountsOf(db) });
+});
+app.put('/api/v1/finance/money-accounts', (req, res) => {
+    const roles = finRolesOf(req);
+    if (!roles.includes('admin')) { const m = maErr('Refused: the money-account list is edited by admin', 'مرفوض: قائمة حسابات النقدية يعدلها مدير النظام'); return res.status(403).json(m.body); }
+    const db = getDb(req);
+    const inList = Array.isArray(req.body && req.body.accounts) ? req.body.accounts : null;
+    if (!inList || !inList.length) { const m = maErr('Refused: the list needs at least one money account', 'مرفوض: يجب أن تحتوي القائمة على حساب نقدية واحد على الأقل'); return res.status(400).json(m.body); }
+    if (inList.length > 50) return res.status(400).json(maErr('Refused: at most 50 money accounts', 'مرفوض: 50 حساب نقدية على الأكثر').body);
+    const old = moneyAccountsOf(db);
+    const oldById = new Map(old.map(a => [a.id, a]));
+    const reserved = ['unassigned', 'غير محدد', 'cash/bank', 'cash / bank', 'bank account', 'cash / bank account', 'النقدية / البنك'];
+    const usedLabels = new Set();
+    (db.ledger || []).forEach(e => { if (e) [e.fromAccount, e.toAccount].forEach(l => { const s = String(l || '').trim().toLowerCase(); if (s) usedLabels.add(s); }); });
+    const out = [];
+    const seen = new Set();
+    // R36 B3b (validation B3-1 G3): the other ledger accounts configured in Settings > Ledger accounts are ledger account names too, even
+    // before any entry uses them; a money account with such a name would hide that account from Balances and read its costs as Cash / Bank.
+    const cfgLedger = new Set((((db.settings || [])[0] || {}).ledgerAccounts || []).map(a => String(a || '').trim().toLowerCase()).filter(Boolean));
+    // R36 B3b (validation B3-1 G2): the earlier names and ids of EVERY account in the saved list are known before any name is checked, so
+    // no account can take another account's earlier name (older records found by that name would move to it), whatever the list order.
+    const earlierOwner = new Map();
+    const idsInList = new Set();
+    for (const x of inList) {
+        const p = x && x.id && oldById.get(String(x.id));
+        if (!p) continue;
+        if (idsInList.has(p.id)) return res.status(400).json(maErr(`Refused: money account ${p.name} is in the list twice`, `مرفوض: حساب النقدية ${p.nameAr || p.name} مكرر في القائمة`).body);
+        idsInList.add(p.id);
+        const nowName = String((x && x.name) || '').trim(), nowAr = String((x && x.nameAr) || '').trim() || nowName;
+        const nowKeys = new Set([nowName, nowAr].map(v => v.toLowerCase()));
+        const label = { id: p.id, name: nowName || p.name, nameAr: nowAr || p.nameAr || p.name };
+        earlierOwner.set(String(p.id).toLowerCase(), { ...label, how: 'id' });
+        [p.name, p.nameAr, ...(p.aliases || [])].map(v => String(v || '').trim().toLowerCase()).filter(k => k && !nowKeys.has(k) && !earlierOwner.has(k)).forEach(k => earlierOwner.set(k, { ...label, how: 'earlier' }));
+    }
+    for (const x of inList) {
+        const name = String((x && x.name) || '').trim(), nameAr = String((x && x.nameAr) || '').trim() || name;
+        const kind = String((x && x.kind) || '').trim();
+        if (name.length < 2) return res.status(400).json(maErr('Refused: every money account needs a name (at least 2 characters)', 'مرفوض: كل حساب نقدية يحتاج اسماً (حرفان على الأقل)').body);
+        if (!['cash', 'bank'].includes(kind)) return res.status(400).json(maErr(`Refused: money account ${name}: the type must be cash box or bank`, `مرفوض: حساب النقدية ${nameAr}: النوع يجب أن يكون خزينة أو بنك`).body);
+        const prev = x && x.id && oldById.get(String(x.id));
+        const own = new Set(prev ? [prev.name, prev.nameAr, ...(prev.aliases || [])].map(s => String(s || '').trim().toLowerCase()) : []);
+        for (const n of [name, nameAr]) {
+            const k = n.toLowerCase();
+            if (reserved.includes(k)) return res.status(400).json(maErr(`Refused: '${n}' is a reserved name`, `مرفوض: '${n}' اسم محجوز`).body);
+            { const eo = earlierOwner.get(k); if (eo && eo.id !== (prev && prev.id)) return res.status(400).json(maErr(eo.how === 'id'
+                ? `Refused: the name '${n}' is used twice: it is the id of money account ${eo.name}; choose another name`
+                : `Refused: the name '${n}' is used twice: it is an earlier name of money account ${eo.name} (older records found by that name belong to it); choose another name`,
+                eo.how === 'id' ? `مرفوض: الاسم '${n}' مستخدم مرتين: هو معرّف حساب النقدية ${eo.nameAr}؛ اختر اسماً آخر`
+                : `مرفوض: الاسم '${n}' مستخدم مرتين: هو اسم سابق لحساب النقدية ${eo.nameAr} (السجلات القديمة التي تحمل هذا الاسم تخصه)؛ اختر اسماً آخر`).body); }
+            if (seen.has(k)) return res.status(400).json(maErr(`Refused: the name '${n}' is used twice`, `مرفوض: الاسم '${n}' مستخدم مرتين`).body);
+            if (!own.has(k) && usedLabels.has(k)) return res.status(400).json(maErr(`Refused: '${n}' is already used as a ledger account name in recorded entries; choose another name`, `مرفوض: '${n}' مستخدم بالفعل كاسم حساب في قيود مسجلة؛ اختر اسماً آخر`).body);
+            if (!own.has(k) && cfgLedger.has(k)) return res.status(400).json(maErr(`Refused: '${n}' is an other ledger account configured in Settings > Ledger accounts; a money account with that name would hide it from the reports; choose another name`, `مرفوض: '${n}' حساب أستاذ آخر معرّف في الإعدادات > حسابات الأستاذ؛ حساب نقدية بهذا الاسم يخفيه من التقارير؛ اختر اسماً آخر`).body); // R36 B3b (G3)
+        }
+        const aliases = Array.from(new Set([...(prev ? (prev.aliases || []) : []), ...(prev ? [prev.name, prev.nameAr] : [])].map(s => String(s || '').trim()).filter(s => s && s !== name && s !== nameAr)));
+        aliases.forEach(s => seen.add(s.toLowerCase()));
+        seen.add(name.toLowerCase()); seen.add(nameAr.toLowerCase());
+        out.push({ id: prev ? prev.id : `MA_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`.toUpperCase(), kind, name, nameAr, aliases, active: !(x && x.active === false) });
+    }
+    // an account that holds or moved money is never removed (close it instead: active false)
+    const keep = new Set(out.map(a => a.id));
+    const rows = moneyAccountMovements(db);
+    const gone = old.filter(a => !keep.has(a.id) && rows.some(m => m.moneyAccount === a.id));
+    if (gone.length) return res.status(400).json(maErr(`Refused: ${gone.map(a => a.name).join(', ')} already has money movements; close it (inactive) instead of removing it`, `مرفوض: ${gone.map(a => a.nameAr || a.name).join('، ')} عليه حركات مالية؛ أغلقه (غير نشط) بدلاً من حذفه`).body);
+    if (!out.some(a => a.active)) return res.status(400).json(maErr('Refused: at least one money account must stay active', 'مرفوض: يجب أن يبقى حساب نقدية واحد نشطاً على الأقل').body);
+    db.moneyAccounts = out;
+    if (!writeDb(db, getDbPath(req))) return res.status(503).json({ error: 'Refused: the database is read-only, nothing was saved' });
+    res.json({ ok: true, accounts: out });
+});
+// Treasury & Bank report: per money account opening, in, out, closing and dated movements for a day range (Account Status day rule).
+app.get('/api/v1/finance/treasury-report', (req, res) => {
+    const roles = finRolesOf(req);
+    if (!roles.some(r => ['finance', 'management', 'admin'].includes(r))) return res.status(403).json({ error: 'Refused: the treasury and bank report is for finance and management' });
+    const tzMin = maTz(req);
+    const today = accStDay(new Date().toISOString(), tzMin);
+    const from = String(req.query.from || '').trim() || `${today.slice(0, 7)}-01`;
+    const to = String(req.query.to || '').trim() || today;
+    if (!accStValidDay(from)) return res.status(400).json({ error: `Refused: invalid start date '${from}' (use YYYY-MM-DD)` });
+    if (!accStValidDay(to)) return res.status(400).json({ error: `Refused: invalid end date '${to}' (use YYYY-MM-DD)` });
+    if (from > to) return res.status(400).json({ error: `Refused: the start date ${from} is after the end date ${to}` });
+    const db = getDb(req);
+    const rep = computeTreasuryReport(db, { from, to, dayOf: (d) => accStDay(d, tzMin), bankBalance: maBankBalance(db) });
+    res.json({ generatedAt: new Date().toISOString(), from, to, today, ...rep });
+});
+app.get('/api/v1/finance/money-transfers', (req, res) => {
+    const roles = finRolesOf(req);
+    if (!roles.some(r => ['finance', 'management', 'admin'].includes(r))) return res.status(403).json({ error: 'Refused: money transfers are for finance and management' });
+    const db = getDb(req);
+    res.json((db.moneyTransfers || []).slice().sort((a, b) => String(b.date).localeCompare(String(a.date))));
+});
+// D2: a dated transfer from one money account to another (cash deposited in the bank, or old Unassigned money given its account).
+// Cash / Bank, wallets and every other account are unchanged. Refused when it would take the source below zero on its day or later.
+app.post('/api/v1/finance/money-transfers', (req, res) => {
+    const roles = finRolesOf(req);
+    if (!roles.some(r => ['finance', 'admin'].includes(r))) return res.status(403).json(maErr('Refused: transfers between money accounts are finance', 'مرفوض: التحويل بين حسابات النقدية من اختصاص المالية').body);
+    const b = req.body || {};
+    const chk = finCheckAmount(b.amount);
+    if (chk.error) return res.status(400).json({ error: chk.error, errorAr: 'مرفوض: المبلغ يجب أن يكون رقماً صحيحاً أكبر من صفر (وحدات صحيحة فقط، بدون كسور)' });
+    if (chk.amount <= 0) return res.status(400).json(maErr('Refused: the transfer amount must be greater than zero', 'مرفوض: مبلغ التحويل يجب أن يكون أكبر من صفر').body);
+    const why = String(b.reason || '').trim();
+    if (why.length < 3) return res.status(400).json(maErr('Refused: a reason is required (at least 3 characters)', 'مرفوض: السبب مطلوب (3 أحرف على الأقل)').body);
+    const db = getDb(req);
+    const f = maPick(db, b.fromAccount, { allowUnassigned: true, allowInactive: true });
+    const t = maPick(db, b.toAccount, { allowUnassigned: true });
+    if (!f || !t) return res.status(400).json(maErr('Refused: choose the money account the money leaves and the one it goes to', 'مرفوض: اختر حساب النقدية المحول منه والحساب المحول إليه').body);
+    if (f.error) return res.status(400).json(f.body);
+    if (t.error) return res.status(400).json(t.body);
+    if (f.id === t.id) return res.status(400).json(maErr('Refused: the two money accounts are the same', 'مرفوض: الحسابان متطابقان').body);
+    const tzMin = maTz(req);
+    const today = accStDay(new Date().toISOString(), tzMin);
+    const day = String(b.date || '').trim() || today;
+    if (!accStValidDay(day)) return res.status(400).json(maErr(`Refused: invalid transfer date '${day.slice(0, 20)}' (use YYYY-MM-DD)`, `مرفوض: تاريخ التحويل '${day.slice(0, 20)}' غير صحيح (استخدم YYYY-MM-DD)`).body);
+    if (day > today) return res.status(400).json(maErr(`Refused: the transfer date ${day} is in the future`, `مرفوض: تاريخ التحويل ${day} في المستقبل`).body);
+    const dayOf = (d) => accStDay(d, tzMin);
+    const low = lowestBalanceFrom(db, f.id, day, dayOf, maBankBalance(db));
+    if (low + 0.004 < chk.amount) return res.status(400).json(maErr(`Refused: ${f.name} holds ${r2w(low).toFixed(2)} L.E. at its lowest from ${day} on, less than the transfer of ${chk.amount.toFixed(2)} L.E.; no money account may go below zero`, `مرفوض: رصيد ${f.nameAr} أقل ما يكون ${r2w(low).toFixed(2)} جنيه من ${day} فصاعداً، وهو أقل من مبلغ التحويل ${chk.amount.toFixed(2)} جنيه؛ لا يجوز أن يقل رصيد حساب نقدية عن صفر`).body);
+    // the stored time is noon of the chosen local day (today: now), so the row stays on that day in every time-zone reading
+    const date = day === today ? new Date().toISOString() : new Date(Date.parse(`${day}T12:00:00.000Z`) + tzMin * 60000).toISOString();
+    const user = String(req.headers['x-user'] || 'System');
+    const rec = { id: `mtr_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`, date, fromAccount: f.id, fromName: f.name, toAccount: t.id, toName: t.name, amount: chk.amount, reason: why, user, createdAt: new Date().toISOString() };
+    if (!Array.isArray(db.moneyTransfers)) db.moneyTransfers = [];
+    db.moneyTransfers.push(rec);
+    if (!writeDb(db, getDbPath(req))) return res.status(503).json({ error: 'Refused: the database is read-only, nothing was saved' });
+    res.status(201).json(rec);
+});
 // --- R34 (user order 2026-11-08): FINANCE INITIAL BALANCES, ACCOUNT BALANCES, STOCK VALUE ---
 // Every account used by the finance ledger is listed with its current balance (the app's own figure) plus the opening
 // balances the finance user booked on it. An opening balance is a signed whole-unit DELTA added to the current balance,
@@ -7697,6 +7873,7 @@ const finLabelToKey = (label, db) => {
     const l = String(label || '').trim();
     if (!l) return null;
     if (l === 'Bank Account' || l === 'Cash/Bank') return 'BANK';
+    if (isMoneyAccountLabel(moneyAccountsOf(db), l)) return 'BANK'; // R36 B3: a money account (cash box / bank) is a part of Cash / Bank
     if (l === 'Tax Authority / Withholding') return 'TAX_WHT';
     const m = l.match(/^Customer (.+) \/ (Self|Project (.+)|PO (.+))$/);
     if (m) {
@@ -7770,7 +7947,7 @@ const computeFinanceAccounts = (db, opts = {}) => {
     // FROM the account into the company minus money paid TO it (an income account is positive, an expense account negative), the
     // same sign as the Finance > Ledger tab line 'Other ledger entries (net)'; openings add on top.
     const settings = (db.settings || [])[0] || {};
-    const other = new Set((settings.ledgerAccounts || []).map(a => String(a).trim()).filter(Boolean));
+    const other = new Set((settings.ledgerAccounts || []).map(a => String(a).trim()).filter(Boolean).filter(n => !isMoneyAccountLabel(moneyAccountsOf(db), n))); // R36 B3
     ledger.forEach(e => { if (!e || e.type === 'OPENING') return; [e.fromAccount, e.toAccount].forEach(lbl => { const k = finLabelToKey(lbl, db); if (k && k.startsWith('LEDGER:')) other.add(k.slice(7)); }); });
     Array.from(other).sort().forEach(name => {
         const flow = ledger.reduce((s, e) => s + ((e && e.type !== 'OPENING') ? ((String(e.fromAccount || '').trim() === name ? (Number(e.amount) || 0) : 0) - (String(e.toAccount || '').trim() === name ? (Number(e.amount) || 0) : 0)) : 0), 0);
@@ -7838,11 +8015,13 @@ app.post('/api/v1/finance/opening-balances/review', (req, res) => {
     const db = getDb(req);
     const acc = finAccountByKey(db, String(accountKey || ''));
     if (!acc) return res.status(404).json({ error: `Refused: unknown account ${accountKey || '(none)'}` });
+    const maO = maPick(db, (req.body || {}).moneyAccount); if (maO && maO.error) return res.status(400).json(maO.body); if (maO && acc.key !== 'BANK') return res.status(400).json(maErr('Refused: a money account is chosen only for an opening on Cash / Bank', 'مرفوض: يختار حساب النقدية فقط لرصيد افتتاحي على النقدية / البنك').body); // R36 B3
     const token = `obr_${Date.now()}_${crypto.randomBytes(9).toString('hex')}`;
     const user = String(req.headers['x-user'] || 'System');
     const now = Date.now();
     finReviewTokens.forEach((v, k) => { if (v.expires < now) finReviewTokens.delete(k); });
     finReviewTokens.set(token, { user, dbPath: getDbPath(req), accountKey: acc.key, amount: chk.amount, reason: why, oldBalance: acc.balance, expires: now + FIN_REVIEW_TTL_MS });
+    if (maO) finReviewTokens.get(token).moneyAccount = maO.id; // R36 B3
     res.json({ reviewToken: token, accountKey: acc.key, account: acc.label, accountAr: acc.labelAr, oldBalance: acc.balance, delta: chk.amount, newBalance: r2w(acc.balance + chk.amount), reason: why, expiresAt: new Date(now + FIN_REVIEW_TTL_MS).toISOString() });
 });
 // Step 2 of 2: confirm. Needs the token of step 1 and confirm: true; the balance must not have changed since the review.
@@ -7882,6 +8061,7 @@ app.post('/api/v1/finance/opening-balances/confirm', (req, res) => {
         supplierId: acc.supplierId || undefined,
         openingOrderId: acc.orderId || undefined
     };
+    if (rv.moneyAccount) entry.moneyAccount = rv.moneyAccount; // R36 B3: the opening of one money account (part of Cash / Bank)
     // Stored wallet buckets (customer Self / project general) carry the delta too, so refunds and transfers see it.
     if (acc.walletType === 'self' || acc.walletType === 'project') {
         const c = (db.customers || []).find(x => x.id === acc.customerId);
@@ -7973,7 +8153,7 @@ const computeAccountMovements = (db) => {
     // Cash / Bank: the dated events of the Cash / Bank formula (shared/cashBank.js)
     cashBankMovements(orders, ledger, sps).forEach(m => add('BANK', m.date, m.amount, m.source, m.description, m.ref));
     const settings = (db.settings || [])[0] || {};
-    const otherNames = new Set((settings.ledgerAccounts || []).map(a => String(a).trim()).filter(Boolean));
+    const otherNames = new Set((settings.ledgerAccounts || []).map(a => String(a).trim()).filter(Boolean).filter(n => !isMoneyAccountLabel(moneyAccountsOf(db), n))); // R36 B3
     ledger.forEach(e => { if (!e || e.type === 'OPENING') return; [e.fromAccount, e.toAccount].forEach(lbl => { const k = finLabelToKey(lbl, db); if (k && k.startsWith('LEDGER:')) otherNames.add(k.slice(7)); }); });
     const payLedIds = new Set();
     orders.forEach(o => (o && o.payments || []).forEach(p => { if (p && p.ledgerEntryId) payLedIds.add(p.ledgerEntryId); }));
@@ -11582,6 +11762,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 order.payments.splice(payload.index, 1);
                 order.voidedPayments = Array.isArray(order.voidedPayments) ? order.voidedPayments : [];
                 order.voidedPayments.push({ receiptNumber: removed.receiptNumber || null, date: removed.date || order.orderDate || null, memo: removed.memo || null, amount: Number(removed.amount) || 0, amountLE: r2w(vPlan.pvLE), cashLE: r2w(vPlan.c), walletLE: r2w(vPlan.w), voidedAt: new Date().toISOString(), user, reason: payload.reason || 'Correction', surplusBackLE: 0, cancelCreditBackLE: 0, leftBackLE: 0, idRule: 1, ...(removed.payId ? { payId: removed.payId } : {}), ...(removed.walletBuckets && typeof removed.walletBuckets === 'object' && Object.keys(removed.walletBuckets).length ? { payBuckets: { ...removed.walletBuckets } } : {}) }); // R36 round 2: surplusBackLE / closeTakeBackLE set below; round 3 fix (C3-G1): cancelCreditBackLE too; round 3c (V4-G1): leftBackLE too
+                if (removed && removed.moneyAccount) order.voidedPayments[order.voidedPayments.length - 1].moneyAccount = removed.moneyAccount; // R36 B3: the void leaves the same money account
                 // R36 round 3o (LIMITS-coder-21 7A, 7B): the general-wallet money this void takes back WITHOUT a ledger row of its own (the
                 // surplus step outside a cancelled order, a blanket close take-back), per customer, kept on the void record (genBackRule 1,
                 // genBackBy). A later void of the same order reads it to know what each customer still holds of this order's money.
@@ -11878,6 +12059,9 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 // negative amount keeps its earlier handling.
                 if (isInternalStockOrder(order) && !(Number(payload && payload.amount) < 0)) throw new Error(`Refused: order ${order.internalOrderNumber} is an internal stock order; it takes no customer payment (internal stock money is not customer cash).`);
                 { const cpR = closedCallOffPaymentRefusal(db, order, r2w((Number(payload && payload.amount) || 0) * orderFx(order))); if (cpR) throw new Error(cpR); }
+                // R36 B3b (validation B3-1 G1): answer the refusal with the English error AND the Arabic errorAr, as every other money write
+                // does (a thrown Error carried only the English text). Nothing is written before this point.
+                const maRp = maPick(db, payload && payload.moneyAccount); if (maRp && maRp.error) return res.status(400).json(maRp.body); // R36 B3
                 if (!order.payments) order.payments = [];
                 const paymentIndex = order.payments.length + 1;
                 // Create unique receipt number: RCV-{OrderNumber}-{PaymentIndex}-{Timestamp}
@@ -11892,6 +12076,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     receiptNumber,
                     payId: `pay_${Date.now()}_${Math.random().toString(36).slice(2, 8)}` // R36 round 3j: one id per payment request (its ledger rows, 'Applied' line and later void record carry it)
                 };
+                if (maRp) paymentEntry.moneyAccount = maRp.id; // R36 B3: received into this cash box / bank
                 order.payments.push(paymentEntry);
 
                 // Add to order history for billing details tracking
@@ -14760,6 +14945,7 @@ app.post('/api/v1/supplierPayments', (req, res) => {
 
         const supplier = (db.suppliers || []).find(s => s.id === supplierId);
         if (!supplier) return res.status(404).json({ error: "Supplier not found" });
+        const maSp = maPick(db, req.body && req.body.moneyAccount); if (maSp && maSp.error) return res.status(400).json(maSp.body); // R36 B3
         // Allocation = the PO / order the finance user named when paying; nothing named = unallocated advance (supplier general wallet)
         let allocations = [], unallocatedAdvance = Number(amount);
         if (orderId || poNumber) {
@@ -14787,6 +14973,7 @@ app.post('/api/v1/supplierPayments', (req, res) => {
         };
 
         if (!db.supplierPayments) db.supplierPayments = [];
+        if (maSp) paymentRecord.moneyAccount = maSp.id; // R36 B3: paid from this cash box / bank
         db.supplierPayments.push(paymentRecord);
         if (paymentRecord.autoCover) autoCoverFromExcess(db, supplierId, undefined);
 
