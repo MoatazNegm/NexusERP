@@ -7767,8 +7767,13 @@ app.put('/api/v1/finance/money-accounts', (req, res) => {
 // findMoneyAccount). Such a ledger account would be left out of Balances and Account Status. Names already saved stay as they are:
 // only names that this save adds are checked. Settings are saved through the general collection route (POST settings / PUT settings/<id>).
 const ledgerNameClash = (db, rec, list) => {
-    if (!Array.isArray(list)) return null;
-    const had = new Set((((rec || {}).ledgerAccounts) || []).map(a => String(a || '').trim().toLowerCase()).filter(Boolean));
+    // R36 B3d (validation B3c G1): a body whose ledgerAccounts is present and not a list is refused (400); null stays allowed.
+    // The stored value is read only when it is a list, so a record that holds a non-list can still be repaired by a list save.
+    if (list === null || list === undefined) return null;
+    if (!Array.isArray(list)) return maErr('Refused: Ledger accounts must be a list of names (Settings > Ledger accounts); nothing was saved.',
+        'مرفوض: يجب أن تكون حسابات الأستاذ قائمة بأسماء (الإعدادات > حسابات الأستاذ)؛ لم يُحفظ شيء.');
+    const stored = (rec || {}).ledgerAccounts;
+    const had = new Set((Array.isArray(stored) ? stored : []).map(a => String(a || '').trim().toLowerCase()).filter(Boolean));
     const accounts = moneyAccountsOf(db);
     for (const raw of list) {
         const n = String(raw || '').trim();
