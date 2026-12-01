@@ -1,5 +1,5 @@
 
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { isInternalStockOrder } from '../shared/orderMoney';
 import { dataService } from '../services/dataService';
 import { CustomerOrderItem, OrderStatus, Customer, AppConfig, CustomerOrder, User, Currency, DEFAULT_CURRENCY, SUPPORTED_CURRENCIES } from '../types';
@@ -512,6 +512,12 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
   // a picked suggestion, select-all and delete). A fresh form looks the PO reference up again only once the customer
   // field is left, so a customer passed on the way ("" or "B" on the way to "Beta") never opens another order.
   const [customerTyping, setCustomerTyping] = useState(false);
+  // v1.0001299 (G1 of the order form check): the flag is cleared when the form is reset, when the tab or blanket
+  // sub-tab changes, and when the customer field leaves the screen. A field removed while it has focus (typing
+  // "Internal Stock" switches to the Stock form) gets no blur, so the flag stayed on and a later fresh form did not
+  // look its PO reference up until the customer field was focused and left again.
+  const customerFieldRef = useCallback((el: HTMLInputElement | null) => { if (!el) setCustomerTyping(false); }, []);
+  useEffect(() => { setCustomerTyping(false); }, [activeTab, blanketSubTab]);
   // Gap a: the customer a fresh-form look-up compares with (a stock form compares as "Internal Stock").
   const lookupCustomerOf = (o: CustomerOrder): string =>
     (isStockOrder(o) ? 'Internal Stock' : (o.customerName || '')).trim().toLowerCase();
@@ -1306,6 +1312,7 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
     setConversionRate(1);
     setItems([{ id: 'temp_1', description: '', quantity: 1, unit: 'pcs', pricePerUnit: 0, taxPercent: DEFAULT_TAX_PERCENT, taxDetected: true, logs: [] }]);
     setEditingOrderId(null);
+    setCustomerTyping(false); // v1.0001299 (G1): a fresh form never starts with a stale customer-field flag
     if (clearMessage) setMessage(null);
     setIsNewCustomerCreated(false);
     setExternalSubmissionFile(null);
@@ -2027,6 +2034,7 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
                           disabled={editStatus.isFrozen}
                           className="w-full p-4 border-2 border-slate-100 rounded-2xl outline-none font-bold transition-all shadow-inner bg-slate-50 focus:bg-white focus:border-blue-500"
                           placeholder="Enter Legal Entity Name..."
+                          ref={customerFieldRef}
                           value={customerName}
                           list="crm-customer-suggestions"
                           onChange={e => {
