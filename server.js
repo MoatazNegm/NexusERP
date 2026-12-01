@@ -7766,14 +7766,18 @@ app.put('/api/v1/finance/money-accounts', (req, res) => {
 // English or Arabic) that is the name, Arabic name, earlier name or id of a money account (same lookup as the money-account save:
 // findMoneyAccount). Such a ledger account would be left out of Balances and Account Status. Names already saved stay as they are:
 // only names that this save adds are checked. Settings are saved through the general collection route (POST settings / PUT settings/<id>).
-const ledgerNameClash = (db, rec, list) => {
+const ledgerNameClash = (db, rec, list, before) => {
     // R36 B3d (validation B3c G1): a body whose ledgerAccounts is present and not a list is refused (400); null stays allowed.
     // The stored value is read only when it is a list, so a record that holds a non-list can still be repaired by a list save.
     if (list === null || list === undefined) return null;
     if (!Array.isArray(list)) return maErr('Refused: Ledger accounts must be a list of names (Settings > Ledger accounts); nothing was saved.',
         'مرفوض: يجب أن تكون حسابات الأستاذ قائمة بأسماء (الإعدادات > حسابات الأستاذ)؛ لم يُحفظ شيء.');
     const stored = (rec || {}).ledgerAccounts;
-    const had = new Set((Array.isArray(stored) ? stored : []).map(a => String(a || '').trim().toLowerCase()).filter(Boolean));
+    // R36 B3d fix (v1.0001298, release-2 blocker): while no list is stored the screen shows its built-in default list and
+    // sends it with the first Ledger accounts save; the names it showed before the change (ledgerAccountsBefore) count as
+    // already there, so a default name that is also a money-account name no longer refuses the save. A stored list wins.
+    const shownBefore = Array.isArray(stored) ? stored : (Array.isArray(before) ? before : []);
+    const had = new Set(shownBefore.map(a => String(a || '').trim().toLowerCase()).filter(Boolean));
     const accounts = moneyAccountsOf(db);
     for (const raw of list) {
         const n = String(raw || '').trim();
@@ -7791,19 +7795,25 @@ const ledgerNameClash = (db, rec, list) => {
 };
 app.post("/api/v1/settings", (req, res, next) => {
     const b = req.body || {};
+    // R36 B3d fix: ledgerAccountsBefore is a hint of the screen for the check below, never stored.
+    const before = b.ledgerAccountsBefore;
+    if (b && typeof b === 'object') delete b.ledgerAccountsBefore;
     if (!Object.prototype.hasOwnProperty.call(b, 'ledgerAccounts')) return next();
     const db = getDb(req);
     const s = db.settings || [];
-    const m = ledgerNameClash(db, s.find(x => x && b.id && x.id === b.id) || s[0], b.ledgerAccounts);
+    const m = ledgerNameClash(db, s.find(x => x && b.id && x.id === b.id) || s[0], b.ledgerAccounts, before);
     if (m) return res.status(400).json(m.body);
     return next();
 });
 app.put("/api/v1/settings/:id", (req, res, next) => {
     const b = req.body || {};
+    // R36 B3d fix: ledgerAccountsBefore is a hint of the screen for the check below, never stored.
+    const before = b.ledgerAccountsBefore;
+    if (b && typeof b === 'object') delete b.ledgerAccountsBefore;
     if (!Object.prototype.hasOwnProperty.call(b, 'ledgerAccounts')) return next();
     const db = getDb(req);
     const s = db.settings || [];
-    const m = ledgerNameClash(db, s.find(x => x && x.id === req.params.id) || s[0], b.ledgerAccounts);
+    const m = ledgerNameClash(db, s.find(x => x && x.id === req.params.id) || s[0], b.ledgerAccounts, before);
     if (m) return res.status(400).json(m.body);
     return next();
 });

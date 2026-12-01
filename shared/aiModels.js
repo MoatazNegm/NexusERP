@@ -95,5 +95,13 @@ export const settingsSaveBody = (settings, opts) => {
     const { hasPassword, adminOnly, ...ec } = body.emailConfig;
     body.emailConfig = ec;
   }
+  // R36 B3d fix (v1.0001298, release-2 blocker): the ledger account list travels only with the Settings > Ledger accounts save
+  // ({ ledger: true }); every other save leaves it out, so the server keeps what is stored and its ledger-name check (B3c) never
+  // judges a list the user did not change. With { ledger: true } the list the screen showed before the change goes along as
+  // ledgerAccountsBefore (ledgerBefore); the server uses it only while no list is stored (the screen then shows its default
+  // list) and never stores it.
+  delete body.ledgerAccountsBefore;
+  if (!o.ledger) delete body.ledgerAccounts;
+  else if (Array.isArray(o.ledgerBefore)) body.ledgerAccountsBefore = o.ledgerBefore.map(a => String(a ?? ''));
   return body;
 };

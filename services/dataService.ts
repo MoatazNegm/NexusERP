@@ -1499,7 +1499,8 @@ class DataService {
   // so a browser with stale settings cannot overwrite a newer model list (the server keeps what is stored) and a non-admin
   // with a stale view is not refused for a field he did not touch. The AI Engine OpenAI save passes { openai: true }, the
   // provider switch passes { aiProvider: true }. The response-only fields of the masked key view are never sent.
-  async updateSettings(settings: any, opts: { openai?: boolean; aiProvider?: boolean; relay?: boolean } = {}) {
+  // R36 B3d fix (v1.0001298): ledgerAccounts travel only with { ledger: true } (Settings > Ledger accounts), see settingsSaveBody.
+  async updateSettings(settings: any, opts: { openai?: boolean; aiProvider?: boolean; relay?: boolean; ledger?: boolean; ledgerBefore?: string[] } = {}) {
     const body: any = settingsSaveBody(settings, opts);
     const existing = await this.get<any>('settings');
     if (existing.length > 0) {

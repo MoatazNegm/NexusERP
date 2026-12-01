@@ -957,30 +957,43 @@ export const DataMaintenance: React.FC<DataMaintenanceProps> = ({ config, onConf
 
 
 
+  // R36 B3d fix (v1.0001298): one handler may call updateSetting twice (Ledger accounts: delete, then the groups); the second call
+  // starts from the config the first one made, not from the config of the click's render (which still held the deleted name).
+  const latestConfigRef = useRef<AppConfig>(config);
+  latestConfigRef.current = config;
   const updateSetting = async (section: 'modules' | 'settings', key: string, value: any) => {
+    const before = latestConfigRef.current;
     const newConfig = {
-      ...config,
+      ...before,
       [section]: {
-        ...(config[section as keyof AppConfig] as any),
+        ...(before[section as keyof AppConfig] as any),
         [key]: value
       }
     };
 
     // Update local state
+    latestConfigRef.current = newConfig;
     onConfigUpdate(newConfig);
 
     // Persist to database
     try {
       if (section === 'settings') {
         // v1.0001242 (Gap C): only the provider switch sends aiProvider; nothing here sends the OpenAI config.
-        await dataService.updateSettings(newConfig.settings, { aiProvider: key === 'aiProvider' });
+        // R36 B3d fix: only the Ledger accounts save sends ledgerAccounts, with the list shown before the change.
+        const ledger = key === 'ledgerAccounts';
+        await dataService.updateSettings(newConfig.settings, {
+          aiProvider: key === 'aiProvider',
+          ledger,
+          ledgerBefore: ledger && Array.isArray(before.settings?.ledgerAccounts) ? before.settings.ledgerAccounts : undefined
+        });
       } else if (section === 'modules') {
         await dataService.updateModules(newConfig.modules);
       }
     } catch (error) {
       console.error('Failed to persist config to database:', error);
       // Revert local state if persistence failed
-      onConfigUpdate(config);
+      latestConfigRef.current = before;
+      onConfigUpdate(before);
       throw error;
     }
   };
