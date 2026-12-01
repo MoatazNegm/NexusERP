@@ -528,7 +528,15 @@ class DataService {
   async getContracts() { return this.get<any>('contracts'); }
   async addContract(contract: any) { return this.post<any>('contracts', contract); }
   async updateContract(id: string, updates: any) { return this.put<any>('contracts', id, updates); }
-  async deleteContract(id: string) { return this.delete('contracts', id); }
+  // R38 B10 (ERP-IT18-CONTRACTDEL): own call so the screen shows the server's reason (linked orders, not found), not only the status text.
+  async deleteContract(id: string) {
+    const res = await fetch(`${BACKEND_URL}/api/v1/contracts/${encodeURIComponent(id)}`, { method: 'DELETE', headers: this.getAuthHeaders() });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error || `Failed to delete contract ${id}: ${res.statusText}`);
+    }
+    return res.json();
+  }
 
 
   async dispatchAction(orderId: string, action: string, payload?: any) {

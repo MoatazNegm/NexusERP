@@ -6233,6 +6233,31 @@ const deleteFromCollection = (col) => (req, res) => {
     } else res.status(500).json({ error: "Delete failed" });
 };
 
+// R38 B10 (ERP-IT18-CONTRACTDEL): the Order Management Delete button of a contract template calls DELETE /api/v1/contracts/:id,
+// which was never registered (404 "Cannot DELETE"). Only an UNLINKED contract may be deleted: one that no order names in its
+// contractId, whatever that order's status (a rejected blanket order still names it). Same access as the other contract
+// writes (POST / PUT /api/v1/contracts): any identified user; no identity is refused before this handler, as for POST / PUT.
+const deleteContractTemplate = (req, res) => {
+    const db = getDb(req);
+    const id = String(req.params.id || '');
+    const list = Array.isArray(db.contracts) ? db.contracts : [];
+    if (!list.some(k => k && k.id === id)) {
+        return res.status(404).json({ error: `Contract "${id}" was not found.`, errorAr: `لم يتم العثور على العقد "${id}".` });
+    }
+    const linked = (db.orders || []).filter(o => o && o.contractId === id);
+    if (linked.length > 0) {
+        const nums = linked.map(o => o.internalOrderNumber || o.id).join(', ');
+        return res.status(400).json({
+            error: `Cannot delete contract "${id}" because it has ${linked.length} linked order${linked.length > 1 ? 's' : ''} (${nums}).`,
+            errorAr: `لا يمكن حذف العقد "${id}" لأنه مرتبط بعدد ${linked.length} من الأوامر (${nums}).`,
+            linkedOrders: linked.map(o => o.internalOrderNumber || o.id)
+        });
+    }
+    db.contracts = list.filter(k => !(k && k.id === id));
+    if (writeDb(db, getDbPath(req))) return res.json({ message: 'Deleted', id });
+    return res.status(500).json({ error: 'Delete failed' });
+};
+
 // --- ROUTES ---
 app.get('/api/v1/order-wallets', (req, res) => {
     const db = getDb(req);
@@ -8936,6 +8961,8 @@ COLLECTIONS.forEach(col => {
     app.post(`/api/v1/${col}`, addToCollection(col));
     app.put(`/api/v1/${col}/:id`, updateInCollection(col));
 });
+
+app.delete('/api/v1/contracts/:id', deleteContractTemplate); // R38 B10 (ERP-IT18-CONTRACTDEL)
 
 // After a forced live write (restore / wipe): Turso off or push ok -> normal mode;
 // push failed -> keep the restored data locally, stay read-only and push it on the next hydrate retry.

@@ -1529,9 +1529,10 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
   };
 
   const handleDeleteContract = async (id: string) => {
-    const linked = existingOrders.filter(o => o.blanketOrder && o.contractId === id);
+    // R38 B10: same rule as the server (DELETE /api/v1/contracts/:id): any order naming the contract, whatever its status, links it.
+    const linked = existingOrders.filter(o => o.contractId === id);
     if (linked.length > 0) {
-      setMessage({ type: 'error', text: `Cannot delete contract "${id}" because it has ${linked.length} linked blanket order${linked.length > 1 ? 's' : ''}.` });
+      setMessage({ type: 'error', text: `Cannot delete contract "${id}" because it has ${linked.length} linked order${linked.length > 1 ? 's' : ''}.` });
       return;
     }
 
@@ -1622,8 +1623,8 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
       label: 'Action',
       sortable: false,
       render: (c) => {
-        const linked = existingOrders.filter(o => o.blanketOrder && o.contractId === c.id && o.status !== OrderStatus.REJECTED && (o.status as string) !== 'REJECTED');
-        const deleteDisabled = linked.length > 0;
+        // R38 B10: Delete is offered only for an unlinked contract (no order of any status names it), as the server decides.
+        const deleteDisabled = existingOrders.some(o => o.contractId === c.id);
         return (
           <div className="flex gap-2">
             <button
