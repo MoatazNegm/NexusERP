@@ -211,6 +211,12 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
   const [message, setMessage] = useState<{ type: 'success' | 'error' | 'info' | 'warning', text: string } | null>(null);
   // R38 B10 fix (G1): result of a Delete on the Logged Contracts list, shown on that list (the form message boxes are not on it).
   const [contractListMessage, setContractListMessage] = useState<{ type: 'success' | 'error', text: string } | null>(null);
+  // Order fixes v1.0001296 (B10 fix gap G4): the list message belongs to the visit of the Logged Contracts list on which
+  // Delete was clicked. It is cleared as soon as the list is no longer shown (another main tab or another Blanket
+  // Orders sub-tab), so the list never reopens with an old result, whichever way it is reached again.
+  useEffect(() => {
+    if (activeTab !== 'blanket' || blanketSubTab !== 'logged_contracts') setContractListMessage(null);
+  }, [activeTab, blanketSubTab]);
   const [editingOrderId, setEditingOrderId] = useState<string | null>(null);
   const [isScanning, setIsScanning] = useState(false);
   const [isNewCustomerCreated, setIsNewCustomerCreated] = useState(false);
@@ -476,13 +482,16 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
 
   // R38 B8 fix (v1.0001294): the server's duplicate PO reference rule, and only it, blocks Save: another order that is
   // not REJECTED, of the same customer (exact after trim and lower case), whose customer PO reference equals the
-  // reference (exact after trim and lower case). An empty customer or reference is never a duplicate (the server skips it).
+  // reference (exact after trim and lower case). An empty customer is never a duplicate (the server skips it). An empty
+  // or blank reference is NOT skipped: the server treats it as the value "(empty)", so a customer can have only one
+  // not-rejected order without a PO reference (order fixes v1.0001296, measured by requests on a private server:
+  // POST and PUT answer 400 'Duplicate PO reference "(empty)" ...').
   // Looser matches of refIdentifiesOrder (internal numbers, customer names containing each other, empty customer,
   // rejected orders) only warn.
   const serverDuplicateOf = (ref: string, cust: string, ownId: string | null): CustomerOrder | undefined => {
     const normalizedRef = ref.trim().toLowerCase();
     const normalizedCust = cust.trim().toLowerCase();
-    if (!normalizedRef || !normalizedCust) return undefined;
+    if (!normalizedCust) return undefined;
     return existingOrders.find(o =>
       o.id !== ownId &&
       o.status !== 'REJECTED' &&
@@ -499,6 +508,13 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
   // in the focused field. A fresh form then waits until the field is left before it looks the reference up, so a
   // shorter reference passed on the way (PO-B1 on the way to PO-B12) never opens another order.
   const [poRefTyping, setPoRefTyping] = useState(false);
+  // Order fixes v1.0001296 (gap a): true while the customer field is being changed in the focused field (keys, paste,
+  // a picked suggestion, select-all and delete). A fresh form looks the PO reference up again only once the customer
+  // field is left, so a customer passed on the way ("" or "B" on the way to "Beta") never opens another order.
+  const [customerTyping, setCustomerTyping] = useState(false);
+  // Gap a: the customer a fresh-form look-up compares with (a stock form compares as "Internal Stock").
+  const lookupCustomerOf = (o: CustomerOrder): string =>
+    (isStockOrder(o) ? 'Internal Stock' : (o.customerName || '')).trim().toLowerCase();
   const isOneCharEdit = (prev: string, next: string): boolean => {
     if (Math.abs(prev.length - next.length) !== 1) return false;
     const [shorter, longer] = prev.length < next.length ? [prev, next] : [next, prev];
@@ -510,7 +526,7 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
   // When customerReferenceNumber matches an existing order, auto-populate the form
   useEffect(() => {
     // R38 B8: a warning about another order's reference goes away once the reference no longer identifies another order
-    setMessage(m => (m && m.type === 'warning' && m.text.includes('This form still edits order')) ? null : m);
+    setMessage(m => (m && m.type === 'warning' && (m.text.includes('This form still edits order') || m.text.includes('This form stays a new order'))) ? null : m);
     // R38 B8 fix G2: a refused Save's message goes away once the reference or the customer is changed
     if (refusedSaveKeyRef.current !== null && refusedSaveKeyRef.current !== saveKey(customerReferenceNumber, customerForSave())) {
       refusedSaveKeyRef.current = null;
@@ -563,17 +579,37 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
       }
 
       // R38 B8 fix G3: on a fresh form, no look-up while the reference is still being typed key by key
-      if (poRefTyping) return;
+      // Order fixes v1.0001296 (gap a): nor while the customer field is being changed (looked up once it is left)
+      if (poRefTyping || customerTyping) return;
 
-      console.debug(`[OrderManagement] Auto-detected existing PO: ${customerReferenceNumber} (isStock: ${isStock}, isBlanket: ${isBlanket})`);
-      lastAutoLoadedRef.current = match.id;
-      loadOrder(match);
+      // Gap a: with a customer on the form, a fresh form opens only an order of that same customer (exact after trim and
+      // lower case, the server's duplicate rule). A looser match (customer names containing each other, another
+      // customer's internal number) opens nothing: a warning names that order and the form stays a new order.
+      // With no customer on the form, the reference alone opens its order, as before.
+      const formCust = customerForSave().trim().toLowerCase();
+      const target = formCust
+        ? (lookupCustomerOf(match) === formCust ? match : existingOrders.find(o => lookupCustomerOf(o) === formCust && refIdentifiesOrder(o, customerReferenceNumber, customerName)))
+        : match;
+      if (!target) {
+        const otherName = match.internalOrderNumber || match.customerReferenceNumber || match.id;
+        setMessage({
+          type: 'warning',
+          text: `PO reference "${customerReferenceNumber.trim()}" already identifies order ${otherName} of customer ${match.customerName || '-'}, not ${customerForSave().trim()}. Nothing was loaded: This form stays a new order for ${customerForSave().trim()}. To edit order ${otherName}, open it from its list or enter its own customer.`
+        });
+        return;
+      }
+      const tIsBlanket = isOrderBlanket(target);
+      const tIsStock = isStockOrder(target);
+
+      console.debug(`[OrderManagement] Auto-detected existing PO: ${customerReferenceNumber} (isStock: ${tIsStock}, isBlanket: ${tIsBlanket})`);
+      loadOrder(target);
+      lastAutoLoadedRef.current = target.id;
       setMessage({
         type: 'info',
-        text: `Existing ${isStock ? 'Stock Order' : isBlanket ? 'Blanket Order' : getOrderPoType(match) === 'Trade' ? 'Trade Order' : 'Manufacturing Order'} identified (${match.internalOrderNumber || match.customerReferenceNumber}). Switched to ${isStock ? 'Stock Orders' : isBlanket ? 'Blanket Orders' : 'New Orders'} tab.`
+        text: `Existing ${tIsStock ? 'Stock Order' : tIsBlanket ? 'Blanket Order' : getOrderPoType(target) === 'Trade' ? 'Trade Order' : 'Manufacturing Order'} identified (${target.internalOrderNumber || target.customerReferenceNumber}). Switched to ${tIsStock ? 'Stock Orders' : tIsBlanket ? 'Blanket Orders' : 'New Orders'} tab.`
       });
     }
-  }, [customerReferenceNumber, existingOrders, editingOrderId, isScanning, activeTab, blanketSubTab, customerName, poRefTyping]);
+  }, [customerReferenceNumber, existingOrders, editingOrderId, isScanning, activeTab, blanketSubTab, customerName, poRefTyping, customerTyping]);
 
   const hasLoggingViolations = useMemo(() => {
     return loggedOrders.some(o => o.loggingComplianceViolation && !isStockOrder(o));
@@ -1432,7 +1468,9 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
         const otherOrder = carriesOwnRef ? undefined : serverDuplicateOf(customerReferenceNumber, finalCustomerName, editingOrderId);
         if (otherOrder) {
           refusedSaveKeyRef.current = saveKey(customerReferenceNumber, finalCustomerName);
-          setMessage({ type: 'error', text: `Not saved: PO reference ${customerReferenceNumber.trim()} already identifies order ${otherOrder.internalOrderNumber || otherOrder.id} (${otherOrder.customerName || '-'}). No order was changed; change the PO reference first.` });
+          setMessage({ type: 'error', text: customerReferenceNumber.trim()
+            ? `Not saved: PO reference ${customerReferenceNumber.trim()} already identifies order ${otherOrder.internalOrderNumber || otherOrder.id} (${otherOrder.customerName || '-'}). No order was changed; change the PO reference first.`
+            : `Not saved: PO reference (empty): order ${otherOrder.internalOrderNumber || otherOrder.id} (${otherOrder.customerName || '-'}) already has no PO reference, and a customer can have only one order without one. No order was changed; enter a PO reference first.` });
           return;
         }
         const updatedOrder = await dataService.updateOrder(editingOrderId, {
@@ -1474,19 +1512,19 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
           }
         } catch (driveError: any) {
           setMessage({ type: 'warning', text: `Record updated successfully.${notArchivedText(driveError)}` });
+          resetForm(false); // order fixes v1.0001296: reset BEFORE the reload, so the reloaded list never meets the saved reference on a fresh form (it opened the order just saved and replaced the result message)
           await fetchData();
-          resetForm(false);
           return;
         }
       } else {
-        // Prevent duplicate PO reference for the same customer on the frontend side
-        const isDuplicate = existingOrders.some(o =>
-          o.status !== 'REJECTED' &&
-          o.customerReferenceNumber?.trim().toLowerCase() === customerReferenceNumber.trim().toLowerCase() &&
-          o.customerName?.trim().toLowerCase() === finalCustomerName.trim().toLowerCase()
-        );
-        if (isDuplicate) {
-          setMessage({ type: 'error', text: `Duplicate PO reference ${customerReferenceNumber} already exists for customer ${finalCustomerName}.` });
+        // Prevent duplicate PO reference for the same customer on the frontend side.
+        // Order fixes v1.0001296 (gap b): the same rule as the server and as Save Modification (serverDuplicateOf): an empty
+        // or blank reference counts as "(empty)", a missing stored reference too, and an empty customer is never refused.
+        const duplicateOrder = serverDuplicateOf(customerReferenceNumber, finalCustomerName, null);
+        if (duplicateOrder) {
+          setMessage({ type: 'error', text: customerReferenceNumber.trim()
+            ? `Duplicate PO reference ${customerReferenceNumber} already exists for customer ${finalCustomerName}.`
+            : `Duplicate PO reference (empty): order ${duplicateOrder.internalOrderNumber || duplicateOrder.id} of customer ${finalCustomerName.trim()} already has no PO reference, and a customer can have only one order without one. Enter a PO reference.` });
           return;
         }
 
@@ -1528,8 +1566,8 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
             });
           } catch (driveError: any) {
             setMessage({ type: 'warning', text: `Acquisition committed: PO #${newOrder.customerReferenceNumber} logged as Internal ID: ${newOrder.internalOrderNumber}.${notArchivedText(driveError)}` });
+            resetForm(false); // order fixes v1.0001296: reset BEFORE the reload, so the reloaded list never meets the saved reference on a fresh form (it opened the order just saved and replaced the result message)
             await fetchData();
-            resetForm(false);
             return;
           }
         } else {
@@ -1539,8 +1577,8 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
           });
         }
       }
+      resetForm(false); // order fixes v1.0001296: reset BEFORE the reload, so the reloaded list never meets the saved reference on a fresh form (it opened the order just saved and replaced the result message)
       await fetchData();
-      resetForm(false);
     } catch (err: any) {
       // R36 round 3e (validation 6, OB2): show the server's reason (e.g. the refusal of an edit that would make a paid order an internal
       // stock order); dataService passes the server's error text in err.message.
@@ -1799,7 +1837,7 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
           <i className="fa-solid fa-plus"></i> New Orders
         </button>
         <button
-          onClick={() => { setActiveTab('blanket'); resetForm(); setBlanketOrder(true); }}
+          onClick={() => { setActiveTab('blanket'); resetForm(); setBlanketOrder(true); setContractListMessage(null); }}
           className={`px-8 py-2.5 rounded-lg text-xs font-black uppercase tracking-widest transition-all flex items-center gap-2 whitespace-nowrap ${activeTab === 'blanket' ? 'bg-white text-teal-600 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}
         >
           <i className="fa-solid fa-file-contract"></i> Blanket Orders
@@ -1993,6 +2031,7 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
                           list="crm-customer-suggestions"
                           onChange={e => {
                             const newName = e.target.value;
+                            setCustomerTyping(true); // order fixes gap a: look up only once the field is left
                             setCustomerName(newName);
                             setIsNewCustomerCreated(false);
                             if (newName.trim().toLowerCase() === 'internal stock') {
@@ -2009,7 +2048,7 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
                               }
                             }
                           }}
-                          onBlur={handleCustomerBlur}
+                          onBlur={() => { setCustomerTyping(false); handleCustomerBlur(); }}
                           required
                         />
                         <datalist id="crm-customer-suggestions">
