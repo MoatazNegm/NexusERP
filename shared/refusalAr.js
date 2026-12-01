@@ -22,7 +22,12 @@ const WHY_AR = [
     [/^the parts do not add up to what the void takes back$/, () => 'الأجزاء لا تساوي ما يسترده الإلغاء'],
     // ERP-R36-SURPLUSVOID (v1.0001281): the payer's own surplus case, when a part of the surplus is not the payer's
     [/^a part of the surplus this void takes back is held by another customer than the one whose wallet paid it$/, () => 'جزء من الفائض الذي يسترده الإلغاء موجود في المحفظة العامة لعميل غير العميل الذي دفعت محفظته هذه الدفعة'],
+    // ERP-R36-SURPLUSVOID2 (v1.0001282): the payment's own wallet parts (general / project) do not add up to its wallet part
+    [/^the payment's wallet parts do not add up to its wallet part$/, () => 'أجزاء المحافظ المسجلة على الدفعة لا تساوي الجزء المدفوع من المحفظة'],
 ];
+// ERP-R36-SURPLUSVOID2 (v1.0001282): the payer's own-surplus void must put project money back from the payer's general wallet,
+// which no longer holds it
+const RE_PROJBACK = /^Refused: voiding payment (\S+) of PO (\S+) puts back ([\d.,]+) L\.E\. into the project wallet of customer (.+?) that paid it; ([\d.,]+) L\.E\. of that must come from the general wallet of customer (.+?) \(this payment's own surplus went there\), but that wallet holds only ([\d.,]+) L\.E\. now\./;
 const RE_WHY = /so its rows do not say whose money that is - (.+?)\. Nothing was voided\./;
 const whyArabic = (s) => {
     const w = s.match(RE_WHY);
@@ -45,6 +50,8 @@ export const arabicVoidRefusal = (msg) => {
     if (m && UNTIED_AR[m[4]]) return `مرفوض: إلغاء الدفعة ${m[1]} على أمر الشراء ${m[2]} يعيد ${m[3]} ج.م دُفعت من محفظة عميل على هذا الأمر الملغى، لكن سجلات الأمر لا تبيّن بشكل مؤكد ${UNTIED_AR[m[4]]}. لم يُلغَ شيء.`;
     m = s.match(RE_MANY);
     if (m) return `مرفوض: إلغاء الدفعة ${m[1]} على أمر الشراء ${m[2]} يسترد ${m[3]} ج.م من المحفظة العامة لعميل، لكن هذا الأمر حوّل أموالاً إلى المحافظ العامة لأكثر من عميل (نُقل إلى عميل آخر)، ولا تبيّن سجلاته لمن هذه الأموال${whyArabic(s)}. لم يُلغَ شيء. أعد الأمر إلى العميل الذي يملك هذه الأموال، أو اطلب من المالية تسويتها بتحويل بين المحافظ أولاً.`;
+    m = s.match(RE_PROJBACK);
+    if (m) return `مرفوض: إلغاء الدفعة ${m[1]} على أمر الشراء ${m[2]} يعيد ${m[3]} ج.م إلى محفظة المشروع للعميل ${m[4]} التي دفعتها؛ ويجب أن يأتي ${m[5]} ج.م من ذلك من المحفظة العامة للعميل ${m[6]} (ذهب إليها فائض هذه الدفعة نفسها)، لكن هذه المحفظة لا تحتوي الآن إلا على ${m[7]} ج.م. لم يُلغَ شيء. أضف المبلغ الناقص إلى هذه المحفظة أولاً، أو اطلب من المالية تصحيح الدفعة بطريقة أخرى.`;
     m = s.match(RE_SHORT);
     if (m) return `مرفوض: إلغاء الدفعة ${m[1]} على أمر الشراء ${m[2]} يسترد ${m[3]} ج.م من المحفظة العامة للعميل ${m[4]} (سجلات هذا الأمر نفسها وضعت هذه الأموال هناك)، لكن هذه المحفظة لا تحتوي الآن إلا على ${m[5]} ج.م. لم يُلغَ شيء. أضف المبلغ الناقص إلى هذه المحفظة أولاً، أو اطلب من المالية تصحيح الدفعة بطريقة أخرى.`;
     return null;
