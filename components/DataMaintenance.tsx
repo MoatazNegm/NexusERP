@@ -37,6 +37,10 @@ const relayFromSaved = (ec: any): RelayDraft => ({
 const RELAY_DEST_KEYS: (keyof RelayDraft)[] = ['smtpServer', 'smtpPort', 'username', 'useSsl'];
 const relayNorm = (v: any) => String(v).trim().toLowerCase();
 
+// ERP-R37-SETTINGSLEAK (v1.0001262): the server sends a saved secret as '' plus "<field>Set" and never its value. A blank
+// field then means "keep the saved one" (the server keeps it), so the page must not fall back to a built-in default for it.
+const savedOrDefault = (value: any, isSet: any, fallback: any) => (value ? value : (isSet ? '' : fallback));
+
 export const DataMaintenance: React.FC<DataMaintenanceProps> = ({ config, onConfigUpdate, onRefresh, currentUser, isAdmin }) => {
   const [activeTab, setActiveTab] = useState<SettingsTab>('modules');
   const [isProcessing, setIsProcessing] = useState(false);
@@ -145,7 +149,7 @@ export const DataMaintenance: React.FC<DataMaintenanceProps> = ({ config, onConf
   };
 
   const [tursoUrl, setTursoUrl] = useState(config.settings.tursoUrl || DEFAULT_TURSO_CLIENT_CONFIG.tursoUrl);
-  const [tursoAuthToken, setTursoAuthToken] = useState(config.settings.tursoAuthToken || DEFAULT_TURSO_CLIENT_CONFIG.tursoAuthToken);
+  const [tursoAuthToken, setTursoAuthToken] = useState(savedOrDefault(config.settings.tursoAuthToken, (config.settings as any).tursoAuthTokenSet, DEFAULT_TURSO_CLIENT_CONFIG.tursoAuthToken));
   const [showTursoToken, setShowTursoToken] = useState(false);
   const [useTurso, setUseTurso] = useState(config.settings.useTurso !== undefined ? !!config.settings.useTurso : DEFAULT_TURSO_CLIENT_CONFIG.useTurso);
   const [tursoStatus, setTursoStatus] = useState<{ configured: boolean; connected: boolean; enabled: boolean; strict?: boolean; enabledBy?: string; databaseUrl?: string; syncedStatesCount?: number; error?: string } | null>(null);
@@ -155,8 +159,8 @@ export const DataMaintenance: React.FC<DataMaintenanceProps> = ({ config, onConf
     ...DEFAULT_DROPBOX_CLIENT_CONFIG,
     ...(config.settings.dropboxConfig || {}),
     appKey: config.settings.dropboxConfig?.appKey || DEFAULT_DROPBOX_CLIENT_CONFIG.appKey,
-    appSecret: config.settings.dropboxConfig?.appSecret || DEFAULT_DROPBOX_CLIENT_CONFIG.appSecret,
-    refreshToken: config.settings.dropboxConfig?.refreshToken || DEFAULT_DROPBOX_CLIENT_CONFIG.refreshToken,
+    appSecret: savedOrDefault(config.settings.dropboxConfig?.appSecret, (config.settings.dropboxConfig as any)?.appSecretSet, DEFAULT_DROPBOX_CLIENT_CONFIG.appSecret),
+    refreshToken: savedOrDefault(config.settings.dropboxConfig?.refreshToken, (config.settings.dropboxConfig as any)?.refreshTokenSet, DEFAULT_DROPBOX_CLIENT_CONFIG.refreshToken),
     folderPath: config.settings.dropboxConfig?.folderPath || DEFAULT_DROPBOX_CLIENT_CONFIG.folderPath
   });
   const [dropboxStatus, setDropboxStatus] = useState<{ configured: boolean; connected: boolean; enabled: boolean; strict?: boolean; reachable?: boolean | null; autoUploadExternalSubmissions: boolean; folderPath: string; appKey: string; appSecretConfigured: boolean; refreshTokenConfigured: boolean; connectedAccount?: string; connectedAt?: string; callbackUrl?: string } | null>(null);
@@ -565,8 +569,9 @@ export const DataMaintenance: React.FC<DataMaintenanceProps> = ({ config, onConf
 
   useEffect(() => {
     // Only reset drafts if they are empty, preventing mid-typing erasures.
-    if (!aiDraftGemini.apiKey && config.settings.geminiConfig?.apiKey) {
-      setAiDraftGemini(config.settings.geminiConfig);
+    // ERP-R37-SETTINGSLEAK: the saved Gemini key is never sent back (apiKey '' + apiKeySet); the draft follows the model only.
+    if (!aiDraftGemini.apiKey && config.settings.geminiConfig && (config.settings.geminiConfig.apiKey || (config.settings.geminiConfig as any).apiKeySet)) {
+      setAiDraftGemini({ ...config.settings.geminiConfig, apiKey: '' });
     }
     // v1.0001242 (Gap B): the OpenAI key is masked (apiKey '' + hasKey/keyHint), so the draft follows newly loaded settings
     // as long as the admin has not typed a key or edited the base URL / model list since the last sync.
@@ -595,13 +600,13 @@ export const DataMaintenance: React.FC<DataMaintenanceProps> = ({ config, onConf
       ...DEFAULT_DROPBOX_CLIENT_CONFIG,
       ...cfg,
       appKey: cfg.appKey || DEFAULT_DROPBOX_CLIENT_CONFIG.appKey,
-      appSecret: cfg.appSecret || DEFAULT_DROPBOX_CLIENT_CONFIG.appSecret,
-      refreshToken: cfg.refreshToken || DEFAULT_DROPBOX_CLIENT_CONFIG.refreshToken,
+      appSecret: savedOrDefault(cfg.appSecret, (cfg as any).appSecretSet, DEFAULT_DROPBOX_CLIENT_CONFIG.appSecret),
+      refreshToken: savedOrDefault(cfg.refreshToken, (cfg as any).refreshTokenSet, DEFAULT_DROPBOX_CLIENT_CONFIG.refreshToken),
       folderPath: cfg.folderPath || DEFAULT_DROPBOX_CLIENT_CONFIG.folderPath
     });
     setStorageBackendDraft(config.settings.storageBackend || 'dropbox');
     setTursoUrl(config.settings.tursoUrl || DEFAULT_TURSO_CLIENT_CONFIG.tursoUrl);
-    setTursoAuthToken(config.settings.tursoAuthToken || DEFAULT_TURSO_CLIENT_CONFIG.tursoAuthToken);
+    setTursoAuthToken(savedOrDefault(config.settings.tursoAuthToken, (config.settings as any).tursoAuthTokenSet, DEFAULT_TURSO_CLIENT_CONFIG.tursoAuthToken));
     setUseTurso(config.settings.useTurso !== undefined ? !!config.settings.useTurso : DEFAULT_TURSO_CLIENT_CONFIG.useTurso);
   }, [config.settings.googleDriveConfig, config.settings.localStorageConfig, config.settings.dropboxConfig, config.settings.storageBackend, config.settings.tursoUrl, config.settings.tursoAuthToken, config.settings.useTurso, driveDraftDirty]);
 
@@ -672,6 +677,8 @@ export const DataMaintenance: React.FC<DataMaintenanceProps> = ({ config, onConf
         connectedEmail: credsChanged ? '' : (existing.connectedEmail || ''),
         connectedAt: credsChanged ? '' : (existing.connectedAt || '')
       };
+      // ERP-R37-SETTINGSLEAK: a new client id / secret clears the saved Drive sign-in (blank with the set flag false)
+      if (credsChanged) (next as any).refreshTokenSet = false;
       await persistSettings({
         storageBackend: storageBackendDraft,
         googleDriveConfig: next
@@ -718,6 +725,7 @@ export const DataMaintenance: React.FC<DataMaintenanceProps> = ({ config, onConf
       const next = {
         ...driveDraft,
         refreshToken: '',
+        refreshTokenSet: false, // ERP-R37-SETTINGSLEAK: blank with the flag false clears it
         connectedAt: '',
         connectedEmail: ''
       };
@@ -788,7 +796,7 @@ export const DataMaintenance: React.FC<DataMaintenanceProps> = ({ config, onConf
       await persistSettings({
         useTurso: useTurso || !!tursoStatus?.strict,
         tursoUrl: (tursoUrl || '').trim() || DEFAULT_TURSO_CLIENT_CONFIG.tursoUrl,
-        tursoAuthToken: (tursoAuthToken || '').trim() || DEFAULT_TURSO_CLIENT_CONFIG.tursoAuthToken
+        tursoAuthToken: (tursoAuthToken || '').trim() || savedOrDefault('', (config.settings as any).tursoAuthTokenSet, DEFAULT_TURSO_CLIENT_CONFIG.tursoAuthToken)
       });
       setMessage({ type: 'success', text: 'Turso DB settings saved successfully. The server will sync in the background.' });
       refreshTursoStatus();
@@ -804,7 +812,7 @@ export const DataMaintenance: React.FC<DataMaintenanceProps> = ({ config, onConf
     try {
       const res = await dataService.testTursoConnection({
         tursoUrl: (tursoUrl || '').trim() || DEFAULT_TURSO_CLIENT_CONFIG.tursoUrl,
-        tursoAuthToken: (tursoAuthToken || '').trim() || DEFAULT_TURSO_CLIENT_CONFIG.tursoAuthToken
+        tursoAuthToken: (tursoAuthToken || '').trim() || savedOrDefault('', (config.settings as any).tursoAuthTokenSet, DEFAULT_TURSO_CLIENT_CONFIG.tursoAuthToken)
       });
       setMessage({ type: 'success', text: res.message || 'Successfully connected to Turso database!' });
       refreshTursoStatus();
@@ -824,8 +832,8 @@ export const DataMaintenance: React.FC<DataMaintenanceProps> = ({ config, onConf
         enabled: dropboxStatus?.strict ? true : (dropboxDraft.enabled !== undefined ? !!dropboxDraft.enabled : true),
         autoUploadExternalSubmissions: !!dropboxDraft.autoUploadExternalSubmissions,
         appKey: (dropboxDraft.appKey || '').trim() || DEFAULT_DROPBOX_CLIENT_CONFIG.appKey,
-        appSecret: dropboxDraft.appSecret !== undefined && dropboxDraft.appSecret.trim() ? dropboxDraft.appSecret.trim() : (existing.appSecret || DEFAULT_DROPBOX_CLIENT_CONFIG.appSecret),
-        refreshToken: dropboxDraft.refreshToken !== undefined && dropboxDraft.refreshToken.trim() ? dropboxDraft.refreshToken.trim() : (existing.refreshToken || DEFAULT_DROPBOX_CLIENT_CONFIG.refreshToken),
+        appSecret: dropboxDraft.appSecret !== undefined && dropboxDraft.appSecret.trim() ? dropboxDraft.appSecret.trim() : savedOrDefault(existing.appSecret, (existing as any).appSecretSet, DEFAULT_DROPBOX_CLIENT_CONFIG.appSecret),
+        refreshToken: dropboxDraft.refreshToken !== undefined && dropboxDraft.refreshToken.trim() ? dropboxDraft.refreshToken.trim() : savedOrDefault(existing.refreshToken, (existing as any).refreshTokenSet, DEFAULT_DROPBOX_CLIENT_CONFIG.refreshToken),
         folderPath: (dropboxDraft.folderPath || '').trim() || '/NexusERP_Uploads',
         connectedAccount: existing.connectedAccount || DEFAULT_DROPBOX_CLIENT_CONFIG.connectedAccount
       };
@@ -849,8 +857,8 @@ export const DataMaintenance: React.FC<DataMaintenanceProps> = ({ config, onConf
     try {
       const result = await dataService.testDropbox({
         appKey: (dropboxDraft.appKey || '').trim() || DEFAULT_DROPBOX_CLIENT_CONFIG.appKey,
-        appSecret: (dropboxDraft.appSecret || '').trim() || DEFAULT_DROPBOX_CLIENT_CONFIG.appSecret,
-        refreshToken: (dropboxDraft.refreshToken || '').trim() || DEFAULT_DROPBOX_CLIENT_CONFIG.refreshToken
+        appSecret: (dropboxDraft.appSecret || '').trim() || savedOrDefault('', (config.settings.dropboxConfig as any)?.appSecretSet, DEFAULT_DROPBOX_CLIENT_CONFIG.appSecret),
+        refreshToken: (dropboxDraft.refreshToken || '').trim() || savedOrDefault('', (config.settings.dropboxConfig as any)?.refreshTokenSet, DEFAULT_DROPBOX_CLIENT_CONFIG.refreshToken)
       });
       setMessage({ type: 'success', text: `Dropbox connection successful! Connected Account: ${result.account || result.email || 'Verified'}` });
       await refreshDropboxStatus();
@@ -892,6 +900,7 @@ export const DataMaintenance: React.FC<DataMaintenanceProps> = ({ config, onConf
       const next = {
         ...dropboxDraft,
         refreshToken: '',
+        refreshTokenSet: false, // ERP-R37-SETTINGSLEAK: blank with the flag false clears it
         connectedAccount: '',
         connectedAt: ''
       };
@@ -1522,9 +1531,9 @@ export const DataMaintenance: React.FC<DataMaintenanceProps> = ({ config, onConf
                   <div className="space-y-2">
                     <div className="flex items-center justify-between ml-1">
                       <label className="text-[9px] font-black text-slate-400 uppercase tracking-widest">API Key</label>
-                      {config.settings.geminiConfig?.apiKey && (
+                      {(config.settings.geminiConfig?.apiKey || (config.settings.geminiConfig as any)?.apiKeySet) && (
                         <span className="text-[8px] font-black text-indigo-400 bg-indigo-50 px-2 py-0.5 rounded-full uppercase">
-                           Active: {showGeminiKey ? config.settings.geminiConfig.apiKey : '••••' + config.settings.geminiConfig.apiKey.slice(-4)}
+                           Active: •••• saved (hidden)
                         </span>
                       )}
                     </div>
@@ -1563,9 +1572,13 @@ export const DataMaintenance: React.FC<DataMaintenanceProps> = ({ config, onConf
                       onClick={async () => {
                         setIsSavingAI(true);
                         try {
-                          updateSetting('settings', 'geminiConfig', aiDraftGemini);
+                          // ERP-R37-SETTINGSLEAK: one save; afterwards the page keeps only "saved" (the typed key is cleared, never shown again)
                           const newConfig = { ...config, settings: { ...config.settings, geminiConfig: aiDraftGemini } };
                           await dataService.updateSettings(newConfig.settings);
+                          const gemKeySaved = !!(aiDraftGemini.apiKey || (config.settings.geminiConfig as any)?.apiKeySet);
+                          onConfigUpdate({ ...config, settings: { ...config.settings, geminiConfig: { ...aiDraftGemini, apiKey: '', apiKeySet: gemKeySaved } as any } });
+                          setAiDraftGemini(prev => ({ ...prev, apiKey: '' }));
+                          setShowGeminiKey(false);
                           setMessage({ type: 'success', text: 'Gemini Configuration Saved Successfully.' });
                         } catch (e) {
                           setMessage({ type: 'error', text: 'Error saving to backend.' });
@@ -1577,7 +1590,7 @@ export const DataMaintenance: React.FC<DataMaintenanceProps> = ({ config, onConf
                     >
                       {isSavingAI ? <><i className="fa-solid fa-circle-notch fa-spin mr-2"></i> Saving...</> : 'Save Configuration'}
                     </button>
-                    {renderAiTest('gemini', !!(aiDraftGemini.apiKey || config.settings.geminiConfig?.apiKey))}
+                    {renderAiTest('gemini', !!(aiDraftGemini.apiKey || config.settings.geminiConfig?.apiKey || (config.settings.geminiConfig as any)?.apiKeySet))}
                   </div>
                 </div>
               ) : (
@@ -2068,7 +2081,7 @@ export const DataMaintenance: React.FC<DataMaintenanceProps> = ({ config, onConf
                       <input
                         type={showDriveClientSecret ? 'text' : 'password'}
                         className="w-full p-3 border rounded-xl bg-white font-bold text-sm pr-10"
-                        placeholder="GOCSPX-..."
+                        placeholder={(config.settings.googleDriveConfig as any)?.clientSecretSet ? '•••••••••••••••• (saved; leave blank to keep)' : 'GOCSPX-...'}
                         value={driveDraft.clientSecret || ''}
                         onChange={e => {
                           setDriveDraftDirty(true);
@@ -2225,6 +2238,7 @@ export const DataMaintenance: React.FC<DataMaintenanceProps> = ({ config, onConf
                         <input
                           type={showLocalStorageSecret ? 'text' : 'password'}
                           className="w-full p-3 border rounded-xl bg-white font-bold text-sm pr-10"
+                          placeholder={(config.settings.localStorageConfig as any)?.secretKeySet ? '•••••••••••••••• (saved; leave blank to keep)' : ''}
                           value={localStorageDraft.secretKey || ''}
                           onChange={e => {
                             setDriveDraftDirty(true);
@@ -2575,7 +2589,7 @@ export const DataMaintenance: React.FC<DataMaintenanceProps> = ({ config, onConf
                             type={showTursoToken ? 'text' : 'password'}
                             value={tursoAuthToken}
                             onChange={e => setTursoAuthToken(e.target.value)}
-                            placeholder={config.settings.tursoAuthToken ? '•••••••••••••••• (Encrypted in DB)' : 'Paste Turso auth token (ey...)'}
+                            placeholder={(config.settings.tursoAuthToken || (config.settings as any).tursoAuthTokenSet) ? '•••••••••••••••• (Encrypted in DB)' : 'Paste Turso auth token (ey...)'}
                             className="w-full p-3 border rounded-xl bg-white font-bold text-sm pr-10"
                           />
                           <button

@@ -1,4 +1,5 @@
 import React, { useState, useMemo } from 'react';
+import { isInternalStockOrder } from '../shared/orderMoney';
 import { CustomerOrder, Customer, Supplier, LedgerEntry, OrderStatus } from '../types';
 import { dataService } from '../services/dataService';
 import { useTableSort, SortTh, sortRows, asDate } from './useTableSort';
@@ -125,8 +126,8 @@ export const TaxClearancesView: React.FC<TaxClearancesViewProps> = ({
     // 1. Filter eligible commercial orders (exclude stock orders and rejected)
     const eligibleOrders = orders.filter(o => {
       if (o.status === OrderStatus.REJECTED) return false;
-      if (o.customerName === 'Internal Stock') return false;
-      if (typeof o.customerReferenceNumber === 'string' && o.customerReferenceNumber.startsWith('STOCK-')) return false;
+      // R36 round 3e (validation 6, OB5): the shared order reading (shared/orderMoney.js isInternalStockOrder, also drops rej_<date>_), the same test as the server
+      if (isInternalStockOrder(o as any)) return false;
       return true;
     });
 

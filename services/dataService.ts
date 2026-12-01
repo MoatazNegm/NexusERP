@@ -23,6 +23,7 @@ import {
   SandboxMember,
   ProjectWallet
 } from '../types';
+import { isInternalStockOrder } from '../shared/orderMoney';
 import { MOCK_ORDERS, MOCK_CUSTOMERS, MOCK_INVENTORY, MOCK_SUPPLIERS, INITIAL_USER_GROUPS, DEFAULT_USERS, INITIAL_CONFIG } from '../constants';
 import { orderModelsByHealth, settingsSaveBody } from '../shared/aiModels.js';
 
@@ -168,6 +169,21 @@ class DataService {
     const res = await fetch(`${BACKEND_URL}/api/v1/finance/account-status?${qs.toString()}`, { headers: this.getAuthHeaders() });
     if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.error || `Failed to fetch the account status: ${res.statusText}`); }
     return res.json();
+  }
+  // R36 item C: dated customer receivable / supplier payable statement (read only)
+  async getStatement(kind: 'customer' | 'supplier', id: string, from: string, to: string): Promise<any> {
+    const qs = new URLSearchParams({ kind, id, from, to, tz: String(new Date().getTimezoneOffset()) });
+    const res = await fetch(`${BACKEND_URL}/api/v1/finance/statement?${qs.toString()}`, { headers: this.getAuthHeaders() });
+    if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.error || `Failed to fetch the statement: ${res.statusText}`); }
+    return res.json();
+  }
+  // R36 round 3l (LIMITS-coder-17 6A): the ledger ids of the held display rows Account Status leaves out; the operations log screen
+  // passes them to shared/operationsLog.js so it reads the same decision as the server (small request: one type only)
+  async getOperationsLogLeftOut(): Promise<string[]> {
+    const res = await fetch(`${BACKEND_URL}/api/v1/finance/operations-log?type=WALLET_MOVE`, { headers: this.getAuthHeaders() });
+    if (!res.ok) return [];
+    const j = await res.json().catch(() => ({}));
+    return Array.isArray(j && j.asoLeftOut) ? j.asoLeftOut.map(String) : [];
   }
   async getOpeningBalances(): Promise<any[]> {
     const res = await fetch(`${BACKEND_URL}/api/v1/finance/opening-balances`, { headers: this.getAuthHeaders() });
@@ -999,8 +1015,10 @@ class DataService {
     return this.dispatchAction(id, 'void-invoice', { reason });
   }
 
-  async cancelPayment(id: string, index: number, reason: string) {
-    return this.dispatchAction(id, 'cancel-payment', { index, reason });
+  // R36 round 2 (G5): the receipt and amount of the payment the Void window shows go with the index; the server refuses the void when
+  // the payment at that index is no longer that payment (another user voided one meanwhile).
+  async cancelPayment(id: string, index: number, reason: string, receiptNumber?: string, amount?: number) {
+    return this.dispatchAction(id, 'cancel-payment', { index, reason, ...(receiptNumber !== undefined ? { receiptNumber } : {}), ...(amount !== undefined ? { amount } : {}) });
   }
 
   async revertInvoicedOrderToSourcing(id: string, reason: string) {
@@ -1037,7 +1055,7 @@ class DataService {
         if ((o.status || '').toLowerCase().includes(q)) return true;
         if ((o.status || '').toLowerCase().replace(/_/g, ' ').includes(q)) return true;
         if ((o.orderDate || '').toLowerCase().includes(q)) return true;
-        const isStock = (o.customerName || '').trim().toLowerCase() === 'internal stock' || (o.customerReferenceNumber || '').trim().toUpperCase().startsWith('STOCK-');
+        const isStock = isInternalStockOrder(o as any); // R36 round 3e (validation 6, OB5): the shared order reading (shared/orderMoney.js isInternalStockOrder, also drops rej_<date>_), the same test as the server
         if (isStock && (q === 'stock' || q === 'stock order' || q === 'stock orders' || q === 'internal stock')) return true;
 
         // Blanket / Non-Blanket keyword search

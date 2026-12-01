@@ -181,7 +181,7 @@ When asked to change a feature, land on the row below, not on the file. All line
 - **Universal multi-query search** supports `project` / `non-project` keywords â€” preserve
 - **Settle blanket order / financial request** action lives in the contracts table within this module
 - **Type:** `LedgerEntry` in `types.ts`
-- **Server:** generic `GET/POST/PUT/DELETE /api/v1/ledger`; supplier payments at `server.js:4904-4997`
+- **Server:** generic `GET/POST/PUT /api/v1/ledger` (no DELETE route; writes role-gated by what the row really is, unknown users refused, only the description editable on PUT, no system ids or money flags on POST, audit logs on the row since v1.0001249 R36 item P and round 2); supplier payments in `server.js` routes `POST /api/v1/supplierPayments`, `POST /api/v1/supplierRefunds`, `GET /api/v1/supplier-ledger/:supplierId`
 - **PDF export:** dashboard's executive snapshot (status distribution, critical margin alerts, customer/supplier summaries) is restricted to the `management` role; uses `jspdf`, lives in `App.tsx`.
 
 ### Government e-Invoice

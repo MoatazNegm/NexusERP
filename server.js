@@ -47,10 +47,13 @@ import { ORDER_CANCEL_ROLES, ROLLBACK_TO_LOGGED_DENIED, rollbackToLoggedStateRef
 import { AI_PROVIDERS, CLAUDE_MODELS, CLAUDE_MODEL_IDS, DEFAULT_CLAUDE_MODEL, AI_MODEL_NAME_RE, MAX_AI_MODELS, normalizeModelList, effectiveOpenAiModels, isOpenRouterUrl, modelListInputError } from './shared/aiModels.js';
 import { computeStockValue } from './shared/stockValue.js';
 import { safeMailError, mailSentWith } from './shared/mailError.js';
-import { computeCashBank, cashBankMovements, legacyVoidOrigin } from './shared/cashBank.js';
+import { computeCashBank, cashBankMovements, legacyVoidOrigin, legacyVoidGroups, isLegacyVoidReversal } from './shared/cashBank.js';
 import { accountMatches } from './shared/accountSearch.js';
-import { computeReceivables, computePayables, orderPaidInLE, orderReceivableLE, closedContractCoverage } from './shared/arap.js';
-import { isInternalStockOrder, orderPaymentsLE, isRealizedSale, ownLinesAreSales, paymentLE, blanketRootOf, callOffsOfBlanket, trimRef, resolveBlanketLink, blanketLinkRefusal, blanketLinkMap, isRejectedStatus, sameCustomerName } from './shared/orderMoney.js';
+import { computeOperationsLog, filterOperations, OPS_TYPES } from './shared/operationsLog.js';
+import { olderRecordMarks } from './shared/reviewMark.js'; // R36 round 3k: the one needs-review rule
+import { settingsSecretsWrapJson, prepareSettingsSave } from './shared/settingsSecrets.js'; // ERP-R37-SETTINGSLEAK
+import { computeReceivables, computePayables, orderPaidInLE, orderReceivableLE, closedContractCoverage, orderCommitmentGrossAP, orderWhtAmountAP, orderFxAP } from './shared/arap.js';
+import { isInternalStockOrder, isInternalStockMoneyOrder, isRenamedStockOrder, orderPaymentsLE, isRealizedSale, ownLinesAreSales, paymentLE, blanketRootOf, callOffsOfBlanket, trimRef, resolveBlanketLink, blanketLinkRefusal, blanketLinkMap, isRejectedStatus, sameCustomerName } from './shared/orderMoney.js';
 import { S3Client, ListBucketsCommand, CreateBucketCommand, PutObjectCommand } from '@aws-sdk/client-s3';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -226,6 +229,27 @@ const isStockOrder = (order) => {
     const po = typeof order.customerReferenceNumber === 'string' ? order.customerReferenceNumber.trim().toUpperCase() : '';
     return /^REJ_[\d-]+_STOCK-/.test(po);
 };
+
+// R36 round 3d (validation 5, V5-G2): an order that holds money (a payment row, or paid money / surplus a cancel or an
+// overpayment moved to the customer wallet) never becomes an internal stock order (reference STOCK-..., customer 'Internal
+// Stock') by an order edit, a customer merge or a customer rename: its money would leave Cash / Bank, the customer wallets and
+// AR. Refused with nothing changed; edits that do not make it an internal stock order, and orders without money, are unchanged.
+function orderHoldsMoney(o) {
+    if (!o) return false;
+    const nz = (x) => Math.abs(Number(x) || 0) > 0.004;
+    return (o.payments || []).some(p => p && nz(p.amount))
+        || ['paymentMovedToWallet', 'paymentMovedToWalletLE', 'surplusMovedToWallet', 'surplusMovedToWalletLE', 'paymentMovedByCancel', 'paymentMovedByCancelLE'].some(k => nz(o[k]));
+}
+function stockMoneyRefusal(oldO, newO, how) {
+    // R36 round 3e (CALC6-G1): both readings. An edit that makes the order internal stock (order reading), or that makes its stored money
+    // internal stock money (money reading: e.g. a cancelled STOCK- order rej_<date>_STOCK-K1 edited back to STOCK-K1, or its customer
+    // renamed 'Internal Stock'), is refused while the order holds money.
+    if (!oldO || !orderHoldsMoney(oldO)) return null;
+    const turnsOrder = !isInternalStockOrder(oldO) && isInternalStockOrder(newO);
+    const turnsMoney = !isInternalStockMoneyOrder(oldO) && isInternalStockMoneyOrder(newO);
+    if (!turnsOrder && !turnsMoney) return null;
+    return `Refused: ${how} would make order ${oldO.internalOrderNumber || oldO.id} an internal stock order (reference STOCK-... or customer 'Internal Stock'), but it holds customer money (payments or money moved to the customer wallet); that money would leave Cash / Bank, the customer wallets and the receivables. Nothing was changed. Move or void the money first.`;
+}
 
 // --- MULTER CONFIG ---
 // All uploaded files land directly under UPLOADS_BASE/<subdir>/ (e.g. uploads/pod/,
@@ -4961,6 +4985,66 @@ const availableGeneralWallet = (db, customer) => {
     const stored = Number((customer.walletBalances || {})[SELF_WALLET_KEY]) || 0;
     return r2w(stored - g1DeductionFor(db));
 };
+// R36 round 3f (validation 7 V7-G3 = calculation check 8 CALC8-G2; supervisor decision 2026-11-29: what the general wallet shows must
+// be spendable). The general wallet shown (computeCustomerWallet, the position, Account Status) also holds the money that a cancelled
+// STOCK- order of the customer (rej_<date>_STOCK-..., reopened: isRenamedStockOrder) still has from an earlier version. The spend routes
+// (pay-from-wallet, refund, wallet transfer out of the general wallet) can use it: they count it, and only when a spend needs more than
+// the stored general bucket they first MOVE the missing part from those orders into the stored bucket. The move is the same booking as
+// POST /customers/:id/wallet-transfer from the order to the general wallet (a transfer payment on the order, one ledger TRANSFER
+// walletTransfer row, customer and order logs, marked autoStockMove), dated now: no cash, so Cash / Bank, the operations log totals,
+// closed months and past statement days do not change; the shown general wallet is the same before and after the move. A cancelled
+// (REJECTED) stock order holds nothing (its cancel moved the money to the general wallet), so only live ones give money.
+// R36 round 3g: exceptOrder = the order an action works on (a reopen or void on a renamed stock order itself never moves its own money)
+const renamedStockMoneyOf = (db, customer, exceptOrder = null) => {
+    if (!db || !customer) return [];
+    return (db.orders || []).filter(o => o && o !== exceptOrder && o.customerName === customer.name && o.status !== OrderStatus.REJECTED && isRenamedStockOrder(o))
+        .map(o => ({ order: o, le: r2w(orderPaidInLE(o)) })).filter(x => x.le > 0.004)
+        .sort((a, b) => String(a.order.orderDate || '').localeCompare(String(b.order.orderDate || '')) || String(a.order.id).localeCompare(String(b.order.id)));
+};
+// never more than what the shown general wallet folds in for these orders (computeCustomerWallet: every renamed stock order, any sign)
+const renamedStockSpendable = (db, customer, exceptOrder = null) => {
+    if (!db || !customer) return 0;
+    const live = r2w(renamedStockMoneyOf(db, customer, exceptOrder).reduce((t, x) => t + x.le, 0));
+    if (!(live > 0.004)) return 0;
+    const fold = r2w((db.orders || []).filter(o => o && o !== exceptOrder && o.customerName === customer.name && isRenamedStockOrder(o)).reduce((t, o) => t + r2w(orderPaidInLE(o)), 0));
+    return r2w(Math.max(0, Math.min(live, fold)));
+};
+// Moves up to needLE from the customer's renamed stock orders into the stored general bucket (oldest order first); returns the moves.
+const moveRenamedStockMoneyToGeneral = (db, customer, needLE, user, why, exceptOrder = null) => {
+    let rest = r2w(needLE);
+    const moves = [];
+    if (!(rest > 0.004)) return moves;
+    customer.walletBalances = customer.walletBalances || {};
+    for (const x of renamedStockMoneyOf(db, customer, exceptOrder)) {
+        if (!(rest > 0.004)) break;
+        const amt = r2w(Math.min(rest, x.le));
+        if (!(amt > 0.004)) continue;
+        const o = x.order;
+        const now = new Date().toISOString();
+        const fromLbl = acctLabel(customer.name, 'ORDER', o.internalOrderNumber), toLbl = acctLabel(customer.name, 'SELF', 'Self');
+        const note = `Account transfer ${amt.toFixed(2)}: ${fromLbl} -> ${toLbl} - automatic: money still on cancelled stock order ${o.internalOrderNumber} (customer money from an earlier version) moved to the general wallet for ${why}`;
+        const trfReceipt = `TRF-${String(Date.now()).slice(-6)}${Math.random().toString(36).slice(2, 5).toUpperCase()}`;
+        const fxT = orderFx(o);
+        o.payments = o.payments || [];
+        o.payments.push({ amount: Math.round((-amt / fxT) * 100) / 100, ...(fxT !== 1 ? { amountLE: -amt, conversionRate: fxT } : {}), date: now, user, memo: note, receiptNumber: trfReceipt, transfer: true, autoStockMove: true });
+        o.logs = o.logs || [];
+        o.logs.push(createAuditLog(note, o.status, user));
+        customer.walletBalances[SELF_WALLET_KEY] = r2w((Number(customer.walletBalances[SELF_WALLET_KEY]) || 0) + amt);
+        customer.walletBalance = r2w((Number(customer.walletBalance) || 0) + amt);
+        customer.logs = customer.logs || [];
+        customer.logs.push(createAuditLog(note, 'WALLET_TRANSFER', user));
+        // no orderId on purpose (as the wallet-transfer action): Cash / Bank reads a TRANSFER with orderId + receipt as a pay-from-wallet part
+        ledgerPush(db, { type: 'TRANSFER', amount: amt, description: note, category: 'Account Transfer', fromAccount: fromLbl, toAccount: toLbl, customerName: customer.name, receiptNumber: trfReceipt, walletTransfer: true, autoStockMove: true, stockOrderId: o.id }, user);
+        moves.push({ order: o.internalOrderNumber, amount: amt });
+        rest = r2w(rest - amt);
+    }
+    return moves;
+};
+// the refusal texts name the shown general wallet and, when part of it is still on cancelled stock orders, that part
+const stockPartText = (db, customer, exceptOrder = null) => {
+    const xs = renamedStockMoneyOf(db, customer, exceptOrder);
+    return xs.length ? ` (of which ${renamedStockSpendable(db, customer, exceptOrder).toFixed(2)} L.E. still on cancelled stock order ${xs.map(x => x.order.internalOrderNumber).join(', ')}, moved to the general wallet when spent)` : '';
+};
 const computeCustomerWallet = (customer, orders = [], supplierPayments = [], db = null) => {
     if (!customer) return customer;
     const projectBalances = {};
@@ -4969,6 +5053,15 @@ const computeCustomerWallet = (customer, orders = [], supplierPayments = [], db 
         projectBalances[k] = r2w((projectBalances[k] || 0) + (Number(bal) || 0));
     });
     orders.filter(o => o.customerName === customer.name).forEach(o => {
+        // R36 round 3e (CALC6-G1): a cancelled STOCK- order of this customer (rej_<date>_STOCK-..., cancelled or reopened) is no customer
+        // PO (no receivable) but the money it holds is still customer money: all of it is paid above its price (0), so it counts in the
+        // GENERAL wallet (supplier payments for the stock are company costs, not the customer's). Shown here and in the position; the
+        // stored general bucket that pay-from-wallet / refund / transfers spend is unchanged (a wallet transfer out of the order moves it).
+        if (isRenamedStockOrder(o)) {
+            const m = r2w(orderPaidInLE(o));
+            if (m) projectBalances[SELF_WALLET_KEY] = r2w((projectBalances[SELF_WALLET_KEY] || 0) + m);
+            return;
+        }
         const net = r2w(orderPaidInLE(o) - orderPaidOut(o, supplierPayments) + (db ? openingSumFor(db.ledger, `PO:${o.id}`) : 0));
         if (!net) return;
         const key = orderProjectName(o, orders) || '(No Project)';
@@ -5114,6 +5207,7 @@ const getCollection = (col) => (req, res) => {
     // Decrypt sensitive settings before sending to frontend (inheriting live AI settings in sandboxes)
     if (col === 'settings') {
         relayWrapJson(req, res); // R37: no relay password in the reply
+        settingsSecretsWrapJson(res); // ERP-R37-SETTINGSLEAK: saved secrets go out as '' plus a set / not set flag
         const settingsList = db[col] || [];
         const resolved = resolveSettings(db, isSandbox(req));
         if (settingsList.length === 0) {
@@ -5157,6 +5251,7 @@ const getItemFromCollection = (col) => (req, res) => {
     }
     if (col === 'settings') {
         relayWrapJson(req, res); // R37: no relay password in the reply
+        settingsSecretsWrapJson(res); // ERP-R37-SETTINGSLEAK
         const resolved = resolveSettings(db, isSandbox(req));
         let dec = item ? decryptSettings(item) : resolved;
         const liveAi = isSandbox(req) ? getLiveAiSettings() : null;
@@ -5299,11 +5394,23 @@ const orderFraction = (o) => {
     return firstFraction(q);
 };
 const addToCollection = (col) => (req, res) => {
+    // R36 round 3 (validation 2, V2-G2 / V2-G5): the ledger type is stored in upper case (trimmed) before any gate, so the role gate,
+    // the order payment booking, Cash / Bank and the operations log all read the same type; other types are refused in ledgerCreateRefusal.
+    if (col === 'ledger' && req.body && typeof req.body.type === 'string') req.body.type = req.body.type.trim().toUpperCase();
     { const gm = genericMoneyWriteGate(req, col, null, req.body); if (gm) return res.status(403).json({ error: gm }); }
     { const sr = systemMoneyRowRefusal(col, null, req.body); if (sr) return res.status(400).json({ error: sr }); }
+    if (col === 'ledger') { // R36 item P, round 2 (G1, G3, G4): role gate from what the row really is; no system ids, money flags or void marker
+        const dbL = getDb(req);
+        const rr = ledgerRoleRefusal(req, dbL, null, req.body); if (rr) return res.status(403).json({ error: rr });
+        const cr = ledgerCreateRefusal(dbL, req.body); if (cr) return res.status(400).json({ error: cr });
+        // R36 round 3 fix (validation 3, V3-G2): the amount is stored as the number the check above accepted (text such as '0x1F4' or
+        // ' 7 ' was stored as text: the totals read it with Number(), the Ledger tab printed the text).
+        req.body.amount = Number(req.body.amount);
+    }
     const db = getDb(req);
     if (!db[col]) db[col] = [];
     // v1.0001238 (P8): a client ENC: value in a sensitive settings field is dropped (no stored record on create).
+    if (col === 'settings') { req.body = prepareSettingsSave(req.body, null); settingsSecretsWrapJson(res); } // ERP-R37-SETTINGSLEAK: no set flags stored, replies redacted
     if (col === 'settings') req.body = stripClientCipher(req.body, null).body;
     // R37: relay settings on create: admin only when they differ, replies masked.
     if (col === 'settings') { relayWrapJson(req, res); const rs = relaySaveCheck(req, null, req.body); if (rs.error) return res.status(rs.status).json({ error: rs.error, ...(rs.code ? { code: rs.code } : {}) }); req.body = rs.body; }
@@ -5319,7 +5426,10 @@ const addToCollection = (col) => (req, res) => {
     if (col === 'orders') delete newItem.movedLeftoverShared; // v1.0001223: server-owned share-model marker (validator 17 G3d)
     if (col === 'orders') { delete newItem.surplusAtSpread; delete newItem.surplusAtSpreadLE; } // v1.0001225: server-owned (validator 19 G3f)
     if (col === 'orders') delete newItem.voidedPayments; // R35 round 2 (G1): server-owned (cancel-payment only)
+    if (col === 'orders') delete newItem.reopenHistory; // R36 round 2 (calc G5): server-owned (rollback-to-logged only)
     const user = req.headers['x-user'] || 'System';
+    // R36 item P: audit trail of a generic ledger write (server-owned logs)
+    if (col === 'ledger') newItem.logs = [createAuditLog(`Ledger entry created: ${String(newItem.type || '').toUpperCase()} ${Number(newItem.amount) || 0} (${newItem.fromAccount || '-'} -> ${newItem.toAccount || '-'})`, undefined, user)];
 
     // CX16: two records created in the same millisecond must never share an id.
     if (!req.body.id) { let n_ = 0; const base_ = newItem.id; while (db[col].some(x => x.id === newItem.id)) newItem.id = `${base_}_${++n_}`; }
@@ -5443,32 +5553,16 @@ const addToCollection = (col) => (req, res) => {
             // customer reference. A customer reference is per customer: when the entry names a customer only that customer's orders
             // count, and a reference shared by orders of several customers without a customer name is refused (the money must not
             // land on another customer's order).
-            const poKeyL = newItem.poNumber ? String(newItem.poNumber).trim().toLowerCase() : '';
-            // R34 round 14 (validator 13, low): when the entry names a customer, the order it names by orderId or internal number
-            // must be that customer's order too (the same rule as the reference lookup). The named customer's own orders are
-            // searched (id > internal number > reference); an orderId or internal number that matches only ANOTHER customer's
-            // order is refused (400), so the money never lands on another customer's order under this customer's name.
-            const entryCust = trimRef(newItem.customerName);
-            const ofEntryCust = (o) => !entryCust || sameCustomerName(o.customerName, entryCust);
-            const custMismatch = (o, how) => `Refused: order ${o.internalOrderNumber || o.id} (named by ${how}) belongs to customer "${trimRef(o.customerName)}", but the ledger entry names customer "${entryCust}"; a payment is booked only on an order of the customer the entry names - correct the customer name or the order.`;
-            let targetOrder = (newItem.orderId && (db.orders || []).find(o => o.id === newItem.orderId)) || null;
-            if (targetOrder && !ofEntryCust(targetOrder)) return res.status(400).json({ error: custMismatch(targetOrder, `order id "${newItem.orderId}"`) });
-            if (!targetOrder && poKeyL) targetOrder = (db.orders || []).find(o => String(o.internalOrderNumber || '').trim().toLowerCase() === poKeyL && ofEntryCust(o)) || null;
-            if (!targetOrder && poKeyL) {
-                const byRef = (db.orders || []).filter(o => String(o.customerReferenceNumber || '').trim().toLowerCase() === poKeyL && (!trimRef(newItem.customerName) || sameCustomerName(o.customerName, newItem.customerName)));
-                const live = byRef.filter(o => !isRejectedStatus(o.status));
-                const pool = live.length ? live : byRef;
-                const custs = new Set(pool.map(o => trimRef(o.customerName).toLowerCase()));
-                if (custs.size > 1) return res.status(400).json({ error: `Refused: the customer reference "${String(newItem.poNumber).trim()}" names orders of ${custs.size} customers (${pool.map(o => `${o.internalOrderNumber} / ${o.customerName}`).join(', ')}); name the order by its internal number or give the customer name.` });
-                targetOrder = pool[0] || null;
-            }
-            if (!targetOrder && poKeyL && entryCust) {
-                const other = (db.orders || []).find(o => String(o.internalOrderNumber || '').trim().toLowerCase() === poKeyL);
-                if (other) return res.status(400).json({ error: custMismatch(other, `internal number "${String(newItem.poNumber).trim()}"`) });
-            }
+            // R36 round 3 (validation 2, V2-G1): the lookup is ledgerBookingTarget, the SAME one the role gate uses (ledgerIsOrderPaymentRow).
+            const bt = ledgerBookingTarget(db, newItem);
+            if (bt.error) return res.status(400).json({ error: bt.error });
+            let targetOrder = bt.order;
 
             // R34 round 8 (validator 7, defect 5): no payment into a cancelled (REJECTED) PO, the same rule as record-payment.
             if (targetOrder && targetOrder.status === 'REJECTED') return res.status(400).json({ error: `Refused: order ${targetOrder.internalOrderNumber} is cancelled (REJECTED); no payment can be booked on it - record a customer advance to the general wallet instead.` });
+            // R36 round 3 fix (validation 3, V3-G1): an internal stock order (customer 'Internal Stock' or a reference STOCK-..., the
+            // shared isInternalStockOrder test of Cash / Bank, AR and stock value) carries no customer money: no payment is booked on it.
+            if (targetOrder && isInternalStockOrder(targetOrder)) return res.status(400).json({ error: `Refused: order ${targetOrder.internalOrderNumber} is an internal stock order; it takes no customer payment (internal stock money is not customer cash).` });
             if (targetOrder) { const cpL = closedCallOffPaymentRefusal(db, targetOrder, Number(newItem.amount) || 0); if (cpL) return res.status(400).json({ error: cpL }); }
             if (targetOrder) {
                 // R34 round 3 (validator 2, item 2): the entry is now this order's payment; it carries the order ID so Cash / Bank
@@ -5511,7 +5605,8 @@ const addToCollection = (col) => (req, res) => {
                 });
 
                 // D1: the same rule as record-payment: money above the PO gross moves to the customer general wallet.
-                moveOrderSurplusToGeneralWallet(db, targetOrder, user);
+                // O2 (round 3d): the surplus row carries the payment's own date (the date typed on the ledger entry).
+                moveOrderSurplusToGeneralWallet(db, targetOrder, user, { date: targetOrder.payments[targetOrder.payments.length - 1].date });
 
                 const settings = resolveSettings(db, isSandbox(req));
                 const orderIdx = db.orders.findIndex(o => o.id === targetOrder.id);
@@ -5637,6 +5732,8 @@ const updateInCollection = (col) => (req, res) => {
     if (!db[col]) db[col] = [];
     let index = db[col].findIndex(it => it.id === req.params.id);
     // v1.0001238 (P8): a client ENC: value in a sensitive settings field keeps the stored secret (dropped on create).
+    // ERP-R37-SETTINGSLEAK: a secret sent back blank with its set flag true keeps the stored value; no set flags stored; replies redacted
+    if (col === 'settings') { req.body = prepareSettingsSave(req.body, index === -1 ? null : db[col][index]); settingsSecretsWrapJson(res); }
     if (col === 'settings') req.body = stripClientCipher(req.body, index === -1 ? null : db[col][index]).body;
     // R37: relay settings: admin only when they differ; blank password keeps the saved one for the same destination only.
     if (col === 'settings') { relayWrapJson(req, res); const rs = relaySaveCheck(req, index === -1 ? null : db[col][index], req.body); if (rs.error) return res.status(rs.status).json({ error: rs.error, ...(rs.code ? { code: rs.code } : {}) }); req.body = rs.body; }
@@ -5667,7 +5764,12 @@ const updateInCollection = (col) => (req, res) => {
         return res.status(400).json({ error: `Refused: the id of a ledger row cannot change (stored ${oldItem.id}); the generic ledger edit may send it only unchanged.` });
     }
     { const sr = systemMoneyRowRefusal(col, oldItem, req.body); if (sr) return res.status(400).json({ error: sr }); }
+    if (col === 'ledger') { // R36 item P: role gate for non-customer-money rows, locked money fields on every row
+        const rr = ledgerRoleRefusal(req, db, oldItem, req.body); if (rr) return res.status(403).json({ error: rr });
+        const lk = ledgerLockRefusal(oldItem, req.body); if (lk) return res.status(400).json({ error: lk });
+    }
     let updated = { ...oldItem, ...req.body };
+    if (col === 'ledger') updated = ledgerAuditOnUpdate(oldItem, updated, req.body, user);
     // v1.0001218: the delivered supplier POs a reopened cancelled order kept are server-owned (only reject-order / rollback-to-logged write them).
     if (col === 'orders') { if (oldItem.keptSupplierPos !== undefined) updated.keptSupplierPos = oldItem.keptSupplierPos; else delete updated.keptSupplierPos; }
     // v1.0001223 (validator 17 G3d): the share-model marker is server-owned as well (only rollback-to-logged / cancel-payment write it).
@@ -5676,8 +5778,22 @@ const updateInCollection = (col) => (req, res) => {
     if (col === 'orders') ['surplusAtSpread', 'surplusAtSpreadLE'].forEach(k => { if (oldItem[k] !== undefined) updated[k] = oldItem[k]; else delete updated[k]; });
     // R35 round 2 (G1): the voided payments (dated history for Finance > Account Status) are server-owned (cancel-payment only)
     if (col === 'orders') { if (oldItem.voidedPayments !== undefined) updated.voidedPayments = oldItem.voidedPayments; else delete updated.voidedPayments; }
+    if (col === 'orders') { if (oldItem.reopenHistory !== undefined) updated.reopenHistory = oldItem.reopenHistory; else delete updated.reopenHistory; } // R36 round 2 (calc G5)
     if (col === 'orders' && req.body.orderDate !== undefined && req.body.orderDate !== null && req.body.orderDate !== '' && isNaN(new Date(req.body.orderDate).getTime())) {
         return res.status(400).json({ error: 'Invalid orderDate.' });
+    }
+    // R36 round 3d (validation 5, V5-G2): an order edit cannot turn an order holding money into an internal stock order, and a
+    // customer rename cannot turn such orders of that customer into internal stock orders (checked before anything changes).
+    if (col === 'orders') { const sm = stockMoneyRefusal(oldItem, updated, 'this order edit'); if (sm) return res.status(400).json({ error: sm }); }
+    if (col === 'customers' && typeof req.body.name === 'string') {
+        const newNm = String(req.body.name).trim().replace(/\s+/g, ' ');
+        if (newNm && newNm !== String(oldItem.name || '')) {
+            for (const o of (db.orders || [])) {
+                if (!o || o.customerName !== oldItem.name) continue;
+                const sm = stockMoneyRefusal(o, { ...o, customerName: newNm }, `renaming customer ${oldItem.name} to '${newNm}'`);
+                if (sm) return res.status(400).json({ error: sm });
+            }
+        }
     }
 
     if (col === 'orders' && req.body.items !== undefined && ORDER_EDIT_LOCKED_REASON(req, oldItem)) {
@@ -6284,6 +6400,16 @@ app.post('/api/v1/customers/merge', (req, res) => {
         const db = getDb(req);
         const primary = db.customers.find(c => c.id === primaryId);
         if (!primary) return res.status(404).json({ error: "Primary customer not found" });
+        // R36 round 3d (validation 5, V5-G2): a merge into 'Internal Stock' cannot take an order that holds money (checked before
+        // anything changes; the merged records' orders take the primary's name)
+        {
+            const secNames = secondaryIds.map(id => db.customers.find(c => c.id === id)).filter(Boolean).map(c => c.name);
+            for (const o of (db.orders || [])) {
+                if (!o || !secNames.includes(o.customerName)) continue;
+                const sm = stockMoneyRefusal(o, { ...o, customerName: primary.name }, `merging customer ${o.customerName} into '${primary.name}'`);
+                if (sm) return res.status(400).json({ error: sm });
+            }
+        }
 
         const user = req.headers['x-user'] || 'System';
         const secondaryNames = [];
@@ -6375,7 +6501,9 @@ const ledgerPush = (db, e, user) => {
 // User ruling 2026-10-21 (21:45): a customer payment above the PO gross moves to the customer GENERAL wallet (no refund action);
 // the PO keeps exactly its commitment. Used by record-payment and (R34 round 4, D1) by a ledger ADDITION that names the PO.
 // The surplus is in the order currency; the wallet holds L.E. (x the order rate).
-function moveOrderSurplusToGeneralWallet(db, order, user) {
+// R36 round 3d (validation 5, O2): opts.date dates the surplus row on the payment's own date (a ledger payment typed with an
+// earlier date); without it the row is dated now, as before.
+function moveOrderSurplusToGeneralWallet(db, order, user, opts = {}) {
     if (!order || order.blanketOrder || order.blanketContractId) return 0;
     // v1.0001220 (N1): paid money of a cancel still in the customer general wallet (a reopen could not take it back) is not on the PO.
     const leftOC = Number(order.paymentMovedToWallet) || 0;
@@ -6397,7 +6525,7 @@ function moveOrderSurplusToGeneralWallet(db, order, user) {
     custS.walletBalance = Math.round(((Number(custS.walletBalance) || 0) + surplusLE) * 100) / 100;
     order.surplusMovedToWallet = Math.round(((Number(order.surplusMovedToWallet) || 0) + surplus) * 100) / 100;
     order.surplusMovedToWalletLE = Math.round((prevLE + surplusLE) * 100) / 100;
-    ledgerPush(db, { type: 'TRANSFER', amount: surplusLE, description: `PO ${order.internalOrderNumber}: payment above the PO gross credited to the customer general wallet`, category: 'Account Transfer', fromAccount: acctLabel(order.customerName, 'ORDER', order.internalOrderNumber), toAccount: acctLabel(order.customerName, 'SELF', ''), customerName: order.customerName }, user);
+    ledgerPush(db, { type: 'TRANSFER', amount: surplusLE, description: `PO ${order.internalOrderNumber}: payment above the PO gross credited to the customer general wallet`, category: 'Account Transfer', fromAccount: acctLabel(order.customerName, 'ORDER', order.internalOrderNumber), toAccount: acctLabel(order.customerName, 'SELF', ''), customerName: order.customerName, surplusOfOrderId: order.id, ...(opts && opts.date ? { date: opts.date } : {}) }, user); // R36 round 3c (V4-G2): the order the surplus came from (not orderId: Cash / Bank and the log read a TRANSFER with orderId as a wallet payment)
     order.logs = order.logs || [];
     order.logs.push(createAuditLog(`Payment above the PO gross: ${surplus.toFixed(2)} moved to the customer general wallet (no refund action).`, order.status, user));
     return surplus;
@@ -6513,6 +6641,165 @@ const systemMoneyRowRefusal = (col, oldItem, body) => {
     }
     return null;
 };
+// R36 item P (finance user request 2026-11-28, protection part of GAP item E1): the generic ledger writes (POST / PUT /api/v1/ledger).
+//  1. Role gate: a ledger row that is no customer money (manual COST / ADDITION, tax settlement, other) is written or edited only by
+//     finance, management or admin (an admin through a group too). Customer money rows keep their own gate (genericMoneyWriteGate:
+//     finance, management, admin, crm), so its messages and the crm description edit stay as they were. Runs after the existing checks.
+//  2. Locked fields: the generic PUT never changes the amount, type, accounts (fromAccount / toAccount / account / accountKey), date or
+//     the money links (category, orderId, poNumber, customerName, receiptNumber) of ANY ledger row: they decide Cash / Bank, the other
+//     ledger accounts, the company costs and the order payments. Only the description (and other free fields) may change. A field sent
+//     unchanged (a client echoing the row) is no change. A correction is a new entry.
+//  3. Audit: every row written by the generic POST gets logs[0] 'Ledger entry created ...' (user, time); every generic PUT that changes
+//     something appends 'Description changed from "<old>" to "<new>"' (and the other changed free fields). logs is server-owned.
+// No screen or server flow used the generic PUT to change those fields (dataService.updateLedgerEntry has no caller; the money actions
+// write db.ledger directly), so nothing that worked before stops working except a hand-made API edit of a money field.
+const LEDGER_WRITE_ROLES = ['finance', 'management', 'admin'];
+// R36 round 2 (validation 1, G1): the gate is chosen from what the row REALLY is, never from the client's category or orderId.
+//  - generic POST: the only customer money row it may create is a ledger payment that names an EXISTING order (orderId, internal
+//    number or customer reference; it books the order payment). It keeps the customer money roles it had (crm / finance / management /
+//    admin, R34 round 7, sheet FB69). Every other row (a COST or an ADDITION whatever its category, an ADDITION naming an order that
+//    does not exist = plain bank money) is a ledger entry: finance / management / admin.
+//  - generic PUT: the STORED row decides. A customer money row the app wrote itself (an order payment ADDITION linked to an existing
+//    order, a customer refund / advance / wallet transfer / payment reversal, a display-only wallet row) keeps the customer money
+//    gate (crm may still edit its description, as before); every other row needs finance / management / admin.
+//  - a caller with no known role (an unknown user name) is refused on every generic ledger write.
+// R36 round 3 (validation 2, V2-G1): ONE order lookup for the generic ledger POST, used by the role gate AND the booking, so the gate
+// never admits crm for an order the booking does not book on. { order } = the order the payment is booked on; { error } = the booking
+// refuses the entry (400); neither = no order: the entry is plain bank money (finance / management / admin only).
+// Priority (R34 round 13 / 14): orderId, then internal number, then customer reference. When the entry names a customer only that
+// customer's orders count (a reference of another customer's order is no order of this customer); an orderId or internal number that
+// matches only ANOTHER customer's order is refused, and a reference shared by orders of several customers without a customer name is
+// refused (the money must not land on another customer's order).
+const ledgerBookingTarget = (db, e) => {
+    const none = { order: null, error: null };
+    if (!e || !(e.orderId || e.poNumber)) return none;
+    const orders = (db && db.orders) || [];
+    const poKeyL = e.poNumber ? String(e.poNumber).trim().toLowerCase() : '';
+    const entryCust = trimRef(e.customerName);
+    const ofEntryCust = (o) => !entryCust || sameCustomerName(o.customerName, entryCust);
+    const custMismatch = (o, how) => `Refused: order ${o.internalOrderNumber || o.id} (named by ${how}) belongs to customer "${trimRef(o.customerName)}", but the ledger entry names customer "${entryCust}"; a payment is booked only on an order of the customer the entry names - correct the customer name or the order.`;
+    let target = (e.orderId && orders.find(o => o && o.id === e.orderId)) || null;
+    if (target && !ofEntryCust(target)) return { order: null, error: custMismatch(target, `order id "${e.orderId}"`) };
+    if (!target && poKeyL) target = orders.find(o => o && String(o.internalOrderNumber || '').trim().toLowerCase() === poKeyL && ofEntryCust(o)) || null;
+    if (!target && poKeyL) {
+        const byRef = orders.filter(o => o && String(o.customerReferenceNumber || '').trim().toLowerCase() === poKeyL && (!entryCust || sameCustomerName(o.customerName, e.customerName)));
+        const live = byRef.filter(o => !isRejectedStatus(o.status));
+        const pool = live.length ? live : byRef;
+        const custs = new Set(pool.map(o => trimRef(o.customerName).toLowerCase()));
+        if (custs.size > 1) return { order: null, error: `Refused: the customer reference "${String(e.poNumber).trim()}" names orders of ${custs.size} customers (${pool.map(o => `${o.internalOrderNumber} / ${o.customerName}`).join(', ')}); name the order by its internal number or give the customer name.` };
+        target = pool[0] || null;
+    }
+    if (!target && poKeyL && entryCust) {
+        const other = orders.find(o => o && String(o.internalOrderNumber || '').trim().toLowerCase() === poKeyL);
+        if (other) return { order: null, error: custMismatch(other, `internal number "${String(e.poNumber).trim()}"`) };
+    }
+    return { order: target || null, error: null };
+};
+const ledgerIsOrderPaymentRow = (db, e, stored) => {
+    if (!e || String(e.type || '').toUpperCase() !== 'ADDITION' || String(e.category || '') === 'Supplier Refund' || e.orderNotFound) return false;
+    if (stored) {
+        const linked = ((db && db.orders) || []).some(o => o && (o.payments || []).some(p => p && p.ledgerEntryId === e.id));
+        return linked || Boolean(e.orderId && ((db && db.orders) || []).some(o => o && o.id === e.orderId));
+    }
+    // a new entry: the booking's own lookup decides (an entry the booking refuses keeps the customer money gate, then gets the 400)
+    const t = ledgerBookingTarget(db, e);
+    return Boolean(t.order || t.error);
+};
+const ledgerIsStoredCustomerMoneyRow = (db, e) => Boolean(e) && (Boolean(systemLedgerShape(e)) || ledgerIsOrderPaymentRow(db, e, true));
+const ledgerRoleRefusal = (req, db, oldItem, body) => {
+    const r = finRolesOf(req);
+    const admin = isAdminUser(req);
+    const who = String(req.headers['x-user'] || '').trim() || 'an unknown user';
+    const refuse = (what, roles) => `refused: wrong role: ${what} ${roles}; ${who} (role ${r.length ? r.join(', ') : 'none'}) is refused`;
+    if (!r.length && !admin) return refuse('ledger entries are written by', 'finance / management / admin');
+    if (oldItem) {
+        if (ledgerIsStoredCustomerMoneyRow(db, oldItem)) return (r.some(x => CUSTOMER_MONEY_ROLES.includes(x)) || admin) ? null : refuse('a customer money ledger entry is changed by', 'crm / finance / management / admin');
+    } else if (ledgerIsOrderPaymentRow(db, body || {}, false)) {
+        // kept as before (R34 round 7, sheet FB69): a ledger payment naming an existing order is customer money (crm may book it)
+        return (r.some(x => CUSTOMER_MONEY_ROLES.includes(x)) || admin) ? null : refuse('a ledger payment on an order is booked by', 'crm / finance / management / admin');
+    }
+    if (r.some(x => LEDGER_WRITE_ROLES.includes(x)) || admin) return null;
+    return refuse('ledger entries are written by', 'finance / management / admin');
+};
+// R36 round 2 (G2): 'Payment VOIDED' at the start of a description marks the ledger rows of a payment void written before the voids
+// carried the voidOfPayment flag (old data, still read by Cash / Bank and the operations log). The marker is no free text: the generic
+// POST cannot start a description with it and the generic PUT can neither add nor remove it.
+const VOID_MARK = 'Payment VOIDED';
+const hasVoidMark = (s) => String(s || '').trim().startsWith(VOID_MARK);
+// The same holds for the automatic wallet moves the customer statement finds by their description (surplus above the PO gross,
+// blanket close overpayment, cancel / reopen of an order): their leading words are kept as written by the app (text may be added
+// after them), and no other row can be given them.
+const AUTO_DESC_MARKERS = [
+    { types: ['REFUND', 'DEDUCTION', 'TRANSFER'], re: /^Payment VOIDED/ },
+    { types: ['TRANSFER'], re: /^PO [^:]*: payment above the PO gross/ },
+    { types: ['TRANSFER'], re: /^Blanket close [^:]*:/ },
+    { types: ['TRANSFER'], re: /^Cancelled PO [^:]*:/ },
+    { types: ['TRANSFER'], re: /^Reopened PO [^:]*:/ },
+];
+const descMarker = (type, desc) => {
+    const t = String(type || '').toUpperCase(), d = String(desc || '');
+    for (const m of AUTO_DESC_MARKERS) { if (!m.types.includes(t)) continue; const x = d.match(m.re); if (x) return x[0]; }
+    return '';
+};
+// R36 round 2 (G3): the generic PUT changes the description (and free notes) only. Every other field is refused when its value
+// differs from the stored one (a client echoing the row unchanged is no change): amount, type, accounts, date, category and the money
+// links, and the money flags (voidOfPayment, voidRecorded, walletTransfer, accountStatusOnly, orderNotFound, fromKey / toKey), the user,
+// the receipt and any field the row did not have. logs is server-owned (ignored), id is checked earlier.
+const LEDGER_EDITABLE_FIELDS = ['description', 'notes'];
+const ledgerLockRefusal = (oldItem, body) => {
+    const b = body || {};
+    const changed = Object.keys(b).filter(k => !LEDGER_EDITABLE_FIELDS.includes(k) && k !== 'id' && k !== 'logs' && JSON.stringify(b[k]) !== JSON.stringify(oldItem[k]));
+    if (changed.length) return `Refused: the generic ledger edit cannot change the amount, type, accounts, date, money links or money flags of a ledger row; only its description may change (refused: ${changed.join(', ')}). Correct a wrong entry with a new entry.`;
+    if (b.description !== undefined) {
+        const mOld = descMarker(oldItem.type, oldItem.description), mNew = descMarker(oldItem.type, b.description);
+        const vOld = hasVoidMark(oldItem.description), vNew = hasVoidMark(b.description);
+        if (vOld !== vNew) return `Refused: the words "${VOID_MARK}" at the start of a ledger description mark the rows of a payment void; a description edit cannot ${vOld ? 'remove' : 'add'} them (it would change Cash / Bank). Keep the start of the description as it is.`;
+        if (mOld !== mNew) return mOld ? `Refused: this ledger row was written by the app (${mOld}); its description must keep those leading words, text may be added after them.` : `Refused: the words "${mNew}" at the start of a ledger description mark an automatic wallet move of the app; a description edit cannot add them.`;
+        if (oldItem.accountStatusOnly) { const lead = String(oldItem.description || '').split(':')[0]; if (lead && !String(b.description).startsWith(lead + ':')) return `Refused: this display-only wallet row was written by the app (${lead}); its description must keep those leading words, text may be added after them.`; }
+    }
+    return null;
+};
+// R36 round 2 (G3, G4): the generic POST never sets what only the app writes: a system row id (led_ / sp_ledg_ / adv_cust_ / ob_ ...)
+// or the id of a row that already exists (Cash / Bank and the operations log skip some prefixes, and an order payment points at its
+// ledger row by id), the money flags, or the void marker in the description.
+const LEDGER_SYSTEM_ID_PREFIXES = ['led_', 'sp_ledg_', 'adv_cust_', 'ob_', 'sp_open_', 'sp_', 'nt_'];
+const LEDGER_SERVER_FLAGS = ['voidOfPayment', 'voidRecorded', 'walletTransfer', 'accountStatusOnly', 'orderNotFound', 'fromKey', 'toKey', 'ledgerEntryId', 'supplierPaymentId', 'isOpening', 'payId', 'idRule'];
+// R36 round 3 (validation 2): the generic POST writes only these types (upper case, see addToCollection; OPENING has its own flow),
+// only a positive amount (V2-G3: the screen's Add Entry and the tax settlement send amounts above 0; a negative ADDITION on an order
+// took money off the order and out of Cash / Bank), and never the supplier payment / refund categories (V2-G4: only the supplier
+// payment and refund actions write those rows; Cash / Bank and the operations log count them from supplierPayments, so a generic row
+// with that category would be in no total and no log row).
+const LEDGER_POST_TYPES = ['ADDITION', 'COST', 'REFUND', 'TRANSFER', 'DEDUCTION'];
+const LEDGER_SUPPLIER_CATEGORIES = ['supplier payment', 'supplier refund'];
+const ledgerCreateRefusal = (db, body) => {
+    const b = body || {};
+    if (typeof b.type !== 'string' || !LEDGER_POST_TYPES.includes(b.type)) return `Refused: the ledger entry type must be one of ${LEDGER_POST_TYPES.join(', ')} (got "${b.type === undefined ? '' : String(b.type)}").`;
+    { const okType = typeof b.amount === 'number' || (typeof b.amount === 'string' && b.amount.trim() !== '');
+      const amt = okType ? Number(b.amount) : NaN;
+      if (!Number.isFinite(amt) || !(amt > 0)) return `Refused: the amount of a ledger entry must be a number above 0 (got "${b.amount === undefined ? '' : String(b.amount)}"); a correction is a new entry of the other type.`; }
+    { const catN = String(b.category || '').trim().replace(/\s+/g, ' ').toLowerCase();
+      if (LEDGER_SUPPLIER_CATEGORIES.includes(catN)) return `Refused: the category "${String(b.category).trim()}" is written only by the supplier ${catN === 'supplier payment' ? 'payment' : 'refund'} action (Finance > Supplier Accounts); the generic ledger entry cannot use it.`; }
+    if (b.id !== undefined && b.id !== null && b.id !== '') {
+        const id = String(b.id);
+        const pre = LEDGER_SYSTEM_ID_PREFIXES.find(p => id.startsWith(p));
+        if (pre) return `Refused: the ledger id "${id}" starts with "${pre}", which only the app's own money actions use; leave the id out (the app gives one).`;
+        if (((db && db.ledger) || []).some(e => e && String(e.id) === id)) return `Refused: a ledger row with the id "${id}" already exists; leave the id out (the app gives one).`;
+    }
+    const flags = LEDGER_SERVER_FLAGS.filter(f => b[f] !== undefined && b[f] !== null && b[f] !== false && b[f] !== '');
+    if (flags.length) return `Refused: ${flags.join(', ')} ${flags.length > 1 ? 'are' : 'is'} set only by the app's own money actions; the generic ledger entry cannot send ${flags.length > 1 ? 'them' : 'it'}.`;
+    if (hasVoidMark(b.description)) return `Refused: a ledger description cannot start with "${VOID_MARK}"; those words mark the rows of a payment void (use Void payment on the order).`;
+    { const m = descMarker(b.type, b.description); if (m) return `Refused: a ledger description cannot start with "${m}"; those words mark an automatic wallet move of the app.`; }
+    return null;
+};
+const ledgerAuditOnUpdate = (oldItem, updated, body, user) => {
+    const logs = Array.isArray(oldItem.logs) ? oldItem.logs.slice() : [];
+    const b = body || {};
+    if (b.description !== undefined && String(b.description) !== String(oldItem.description ?? '')) logs.push(createAuditLog(`Description changed from "${oldItem.description ?? ''}" to "${b.description}"`, undefined, user));
+    const other = Object.keys(b).filter(k => !['description', 'id', 'logs'].includes(k) && JSON.stringify(b[k]) !== JSON.stringify(oldItem[k]));
+    if (other.length) logs.push(createAuditLog(`Ledger entry updated: ${other.map(k => `${k} "${oldItem[k] ?? ''}" -> "${b[k]}"`).join(', ')}`, undefined, user));
+    if (logs.length) updated.logs = logs; else delete updated.logs;
+    return updated;
+};
 app.post('/api/v1/customers/:id/wallet-transfer', (req, res) => {
     const gateW = customerMoneyGate(req, 'a customer wallet transfer');
     if (gateW) return res.status(403).json({ error: gateW });
@@ -6537,11 +6824,16 @@ app.post('/api/v1/customers/:id/wallet-transfer', (req, res) => {
                 // moved to the customer general wallet, so nothing is transferred into it (the money would leave the customer wallets
                 // while Cash / Bank keeps it) or out of it.
                 if (o.status === 'REJECTED') throw new Error(`Refused: order ${o.internalOrderNumber} is cancelled (REJECTED); no wallet transfer ${a === from ? 'out of' : 'into'} it - its paid money is already in the customer general wallet.`);
+                // R36 round 3c (validation 4, O1 / CALC4-G4): an internal stock order takes no customer money (the same shared test as
+                // Cash / Bank, record-payment and pay-from-wallet), so nothing is transferred INTO it; a transfer OUT of money it already
+                // holds stays allowed, so old money can be moved back.
+                if (a === to && isInternalStockOrder(o)) throw new Error(`Refused: order ${o.internalOrderNumber} is an internal stock order; it takes no customer payment (internal stock money is not customer cash) - no wallet transfer into it.`);
                 return { t, order: o, ref: o.internalOrderNumber };
             }
             throw new Error(`Unknown account type ${a.type}`);
         };
         const src = find(from), dst = find(to);
+        let pullT = 0; // R36 round 3f: general wallet money to move from cancelled stock orders first
         if (src.t === dst.t && (src.key || src.order?.id) === (dst.key || dst.order?.id)) return res.status(400).json({ error: "Source and target accounts are the same" });
         // source balance check. The transfer amount is in L.E. (wallets are L.E.); R34 round 5 (validator 4, item 6): an order account
         // is checked by the L.E. money it holds (payments x the order rate, exact amountLE where the payment was entered in L.E.).
@@ -6565,11 +6857,17 @@ app.post('/api/v1/customers/:id/wallet-transfer', (req, res) => {
             const storedG = Number(customer.walletBalances[src.key]) || 0;
             const g1T = g1DeductionFor(db);
             const availT = availableGeneralWallet(db, customer);
-            if (availT + 0.005 < amt) return res.status(400).json({ error: g1T ? `Insufficient general wallet credit: ${Math.max(0, availT).toFixed(2)} available (stored ${storedG.toFixed(2)} minus ${g1T.toFixed(2)} company costs linked to no PO), transfer ${amt.toFixed(2)}` : `Insufficient balance: account holds ${storedG.toFixed(2)}, transfer ${amt.toFixed(2)}` });
+            // R36 round 3f (V7-G3 / CALC8-G2): the shown general wallet is spendable (money still on cancelled stock orders counts and
+            // the part above the stored bucket is moved into it first, below, after every refusal check)
+            const stockT = renamedStockSpendable(db, customer);
+            const shownT = r2w(availT + stockT);
+            if (shownT + 0.005 < amt) return res.status(400).json({ error: g1T ? `Insufficient general wallet credit: ${Math.max(0, shownT).toFixed(2)} available (stored ${storedG.toFixed(2)}${stockT ? ` plus ${stockT.toFixed(2)} on cancelled stock orders` : ''} minus ${g1T.toFixed(2)} company costs linked to no PO), transfer ${amt.toFixed(2)}` : `Insufficient balance: account holds ${shownT.toFixed(2)}${stockPartText(db, customer)}, transfer ${amt.toFixed(2)}` });
+            if (availT + 0.005 < amt) pullT = r2w(amt - availT);
         } else if ((customer.walletBalances[src.key] || 0) + 0.005 < amt) {
             return res.status(400).json({ error: `Insufficient balance: account holds ${(customer.walletBalances[src.key] || 0).toFixed(2)}, transfer ${amt.toFixed(2)}` });
         }
         if (dst.t === 'ORDER') { const cpT = closedCallOffPaymentRefusal(db, dst.order, amt); if (cpT) return res.status(400).json({ error: cpT }); }
+        if (pullT > 0.004) moveRenamedStockMoneyToGeneral(db, customer, pullT, user, `a transfer of ${amt.toFixed(2)} to ${acctLabel(customer.name, dst.t, dst.ref)}`);
         const now = new Date().toISOString();
         const note = `Account transfer ${amt.toFixed(2)}: ${acctLabel(customer.name, src.t, src.ref)} -> ${acctLabel(customer.name, dst.t, dst.ref)}${memo ? ' - ' + memo : ''}`;
         // R34 round 5 (validator 4, item 2): ONE receipt number for the transfer, on the order payment(s) AND on the ledger TRANSFER,
@@ -6677,9 +6975,15 @@ app.post('/api/v1/customers/:id/refund', (req, res) => {
         // minus the company costs linked to no PO (single-customer company), the same figure as Initial Balances; never below zero.
         const g1R = g1DeductionFor(db);
         const availR = Math.round((bal - g1R) * 100) / 100;
-        if (availR + 0.005 < amt) return res.status(400).json({ error: g1R ? `Insufficient general wallet credit: ${Math.max(0, availR).toFixed(2)} available (stored ${bal.toFixed(2)} minus ${g1R.toFixed(2)} company costs linked to no PO), refund ${amt.toFixed(2)}` : `Insufficient general wallet credit: ${bal.toFixed(2)}, refund ${amt.toFixed(2)}` });
+        // R36 round 3f (V7-G3 / CALC8-G2): the shown general wallet is spendable: money still on the customer's cancelled stock orders
+        // counts, and the part above the stored bucket is moved into it first (moveRenamedStockMoneyToGeneral; no cash)
+        const stockR = renamedStockSpendable(db, customer);
+        const shownR = r2w(availR + stockR);
+        if (shownR + 0.005 < amt) return res.status(400).json({ error: g1R ? `Insufficient general wallet credit: ${Math.max(0, shownR).toFixed(2)} available (stored ${bal.toFixed(2)}${stockR ? ` plus ${stockR.toFixed(2)} on cancelled stock orders` : ''} minus ${g1R.toFixed(2)} company costs linked to no PO), refund ${amt.toFixed(2)}` : `Insufficient general wallet credit: ${shownR.toFixed(2)}${stockPartText(db, customer)}, refund ${amt.toFixed(2)}` });
         const ord = orderId ? (db.orders || []).find(o => o.id === orderId || o.internalOrderNumber === orderId) : null;
-        customer.walletBalances[SELF_WALLET_KEY] = Math.round((bal - amt) * 100) / 100;
+        if (availR + 0.005 < amt) moveRenamedStockMoneyToGeneral(db, customer, r2w(amt - availR), user, `a refund of ${amt.toFixed(2)}`);
+        const balR = Number(customer.walletBalances[SELF_WALLET_KEY]) || 0;
+        customer.walletBalances[SELF_WALLET_KEY] = Math.round((balR - amt) * 100) / 100;
         // R34 round 3 (validator 2, item 3): the stored total follows the bucket, so a later pay-from-wallet sees the refund.
         customer.walletBalance = Math.round(((Number(customer.walletBalance) || 0) - amt) * 100) / 100;
         ledgerPush(db, { type: 'REFUND', amount: amt, description: `Customer Refund: ${customer.name}${ord ? ` - PO ${ord.internalOrderNumber}` : ''} - ${memo || 'Refund of general wallet credit'}`, category: 'Customer Refunds', fromAccount: acctLabel(customer.name, 'SELF', 'Self'), toAccount: 'Bank Account', customerName: customer.name, orderId: ord ? ord.id : undefined, poNumber: ord ? ord.internalOrderNumber : undefined }, user);
@@ -7294,7 +7598,7 @@ const finLabelToKey = (label, db) => {
     return `LEDGER:${l}`;
 };
 // Build the full account list with balances. Groups: company, customer, supplier, ledger.
-const computeFinanceAccounts = (db) => {
+const computeFinanceAccounts = (db, opts = {}) => {
     const ledger = db.ledger || [];
     const orders = db.orders || [];
     const sps = db.supplierPayments || [];
@@ -7320,7 +7624,9 @@ const computeFinanceAccounts = (db) => {
             Object.entries(c.walletBalances || {}).forEach(([k, v]) => { if (k.trim() === p) stored += Number(v) || 0; });
             push({ key: `CUST_PROJECT:${c.id}:${p}`, group: 'customer', kind: 'liability', walletType: 'project', customerId: c.id, customerName: c.name, projectName: p, label: `${c.name} / Project ${p} (general)`, labelAr: `${c.name} / مشروع ${p} (عام)`, balance: stored });
         });
-        orders.filter(o => o.customerName === c.name && o.status !== OrderStatus.REJECTED && !finIsInternalOrder(o)).forEach(o => {
+        // R36 round 3p (LIMITS-coder-22 6): only Finance > Account Status asks for the PO wallets of cancelled (REJECTED) orders too
+        // (opts.withCancelledPoWallets); every other caller (Initial Balances, Balances & Stock Value, the journal snapshot) is unchanged.
+        orders.filter(o => o.customerName === c.name && (o.status !== OrderStatus.REJECTED || opts.withCancelledPoWallets) && !finIsInternalOrder(o)).forEach(o => {
             const ow = computeOrderWallet(o, orders, sps, ledger);
             push({ key: `PO:${o.id}`, group: 'customer', kind: 'liability', walletType: 'po', customerId: c.id, customerName: c.name, orderId: o.id, orderNumber: o.internalOrderNumber, customerReference: o.customerReferenceNumber ? String(o.customerReferenceNumber).trim() : undefined, projectName: ow.projectName, label: `${c.name} / PO ${o.internalOrderNumber || o.id}`, labelAr: `${c.name} / أمر ${o.internalOrderNumber || o.id}`, balance: ow.walletBalance });
         });
@@ -7532,7 +7838,16 @@ const computeAccountMovements = (db) => {
     const sps = db.supplierPayments || [];
     const rows = [];
     const orderById = new Map(orders.filter(o => o && o.id).map(o => [o.id, o]));
-    const add = (key, date, amount, source, description, ref) => { const a = r2w(amount); if (key && Math.abs(a) > 0.004) rows.push({ key, date: date || '', amount: a, source, description: description || '', ref: ref || '' }); };
+    // R36 round 3e (CALC6-G1): the money of a cancelled STOCK- order (isRenamedStockOrder) is in its customer's GENERAL wallet (see
+    // computeCustomerWallet), so its dated PO wallet rows (payments, voids, moves to / from the general wallet) are rows of that general
+    // wallet: moves between the order and the general wallet then net to 0 there, and the opening before the money came is 0.
+    const custIdByName = new Map((db.customers || []).filter(c => c && c.name).map(c => [c.name, c.id]));
+    const renamedSelfKey = (key) => {
+        if (!String(key || '').startsWith('PO:')) return key;
+        const o = orderById.get(String(key).slice(3));
+        return (o && o.status !== OrderStatus.REJECTED && isRenamedStockOrder(o) && custIdByName.has(o.customerName)) ? `CUST_SELF:${custIdByName.get(o.customerName)}` : key;
+    };
+    const add = (key0, date, amount, source, description, ref) => { const key = renamedSelfKey(key0); const a = r2w(amount); if (!(key && Math.abs(a) > 0.004)) return null; rows.push({ key, date: date || '', amount: a, source, description: description || '', ref: ref || '' }); return rows[rows.length - 1]; };
     // Cash / Bank: the dated events of the Cash / Bank formula (shared/cashBank.js)
     cashBankMovements(orders, ledger, sps).forEach(m => add('BANK', m.date, m.amount, m.source, m.description, m.ref));
     const settings = (db.settings || [])[0] || {};
@@ -7546,21 +7861,251 @@ const computeAccountMovements = (db) => {
     // two ledger rows: + on the transfer date, - on the return date (the cash part is the legacy DEDUCTION pair below).
     const pfwVoidRe = /wallet part of (\S+) returned from PO /;
     const usedPfw = new Set();
+    // R36 round 3j (CALC12 C1): an older void (no void record) of a pay-from-wallet: its pay TRANSFER -> its return TRANSFER, and back
+    const legacyRet = new Map(), legacyRetOf = new Map();
+    const lvgA = legacyVoidGroups(orders, ledger); // R36 round 3f: one matching rule with Cash / Bank, the log and the statement
     ledger.forEach(r => {
         if (!r || r.type !== 'TRANSFER' || !r.voidOfPayment || !r.walletTransfer || r.voidRecorded || r.accountStatusOnly) return;
         const m = String(r.description || '').match(pfwVoidRe);
         if (!m) return;
         const rc = m[1];
+        // R36 round 3f (V7-G2): a TRANSFER that a live payment owns (the shared rule) is that payment's, not the voided one's, also
+        // when the live payment repeats the receipt number
         const origs = ledger.filter(x => x && !usedPfw.has(x) && x.type === 'TRANSFER' && !x.voidOfPayment && !x.accountStatusOnly && x.orderId && x.receiptNumber
-            && String(x.receiptNumber) === rc && String(x.date || '') <= String(r.date || '￿'));
+            && String(x.receiptNumber) === rc && String(x.date || '') <= String(r.date || '￿') && !lvgA.liveTransfers.has(x));
         if (!origs.length) return;
         const o = orderById.get(origs[0].orderId);
-        if (!o || (o.payments || []).some(p => p && p.receiptNumber && String(p.receiptNumber) === rc)
-            || (Array.isArray(o.voidedPayments) ? o.voidedPayments : []).some(v => v && v.receiptNumber && String(v.receiptNumber) === rc)) return;
+        if (!o || (Array.isArray(o.voidedPayments) ? o.voidedPayments : []).some(v => v && v.receiptNumber && String(v.receiptNumber) === rc)) return;
         const k = `PO:${o.id}`;
         origs.filter(x => x.orderId === o.id).forEach(x => { usedPfw.add(x); add(k, x.date, Number(x.amount) || 0, 'CUSTOMER_PAYMENT', `Payment on PO ${o.internalOrderNumber || x.poNumber || ''} (${rc}, wallet part, voided later)`, x.id); });
         add(k, r.date, -(Number(r.amount) || 0), 'PAYMENT_VOID', r.description || 'Payment voided', r.id);
+        { const own = origs.filter(x => x.orderId === o.id); own.forEach(x => legacyRet.set(x, r)); legacyRetOf.set(r, own); }
     });
+    // R36 round 3j (CALC12 C3 / C4): an older void of a payment wholly from the wallet, written on a CANCELLED order without any ledger
+    // row (only its log line, the statement rule legacyStatementVoids): the payment's money was on the PO wallet from the payment until
+    // the cancel moved it to the general wallet (that cancel row is counted below). Shown once the PO wallet is listed again (reopen).
+    const lsvCache = new Map(); // only orders whose log has a cancel and a 'Payment of ... VOIDED' line can carry such a void
+    const lsvOf = (o) => { if (!lsvCache.has(o.id)) { const ls = (o.logs || []).map(l => String((l && l.message) || '')); lsvCache.set(o.id, (ls.some(m => m.startsWith('ORDER REJECTED')) && ls.some(m => /^Payment of [\d.,]+ .*VOIDED/.test(m))) ? legacyStatementVoids(o, ledger, lvgA) : []); } return lsvCache.get(o.id); };
+    orders.forEach(o => { if (!o) return; lsvOf(o).filter(v => v.fromLine).forEach(v => add('PO:' + o.id, v.date, v.amountLE, 'CUSTOMER_PAYMENT', `Payment on PO ${o.internalOrderNumber || ''} (${v.receiptNumber}, voided later)`, v.receiptNumber)); });
+    // R36 round 3g (calculation check 9, CALC9-G4): a void recorded before order.voidedPayments existed took the PO surplus it no longer
+    // covered back from the customer general wallet without a ledger row; only its order log line ('Payment voided: 160.00 L.E. of the
+    // surplus taken back from the customer general wallet.', written with the void) tells it. It gets its dated pair on that line's time:
+    // general wallet - and PO wallet + (the PO then loses the whole payment with the void rows). Only lines within 10 s of an older void's
+    // own ledger row (reversal row of the order, or the wallet-part return of one of its receipts) and of no newer void record.
+    {
+        const surLog = /^Payment voided: ([\d.,]+) [^(]*?(?:\(([\d.,]+) L\.E\.\) )?of the surplus taken back from the customer general wallet/;
+        const rcOrder = new Map();
+        ledger.forEach(x => { if (x && x.type === 'TRANSFER' && x.orderId && x.receiptNumber && !x.voidOfPayment) rcOrder.set(String(x.receiptNumber), x.orderId); });
+        // the same for the left money of an earlier cancel that a void of a payment WHOLLY from the wallet took back (CALC9-G2 case): such
+        // a void wrote no REFUND row for it (a void with a cash part did, dated already), only 'Payment voided: 150.00 L.E. of it was paid
+        // money of the earlier cancel ...', and its wallet-part return TRANSFER names the whole payment
+        const leftLog = /^Payment voided: ([\d.,]+) L\.E\. of it was paid money of the earlier cancel/;
+        // R36 round 3h (V9-G2 / CALC10-G3): the close overpayment of a CLOSED blanket contract that an older void took back from the
+        // general wallet (only this order log line tells it; the statement reads the same line): general wallet - and the contract PO + on
+        // the line's time
+        const closeLog = /^Payment voided on closed blanket contract ([^ :(]+)(?: \(call-off ([^)]+)\))?: ([\d.,]+) L\.E\. of the close overpayment taken/;
+        const oldRefT = new Map();
+        const oldVoidT = new Map();
+        const canRefT = new Map(); // R36 round 3h (CALC10-G1): REFUND rows of older voids on a cancelled order
+        const putT = (oid, d) => { const t = Date.parse(d || ''); if (!oid || !Number.isFinite(t)) return; if (!oldVoidT.has(oid)) oldVoidT.set(oid, []); oldVoidT.get(oid).push(t); };
+        ledger.forEach(x => {
+            if (!x || x.voidRecorded || x.accountStatusOnly) return;
+            if (isLegacyVoidReversal(x) && String(x.type || '').toUpperCase() === 'REFUND') { const t = Date.parse(x.date || ''); if (Number.isFinite(t)) { if (!oldRefT.has(x.orderId)) oldRefT.set(x.orderId, []); oldRefT.get(x.orderId).push(t); } }
+            if (isLegacyVoidReversal(x) && String(x.type || '').toUpperCase() === 'REFUND' && String(x.description || '').startsWith('Payment VOIDED (cancelled PO')) { const t = Date.parse(x.date || ''); if (Number.isFinite(t)) { if (!canRefT.has(x.orderId)) canRefT.set(x.orderId, []); canRefT.get(x.orderId).push(t); } }
+            if (isLegacyVoidReversal(x)) putT(x.orderId, x.date);
+            else if (x.type === 'TRANSFER' && x.voidOfPayment) { const m = String(x.description || '').match(pfwVoidRe); if (m) putT(rcOrder.get(m[1]), x.date); }
+        });
+        orders.forEach(o => {
+            if (!o || !o.id || !oldVoidT.has(o.id)) return;
+            const ts = oldVoidT.get(o.id);
+            const newT = (Array.isArray(o.voidedPayments) ? o.voidedPayments : []).map(v => Date.parse((v && v.voidedAt) || '')).filter(Number.isFinite);
+            const cid = custIdByName.get(o.customerName);
+            if (!cid) return;
+            const refT = oldRefT.get(o.id) || [];
+            // R36 round 3i (V10-G1 / CALC11-G2): was the order cancelled when this log line was written? The line's own status
+            // (createAuditLog keeps the order status of that moment), else the last 'ORDER REJECTED' / reopen line before it.
+            let canSt = false;
+            const canAt = [];
+            (o.logs || []).forEach(l => {
+                const msg = String((l && l.message) || '');
+                if (msg.startsWith('ORDER REJECTED')) canSt = true;
+                else if (/^(Reopen: |Rollback to Logged)/.test(msg)) canSt = false;
+                canAt.push(l && typeof l.status === 'string' && l.status ? l.status === OrderStatus.REJECTED : canSt);
+            });
+            (o.logs || []).forEach((l, li) => {
+                const msg = String((l && l.message) || ''), t = Date.parse((l && l.timestamp) || '');
+                const m = msg.match(surLog), ml = m ? null : msg.match(leftLog), mb = (m || ml) ? null : msg.match(closeLog);
+                if ((!m && !ml && !mb) || !Number.isFinite(t) || !ts.some(x => Math.abs(x - t) <= 10000) || newT.some(x => Math.abs(x - t) <= 10000)) return;
+                if (ml && refT.some(x => Math.abs(x - t) <= 10000)) return; // dated by its REFUND row already
+                // R36 round 3h (CALC10-G1): a void on a CANCELLED order refunded the whole payment (the surplus included) in its REFUND row
+                // 'Payment VOIDED (cancelled PO ...)', which is dated already; its surplus line is only information
+                // R36 round 3i (V10-G1 / CALC11-G2): only a line written while the order was CANCELLED (its void is the one that wrote
+                // that REFUND); a void on a live or reopened order took its surplus back from the general wallet (no REFUND holds it),
+                // also when another void's cancelled-PO REFUND of the same order is a few seconds away.
+                if (m && canAt[li] && (canRefT.get(o.id) || []).some(x => Math.abs(x - t) <= 10000)) return;
+                if (mb) {
+                    if (mb[2] ? mb[2] !== o.internalOrderNumber : mb[1] !== o.internalOrderNumber) return;
+                    const rootB = mb[2] ? orders.find(r => r && r.customerName === o.customerName && r.internalOrderNumber === mb[1]) : o;
+                    if (!rootB) return;
+                    const xb = r2w(Number(String(mb[3]).replace(/,/g, '')) || 0);
+                    if (!(xb > 0.004)) return;
+                    const dscB = `Payment voided on PO ${o.internalOrderNumber || ''} (older record): ${xb.toFixed(2)} L.E. of the close overpayment of blanket contract ${rootB.internalOrderNumber || ''} taken back from the customer general wallet`;
+                    add(`CUST_SELF:${cid}`, l.timestamp, -xb, 'WALLET_MOVE', dscB, o.id);
+                    add(`PO:${rootB.id}`, l.timestamp, xb, 'WALLET_MOVE', dscB, rootB.id);
+                    return;
+                }
+                const x = r2w(Number(String(m ? (m[2] || m[1]) : ml[1]).replace(/,/g, '')) || 0);
+                if (!(x > 0.004)) return;
+                const dsc = `Payment voided on PO ${o.internalOrderNumber || ''} (older record): ${x.toFixed(2)} L.E. of ${m ? 'the surplus' : 'the paid money of an earlier cancel'} taken back from the customer general wallet`;
+                add(`CUST_SELF:${cid}`, l.timestamp, -x, 'WALLET_MOVE', dsc, o.id);
+                add(`PO:${o.id}`, l.timestamp, x, 'WALLET_MOVE', dsc, o.id);
+            });
+        });
+    }
+    // R36 round 3j (V11-G1, V11-G2, CALC12 A1 / B1; replaces the round 3h / 3i reuse-artefact test): ONE identity rule. Every money row
+    // of a payment is read with the payment that owns it (shared rule, shared/cashBank.js: payment id, else the same receipt nearest in
+    // time), so a payment that repeats an older payment's receipt no longer borrows that payment's bucket split. Older versions read the
+    // first payment with the receipt and wrote display-only rows (accountStatusOnly) at the reusing payment and at the void of either
+    // twin to cover that reading. Such a row (written without idRule, at a record-payment / cancel-payment of an order where the request's
+    // own payment shares its receipt with another payment or void record of the order) is left out when the customer's accounts then add
+    // up to their stored balances; when they add up only with it, it is counted; when neither, it is counted as before and the rows say
+    // "needs review" (order and receipt). Display rows written from round 3j on (idRule) are always counted.
+    const stripRejA = (x) => String(x || '').trim().replace(/^rej_\d{4}-\d{2}-\d{2}_/, '');
+    const asoReuseReq = (e) => {
+        if (!e || !e.accountStatusOnly || e.idRule) return null;
+        const mm = String(e.description || '').match(/^(record-payment|cancel-payment) on PO (\S+): /);
+        if (!mm) return null;
+        const o = orders.find(r => r && r.customerName === e.customerName && stripRejA(r.internalOrderNumber) === stripRejA(mm[2]));
+        const t = Date.parse(e.date || '');
+        if (!o || !Number.isFinite(t)) return null;
+        const vs = (Array.isArray(o.voidedPayments) ? o.voidedPayments : []).filter(Boolean);
+        const recs = [...(o.payments || []).filter(Boolean), ...vs];
+        let best = null, bd = Infinity;
+        (mm[1] === 'record-payment' ? recs.map(r => [r, r.date]) : vs.map(v => [v, v.voidedAt])).forEach(([r, d]) => {
+            const x = t - Date.parse(d || '');
+            if (x >= 0 && x <= 1000 && x < bd) { bd = x; best = r; }
+        });
+        if (!best || !best.receiptNumber) return null;
+        if (recs.filter(r => String(r.receiptNumber || '') === String(best.receiptNumber)).length < 2) return null;
+        return { o, rc: String(best.receiptNumber) };
+    };
+    // R36 round 3j (CALC12 C3 / C4): a reopen (rollback-to-logged) by an older version of an order that carries an older void (no void
+    // record) wrote display rows for the PO money that version could not date; this reader dates it, so such rows are held the same way
+    const asoReopenReq = (e) => {
+        if (!e || !e.accountStatusOnly || e.idRule) return null;
+        const mm = String(e.description || '').match(/^rollback-to-logged on PO (\S+): /);
+        if (!mm) return null;
+        const o = orders.find(r => r && r.customerName === e.customerName && stripRejA(r.internalOrderNumber) === stripRejA(mm[1]));
+        if (!o) return null;
+        const lv = lsvOf(o);
+        return lv.length ? { o, rc: lv.map(v => v.receiptNumber).filter(Boolean).join(', ') || '-' } : null;
+    };
+    const asoHeld = [];
+    // R36 round 3l (VALIDATION-13 G1, CALC14 A, LIMITS-coder-17 6A): the ledger ids of the held display rows this reading LEAVES OUT
+    // (below: the customer's accounts add up to their stored balances without them). The operations log reads the same decision
+    // (rows.asoLeftOut; shared/operationsLog.js asoLeftOut), so a display row Account Status leaves out is no wallet move there either.
+    const asoLeftOut = new Set();
+    // R36 round 3i (V10-G3): a pay-from-wallet voided with a void record that does not keep the payment's bucket split (c6fcea8): its own
+    // TRANSFER and the void's wallet-part return TRANSFER (both labelled with the general wallet 'Self') take the split that the payment's
+    // order log line 'Applied X L.E. from Customer Wallet balance (<project> a, general wallet b)' names (same request, within 1 s; the
+    // parts must add up to the TRANSFER and name the customer's own buckets). Without such a line: as before (general wallet).
+    const vrecApplyRe = /^Applied ([\d.,]+) L\.E\. from Customer Wallet balance \((.+)\)\. Remaining wallet/;
+    // R36 round 3j (V11-G3, CALC12 A2 / B2): the void's own payment request: the void record's stored split (payBuckets, written from
+    // round 3j on), else the 'Applied ...' line with the payment's id, else the line with the payment's own timestamp; two lines of one
+    // order within 1 s are told apart by that timestamp, then by the amount (the TRANSFER). A line that still cannot be told apart is not
+    // guessed: the TRANSFER keeps the general-wallet reading and its rows say "needs review" (order and receipt).
+    const vrecReview = new Map();
+    const applTotal = (l) => Number(String(String(l.message || '').match(vrecApplyRe)[1]).replace(/,/g, '')) || 0;
+    const vrecPick = (o, v, tv, amtT, e) => {
+        const all = (o.logs || []).filter(l => l && vrecApplyRe.test(String(l.message || '')));
+        if (v.payId) { const own = all.filter(l => l.payId === v.payId); if (own.length) return own.slice(0, 1); }
+        const near = all.filter(l => !l.payId && Math.abs(Date.parse(l.timestamp || '') - tv) <= 1000);
+        if (near.length <= 1) return near;
+        const same = near.filter(l => Date.parse(l.timestamp || '') === tv);
+        const pool = same.length ? same : near;
+        if (pool.length === 1) return pool;
+        const tot = pool.filter(l => Math.abs(applTotal(l) - amtT) <= 0.05);
+        if (tot.length === 1) return tot;
+        if (e) vrecReview.set(e, { order: o.internalOrderNumber || '', receipt: v.receiptNumber || '', en: `needs review: the wallet part of receipt ${v.receiptNumber || ''} on PO ${o.internalOrderNumber || ''} cannot be tied to one payment line (shown from the general wallet)`, ar: `يحتاج مراجعة: جزء المحفظة من الإيصال ${v.receiptNumber || ''} على أمر الشراء ${o.internalOrderNumber || ''} لا يمكن ربطه بسطر دفعة واحد (معروض من المحفظة العامة)` });
+        return [];
+    };
+    const vrecSplit = (o, v, amtT, e) => {
+        if (!o || !v) return null;
+        if (v.payBuckets && typeof v.payBuckets === 'object' && Object.keys(v.payBuckets).length) {
+            const sb = Object.values(v.payBuckets).reduce((t, x) => t + (Number(x) || 0), 0);
+            if (Math.abs(sb - amtT) <= 0.05) return { ...v.payBuckets };
+        }
+        if (v.walletBuckets && typeof v.walletBuckets === 'object' && Object.keys(v.walletBuckets).length) return null; // read elsewhere as before
+        const tv = Date.parse(v.date || '');
+        if (!Number.isFinite(tv)) return null;
+        const ls = vrecPick(o, v, tv, amtT, e);
+        if (ls.length !== 1) return null;
+        const cu = (e && e.customerName && (db.customers || []).find(c => c && c.name === e.customerName)) || (db.customers || []).find(c => c && c.name === o.customerName); // R36 round 3n (LIMITS-coder-20 7C): the buckets of the customer the TRANSFER names (the payer, also after an order move)
+        const own = new Set(Object.keys((cu && cu.walletBalances) || {}).map(k => String(k).trim()));
+        const pr = String(ls[0].message).match(vrecApplyRe)[2];
+        const out = {};
+        let tot = 0, proj = false;
+        for (const part of pr.split(', ')) {
+            const pm = part.match(/^(.*\S) ([\d.,]+)$/);
+            if (!pm) return null;
+            const val = Number(pm[2].replace(/,/g, '')) || 0;
+            const k = pm[1] === 'general wallet' ? SELF_WALLET_KEY : pm[1].trim();
+            if (k !== SELF_WALLET_KEY) { if (!own.has(k)) return null; proj = true; }
+            out[k] = r2w((out[k] || 0) + val); tot = r2w(tot + val);
+        }
+        if (!proj || Math.abs(tot - amtT) > 0.05) return null;
+        return out;
+    };
+    const vrecOfPayT = (e, amtT) => {
+        const o = e.orderId ? orderById.get(e.orderId) : null;
+        if (!o || !e.receiptNumber || lvgA.liveTransfers.has(e)) return null;
+        // R36 round 3j: the void record that owns this TRANSFER (shared rule: payment id, else the same receipt nearest in time)
+        const ow = lvgA.trfOwner.get(e);
+        const v = (ow && !ow.live) ? ow.rec : (Array.isArray(o.voidedPayments) ? o.voidedPayments : []).find(x => x && String(x.receiptNumber || '') === String(e.receiptNumber)
+            && Math.abs(Date.parse(x.date || '') - Date.parse(e.date || '')) <= 1000 && Math.abs((Number(x.walletLE) || 0) - amtT) <= 0.05);
+        if (v) return vrecSplit(o, v, amtT, e);
+        // R36 round 3j (CALC12 C1): a pay-from-wallet voided before void records existed (no void record owns its TRANSFER, the return
+        // TRANSFER names its receipt) takes the split of its own 'Applied ...' line (same request), the same rule as a void record
+        return (!ow && legacyRet.has(e)) ? vrecSplit(o, { date: e.date, receiptNumber: e.receiptNumber }, amtT, e) : null;
+    };
+    // R36 round 3n (LIMITS-coder-20 7C, VALIDATION-CALC-16 G2): a return row without a payment id (the payment was recorded by an older
+    // version) on an order that was moved to another customer after the void: the row names the customer whose wallet paid. It belongs
+    // to this order when it names this order's PO number and the payment's own TRANSFER (same order, same receipt, written within 1 s
+    // of the payment) names that same customer; otherwise the customer-name rule stays (nothing is guessed).
+    const retOfMovedOrder = (o, e, rc) => {
+        const pm = String(e.description || '').match(/returned from PO (\S+)/);
+        const st = (x) => String(x || '').trim().replace(/^(rej_\d{4}-\d{2}-\d{2}_)+/, '');
+        if (!pm || st(pm[1]) !== st(o.internalOrderNumber)) return false;
+        const nm = String(e.customerName || '').trim();
+        return (Array.isArray(o.voidedPayments) ? o.voidedPayments : []).some(x => {
+            if (!x || x.payId || String(x.receiptNumber || '') !== rc) return false;
+            const tp = Date.parse(x.date || '');
+            const own = ledger.filter(t => t && t.type === 'TRANSFER' && !t.voidOfPayment && !t.accountStatusOnly && !t.walletTransfer && !t.payId && t.orderId === o.id
+                && String(t.receiptNumber || '') === rc && Math.abs(Date.parse(t.date || '') - tp) <= 1000);
+            return own.length > 0 && own.every(t => String(t.customerName || '').trim() === nm);
+        });
+    };
+    const vrecOfRetT = (e, amtT) => {
+        if (!e.voidOfPayment) return null;
+        const m = String(e.description || '').match(pfwVoidRe);
+        if (!m) return null;
+        // R36 round 3m (VALIDATION-14 G2, LIMITS-coder-19 6C): a return row with a payment id is tied to its void record by that id on
+        // ANY order: the order may belong to another customer now (an accepted order edit after the void, or the void went back to the
+        // payer after a move). A row without an id keeps the customer-name rule.
+        for (const o of orders) {
+            if (!o || (!e.payId && o.customerName !== e.customerName && !retOfMovedOrder(o, e, m[1]))) continue;
+            const v = (Array.isArray(o.voidedPayments) ? o.voidedPayments : []).find(x => x && (e.payId ? x.payId === e.payId : (!x.payId && String(x.receiptNumber || '') === m[1]))
+                && Math.abs(Date.parse(x.voidedAt || '') - Date.parse(e.date || '')) <= 1000 && Math.abs((Number(x.walletLE) || 0) - amtT) <= 0.05);
+            if (v) return vrecSplit(o, v, amtT, e);
+        }
+        // R36 round 3j (CALC12 C1): the return TRANSFER of an older void (no void record) takes the split of its one pay TRANSFER
+        const lp = legacyRetOf.get(e);
+        if (lp && lp.length === 1 && Math.abs((Number(lp[0].amount) || 0) - amtT) <= 0.05 && !lvgA.trfOwner.get(lp[0])) {
+            const o = orderById.get(lp[0].orderId);
+            if (o) return vrecSplit(o, { date: lp[0].date, receiptNumber: m[1] }, amtT, e);
+        }
+        return null;
+    };
     ledger.forEach(e => {
         if (!e) return;
         const amt = Number(e.amount) || 0;
@@ -7568,16 +8113,28 @@ const computeAccountMovements = (db) => {
         // R35 round 2 (validator 1 G3): a display-only wallet row (accountStatusOnly, written by an order action that changed a customer
         // wallet without a dated money row of its own) names its account keys; it changes no stored balance and nothing else reads it.
         if (e.accountStatusOnly) {
+            const rq = asoReuseReq(e) || asoReopenReq(e), n0 = rows.length;
             if (e.toKey) add(e.toKey, e.date, amt, 'WALLET_MOVE', desc, e.id);
             if (e.fromKey) add(e.fromKey, e.date, -amt, 'WALLET_MOVE', desc, e.id);
-            return;
+            if (rq) asoHeld.push({ e, rq, rows: rows.slice(n0) }); return;
         }
         // R35 round 2 (G1): a void recorded before order.voidedPayments existed: the PO wallet held the reversed cash part from the
         // payment's ADDITION date until the reversal (the same rule as Cash / Bank, shared/cashBank.js legacyVoidOrigin)
+        // R36 round 3f (V7-G1 / V7-G2): the payment date is the ADDITION the shared rule (shared/cashBank.js legacyVoidGroups) gave this void
+        // R36 round 3g (calculation check 9, CALC9-G4): the payment row is the WHOLE cash part of the voided payment: when its void also
+        // wrote a REFUND for the left money of an earlier cancel (one void, shared rule), that part was on the PO from the payment until
+        // the cancel too (the reopen could not take it back, so the void takes only the DEDUCTION off the PO). A void that wrote only a
+        // REFUND (left money or a cancelled PO) gets its payment row as well; its money left the PO with the cancel.
         if (e.type === 'DEDUCTION' && e.voidOfPayment && !e.voidRecorded && e.orderId && orderById.has(e.orderId) && Math.abs(amt) > 0.004) {
-            const orig = legacyVoidOrigin(ledger, e, orderById, payLedIds);
-            add(`PO:${e.orderId}`, orig || e.date, amt, 'CUSTOMER_PAYMENT', `Payment on PO ${e.poNumber || ''} (voided later)`, e.id);
+            const gA = lvgA.byRow.get(e);
+            const orig = gA ? gA.date : legacyVoidOrigin(ledger, e, orderById, payLedIds);
+            const payA = (gA && gA.rows.length > 1) ? r2w(gA.total) : amt;
+            add(`PO:${e.orderId}`, orig || e.date, payA, 'CUSTOMER_PAYMENT', `Payment on PO ${e.poNumber || ''} (voided later)`, e.id);
             add(`PO:${e.orderId}`, e.date, -amt, 'PAYMENT_VOID', desc, e.id);
+        }
+        if (e.type === 'REFUND' && e.orderId && orderById.has(e.orderId) && Math.abs(amt) > 0.004) {
+            const gR = lvgA.byRow.get(e);
+            if (gR && gR.rows.length === 1 && gR.addition) add(`PO:${e.orderId}`, gR.date || e.date, r2w(gR.total), 'CUSTOMER_PAYMENT', `Payment on PO ${e.poNumber || ''} (voided later)`, e.id);
         }
         if (e.type === 'OPENING') {
             // an opening on a supplier general wallet is its stored advance record (counted below); legacy entries without one add here
@@ -7606,19 +8163,29 @@ const computeAccountMovements = (db) => {
                 if (e.orderId && orderById.has(e.orderId)) return `PO:${e.orderId}`;
                 if (k && k.startsWith('PO:')) return k;
                 const strip = (x) => String(x || '').trim().replace(/^rej_\d{4}-\d{2}-\d{2}_/, '');
-                const hit = orders.filter(o => o && o.customerName === pm[1] && strip(o.internalOrderNumber) === strip(pm[2]));
+                // R36 round 3m (6A / 6C): an order moved to another customer by an accepted edit keeps its number; a row labelled with the
+                // first customer's name (surplus move without orderId) still belongs to it (numbers are unique)
+                const hitN = orders.filter(o => o && o.customerName === pm[1] && strip(o.internalOrderNumber) === strip(pm[2]));
+                const hit = hitN.length ? hitN : orders.filter(o => o && strip(o.internalOrderNumber) === strip(pm[2]));
                 return hit.length === 1 ? `PO:${hit[0].id}` : k;
             };
             const kf = poKey(from), kt = poKey(to);
             // a pay-from-wallet payment takes its wallet part from the buckets named on the payment (walletBuckets: project bucket
             // first, then the general wallet), whatever the ledger label says
-            const pfwPay = (e.type === 'TRANSFER' && e.orderId && e.receiptNumber && kf && (kf.startsWith('CUST_SELF:') || kf.startsWith('CUST_PROJECT:')))
-                ? ((orderById.get(e.orderId) || {}).payments || []).find(p => p && p.receiptNumber && String(p.receiptNumber) === String(e.receiptNumber) && p.walletBuckets && typeof p.walletBuckets === 'object') : null;
-            if (pfwPay) {
+            // R36 round 3g (CALC9-G2 family): only the TRANSFER that the live payment owns (shared rule) takes that payment's bucket split; the
+            // TRANSFER of an older voided payment that had the same receipt keeps its own amount
+            const pfwPay = (e.type === 'TRANSFER' && e.orderId && e.receiptNumber && kf && (kf.startsWith('CUST_SELF:') || kf.startsWith('CUST_PROJECT:')) && lvgA.liveTransfers.has(e))
+                ? ((ow) => (ow && ow.live && ow.rec && ow.rec.walletBuckets && typeof ow.rec.walletBuckets === 'object') ? ow.rec : null)(lvgA.trfOwner.get(e)) : null;
+            const vsPay = (!pfwPay && e.type === 'TRANSFER' && kf && kf.startsWith('CUST_SELF:')) ? vrecOfPayT(e, amt) : null;
+            const vsRet = (e.type === 'TRANSFER' && kt && kt.startsWith('CUST_SELF:')) ? vrecOfRetT(e, amt) : null;
+            if (vsPay) {
+                Object.entries(vsPay).forEach(([bk, v]) => add(bk === SELF_WALLET_KEY ? kf : `CUST_PROJECT:${kf.split(':')[1]}:${bk}`, e.date, -(Number(v) || 0), 'WALLET_MOVE', desc, e.id));
+            } else if (pfwPay) {
                 const custId = kf.split(':')[1];
                 Object.entries(pfwPay.walletBuckets).forEach(([bk, v]) => add(bk === SELF_WALLET_KEY ? `CUST_SELF:${custId}` : `CUST_PROJECT:${custId}:${String(bk).trim()}`, e.date, -(Number(v) || 0), 'WALLET_MOVE', desc, e.id));
             } else if (kf && (kf.startsWith('CUST_SELF:') || kf.startsWith('CUST_PROJECT:'))) add(kf, e.date, -amt, e.type === 'REFUND' ? 'CUSTOMER_REFUND' : 'WALLET_MOVE', desc, e.id);
-            if (kt && (kt.startsWith('CUST_SELF:') || kt.startsWith('CUST_PROJECT:'))) add(kt, e.date, amt, 'WALLET_MOVE', desc, e.id);
+            if (vsRet) Object.entries(vsRet).forEach(([bk, v]) => add(bk === SELF_WALLET_KEY ? kt : `CUST_PROJECT:${kt.split(':')[1]}:${bk}`, e.date, Number(v) || 0, 'WALLET_MOVE', desc, e.id));
+            else if (kt && (kt.startsWith('CUST_SELF:') || kt.startsWith('CUST_PROJECT:'))) add(kt, e.date, amt, 'WALLET_MOVE', desc, e.id);
             // PO wallets: money the app moved between a PO and the customer wallet without a payment row (surplus above the PO gross,
             // paid money of a cancel); a wallet transfer into / out of a PO is a payment row on the order (counted below)
             // (only moves between the PO and the customer's general / project wallet; display transfers such as the 1% withholding
@@ -7657,7 +8224,13 @@ const computeAccountMovements = (db) => {
     }
     // PO wallets: customer payments (L.E.) in, supplier payments for the PO out
     orders.forEach(o => {
-        if (!o || o.status === OrderStatus.REJECTED || finIsInternalOrder(o)) return;
+        // CALC6-G1: a reopened cancelled STOCK- order keeps its customer money rows (they go to the general wallet, see renamedSelfKey)
+        const renamedStock = isRenamedStockOrder(o);
+        // R36 round 3p (LIMITS-coder-22 6): a cancelled (REJECTED) customer order's PO wallet rows are dated too (its payments, voided
+        // payments and supplier payments, as on any order; its surplus / cancel moves out were already dated), so its account, listed by
+        // Account Status up to the cancel day, has no undated part. Only listed accounts read these rows: every other reader takes its
+        // account list without cancelled orders (computeFinanceAccounts without withCancelledPoWallets). A cancelled internal order: as before.
+        if (!o || (o.status === OrderStatus.REJECTED && finIsInternalOrder(o)) || (finIsInternalOrder(o) && !renamedStock)) return;
         const fx = orderFx(o);
         (o.payments || []).forEach(p => { if (p) add(`PO:${o.id}`, p.date || o.orderDate, paymentLE(p, fx), p.transfer ? 'WALLET_TRANSFER' : 'CUSTOMER_PAYMENT', p.memo || `Payment on PO ${o.internalOrderNumber || o.id}${p.receiptNumber ? ' (' + p.receiptNumber + ')' : ''}`, p.receiptNumber || ''); });
         // R35 round 2 (validator 1 G1): a voided payment stays on the PO from its date until the void (order.voidedPayments)
@@ -7670,6 +8243,7 @@ const computeAccountMovements = (db) => {
             const dv = (v.poDeltaLE !== undefined && v.poDeltaLE !== null && Number.isFinite(Number(v.poDeltaLE))) ? Number(v.poDeltaLE) : -(Number(v.amountLE) || 0);
             add(`PO:${o.id}`, v.voidedAt, dv, 'PAYMENT_VOID', `Payment voided${rc}${v.reason ? ' - ' + v.reason : ''}`, v.receiptNumber || '');
         });
+        if (renamedStock) return; // CALC6-G1: supplier payments for a stock order are company costs, not the customer's general wallet
         const keptIds = new Set(orderPoComponents(o).filter(x => isKeptDeliveredPo(x.comp)).map(x => x.comp.id));
         const onPo = (a) => (a.orderId === o.id || (a.orderNumber && a.orderNumber === o.internalOrderNumber)) && !keptIds.has(a.componentId);
         // R35 round 2 (G2): what a payment paid for this PO on the payment date = today's allocations + released - allocated later; each later
@@ -7696,14 +8270,61 @@ const computeAccountMovements = (db) => {
         else add(k, sp.date, own, sp.isOpening ? 'OPENING' : 'SUPPLIER_ADVANCE', sp.memo || `Supplier advance ${sp.supplierName || ''}`, sp.id);
         movesOf(sp).forEach(m => add(k, m.date, Number(m.du), Number(m.du) < 0 ? 'SUPPLIER_ALLOCATION' : 'SUPPLIER_RELEASE', `${Number(m.du) < 0 ? 'Allocated to' : 'Released from'} PO ${m.orderNumber || ''} - supplier payment ${sp.supplierName || ''}`, sp.id));
     });
+    if (asoHeld.length) {
+        const balOf = new Map(computeFinanceAccounts(db).accounts.filter(a => a && a.group === 'customer' && accStIncluded(a)).map(a => [a.key, { b: Number(a.balance) || 0, c: a.customerName }]));
+        const byCust = new Map();
+        asoHeld.forEach(h => { const c = h.e.customerName; if (!byCust.has(c)) byCust.set(c, []); byCust.get(c).push(h); });
+        byCust.forEach((hs, cn) => {
+            const held = new Set(hs.flatMap(h => h.rows));
+            const dated = new Map(), heldD = new Map();
+            rows.forEach(m => { if (!accStDay(m.date, 0)) return; dated.set(m.key, (dated.get(m.key) || 0) + m.amount); if (held.has(m)) heldD.set(m.key, (heldD.get(m.key) || 0) + m.amount); });
+            const fits = (withRows) => Array.from(balOf.entries()).filter(([, x]) => x.c === cn).every(([k, x]) => Math.abs(x.b - (dated.get(k) || 0) + (withRows ? 0 : (heldD.get(k) || 0))) <= 0.05);
+            if (fits(false)) { for (let i = rows.length - 1; i >= 0; i--) if (held.has(rows[i])) rows.splice(i, 1); hs.forEach(h => { if (h.e && h.e.id) asoLeftOut.add(h.e.id); }); return; }
+            if (fits(true)) return;
+            const rcs = Array.from(new Set(hs.map(h => h.rq.rc))).join(', '), pos = Array.from(new Set(hs.map(h => h.rq.o.internalOrderNumber || ''))).join(', ');
+            // R36 round 3j: the mark names the order and receipt (English and Arabic); screen, print and Excel show it on the account and the rows
+            const mark = { order: pos, receipt: rcs, en: `needs review: display rows of receipt ${rcs} on PO ${pos} (older record: the rows cannot be tied to one payment for certain; shown as written)`, ar: `يحتاج مراجعة: قيود عرض للإيصال ${rcs} على أمر الشراء ${pos} (سجل قديم: لا يمكن ربطها بدفعة واحدة بيقين؛ معروضة كما سُجلت)` };
+            held.forEach(r => { r.review = mark; });
+        });
+    }
+    if (vrecReview.size) {
+        const isW = (k) => /^(CUST_SELF:|CUST_PROJECT:|PO:)/.test(String(k || ''));
+        rows.forEach(m => { if (!isW(m.key) || m.review) return; vrecReview.forEach((txt, e) => { if (e && e.id && m.ref === e.id) m.review = txt; }); });
+    }
+    rows.asoLeftOut = asoLeftOut;
     return rows;
 };
 const computeAccountStatus = (db, from, to, tzMin, query) => {
-    const { accounts } = computeFinanceAccounts(db);
+    // R36 round 3p (LIMITS-coder-22 6, VALIDATION-CALC-18 G1): a cancelled (REJECTED) order's PO wallet held the order's money until the
+    // cancel moved it on; without that account the money of the days before the cancel was in no account (wallets + PO wallets below
+    // Cash / Bank on those days). It is listed for a range that ENDS on or before its cancel day (the local day of its last 'ORDER
+    // REJECTED' log, else of its last 'Cancelled PO' transfer: the statement's V2-G6 reading) and only when it holds or moves money in
+    // that range. A range that ends after the cancel day, and an order with no cancel record, list it as before (not at all). No figure
+    // of any other account and no stored figure changes.
+    const { accounts } = computeFinanceAccounts(db, { withCancelledPoWallets: true });
+    const cancelDayOf = new Map();
+    (db.orders || []).forEach(o => {
+        if (!o || o.status !== OrderStatus.REJECTED) return;
+        const rejLog = (o.logs || []).filter(l => l && String(l.message || '').startsWith('ORDER REJECTED')).slice(-1)[0];
+        const cTr = (db.ledger || []).filter(e => e && e.type === 'TRANSFER' && e.orderId === o.id && String(e.description || '').startsWith('Cancelled PO ')).slice(-1)[0];
+        cancelDayOf.set(o.id, accStDay((rejLog && rejLog.timestamp) || (cTr && cTr.date) || '', tzMin) || null);
+    });
+    const isCancelledPo = (a) => Boolean(a && a.group === 'customer' && a.walletType === 'po' && cancelDayOf.has(a.orderId));
+    const cancelledKeys = new Set(accounts.filter(isCancelledPo).map(a => a.key));
+    // R36 round 3q (LIMITS-coder-23 7A, checks 19 G1, supervisor decision 2026-11-30 08:17 (1)): the account is listed in EVERY range in
+    // which it holds or moves money (the filter at the end), also one that starts on or before the cancel day and ends after it, so
+    // adjacent ranges chain and wallets plus order accounts equal Cash / Bank at the opening too; a range in which it holds and moves
+    // nothing does not list it. An order with no cancel record is listed as before (not at all).
+    const shownAccounts = accounts.filter(a => !isCancelledPo(a) || Boolean(cancelDayOf.get(a.orderId)));
     const byKey = new Map();
     computeAccountMovements(db).forEach(m => { if (!byKey.has(m.key)) byKey.set(m.key, []); byKey.get(m.key).push(m); });
-    const list = accounts.filter(accStIncluded).filter(a => accountMatches(a, query)).map(a => {
-        const mv = (byKey.get(a.key) || []).map(m => ({ ...m, day: accStDay(m.date, tzMin) }));
+    // R36 round 3k (LIMITS-coder-16 6c): the needs-review mark is ONE customer-level rule (shared/reviewMark.js): every account of a
+    // customer with an older void / reopen record that is not linked to its own payment is marked; no other account is marked (the
+    // row notes of the held-row and void-split readings are kept only on marked accounts, as detail)
+    const olderMarks = olderRecordMarks(db.orders || [], db.ledger || []);
+    const list = shownAccounts.filter(accStIncluded).filter(a => accountMatches(a, query)).map(a => {
+        const cMark = a.group === 'customer' ? (olderMarks.get(String(a.customerName || '').trim()) || null) : null;
+        const mv = (byKey.get(a.key) || []).map(m => ({ ...m, day: accStDay(m.date, tzMin), ...(cMark ? {} : { review: undefined }) }));
         const dated = mv.filter(m => m.day);
         const sumOf = (arr) => r2w(arr.reduce((s, m) => s + m.amount, 0));
         const inRange = dated.filter(m => m.day >= from && m.day <= to).sort((x, y) => String(x.date).localeCompare(String(y.date)));
@@ -7712,15 +8333,22 @@ const computeAccountStatus = (db, from, to, tzMin, query) => {
         const paid = r2w(inRange.filter(m => m.amount < 0).reduce((s, m) => s - m.amount, 0));
         const closing = r2w(a.balance - after);
         const opening = r2w(closing - entered + paid);
+        // R36 item A (finance user request 2026-11-28): running balance after each movement, in date order (the order of the list):
+        // opening + the movements up to and including this one. The last one equals 'closing' (opening + entered - paid). No new figure:
+        // it is the same opening and the same movements, added up row by row.
+        let run = opening;
+        const balances = inRange.map(m => { run = r2w(run + m.amount); return run; });
         return {
             key: a.key, group: a.group, kind: a.kind, walletType: a.walletType, label: a.label, labelAr: a.labelAr,
             customerName: a.customerName, supplierName: a.supplierName, orderNumber: a.orderNumber, customerReference: a.customerReference, projectName: a.projectName,
             currentBalance: a.balance, openingBalance: opening, entered, paid, net: r2w(entered - paid), closingBalance: closing,
-            movementCount: inRange.length, undated: r2w(a.balance - sumOf(dated)),
-            movements: inRange.map(m => ({ date: m.date, day: m.day, amount: m.amount, entered: m.amount > 0 ? m.amount : 0, paid: m.amount < 0 ? r2w(-m.amount) : 0, source: m.source, description: m.description, ref: m.ref }))
+            movementCount: inRange.length, undated: r2w(a.balance - sumOf(dated)), ...(cMark ? { needsReview: [cMark, ...Array.from(new Set(mv.filter(m => m.review).map(m => m.review)))] } : {}),
+            movements: inRange.map((m, i) => ({ date: m.date, day: m.day, amount: m.amount, entered: m.amount > 0 ? m.amount : 0, paid: m.amount < 0 ? r2w(-m.amount) : 0, balance: balances[i], source: m.source, description: m.description, ref: m.ref, ...(m.review ? { needsReview: m.review } : {}) }))
         };
     });
-    return list;
+    // R36 round 3p: a cancelled order's account that neither holds nor moves money in the range is not listed (an order that never
+    // had money is never listed).
+    return list.filter(r => !cancelledKeys.has(r.key) || r.movementCount > 0 || Math.abs(Number(r.openingBalance) || 0) > 0.004 || Math.abs(Number(r.closingBalance) || 0) > 0.004);
 };
 // R35 round 2 (validator 1 G3): an order action (void, cancel, reopen, close, ...) can change a customer wallet (general, project or PO)
 // without a dated money row of its own (e.g. the void after a blanket close takes the close overpayment back from the general wallet).
@@ -7758,7 +8386,7 @@ const accStJournalWrite = (db, before, customerName, ctx, user) => {
         if (!plus.length && !minus.length) return 0;
         const what = ctx.what || 'Order action';
         // no orderId / receipt: Cash / Bank and the order's money rows never read it; the generic ledger write refuses to create or change it
-        const base = { type: 'TRANSFER', category: 'Account Transfer', walletTransfer: true, accountStatusOnly: true, customerName };
+        const base = { type: 'TRANSFER', category: 'Account Transfer', walletTransfer: true, accountStatusOnly: true, idRule: 1, customerName, ...(ctx.action ? { journalAction: ctx.action } : {}) }; // R36 round 2 (calc G4): the action that wrote it
         // a one-sided change (money left / entered the customer's wallets): for a payment void the other side is the bank reversal
         const outside = ctx.outside || '';
         const row = (amt, f, t) => ledgerPush(db, { ...base, amount: r2w(amt), fromKey: f ? f.k : undefined, toKey: t ? t.k : undefined, fromAccount: f ? f.v.label : outside, toAccount: t ? t.v.label : outside,
@@ -7793,6 +8421,512 @@ app.get('/api/v1/finance/account-status', (req, res) => {
     const q = String(req.query.q || '');
     const accounts = computeAccountStatus(db, from, to, tzMin, q);
     res.json({ generatedAt: new Date().toISOString(), from, to, today, defaultFrom: monthStart, defaultTo: monthEnd, query: q, accounts });
+});
+
+// R36 item C (finance user request 2026-11-28): dated customer receivable / supplier payable statements. Read only.
+// The closing balance at the end of a range is the CURRENT figure of the account in Balances & Stock Value (customer: AR of that customer,
+// shared/arap.js computeReceivables byCustomer, incl. AR openings; supplier: AP of that supplier, computePayables bySupplier, GROSS = net +
+// tax, incl. AP openings) minus the dated movements after the range; opening = closing - debit + credit of the range (the Account Status
+// rule). So a range that ends today closes exactly on the Balances & Stock Value figure. Movements (debit = the account owes more):
+//  customer: + each open order's committed gross in L.E. (net of the 1% withholding the customer keeps; a blanket contract commits
+//    nothing itself) on its order date; - each payment on the order (cash, pay-from-wallet, wallet transfer in; a transfer out of the PO
+//    is a +) on its date; a voided payment - on its date and + on the void date; + the surplus the app moved to the general wallet
+//    (ledger TRANSFER 'PO <n>: payment above the PO gross ...') on its date; + / - AR openings on their date.
+//  supplier: + each issued supplier PO line (same lines as AP) gross on its issue date (procurementStartedAt); - what each supplier payment
+//    allocated to those lines, on the payment date, and later allocations / releases on their own dates (allocationMoves); AP openings.
+// A part of the current figure that no dated movement explains (e.g. a closed blanket contract's coverage, the 0-floor of AR per
+// customer) is reported as 'undated' and sits in the opening balance. Info lines (no effect on the balance) show money that sits in the
+// customer / supplier GENERAL wallet instead: customer advances and refunds, a cancelled order's paid money, supplier advances and refunds.
+const STMT_EXCLUDED_COMP = ['CANCELLED', 'NEW', 'PENDING_OFFER', 'RFP_SENT', 'AWARDED'];
+// R36 round 3e (calculation validation 6, CALC6-G3): a void recorded before order.voidedPayments existed (before f9df83f, v1.0001231)
+// removed the payment row; what stays is its reversal ledger row (DEDUCTION on a live order, REFUND 'Payment VOIDED (cancelled PO ...)'
+// on a cancelled one; voidOfPayment or the words 'Payment VOIDED'), the payment's own ADDITION (its cash part, with its receipt) and the
+// TRANSFER of its wallet part (same receipt). The customer statement rebuilds a void record from them (payment date = the ADDITION date,
+// the same date Cash / Bank and Account Status use; void date = the reversal date; amount = cash part + wallet part), so such a void
+// gets its payment row and its void row like a newer one, and the cancel / surplus take-back rules read it the same way. Each ADDITION
+// serves one void (closest amount, then the latest date on or before the void). A pay-from-wallet payment wholly from the wallet left
+// only its wallet-part return TRANSFER: it is rebuilt from that row and the payment's TRANSFER. Read only: nothing is stored.
+// R36 round 3f (validation 7 V7-G1 / V7-G2, calculation check 8 CALC8-G1): the voids and their ADDITIONs come from the ONE rule that
+// Cash / Bank, Account Status and the operations log use (shared/cashBank.js legacyVoidGroups): the rows one void wrote together (a
+// REFUND for an earlier cancel's left money and a DEDUCTION for the rest) are ONE void of ONE payment, and an ADDITION that a live
+// payment owns (also when that payment repeats the receipt number of the voided one) is never taken for the void.
+const legacyStatementVoids = (o, ledger, lvg = null) => {
+    if (!o) return [];
+    const led = Array.isArray(ledger) ? ledger : [];
+    const typ = (e) => String((e && e.type) || '').toUpperCase();
+    const groupsL = ((lvg || legacyVoidGroups([o], led)).byOrder.get(o.id)) || [];
+    const lvgO = lvg || legacyVoidGroups([o], led);
+    const liveT = lvgO.liveTransfers;
+    // R36 round 3g (CALC9-G2): a wallet TRANSFER that an older void's cash part owns (its own payment's TRANSFER, the shared rule) is
+    // that void's; any other one can be a payment wholly from the wallet, also when it repeats the receipt of an older void
+    const voidT = lvgO.voidTransfers || new Set();
+    const recVoided = new Set((Array.isArray(o.voidedPayments) ? o.voidedPayments : []).map(p => p && p.receiptNumber).filter(Boolean).map(String));
+    const out = [], usedT = new Set();
+    groupsL.forEach(g => {
+        out.push({ date: g.date, voidedAt: g.voidedAt, amountLE: r2w(g.cashLE + (g.walletLE || 0)), cashLE: r2w(g.cashLE), receiptNumber: g.receiptNumber, reason: '', legacyVoid: true });
+    });
+    // a payment wholly from the wallet (no cash part): only its wallet-part return TRANSFER marks the void (written without orderId by
+    // older versions); its payment is the latest TRANSFER of that receipt on this order before it that no live payment and no older void owns
+    led.forEach(e => {
+        if (!e || typ(e) !== 'TRANSFER' || !e.voidOfPayment || e.voidRecorded || e.accountStatusOnly) return;
+        const m = String(e.description || '').match(/wallet part of (\S+) returned from PO /);
+        if (!m || recVoided.has(m[1])) return;
+        const orig = led.filter(x => x && typ(x) === 'TRANSFER' && x.orderId === o.id && String(x.receiptNumber || '') === m[1] && !x.voidOfPayment && !x.accountStatusOnly
+            && !String(x.description || '').startsWith('Payment VOIDED') && !liveT.has(x) && !voidT.has(x) && !usedT.has(x) && String(x.date || '') <= String(e.date || '\uffff'))
+            .sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')))[0];
+        if (!orig) return;
+        usedT.add(orig);
+        out.push({ date: orig.date, voidedAt: e.date, amountLE: r2w(Number(orig.amount) || 0), cashLE: 0, receiptNumber: m[1], reason: '', legacyVoid: true });
+    });
+    // R36 round 3j (V11-G4, CALC12 C2): a foreign-currency line reads 'Payment of 400 USD (20000.00 L.E.) VOIDED' (the L.E. amount counts);
+    // a void that wrote ledger rows wrote them in the same millisecond as its line (older app), so only rows within 2 ms (void records:
+    // within 1 s) make a line that void's; another void of the same cancelled order a few ms or more away no longer hides the line.
+    // R36 round 3i (CALC11-G3): an older void of a payment WHOLLY from the wallet on a CANCELLED order wrote no ledger row at all (the
+    // cancel had moved the money to the general wallet already), only its order log line 'Payment of <amount> L.E. VOIDED'. Such a line,
+    // written while the order was cancelled and with no void row, wallet-part return or newer void record within 1 s, is that void: its
+    // payment is the latest TRANSFER of the order before it with that amount that no live payment, no older void and no void above owns.
+    {
+        const tOf = (d) => Date.parse(d || '');
+        const near = [];
+        led.forEach(x => { if (x && x.voidOfPayment && !x.voidRecorded && !x.accountStatusOnly && (x.orderId === o.id || x.customerName === o.customerName)) near.push({ t: tOf(x.date), w: 2 }); });
+        led.forEach(x => { if (x && x.orderId === o.id && ['REFUND', 'DEDUCTION'].includes(typ(x)) && String(x.description || '').startsWith('Payment VOIDED')) near.push({ t: tOf(x.date), w: 2 }); });
+        (Array.isArray(o.voidedPayments) ? o.voidedPayments : []).forEach(v => { if (v) near.push({ t: tOf(v.voidedAt), w: 1000 }); });
+        out.forEach(v => near.push({ t: tOf(v.voidedAt), w: 2 })); // R36 round 3j (CALC12 C2): an older void read from its rows (above): its own millisecond
+        const fx = orderFx(o);
+        let canSt = false;
+        (o.logs || []).forEach(l => {
+            const msg = String((l && l.message) || '');
+            if (msg.startsWith('ORDER REJECTED')) { canSt = true; return; }
+            if (/^(Reopen: |Rollback to Logged)/.test(msg)) { canSt = false; return; }
+            const mv = msg.match(/^Payment of ([\d.,]+) (?:L\.E\.|[A-Z]{3}) (?:\(([\d.,]+) L\.E\.\) )?VOIDED/);
+            if (!mv) return;
+            const onCan = (l && typeof l.status === 'string' && l.status) ? l.status === OrderStatus.REJECTED : canSt;
+            const t = tOf(l.timestamp);
+            if (!onCan || !Number.isFinite(t) || near.some(x => Number.isFinite(x.t) && Math.abs(x.t - t) <= x.w)) return;
+            const a = r2w(Number((mv[2] || mv[1]).replace(/,/g, '')) || 0);
+            const orig = led.filter(x => x && typ(x) === 'TRANSFER' && x.orderId === o.id && x.receiptNumber && !x.voidOfPayment && !x.accountStatusOnly
+                && !String(x.description || '').startsWith('Payment VOIDED') && !liveT.has(x) && !voidT.has(x) && !usedT.has(x)
+                && String(x.date || '') <= String(l.timestamp || '\uffff') && (Math.abs((Number(x.amount) || 0) - a) <= 0.05 || Math.abs((Number(x.amount) || 0) - a * fx) <= 0.05))
+                .sort((p, q) => String(q.date || '').localeCompare(String(p.date || '')))[0];
+            if (!orig) return;
+            usedT.add(orig);
+            out.push({ date: orig.date, voidedAt: l.timestamp, amountLE: r2w(Number(orig.amount) || 0), cashLE: 0, receiptNumber: String(orig.receiptNumber), reason: '', legacyVoid: true, fromLine: true });
+        });
+    }
+    return out;
+};
+const computeStatement = (db, kind, id, from, to, tzMin) => {
+    const orders = db.orders || [], ledger = db.ledger || [], sps = db.supplierPayments || [];
+    const mv = [], info = [];
+    const add = (date, amount, description, ref, extra) => { const a = r2w(amount); if (Math.abs(a) > 0.004) mv.push({ date: date || '', amount: a, description, ref: ref || '', ...(extra || {}) }); };
+    const note = (date, amount, description, ref) => info.push({ date: date || '', amount: r2w(amount), description, ref: ref || '' });
+    let name = '', current = 0;
+    if (kind === 'customer') {
+        const c = (db.customers || []).find(x => x && x.id === id);
+        if (!c) return { error: `Refused: customer ${id} not found`, status: 404 };
+        name = c.name;
+        const ar = computeReceivables(orders, ledger, db.customers || []);
+        const row = ar.byCustomer.find(r => r.customerName === c.name);
+        current = row ? r2w(row.receivable) : 0;
+        const lvgS = legacyVoidGroups(orders, ledger); // R36 round 3f: the shared older-void rule
+        orders.forEach(o => {
+            if (!o || o.customerName !== c.name || isInternalStockOrder(o)) return;
+            const label = `PO ${o.internalOrderNumber || o.id}${o.customerReferenceNumber ? ' (' + String(o.customerReferenceNumber).trim() + ')' : ''}`;
+            // R36 round 3 (validation 2, V2-G6): a cancelled (REJECTED) order gets the same dated rows as a live one (its value from the
+            // order date, its payments on their dates) plus, on the cancel day, its value taken off and the paid money this cancel moved
+            // to the customer general wallet (see the cancel rows after the payments below). Before, it only got the info note, so a
+            // period before the cancel showed nothing owed and no payment. The info note stays.
+            const isRej = o.status === OrderStatus.REJECTED;
+            // V2-G6: the cancel day = the last 'ORDER REJECTED' log of the order (else its last 'Cancelled PO' transfer).
+            let cancelAt = '';
+            if (isRej) {
+                ledger.filter(e => e && e.type === 'TRANSFER' && e.orderId === o.id && String(e.description || '').startsWith('Cancelled PO '))
+                    .forEach(e => note(e.date, Number(e.amount) || 0, `${label} cancelled: paid money moved to the customer general wallet`, e.id));
+                const rejLog = (o.logs || []).filter(l => l && String(l.message || '').startsWith('ORDER REJECTED')).slice(-1)[0];
+                const cTr = ledger.filter(e => e && e.type === 'TRANSFER' && e.orderId === o.id && String(e.description || '').startsWith('Cancelled PO ')).slice(-1)[0];
+                cancelAt = (rejLog && rejLog.timestamp) || (cTr && cTr.date) || '';
+                // R36 round 3 fix (calculation validation 3, C3-G2): an order stored as REJECTED with no cancel record (no log, no
+                // transfer: imported or old data, or a generic create with that status) has no cancel day; it keeps the pre-V2-G6
+                // reading (the info note only, no dated rows), so no value is taken off on an unknown day (it went into every opening).
+                if (!cancelAt) return;
+            }
+            // R36 round 3 fix (calculation validation 3, C3-G1): the paid money a cancel moved to the customer general wallet that a
+            // LATER void of a payment took back from there (cancel-payment on the cancelled order, voidedPayments[].cancelCreditBackLE;
+            // older voids: the void's REFUND row minus the surplus it took back). The cancel row shows what that cancel moved on its
+            // own day (the stored figure as it is now plus these take-backs) and the void row takes it off on the void date, so a
+            // period between the cancel and the void keeps its figures. Each take-back belongs to the cancel whose period holds the void.
+            const tOf = (d) => { const t = Date.parse(d || ''); return Number.isFinite(t) ? t : NaN; };
+            // CALC6-G3: voids older than f9df83f are rebuilt from their ledger rows (legacyStatementVoids) and read like newer ones
+            const voidsO = [...(Array.isArray(o.voidedPayments) ? o.voidedPayments : []).filter(Boolean), ...legacyStatementVoids(o, ledger, lvgS)];
+            // R36 round 3g (calculation check 9, CALC9-G1): a log line or ledger row of a void belongs to the void written with it: within
+            // 10 s and no other void of the order is nearer (before: every void within 10 s read it, so the left money of one void was given
+            // back a second time to another void a few seconds away, e.g. two voids 6 s apart on a reopened order)
+            const nearV0 = (v, d) => { const tv = tOf(v.voidedAt), td = tOf(d); return Number.isFinite(tv) && Number.isFinite(td) && Math.abs(td - tv) <= 10000; };
+            const nearV = (v, d) => {
+                if (!nearV0(v, d)) return false;
+                const td = tOf(d), dv = Math.abs(tOf(v.voidedAt) - td);
+                return !voidsO.some(u => u !== v && Number.isFinite(tOf(u && u.voidedAt)) && Math.abs(tOf(u.voidedAt) - td) < dv);
+            };
+            // R36 round 3c fix (calculation validation 4, CALC4-G2): the surplus above the PO gross (and the blanket close overpayment)
+            // a void took back from the customer general wallet. New voids store it (surplusBackLE / closeTakeBackLE); older voids are
+            // read from the order log the void wrote at the same time. The void rows and the cancel take-back below use this one figure
+            // (before, the take-back of an older void counted 0 surplus, so the surplus was counted twice between the cancel and the void).
+            const voidBacks = (v) => {
+                let back = 0, closeBack = 0;
+                if (v.surplusBackLE !== undefined) { back = Number(v.surplusBackLE) || 0; closeBack = Number(v.closeTakeBackLE) || 0; }
+                else (o.logs || []).forEach(l => {
+                    const m = String((l && l.message) || '');
+                    if (!nearV(v, l && l.timestamp)) return;
+                    let x = m.match(/^Payment voided: ([\d.,]+) [^(]*?(?:\(([\d.,]+) L\.E\.\) )?of the surplus taken back from the customer general wallet/);
+                    if (x) back += Number(String(x[2] || x[1]).replace(/,/g, '')) || 0;
+                    x = m.match(/^Payment voided on closed blanket contract ([^ :(]+)(?: \(call-off ([^)]+)\))?: ([\d.,]+) L\.E\. of the close overpayment taken/);
+                    if (x && (!x[2] || x[2] === o.internalOrderNumber)) closeBack += Number(String(x[3]).replace(/,/g, '')) || 0;
+                });
+                return { back: r2w(back), closeBack: r2w(closeBack) };
+            };
+            const refundOfVoid = (v) => ledger.find(e => e && e.type === 'REFUND' && e.voidOfPayment && e.orderId === o.id && String(e.description || '').startsWith('Payment VOIDED (cancelled PO ') && nearV(v, e.date)) || null;
+            // R36 round 3c fix (validation 4, V4-G1 / CALC4-G1): the paid money of an EARLIER cancel (left in the customer general wallet
+            // after the reopen: spent or refunded there) that a void took back from the general wallet. It gets its own row on the void
+            // date (the reopen row already kept that part off the order, so it has no cancel-day counterpart). New voids store it
+            // (leftBackLE). Older voids: a void on a live (reopened) order wrote it in the order log; a void on a cancelled order took it
+            // in its REFUND row (REFUND minus the surplus and the cancel credit it took); a void older than the cancel-credit field gets
+            // what the order's left-over lost since its last reopen (the left-over after that reopen minus the left-over now).
+            const leftBackOf = new Map();
+            const leftPend = [];
+            // R36 round 3d fix (calculation validation 5, CALC5-G1 / CALC5-G2): a void on a cancelled order takes the WHOLE voided
+            // payment (its wallet part too) out of the money the cancels moved: the surplus first, then the cancel's credit, then an
+            // earlier cancel's left money. Its REFUND row is only the cash part, so for a payment partly paid from the wallet the older
+            // void records are read from the void's own amountLE (stored since f9df83f); a record without it keeps the REFUND row.
+            // A void counts as one on a cancelled order when it has that REFUND row or its date lies in a cancelled period of the order.
+            const rhAll = (Array.isArray(o.reopenHistory) ? o.reopenHistory : []).filter(h => h && h.wasCancelled);
+            const inCancelled = (t) => Number.isFinite(t) && ((isRej && Number.isFinite(tOf(cancelAt)) && t >= tOf(cancelAt))
+                || rhAll.some(h => Number.isFinite(tOf(h.cancelledAt)) && Number.isFinite(tOf(h.reopenedAt)) && t >= tOf(h.cancelledAt) && t < tOf(h.reopenedAt)));
+            const voidTotalOf = (v) => {
+                const rf = refundOfVoid(v);
+                if (!rf && !inCancelled(tOf(v.voidedAt))) return null; // not a void on a cancelled order
+                const base = (v.amountLE !== undefined && v.amountLE !== null && Number.isFinite(Number(v.amountLE))) ? Number(v.amountLE) : (rf ? Number(rf.amount) || 0 : 0);
+                return r2w(Math.max(0, base - voidBacks(v).back));
+            };
+            // R36 round 3d fix (CALC5-N1): an order reopened before the reopen record existed (no reopenHistory) has no reopen row that
+            // kept the left money off the order, so the left money a later void read from its log gets that matching row on the
+            // reopen day (the last reopen log before the void); with no such log the void gets no left-money row.
+            // R36 round 3e (calculation validation 6, CALC6-G4 / validation 6 OB3): every older reopen wrote the money it could not take back
+            // in its own log line ('Reopen: 150.00 L.E. of the paid amount is no longer in the customer general wallet ...'). That line gives
+            // the reopen row on its own day, with or without a later void (a reopen that has a reopenHistory entry is read from that entry).
+            // With no such line nothing is added (no figure is made up).
+            const reLeftLog = /^Reopen: ([\d.,]+) L\.E\. of the paid amount is no longer in the customer general wallet/;
+            const rhTimes = (Array.isArray(o.reopenHistory) ? o.reopenHistory : []).filter(Boolean).map(h => tOf(h.reopenedAt)).filter(Number.isFinite);
+            const oldReopenLogs = (o.logs || []).map(l => {
+                const m = String((l && l.message) || '').match(reLeftLog), t = tOf(l && l.timestamp);
+                if (!m || !Number.isFinite(t) || rhTimes.some(x => Math.abs(x - t) <= 10000)) return null;
+                return { reopenedAt: l.timestamp, t, leftAfterLE: r2w(Number(String(m[1]).replace(/,/g, '')) || 0) };
+            }).filter(x => x && x.leftAfterLE > 0.004);
+            const oldReopenRows = oldReopenLogs.map(x => ({ date: x.reopenedAt, amt: x.leftAfterLE }));
+            voidsO.forEach(v => {
+                if (v.leftBackLE !== undefined && v.leftBackLE !== null) { leftBackOf.set(v, r2w(Number(v.leftBackLE) || 0)); return; }
+                let lg = 0, hit = false;
+                (o.logs || []).forEach(l => {
+                    if (!nearV(v, l && l.timestamp)) return;
+                    const x = String((l && l.message) || '').match(/^Payment voided: ([\d.,]+) L\.E\. of it was paid money of the earlier cancel/);
+                    if (x) { hit = true; lg += Number(String(x[1]).replace(/,/g, '')) || 0; }
+                });
+                if (hit) {
+                    const tv = tOf(v.voidedAt);
+                    const hasRec = rhAll.some(h => Number.isFinite(tOf(h.reopenedAt)) && tOf(h.reopenedAt) <= tv);
+                    if (!hasRec) {
+                        const rl = (o.logs || []).filter(l => l && Number.isFinite(tOf(l.timestamp)) && tOf(l.timestamp) < tv - 10000
+                            && /^(Reopen: |Rollback to Logged)/.test(String(l.message || ''))).slice(-1)[0];
+                        if (!rl) { leftBackOf.set(v, 0); return; }
+                        // CALC6-G4: the reopen whose own log already gave its row is not added again
+                        if (!oldReopenLogs.some(x => Math.abs(x.t - tOf(rl.timestamp)) <= 10000)) oldReopenRows.push({ date: rl.timestamp, amt: r2w(lg) });
+                    }
+                    leftBackOf.set(v, r2w(lg)); return;
+                }
+                const total = voidTotalOf(v);
+                if (total === null) { leftBackOf.set(v, 0); return; }
+                if (v.cancelCreditBackLE !== undefined && v.cancelCreditBackLE !== null) { leftBackOf.set(v, r2w(Math.max(0, total - (Number(v.cancelCreditBackLE) || 0)))); return; }
+                leftPend.push({ v, t: tOf(v.voidedAt), cap: total });
+            });
+            if (leftPend.length) {
+                const rhL = (Array.isArray(o.reopenHistory) ? o.reopenHistory : []).filter(h => h && h.wasCancelled);
+                // CALC6-G4: an older reopen read from its log line counts as the last reopen when it is the latest one
+                const lastR = [...rhL, ...oldReopenLogs].filter(h => Number.isFinite(tOf(h.reopenedAt))).sort((a, b) => tOf(a.reopenedAt) - tOf(b.reopenedAt)).slice(-1)[0] || rhL[rhL.length - 1];
+                const leL = (le, oc) => (le !== undefined && le !== null && Number.isFinite(Number(le))) ? Number(le) : (Number(oc) || 0) * orderFxAP(o);
+                const hasCr = o.paymentMovedByCancel !== undefined && o.paymentMovedByCancel !== null;
+                const tR = lastR ? tOf(lastR.reopenedAt) : NaN;
+                if (isRej && hasCr && Number.isFinite(tR)) {
+                    const leftNow = Math.max(0, r2w(leL(o.paymentMovedToWalletLE, o.paymentMovedToWallet) - leL(o.paymentMovedByCancelLE, o.paymentMovedByCancel)));
+                    let budget = r2w((Number(lastR.leftAfterLE) || 0) - leftNow - voidsO.filter(v => tOf(v.voidedAt) > tR && leftBackOf.has(v)).reduce((t, v) => t + leftBackOf.get(v), 0));
+                    leftPend.filter(p => p.t > tR).sort((a, b) => a.t - b.t).forEach(p => { const x = r2w(Math.max(0, Math.min(p.cap, budget))); leftBackOf.set(p.v, x); budget = r2w(budget - x); });
+                }
+                leftPend.forEach(p => { if (!leftBackOf.has(p.v)) leftBackOf.set(p.v, 0); });
+            }
+            const vBacks = voidsO.map(v => {
+                let cb = 0;
+                if (v.cancelCreditBackLE !== undefined && v.cancelCreditBackLE !== null) cb = Number(v.cancelCreditBackLE) || 0;
+                else {
+                    // CALC4-G2: minus the surplus the void took (stored or from the log) and minus the earlier cancel's left money (V4-G1);
+                    // CALC5-G2: of the whole voided payment (amountLE), not only its cash part (the REFUND row)
+                    const total = voidTotalOf(v);
+                    if (total !== null) cb = Math.max(0, total - (leftBackOf.get(v) || 0));
+                }
+                return { v, t: tOf(v.voidedAt), cb: r2w(cb), used: false };
+            }).filter(x => x.cb > 0.004 && Number.isFinite(x.t));
+            const backIn = (fromT, toT) => r2w(vBacks.filter(x => !x.used && x.t >= fromT && x.t < toT).reduce((s, x) => { x.used = true; return s + x.cb; }, 0));
+            const curBack = isRej ? backIn(tOf(cancelAt), Infinity) : 0; // voids after the current cancel (the earlier cancels: reopenHistory below)
+            // the surplus rows carry the order number of the time of the payment; a cancel renames it rej_<date>_<number>
+            // R36 round 3d fix (validation 5, V5-G1): a reopen keeps the rej_<date>_ name, so the prefix is dropped for a live order
+            // too (and from the row's number, see rowNumOf below): before, a reopened order lost the surplus rows of its old number.
+            const stripRejN = (s) => String(s || '').replace(/^(rej_\d{4}-\d{2}-\d{2}_)+/, '');
+            const numNow = stripRejN(o.internalOrderNumber);
+            const fx = orderFxAP(o);
+            const committed = o.blanketOrder ? 0 : r2w(r2w(orderCommitmentGrossAP(o) - (o.appliesWithholdingTax ? orderWhtAmountAP(o) : 0)) * fx);
+            const valueText = `order value (gross${o.appliesWithholdingTax ? ', net of 1% withholding' : ''})${o.invoiceNumber ? ' - invoice ' + o.invoiceNumber : ''}`;
+            // R36 round 2 (calc G5): an order that was rolled back / reopened carries its earlier order date(s) (reopenHistory). Its value is
+            // owed from the FIRST order date; a cancel takes it off on the cancel day (and the paid money that moved to the general wallet
+            // comes back on the PO side) and the reopen puts it back on the reopen day (the order date now). Old reopens without that
+            // record keep the order date only (the earlier date was never stored).
+            const rh = Array.isArray(o.reopenHistory) ? o.reopenHistory.filter(Boolean) : [];
+            let curStart = o.orderDate || o.dataEntryTimestamp || '';
+            if (rh.length) {
+                let prevVal = null, prevLeft = 0;
+                rh.forEach((h, i) => {
+                    const v = r2w(Number(h.previousCommittedLE) || 0);
+                    if (i === 0) add(h.previousOrderDate || '', v, `${label}: ${valueText}`, o.id, { kind: 'ORDER' });
+                    else if (Math.abs(v - prevVal) > 0.004) add(rh[i - 1].reopenedAt || '', r2w(v - prevVal), `${label}: order value changed after the rollback`, o.id, { kind: 'ORDER' });
+                    if (h.wasCancelled) {
+                        const moved = r2w(Number(h.movedBeforeLE) || 0), left = r2w(Number(h.leftAfterLE) || 0);
+                        // C3-G1: movedBeforeLE is what the reopen found; a void between this cancel and the reopen had lowered it
+                        const hBack = (h.cancelledAt && tOf(h.cancelledAt) < tOf(h.reopenedAt)) ? backIn(tOf(h.cancelledAt), tOf(h.reopenedAt)) : 0;
+                        add(h.cancelledAt || h.reopenedAt || '', -v, `${label}: order cancelled - its value is no longer owed`, o.id, { kind: 'CANCEL' });
+                        add(h.cancelledAt || h.reopenedAt || '', r2w(moved + hBack - prevLeft), `${label}: order cancelled - paid money moved to the customer general wallet`, o.id, { kind: 'CANCEL' });
+                        add(h.reopenedAt || '', v, `${label}: order reopened - its value is owed again`, o.id, { kind: 'REOPEN' });
+                        add(h.reopenedAt || '', -r2w(moved - left), `${label}: order reopened - paid money taken back from the customer general wallet`, o.id, { kind: 'REOPEN' });
+                        prevLeft = left;
+                    }
+                    prevVal = v;
+                });
+                if (Math.abs(committed - prevVal) > 0.004) add(rh[rh.length - 1].reopenedAt || curStart, r2w(committed - prevVal), `${label}: order value changed after the rollback`, o.id, { kind: 'ORDER' });
+            } else add(curStart, committed, `${label}: ${valueText}`, o.id, { kind: 'ORDER' });
+            (o.payments || []).forEach(p => { if (p) add(p.date || o.orderDate || '', -paymentLE(p, fx), `${label}: ${p.transfer ? (Number(p.amount) < 0 ? 'wallet transfer out of the PO' : 'wallet transfer into the PO') : 'payment'}${p.receiptNumber ? ' ' + p.receiptNumber : ''}${p.memo ? ' - ' + p.memo : ''}`, p.receiptNumber || o.id, { kind: p.transfer ? 'WALLET' : 'PAYMENT' }); });
+            voidsO.forEach(v => { // CALC6-G3: newer void records and the rebuilt older ones
+                if (!v) return;
+                add(v.date || o.orderDate || '', -(Number(v.amountLE) || 0), `${label}: payment ${v.receiptNumber || ''} (voided later)`, v.receiptNumber || o.id, { kind: 'PAYMENT' });
+                add(v.voidedAt || '', Number(v.amountLE) || 0, `${label}: payment ${v.receiptNumber || ''} voided${v.reason ? ' - ' + v.reason : ''}`, v.receiptNumber || o.id, { kind: 'VOID' });
+                // R36 round 2 (calc G1): the surplus above the PO gross (or the blanket close overpayment) the void took back from the
+                // customer general wallet onto the PO, on the void date. New voids store it (surplusBackLE / closeTakeBackLE); older
+                // voids are read from the order log the void wrote at the same time.
+                const { back, closeBack } = voidBacks(v); // CALC4-G2: the same figure as the cancel take-back above
+                if (back > 0.004) add(v.voidedAt || '', -back, `${label}: payment ${v.receiptNumber || ''} voided - ${r2w(back).toFixed(2)} L.E. of the surplus taken back from the customer general wallet onto the PO`, v.receiptNumber || o.id, { kind: 'SURPLUS_BACK' });
+                if (closeBack > 0.004) add(v.voidedAt || '', -closeBack, `${label}: payment ${v.receiptNumber || ''} voided - ${r2w(closeBack).toFixed(2)} L.E. of the blanket close overpayment taken back from the customer general wallet`, v.receiptNumber || o.id, { kind: 'SURPLUS_BACK' });
+                // C3-G1: the cancel's paid money this void took back from the customer general wallet (counted on its cancel day above / below)
+                const vb = vBacks.find(x => x.v === v && x.used);
+                if (vb) add(v.voidedAt || '', -vb.cb, `${label}: payment ${v.receiptNumber || ''} voided - ${vb.cb.toFixed(2)} L.E. of the paid money the cancel had moved to the customer general wallet taken back`, v.receiptNumber || o.id, { kind: 'CANCEL_BACK' });
+                // V4-G1: the paid money of an earlier cancel (left in the customer general wallet after the reopen) this void took back
+                const lb = leftBackOf.get(v) || 0;
+                if (lb > 0.004) add(v.voidedAt || '', -lb, `${label}: payment ${v.receiptNumber || ''} voided - ${r2w(lb).toFixed(2)} L.E. of the paid money of an earlier cancel taken back from the customer general wallet`, v.receiptNumber || o.id, { kind: 'CANCEL_BACK' });
+            });
+            // CALC5-N1: the matching reopen row of an older reopen (no reopenHistory), on the reopen day
+            oldReopenRows.forEach(x => add(x.date, x.amt, `${label}: order reopened (older record) - ${x.amt.toFixed(2)} L.E. of the paid money stayed in the customer general wallet (spent or refunded there), not on the order`, o.id, { kind: 'REOPEN' }));
+            // R36 round 3 fix (calculation validation 3, C3-N1): an order number can be used again by another customer (after a cancel
+            // renamed the first order); the row names its customer (customerName; older rows: the from-account label), so only rows of
+            // THIS customer count.
+            const ownSurplusRow = (e) => (e.customerName !== undefined && e.customerName !== null && e.customerName !== '') ? e.customerName === c.name : String(e.fromAccount || '').startsWith(`Customer ${c.name} /`);
+            // R36 round 3c fix (validation 4, V4-G2 / CALC4-G3): the SAME customer can use the number again (a hand-typed or imported
+            // number after a cancel renamed the first order), so a row belongs to one order only: new rows name it (surplusOfOrderId);
+            // an older row, when another order of this customer carries the same number, goes to the order whose own payment was
+            // recorded with it (the same call wrote both, within 10 s), else to the order whose life (first order date up to its cancel)
+            // holds the row date.
+            const baseNum = (x) => String((x && x.internalOrderNumber) || '').replace(/^(rej_\d{4}-\d{2}-\d{2}_)+/, '');
+            const twins = orders.filter(x => x && x !== o && x.customerName === c.name && !isInternalStockOrder(x) && baseNum(x) === numNow);
+            const lifeStart = (x) => {
+                const rhX = Array.isArray(x.reopenHistory) ? x.reopenHistory.filter(Boolean) : [];
+                const ts = [rhX.length ? rhX[0].previousOrderDate : '', x.dataEntryTimestamp, x.orderDate].map(tOf).filter(Number.isFinite);
+                return ts.length ? Math.min(...ts) : -Infinity;
+            };
+            const paidNear = (x, t) => [...(x.payments || []), ...(Array.isArray(x.voidedPayments) ? x.voidedPayments : [])]
+                .some(p => p && Number.isFinite(tOf(p.date)) && Math.abs(tOf(p.date) - t) <= 10000);
+            const ownerOf = (e) => {
+                const t = tOf(e.date), all = [o, ...twins];
+                if (!Number.isFinite(t)) return o;
+                const byPay = all.filter(x => paidNear(x, t));
+                if (byPay.length === 1) return byPay[0];
+                const pool = byPay.length ? byPay : all;
+                const started = pool.filter(x => lifeStart(x) <= t).sort((a, b) => lifeStart(b) - lifeStart(a));
+                return started[0] || pool.slice().sort((a, b) => lifeStart(a) - lifeStart(b))[0];
+            };
+            const thisOrdersRow = (e) => e.surplusOfOrderId ? e.surplusOfOrderId === o.id : (!twins.length || ownerOf(e) === o);
+            // V5-G1: a row that names its order (surplusOfOrderId) belongs to that order, whatever number it was written with; an older
+            // row is matched by its number with every rej_<date>_ prefix dropped on both sides, then by the twin rule above.
+            const rowNumOf = (e, re) => { const m = String(e.description || '').match(re); return m ? stripRejN(m[1]) : null; };
+            // R36 round 3n (LIMITS-coder-20 7B, VALIDATION-CALC-16 G1): an older surplus row (no surplusOfOrderId) written while the order
+            // belonged to another customer (an accepted order edit moved it later) names that customer. It is this order's row when this
+            // order has a payment recorded with it (the same request, within 1 s) and no other order of that customer with the same number
+            // has one; otherwise it stays out as before. Before, it was left out of the new customer's statement, so the days before a
+            // later void read the surplus as the new customer's credit (opening and undated off by that surplus).
+            const rowCustS = (e) => (e.customerName !== undefined && e.customerName !== null && e.customerName !== '') ? String(e.customerName).trim() : ((String(e.fromAccount || '').match(/^Customer (.+) \/ PO /) || [])[1] || '').trim();
+            const paidAtS = (x, t) => [...(x.payments || []), ...(Array.isArray(x.voidedPayments) ? x.voidedPayments : [])].some(pp => pp && Number.isFinite(tOf(pp.date)) && Math.abs(tOf(pp.date) - t) <= 1000);
+            const formerSurplusRow = (e) => {
+                const rc = rowCustS(e), t = tOf(e.date);
+                if (!rc || rc === String(c.name || '').trim() || !Number.isFinite(t) || !paidAtS(o, t)) return false;
+                return !orders.some(x => x && x !== o && String(x.customerName || '').trim() === rc && baseNum(x) === numNow && paidAtS(x, t));
+            };
+            const surRe = /^PO (.+?): payment above the PO gross/;
+            ledger.filter(e => e && e.type === 'TRANSFER' && !e.accountStatusOnly && (e.surplusOfOrderId
+                ? (e.surplusOfOrderId === o.id && surRe.test(String(e.description || '')))
+                : ((!e.orderId || e.orderId === o.id) && rowNumOf(e, surRe) === numNow && ((ownSurplusRow(e) && thisOrdersRow(e)) || formerSurplusRow(e)))))
+                .forEach(e => add(e.date, Number(e.amount) || 0, `${label}: paid above the PO gross, moved to the customer general wallet`, e.id, { kind: 'SURPLUS' }));
+            // R36 round 2 (calc G2): the overpayment a blanket close moved to the customer general wallet, on the close date
+            ledger.filter(e => e && e.type === 'TRANSFER' && !e.accountStatusOnly && e.orderId === o.id && rowNumOf(e, /^Blanket close (.+?): overpayment/) === numNow)
+                .forEach(e => add(e.date, Number(e.amount) || 0, `${label}: blanket close - overpayment moved to the customer general wallet`, e.id, { kind: 'SURPLUS' }));
+            if (isRej) {
+                // V2-G6: on the cancel day (cancelAt, found above). What THIS cancel moved to the general wallet is paymentMovedByCancelLE
+                // (v1.0001221+) plus what later voids took back of it (C3-G1, curBack); an order cancelled before that field existed moved
+                // all its moved money (paymentMovedToWallet), the same reading as the reopen.
+                const leOr = (le, oc) => (le !== undefined && le !== null && Number.isFinite(Number(le))) ? Number(le) : (Number(oc) || 0) * fx;
+                const hasCredit = o.paymentMovedByCancel !== undefined && o.paymentMovedByCancel !== null;
+                const movedLE = r2w((hasCredit ? leOr(o.paymentMovedByCancelLE, o.paymentMovedByCancel) : leOr(o.paymentMovedToWalletLE, o.paymentMovedToWallet)) + curBack);
+                add(cancelAt, -committed, `${label}: order cancelled - its value is no longer owed`, o.id, { kind: 'CANCEL' });
+                add(cancelAt, movedLE, `${label}: order cancelled - paid money moved to the customer general wallet`, o.id, { kind: 'CANCEL' });
+            }
+        });
+        ledger.forEach(e => {
+            if (!e) return;
+            if (e.type === 'OPENING' && e.accountKey === `AR:${c.id}`) add(e.date, Number(e.amount) || 0, e.description || 'Opening balance', e.id, { kind: 'OPENING' });
+            const toSelf = String(e.account || e.toAccount || '').startsWith(`Customer ${c.name} /`);
+            if (e.type === 'ADDITION' && String(e.id || '').startsWith('adv_cust_') && toSelf) note(e.date, Number(e.amount) || 0, `Advance to the customer wallet: ${e.description || ''}`, e.id);
+            if (e.type === 'REFUND' && e.customerName === c.name && !e.voidOfPayment) note(e.date, -(Number(e.amount) || 0), `Refund from the customer wallet: ${e.description || ''}`, e.id);
+        });
+    } else {
+        const sup = (db.suppliers || []).find(x => x && x.id === id);
+        if (!sup) return { error: `Refused: supplier ${id} not found`, status: 404 };
+        name = sup.name;
+        const ap = computePayables(db);
+        const row = ap.bySupplier.find(r => r.supplierId === sup.id);
+        current = row ? r2w(row.payable) : 0;
+        const compIds = new Set();
+        orders.forEach(o => {
+            if (!o) return;
+            const rejected = o.status === OrderStatus.REJECTED;
+            const comps = [];
+            (o.items || []).forEach(it => (it.components || []).forEach(comp => { if (!rejected || isKeptDeliveredPo(comp)) comps.push(comp); }));
+            (o.keptSupplierPos || []).forEach(comp => { if (isKeptDeliveredPo(comp)) comps.push(comp); });
+            comps.forEach(comp => {
+                if (!comp || comp.supplierId !== sup.id) return;
+                if (!(comp.source === 'PROCUREMENT' || comp.source === 'CONSUMED') || STMT_EXCLUDED_COMP.includes(comp.status)) return;
+                const tax = comp.taxPercent !== undefined && comp.taxPercent !== null ? Number(comp.taxPercent) : 14;
+                const qty = (comp.quantity || 0) + (comp.allocatedQty || 0);
+                compIds.add(comp.id);
+                add(comp.procurementStartedAt || comp.statusUpdatedAt || o.orderDate || '', qty * (comp.unitCost || 0) * (1 + tax / 100),
+                    `Supplier PO ${comp.poNumber || ''} - ${comp.description || comp.name || 'item'} (${qty} x ${Number(comp.unitCost || 0).toFixed(2)} + VAT ${tax}%) - order ${o.internalOrderNumber || o.id}`, comp.id, { kind: 'PO' });
+            });
+        });
+        sps.forEach(sp => {
+            if (!sp || sp.supplierId !== sup.id) return;
+            const moves = (Array.isArray(sp.allocationMoves) ? sp.allocationMoves : []).filter(m => m && Number.isFinite(Number(m.du)) && compIds.has(m.componentId));
+            const cur = (sp.allocations || []).filter(a => a && compIds.has(a.componentId));
+            const atPay = cur.reduce((t, a) => t + (Number(a.amount) || 0), 0) + moves.reduce((t, m) => t + Number(m.du), 0);
+            const label = sp.isRefund ? 'Supplier refund' : sp.isOpening ? 'Opening supplier advance' : 'Supplier payment';
+            add(sp.date, -atPay, `${label} ${r2w(Math.abs(Number(sp.amount) || 0)).toFixed(2)}${sp.memo ? ' - ' + sp.memo : ''} (allocated to its POs)`, sp.id, { kind: 'PAYMENT' });
+            moves.forEach(m => add(m.date, Number(m.du), `${label} ${Number(m.du) < 0 ? 'allocated to' : 'released from'} PO ${m.orderNumber || ''}`, sp.id, { kind: 'ALLOCATION' }));
+            const advance = r2w((Number(sp.amount) || 0) - atPay);
+            if (sp.isRefund) note(sp.date, Number(sp.amount) || 0, `Supplier refund received${sp.memo ? ': ' + sp.memo : ''} (from the supplier general wallet)`, sp.id);
+            else if (Math.abs(advance) > 0.004) note(sp.date, advance, `${label}${sp.memo ? ' - ' + sp.memo : ''}: part not allocated to a PO (supplier general wallet)`, sp.id);
+        });
+        ledger.forEach(e => { if (e && e.type === 'OPENING' && e.accountKey === `AP:${sup.id}`) add(e.date, Number(e.amount) || 0, e.description || 'Opening balance', e.id, { kind: 'OPENING' }); });
+    }
+    let withDay = mv.map(m => ({ ...m, day: accStDay(m.date, tzMin) }));
+    // R36 round 2 (calc G2): a customer's receivable never goes below 0 (AR = max(0, owed - paid) per customer, plus AR openings):
+    // money paid above what the customer owes is customer credit, not a negative receivable. The dated rows follow the same rule: at
+    // the end of each day on which the rows would take the balance below 0 (or use such credit up), one row 'customer credit' is
+    // added, so every running balance at a day's end is the receivable of that day and the rows add up from the opening to the
+    // closing (no undated part from the 0 floor). Openings stay outside the floor, as in AR.
+    if (kind === 'customer') {
+        const isDated = withDay.filter(m => m.day).map((m, i) => ({ m, i })).sort((x, y) => String(x.m.date).localeCompare(String(y.m.date)) || (x.i - y.i)).map(x => x.m);
+        const out = [];
+        let raw = 0, shown = 0, dayRaw = 0;
+        for (let k = 0; k < isDated.length; k++) {
+            const m = isDated[k];
+            out.push(m);
+            if (m.kind !== 'OPENING') { raw = r2w(raw + m.amount); dayRaw = r2w(dayRaw + m.amount); }
+            const last = k === isDated.length - 1 || isDated[k + 1].day !== m.day;
+            if (!last) continue;
+            const want = Math.max(0, raw);
+            const adj = r2w(want - shown - dayRaw);
+            if (Math.abs(adj) > 0.004) out.push({ date: m.date, day: m.day, amount: adj, kind: 'CREDIT', ref: '', description: adj > 0
+                ? `Paid above what the customer owes: ${adj.toFixed(2)} kept as customer credit (the receivable does not go below 0)`
+                : `Covered by the customer's credit from earlier payments: ${(-adj).toFixed(2)}` });
+            shown = want; dayRaw = 0;
+        }
+        withDay = out.concat(withDay.filter(m => !m.day));
+    }
+    const dated = withDay.filter(m => m.day);
+    const sumOf = (arr) => r2w(arr.reduce((t, m) => t + m.amount, 0));
+    const inRange = dated.map((m, i) => ({ m, i })).filter(x => x.m.day >= from && x.m.day <= to).sort((x, y) => String(x.m.date).localeCompare(String(y.m.date)) || (x.i - y.i)).map(x => x.m);
+    const closing = r2w(current - sumOf(dated.filter(m => m.day > to)));
+    const debit = r2w(inRange.filter(m => m.amount > 0).reduce((t, m) => t + m.amount, 0));
+    const credit = r2w(inRange.filter(m => m.amount < 0).reduce((t, m) => t - m.amount, 0));
+    const opening = r2w(closing - debit + credit);
+    let run = opening;
+    const rows = inRange.map(m => { run = r2w(run + m.amount); return { date: m.date, day: m.day, description: m.description, debit: m.amount > 0 ? m.amount : 0, credit: m.amount < 0 ? r2w(-m.amount) : 0, balance: run, ref: m.ref, kind: m.kind }; });
+    const infoRows = info.map(x => ({ ...x, day: accStDay(x.date, tzMin) })).filter(x => !x.day || (x.day >= from && x.day <= to)).sort((x, y) => String(x.date).localeCompare(String(y.date)));
+    // R36 round 3k (LIMITS-coder-16 6c): the customer statement carries the same customer-level needs-review mark as Account Status
+    const stMark = kind === 'customer' ? (olderRecordMarks(orders, ledger).get(String(name || '').trim()) || null) : null;
+    return { kind, id, name, from, to, currentBalance: current, openingBalance: opening, debit, credit, closingBalance: closing, undated: r2w(current - sumOf(dated)), rows, infoRows,
+        ...(stMark ? { needsReview: [stMark] } : {}),
+        figureName: kind === 'customer' ? 'Accounts receivable (Balances & Stock Value)' : 'Accounts payable, gross (Balances & Stock Value)' };
+};
+// Read: finance, management and admin. Query: kind (customer | supplier), id, from, to (YYYY-MM-DD, inclusive; default the current month),
+// tz (getTimezoneOffset() minutes).
+app.get('/api/v1/finance/statement', (req, res) => {
+    const roles = finRolesOf(req);
+    if (!roles.some(r => ['finance', 'management', 'admin'].includes(r))) return res.status(403).json({ error: 'Refused: account statements are for finance and management' });
+    const kind = String(req.query.kind || '').trim().toLowerCase();
+    if (!['customer', 'supplier'].includes(kind)) return res.status(400).json({ error: "Refused: kind must be 'customer' or 'supplier'" });
+    const id = String(req.query.id || '').trim();
+    if (!id) return res.status(400).json({ error: 'Refused: id is required' });
+    const tzRaw = req.query.tz;
+    const tzMin = (tzRaw !== undefined && tzRaw !== '' && Number.isFinite(Number(tzRaw)) && Math.abs(Number(tzRaw)) <= 900) ? Number(tzRaw) : 0;
+    const hd = String(req.headers['x-sandbox-today'] || '').slice(0, 10);
+    const today = (isSandbox(req) && accStValidDay(hd)) ? hd : accStDay(new Date().toISOString(), tzMin);
+    const [yy, mm] = today.split('-').map(Number);
+    const monthStart = `${today.slice(0, 7)}-01`, monthEnd = `${today.slice(0, 7)}-${String(new Date(Date.UTC(yy, mm, 0)).getUTCDate()).padStart(2, '0')}`;
+    const from = String(req.query.from || '').trim() || monthStart, to = String(req.query.to || '').trim() || monthEnd;
+    if (!accStValidDay(from)) return res.status(400).json({ error: `Refused: invalid start date '${from}' (use YYYY-MM-DD)` });
+    if (!accStValidDay(to)) return res.status(400).json({ error: `Refused: invalid end date '${to}' (use YYYY-MM-DD)` });
+    if (from > to) return res.status(400).json({ error: `Refused: the start date ${from} is after the end date ${to}` });
+    const r = computeStatement(getDb(req), kind, id, from, to, tzMin);
+    if (r.error) return res.status(r.status || 400).json({ error: r.error });
+    res.json({ generatedAt: new Date().toISOString(), today, ...r });
+});
+
+// R36 item F (finance user request 2026-11-28): the complete financial operations log, every money event ONCE (shared/operationsLog.js,
+// the same list as Finance > Transaction History). Read: finance, management and admin. Query: from, to (YYYY-MM-DD, inclusive, the
+// user's local day by tz = getTimezoneOffset() minutes; a plain date stays as it is; without from / to every row), type (one or more
+// type codes, comma separated). Rows are newest first. Read only: no figure changes.
+app.get('/api/v1/finance/operations-log', (req, res) => {
+    const roles = finRolesOf(req);
+    if (!roles.some(r => ['finance', 'management', 'admin'].includes(r))) return res.status(403).json({ error: 'Refused: the financial operations log is for finance and management' });
+    const from = String(req.query.from || '').trim(), to = String(req.query.to || '').trim();
+    if (from && !accStValidDay(from)) return res.status(400).json({ error: `Refused: invalid start date '${from}' (use YYYY-MM-DD)` });
+    if (to && !accStValidDay(to)) return res.status(400).json({ error: `Refused: invalid end date '${to}' (use YYYY-MM-DD)` });
+    if (from && to && from > to) return res.status(400).json({ error: `Refused: the start date ${from} is after the end date ${to}` });
+    const types = String(req.query.type || '').split(',').map(x => x.trim().toUpperCase()).filter(Boolean);
+    const bad = types.filter(t => !OPS_TYPES.includes(t));
+    if (bad.length) return res.status(400).json({ error: `Refused: unknown type ${bad.join(', ')} (use ${OPS_TYPES.join(', ')})` });
+    const tzRaw = req.query.tz;
+    const tzMin = (tzRaw !== undefined && tzRaw !== '' && Number.isFinite(Number(tzRaw)) && Math.abs(Number(tzRaw)) <= 900) ? Number(tzRaw) : 0;
+    const db = getDb(req);
+    // R36 round 3l (LIMITS-coder-17 6A): the held display rows Account Status leaves out (computeAccountMovements, one decision)
+    const asoLeftOut = computeAccountMovements(db).asoLeftOut || new Set();
+    const all = computeOperationsLog(db, { asoLeftOut });
+    // R36 round 3k (LIMITS-coder-16 6c): rows of a customer with an older void / reopen record carry the needs-review mark
+    // (shared/operationsLog.js); reviewCustomers lists every marked customer, also one whose rows are outside the range
+    const oMarks = olderRecordMarks(db.orders || [], db.ledger || []);
+    const rows = filterOperations(all, { from, to, types, tzMin }).sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+    const counts = {};
+    rows.forEach(r => { counts[r.type] = (counts[r.type] || 0) + 1; });
+    res.json({ generatedAt: new Date().toISOString(), from: from || null, to: to || null, types, total: rows.length, counts, rows, reviewCustomers: Array.from(oMarks.values()), asoLeftOut: Array.from(asoLeftOut) });
 });
 
 const COLLECTIONS = ['customers', 'orders', 'inventory', 'suppliers', 'procurement', 'userGroups', 'users', 'notifications', 'settings', 'modules', 'ledger', 'contracts'];
@@ -8544,6 +9678,20 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 const nowIso = new Date().toISOString();
                 const todayDate = nowIso.split('T')[0];
 
+                // R36 round 2 (calc G5): the rollback moves the order date to today; the date and value before it (and, for a reopened
+                // cancelled order, the cancel date) are kept so the customer statement can date the order value, the cancel and the
+                // reopen on their own days (a closed month keeps its figures). Server-owned (the generic order edit cannot write it).
+                const movedLEOf = (o) => (o.paymentMovedToWalletLE !== undefined && o.paymentMovedToWalletLE !== null && Number.isFinite(Number(o.paymentMovedToWalletLE))) ? Number(o.paymentMovedToWalletLE) : (Number(o.paymentMovedToWallet) || 0) * orderFxAP(o);
+                {
+                    const wasRejected = rollbackOld.status === OrderStatus.REJECTED;
+                    const rejLog = wasRejected ? (rollbackOld.logs || []).filter(l => l && String(l.message || '').startsWith('ORDER REJECTED')).slice(-1)[0] : null;
+                    const fxR = orderFxAP(rollbackOld);
+                    const comR = rollbackOld.blanketOrder ? 0 : r2w(r2w(orderCommitmentGrossAP(rollbackOld) - (rollbackOld.appliesWithholdingTax ? orderWhtAmountAP(rollbackOld) : 0)) * fxR);
+                    order.reopenHistory = Array.isArray(order.reopenHistory) ? order.reopenHistory : [];
+                    order.reopenHistory.push({ previousOrderDate: rollbackOld.orderDate || rollbackOld.dataEntryTimestamp || null, previousCommittedLE: comR, wasCancelled: wasRejected,
+                        cancelledAt: wasRejected ? ((rejLog && rejLog.timestamp) || rollbackOld.rejectedAt || null) : null, reopenedAt: nowIso, user,
+                        movedBeforeLE: wasRejected ? r2w(movedLEOf(rollbackOld)) : 0, leftAfterLE: 0 });
+                }
                 order.status = OrderStatus.LOGGED;
                 order.dataEntryTimestamp = nowIso;
                 order.orderDate = todayDate;
@@ -8692,7 +9840,14 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     const custB = creditOC > 0.004 ? (db.customers || []).find(c => c.name === order.customerName) : null;
                     if (creditOC > 0.004) {
                         const curB = order.currency && order.currency !== 'L.E.' ? order.currency : 'L.E.';
-                        const takeLE = custB ? r2w(Math.max(0, Math.min(creditLE, availableGeneralWallet(db, custB)))) : 0;
+                        // R36 round 3g (validation 8 V8-G3, calculation check 9 A-1; supervisor decision 2026-11-29: everything the general
+                        // wallet shows is spendable): the shown general wallet counts, i.e. also the money still on the customer's live
+                        // cancelled-and-reopened STOCK- orders (renamedStockSpendable, not this order itself); the part above the stored bucket
+                        // is first moved into it by the same automatic move as the spend routes (no cash, dated now, logged).
+                        const availB = custB ? r2w(availableGeneralWallet(db, custB)) : 0;
+                        const stockB = custB ? renamedStockSpendable(db, custB, order) : 0;
+                        const takeLE = custB ? r2w(Math.max(0, Math.min(creditLE, r2w(availB + stockB)))) : 0;
+                        if (custB && takeLE > availB + 0.004) moveRenamedStockMoneyToGeneral(db, custB, r2w(takeLE - availB), user, `the reopen of PO ${order.internalOrderNumber} (paid amount taken back onto the order)`, order);
                         const all = takeLE >= creditLE - 0.004;
                         const takeOC = all ? creditOC : (creditLE > 0 ? r2w(creditOC * takeLE / creditLE) : 0);
                         if (takeLE > 0.004) {
@@ -8721,6 +9876,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     }
                 }
                 const orderTypeDesc = order.blanketOrder ? 'Blanket Order' : 'Standard Order';
+                { const hR = Array.isArray(order.reopenHistory) ? order.reopenHistory[order.reopenHistory.length - 1] : null; if (hR && hR.wasCancelled) hR.leftAfterLE = r2w(movedLEOf(order)); } // R36 round 2 (calc G5)
                 order.logs.push(createAuditLog(`Rollback to Logged (${orderTypeDesc}): SLA reset from scratch, BoM components and cost sheets cleared. Reason: ${payload?.reason || 'Manual rollback'}`, order.status, user));
 
                 // Notification for Rollback
@@ -9742,6 +10898,19 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
             }
 
             case 'cancel-payment':
+                // R36 round 2 (validation 1, G5): the Void window names one payment (receipt and amount). When the caller sends that
+                // receipt (the screen always does) the payment at the index must still be that payment; if another user voided or
+                // changed a payment meanwhile the void is refused and nothing changes (a void never hits a payment nobody chose).
+                if (payload && payload.receiptNumber !== undefined && payload.receiptNumber !== null) {
+                    const want = String(payload.receiptNumber).trim();
+                    const atIdx = order.payments && order.payments[payload.index];
+                    const amtOk = !(payload.amount !== undefined && payload.amount !== null && payload.amount !== '' && atIdx && Math.abs((Number(atIdx.amount) || 0) - (Number(payload.amount) || 0)) > 0.004);
+                    if (!atIdx || String(atIdx.receiptNumber || '').trim() !== want || !amtOk) {
+                        const now = (order.payments || []).findIndex(p => p && want && String(p.receiptNumber || '').trim() === want);
+                        const state = now >= 0 && now === Number(payload.index) ? `its amount changed` : now >= 0 ? `it is still on the order, at another position` : `it is no longer on the order (already voided or removed)`;
+                        throw new Error(`Refused: the payment shown in this window (${want || 'no receipt'}) changed since the window was opened - ${state}. Nothing was voided. Close the window and open the payment history again. / مرفوض: تغيّرت الدفعة المعروضة في هذه النافذة (${want || 'بدون إيصال'}) منذ فتحها، ولم يتم إلغاء أي دفعة. أغلق النافذة وافتح سجل الدفعات من جديد.`);
+                    }
+                }
                 if (!order.payments || !order.payments[payload.index]) throw new Error("Payment index not found");
                 // R34 round 8 (validator 7, defect 1): a wallet-transfer row (money moved between the customer's own accounts, no cash)
                 // is never voided: a void would drop the PO money without giving it back to the source wallet (transfer in) or bring
@@ -9751,6 +10920,132 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     const tp = order.payments[payload.index];
                     throw new Error(`Refused: payment ${tp.receiptNumber || payload.index} is a wallet transfer (${Number(tp.amount) < 0 ? 'out of' : 'into'} PO ${order.internalOrderNumber}), not a cash payment; it cannot be voided - use a wallet transfer back instead.`);
                 }
+                // R36 round 3m (CALC15 G-A, LIMITS-coder-19 6A): the wallet part of a pay-from-wallet goes back to the customer whose
+                // wallet paid it, as the payment's own ledger TRANSFER names it (same payment id; a payment without one: same order and
+                // receipt, time within 1 s), not to the order's current customer (an accepted order edit can move the order to another
+                // customer after the payment). When those rows name no single existing customer and the order's rows name another
+                // customer than the current one, the current customer gets it as before and the void record says so (payerUnsure:
+                // shared/reviewMark.js marks it); nothing is guessed.
+                const vPayer = (() => {
+                    const pvP = order.payments[payload.index];
+                    const wP = Number(pvP && (pvP.walletPartLE ?? pvP.walletPart)) || 0;
+                    if (!pvP || pvP.transfer || !(wP > 0.004)) return { cust: null, unsure: false };
+                    const tP = Date.parse(pvP.date || '');
+                    const ownP = (db.ledger || []).filter(e => e && e.type === 'TRANSFER' && !e.voidOfPayment && !e.accountStatusOnly && !e.walletTransfer && e.orderId === order.id
+                        && (pvP.payId ? e.payId === pvP.payId : (!e.payId && String(e.receiptNumber || '') === String(pvP.receiptNumber || '') && Math.abs(Date.parse(e.date || '') - tP) <= 1000)));
+                    const namesP = new Set(ownP.map(e => String(e.customerName || '').trim()).filter(Boolean));
+                    const nmP = namesP.size === 1 ? Array.from(namesP)[0] : null;
+                    const custP = nmP ? ((db.customers || []).find(c => c && String(c.name || '').trim() === nmP) || null) : null;
+                    if (custP) return { cust: custP, unsure: false };
+                    const curP = String(order.customerName || '').trim();
+                    const otherP = (db.ledger || []).some(e => e && e.orderId === order.id && String(e.customerName || '').trim() && String(e.customerName || '').trim() !== curP);
+                    return { cust: null, unsure: otherP };
+                })();
+                const vPayerOther = Boolean(vPayer.cust && String(vPayer.cust.name || '').trim() !== String(order.customerName || '').trim());
+                // R36 round 3m (6A, supervisor note 2026-11-30): money a void takes back from a general wallet (surplus above the gross,
+                // paid money a cancel moved, an earlier cancel's left money, a blanket close) is taken from the customer whose general wallet
+                // the order's own automatic moves filled: the net of its ledger TRANSFER rows PO -> 'Customer X / Self' less the rows
+                // 'Customer X / Self' -> PO (reopen), per customer named on them. One such customer other than the current one: that
+                // customer; none, or only the current one: the current customer as before; more than one: 'many' (the void is refused only
+                // when it would take money back, because the rows do not say whose money that is).
+                // R36 round 3o (LIMITS-coder-21 7A, 7B): what EARLIER voids of this order already took back from each customer's general
+                // wallet (vTBv, computed below). The holder net of the order's own move rows is taken net of that, so a customer whose
+                // part an earlier void already took back no longer counts as holding it (before: a second void on the same moved order
+                // saw the old holder and was refused, or took too much from one customer).
+                let vTBv = null;
+                const vHolder = (oH, nearT) => {
+                    const curH = String((oH && oH.customerName) || '').trim();
+                    const netH = new Map();
+                    (db.ledger || []).forEach(e => {
+                        if (!e || !oH || e.type !== 'TRANSFER' || e.voidOfPayment || e.accountStatusOnly || e.walletTransfer || e.payId || e.receiptNumber) return;
+                        if (e.orderId && e.orderId !== oH.id) return;
+                        const f = String(e.fromAccount || '').trim(), t = String(e.toAccount || '').trim();
+                        const a1 = f.match(/^Customer (.+) \/ PO (.+)$/), b1 = t.match(/^Customer (.+) \/ Self$/);
+                        const a2 = f.match(/^Customer (.+) \/ Self$/), b2 = t.match(/^Customer (.+) \/ PO (.+)$/);
+                        // a move row without orderId (surplus move) names its PO number: the same order once the cancel prefix is removed
+                        const stripH = (x) => String(x || '').trim().replace(/^(rej_\d{4}-\d{2}-\d{2}_)+/, '');
+                        const poH = a1 ? a1[2] : b2 ? b2[2] : '';
+                        if (!e.orderId && stripH(poH) !== stripH(oH.internalOrderNumber)) return;
+                        if (nearT !== undefined && !(Math.abs(Date.parse(e.date || '') - nearT) <= 1000)) return; // only the moves of one request
+                        if (a1 && b1) netH.set(b1[1].trim(), r2w((netH.get(b1[1].trim()) || 0) + (Number(e.amount) || 0)));
+                        else if (a2 && b2) netH.set(a2[1].trim(), r2w((netH.get(a2[1].trim()) || 0) - (Number(e.amount) || 0)));
+                    });
+                    if (nearT === undefined && oH === order && vTBv && vTBv.sure) vTBv.by.forEach((a, nm) => netH.set(nm, r2w((netH.get(nm) || 0) - a)));
+                    const posH = Array.from(netH.entries()).filter(([, v]) => v > 0.004).map(([k]) => k);
+                    if (!posH.length || (posH.length === 1 && posH[0] === curH)) return { cust: null, many: false, amt: posH.length ? netH.get(posH[0]) : 0, cur: true };
+                    if (posH.length === 1) { const cH = (db.customers || []).find(c => c && String(c.name || '').trim() === posH[0]) || null; return { cust: cH, many: false, amt: netH.get(posH[0]) }; }
+                    return { cust: null, many: true, nets: posH.map(k => [k, netH.get(k)]) };
+                };
+                // R36 round 3o: the earlier voids' take-backs per customer. (1) REFUND rows of this order's voids out of 'Customer X / Self'
+                // (a void on a cancelled order, or of an earlier cancel's left money): exact, the row names the wallet. (2) The surplus a void
+                // took back on an order that was not cancelled writes no ledger row: from this version on the void record says per customer
+                // (genBackRule 1, genBackBy); for a record of an earlier version it is worked out by the same replay rule at the void's own
+                // time, only when that void was the FIRST void of the order that took money back (its rows were then untouched, so the
+                // earlier version's choice equals the replay). Otherwise (a later such void, a void record of an older version without
+                // its link, left money or a blanket close) 'sure' is false: nothing is guessed, a take-back from two or more holders is refused.
+                vTBv = (() => {
+                    const by = new Map(); let any = false, sure = true, rcpt = '';
+                    const add = (nm, a) => { if (!nm || !(Math.abs(Number(a) || 0) > 0.004)) return; by.set(nm, r2w((by.get(nm) || 0) + (Number(a) || 0))); any = true; };
+                    const SELF_V = /^Customer (.+) \/ Self$/;
+                    const vpsT = (Array.isArray(order.voidedPayments) ? order.voidedPayments : []).filter(Boolean);
+                    const tOf = (x) => Date.parse((x && x.voidedAt) || '');
+                    const rfAll = (db.ledger || []).filter(e => e && !e.accountStatusOnly && String(e.type || '').toUpperCase() === 'REFUND' && e.voidOfPayment && e.orderId === order.id && SELF_V.test(String(e.fromAccount || '').trim()));
+                    rfAll.forEach(e => add(String(e.fromAccount || '').trim().match(SELF_V)[1].trim(), Number(e.amount) || 0));
+                    const unsure = (v) => { sure = false; if (!rcpt) rcpt = String((v && v.receiptNumber) || '-'); };
+                    // the replay at the earlier void's own time: the payments on the order then (still there, or voided at or after it)
+                    const splitAt = (v, amt) => {
+                        if (orderFx(order) !== 1) return null;
+                        const tv = tOf(v);
+                        const allP = [
+                            ...(order.payments || []).filter(p => p && Date.parse(p.date || '') < tv).map(p => ({ a: Number(p.amount) || 0, t: Date.parse(p.date || ''), self: false, bad: Boolean(p.transfer) })),
+                            ...vpsT.filter(u => tOf(u) >= tv && Date.parse(u.date || '') < tv).map(u => ({ a: Number(u.amount) || 0, t: Date.parse(u.date || ''), self: u === v, bad: false }))
+                        ].sort((x, y) => x.t - y.t);
+                        if (!allP.some(q => q.self) || allP.some(q => q.bad || !(q.a > 0) || !Number.isFinite(q.t))) return null;
+                        for (let k = 1; k < allP.length; k++) if (allP[k].t - allP[k - 1].t <= 1000) return null;
+                        const gT = orderCommitmentGross(order);
+                        const run = (skip) => { let cum = 0; return allP.map(q => { if (skip && q.self) return 0; const s = Math.max(0, r2w(Math.min(q.a, cum + q.a - gT))); cum = r2w(cum + q.a); return s; }); };
+                        const s0 = run(false), s1 = run(true);
+                        const m = new Map();
+                        for (let k = 0; k < allP.length; k++) {
+                            const h = vHolder(order, allP[k].t);
+                            if (h.many) return null;
+                            const amtH = Number(h.amt) || 0;
+                            if (s0[k] > 0.004 ? Math.abs(amtH - s0[k]) > 0.01 : Math.abs(amtH) > 0.01) return null;
+                            const d = r2w(s0[k] - s1[k]);
+                            if (d > 0.004) {
+                                const nm = h.cust ? String(h.cust.name || '').trim() : (h.cur && amtH > 0.004 ? String(order.customerName || '').trim() : '');
+                                if (!nm) return null;
+                                m.set(nm, r2w((m.get(nm) || 0) + d));
+                            }
+                        }
+                        if (Math.abs(r2w(Array.from(m.values()).reduce((t, x) => t + x, 0)) - amt) > 0.01) return null;
+                        return Array.from(m.entries());
+                    };
+                    let earlierTook = false;
+                    vpsT.slice().sort((x, y) => tOf(x) - tOf(y)).forEach(v => {
+                        const rows = rfAll.filter(e => Math.abs(Date.parse(e.date || '') - tOf(v)) <= 1000);
+                        const sb = Number(v.surplusBackLE) || 0, lb = Number(v.leftBackLE) || 0, cb = Number(v.closeTakeBackLE) || 0;
+                        let took = rows.length > 0;
+                        if (v.genBackRule === 1) {
+                            Object.entries(v.genBackBy || {}).forEach(([nm, a]) => { if (Math.abs(Number(a) || 0) > 0.004) { add(nm, a); took = true; } });
+                        } else if (sb > 0.004 || lb > 0.004 || cb > 0.004 || rows.length) {
+                            const linked = Boolean(v.payId) || (v.cancelCreditBackLE !== undefined && v.cancelCreditBackLE !== null);
+                            const onCancelled = (Number(v.cancelCreditBackLE) || 0) > 0.004 || (rows.length > 0 && !(lb > 0.004));
+                            const rowless = onCancelled ? 0 : sb;
+                            if (!linked || lb > 0.004 || cb > 0.004 || !Number.isFinite(tOf(v))) unsure(v);
+                            else if (rowless > 0.004) {
+                                const sp = earlierTook ? null : splitAt(v, rowless);
+                                if (!sp) unsure(v); else sp.forEach(([nm, a]) => add(nm, a));
+                            }
+                            if (rowless > 0.004) took = true;
+                        }
+                        if (took) earlierTook = true;
+                    });
+                    return { by, any, sure, rcpt };
+                })();
+                const vHold = vHolder(order);
+                const accStBeforeX = new Map(); // the other customers whose wallets this void changes: their Account Status journal
+                [vPayerOther ? vPayer.cust : null, vHold.cust].forEach(c => { if (c && !accStBeforeX.has(c.name)) accStBeforeX.set(c.name, accStJournalSnapshot(db, c.name)); });
                 // R34 round 9 (validator 8, defect 1): money moved OUT of this PO by wallet transfer (the -N rows, net of transfers in)
                 // came out of the money paid in. Voiding a cash payment may not leave less paid-in money (payments without the transfer
                 // rows) than the net moved out: the PO wallet would go below zero, AR above the PO gross and the customer wallets would
@@ -9785,12 +11080,16 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                         const keepOC = Math.max(0, r2w(paidOC - r2w(delOC)));
                         const backLE = r2w(prevC - keepLE);
                         if (backLE > 0.004) {
-                            const custC = (db.customers || []).find(c => c.name === order.customerName);
-                            const inG = custC ? r2w(availableGeneralWallet(db, custC)) : 0; // R34 round 11: rule G1 (spendable general wallet)
+                            const holdC = vHolder(rootC); // R36 round 3m (6A): the customer whose general wallet the close filled
+                            const custC = holdC.cust || (db.customers || []).find(c => c.name === order.customerName);
+                            if (holdC.cust && !accStBeforeX.has(holdC.cust.name)) accStBeforeX.set(holdC.cust.name, accStJournalSnapshot(db, holdC.cust.name));
+                            // R34 round 11: rule G1 (spendable general wallet). R36 round 3g (validation 8 V8-G2, calculation check 9 A-2): the
+                            // shown general wallet, also the money on live cancelled-and-reopened STOCK- orders (moved below, before the take-back)
+                            const inG = custC ? r2w(availableGeneralWallet(db, custC) + renamedStockSpendable(db, custC, order)) : 0;
                             if (!custC || inG < backLE - 0.004) {
-                                throw new Error(`Refused: the close of blanket contract ${rootC.internalOrderNumber} moved ${prevC.toFixed(2)} L.E. to the customer general wallet; voiding payment ${pv.receiptNumber || payload.index} takes back ${backLE.toFixed(2)} L.E., but the general wallet holds only ${inG.toFixed(2)} L.E. - bring the money back to the general wallet first, then void the payment.`);
+                                throw new Error(`Refused: the close of blanket contract ${rootC.internalOrderNumber} moved ${prevC.toFixed(2)} L.E. to the customer general wallet; voiding payment ${pv.receiptNumber || payload.index} takes back ${backLE.toFixed(2)} L.E., but the general wallet holds only ${inG.toFixed(2)} L.E.${custC ? stockPartText(db, custC, order) : ''} - bring the money back to the general wallet first, then void the payment.`);
                             }
-                            closedTakeBack = { rootC, custC, backLE, keepLE, keepOC };
+                            closedTakeBack = { rootC, custC, backLE, keepLE, keepOC, many: holdC.many };
                         }
                     }
                 }
@@ -9934,25 +11233,163 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     return { smPlan, pv, pvLE, w, c, isCash, rejected, movedPath, movedOC, movedLE, creditOC, creditLE, leftOC, leftLE, backSOC, backSLE, keepSOC, keepSLE, fromC, fromL, perPay, shareLE,
                         fromCOC: ocOf(fromC, creditLE, creditOC), fromLOC: ocOf(fromL, leftLE, leftOC), refundLE };
                 })();
+                let vNeedG = 0, vBackToG = 0;
                 {
                     const vp = vPlan;
                     // general wallet money the void takes: on a cancelled PO the larger of the surplus step and the whole cash part (the
                     // surplus is taken first, the rest of the cash part after it); otherwise the surplus plus the spent credit of an earlier cancel
                     const needG = vp.movedPath ? r2w(Math.max(vp.backSLE, vp.refundLE)) : r2w(vp.backSLE + vp.fromL);
+                    vNeedG = needG;
                     // the wallet part of a pay-from-wallet payment (not on a cancelled PO) goes back to the wallet bucket(s) it came from
                     // in the same void, so its general-wallet share counts as held money.
                     let backToG = 0;
-                    if (needG > 0.004 && !vp.movedPath && vp.w > 0.004) {
+                    if (needG > 0.004 && !vp.movedPath && vp.w > 0.004 && (vPayerOther ? vPayer.cust : null) === (vHold.cust || null)) {
                         const pvG = vp.pv;
                         const bkR = (pvG.walletBuckets && typeof pvG.walletBuckets === 'object' && Object.keys(pvG.walletBuckets).length) ? pvG.walletBuckets : { [SELF_WALLET_KEY]: vp.w };
                         const sumR = Object.values(bkR).reduce((t, v) => t + (Number(v) || 0), 0) || vp.w;
                         backToG = r2w(vp.w * (Number(bkR[SELF_WALLET_KEY]) || 0) / sumR);
                     }
-                    if (needG > 0.004) {
-                        const custG = (db.customers || []).find(c => c.name === order.customerName);
+                    vBackToG = backToG;
+                    // R36 round 3m (6A): the wallet part goes back to the paying customer, but money this void takes back from a general
+                    // wallet (surplus, earlier cancel credit, blanket close) is taken from the order's current customer. When both happen on an
+                    // order that moved to another customer after the payment, the void is refused (no wallet goes wrong); moving the order back
+                    // to the paying customer first lets the void run as on an order that never moved.
+                    // two or more customers hold this order's moved money: a take-back that is only surplus and fits the surplus that the
+                    // voided payment's OWN request moved is taken from the customer that move credited (the payment's own surplus)
+                    // R36 round 3o (LIMITS-coder-21 7B): not after an earlier void took money back from this order's holders: the payment's
+                    // own surplus row then still shows what it moved at payment time, not what it holds now (the replay below decides)
+                    if (vHold.many && needG > 0.004 && !vp.movedPath && !(vp.fromL > 0.004) && !(vTBv && vTBv.any)) {
+                        const ownS = vHolder(order, Date.parse(vp.pv.date || ''));
+                        if (!ownS.many && (ownS.cust || ownS.cur) && Number(ownS.amt) >= needG - 0.004) {
+                            vHold.many = false; vHold.cust = ownS.cust;
+                            if (ownS.cust && !accStBeforeX.has(ownS.cust.name)) accStBeforeX.set(ownS.cust.name, accStJournalSnapshot(db, ownS.cust.name));
+                            backToG = (vPayerOther ? vPayer.cust : null) === (vHold.cust || null) && vp.w > 0.004 ? (() => { const bkR = (vp.pv.walletBuckets && typeof vp.pv.walletBuckets === 'object' && Object.keys(vp.pv.walletBuckets).length) ? vp.pv.walletBuckets : { [SELF_WALLET_KEY]: vp.w }; const sumR = Object.values(bkR).reduce((t, v) => t + (Number(v) || 0), 0) || vp.w; return r2w(vp.w * (Number(bkR[SELF_WALLET_KEY]) || 0) / sumR); })() : 0;
+                            vBackToG = backToG;
+                        } else if (Math.abs(r2w(vHold.nets.reduce((t, [, a]) => t + a, 0)) - needG) <= 0.004) {
+                            // the void takes back ALL the moved money of the order: each customer gives back what the order's moves gave it
+                            const tgtW = vPayerOther ? String(vPayer.cust.name || '').trim() : String(order.customerName || '').trim();
+                            const bkS = (vp.pv.walletBuckets && typeof vp.pv.walletBuckets === 'object' && Object.keys(vp.pv.walletBuckets).length) ? vp.pv.walletBuckets : { [SELF_WALLET_KEY]: vp.w };
+                            const sumS = Object.values(bkS).reduce((t, v) => t + (Number(v) || 0), 0) || vp.w;
+                            const backS = vp.w > 0.004 ? r2w(vp.w * (Number(bkS[SELF_WALLET_KEY]) || 0) / sumS) : 0;
+                            const split = vHold.nets.map(([nm, a]) => [(db.customers || []).find(c => c && String(c.name || '').trim() === nm) || null, a]);
+                            split.forEach(([cS, a]) => {
+                                if (!cS) throw new Error(`Refused: voiding payment ${vp.pv.receiptNumber || payload.index} of PO ${order.internalOrderNumber} takes back ${a.toFixed(2)} L.E. from a customer general wallet whose customer no longer exists. Nothing was voided.`);
+                                const inS = r2w(availableGeneralWallet(db, cS) + (String(cS.name || '').trim() === tgtW ? backS : 0) + renamedStockSpendable(db, cS, order));
+                                if (inS < a - 0.004) throw new Error(`Refused: voiding payment ${vp.pv.receiptNumber || payload.index} of PO ${order.internalOrderNumber} takes back ${a.toFixed(2)} L.E. of the PO surplus from the general wallet of customer ${cS.name}, but it holds only ${inS.toFixed(2)} L.E. Nothing was voided.`);
+                                if (!accStBeforeX.has(cS.name)) accStBeforeX.set(cS.name, accStJournalSnapshot(db, cS.name));
+                            });
+                            vHold.many = false; vHold.cust = null; vHold.split = split;
+                        }
+                    }
+                    // R36 round 3n (LIMITS-coder-20 7A; supervisor decision 2026-11-30 04:55, DEVELOPMENT.md round 3n): two or more customers
+                    // hold this order's moved money (it was moved to another customer). The void is undone as if the voided payment had never
+                    // been made: the order's payments are replayed in time order against the gross; each payment's surplus row (written by the
+                    // same request, within 1 s, naming the customer whose general wallet received it) gives back what that payment no longer
+                    // moves (the voided payment's own surplus in full, a later payment's surplus down to what it still holds above the gross),
+                    // and on a cancelled order the rest of the cash part comes from the customer the cancel credited. Taken only when the
+                    // order's own rows tie every part to one customer: replay surplus = stored surplus = the rows of each payment, the cancel
+                    // credit = the rows of one customer, the parts add up to what the void takes back. Otherwise the refusal below stays.
+                    // R36 round 3o (LIMITS-coder-21 7A, 7B): the refusal below says WHY the replay could not tie the money (rpWhy)
+                    let rpWhy = '';
+                    if (vHold.many && needG > 0.004) {
+                        if (vTBv && vTBv.any && !vTBv.sure) rpWhy = `an earlier void of this order (receipt ${vTBv.rcpt}) took money back from customer general wallets and its record does not say how much came from which customer`;
+                        else if (vp.fromL > 0.004 || vp.leftLE > 0.004 || vp.perPay || vp.smPlan) rpWhy = 'money that an earlier cancel of this order left in a customer general wallet is involved';
+                        else if (closedTakeBack || order.blanketOrder || order.blanketContractId) rpWhy = 'the order is a blanket contract or a call-off';
+                        else if (orderFx(order) !== 1) rpWhy = 'the order is in a foreign currency';
+                        else if (vp.movedPath && vp.w > 0.004) rpWhy = 'the payment was paid (partly) from a customer wallet and the order is cancelled';
+                    }
+                    if (vHold.many && needG > 0.004 && !rpWhy) {
+                        const tbAny = Boolean(vTBv && vTBv.any);
+                        const WHY_ROWS = "a payment's own surplus row does not match what the order's payments give it";
+                        const rp = (() => {
+                            const ps = (order.payments || []).map((x, i) => ({ x, i, t: Date.parse((x && x.date) || '') }));
+                            if (ps.some(q => !q.x || q.x.transfer || !(Number(q.x.amount) > 0) || !Number.isFinite(q.t))) { rpWhy = 'a payment of this order is a wallet transfer'; return null; }
+                            const sorted = ps.slice().sort((a, b) => (a.t - b.t) || (a.i - b.i));
+                            for (let k = 1; k < sorted.length; k++) if (sorted[k].t - sorted[k - 1].t <= 1000) { rpWhy = 'two payments of this order were recorded within 1 second of each other, so their rows cannot be told apart'; return null; }
+                            const grossR = orderCommitmentGross(order);
+                            const surOf = (skip) => {
+                                let cum = 0; const m = new Map();
+                                sorted.forEach(q => {
+                                    if (q.i === skip) { m.set(q.i, 0); return; }
+                                    const a = Number(q.x.amount) || 0;
+                                    m.set(q.i, Math.max(0, r2w(Math.min(a, cum + a - grossR)))); cum = r2w(cum + a);
+                                });
+                                return m;
+                            };
+                            const s0 = surOf(-1), s1 = surOf(payload.index);
+                            const curN = String(order.customerName || '').trim();
+                            const holderS = new Map(), surBy = new Map();
+                            let sumS = 0;
+                            for (const q of sorted) {
+                                const s = s0.get(q.i);
+                                const h = vHolder(order, q.t);
+                                if (h.many) { rpWhy = 'the surplus rows of one payment name more than one customer'; return null; }
+                                const amtH = Number(h.amt) || 0;
+                                // after an earlier void the row still shows what the payment moved then; what it holds now can only be less
+                                if (s > 0.004) {
+                                    const nm = h.cust ? String(h.cust.name || '').trim() : (h.cur && amtH > 0.004 ? curN : '');
+                                    if (!nm || (tbAny ? amtH < s - 0.01 : Math.abs(amtH - s) > 0.01)) { rpWhy = WHY_ROWS; return null; }
+                                    holderS.set(q.i, nm); surBy.set(nm, r2w((surBy.get(nm) || 0) + s));
+                                } else if (Math.abs(amtH) > 0.01 && !tbAny) { rpWhy = WHY_ROWS; return null; }
+                                sumS = r2w(sumS + s);
+                            }
+                            if (Math.abs(sumS - (Number(order.surplusMovedToWallet) || 0)) > 0.01) { rpWhy = 'the surplus the order records does not match its payments'; return null; }
+                            const nets = new Map(vHold.nets || []);
+                            const credBy = new Map();
+                            for (const nm of new Set([...nets.keys(), ...surBy.keys()])) {
+                                const c = r2w((nets.get(nm) || 0) - (surBy.get(nm) || 0));
+                                if (c < -0.01) { rpWhy = 'a customer holds less of this order\'s money than its payments\' surplus'; return null; }
+                                if (c > 0.004) credBy.set(nm, c);
+                            }
+                            const credT = r2w(Array.from(credBy.values()).reduce((t, v) => t + v, 0));
+                            if (vp.rejected ? Math.abs(credT - (Number(vp.creditLE) || 0)) > 0.01 : credT > 0.01) { rpWhy = vp.rejected ? 'the paid money the cancel moved is not tied to one customer' : 'a customer holds money of this order that no payment\'s surplus explains'; return null; }
+                            const surM = new Map();
+                            sorted.forEach(q => { const d = r2w(s0.get(q.i) - s1.get(q.i)); if (d > 0.004) surM.set(holderS.get(q.i), r2w((surM.get(holderS.get(q.i)) || 0) + d)); });
+                            const sur = Array.from(surM.entries());
+                            if (Math.abs(r2w(sur.reduce((t, [, a]) => t + a, 0)) - (Number(vp.backSLE) || 0)) > 0.01) { rpWhy = 'the parts do not add up to what the void takes back'; return null; }
+                            const restT = r2w(needG - (Number(vp.backSLE) || 0));
+                            let rest = [];
+                            if (restT > 0.004) {
+                                if (!vp.movedPath || credBy.size !== 1) { rpWhy = 'the paid money the cancel moved is not tied to one customer'; return null; }
+                                const [cn, ca] = Array.from(credBy.entries())[0];
+                                const paidAfter = r2w(sorted.filter(q => q.i !== payload.index).reduce((t, q) => t + (Number(q.x.amount) || 0), 0));
+                                const credAfter = r2w(paidAfter - Array.from(s1.values()).reduce((t, v) => t + v, 0));
+                                if (Math.abs(r2w(ca - credAfter) - restT) > 0.01 || restT > ca + 0.004) { rpWhy = 'the parts do not add up to what the void takes back'; return null; }
+                                rest = [[cn, restT]];
+                            }
+                            return { sur, rest };
+                        })();
+                        if (rp) {
+                            const tgtR = vPayerOther ? String(vPayer.cust.name || '').trim() : String(order.customerName || '').trim();
+                            const bkRp = (vp.pv.walletBuckets && typeof vp.pv.walletBuckets === 'object' && Object.keys(vp.pv.walletBuckets).length) ? vp.pv.walletBuckets : { [SELF_WALLET_KEY]: vp.w };
+                            const sumRp = Object.values(bkRp).reduce((t, v) => t + (Number(v) || 0), 0) || vp.w;
+                            const backRp = (!vp.movedPath && vp.w > 0.004) ? r2w(vp.w * (Number(bkRp[SELF_WALLET_KEY]) || 0) / sumRp) : 0;
+                            const needBy = new Map();
+                            [...rp.sur, ...rp.rest].forEach(([nm, a]) => needBy.set(nm, r2w((needBy.get(nm) || 0) + a)));
+                            const custOf = (nm) => (db.customers || []).find(c => c && String(c.name || '').trim() === nm) || null;
+                            needBy.forEach((a, nm) => {
+                                const cR = custOf(nm);
+                                const inR = cR ? r2w(availableGeneralWallet(db, cR) + (nm === tgtR ? backRp : 0) + renamedStockSpendable(db, cR, order)) : 0;
+                                if (!cR || inR < a - 0.004) throw new Error(`Refused: voiding payment ${vp.pv.receiptNumber || payload.index} of PO ${order.internalOrderNumber} takes back ${a.toFixed(2)} L.E. from the general wallet of customer ${nm} (this order's own rows put that money there), but that wallet holds only ${Math.max(0, inR).toFixed(2)} L.E. now. Nothing was voided. Add the missing money to that wallet first, or ask finance to correct the payment another way.`);
+                                if (!accStBeforeX.has(cR.name)) accStBeforeX.set(cR.name, accStJournalSnapshot(db, cR.name));
+                            });
+                            vHold.many = false; vHold.cust = null; vHold.replay = true;
+                            vHold.split = rp.sur.map(([nm, a]) => [custOf(nm), a]);
+                            vHold.splitRest = rp.rest.map(([nm, a]) => [custOf(nm), a]);
+                            vHold.byName = Array.from(needBy.entries());
+                        }
+                    }
+                    if ((vHold.many && needG > 0.004) || (closedTakeBack && closedTakeBack.many)) {
+                        throw new Error(`Refused: voiding payment ${vp.pv.receiptNumber || payload.index} of PO ${order.internalOrderNumber} takes back ${r2w(needG + (closedTakeBack ? closedTakeBack.backLE : 0)).toFixed(2)} L.E. from a customer general wallet, but this order moved money to the general wallets of more than one customer (it was moved to another customer), so its rows do not say whose money that is${rpWhy ? ` - ${rpWhy}` : ''}. Nothing was voided. Move the order back to the customer that holds that money, or ask finance to settle it with a wallet transfer first.`);
+                    }
+                    if (needG > 0.004 && !vHold.split) {
+                        const custG = vHold.cust || (db.customers || []).find(c => c.name === order.customerName); // R36 round 3m (6A)
                         // R34 round 11 (validator 10, defect 4): the general wallet the void can take back from is the spendable one (rule G1:
                         // stored general bucket minus the company costs linked to no PO), as for refund and pay-from-wallet.
-                        const inGG = custG ? r2w(availableGeneralWallet(db, custG) + backToG) : 0;
+                        // R36 round 3g (validation 8 V8-G2, calculation check 9 A-2; supervisor decision 2026-11-29): the shown general
+                        // wallet counts, also the money on the customer's live cancelled-and-reopened STOCK- orders (moved below, before the
+                        // take-back, by the same automatic move as the spend routes)
+                        const inGG = custG ? r2w(availableGeneralWallet(db, custG) + backToG + renamedStockSpendable(db, custG, order)) : 0;
                         if (!custG || inGG < needG - 0.004) {
                             // v1.0001221 (G5) / v1.0001222 (validator 16 G5): the text names what the void takes back; when it takes more than one
                             // part (surplus, this payment's share of an earlier cancel, this cancel's credit) each part is named with its amount,
@@ -9968,9 +11405,47 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                             if (!vp.perPay) addWhy(vp.fromL, TXT_L);
                             addWhy(leftN, vp.rejected ? TXT_C : TXT_L);
                             const why = parts.length > 1 ? parts.map(([a, t]) => `${a.toFixed(2)} L.E. of ${t}`) : parts.map(([, t]) => t);
-                            throw new Error(`Refused: voiding payment ${vp.pv.receiptNumber || payload.index} of PO ${order.internalOrderNumber} takes back ${needG.toFixed(2)} L.E. from the customer general wallet (${why.join('; ')}), but the general wallet holds only ${inGG.toFixed(2)} L.E. - bring the money back to the general wallet first, then void the payment.`);
+                            throw new Error(`Refused: voiding payment ${vp.pv.receiptNumber || payload.index} of PO ${order.internalOrderNumber} takes back ${needG.toFixed(2)} L.E. from the customer general wallet (${why.join('; ')}), but the general wallet holds only ${inGG.toFixed(2)} L.E.${custG ? stockPartText(db, custG, order) : ''} - bring the money back to the general wallet first, then void the payment.`);
                         }
                     }
+                }
+                // R36 round 3g (V8-G2 / A-2): every check passed; the part of the take-backs (close overpayment, surplus, a cancel's paid money,
+                // an earlier cancel's left money) that the stored general bucket does not hold is moved into it first from the customer's live
+                // cancelled-and-reopened STOCK- orders (oldest first; no cash, dated now, logged on both orders and the customer)
+                // R36 round 3q (LIMITS-coder-23 7B; supervisor decision 2026-11-30 08:17 (2)): on a cancelled order (movedPath) the wallet part
+                // of a pay-from-wallet payment sits in the general wallet that the cancel credited. When that is not the wallet of the customer
+                // who paid (the order was moved to another customer before the cancel), the void gives the wallet part back to the payer's
+                // wallet (the buckets the payment used) and takes it from the general wallet the cancel credited, with its own ledger TRANSFER
+                // (Account Status, the statement info lines and the operations log read it). Payer: the payment's own TRANSFER (vPayer, by
+                // payment id); holder: the order's own move rows (vHold). If either is not certain, or the holder's wallet no longer holds the
+                // money, the void is refused and nothing changes. Payer = holder (an order never moved, or moved after the cancel): unchanged.
+                let vWalletBack = null;
+                if (vPlan.movedPath && vPlan.w > 0.004) {
+                    const vpW = vPlan;
+                    const rcW = vpW.pv.receiptNumber || payload.index;
+                    const curNmW = String(order.customerName || '').trim();
+                    const holdW = vHold.cust || ((!vHold.many && vHold.cur && Number(vHold.amt) > 0.004) ? ((db.customers || []).find(c => c && String(c.name || '').trim() === curNmW) || null) : null);
+                    const payNmW = vPayer.cust ? String(vPayer.cust.name || '').trim() : '';
+                    const holdNmW = holdW ? String(holdW.name || '').trim() : '';
+                    const wGenW = r2w(Math.min(vpW.w, Math.max(0, r2w(vpW.backSLE + vpW.fromC + vpW.fromL - vpW.refundLE))));
+                    const untiedW = (why) => new Error(`Refused: voiding payment ${rcW} of PO ${order.internalOrderNumber} gives back ${vpW.w.toFixed(2)} L.E. that was paid from a customer wallet on this cancelled order, but the order's rows do not say for certain ${why}. Nothing was voided.`);
+                    const sameW = payNmW ? (holdNmW && payNmW === holdNmW) : (!vPayer.unsure && !vHold.many && (!holdNmW || holdNmW === curNmW));
+                    if (!sameW) {
+                        if (!payNmW) throw untiedW("which customer's wallet paid it");
+                        if (!holdW || vHold.many || vHold.split) throw untiedW("which customer's general wallet the cancel credited");
+                        if (wGenW < vpW.w - 0.004 || Number(vHold.amt) < wGenW - 0.01) throw untiedW('where the wallet part is now');
+                        const needW = r2w(vNeedG + wGenW);
+                        const inW = r2w(availableGeneralWallet(db, holdW) + renamedStockSpendable(db, holdW, order));
+                        if (inW < needW - 0.004) throw new Error(`Refused: voiding payment ${rcW} of PO ${order.internalOrderNumber} takes back ${needW.toFixed(2)} L.E. from the general wallet of customer ${holdNmW} (this order's own rows put that money there), but that wallet holds only ${Math.max(0, inW).toFixed(2)} L.E. now. Nothing was voided.`);
+                        vWalletBack = { from: holdW, to: vPayer.cust, amt: wGenW };
+                        [holdW, vPayer.cust].forEach(c => { if (c && String(c.name || '').trim() !== curNmW && !accStBeforeX.has(c.name)) accStBeforeX.set(c.name, accStJournalSnapshot(db, c.name)); });
+                    }
+                }
+                {
+                    const custM = vHold.cust || (db.customers || []).find(c => c.name === order.customerName); // R36 round 3m (6A)
+                    const needM = r2w((closedTakeBack ? closedTakeBack.backLE : 0) + vNeedG - vBackToG + (vWalletBack ? vWalletBack.amt : 0));
+                    const availM = custM ? r2w(availableGeneralWallet(db, custM)) : 0;
+                    if (custM && needM > 0.004 && availM < needM - 0.004) moveRenamedStockMoneyToGeneral(db, custM, r2w(needM - availM), user, `the void of payment ${order.payments[payload.index].receiptNumber || payload.index} of PO ${order.internalOrderNumber}`, order);
                 }
                 const [removed] = order.payments.splice(payload.index, 1);
                 // R35 round 2 (validator 1 G1): the voided payment is kept as dated metadata (server-owned, no money figure reads it), so
@@ -9984,14 +11459,23 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 const poBeforeVoid = poWalletOf();
                 order.payments.splice(payload.index, 1);
                 order.voidedPayments = Array.isArray(order.voidedPayments) ? order.voidedPayments : [];
-                order.voidedPayments.push({ receiptNumber: removed.receiptNumber || null, date: removed.date || order.orderDate || null, memo: removed.memo || null, amount: Number(removed.amount) || 0, amountLE: r2w(vPlan.pvLE), cashLE: r2w(vPlan.c), walletLE: r2w(vPlan.w), voidedAt: new Date().toISOString(), user, reason: payload.reason || 'Correction' });
+                order.voidedPayments.push({ receiptNumber: removed.receiptNumber || null, date: removed.date || order.orderDate || null, memo: removed.memo || null, amount: Number(removed.amount) || 0, amountLE: r2w(vPlan.pvLE), cashLE: r2w(vPlan.c), walletLE: r2w(vPlan.w), voidedAt: new Date().toISOString(), user, reason: payload.reason || 'Correction', surplusBackLE: 0, cancelCreditBackLE: 0, leftBackLE: 0, idRule: 1, ...(removed.payId ? { payId: removed.payId } : {}), ...(removed.walletBuckets && typeof removed.walletBuckets === 'object' && Object.keys(removed.walletBuckets).length ? { payBuckets: { ...removed.walletBuckets } } : {}) }); // R36 round 2: surplusBackLE / closeTakeBackLE set below; round 3 fix (C3-G1): cancelCreditBackLE too; round 3c (V4-G1): leftBackLE too
+                // R36 round 3o (LIMITS-coder-21 7A, 7B): the general-wallet money this void takes back WITHOUT a ledger row of its own (the
+                // surplus step outside a cancelled order, a blanket close take-back), per customer, kept on the void record (genBackRule 1,
+                // genBackBy). A later void of the same order reads it to know what each customer still holds of this order's money.
+                const vGenBy = {};
+                { const vpG = order.voidedPayments[order.voidedPayments.length - 1]; if (vpG) { vpG.genBackRule = 1; vpG.genBackBy = vGenBy; } }
+                const genAdd = (cG, a) => { const nm = String((cG && cG.name) || '').trim(); if (!nm || !(Math.abs(Number(a) || 0) > 0.004)) return; vGenBy[nm] = r2w((Number(vGenBy[nm]) || 0) + (Number(a) || 0)); };
                 if (closedTakeBack) {
                     const { rootC, custC, backLE, keepLE, keepOC } = closedTakeBack;
                     custC.walletBalances = custC.walletBalances || {};
                     custC.walletBalances[SELF_WALLET_KEY] = r2w((Number(custC.walletBalances[SELF_WALLET_KEY]) || 0) - backLE);
                     custC.walletBalance = r2w((Number(custC.walletBalance) || 0) - backLE);
+                    genAdd(custC, backLE);
                     rootC.surplusMovedToWallet = keepOC;
                     rootC.surplusMovedToWalletLE = keepLE;
+                    // R36 round 2 (calc G1): the close overpayment this void took back, dated by the void (customer statement row)
+                    { const vpC = order.voidedPayments[order.voidedPayments.length - 1]; if (vpC) { vpC.closeTakeBackLE = r2w(backLE); vpC.closeRootId = rootC.id; } }
                     const msgC = `Payment voided on closed blanket contract ${rootC.internalOrderNumber}${order !== rootC ? ` (call-off ${order.internalOrderNumber})` : ''}: ${backLE.toFixed(2)} L.E. of the close overpayment taken back from the customer general wallet.`;
                     order.logs.push(createAuditLog(msgC, order.status, user));
                     if (order !== rootC) { rootC.logs = rootC.logs || []; rootC.logs.push(createAuditLog(msgC, rootC.status, user)); }
@@ -10000,16 +11484,21 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 const curVd = order.currency && order.currency !== 'L.E.' ? order.currency : 'L.E.';
                 order.logs.push(createAuditLog(`Payment of ${(Number(removed.amount) || 0).toLocaleString()} ${curVd}${curVd !== 'L.E.' ? ` (${vPlan.pvLE.toFixed(2)} L.E.)` : ''} VOIDED: ${payload.reason || 'Correction'}`, order.status, user));
                 const custV = (db.customers || []).find(c => c.name === order.customerName);
-                const takeGeneral = (amt) => {
-                    if (!custV || Math.abs(amt) <= 0.004) return;
-                    custV.walletBalances = custV.walletBalances || {};
-                    custV.walletBalances[SELF_WALLET_KEY] = r2w((Number(custV.walletBalances[SELF_WALLET_KEY]) || 0) - amt);
-                    custV.walletBalance = r2w((Number(custV.walletBalance) || 0) - amt); // R34 round 3 (item 3): stored total follows the bucket
+                const custT = (vHold.cust || custV); // R36 round 3m (6A): the customer whose general wallet holds the money taken back
+                const takeGeneral = (amt, cuT) => {
+                    const cT = cuT || custT;
+                    if (!cT || Math.abs(amt) <= 0.004) return;
+                    cT.walletBalances = cT.walletBalances || {};
+                    cT.walletBalances[SELF_WALLET_KEY] = r2w((Number(cT.walletBalances[SELF_WALLET_KEY]) || 0) - amt);
+                    cT.walletBalance = r2w((Number(cT.walletBalance) || 0) - amt); // R34 round 3 (item 3): stored total follows the bucket
                 };
                 // R30 (2026-10-22): voiding a payment also takes back the part of it that had been moved to the customer general wallet as surplus; a fully paid PO that is no longer fully paid leaves WAITING_GOVE.
                 // R34 round 5 (item 4): in L.E. the surplus kept is what the PO still holds above its gross in L.E.
-                if (vPlan.backSOC > 0.004 && custV) {
-                    takeGeneral(vPlan.backSLE);
+                if (vPlan.backSOC > 0.004 && custT) {
+                    if (vHold.split) vHold.split.forEach(([cS, a]) => takeGeneral(a, cS)); else takeGeneral(vPlan.backSLE); // R36 round 3m (6A)
+                    if (!vPlan.movedPath) { if (vHold.split) vHold.split.forEach(([cS, a]) => genAdd(cS || custT, a)); else genAdd(custT, vPlan.backSLE); } // R36 round 3o
+                    // R36 round 2 (calc G1): the surplus this void took back from the general wallet, dated by the void (customer statement row)
+                    { const vpS = order.voidedPayments[order.voidedPayments.length - 1]; if (vpS) vpS.surplusBackLE = r2w((Number(vpS.surplusBackLE) || 0) + vPlan.backSLE); }
                     order.surplusMovedToWallet = vPlan.keepSOC;
                     order.surplusMovedToWalletLE = vPlan.keepSLE;
                     order.logs.push(createAuditLog(`Payment voided: ${vPlan.backSOC.toFixed(2)} ${curVd}${curVd !== 'L.E.' ? ` (${vPlan.backSLE.toFixed(2)} L.E.)` : ''} of the surplus taken back from the customer general wallet.`, order.status, user));
@@ -10022,13 +11511,22 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     order.surplusAtSpreadLE = r2w(Math.min(Number(order.surplusAtSpreadLE ?? order.surplusAtSpread) || 0, Number(order.surplusMovedToWalletLE ?? order.surplusMovedToWallet) || 0));
                 }
                 // the paid money of a cancel that the void takes off the order's markers (b: this cancel, c: an earlier one)
-                if ((vPlan.fromC > 0.004 || vPlan.fromL > 0.004) && custV) {
+                if ((vPlan.fromC > 0.004 || vPlan.fromL > 0.004) && custT) {
                     order.paymentMovedToWallet = r2w(vPlan.movedOC - vPlan.fromCOC - vPlan.fromLOC);
                     order.paymentMovedToWalletLE = Math.max(0, r2w(vPlan.movedLE - vPlan.fromC - vPlan.fromL));
                     if (vPlan.rejected) {
                         order.paymentMovedByCancel = Math.max(0, r2w(vPlan.creditOC - vPlan.fromCOC));
                         order.paymentMovedByCancelLE = Math.max(0, r2w(vPlan.creditLE - vPlan.fromC));
+                        // R36 round 3 fix (calculation validation 3, C3-G1): what this void took back of the cancel's credit, dated by the
+                        // void (customer statement: the cancel day keeps what the cancel moved, the void date takes this part off)
+                        const vpK = order.voidedPayments[order.voidedPayments.length - 1];
+                        if (vpK) vpK.cancelCreditBackLE = r2w(Math.max(0, Math.min(vPlan.fromC, vPlan.creditLE)));
                     }
+                    // R36 round 3c fix (validation 4, V4-G1 / CALC4-G1): what this void took back of the paid money an EARLIER cancel left
+                    // in the customer general wallet (spent or refunded there, so the reopen could not take it back), dated by the void
+                    // (customer statement: one row on the void date; the reopen row already kept that part off the order)
+                    const vpL = order.voidedPayments[order.voidedPayments.length - 1];
+                    if (vpL) vpL.leftBackLE = r2w(Math.max(0, vPlan.fromL));
                 }
                 // v1.0001222 (validator 16 G3b): a share of the voided payment that the void did not take stays off the order; it moves to
                 // the remaining payments so the shares still add up to the left-over. v1.0001223 (validator 17 G3c): the surplus step now
@@ -10045,19 +11543,38 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 const walletPartLEV = vPlan.w;
                 const cashPartLEV = vPlan.c;
                 // R21 (C13): a voided cash payment needs a reversing ledger entry (bank back to the order account).
-                if (vPlan.movedPath && custV) {
+                if (vPlan.movedPath && custT) {
                     // R24 (C17): the paid amount of this cancelled order already sits in the customer general wallet; voiding it
                     // refunds the customer from that credit (wallet -> Bank, REFUND, no P&L) instead of reversing a bank-to-order entry.
                     // Round 7: only the CASH part is refunded (in L.E.); the wallet part simply stays in the general wallet.
                     // v1.0001221 (G4): the surplus step above already took its part; the rest of the cash part is taken here, and the REFUND
                     // row states the whole cash part refunded.
-                    takeGeneral(r2w(vPlan.refundLE - vPlan.backSLE));
+                    if (vHold.splitRest) vHold.splitRest.forEach(([cS, aS]) => takeGeneral(aS, cS)); else takeGeneral(r2w(vPlan.refundLE - vPlan.backSLE)); // R36 round 3n (7A): the rest from the customer the cancel credited
                     if (vPlan.refundLE > 0.004) ledgerPush(db, { type: 'REFUND', amount: vPlan.refundLE, description: `Payment VOIDED (cancelled PO ${order.internalOrderNumber}): refunded from customer general wallet - ${payload.reason || 'Correction'}`, category: 'Customer Refunds', voidOfPayment: true, fromAccount: acctLabel(order.customerName, 'SELF', 'Self'), toAccount: 'Bank Account', customerName: order.customerName, orderId: order.id, poNumber: order.internalOrderNumber }, user);
+                    // R36 round 3q (7B): the wallet part back to the payer's wallet, out of the general wallet the cancel credited (planned above)
+                    if (vWalletBack) {
+                        const { from: cFW, to: cPW, amt: aWW } = vWalletBack;
+                        takeGeneral(aWW, cFW);
+                        cPW.walletBalances = cPW.walletBalances || {};
+                        const bkWW = (removed.walletBuckets && typeof removed.walletBuckets === 'object' && Object.keys(removed.walletBuckets).length) ? removed.walletBuckets : { [SELF_WALLET_KEY]: aWW };
+                        const bkSumWW = Object.values(bkWW).reduce((t, v) => t + (Number(v) || 0), 0) || aWW;
+                        let restWW = aWW;
+                        const keysWW = Object.keys(bkWW);
+                        keysWW.forEach((k, i) => {
+                            const part = i === keysWW.length - 1 ? restWW : r2w(aWW * (Number(bkWW[k]) || 0) / bkSumWW);
+                            restWW = r2w(restWW - part);
+                            cPW.walletBalances[k] = r2w((Number(cPW.walletBalances[k]) || 0) + part);
+                        });
+                        cPW.walletBalance = r2w((Number(cPW.walletBalance) || 0) + aWW);
+                        genAdd(cFW, aWW);
+                        ledgerPush(db, { type: 'TRANSFER', amount: aWW, description: `Payment VOIDED: wallet part of ${removed.receiptNumber || ''} returned from PO ${order.internalOrderNumber} to the wallet of customer ${cPW.name} that paid it, taken from the general wallet of customer ${cFW.name} that the cancel credited - ${(payload && payload.reason) || 'Correction'}`, category: 'Account Transfer', voidOfPayment: true, ...(removed.payId ? { payId: removed.payId } : {}), walletTransfer: true, fromAccount: `Customer ${cFW.name} / Self`, toAccount: `Customer ${cPW.name} / Self`, customerName: cPW.name }, user);
+                        order.logs.push(createAuditLog(`Payment voided: ${aWW.toFixed(2)} L.E. of it was paid from the wallet of customer ${cPW.name}; it went back to that wallet, taken from the general wallet of customer ${cFW.name} that the cancel credited.`, order.status, user));
+                    }
                     const restC = r2w(cashPartLEV - vPlan.refundLE);
                     if (restC > 0.004) ledgerPush(db, { type: 'DEDUCTION', amount: restC, description: `Payment VOIDED: ${order.customerName} - PO ${order.internalOrderNumber} - ${payload.reason || 'Correction'}${fxVd !== 1 ? ` (${(restC / fxVd).toFixed(2)} ${order.currency} at rate ${fxVd})` : ''}`, category: 'Customer Payment Reversal', fromAccount: 'Bank Account', toAccount: acctLabel(order.customerName, 'ORDER', order.internalOrderNumber), customerName: order.customerName, orderId: order.id, poNumber: order.internalOrderNumber, voidOfPayment: true }, user);
                 } else if (!removed.transfer && Number(removed.amount) > 0) {
                     if (walletPartLEV > 0.004) {
-                        const custR = custV;
+                        const custR = vPayerOther ? vPayer.cust : custV; // R36 round 3m (6A): the customer whose wallet paid
                         if (custR) {
                             custR.walletBalances = custR.walletBalances || {};
                             const bk = (removed.walletBuckets && typeof removed.walletBuckets === 'object' && Object.keys(removed.walletBuckets).length) ? removed.walletBuckets : { [SELF_WALLET_KEY]: walletPartLEV };
@@ -10070,23 +11587,61 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                                 custR.walletBalances[k] = Math.round(((Number(custR.walletBalances[k]) || 0) + part) * 100) / 100;
                             });
                             custR.walletBalance = Math.round(((Number(custR.walletBalance) || 0) + walletPartLEV) * 100) / 100;
-                            ledgerPush(db, { type: 'TRANSFER', amount: walletPartLEV, description: `Payment VOIDED: wallet part of ${removed.receiptNumber || 'the payment'} returned from PO ${order.internalOrderNumber} to the customer wallet - ${payload.reason || 'Correction'}`, category: 'Account Transfer', voidOfPayment: true, walletTransfer: true, fromAccount: acctLabel(order.customerName, 'ORDER', order.internalOrderNumber), toAccount: acctLabel(order.customerName, 'SELF', 'Self'), customerName: order.customerName }, user);
+                            ledgerPush(db, { type: 'TRANSFER', amount: walletPartLEV, description: `Payment VOIDED: wallet part of ${removed.receiptNumber || 'the payment'} returned from PO ${order.internalOrderNumber} to the customer wallet - ${payload.reason || 'Correction'}`, category: 'Account Transfer', voidOfPayment: true, ...(removed.payId ? { payId: removed.payId } : {}), walletTransfer: true, fromAccount: acctLabel(order.customerName, 'ORDER', order.internalOrderNumber), toAccount: acctLabel(order.customerName, 'SELF', 'Self'), customerName: order.customerName }, user);
                             order.logs.push(createAuditLog(`Payment voided: ${walletPartLEV.toFixed(2)} L.E. paid from the customer wallet returned to the wallet.`, order.status, user));
                         }
+                    }
+                    // R36 round 3m (6A): the return TRANSFER names the payer's wallet (to-account and customer); the PO side keeps the order's
+                    // current customer (the PO is that customer's now). A payer the payment rows cannot name for certain is marked, not guessed.
+                    if (walletPartLEV > 0.004) {
+                        const vpW = order.voidedPayments[order.voidedPayments.length - 1];
+                        if (vPayerOther) {
+                            const lrW = (db.ledger || []).slice(ledLenVoid).reverse().find(e => e && e.type === 'TRANSFER' && e.voidOfPayment && e.walletTransfer);
+                            if (lrW) {
+                                const curW = String(order.customerName || '').trim(), payW = String(vPayer.cust.name || '').trim();
+                                lrW.toAccount = String(lrW.toAccount || '').replace(`Customer ${curW} / `, `Customer ${payW} / `);
+                                lrW.customerName = payW;
+                            }
+                        } else if (vPayer.unsure && vpW) vpW.payerUnsure = true;
                     }
                     // v1.0001220 (N1) / v1.0001221 (G3): on a reopened order, a payment that existed at the cancel whose paid money the reopen
                     // could not take back (spent or refunded from the general wallet) takes that part back from the general wallet (REFUND);
                     // the rest of its cash part is reversed out of the bank as a normal void.
-                    if (vPlan.fromL > 0.004 && custV) {
+                    if (vPlan.fromL > 0.004 && custT) {
                         takeGeneral(vPlan.fromL);
                         order.logs.push(createAuditLog(`Payment voided: ${vPlan.fromL.toFixed(2)} L.E. of it was paid money of the earlier cancel that was spent or refunded from the customer general wallet; taken back from the general wallet.`, order.status, user));
                         if (vPlan.refundLE > 0.004) ledgerPush(db, { type: 'REFUND', amount: vPlan.refundLE, description: `Payment VOIDED (reopened PO ${order.internalOrderNumber}): paid money of the earlier cancel taken back from the customer general wallet - ${payload.reason || 'Correction'}`, category: 'Customer Refunds', voidOfPayment: true, fromAccount: acctLabel(order.customerName, 'SELF', 'Self'), toAccount: 'Bank Account', customerName: order.customerName, orderId: order.id, poNumber: order.internalOrderNumber }, user);
                     }
-                    const dedLE = r2w(cashPartLEV - (vPlan.fromL > 0.004 && custV ? vPlan.refundLE : 0));
+                    const dedLE = r2w(cashPartLEV - (vPlan.fromL > 0.004 && custT ? vPlan.refundLE : 0));
                     if (dedLE > 0.004) ledgerPush(db, { type: 'DEDUCTION', amount: dedLE, description: `Payment VOIDED: ${order.customerName} - PO ${order.internalOrderNumber} - ${payload.reason || 'Correction'}${fxVd !== 1 ? ` (${(dedLE / fxVd).toFixed(2)} ${order.currency} at rate ${fxVd})` : ''}`, category: 'Customer Payment Reversal', fromAccount: 'Bank Account', toAccount: acctLabel(order.customerName, 'ORDER', order.internalOrderNumber), customerName: order.customerName, orderId: order.id, poNumber: order.internalOrderNumber, voidOfPayment: true }, user);
+                }
+                // R36 round 3m (6A): a take-back REFUND names the general wallet it came from (the holder), not the order's current customer
+                if (vHold.cust) {
+                    const curT = String(order.customerName || '').trim(), holdT = String(vHold.cust.name || '').trim();
+                    (db.ledger || []).slice(ledLenVoid).forEach(e => { if (e && e.voidOfPayment && e.type === 'REFUND' && String(e.fromAccount || '').trim() === `Customer ${curT} / Self`) { e.fromAccount = `Customer ${holdT} / Self`; e.customerName = holdT; } });
+                }
+                // R36 round 3n (LIMITS-coder-20 7A): on a cancelled order the void's REFUND is split into one row per general wallet the
+                // replay took money from (each names that customer), so every customer's wallet and statement show their own part
+                if (vHold.replay && vPlan.movedPath && Array.isArray(vHold.byName) && vHold.byName.length) {
+                    const curR = String(order.customerName || '').trim();
+                    const rfR = (db.ledger || []).slice(ledLenVoid).find(e => e && e.voidOfPayment && e.type === 'REFUND' && String(e.fromAccount || '').trim() === `Customer ${curR} / Self`);
+                    const totR = r2w(vHold.byName.reduce((t, [, x]) => t + x, 0));
+                    if (rfR && Math.abs((Number(rfR.amount) || 0) - totR) <= 0.01) {
+                        const atR = (db.ledger || []).indexOf(rfR);
+                        const extra = [];
+                        vHold.byName.forEach(([nm, x], k) => {
+                            const row = k === 0 ? rfR : { ...rfR, id: `${rfR.id}_h${k}` };
+                            row.amount = r2w(x); row.fromAccount = `Customer ${nm} / Self`; row.customerName = nm;
+                            if (k > 0) extra.push(row);
+                        });
+                        if (extra.length) db.ledger.splice(atR + 1, 0, ...extra);
+                    }
                 }
                 (db.ledger || []).slice(ledLenVoid).forEach(e => { if (e && e.voidOfPayment) e.voidRecorded = true; }); // R35 round 2 (G1)
                 { const vp = order.voidedPayments[order.voidedPayments.length - 1]; if (vp) vp.poDeltaLE = r2w(poWalletOf() - poBeforeVoid); }
+                // R36 round 3m (6A): the dated display rows of the other customers' wallet changes (the order's current customer is
+                // journaled after the action as before)
+                accStBeforeX.forEach((bfX, nmX) => { if (nmX !== String(order.customerName || '').trim()) accStJournalWrite(db, bfX, nmX, { what: `cancel-payment on PO ${order.internalOrderNumber || order.id}`, action: 'cancel-payment' }, user); });
                 break;
 
             case 'toggle-hold':
@@ -10192,6 +11747,9 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 // customer general wallet, a new payment would sit on a dead PO (Cash / Bank up, customer wallets not). Pay an advance
                 // into the general wallet instead.
                 if (order.status === OrderStatus.REJECTED) throw new Error(`Refused: order ${order.internalOrderNumber} is cancelled (REJECTED); no payment can be recorded on it - record a customer advance to the general wallet instead.`);
+                // R36 round 3 fix (validation 3, V3-G1): no customer payment on an internal stock order (the same test as Cash / Bank); a
+                // negative amount keeps its earlier handling.
+                if (isInternalStockOrder(order) && !(Number(payload && payload.amount) < 0)) throw new Error(`Refused: order ${order.internalOrderNumber} is an internal stock order; it takes no customer payment (internal stock money is not customer cash).`);
                 { const cpR = closedCallOffPaymentRefusal(db, order, r2w((Number(payload && payload.amount) || 0) * orderFx(order))); if (cpR) throw new Error(cpR); }
                 if (!order.payments) order.payments = [];
                 const paymentIndex = order.payments.length + 1;
@@ -10204,7 +11762,8 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     date: new Date().toISOString(),
                     user,
                     memo: payload.memo || 'Regular payment',
-                    receiptNumber
+                    receiptNumber,
+                    payId: `pay_${Date.now()}_${Math.random().toString(36).slice(2, 8)}` // R36 round 3j: one id per payment request (its ledger rows, 'Applied' line and later void record carry it)
                 };
                 order.payments.push(paymentEntry);
 
@@ -10236,7 +11795,13 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     const projW = orderProjectName(order, db.orders || []);
                     const projKeysW = projW ? Object.keys(bucketsW).filter(k => k !== SELF_WALLET_KEY && k.trim() === projW) : [];
                     const projAvailW = Math.round(projKeysW.reduce((t, k) => t + Math.max(0, Number(bucketsW[k]) || 0), 0) * 100) / 100;
-                    const genAvailW = customer ? Math.max(0, hasBucketsW ? availableGeneralWallet(db, customer) : Math.round(((Number(customer.walletBalance) || 0) - g1DeductionFor(db)) * 100) / 100) : 0;
+                    // R36 round 3f (V7-G3 / CALC8-G2, supervisor decision 2026-11-29): the shown general wallet is spendable: the money still
+                    // on the customer's cancelled stock orders counts (renamedStockSpendable); the part above the stored bucket is moved into
+                    // it first (moveRenamedStockMoneyToGeneral, no cash). A real shortfall (more asked than the shown wallet) is unchanged:
+                    // the wallet gives what it has and the rest of the payment is new cash.
+                    const stockW = customer ? renamedStockSpendable(db, customer) : 0;
+                    const bucketModeW = hasBucketsW || stockW > 0.004;
+                    const genAvailW = customer ? Math.max(0, bucketModeW ? r2w(availableGeneralWallet(db, customer) + stockW) : Math.round(((Number(customer.walletBalance) || 0) - g1DeductionFor(db)) * 100) / 100) : 0;
                     const availW = Math.round((projAvailW + genAvailW) * 100) / 100;
                     if (customer && availW > 0) {
                         // the payment is typed in the ORDER currency, the wallet holds L.E. (item 1/3: a USD PO at rate 50 takes 50 L.E. per USD)
@@ -10247,7 +11812,8 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                         walletUsedLE = deductLE;
                         const usedW = [];
                         const bucketsUsedW = {}; // R34 round 7 (defect 7): which wallet buckets gave the money, so a void returns it there
-                        if (hasBucketsW) {
+                        if (bucketModeW) {
+                            customer.walletBalances = customer.walletBalances || {};
                             let restW = deductLE;
                             for (const key of projKeysW) {
                                 if (restW <= 0.004) break;
@@ -10256,6 +11822,11 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                             }
                             if (restW > 0.004) {
                                 const gDeduct = Math.min(restW, genAvailW);
+                                const needW = r2w(gDeduct - availableGeneralWallet(db, customer));
+                                if (stockW > 0.004 && needW > 0.004) {
+                                    const mvW = moveRenamedStockMoneyToGeneral(db, customer, Math.min(needW, stockW), user, `paying PO ${order.internalOrderNumber} from the wallet`);
+                                    if (mvW.length) usedW.push(`moved first from cancelled stock order ${mvW.map(m => `${m.order} ${m.amount.toFixed(2)}`).join(', ')}`);
+                                }
                                 customer.walletBalances[SELF_WALLET_KEY] = Math.round(((Number(customer.walletBalances[SELF_WALLET_KEY]) || 0) - gDeduct) * 100) / 100;
                                 restW = Math.round((restW - gDeduct) * 100) / 100;
                                 usedW.push(`general wallet ${gDeduct.toFixed(2)}`);
@@ -10268,7 +11839,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                         // R34 round 6 (validator 5, D1): the exact L.E. taken from the wallet (5,000.00, not 105.71 x 47.3 = 5,000.08)
                         paymentEntry.walletPartLE = deductLE;
                         if (deductAmt + 0.004 >= (Number(payload.amount) || 0)) paymentEntry.fromWallet = true;
-                        order.logs.push(createAuditLog(`Applied ${deductLE.toLocaleString()} L.E. from Customer Wallet balance${usedW.length ? ` (${usedW.join(', ')})` : ''}. Remaining wallet: ${customer.walletBalance.toLocaleString()} L.E.`, order.status, user));
+                        order.logs.push(Object.assign(createAuditLog(`Applied ${deductLE.toLocaleString()} L.E. from Customer Wallet balance${usedW.length ? ` (${usedW.join(', ')})` : ''}. Remaining wallet: ${customer.walletBalance.toLocaleString()} L.E.`, order.status, user), { payId: paymentEntry.payId }));
                     }
                 }
 
@@ -10285,8 +11856,8 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     const fxP = orderFx(order);
                     const walletLE = fromWalletAmt > 0 ? Math.round((walletUsedLE || fromWalletAmt * fxP) * 100) / 100 : 0;
                     const cashLE = fromWalletAmt > 0 ? Math.round((payAmt * fxP - walletLE) * 100) / 100 : Math.round(cashAmt * fxP * 100) / 100;
-                    if (cashAmt > 0 && cashLE > 0.004) ledgerPush(db, { type: 'ADDITION', amount: cashLE, description: `Customer Payment: ${order.customerName} - PO ${order.internalOrderNumber} - ${payload.memo || 'Regular payment'}`, category: 'Customer Payment', fromAccount: poAcct, toAccount: 'Bank Account', customerName: order.customerName, orderId: order.id, poNumber: order.internalOrderNumber, receiptNumber }, user);
-                    if (fromWalletAmt > 0) ledgerPush(db, { type: 'TRANSFER', amount: walletLE, description: `Wallet applied to PO ${order.internalOrderNumber}`, category: 'Account Transfer', fromAccount: acctLabel(order.customerName, 'SELF', 'Self'), toAccount: poAcct, customerName: order.customerName, orderId: order.id, poNumber: order.internalOrderNumber, receiptNumber }, user);
+                    if (cashAmt > 0 && cashLE > 0.004) ledgerPush(db, { type: 'ADDITION', amount: cashLE, description: `Customer Payment: ${order.customerName} - PO ${order.internalOrderNumber} - ${payload.memo || 'Regular payment'}`, category: 'Customer Payment', fromAccount: poAcct, toAccount: 'Bank Account', customerName: order.customerName, orderId: order.id, poNumber: order.internalOrderNumber, receiptNumber, payId: paymentEntry.payId }, user);
+                    if (fromWalletAmt > 0) ledgerPush(db, { type: 'TRANSFER', amount: walletLE, description: `Wallet applied to PO ${order.internalOrderNumber}`, category: 'Account Transfer', fromAccount: acctLabel(order.customerName, 'SELF', 'Self'), toAccount: poAcct, customerName: order.customerName, orderId: order.id, poNumber: order.internalOrderNumber, receiptNumber, payId: paymentEntry.payId }, user);
                 }
 
                 // User ruling 2026-10-21 (21:45): no refund action. A customer payment above the PO gross moves to the customer GENERAL wallet; the PO keeps exactly its commitment.
@@ -10978,7 +12549,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
 
         db.orders[index] = order;
         // R35 round 2 (G3): dated display-only rows for wallet changes this action made without a money row of its own
-        accStJournalWrite(db, accStBefore, order.customerName, { what: `${action} on PO ${order.internalOrderNumber || order.id}`, orderId: order.id, poNumber: order.internalOrderNumber, outside: action === 'cancel-payment' ? 'Bank Account' : '' }, user);
+        accStJournalWrite(db, accStBefore, order.customerName, { what: `${action} on PO ${order.internalOrderNumber || order.id}`, action, orderId: order.id, poNumber: order.internalOrderNumber, outside: action === 'cancel-payment' ? 'Bank Account' : '' }, user);
         if (writeDb(db, getDbPath(req))) {
             res.json(order);
         } else {

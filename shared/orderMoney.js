@@ -6,9 +6,27 @@
 export const isInternalStockOrder = (o) => {
     if (!o) return false;
     const cust = String(o.customerName || '').trim().toLowerCase();
+    // R36 round 3d (validation 5, O4): a cancel renames the reference rej_<date>_STOCK-...; a reopen keeps that name, so the
+    // rej_<date>_ prefix(es) are dropped before the test (the server's isStockOrder already read it that way).
+    const ref = typeof o.customerReferenceNumber === 'string' ? o.customerReferenceNumber.trim().toUpperCase().replace(/^(REJ_[\d-]+_)+/, '') : '';
+    return cust === 'internal stock' || ref.startsWith('STOCK-');
+};
+// R36 round 3e (calculation validation 6, CALC6-G1): the MONEY reading. Money stored on an order is internal stock money (no customer
+// cash, not in Cash / Bank, the operations log or the customer wallets) only when the order is an internal stock order as stored
+// without the rej_<date>_ prefix: customer 'Internal Stock' or a reference that itself starts 'STOCK-'. A STOCK- order of a normal
+// customer that was cancelled (rej_<date>_STOCK-..., cancelled or reopened) took and kept its money as customer money under every
+// earlier version (released c6fcea8 up to 5357111), so Cash / Bank, closed months and the log keep it as booked. New money on such
+// an order is refused (record-payment, wallet transfer in: isInternalStockOrder above), and the order is still no sale and no
+// receivable (isInternalStockOrder). Money on a STOCK- order that was never cancelled stays internal stock money, as before.
+export const isInternalStockMoneyOrder = (o) => {
+    if (!o) return false;
+    const cust = String(o.customerName || '').trim().toLowerCase();
     const ref = typeof o.customerReferenceNumber === 'string' ? o.customerReferenceNumber.trim().toUpperCase() : '';
     return cust === 'internal stock' || ref.startsWith('STOCK-');
 };
+// An internal stock order whose stored money is customer money (the case above): its money counts in the customer GENERAL wallet
+// (the order owes nothing, so all money on it is paid above its price), never as a PO wallet.
+export const isRenamedStockOrder = (o) => isInternalStockOrder(o) && !isInternalStockMoneyOrder(o);
 
 // The order rate: prices and customer payments are typed in the order currency; a non-L.E. order is converted at this rate.
 export const orderFxRate = (o) => (o && o.currency && o.currency !== 'L.E.' && Number(o.conversionRate) > 0) ? Number(o.conversionRate) : 1;

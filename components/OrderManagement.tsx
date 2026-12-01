@@ -1,5 +1,6 @@
 
 import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { isInternalStockOrder } from '../shared/orderMoney';
 import { dataService } from '../services/dataService';
 import { CustomerOrderItem, OrderStatus, Customer, AppConfig, CustomerOrder, User, Currency, DEFAULT_CURRENCY, SUPPORTED_CURRENCIES } from '../types';
 import { GoogleGenAI } from "@google/genai";
@@ -86,12 +87,8 @@ const hasStrongExtraction = (extracted: any): boolean => {
   return hasPoRef && hasUsefulItems && (hasCustomerName || hasDateSignal);
 };
 
-const isStockOrder = (order?: Partial<CustomerOrder> | null) => {
-  if (!order) return false;
-  const cust = order.customerName?.trim().toLowerCase();
-  const po = typeof order.customerReferenceNumber === 'string' ? order.customerReferenceNumber.trim().toUpperCase() : '';
-  return cust === 'internal stock' || po.startsWith('STOCK-');
-};
+// R36 round 3e (validation 6, OB5): the shared order reading (shared/orderMoney.js isInternalStockOrder, also drops rej_<date>_), the same test as the server
+const isStockOrder = (order?: Partial<CustomerOrder> | null) => isInternalStockOrder(order as any);
 
 const generateStockPoReference = (internalOrderNumber?: string): string => {
   if (internalOrderNumber) {
@@ -1458,8 +1455,11 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
       }
       await fetchData();
       resetForm(false);
-    } catch (err) {
-      setMessage({ type: 'error', text: 'Transaction failed.' });
+    } catch (err: any) {
+      // R36 round 3e (validation 6, OB2): show the server's reason (e.g. the refusal of an edit that would make a paid order an internal
+      // stock order); dataService passes the server's error text in err.message.
+      const reason = err && err.message ? String(err.message) : '';
+      setMessage({ type: 'error', text: reason ? `Transaction failed: ${reason}` : 'Transaction failed.' });
     }
   };
 
