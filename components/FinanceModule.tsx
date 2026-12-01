@@ -1017,6 +1017,10 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
         // R36 batch B2 (screen check): the Source comes from the row's shape (shared/ledgerCorrection.js), not 'Manual' for every
         // ledger row: automatic customer payment rows and the advance deposit are 'Customer', supplier refunds 'Supplier', tax rows 'Tax'.
         source: ledgerRowSource(e),
+        // v1.0001292 (release-2 blocker, sheet FB823 step 5): only rows that ARE server ledger entries may offer Reverse / Correct.
+        // The customer payment rows (cust_...) and supplier payment rows (supp_...) below are built here from orders and supplier
+        // payments; they are no ledger entries, so the server answers 404 for them.
+        isLedgerEntry: true,
         fromGroup,
         toGroup
       });
@@ -1690,8 +1694,9 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
                   {entry.user}
                 </td>
                 <td className="px-4 py-5 whitespace-nowrap">
-                  {/* R36 batch B2 (GAP E1): Reverse / Correct only on a manual entry (shape rule, shared/ledgerCorrection.js) for finance / management / admin */}
-                  {canFixLedger && !ledgerReverseRefusal(entry) && (
+                  {/* R36 batch B2 (GAP E1): Reverse / Correct only on a manual entry (shape rule, shared/ledgerCorrection.js) for finance / management / admin.
+                      v1.0001292 (FB823 step 5): and only on a server ledger entry; a row this screen builds itself (cust_ / supp_) never gets them. */}
+                  {canFixLedger && entry.isLedgerEntry === true && !ledgerReverseRefusal(entry) && (
                     <div className="flex gap-1">
                       <button data-testid={`ledger-reverse-${entry.id}`} onClick={() => openFix(entry, 'reverse')} className="px-2 py-1 rounded-lg text-[9px] font-black uppercase border bg-rose-50 text-rose-600 border-rose-200 hover:bg-rose-100">{language === 'ar' ? 'عكس القيد' : 'Reverse'}</button>
                       <button data-testid={`ledger-correct-${entry.id}`} onClick={() => openFix(entry, 'correct')} className="px-2 py-1 rounded-lg text-[9px] font-black uppercase border bg-indigo-50 text-indigo-600 border-indigo-200 hover:bg-indigo-100">{language === 'ar' ? 'تصحيح' : 'Correct'}</button>
