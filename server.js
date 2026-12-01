@@ -7585,6 +7585,46 @@ app.put('/api/v1/finance/money-accounts', (req, res) => {
     if (!writeDb(db, getDbPath(req))) return res.status(503).json({ error: 'Refused: the database is read-only, nothing was saved' });
     res.json({ ok: true, accounts: out });
 });
+// R36 B3c (validation B3-2c point B, reverse of the G3 check above): Settings > Ledger accounts refuses a NEW name (trimmed, any case,
+// English or Arabic) that is the name, Arabic name, earlier name or id of a money account (same lookup as the money-account save:
+// findMoneyAccount). Such a ledger account would be left out of Balances and Account Status. Names already saved stay as they are:
+// only names that this save adds are checked. Settings are saved through the general collection route (POST settings / PUT settings/<id>).
+const ledgerNameClash = (db, rec, list) => {
+    if (!Array.isArray(list)) return null;
+    const had = new Set((((rec || {}).ledgerAccounts) || []).map(a => String(a || '').trim().toLowerCase()).filter(Boolean));
+    const accounts = moneyAccountsOf(db);
+    for (const raw of list) {
+        const n = String(raw || '').trim();
+        if (!n || had.has(n.toLowerCase())) continue;
+        const a = findMoneyAccount(accounts, n);
+        if (!a) continue;
+        const k = n.toLowerCase(), norm = (v) => String(v || '').trim().toLowerCase();
+        const how = norm(a.id) === k ? 'id' : (norm(a.name) === k ? 'name' : (norm(a.nameAr) === k ? 'nameAr' : 'earlier'));
+        const en = { id: 'the id', name: 'the name', nameAr: 'the Arabic name', earlier: 'an earlier name' }[how];
+        const ar = { id: 'معرّف حساب النقدية', name: 'اسم حساب النقدية', nameAr: 'الاسم العربي لحساب النقدية', earlier: 'اسم سابق لحساب النقدية' }[how];
+        return maErr(`Refused: the ledger account name '${n}' is ${en} of money account ${a.name} (Finance > Treasury & Bank > Money accounts); a ledger account with that name would be left out of Balances and Account Status. Choose another name`,
+            `مرفوض: اسم حساب الأستاذ '${n}' هو ${ar} ${a.nameAr || a.name} (المالية > الخزينة والبنوك > حسابات النقدية)؛ حساب أستاذ بهذا الاسم لن يظهر في الأرصدة ولا في حالة الحسابات. اختر اسماً آخر`);
+    }
+    return null;
+};
+app.post("/api/v1/settings", (req, res, next) => {
+    const b = req.body || {};
+    if (!Object.prototype.hasOwnProperty.call(b, 'ledgerAccounts')) return next();
+    const db = getDb(req);
+    const s = db.settings || [];
+    const m = ledgerNameClash(db, s.find(x => x && b.id && x.id === b.id) || s[0], b.ledgerAccounts);
+    if (m) return res.status(400).json(m.body);
+    return next();
+});
+app.put("/api/v1/settings/:id", (req, res, next) => {
+    const b = req.body || {};
+    if (!Object.prototype.hasOwnProperty.call(b, 'ledgerAccounts')) return next();
+    const db = getDb(req);
+    const s = db.settings || [];
+    const m = ledgerNameClash(db, s.find(x => x && x.id === req.params.id) || s[0], b.ledgerAccounts);
+    if (m) return res.status(400).json(m.body);
+    return next();
+});
 // Treasury & Bank report: per money account opening, in, out, closing and dated movements for a day range (Account Status day rule).
 app.get('/api/v1/finance/treasury-report', (req, res) => {
     const roles = finRolesOf(req);

@@ -121,7 +121,10 @@ class DataService {
     });
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
-      throw new Error(err.error || `Failed to create in ${endpoint}: ${res.statusText}`);
+      // R36 B3c: keep the Arabic text of a refusal (errorAr) on the error, for an Arabic screen
+      const e: any = new Error(err.error || `Failed to create in ${endpoint}: ${res.statusText}`);
+      if (err.errorAr) e.errorAr = err.errorAr;
+      throw e;
     }
     return await res.json();
   }
@@ -134,7 +137,10 @@ class DataService {
     });
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
-      throw new Error(err.error || `Failed to update ${endpoint}/${id}: ${res.statusText}`);
+      // R36 B3c: keep the Arabic text of a refusal (errorAr) on the error, for an Arabic screen
+      const e: any = new Error(err.error || `Failed to update ${endpoint}/${id}: ${res.statusText}`);
+      if (err.errorAr) e.errorAr = err.errorAr;
+      throw e;
     }
     return await res.json();
   }

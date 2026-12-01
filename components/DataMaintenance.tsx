@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { dataService } from '../services/dataService';
-import { MoneyAccountsEditor } from './TreasuryBankView'; // R36 B3: money accounts (cash boxes and banks) in Settings
+import { MoneyAccountsEditor, moneyErrorText } from './TreasuryBankView'; // R36 B3: money accounts (cash boxes and banks) in Settings
+import { useLanguage } from '../contexts/LanguageContext';
 import { CLAUDE_MODELS, DEFAULT_CLAUDE_MODEL, OPENROUTER_DEFAULT_MODELS, MAX_AI_MODELS, AI_MODEL_NAME_RE, isOpenRouterUrl, normalizeModelList } from '../shared/aiModels';
 import { AppConfig, UserGroup, UserRole, User, OpenAIConfig, EmailConfig, HelpLink, GoogleDriveConfig, LocalStorageConfig, StorageBackend, ApiKey, SandboxMember, DropboxConfig } from '../types';
 
@@ -42,6 +43,7 @@ export const DataMaintenance: React.FC<DataMaintenanceProps> = ({ config, onConf
   const [activeTab, setActiveTab] = useState<SettingsTab>('modules');
   const [isProcessing, setIsProcessing] = useState(false);
   const [message, setMessage] = useState<{ type: 'success' | 'error' | 'info', text: string } | null>(null);
+  const { language } = useLanguage(); // R36 B3c: refusal text of a ledger account name in the screen language
 
   const [aiDraftGemini, setAiDraftGemini] = useState(config.settings.geminiConfig || { apiKey: '', modelName: 'gemini-3.5-flash' });
   const [aiDraftOpenAI, setAiDraftOpenAI] = useState<any>(() => {
@@ -3372,7 +3374,14 @@ export const DataMaintenance: React.FC<DataMaintenanceProps> = ({ config, onConf
                         onClick={async () => {
                           const newAccounts = [...ledgerAccounts, accountSearch.trim()];
                           setLedgerAccounts(newAccounts);
-                          await updateSetting('settings', 'ledgerAccounts', newAccounts);
+                          // R36 B3c: the server refuses a name of a money account; show its reason and keep the typed name
+                          try {
+                            await updateSetting('settings', 'ledgerAccounts', newAccounts);
+                          } catch (e: any) {
+                            setLedgerAccounts(ledgerAccounts);
+                            setMessage({ type: 'error', text: moneyErrorText(e, language === 'ar') });
+                            return;
+                          }
                           setAccountSearch('');
                         }}
                         className="px-6 py-4 bg-blue-600 text-white rounded-xl font-bold text-sm uppercase tracking-widest hover:bg-blue-700 transition-all"
