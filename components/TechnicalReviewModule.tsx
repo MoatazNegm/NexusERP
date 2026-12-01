@@ -163,6 +163,13 @@ const AlterOrderCard: React.FC<{ order: CustomerOrder; savingId: string | null; 
   );
 };
 
+// R38 B10 (ERP-T66-S12-CRASH, ERP-T74-REGSEARCH): declared at module level. It used to be a const inside the component,
+// declared AFTER the search filter (allReviewableOrders) that calls it while rendering, so the first letter typed in
+// "Search Registry..." threw "Cannot access 'isOrderBlanket' before initialization" and blanked the whole page.
+const isOrderBlanket = (o: CustomerOrder) => {
+  return Boolean(o.blanketOrder || o.contractId || o.blanketContractId);
+};
+
 interface TechnicalReviewModuleProps {
   config: AppConfig;
   refreshKey?: number;
@@ -389,10 +396,6 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
       return matchPO || matchCustomer || matchRef || matchItems || matchType;
     });
   }, [searchQuery, orders]);
-
-  const isOrderBlanket = (o: CustomerOrder) => {
-    return Boolean(o.blanketOrder || o.contractId || o.blanketContractId);
-  };
 
   const blanketOrdersCount = useMemo(() => {
     return allReviewableOrders.filter(o => isOrderBlanket(o)).length;
