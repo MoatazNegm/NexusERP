@@ -1,5 +1,5 @@
 
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { isInternalStockOrder } from '../shared/orderMoney';
 import { dataService } from '../services/dataService';
 import { CustomerOrderItem, OrderStatus, Customer, AppConfig, CustomerOrder, User, Currency, DEFAULT_CURRENCY, SUPPORTED_CURRENCIES } from '../types';
@@ -209,6 +209,14 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
     { id: 'temp_1', description: '', quantity: 1, unit: 'pcs', pricePerUnit: 0, taxPercent: DEFAULT_TAX_PERCENT, isAccepted: false, taxDetected: true }
   ]);
   const [message, setMessage] = useState<{ type: 'success' | 'error' | 'info' | 'warning', text: string } | null>(null);
+  // R38 B10 fix (G1): result of a Delete on the Logged Contracts list, shown on that list (the form message boxes are not on it).
+  const [contractListMessage, setContractListMessage] = useState<{ type: 'success' | 'error', text: string } | null>(null);
+  // Order fixes v1.0001296 (B10 fix gap G4): the list message belongs to the visit of the Logged Contracts list on which
+  // Delete was clicked. It is cleared as soon as the list is no longer shown (another main tab or another Blanket
+  // Orders sub-tab), so the list never reopens with an old result, whichever way it is reached again.
+  useEffect(() => {
+    if (activeTab !== 'blanket' || blanketSubTab !== 'logged_contracts') setContractListMessage(null);
+  }, [activeTab, blanketSubTab]);
   const [editingOrderId, setEditingOrderId] = useState<string | null>(null);
   const [isScanning, setIsScanning] = useState(false);
   const [isNewCustomerCreated, setIsNewCustomerCreated] = useState(false);
@@ -452,27 +460,93 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
     return '';
   };
 
+  // R38 B8: one rule for "this PO reference identifies that order", used by the auto-retrieval below and by Save.
+  const refIdentifiesOrder = (o: CustomerOrder, ref: string, cust: string): boolean => {
+    const normalizedRef = ref.trim().toLowerCase();
+    if (!normalizedRef) return false;
+    const normalizedCustomerName = cust.trim().toLowerCase();
+    const oCustRef = o.customerReferenceNumber?.trim().toLowerCase();
+    const oIntNum = o.internalOrderNumber?.trim().toLowerCase();
+    if (oIntNum && oIntNum === normalizedRef) return true;
+    if (oCustRef && oCustRef === normalizedRef) {
+      if (!normalizedCustomerName) return true;
+      const oCust = o.customerName?.trim().toLowerCase() || '';
+      return (
+        oCust === normalizedCustomerName ||
+        oCust.includes(normalizedCustomerName) ||
+        normalizedCustomerName.includes(oCust)
+      );
+    }
+    return false;
+  };
+
+  // R38 B8 fix (v1.0001294): the server's duplicate PO reference rule, and only it, blocks Save: another order that is
+  // not REJECTED, of the same customer (exact after trim and lower case), whose customer PO reference equals the
+  // reference (exact after trim and lower case). An empty customer is never a duplicate (the server skips it). An empty
+  // or blank reference is NOT skipped: the server treats it as the value "(empty)", so a customer can have only one
+  // not-rejected order without a PO reference (order fixes v1.0001296, measured by requests on a private server:
+  // POST and PUT answer 400 'Duplicate PO reference "(empty)" ...').
+  // Looser matches of refIdentifiesOrder (internal numbers, customer names containing each other, empty customer,
+  // rejected orders) only warn.
+  const serverDuplicateOf = (ref: string, cust: string, ownId: string | null): CustomerOrder | undefined => {
+    const normalizedRef = ref.trim().toLowerCase();
+    const normalizedCust = cust.trim().toLowerCase();
+    if (!normalizedCust) return undefined;
+    return existingOrders.find(o =>
+      o.id !== ownId &&
+      o.status !== 'REJECTED' &&
+      (o.customerName || '').trim().toLowerCase() === normalizedCust &&
+      (o.customerReferenceNumber || '').trim().toLowerCase() === normalizedRef);
+  };
+  // The customer that Save sends (a stock order is saved as "Internal Stock").
+  const customerForSave = (): string =>
+    (activeTab === 'stock' || isStockOrder({ customerName, customerReferenceNumber })) ? 'Internal Stock' : customerName;
+  // R38 B8 fix G2: the reference/customer pair a Save was refused for; the refusal is cleared once either changes.
+  const refusedSaveKeyRef = useRef<string | null>(null);
+  const saveKey = (ref: string, cust: string) => `${ref.trim().toLowerCase()}\u0000${cust.trim().toLowerCase()}`;
+  // R38 B8 fix G3: true while the PO reference is being typed key by key (one character added or removed per change)
+  // in the focused field. A fresh form then waits until the field is left before it looks the reference up, so a
+  // shorter reference passed on the way (PO-B1 on the way to PO-B12) never opens another order.
+  const [poRefTyping, setPoRefTyping] = useState(false);
+  // Order fixes v1.0001296 (gap a): true while the customer field is being changed in the focused field (keys, paste,
+  // a picked suggestion, select-all and delete). A fresh form looks the PO reference up again only once the customer
+  // field is left, so a customer passed on the way ("" or "B" on the way to "Beta") never opens another order.
+  const [customerTyping, setCustomerTyping] = useState(false);
+  // v1.0001299 (G1 of the order form check): the flag is cleared when the form is reset, when the tab or blanket
+  // sub-tab changes, and when the customer field leaves the screen. A field removed while it has focus (typing
+  // "Internal Stock" switches to the Stock form) gets no blur, so the flag stayed on and a later fresh form did not
+  // look its PO reference up until the customer field was focused and left again.
+  const customerFieldRef = useCallback((el: HTMLInputElement | null) => { if (!el) setCustomerTyping(false); }, []);
+  useEffect(() => { setCustomerTyping(false); }, [activeTab, blanketSubTab]);
+  // Gap a: the customer a fresh-form look-up compares with (a stock form compares as "Internal Stock").
+  const lookupCustomerOf = (o: CustomerOrder): string =>
+    (isStockOrder(o) ? 'Internal Stock' : (o.customerName || '')).trim().toLowerCase();
+  const isOneCharEdit = (prev: string, next: string): boolean => {
+    if (Math.abs(prev.length - next.length) !== 1) return false;
+    const [shorter, longer] = prev.length < next.length ? [prev, next] : [next, prev];
+    let i = 0;
+    while (i < shorter.length && shorter[i] === longer[i]) i++;
+    return shorter.slice(i) === longer.slice(i + 1);
+  };
+
   // When customerReferenceNumber matches an existing order, auto-populate the form
   useEffect(() => {
+    // R38 B8: a warning about another order's reference goes away once the reference no longer identifies another order
+    setMessage(m => (m && m.type === 'warning' && (m.text.includes('This form still edits order') || m.text.includes('This form stays a new order'))) ? null : m);
+    // R38 B8 fix G2: a refused Save's message goes away once the reference or the customer is changed
+    if (refusedSaveKeyRef.current !== null && refusedSaveKeyRef.current !== saveKey(customerReferenceNumber, customerForSave())) {
+      refusedSaveKeyRef.current = null;
+      setMessage(m => (m && m.type === 'error' && m.text.startsWith('Not saved: PO reference')) ? null : m);
+    }
     if (!customerReferenceNumber.trim() || isScanning) return;
-    const normalizedRef = customerReferenceNumber.trim().toLowerCase();
-    const normalizedCustomerName = customerName.trim().toLowerCase();
 
-    const match = existingOrders.find(o => {
-      const oCustRef = o.customerReferenceNumber?.trim().toLowerCase();
-      const oIntNum = o.internalOrderNumber?.trim().toLowerCase();
-      if (oIntNum && oIntNum === normalizedRef) return true;
-      if (oCustRef && oCustRef === normalizedRef) {
-        if (!normalizedCustomerName) return true;
-        const oCust = o.customerName?.trim().toLowerCase() || '';
-        return (
-          oCust === normalizedCustomerName ||
-          oCust.includes(normalizedCustomerName) ||
-          normalizedCustomerName.includes(oCust)
-        );
-      }
-      return false;
-    });
+    // R38 B8: the order open for editing wins when the reference identifies it (two stored orders may share one reference)
+    const editingOrder = editingOrderId ? existingOrders.find(o => o.id === editingOrderId) : undefined;
+    const match = (editingOrder && refIdentifiesOrder(editingOrder, customerReferenceNumber, customerName))
+      ? editingOrder
+      : existingOrders.find(o => refIdentifiesOrder(o, customerReferenceNumber, customerName));
+    // R38 B8 fix G1: the other order that makes Save refused (server rule), if any
+    const duplicate = editingOrderId ? serverDuplicateOf(customerReferenceNumber, customerForSave(), editingOrderId) : undefined;
 
     if (match) {
       const isBlanket = isOrderBlanket(match);
@@ -493,15 +567,55 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
         return;
       }
 
-      console.debug(`[OrderManagement] Auto-detected existing PO: ${customerReferenceNumber} (isStock: ${isStock}, isBlanket: ${isBlanket})`);
-      lastAutoLoadedRef.current = match.id;
-      loadOrder(match);
+      // R38 B8 (ERP-IT18-WRONGORDER): while an existing order is open for editing, a PO reference that identifies
+      // ANOTHER order never switches the form to it (the switch dropped the unsaved edits and Save then overwrote the
+      // other order). The form keeps editing its own order; a warning names the other order.
+      if (editingOrderId) {
+        const other = duplicate || match;
+        const current = existingOrders.find(o => o.id === editingOrderId);
+        const otherName = other.internalOrderNumber || other.customerReferenceNumber || other.id;
+        const ownName = current?.internalOrderNumber || current?.customerReferenceNumber || editingOrderId;
+        // R38 B8 fix G1: only a server duplicate blocks Save; a looser match says that Save is allowed
+        const saveNote = duplicate ? '' : ' Save is allowed: only another order of the same customer (not rejected) with this PO reference blocks Save.';
+        setMessage({
+          type: 'warning',
+          text: `PO reference "${customerReferenceNumber.trim()}" already identifies order ${otherName} (${other.customerName || '-'}). This form still edits order ${ownName}: it was not switched and nothing was loaded. Change the PO reference, or close this record and open order ${otherName}.${saveNote}`
+        });
+        return;
+      }
+
+      // R38 B8 fix G3: on a fresh form, no look-up while the reference is still being typed key by key
+      // Order fixes v1.0001296 (gap a): nor while the customer field is being changed (looked up once it is left)
+      if (poRefTyping || customerTyping) return;
+
+      // Gap a: with a customer on the form, a fresh form opens only an order of that same customer (exact after trim and
+      // lower case, the server's duplicate rule). A looser match (customer names containing each other, another
+      // customer's internal number) opens nothing: a warning names that order and the form stays a new order.
+      // With no customer on the form, the reference alone opens its order, as before.
+      const formCust = customerForSave().trim().toLowerCase();
+      const target = formCust
+        ? (lookupCustomerOf(match) === formCust ? match : existingOrders.find(o => lookupCustomerOf(o) === formCust && refIdentifiesOrder(o, customerReferenceNumber, customerName)))
+        : match;
+      if (!target) {
+        const otherName = match.internalOrderNumber || match.customerReferenceNumber || match.id;
+        setMessage({
+          type: 'warning',
+          text: `PO reference "${customerReferenceNumber.trim()}" already identifies order ${otherName} of customer ${match.customerName || '-'}, not ${customerForSave().trim()}. Nothing was loaded: This form stays a new order for ${customerForSave().trim()}. To edit order ${otherName}, open it from its list or enter its own customer.`
+        });
+        return;
+      }
+      const tIsBlanket = isOrderBlanket(target);
+      const tIsStock = isStockOrder(target);
+
+      console.debug(`[OrderManagement] Auto-detected existing PO: ${customerReferenceNumber} (isStock: ${tIsStock}, isBlanket: ${tIsBlanket})`);
+      loadOrder(target);
+      lastAutoLoadedRef.current = target.id;
       setMessage({
         type: 'info',
-        text: `Existing ${isStock ? 'Stock Order' : isBlanket ? 'Blanket Order' : getOrderPoType(match) === 'Trade' ? 'Trade Order' : 'Manufacturing Order'} identified (${match.internalOrderNumber || match.customerReferenceNumber}). Switched to ${isStock ? 'Stock Orders' : isBlanket ? 'Blanket Orders' : 'New Orders'} tab.`
+        text: `Existing ${tIsStock ? 'Stock Order' : tIsBlanket ? 'Blanket Order' : getOrderPoType(target) === 'Trade' ? 'Trade Order' : 'Manufacturing Order'} identified (${target.internalOrderNumber || target.customerReferenceNumber}). Switched to ${tIsStock ? 'Stock Orders' : tIsBlanket ? 'Blanket Orders' : 'New Orders'} tab.`
       });
     }
-  }, [customerReferenceNumber, existingOrders, editingOrderId, isScanning, activeTab, blanketSubTab, customerName]);
+  }, [customerReferenceNumber, existingOrders, editingOrderId, isScanning, activeTab, blanketSubTab, customerName, poRefTyping, customerTyping]);
 
   const hasLoggingViolations = useMemo(() => {
     return loggedOrders.some(o => o.loggingComplianceViolation && !isStockOrder(o));
@@ -1198,6 +1312,7 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
     setConversionRate(1);
     setItems([{ id: 'temp_1', description: '', quantity: 1, unit: 'pcs', pricePerUnit: 0, taxPercent: DEFAULT_TAX_PERCENT, taxDetected: true, logs: [] }]);
     setEditingOrderId(null);
+    setCustomerTyping(false); // v1.0001299 (G1): a fresh form never starts with a stale customer-field flag
     if (clearMessage) setMessage(null);
     setIsNewCustomerCreated(false);
     setExternalSubmissionFile(null);
@@ -1349,6 +1464,22 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
       const finalContractId = isStock ? '' : contractId;
 
       if (editingOrderId) {
+        // R38 B8 fix G1 (v1.0001294): Save is refused on the screen only where the server refuses it (same customer,
+        // customer PO reference equal after trim and lower case, other order not rejected); looser matches only warn.
+        // When the edited order itself already carries this reference for this customer (two stored orders sharing one
+        // reference), the screen leaves the decision to the server, as in v1.0001291.
+        const stored = existingOrders.find(o => o.id === editingOrderId);
+        const carriesOwnRef = !!stored &&
+          (stored.customerReferenceNumber || '').trim().toLowerCase() === customerReferenceNumber.trim().toLowerCase() &&
+          (stored.customerName || '').trim().toLowerCase() === finalCustomerName.trim().toLowerCase();
+        const otherOrder = carriesOwnRef ? undefined : serverDuplicateOf(customerReferenceNumber, finalCustomerName, editingOrderId);
+        if (otherOrder) {
+          refusedSaveKeyRef.current = saveKey(customerReferenceNumber, finalCustomerName);
+          setMessage({ type: 'error', text: customerReferenceNumber.trim()
+            ? `Not saved: PO reference ${customerReferenceNumber.trim()} already identifies order ${otherOrder.internalOrderNumber || otherOrder.id} (${otherOrder.customerName || '-'}). No order was changed; change the PO reference first.`
+            : `Not saved: PO reference (empty): order ${otherOrder.internalOrderNumber || otherOrder.id} (${otherOrder.customerName || '-'}) already has no PO reference, and a customer can have only one order without one. No order was changed; enter a PO reference first.` });
+          return;
+        }
         const updatedOrder = await dataService.updateOrder(editingOrderId, {
           customerName: finalCustomerName,
           customerReferenceNumber,
@@ -1388,19 +1519,19 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
           }
         } catch (driveError: any) {
           setMessage({ type: 'warning', text: `Record updated successfully.${notArchivedText(driveError)}` });
+          resetForm(false); // order fixes v1.0001296: reset BEFORE the reload, so the reloaded list never meets the saved reference on a fresh form (it opened the order just saved and replaced the result message)
           await fetchData();
-          resetForm(false);
           return;
         }
       } else {
-        // Prevent duplicate PO reference for the same customer on the frontend side
-        const isDuplicate = existingOrders.some(o =>
-          o.status !== 'REJECTED' &&
-          o.customerReferenceNumber?.trim().toLowerCase() === customerReferenceNumber.trim().toLowerCase() &&
-          o.customerName?.trim().toLowerCase() === finalCustomerName.trim().toLowerCase()
-        );
-        if (isDuplicate) {
-          setMessage({ type: 'error', text: `Duplicate PO reference ${customerReferenceNumber} already exists for customer ${finalCustomerName}.` });
+        // Prevent duplicate PO reference for the same customer on the frontend side.
+        // Order fixes v1.0001296 (gap b): the same rule as the server and as Save Modification (serverDuplicateOf): an empty
+        // or blank reference counts as "(empty)", a missing stored reference too, and an empty customer is never refused.
+        const duplicateOrder = serverDuplicateOf(customerReferenceNumber, finalCustomerName, null);
+        if (duplicateOrder) {
+          setMessage({ type: 'error', text: customerReferenceNumber.trim()
+            ? `Duplicate PO reference ${customerReferenceNumber} already exists for customer ${finalCustomerName}.`
+            : `Duplicate PO reference (empty): order ${duplicateOrder.internalOrderNumber || duplicateOrder.id} of customer ${finalCustomerName.trim()} already has no PO reference, and a customer can have only one order without one. Enter a PO reference.` });
           return;
         }
 
@@ -1442,8 +1573,8 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
             });
           } catch (driveError: any) {
             setMessage({ type: 'warning', text: `Acquisition committed: PO #${newOrder.customerReferenceNumber} logged as Internal ID: ${newOrder.internalOrderNumber}.${notArchivedText(driveError)}` });
+            resetForm(false); // order fixes v1.0001296: reset BEFORE the reload, so the reloaded list never meets the saved reference on a fresh form (it opened the order just saved and replaced the result message)
             await fetchData();
-            resetForm(false);
             return;
           }
         } else {
@@ -1453,8 +1584,8 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
           });
         }
       }
+      resetForm(false); // order fixes v1.0001296: reset BEFORE the reload, so the reloaded list never meets the saved reference on a fresh form (it opened the order just saved and replaced the result message)
       await fetchData();
-      resetForm(false);
     } catch (err: any) {
       // R36 round 3e (validation 6, OB2): show the server's reason (e.g. the refusal of an edit that would make a paid order an internal
       // stock order); dataService passes the server's error text in err.message.
@@ -1488,6 +1619,11 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
     e.preventDefault();
     try {
       const finalId = contractFormId.trim() || `CON-${Math.floor(100000 + Math.random() * 900000)}`;
+      // B10 fix (G3): an ID of only "." or ".." could never be deleted (or edited) from the screen: refuse it here.
+      if (finalId === '.' || finalId === '..') {
+        setMessage({ type: 'error', text: `Contract ID "${finalId}" is not allowed: a web browser cannot send the ID "." or ".." to the server, so it could not be deleted from the screen. Choose another ID.` });
+        return;
+      }
       await dataService.addContract({
         id: finalId,
         customerName: contractFormCustomerName.trim(),
@@ -1529,19 +1665,34 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
   };
 
   const handleDeleteContract = async (id: string) => {
-    const linked = existingOrders.filter(o => o.blanketOrder && o.contractId === id);
+    // R38 B10: same rule as the server (DELETE /api/v1/contracts/:id): any order naming the contract, whatever its status, links it.
+    // R38 B10 fix: every result goes to contractListMessage, shown on the Logged Contracts list where Delete is clicked (G1).
+    setContractListMessage(null);
+    const linked = existingOrders.filter(o => o.contractId === id);
     if (linked.length > 0) {
-      setMessage({ type: 'error', text: `Cannot delete contract "${id}" because it has ${linked.length} linked blanket order${linked.length > 1 ? 's' : ''}.` });
+      setContractListMessage({ type: 'error', text: `Cannot delete contract "${id}" because it has ${linked.length} linked order${linked.length > 1 ? 's' : ''}.` });
+      return;
+    }
+    // G3: a browser drops a path step of only "." or ".." (also when written %2E), so such an ID cannot reach the server from here.
+    if (id === '.' || id === '..') {
+      setContractListMessage({ type: 'error', text: `Contract "${id}" cannot be deleted from this screen: a web browser cannot send the ID "." or ".." to the server. An administrator can delete it with a direct API request.` });
       return;
     }
 
     if (!window.confirm(`Are you sure you want to delete contract template "${id}"?`)) return;
     try {
       await dataService.deleteContract(id);
-      setMessage({ type: 'success', text: `Contract template "${id}" deleted successfully.` });
+      setContractListMessage({ type: 'success', text: `Contract template "${id}" deleted successfully.` });
       await fetchData();
     } catch (err: any) {
-      setMessage({ type: 'error', text: err.message || 'Failed to delete contract template.' });
+      // A refusal names the linking orders; rejected order numbers (rej_...) are counted, not shown (rejected orders stay out of the Contracts view).
+      const nums: string[] = Array.isArray(err?.linkedOrders) ? err.linkedOrders.map((n: any) => String(n)) : [];
+      const rej = nums.filter(n => n.startsWith('rej_')).length;
+      const parts = [nums.filter(n => !n.startsWith('rej_')).join(', '), rej ? `${rej} rejected order${rej > 1 ? 's' : ''}` : ''].filter(Boolean);
+      setContractListMessage({ type: 'error', text: nums.length > 0
+        ? `Cannot delete contract "${id}" because it has ${nums.length} linked order${nums.length > 1 ? 's' : ''} (${parts.join(' and ')}).`
+        : (err?.message || 'Failed to delete contract template.') });
+      await fetchData().catch(() => undefined);
     }
   };
 
@@ -1622,8 +1773,17 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
       label: 'Action',
       sortable: false,
       render: (c) => {
-        const linked = existingOrders.filter(o => o.blanketOrder && o.contractId === c.id && o.status !== OrderStatus.REJECTED && (o.status as string) !== 'REJECTED');
-        const deleteDisabled = linked.length > 0;
+        // R38 B10: Delete is offered only for an unlinked contract (no order of any status names it), as the server decides.
+        const linkedAll = existingOrders.filter(o => o.contractId === c.id);
+        const deleteDisabled = linkedAll.length > 0;
+        // B10 fix (G2): the hint names the real link kinds; rejected orders are counted, not named (they stay out of this view).
+        const isRej = (o: any) => o.status === OrderStatus.REJECTED || (o.status as string) === 'REJECTED';
+        const nRej = linkedAll.filter(isRej).length;
+        const nBlk = linkedAll.filter(o => !isRej(o) && o.blanketOrder).length;
+        const nOther = linkedAll.length - nRej - nBlk;
+        const plural = (n: number, w: string) => `${n} ${w}${n > 1 ? 's' : ''}`;
+        const otherLinks = [nRej ? plural(nRej, 'rejected order') : '', nOther ? plural(nOther, 'non-blanket order') : ''].filter(Boolean).join(' and ');
+        const deleteHint = [nBlk ? 'linked blanket orders' : '', otherLinks ? `${otherLinks} naming it` : ''].filter(Boolean).join(', plus ');
         return (
           <div className="flex gap-2">
             <button
@@ -1637,7 +1797,7 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
               onClick={() => handleDeleteContract(c.id)}
               disabled={deleteDisabled}
               className={`px-3 py-1.5 rounded-lg text-[9px] font-black uppercase flex items-center gap-1 transition-all ${deleteDisabled ? 'bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed' : 'bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-100'}`}
-              title={deleteDisabled ? 'Cannot delete: this contract has linked blanket orders' : 'Delete this contract template'}
+              title={deleteDisabled ? `Cannot delete: this contract has ${deleteHint}` : 'Delete this contract template'}
             >
               <i className="fa-solid fa-trash-can"></i> Delete
             </button>
@@ -1684,7 +1844,7 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
           <i className="fa-solid fa-plus"></i> New Orders
         </button>
         <button
-          onClick={() => { setActiveTab('blanket'); resetForm(); setBlanketOrder(true); }}
+          onClick={() => { setActiveTab('blanket'); resetForm(); setBlanketOrder(true); setContractListMessage(null); }}
           className={`px-8 py-2.5 rounded-lg text-xs font-black uppercase tracking-widest transition-all flex items-center gap-2 whitespace-nowrap ${activeTab === 'blanket' ? 'bg-white text-teal-600 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}
         >
           <i className="fa-solid fa-file-contract"></i> Blanket Orders
@@ -1739,7 +1899,7 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
             New Contract
           </button>
           <button
-            onClick={() => setBlanketSubTab('logged_contracts')}
+            onClick={() => { setBlanketSubTab('logged_contracts'); setContractListMessage(null); }}
             className={`px-6 py-2 rounded-lg text-xs font-black uppercase tracking-widest transition-all ${blanketSubTab === 'logged_contracts' ? 'bg-white text-teal-600 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}
           >
             Logged Contracts
@@ -1828,7 +1988,8 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
                       className="w-full p-4 border-2 border-slate-100 rounded-2xl bg-slate-50 outline-none focus:bg-white focus:border-blue-500 font-bold transition-all shadow-inner"
                       placeholder="e.g. PO-1029"
                       value={customerReferenceNumber}
-                      onChange={e => setCustomerReferenceNumber(e.target.value)}
+                      onChange={e => { setPoRefTyping(isOneCharEdit(customerReferenceNumber, e.target.value)); setCustomerReferenceNumber(e.target.value); }}
+                      onBlur={() => setPoRefTyping(false)}
                     />
                   </div>
                   {activeTab === 'stock' && (
@@ -1873,10 +2034,12 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
                           disabled={editStatus.isFrozen}
                           className="w-full p-4 border-2 border-slate-100 rounded-2xl outline-none font-bold transition-all shadow-inner bg-slate-50 focus:bg-white focus:border-blue-500"
                           placeholder="Enter Legal Entity Name..."
+                          ref={customerFieldRef}
                           value={customerName}
                           list="crm-customer-suggestions"
                           onChange={e => {
                             const newName = e.target.value;
+                            setCustomerTyping(true); // order fixes gap a: look up only once the field is left
                             setCustomerName(newName);
                             setIsNewCustomerCreated(false);
                             if (newName.trim().toLowerCase() === 'internal stock') {
@@ -1893,7 +2056,7 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
                               }
                             }
                           }}
-                          onBlur={handleCustomerBlur}
+                          onBlur={() => { setCustomerTyping(false); handleCustomerBlur(); }}
                           required
                         />
                         <datalist id="crm-customer-suggestions">
@@ -2295,6 +2458,17 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
                 <i className="fa-solid fa-magnifying-glass absolute left-3.5 top-3 text-slate-400 text-xs"></i>
               </div>
             </div>
+
+            {contractListMessage && (
+              <div role={contractListMessage.type === 'error' ? 'alert' : 'status'} data-testid="contract-list-message" data-message-type={contractListMessage.type}
+                className={`mx-6 mt-4 p-4 rounded-2xl border flex items-center gap-3 ${contractListMessage.type === 'success' ? 'bg-emerald-50 border-emerald-100 text-emerald-700' : 'bg-rose-50 border-rose-100 text-rose-700'}`}>
+                <i className={`fa-solid ${contractListMessage.type === 'success' ? 'fa-circle-check' : 'fa-triangle-exclamation'}`}></i>
+                <span className="text-xs font-bold">{contractListMessage.text}</span>
+                <button type="button" onClick={() => setContractListMessage(null)} className="ml-auto text-[10px] font-black uppercase opacity-60 hover:opacity-100" title="Close message">
+                  <i className="fa-solid fa-xmark"></i>
+                </button>
+              </div>
+            )}
 
             <div className="overflow-x-auto">
               <SortableTable
