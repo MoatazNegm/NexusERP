@@ -29,6 +29,11 @@
 //   refused before the route (403 LIVE_ACCESS_REQUIRED, English and Arabic text): a key without live access, its
 //   key-sign-in session, a sandbox session of a user without live access (admins too), and a key with allowLive
 //   true whose user has no live access. The route's own admin check is unchanged and still runs after this one.
+// v1.0001266 (validator 31 gap S31-G1):
+// - A session made by key sign-in also follows its USER's live access: a key with allowLive true whose user has
+//   liveAccess false no longer opens live through its session. A sandbox key session (environment self, or a live
+//   sign-in sent to the sandbox) stays in its sandbox whatever the header says; a key session that signed in to live
+//   ends (401 LIVE_ACCESS_ENDED) once its user loses live access, as password sessions and direct keys already do.
 import crypto from 'node:crypto';
 
 export const SESSION_COOKIE = 'nexus_sid';
@@ -146,12 +151,20 @@ export function createIdentityGate({ findApiKey, readLiveDb, writeLiveDb, now = 
         }
         return true;
     };
+    // A listed user with liveAccess false bans live for every identity of that user (a key's allowLive does not lift it).
+    const userLiveOk = (liveDb, username) => {
+        const u = findUser(liveDb, username);
+        return !u || u.liveAccess !== false;
+    };
     // May this session read or write LIVE data right now?
+    // S31-G1 (v1.0001266): a key session needs the key on with allowLive true AND its user's live access (as the direct
+    // key and the key routes already do). Without it the gate below sends a sandbox key session to its sandbox and
+    // ends a key session that signed in to live (401 LIVE_ACCESS_ENDED), read again on every request.
     const liveAllowed = (s, liveDb) => {
         if (!liveDb) return false;
         if (s.keyId) {
             const k = findKeyRow(liveDb, s.keyId);
-            return !!k && k.enabled !== false && k.allowLive === true;
+            return !!k && k.enabled !== false && k.allowLive === true && userLiveOk(liveDb, s.username);
         }
         const u = findUser(liveDb, s.username);
         if (u) return u.liveAccess !== false;
@@ -160,10 +173,6 @@ export function createIdentityGate({ findApiKey, readLiveDb, writeLiveDb, now = 
     // S30-G1: may this identity manage API keys (they live in the live data file)? Live access is needed right now:
     // the session must be allowed into live, or the direct key must be on with allowLive true; and a listed user
     // behind the session or key must not have liveAccess false (a key's allowLive does not lift its user's ban).
-    const userLiveOk = (liveDb, username) => {
-        const u = findUser(liveDb, username);
-        return !u || u.liveAccess !== false;
-    };
     const mayManageKeys = (session, keyRec, liveDb) => {
         if (!liveDb) return false;
         if (session) return liveAllowed(session, liveDb) && userLiveOk(liveDb, session.username);
