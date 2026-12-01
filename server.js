@@ -4582,9 +4582,57 @@ app.get('/api/log-crash', (req, res) => {
     console.log('\n\nðŸš¨ FRONTEND CRASH ðŸš¨\n', req.query.err, '\n\n');
     res.send('ok');
 });
+// v1.0001252 (validation 30, gap S30-G2): /uploads serves only files that are strictly inside the uploads folder.
+// Before, '/uploads/%2e%2e/...', '..%2f' or a literal '../' (and symlinks pointing out) returned any file the
+// server could read, the data file included. The request path is decoded (and decoded once more, to catch
+// double encoding); a '..' segment, a backslash, a null byte or an absolute part is refused, and the resolved
+// file (symlinks followed with realpath) must lie inside the real uploads folder.
+const UPLOAD_PATH_REFUSED = {
+    error: 'UPLOAD_PATH_REFUSED',
+    message: 'This file path is not allowed. Only files inside the uploads folder can be opened.',
+    messageAr: 'مسار الملف هذا غير مسموح به. يمكن فتح الملفات الموجودة داخل مجلد المرفوعات فقط.'
+};
+const uploadPathLooksUnsafe = (p) => {
+    if (typeof p !== 'string') return true;
+    if (/[\\\0]/.test(p)) return true;
+    if (path.isAbsolute(p)) return true;
+    return p.split('/').some(seg => seg === '..');
+};
+const isStrictlyInside = (root, p) => p.startsWith(root.endsWith(path.sep) ? root : root + path.sep);
+// The absolute file path of relPath inside the uploads folder, or null when it would leave the folder.
+const resolveUploadPath = (relPath) => {
+    if (!relPath || uploadPathLooksUnsafe(relPath)) return null;
+    const base = path.resolve(UPLOADS_BASE);
+    let baseReal = base;
+    try { baseReal = fs.realpathSync(base); } catch (_) {}
+    const abs = path.resolve(base, relPath);
+    if (!isStrictlyInside(base, abs)) return null;
+    // Symlinks: the deepest existing part of the path must resolve inside the real uploads folder.
+    let probe = abs;
+    while (probe !== base && isStrictlyInside(base, probe)) {
+        let probeReal;
+        try {
+            probeReal = fs.realpathSync(probe);
+        } catch (e) {
+            if (!e || (e.code !== 'ENOENT' && e.code !== 'ENOTDIR')) return null;
+            try { fs.lstatSync(probe); return null; } catch (_) {} // a dangling symlink: never follow it
+            probe = path.dirname(probe);
+            continue;
+        }
+        return isStrictlyInside(baseReal, probeReal) ? abs : null;
+    }
+    return abs;
+};
 app.use('/uploads', async (req, res, next) => {
-    const rawPath = decodeURIComponent(req.path || '').replace(/^\/+/, '');
+    // v1.0001252: a path that cannot be decoded is refused (before: a 500 error page).
+    let rawPath;
+    try { rawPath = decodeURIComponent(req.path || '').replace(/^\/+/, ''); }
+    catch (_) { return res.status(400).json(UPLOAD_PATH_REFUSED); }
     if (!rawPath) return res.status(404).json({ error: 'File path required' });
+    let decodedTwice = rawPath;
+    try { decodedTwice = decodeURIComponent(rawPath); } catch (_) { /* a literal % in a file name: the first decoding stands */ }
+    const liveLocalPath = resolveUploadPath(rawPath);
+    if (!liveLocalPath || uploadPathLooksUnsafe(decodedTwice)) return res.status(400).json(UPLOAD_PATH_REFUSED);
 
     // v1.0001201 strict: a local file is only a cache of a file confirmed in Dropbox; local-only files are not served.
     let localOnlySeen = false;
@@ -4640,13 +4688,14 @@ app.use('/uploads', async (req, res, next) => {
     // 1. If path explicitly requests a sandbox file (e.g. sandbox/<owner>/<subPath>)
     const sbMatch = rawPath.match(/^sandbox\/([^/]+)\/(.*)$/);
     if (sbMatch) {
-        const sbLocalPath = path.join(UPLOADS_BASE, rawPath);
+        const sbLocalPath = liveLocalPath;
         if (serveFromDisk(sbLocalPath, rawPath)) return;
         if (await serveFromDropbox(rawPath, sbLocalPath)) return;
 
         // COW Fallback: file was not modified in sandbox, serve baseline original!
         const baselineSubPath = sbMatch[2];
-        const baselineLocalPath = path.join(UPLOADS_BASE, baselineSubPath);
+        const baselineLocalPath = resolveUploadPath(baselineSubPath);
+        if (!baselineLocalPath) return res.status(400).json(UPLOAD_PATH_REFUSED);
         if (serveFromDisk(baselineLocalPath, baselineSubPath)) return;
         if (await serveFromDropbox(baselineSubPath, baselineLocalPath)) return;
 
@@ -4656,13 +4705,13 @@ app.use('/uploads', async (req, res, next) => {
     // 2. If request is from a sandbox user and requests a non-sandbox path, check if sandbox has an amended version
     if (req.sandboxOwner) {
         const sbRelPath = `sandbox/${sanitizeUsername(req.sandboxOwner)}/${rawPath}`;
-        const sbLocalPath = path.join(UPLOADS_BASE, sbRelPath);
-        if (serveFromDisk(sbLocalPath, sbRelPath)) return;
-        if (await serveFromDropbox(sbRelPath, sbLocalPath)) return;
+        const sbLocalPath = resolveUploadPath(sbRelPath);
+        if (sbLocalPath && serveFromDisk(sbLocalPath, sbRelPath)) return;
+        if (sbLocalPath && await serveFromDropbox(sbRelPath, sbLocalPath)) return;
     }
 
     // 3. Standard live path check
-    const localFilePath = path.join(UPLOADS_BASE, rawPath);
+    const localFilePath = liveLocalPath;
     if (serveFromDisk(localFilePath, rawPath)) return;
     if (await serveFromDropbox(rawPath, localFilePath)) return;
 
