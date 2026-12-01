@@ -472,10 +472,48 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
     return false;
   };
 
+  // R38 B8 fix (v1.0001294): the server's duplicate PO reference rule, and only it, blocks Save: another order that is
+  // not REJECTED, of the same customer (exact after trim and lower case), whose customer PO reference equals the
+  // reference (exact after trim and lower case). An empty customer or reference is never a duplicate (the server skips it).
+  // Looser matches of refIdentifiesOrder (internal numbers, customer names containing each other, empty customer,
+  // rejected orders) only warn.
+  const serverDuplicateOf = (ref: string, cust: string, ownId: string | null): CustomerOrder | undefined => {
+    const normalizedRef = ref.trim().toLowerCase();
+    const normalizedCust = cust.trim().toLowerCase();
+    if (!normalizedRef || !normalizedCust) return undefined;
+    return existingOrders.find(o =>
+      o.id !== ownId &&
+      o.status !== 'REJECTED' &&
+      (o.customerName || '').trim().toLowerCase() === normalizedCust &&
+      (o.customerReferenceNumber || '').trim().toLowerCase() === normalizedRef);
+  };
+  // The customer that Save sends (a stock order is saved as "Internal Stock").
+  const customerForSave = (): string =>
+    (activeTab === 'stock' || isStockOrder({ customerName, customerReferenceNumber })) ? 'Internal Stock' : customerName;
+  // R38 B8 fix G2: the reference/customer pair a Save was refused for; the refusal is cleared once either changes.
+  const refusedSaveKeyRef = useRef<string | null>(null);
+  const saveKey = (ref: string, cust: string) => `${ref.trim().toLowerCase()}\u0000${cust.trim().toLowerCase()}`;
+  // R38 B8 fix G3: true while the PO reference is being typed key by key (one character added or removed per change)
+  // in the focused field. A fresh form then waits until the field is left before it looks the reference up, so a
+  // shorter reference passed on the way (PO-B1 on the way to PO-B12) never opens another order.
+  const [poRefTyping, setPoRefTyping] = useState(false);
+  const isOneCharEdit = (prev: string, next: string): boolean => {
+    if (Math.abs(prev.length - next.length) !== 1) return false;
+    const [shorter, longer] = prev.length < next.length ? [prev, next] : [next, prev];
+    let i = 0;
+    while (i < shorter.length && shorter[i] === longer[i]) i++;
+    return shorter.slice(i) === longer.slice(i + 1);
+  };
+
   // When customerReferenceNumber matches an existing order, auto-populate the form
   useEffect(() => {
     // R38 B8: a warning about another order's reference goes away once the reference no longer identifies another order
     setMessage(m => (m && m.type === 'warning' && m.text.includes('This form still edits order')) ? null : m);
+    // R38 B8 fix G2: a refused Save's message goes away once the reference or the customer is changed
+    if (refusedSaveKeyRef.current !== null && refusedSaveKeyRef.current !== saveKey(customerReferenceNumber, customerForSave())) {
+      refusedSaveKeyRef.current = null;
+      setMessage(m => (m && m.type === 'error' && m.text.startsWith('Not saved: PO reference')) ? null : m);
+    }
     if (!customerReferenceNumber.trim() || isScanning) return;
 
     // R38 B8: the order open for editing wins when the reference identifies it (two stored orders may share one reference)
@@ -483,6 +521,8 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
     const match = (editingOrder && refIdentifiesOrder(editingOrder, customerReferenceNumber, customerName))
       ? editingOrder
       : existingOrders.find(o => refIdentifiesOrder(o, customerReferenceNumber, customerName));
+    // R38 B8 fix G1: the other order that makes Save refused (server rule), if any
+    const duplicate = editingOrderId ? serverDuplicateOf(customerReferenceNumber, customerForSave(), editingOrderId) : undefined;
 
     if (match) {
       const isBlanket = isOrderBlanket(match);
@@ -507,15 +547,21 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
       // ANOTHER order never switches the form to it (the switch dropped the unsaved edits and Save then overwrote the
       // other order). The form keeps editing its own order; a warning names the other order.
       if (editingOrderId) {
+        const other = duplicate || match;
         const current = existingOrders.find(o => o.id === editingOrderId);
-        const otherName = match.internalOrderNumber || match.customerReferenceNumber || match.id;
+        const otherName = other.internalOrderNumber || other.customerReferenceNumber || other.id;
         const ownName = current?.internalOrderNumber || current?.customerReferenceNumber || editingOrderId;
+        // R38 B8 fix G1: only a server duplicate blocks Save; a looser match says that Save is allowed
+        const saveNote = duplicate ? '' : ' Save is allowed: only another order of the same customer (not rejected) with this PO reference blocks Save.';
         setMessage({
           type: 'warning',
-          text: `PO reference "${customerReferenceNumber.trim()}" already identifies order ${otherName} (${match.customerName || '-'}). This form still edits order ${ownName}: it was not switched and nothing was loaded. Change the PO reference, or close this record and open order ${otherName}.`
+          text: `PO reference "${customerReferenceNumber.trim()}" already identifies order ${otherName} (${other.customerName || '-'}). This form still edits order ${ownName}: it was not switched and nothing was loaded. Change the PO reference, or close this record and open order ${otherName}.${saveNote}`
         });
         return;
       }
+
+      // R38 B8 fix G3: on a fresh form, no look-up while the reference is still being typed key by key
+      if (poRefTyping) return;
 
       console.debug(`[OrderManagement] Auto-detected existing PO: ${customerReferenceNumber} (isStock: ${isStock}, isBlanket: ${isBlanket})`);
       lastAutoLoadedRef.current = match.id;
@@ -525,7 +571,7 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
         text: `Existing ${isStock ? 'Stock Order' : isBlanket ? 'Blanket Order' : getOrderPoType(match) === 'Trade' ? 'Trade Order' : 'Manufacturing Order'} identified (${match.internalOrderNumber || match.customerReferenceNumber}). Switched to ${isStock ? 'Stock Orders' : isBlanket ? 'Blanket Orders' : 'New Orders'} tab.`
       });
     }
-  }, [customerReferenceNumber, existingOrders, editingOrderId, isScanning, activeTab, blanketSubTab, customerName]);
+  }, [customerReferenceNumber, existingOrders, editingOrderId, isScanning, activeTab, blanketSubTab, customerName, poRefTyping]);
 
   const hasLoggingViolations = useMemo(() => {
     return loggedOrders.some(o => o.loggingComplianceViolation && !isStockOrder(o));
@@ -1373,13 +1419,17 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
       const finalContractId = isStock ? '' : contractId;
 
       if (editingOrderId) {
-        // R38 B8: Save never writes an order with a PO reference that identifies ANOTHER (not rejected) order by the
-        // auto-retrieval rule; when the reference still identifies the edited order itself, the server decides as before.
+        // R38 B8 fix G1 (v1.0001294): Save is refused on the screen only where the server refuses it (same customer,
+        // customer PO reference equal after trim and lower case, other order not rejected); looser matches only warn.
+        // When the edited order itself already carries this reference for this customer (two stored orders sharing one
+        // reference), the screen leaves the decision to the server, as in v1.0001291.
         const stored = existingOrders.find(o => o.id === editingOrderId);
-        const identifiesOwn = !!stored && refIdentifiesOrder(stored, customerReferenceNumber, finalCustomerName);
-        const otherOrder = identifiesOwn ? undefined : existingOrders.find(o =>
-          o.id !== editingOrderId && o.status !== 'REJECTED' && refIdentifiesOrder(o, customerReferenceNumber, finalCustomerName));
+        const carriesOwnRef = !!stored &&
+          (stored.customerReferenceNumber || '').trim().toLowerCase() === customerReferenceNumber.trim().toLowerCase() &&
+          (stored.customerName || '').trim().toLowerCase() === finalCustomerName.trim().toLowerCase();
+        const otherOrder = carriesOwnRef ? undefined : serverDuplicateOf(customerReferenceNumber, finalCustomerName, editingOrderId);
         if (otherOrder) {
+          refusedSaveKeyRef.current = saveKey(customerReferenceNumber, finalCustomerName);
           setMessage({ type: 'error', text: `Not saved: PO reference ${customerReferenceNumber.trim()} already identifies order ${otherOrder.internalOrderNumber || otherOrder.id} (${otherOrder.customerName || '-'}). No order was changed; change the PO reference first.` });
           return;
         }
@@ -1862,7 +1912,8 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
                       className="w-full p-4 border-2 border-slate-100 rounded-2xl bg-slate-50 outline-none focus:bg-white focus:border-blue-500 font-bold transition-all shadow-inner"
                       placeholder="e.g. PO-1029"
                       value={customerReferenceNumber}
-                      onChange={e => setCustomerReferenceNumber(e.target.value)}
+                      onChange={e => { setPoRefTyping(isOneCharEdit(customerReferenceNumber, e.target.value)); setCustomerReferenceNumber(e.target.value); }}
+                      onBlur={() => setPoRefTyping(false)}
                     />
                   </div>
                   {activeTab === 'stock' && (
