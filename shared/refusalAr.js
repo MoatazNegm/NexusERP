@@ -20,6 +20,8 @@ const WHY_AR = [
     [/^the paid money the cancel moved is not tied to one customer$/, () => 'الأموال المدفوعة التي حوّلها الإلغاء غير مرتبطة بعميل واحد'],
     [/^a customer holds money of this order that no payment's surplus explains$/, () => 'يحتفظ عميل بأموال من هذا الأمر لا يفسرها فائض أي دفعة'],
     [/^the parts do not add up to what the void takes back$/, () => 'الأجزاء لا تساوي ما يسترده الإلغاء'],
+    // ERP-R36-SURPLUSVOID (v1.0001281): the payer's own surplus case, when a part of the surplus is not the payer's
+    [/^a part of the surplus this void takes back is held by another customer than the one whose wallet paid it$/, () => 'جزء من الفائض الذي يسترده الإلغاء موجود في المحفظة العامة لعميل غير العميل الذي دفعت محفظته هذه الدفعة'],
 ];
 const RE_WHY = /so its rows do not say whose money that is - (.+?)\. Nothing was voided\./;
 const whyArabic = (s) => {
