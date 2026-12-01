@@ -21,6 +21,14 @@
 //   a session that signed in to live and lost live access ends (401 LIVE_ACCESS_ENDED) with or without the header.
 // - S28-G2b: a direct API key (x-api-key or Bearer) whose user is no longer in the live users list is refused
 //   (401 INVALID_API_KEY, English and Arabic text), as its key sign-in and its sessions already are.
+// v1.0001265 (validator 30 gap S30-G1):
+// - The API-key routes (/api/v1/api-keys: list, create, change incl. the live-access and on/off switches, delete)
+//   always read and write the LIVE data file, whatever sandbox the request is routed to. So they now need an
+//   identity WITH live access right now: a session that liveAllowed() lets into live, or a direct key that is on and
+//   has allowLive true; in both cases a listed user behind it must not have liveAccess false. Anything else is
+//   refused before the route (403 LIVE_ACCESS_REQUIRED, English and Arabic text): a key without live access, its
+//   key-sign-in session, a sandbox session of a user without live access (admins too), and a key with allowLive
+//   true whose user has no live access. The route's own admin check is unchanged and still runs after this one.
 import crypto from 'node:crypto';
 
 export const SESSION_COOKIE = 'nexus_sid';
@@ -51,7 +59,10 @@ export const LIVE_ENDED_TEXT = 'Your access to live data was removed. Please sig
 export const LIVE_ENDED_TEXT_AR = 'تم سحب صلاحية الوصول إلى البيانات الحية. يرجى تسجيل الدخول مرة أخرى واختيار بيئة تجريبية.';
 export const OWNER_REMOVED_TEXT = 'The API key is not valid: the user it belongs to was removed.';
 export const OWNER_REMOVED_TEXT_AR = 'مفتاح API غير صالح: تم حذف المستخدم الذي يخصه المفتاح.';
+export const LIVE_ACCESS_REQUIRED_TEXT = 'API keys are stored in the live data, so only an identity with live access may list, create, change or delete them. Use a user or an API key that has live access.';
+export const LIVE_ACCESS_REQUIRED_TEXT_AR = 'مفاتيح API محفوظة في البيانات الحية، لذلك لا يمكن عرضها أو إنشاؤها أو تعديلها أو حذفها إلا لهوية لديها صلاحية الوصول إلى البيانات الحية. استخدم مستخدمًا أو مفتاح API لديه هذه الصلاحية.';
 export const SANDBOX_OWNER_HEADER = 'x-sandbox-owner';
+export const API_KEYS_PATH = '/api/v1/api-keys';
 const READ_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
 const normPath = (p) => {
@@ -67,6 +78,14 @@ export const isPublicRoute = (method, p) => {
     const m = String(method || '').toUpperCase() === 'HEAD' ? 'GET' : String(method || '').toUpperCase();
     const s = normPath(p);
     return PUBLIC_ROUTES.some(([pm, pp]) => pm === m && pp === s);
+};
+// S30-G1: one of the API-key routes (the list, or /api/v1/api-keys/<id>)? Compared case-blind, percent-encoding
+// decoded, repeated slashes folded and without a trailing slash, so no spelling of the path slips past.
+export const isApiKeysRoute = (p) => {
+    let s = String(p || '');
+    try { s = decodeURIComponent(s); } catch { /* keep the raw path */ }
+    s = normPath(s.replace(/\/{2,}/g, '/'));
+    return s === API_KEYS_PATH || s.startsWith(API_KEYS_PATH + '/');
 };
 export const isOrderCreate = (method, p) => String(method || '').toUpperCase() === 'POST' && normPath(p) === '/api/v1/orders';
 
@@ -137,6 +156,20 @@ export function createIdentityGate({ findApiKey, readLiveDb, writeLiveDb, now = 
         const u = findUser(liveDb, s.username);
         if (u) return u.liveAccess !== false;
         return s.live === true;      // not in the live list (factory sign-in): only when it signed in to live
+    };
+    // S30-G1: may this identity manage API keys (they live in the live data file)? Live access is needed right now:
+    // the session must be allowed into live, or the direct key must be on with allowLive true; and a listed user
+    // behind the session or key must not have liveAccess false (a key's allowLive does not lift its user's ban).
+    const userLiveOk = (liveDb, username) => {
+        const u = findUser(liveDb, username);
+        return !u || u.liveAccess !== false;
+    };
+    const mayManageKeys = (session, keyRec, liveDb) => {
+        if (!liveDb) return false;
+        if (session) return liveAllowed(session, liveDb) && userLiveOk(liveDb, session.username);
+        if (!keyRec) return false;
+        const row = findKeyRow(liveDb, keyRec.id);
+        return !!row && row.enabled !== false && row.allowLive === true && userLiveOk(liveDb, keyRec.username);
     };
     const rolesOf = (username, keyRec) => {
         let db = null;
@@ -214,6 +247,7 @@ export function createIdentityGate({ findApiKey, readLiveDb, writeLiveDb, now = 
 
         let username = '';
         let keyRec = null;
+        let session = null;
         const found = lookupSession(cookieValue, t);
         if (found) {
             let liveDb = null;
@@ -241,6 +275,7 @@ export function createIdentityGate({ findApiKey, readLiveDb, writeLiveDb, now = 
                     }
                 }
                 found.s.seen = t;
+                session = found.s;
                 username = found.s.username;
                 req.identity = { method: 'session', username };
             }
@@ -256,11 +291,15 @@ export function createIdentityGate({ findApiKey, readLiveDb, writeLiveDb, now = 
                 // G2b (v1.0001264, S28-G2b): a key is only made for a listed user (key create refuses others), so a
                 // key whose user is no longer in the live users list belongs to a removed user: refused, as its key
                 // sign-in and its sessions are. (If the live data cannot be read, the key is refused too.)
-                let ownerListed = false;
-                try { ownerListed = !!findUser(readLiveDb(), rec.username); } catch { ownerListed = false; }
-                if (!ownerListed) {
+                let owner = null;
+                try { owner = findUser(readLiveDb(), rec.username) || null; } catch { owner = null; }
+                if (!owner) {
                     return refuse(res, 401, 'INVALID_API_KEY', OWNER_REMOVED_TEXT, OWNER_REMOVED_TEXT_AR, false);
                 }
+                // S30-G1 (v1.0001265): a key's allowLive does not lift its user's live ban. When the user has
+                // liveAccess false, the key works in that user's own sandbox only, whatever the sandbox header says
+                // (as a session without live access does); its key sign-in to live is already refused.
+                if (owner.liveAccess === false) req.headers[SANDBOX_OWNER_HEADER] = owner.username;
                 keyRec = rec;
                 username = rec.username;
                 req.identity = { method: 'api-key', username, keyId: rec.id };
@@ -273,6 +312,14 @@ export function createIdentityGate({ findApiKey, readLiveDb, writeLiveDb, now = 
             return refuse(res, 401, 'SIGN_IN_REQUIRED', SIGN_IN_REQUIRED_TEXT, SIGN_IN_REQUIRED_TEXT_AR, true);
         }
         req.headers['x-user'] = username;
+        if (isApiKeysRoute(req.path)) {
+            // S30-G1: the key routes always use the live data file, so the caller needs live access (any method).
+            let liveDb = null;
+            try { liveDb = readLiveDb(); } catch { liveDb = null; }
+            if (!mayManageKeys(session, keyRec, liveDb)) {
+                return refuse(res, 403, 'LIVE_ACCESS_REQUIRED', LIVE_ACCESS_REQUIRED_TEXT, LIVE_ACCESS_REQUIRED_TEXT_AR, false);
+            }
+        }
         if (!READ_METHODS.has(String(req.method || '').toUpperCase()) && rolesOf(username, keyRec).length === 0) {
             // G3: no roles, no writes (order create keeps its own wording)
             if (isOrderCreate(req.method, req.path)) return refuse(res, 403, 'NO_ROLE', NO_ROLE_TEXT, NO_ROLE_TEXT_AR, false);
