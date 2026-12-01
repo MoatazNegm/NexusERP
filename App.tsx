@@ -108,6 +108,7 @@ const App: React.FC = () => {
   };
 
   const handleLogout = () => {
+    dataService.signOut();
     localStorage.removeItem('nexus_user');
     setCurrentUser(null);
     setOrders([]);
@@ -148,6 +149,13 @@ const App: React.FC = () => {
 
   useEffect(() => {
     const initDb = async () => {
+      // v1.0001262 (R36 sign-in batch): the server answers data requests only for a signed-in session, so nothing is
+      // loaded before sign-in; the sign-in page shows with the built-in defaults.
+      if (!currentUser) {
+        setIsDbReady(true);
+        setConnectionError(false);
+        return;
+      }
       try {
         await dataService.init();
         const [allOrders, allGroups, backendConfig] = await Promise.all([

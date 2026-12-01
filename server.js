@@ -50,6 +50,7 @@ import { safeMailError, mailSentWith } from './shared/mailError.js';
 import { computeCashBank, cashBankMovements, legacyVoidOrigin, legacyVoidGroups, isLegacyVoidReversal } from './shared/cashBank.js';
 import { accountMatches } from './shared/accountSearch.js';
 import { computeOperationsLog, filterOperations, OPS_TYPES } from './shared/operationsLog.js';
+import { createIdentityGate } from './shared/requestIdentity.js';
 import { olderRecordMarks } from './shared/reviewMark.js'; // R36 round 3k: the one needs-review rule
 import { settingsSecretsWrapJson, prepareSettingsSave } from './shared/settingsSecrets.js'; // ERP-R37-SETTINGSLEAK
 import { computeReceivables, computePayables, orderPaidInLE, orderReceivableLE, closedContractCoverage, orderCommitmentGrossAP, orderWhtAmountAP, orderFxAP } from './shared/arap.js';
@@ -4401,6 +4402,9 @@ const runThresholdAudit = async () => {
 
 // --- APP SETUP ---
 const app = express();
+// v1.0001262 (R36 sign-in batch): every /api and /uploads request needs a signed-in session or a valid API key;
+// the x-user header alone is no identity (shared/requestIdentity.js).
+app.use(createIdentityGate({ findApiKey: (s) => findApiKeyBySecret(s), readLiveDb: () => readDb(DB_PATH), writeLiveDb: (d) => writeDb(d, DB_PATH) }));
 const PORT = process.env.PORT || 5005;
 
 app.use(cors());
@@ -13349,7 +13353,7 @@ app.post('/api/v1/admin/switch-sandbox', (req, res) => {
 app.post('/api/v1/login', (req, res) => {
   const { password, environment, apiKey } = req.body;
   let username = String(req.body.username || '').trim();
-  const targetEnv = environment || 'live';
+  let targetEnv = environment || 'live';   // v1.0001262: reassigned below for keys without live access (was a 500)
   const liveDb = readDb(DB_PATH);
 
   // --- API KEY authentication (ERP Test Tool, alternative to username + password) ---
