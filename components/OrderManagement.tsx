@@ -452,27 +452,37 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
     return '';
   };
 
+  // R38 B8: one rule for "this PO reference identifies that order", used by the auto-retrieval below and by Save.
+  const refIdentifiesOrder = (o: CustomerOrder, ref: string, cust: string): boolean => {
+    const normalizedRef = ref.trim().toLowerCase();
+    if (!normalizedRef) return false;
+    const normalizedCustomerName = cust.trim().toLowerCase();
+    const oCustRef = o.customerReferenceNumber?.trim().toLowerCase();
+    const oIntNum = o.internalOrderNumber?.trim().toLowerCase();
+    if (oIntNum && oIntNum === normalizedRef) return true;
+    if (oCustRef && oCustRef === normalizedRef) {
+      if (!normalizedCustomerName) return true;
+      const oCust = o.customerName?.trim().toLowerCase() || '';
+      return (
+        oCust === normalizedCustomerName ||
+        oCust.includes(normalizedCustomerName) ||
+        normalizedCustomerName.includes(oCust)
+      );
+    }
+    return false;
+  };
+
   // When customerReferenceNumber matches an existing order, auto-populate the form
   useEffect(() => {
+    // R38 B8: a warning about another order's reference goes away once the reference no longer identifies another order
+    setMessage(m => (m && m.type === 'warning' && m.text.includes('This form still edits order')) ? null : m);
     if (!customerReferenceNumber.trim() || isScanning) return;
-    const normalizedRef = customerReferenceNumber.trim().toLowerCase();
-    const normalizedCustomerName = customerName.trim().toLowerCase();
 
-    const match = existingOrders.find(o => {
-      const oCustRef = o.customerReferenceNumber?.trim().toLowerCase();
-      const oIntNum = o.internalOrderNumber?.trim().toLowerCase();
-      if (oIntNum && oIntNum === normalizedRef) return true;
-      if (oCustRef && oCustRef === normalizedRef) {
-        if (!normalizedCustomerName) return true;
-        const oCust = o.customerName?.trim().toLowerCase() || '';
-        return (
-          oCust === normalizedCustomerName ||
-          oCust.includes(normalizedCustomerName) ||
-          normalizedCustomerName.includes(oCust)
-        );
-      }
-      return false;
-    });
+    // R38 B8: the order open for editing wins when the reference identifies it (two stored orders may share one reference)
+    const editingOrder = editingOrderId ? existingOrders.find(o => o.id === editingOrderId) : undefined;
+    const match = (editingOrder && refIdentifiesOrder(editingOrder, customerReferenceNumber, customerName))
+      ? editingOrder
+      : existingOrders.find(o => refIdentifiesOrder(o, customerReferenceNumber, customerName));
 
     if (match) {
       const isBlanket = isOrderBlanket(match);
@@ -490,6 +500,20 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
           setActiveTab('new');
           setBlanketOrder(false);
         }
+        return;
+      }
+
+      // R38 B8 (ERP-IT18-WRONGORDER): while an existing order is open for editing, a PO reference that identifies
+      // ANOTHER order never switches the form to it (the switch dropped the unsaved edits and Save then overwrote the
+      // other order). The form keeps editing its own order; a warning names the other order.
+      if (editingOrderId) {
+        const current = existingOrders.find(o => o.id === editingOrderId);
+        const otherName = match.internalOrderNumber || match.customerReferenceNumber || match.id;
+        const ownName = current?.internalOrderNumber || current?.customerReferenceNumber || editingOrderId;
+        setMessage({
+          type: 'warning',
+          text: `PO reference "${customerReferenceNumber.trim()}" already identifies order ${otherName} (${match.customerName || '-'}). This form still edits order ${ownName}: it was not switched and nothing was loaded. Change the PO reference, or close this record and open order ${otherName}.`
+        });
         return;
       }
 
@@ -1349,6 +1373,16 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
       const finalContractId = isStock ? '' : contractId;
 
       if (editingOrderId) {
+        // R38 B8: Save never writes an order with a PO reference that identifies ANOTHER (not rejected) order by the
+        // auto-retrieval rule; when the reference still identifies the edited order itself, the server decides as before.
+        const stored = existingOrders.find(o => o.id === editingOrderId);
+        const identifiesOwn = !!stored && refIdentifiesOrder(stored, customerReferenceNumber, finalCustomerName);
+        const otherOrder = identifiesOwn ? undefined : existingOrders.find(o =>
+          o.id !== editingOrderId && o.status !== 'REJECTED' && refIdentifiesOrder(o, customerReferenceNumber, finalCustomerName));
+        if (otherOrder) {
+          setMessage({ type: 'error', text: `Not saved: PO reference ${customerReferenceNumber.trim()} already identifies order ${otherOrder.internalOrderNumber || otherOrder.id} (${otherOrder.customerName || '-'}). No order was changed; change the PO reference first.` });
+          return;
+        }
         const updatedOrder = await dataService.updateOrder(editingOrderId, {
           customerName: finalCustomerName,
           customerReferenceNumber,
