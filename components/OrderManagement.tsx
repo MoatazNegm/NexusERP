@@ -209,6 +209,8 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
     { id: 'temp_1', description: '', quantity: 1, unit: 'pcs', pricePerUnit: 0, taxPercent: DEFAULT_TAX_PERCENT, isAccepted: false, taxDetected: true }
   ]);
   const [message, setMessage] = useState<{ type: 'success' | 'error' | 'info' | 'warning', text: string } | null>(null);
+  // R38 B10 fix (G1): result of a Delete on the Logged Contracts list, shown on that list (the form message boxes are not on it).
+  const [contractListMessage, setContractListMessage] = useState<{ type: 'success' | 'error', text: string } | null>(null);
   const [editingOrderId, setEditingOrderId] = useState<string | null>(null);
   const [isScanning, setIsScanning] = useState(false);
   const [isNewCustomerCreated, setIsNewCustomerCreated] = useState(false);
@@ -1488,6 +1490,11 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
     e.preventDefault();
     try {
       const finalId = contractFormId.trim() || `CON-${Math.floor(100000 + Math.random() * 900000)}`;
+      // B10 fix (G3): an ID of only "." or ".." could never be deleted (or edited) from the screen: refuse it here.
+      if (finalId === '.' || finalId === '..') {
+        setMessage({ type: 'error', text: `Contract ID "${finalId}" is not allowed: a web browser cannot send the ID "." or ".." to the server, so it could not be deleted from the screen. Choose another ID.` });
+        return;
+      }
       await dataService.addContract({
         id: finalId,
         customerName: contractFormCustomerName.trim(),
@@ -1530,19 +1537,33 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
 
   const handleDeleteContract = async (id: string) => {
     // R38 B10: same rule as the server (DELETE /api/v1/contracts/:id): any order naming the contract, whatever its status, links it.
+    // R38 B10 fix: every result goes to contractListMessage, shown on the Logged Contracts list where Delete is clicked (G1).
+    setContractListMessage(null);
     const linked = existingOrders.filter(o => o.contractId === id);
     if (linked.length > 0) {
-      setMessage({ type: 'error', text: `Cannot delete contract "${id}" because it has ${linked.length} linked order${linked.length > 1 ? 's' : ''}.` });
+      setContractListMessage({ type: 'error', text: `Cannot delete contract "${id}" because it has ${linked.length} linked order${linked.length > 1 ? 's' : ''}.` });
+      return;
+    }
+    // G3: a browser drops a path step of only "." or ".." (also when written %2E), so such an ID cannot reach the server from here.
+    if (id === '.' || id === '..') {
+      setContractListMessage({ type: 'error', text: `Contract "${id}" cannot be deleted from this screen: a web browser cannot send the ID "." or ".." to the server. An administrator can delete it with a direct API request.` });
       return;
     }
 
     if (!window.confirm(`Are you sure you want to delete contract template "${id}"?`)) return;
     try {
       await dataService.deleteContract(id);
-      setMessage({ type: 'success', text: `Contract template "${id}" deleted successfully.` });
+      setContractListMessage({ type: 'success', text: `Contract template "${id}" deleted successfully.` });
       await fetchData();
     } catch (err: any) {
-      setMessage({ type: 'error', text: err.message || 'Failed to delete contract template.' });
+      // A refusal names the linking orders; rejected order numbers (rej_...) are counted, not shown (rejected orders stay out of the Contracts view).
+      const nums: string[] = Array.isArray(err?.linkedOrders) ? err.linkedOrders.map((n: any) => String(n)) : [];
+      const rej = nums.filter(n => n.startsWith('rej_')).length;
+      const parts = [nums.filter(n => !n.startsWith('rej_')).join(', '), rej ? `${rej} rejected order${rej > 1 ? 's' : ''}` : ''].filter(Boolean);
+      setContractListMessage({ type: 'error', text: nums.length > 0
+        ? `Cannot delete contract "${id}" because it has ${nums.length} linked order${nums.length > 1 ? 's' : ''} (${parts.join(' and ')}).`
+        : (err?.message || 'Failed to delete contract template.') });
+      await fetchData().catch(() => undefined);
     }
   };
 
@@ -1624,7 +1645,16 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
       sortable: false,
       render: (c) => {
         // R38 B10: Delete is offered only for an unlinked contract (no order of any status names it), as the server decides.
-        const deleteDisabled = existingOrders.some(o => o.contractId === c.id);
+        const linkedAll = existingOrders.filter(o => o.contractId === c.id);
+        const deleteDisabled = linkedAll.length > 0;
+        // B10 fix (G2): the hint names the real link kinds; rejected orders are counted, not named (they stay out of this view).
+        const isRej = (o: any) => o.status === OrderStatus.REJECTED || (o.status as string) === 'REJECTED';
+        const nRej = linkedAll.filter(isRej).length;
+        const nBlk = linkedAll.filter(o => !isRej(o) && o.blanketOrder).length;
+        const nOther = linkedAll.length - nRej - nBlk;
+        const plural = (n: number, w: string) => `${n} ${w}${n > 1 ? 's' : ''}`;
+        const otherLinks = [nRej ? plural(nRej, 'rejected order') : '', nOther ? plural(nOther, 'non-blanket order') : ''].filter(Boolean).join(' and ');
+        const deleteHint = [nBlk ? 'linked blanket orders' : '', otherLinks ? `${otherLinks} naming it` : ''].filter(Boolean).join(', plus ');
         return (
           <div className="flex gap-2">
             <button
@@ -1638,7 +1668,7 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
               onClick={() => handleDeleteContract(c.id)}
               disabled={deleteDisabled}
               className={`px-3 py-1.5 rounded-lg text-[9px] font-black uppercase flex items-center gap-1 transition-all ${deleteDisabled ? 'bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed' : 'bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-100'}`}
-              title={deleteDisabled ? 'Cannot delete: this contract has linked blanket orders' : 'Delete this contract template'}
+              title={deleteDisabled ? `Cannot delete: this contract has ${deleteHint}` : 'Delete this contract template'}
             >
               <i className="fa-solid fa-trash-can"></i> Delete
             </button>
@@ -1740,7 +1770,7 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
             New Contract
           </button>
           <button
-            onClick={() => setBlanketSubTab('logged_contracts')}
+            onClick={() => { setBlanketSubTab('logged_contracts'); setContractListMessage(null); }}
             className={`px-6 py-2 rounded-lg text-xs font-black uppercase tracking-widest transition-all ${blanketSubTab === 'logged_contracts' ? 'bg-white text-teal-600 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}
           >
             Logged Contracts
@@ -2296,6 +2326,17 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
                 <i className="fa-solid fa-magnifying-glass absolute left-3.5 top-3 text-slate-400 text-xs"></i>
               </div>
             </div>
+
+            {contractListMessage && (
+              <div role={contractListMessage.type === 'error' ? 'alert' : 'status'} data-testid="contract-list-message" data-message-type={contractListMessage.type}
+                className={`mx-6 mt-4 p-4 rounded-2xl border flex items-center gap-3 ${contractListMessage.type === 'success' ? 'bg-emerald-50 border-emerald-100 text-emerald-700' : 'bg-rose-50 border-rose-100 text-rose-700'}`}>
+                <i className={`fa-solid ${contractListMessage.type === 'success' ? 'fa-circle-check' : 'fa-triangle-exclamation'}`}></i>
+                <span className="text-xs font-bold">{contractListMessage.text}</span>
+                <button type="button" onClick={() => setContractListMessage(null)} className="ml-auto text-[10px] font-black uppercase opacity-60 hover:opacity-100" title="Close message">
+                  <i className="fa-solid fa-xmark"></i>
+                </button>
+              </div>
+            )}
 
             <div className="overflow-x-auto">
               <SortableTable

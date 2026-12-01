@@ -533,7 +533,9 @@ class DataService {
     const res = await fetch(`${BACKEND_URL}/api/v1/contracts/${encodeURIComponent(id)}`, { method: 'DELETE', headers: this.getAuthHeaders() });
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
-      throw new Error(err.error || `Failed to delete contract ${id}: ${res.statusText}`);
+      const e: any = new Error(err.error || `Failed to delete contract ${id}: ${res.statusText}`);
+      if (Array.isArray(err.linkedOrders)) e.linkedOrders = err.linkedOrders; // B10 fix: the screen counts rejected links instead of naming them
+      throw e;
     }
     return res.json();
   }
