@@ -1,0 +1,11 @@
+export declare const LEDGER_APP_ID_PREFIXES: string[];
+export declare const ledgerRowSource: (e: any) => 'Manual' | 'Customer' | 'Supplier' | 'Tax' | 'System';
+export declare const ledgerReverseRefusal: (e: any) => string | null;
+export declare const ledgerCorrectionEntryRefusal: (n: any) => string | null;
+export declare const reversalTypeOf: (t: string) => 'COST' | 'ADDITION';
+export declare const supplierCorrectionRefusal: (pay: any, supplierId: string, amount: number, reason: string) => string | null;
+export declare const correctionTextAr: (msg: string) => string | null;
+export declare const correctionText: (msg: string, language: string) => string;
+export declare const movementTextAr: (desc: string) => string;
+export declare const movementText: (desc: string, language: string) => string;
+export declare const ledgerCustomerMoneyRefusal: (id: string) => string;
