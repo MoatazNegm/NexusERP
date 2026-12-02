@@ -57,6 +57,7 @@ import { olderRecordMarks } from './shared/reviewMark.js'; // R36 round 3k: the 
 import { settingsSecretsWrapJson, prepareSettingsSave } from './shared/settingsSecrets.js'; // ERP-R37-SETTINGSLEAK
 import { UNASSIGNED_MONEY_ACCOUNT, UNASSIGNED_LABEL, moneyAccountsOf, findMoneyAccount, isMoneyAccountLabel, moneyAccountMovements, computeTreasuryReport, lowestBalanceFrom } from './shared/moneyAccounts.js'; // R36 B3
 import { countsAsReportCost } from './shared/reportCost.js';
+import { orderCustomerKey, orderRefKey, duplicateOrderOf, whitespaceDuplicateOrderOf, duplicateOrderRefusal, CUSTOMER_REQUIRED, CUSTOMER_REQUIRED_AR, orderCustomerMissing } from './shared/orderInput.js'; // R38 B9
 import { computeReceivables, computePayables, orderPaidInLE, orderReceivableLE, closedContractCoverage, orderCommitmentGrossAP, orderWhtAmountAP, orderFxAP } from './shared/arap.js';
 import { isInternalStockOrder, isInternalStockMoneyOrder, isRenamedStockOrder, orderPaymentsLE, isRealizedSale, ownLinesAreSales, paymentLE, blanketRootOf, callOffsOfBlanket, trimRef, resolveBlanketLink, blanketLinkRefusal, blanketLinkMap, isRejectedStatus, sameCustomerName } from './shared/orderMoney.js';
 import { S3Client, ListBucketsCommand, CreateBucketCommand, PutObjectCommand } from '@aws-sdk/client-s3';
@@ -5490,6 +5491,11 @@ const addToCollection = (col) => (req, res) => {
         newItem.status = canonP;
     }
     if (col === 'orders') {
+        // R38 B9 (decision 2 of QUEUE-PLAN-R38): an order names its customer (an internal stock order excepted); refused with the
+        // screen's text (shared/orderInput.js).
+        if (orderCustomerMissing({ customerName: req.body.customerName, customerReferenceNumber: req.body.customerReferenceNumber || req.body.customerPoNumber })) {
+            return res.status(400).json({ error: CUSTOMER_REQUIRED, errorAr: CUSTOMER_REQUIRED_AR });
+        }
         const itemValidationError = validateOrderItems(req.body.items, req.body.customerName, req.body.customerReferenceNumber || req.body.customerPoNumber);
         if (itemValidationError) {
             return res.status(400).json({ error: itemValidationError });
@@ -5500,21 +5506,10 @@ const addToCollection = (col) => (req, res) => {
             newItem.internalOrderNumber = generateInternalOrderNumber(db);
         }
 
-        // Validate combined PO reference + customer name uniqueness (ignore REJECTED orders)
-        const poRef = String(newItem.customerReferenceNumber || '').trim();
-        const custName = String(newItem.customerName || '').trim();
-        if (custName) {
-            const poRefLower = poRef.toLowerCase();
-            const custNameLower = custName.toLowerCase();
-            const isDuplicate = db[col].some(o =>
-                o.status !== 'REJECTED' &&
-                String(o.customerReferenceNumber || '').trim().toLowerCase() === poRefLower &&
-                String(o.customerName || '').trim().toLowerCase() === custNameLower
-            );
-            if (isDuplicate) {
-                const displayRef = poRef || '(empty)';
-                return res.status(400).json({ error: `Duplicate PO reference "${displayRef}" already exists for customer "${custName}".` });
-            }
+        // Validate combined PO reference + customer name uniqueness (ignore REJECTED orders). R38 B9: the customer names are compared
+        // trimmed, with white space runs read as one space, in lower case (shared/orderInput.js); the stored name is not changed.
+        if (duplicateOrderOf(db[col], newItem.customerReferenceNumber, newItem.customerName, newItem.id)) {
+            return res.status(400).json({ error: duplicateOrderRefusal(newItem.customerReferenceNumber, newItem.customerName) });
         }
 
         // Validate internal order number uniqueness
@@ -5821,6 +5816,15 @@ const updateInCollection = (col) => (req, res) => {
     // R36 round 3d (validation 5, V5-G2): an order edit cannot turn an order holding money into an internal stock order, and a
     // customer rename cannot turn such orders of that customer into internal stock orders (checked before anything changes).
     if (col === 'orders') { const sm = stockMoneyRefusal(oldItem, updated, 'this order edit'); if (sm) return res.status(400).json({ error: sm }); }
+    // R38 B9: an edit that changes the customer or the PO reference is refused when another not-rejected order of the same customer
+    // carries that reference and the two customer names differ in white space only (the exact match is refused further down, as
+    // before); an edit cannot take the customer off an order that has one (decision 2 of QUEUE-PLAN-R38).
+    if (col === 'orders' && req.body && (req.body.customerName !== undefined || req.body.customerReferenceNumber !== undefined)) {
+        const changedB9 = orderCustomerKey(updated.customerName) !== orderCustomerKey(oldItem.customerName) || orderRefKey(updated.customerReferenceNumber) !== orderRefKey(oldItem.customerReferenceNumber);
+        const wsDupB9 = changedB9 ? whitespaceDuplicateOrderOf(db.orders || [], updated.customerReferenceNumber, updated.customerName, oldItem.id) : undefined;
+        if (wsDupB9) return res.status(400).json({ error: duplicateOrderRefusal(updated.customerReferenceNumber, updated.customerName) });
+        if (orderCustomerMissing(updated) && !orderCustomerMissing(oldItem)) return res.status(400).json({ error: CUSTOMER_REQUIRED, errorAr: CUSTOMER_REQUIRED_AR });
+    }
     if (col === 'customers' && typeof req.body.name === 'string') {
         const newNm = String(req.body.name).trim().replace(/\s+/g, ' ');
         if (newNm && newNm !== String(oldItem.name || '')) {

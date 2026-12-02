@@ -1,6 +1,7 @@
 
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { isInternalStockOrder } from '../shared/orderMoney';
+import { orderCustomerKey, orderRefKey, duplicateOrderOf, CUSTOMER_REQUIRED, orderCustomerMissing } from '../shared/orderInput';
 import { dataService } from '../services/dataService';
 import { CustomerOrderItem, OrderStatus, Customer, AppConfig, CustomerOrder, User, Currency, DEFAULT_CURRENCY, SUPPORTED_CURRENCIES } from '../types';
 import { GoogleGenAI } from "@google/genai";
@@ -488,22 +489,16 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
   // POST and PUT answer 400 'Duplicate PO reference "(empty)" ...').
   // Looser matches of refIdentifiesOrder (internal numbers, customer names containing each other, empty customer,
   // rejected orders) only warn.
-  const serverDuplicateOf = (ref: string, cust: string, ownId: string | null): CustomerOrder | undefined => {
-    const normalizedRef = ref.trim().toLowerCase();
-    const normalizedCust = cust.trim().toLowerCase();
-    if (!normalizedCust) return undefined;
-    return existingOrders.find(o =>
-      o.id !== ownId &&
-      o.status !== 'REJECTED' &&
-      (o.customerName || '').trim().toLowerCase() === normalizedCust &&
-      (o.customerReferenceNumber || '').trim().toLowerCase() === normalizedRef);
-  };
+  // R38 B9 (v1.0001305): the customer names are compared as the server compares them (shared/orderInput.js: trimmed, white space
+  // runs read as one space, lower case), so "Alpha  Trading" meets the order of "Alpha Trading".
+  const serverDuplicateOf = (ref: string, cust: string, ownId: string | null): CustomerOrder | undefined =>
+    duplicateOrderOf(existingOrders, ref, cust, ownId);
   // The customer that Save sends (a stock order is saved as "Internal Stock").
   const customerForSave = (): string =>
     (activeTab === 'stock' || isStockOrder({ customerName, customerReferenceNumber })) ? 'Internal Stock' : customerName;
   // R38 B8 fix G2: the reference/customer pair a Save was refused for; the refusal is cleared once either changes.
   const refusedSaveKeyRef = useRef<string | null>(null);
-  const saveKey = (ref: string, cust: string) => `${ref.trim().toLowerCase()}\u0000${cust.trim().toLowerCase()}`;
+  const saveKey = (ref: string, cust: string) => `${orderRefKey(ref)}\u0000${orderCustomerKey(cust)}`;
   // R38 B8 fix G3: true while the PO reference is being typed key by key (one character added or removed per change)
   // in the focused field. A fresh form then waits until the field is left before it looks the reference up, so a
   // shorter reference passed on the way (PO-B1 on the way to PO-B12) never opens another order.
@@ -650,10 +645,14 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
     return { type: 'warning', label: `EDITABLE: Lifecycle window expires in ${Math.max(0, (limit - ageHrs) * 60).toFixed(0)} mins.`, isFrozen: false };
   }, [editingOrderId, existingOrders, config.settings.orderEditTimeLimitHrs, currentUser]);
 
-  const normalizeQty = (qty: any): number => {
+  // R38 B9 (v1.0001305): number fields keep what the user typed; nothing is silently replaced by 1. A quantity that is not a
+  // number counts 0 in the sums; Save refuses it (the screen's checks, then the server's).
+  const qtyForSum = (qty: any): number => {
     const num = Number(qty);
-    return (!isNaN(num) && num > 0) ? num : 1;
+    return Number.isFinite(num) ? num : 0;
   };
+  // A stored quantity is shown as stored (0 stays 0); a missing one shows an empty field.
+  const storedQty = (qty: any): any => (qty === undefined || qty === null) ? '' : qty;
 
   const loadOrder = (match: CustomerOrder) => {
     const isBlanket = isOrderBlanket(match);
@@ -690,7 +689,7 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
         ...it,
         taxDetected: true,
         pricePerUnit: Number.isFinite(parsedPrice) ? parsedPrice : 0,
-        quantity: normalizeQty(it.quantity)
+        quantity: storedQty(it.quantity)
       };
     }));
 
@@ -713,7 +712,7 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
     let taxTotal = 0;
     items.forEach(item => {
 
-      const base = (Number(item.quantity) || 1) * (Number(item.pricePerUnit) || 0);
+      const base = qtyForSum(item.quantity) * (Number(item.pricePerUnit) || 0);
       const tax = base * ((Number(item.taxPercent) || 0) / 100);
 
       subtotal += base;
@@ -1136,7 +1135,7 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
       } else if (extracted.customer?.name) {
         console.log('[AI Scan] Found customer:', extracted.customer.name);
         const t_crm_start = performance.now();
-        const existingCust = customers.find(c => c.name.toLowerCase() === extracted.customer.name.toLowerCase());
+        const existingCust = customers.find(c => String(c.name ?? '').toLowerCase() === String(extracted.customer.name ?? '').toLowerCase());
         if (!existingCust) {
           console.log('[AI Scan] Creating new customer...');
           const newCust = await dataService.addCustomer({
@@ -1156,7 +1155,7 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
         } else {
           console.log('[AI Scan] Existing customer found:', existingCust.name);
         }
-        setCustomerName(extracted.customer.name);
+        setCustomerName(String(extracted.customer.name ?? '')); // R38 B9: never a non-text customer name
         if (existingCust) {
           setAppliesWithholdingTax(existingCust.appliesWithholdingTax || false);
         }
@@ -1329,6 +1328,11 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
     // Validate: every line item must have positive quantity, price and unit; components are also checked for new orders
     const validationErrors: string[] = [];
     const isInternalStock = isStockOrder({ customerName, customerReferenceNumber });
+    // R38 B9 (decision 2): an order names its customer; the same rule and text as the server (shared/orderInput.js).
+    // An edit of an older order that never had a customer is left as the server leaves it (only taking a customer off is refused).
+    const storedForCustomerRule = editingOrderId ? existingOrders.find(o => o.id === editingOrderId) : undefined;
+    if (orderCustomerMissing({ customerName: customerForSave(), customerReferenceNumber }) &&
+        !(storedForCustomerRule && orderCustomerMissing(storedForCustomerRule))) validationErrors.push(CUSTOMER_REQUIRED);
     items.forEach((item, idx) => {
       const qty = Number(item.quantity);
       if (!Number.isFinite(qty) || qty <= 0) validationErrors.push(`Item ${idx + 1}: quantity must be greater than 0.`);
@@ -1359,7 +1363,7 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
       const parsedPrice = Number(rawPrice);
       return {
         ...item,
-        quantity: normalizeQty(item.quantity),
+        quantity: Number(item.quantity), // R38 B9: the checked number as typed (a fraction goes to the server, which refuses it with its text)
         pricePerUnit: Number.isFinite(parsedPrice) ? parsedPrice : 0
       };
     });
@@ -1469,9 +1473,10 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
         // When the edited order itself already carries this reference for this customer (two stored orders sharing one
         // reference), the screen leaves the decision to the server, as in v1.0001291.
         const stored = existingOrders.find(o => o.id === editingOrderId);
+        // R38 B9: compared as the server compares them (shared/orderInput.js), so a change in white space alone is no change.
         const carriesOwnRef = !!stored &&
-          (stored.customerReferenceNumber || '').trim().toLowerCase() === customerReferenceNumber.trim().toLowerCase() &&
-          (stored.customerName || '').trim().toLowerCase() === finalCustomerName.trim().toLowerCase();
+          orderRefKey(stored.customerReferenceNumber) === orderRefKey(customerReferenceNumber) &&
+          orderCustomerKey(stored.customerName) === orderCustomerKey(finalCustomerName);
         const otherOrder = carriesOwnRef ? undefined : serverDuplicateOf(customerReferenceNumber, finalCustomerName, editingOrderId);
         if (otherOrder) {
           refusedSaveKeyRef.current = saveKey(customerReferenceNumber, finalCustomerName);
@@ -1589,15 +1594,16 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
     } catch (err: any) {
       // R36 round 3e (validation 6, OB2): show the server's reason (e.g. the refusal of an edit that would make a paid order an internal
       // stock order); dataService passes the server's error text in err.message.
+      // R38 B9: the server's text is shown as it is (no "Transaction failed:" in front); the bare words only when it sent none.
       const reason = err && err.message ? String(err.message) : '';
-      setMessage({ type: 'error', text: reason ? `Transaction failed: ${reason}` : 'Transaction failed.' });
+      setMessage({ type: 'error', text: reason || 'Transaction failed.' });
     }
   };
 
 
 
   const handleCustomerBlur = () => {
-    if (customerName && !customers.some(c => c.name.toLowerCase() === customerName.toLowerCase())) {
+    if (customerName && !customers.some(c => String(c.name ?? '').toLowerCase() === customerName.toLowerCase())) {
       setShowAddCustomerModal(true);
     }
   };
@@ -1606,7 +1612,7 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
     try {
       const newCust = await dataService.addCustomer(data);
       setCustomers(prev => [...prev, newCust]);
-      setCustomerName(newCust.name); // Ensure exact casing match
+      setCustomerName(String(newCust?.name ?? data?.name ?? '')); // Ensure exact casing match (R38 B9: never a non-text name)
       setIsNewCustomerCreated(true);
       setShowAddCustomerModal(false);
       setMessage({ type: 'success', text: 'New Customer Entity Registered.' });
@@ -1698,7 +1704,7 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
 
   const startContractOrder = (c: any) => {
     resetForm();
-    setCustomerName(c.customerName);
+    setCustomerName(String(c.customerName ?? '')); // R38 B9: a contract without a customer name no longer breaks the form
     setContractId(c.id);
     setBlanketOrder(true);
     setBlanketSubTab('new_blanket');
@@ -1821,8 +1827,8 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
         const linkedMatch = linked.some(bo => bo.internalOrderNumber?.toLowerCase().includes(q));
         const dateStr = new Date(c.receivedDate || c.createdAt || '').toLocaleDateString();
         return (
-          c.id.toLowerCase().includes(q) ||
-          c.customerName.toLowerCase().includes(q) ||
+          String(c.id ?? '').toLowerCase().includes(q) ||
+          String(c.customerName ?? '').toLowerCase().includes(q) ||
           (c.description || '').toLowerCase().includes(q) ||
           (c.targetLineItems || '').toLowerCase().includes(q) ||
           dateStr.includes(q) ||
@@ -2018,13 +2024,13 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
                           ) : customerName && (
                             <span className={`text-[8px] px-2 py-0.5 rounded-full border transition-all ${isNewCustomerCreated
                               ? 'bg-emerald-100 text-emerald-700 border-emerald-200 animate-pulse'
-                              : (customers.some(c => c.name.toLowerCase() === customerName.toLowerCase())
+                              : (customers.some(c => String(c.name ?? '').toLowerCase() === customerName.toLowerCase())
                                 ? 'bg-blue-100 text-blue-700 border-blue-200'
                                 : 'bg-slate-100 text-slate-400 border-slate-200')
                               }`}>
                               {isNewCustomerCreated
                                 ? 'New Auto-Registered Entity'
-                                : (customers.some(c => c.name.toLowerCase() === customerName.toLowerCase())
+                                : (customers.some(c => String(c.name ?? '').toLowerCase() === customerName.toLowerCase())
                                   ? 'Matched with CRM Profile'
                                   : 'Manual/Unmapped Entity')}
                             </span>
@@ -2050,7 +2056,7 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
                               }
                               setBlanketOrder(false);
                             } else {
-                              const matchCust = customers.find(c => c.name.toLowerCase() === newName.toLowerCase());
+                              const matchCust = customers.find(c => String(c.name ?? '').toLowerCase() === newName.toLowerCase());
                               if (matchCust && matchCust.appliesWithholdingTax !== undefined) {
                                 setAppliesWithholdingTax(matchCust.appliesWithholdingTax);
                               }
@@ -2080,15 +2086,18 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
                           onChange={e => {
                             const newPoDate = e.target.value;
                             setOrderDate(newPoDate);
+                            // R38 B9: a cleared or invalid date no longer throws "Invalid time value"; the delivery figures wait for a valid date.
                             if (deliveryInputMode === 'days') {
                               const d = new Date(newPoDate);
-                              d.setDate(d.getDate() + (Number(targetDeliveryDays) || 0));
-                              setTargetDeliveryDate(d.toISOString().split('T')[0]);
+                              if (!isNaN(d.getTime())) {
+                                d.setDate(d.getDate() + (Number(targetDeliveryDays) || 0));
+                                if (!isNaN(d.getTime())) setTargetDeliveryDate(d.toISOString().split('T')[0]);
+                              }
                             } else {
                               const start = new Date(newPoDate);
                               const end = new Date(targetDeliveryDate);
                               const diff = Math.ceil((end.getTime() - start.getTime()) / (1000 * 60 * 60 * 24));
-                              setTargetDeliveryDays(diff);
+                              if (Number.isFinite(diff)) setTargetDeliveryDays(diff);
                             }
                           }}
                           required
@@ -2122,7 +2131,7 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
                                 if (val !== '' && orderDate) {
                                   const d = new Date(orderDate);
                                   d.setDate(d.getDate() + val);
-                                  setTargetDeliveryDate(d.toISOString().split('T')[0]);
+                                  if (!isNaN(d.getTime())) setTargetDeliveryDate(d.toISOString().split('T')[0]); // R38 B9: invalid order date guarded
                                 }
                               }}
                             />
@@ -2141,7 +2150,7 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
                                 const start = new Date(orderDate);
                                 const end = new Date(val);
                                 const diff = Math.ceil((end.getTime() - start.getTime()) / (1000 * 60 * 60 * 24));
-                                setTargetDeliveryDays(diff);
+                                if (Number.isFinite(diff)) setTargetDeliveryDays(diff); // R38 B9: invalid order date guarded
                               }
                             }}
                           />
@@ -2218,7 +2227,7 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
                             >
                               <option value="">— None (No Contract Linked) —</option>
                               {contracts
-                                .filter(c => c.customerName.trim().toLowerCase() === customerName.trim().toLowerCase())
+                                .filter(c => String(c.customerName ?? '').trim().toLowerCase() === customerName.trim().toLowerCase())
                                 .map(c => (
                                   <option key={c.id} value={c.id}>{c.id} — {c.customerName}</option>
                                 ))}
@@ -2227,7 +2236,7 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
                               <div className="text-[9px] font-black text-amber-600 uppercase tracking-widest ml-1 flex items-center gap-1 mt-1">
                                 <i className="fa-solid fa-triangle-exclamation"></i> Please enter/select a customer name to filter available contracts.
                               </div>
-                            ) : contracts.filter(c => c.customerName.trim().toLowerCase() === customerName.trim().toLowerCase()).length === 0 ? (
+                            ) : contracts.filter(c => String(c.customerName ?? '').trim().toLowerCase() === customerName.trim().toLowerCase()).length === 0 ? (
                               <div className="text-[9px] font-black text-rose-500 uppercase tracking-widest ml-1 flex items-center gap-1 mt-1">
                                 <i className="fa-solid fa-circle-xmark"></i> No logged contracts found for customer "{customerName}".
                               </div>
@@ -2271,7 +2280,7 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
                     <h4 className="text-[10px] font-black text-slate-400 uppercase tracking-[0.2em]">Transaction Line Items</h4>
                   </div>
                   {items.map((item, idx) => {
-                    const lineTotal = (Number(item.quantity) || 1) * (Number(item.pricePerUnit) || 0);
+                    const lineTotal = qtyForSum(item.quantity) * (Number(item.pricePerUnit) || 0);
                     return (
                       <div key={item.id} className="p-6 bg-slate-50/50 rounded-3xl border border-slate-100 group hover:border-blue-200 transition-all">
                         <div className="flex flex-col lg:flex-row gap-4">
@@ -2281,11 +2290,11 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
                           </div>
                           <div className="flex-1 space-y-1.5">
                             <label className="text-9px font-black text-slate-400 uppercase">Quantity</label>
-                            <input disabled={editStatus.isFrozen} type="number" step="any" className="w-full p-3 border-2 border-white rounded-xl bg-white font-bold text-center shadow-sm" value={item.quantity} onChange={e => { const n = [...items]; n[idx].quantity = parseFloat(e.target.value) || 1; setItems(n); }} onBlur={e => { const n = [...items]; n[idx].quantity = parseFloat(e.target.value) || 1; setItems(n); }} />
+                            <input disabled={editStatus.isFrozen} type="number" step="any" className="w-full p-3 border-2 border-white rounded-xl bg-white font-bold text-center shadow-sm" value={item.quantity as any} onChange={e => { const n = [...items]; n[idx] = { ...n[idx], quantity: e.target.value as any }; setItems(n); }} />
                           </div>
                           <div className="flex-1 space-y-1.5">
                             <label className="text-9px font-black text-slate-400 uppercase">Unit price ({currency})</label>
-                            <input disabled={editStatus.isFrozen} type="number" step="any" className="w-full p-3 border-2 border-white rounded-xl bg-white font-black text-emerald-600 shadow-sm" value={item.pricePerUnit} onChange={e => { const n = [...items]; n[idx].pricePerUnit = parseFloat(e.target.value) || 0; setItems(n); }} />
+                            <input disabled={editStatus.isFrozen} type="number" step="any" className="w-full p-3 border-2 border-white rounded-xl bg-white font-black text-emerald-600 shadow-sm" value={item.pricePerUnit as any} onChange={e => { const n = [...items]; n[idx] = { ...n[idx], pricePerUnit: e.target.value as any }; setItems(n); }} />
                           </div>
                           <div className="flex-1 space-y-1.5">
                             <label className="text-9px font-black text-slate-400 uppercase">Line Net</label>
