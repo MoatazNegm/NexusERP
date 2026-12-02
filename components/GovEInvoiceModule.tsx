@@ -138,7 +138,7 @@ export const GovEInvoiceModule: React.FC<GovEInvoiceModuleProps> = ({ refreshKey
                                             <div className="flex justify-end gap-2">
                                                 {order.einvoiceFile ? (
                                                     <a
-                                                        href={einvoiceHref(order.einvoiceFile)}
+                                                        href={einvoiceHref(order.einvoiceFile) || undefined}
                                                         target="_blank"
                                                         rel="noreferrer"
                                                         className="px-4 py-2 bg-blue-50 text-blue-600 rounded-lg text-[9px] font-black uppercase hover:bg-blue-100 transition-all border border-blue-200 flex items-center gap-2"

@@ -2,7 +2,7 @@ import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import * as XLSX from 'xlsx';
 import { dataService } from '../services/dataService';
 import { CustomerOrder, Customer, Supplier, OrderStatus, AppConfig, User, getItemEffectiveStatus, CustomerOrderItem, ManufacturingComponent, CostSheetRecord } from '../types';
-import { getItemEffectiveQty, getOrderConversionRate, getOrderCurrency, getStatusLimitHours, getTechReviewStartTime, getOrderPoType, getPoTypeConfig, safeHtml2Canvas, getOrderHoldInfo, einvoiceHref } from '../utils';
+import { getItemEffectiveQty, getOrderConversionRate, getOrderCurrency, getStatusLimitHours, getTechReviewStartTime, getOrderPoType, getPoTypeConfig, safeHtml2Canvas, getOrderHoldInfo, einvoiceHref, plainText } from '../utils';
 import { isMarginBreach } from '../shared/margin';
 import { computeCashBank } from '../shared/cashBank';
 import { computeReceivables, computePayables, orderPaidInAP, orderPaidInLE, orderWhtAmountAP, orderFxAP, keptDeliveredPoCostByOrder } from '../shared/arap';
@@ -7333,9 +7333,9 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                                     </span>
                                   )}
                                   {o.einvoiceFile && (
-                                    <a data-testid="finance-einvoice-link" href={einvoiceHref(o.einvoiceFile)} target="_blank" rel="noreferrer" onClick={e => e.stopPropagation()} className="inline-flex items-center gap-1 px-2 py-0.5 bg-emerald-50 text-emerald-700 border border-emerald-200 rounded font-black uppercase hover:bg-emerald-100">
+                                    <a data-testid="finance-einvoice-link" href={einvoiceHref(o.einvoiceFile) || undefined} target="_blank" rel="noreferrer" onClick={e => e.stopPropagation()} className="inline-flex items-center gap-1 px-2 py-0.5 bg-emerald-50 text-emerald-700 border border-emerald-200 rounded font-black uppercase hover:bg-emerald-100">
                                       <i className="fa-solid fa-file-invoice"></i>
-                                      {language === 'ar' ? 'فاتورة إلكترونية مرفقة' : 'Gov. E-Invoice attached'}: {String(o.einvoiceFile).split('/').pop()}
+                                      {language === 'ar' ? 'فاتورة إلكترونية مرفقة' : 'Gov. E-Invoice attached'}: {plainText(o.einvoiceFile).split('/').pop() || '-'}
                                     </a>
                                   )}
                                 </div>

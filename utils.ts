@@ -43,24 +43,32 @@ export const getOrderPoType = (
 // R38 B11 (rows 40, 42): one reading of "this order is on hold" for every screen. A strategic hold (Finance screen, status IN_HOLD) and
 // an API hold (POST /orders/:id/hold, flag isHold, status unchanged) both count. The reason is the stored holdReason; for a strategic
 // hold written by an older version (no stored reason) it is read back from the latest "Order placed in STRATEGIC HOLD: ..." log line.
+// R38 B11 fix (validation G1): a stored value shown as text on a page is text or a finite number; any other stored shape (object,
+// list, true/false, null) shows as '' so React never gets an object child (it blanked the whole app).
+export const plainText = (v: unknown): string =>
+    typeof v === 'string' ? v : (typeof v === 'number' && Number.isFinite(v)) ? String(v) : '';
 export type OrderHoldInfo = { onHold: boolean; kind: 'strategic' | 'api' | null; reason: string };
+// R38 B11 fix (validation G3): the server writes "No reason provided" into the log line of a hold made without a reason; that text
+// counts as no reason, so the screen shows its own fallback in the screen language ("لم يُذكر سبب" in Arabic).
+const NO_HOLD_REASON = ['', 'undefined', 'null', 'no reason provided'];
 export const getOrderHoldInfo = (order?: Partial<CustomerOrder> | null): OrderHoldInfo => {
     if (!order) return { onHold: false, kind: null, reason: '' };
     const strategic = order.status === OrderStatus.IN_HOLD;
     const api = Boolean((order as any).isHold);
     if (!strategic && !api) return { onHold: false, kind: null, reason: '' };
-    let reason = String(order.holdReason || '').trim();
+    let reason = plainText(order.holdReason).trim();
     if (!reason && strategic) {
         const pre = 'Order placed in STRATEGIC HOLD:';
-        const logs = (order.logs || []).filter(l => l && typeof l.message === 'string' && l.message.startsWith(pre));
-        const last = logs.length ? String(logs[logs.length - 1].message).slice(pre.length).trim() : '';
-        reason = last === 'undefined' || last === 'null' ? '' : last;
+        const logs = (Array.isArray(order.logs) ? order.logs : []).filter(l => l && typeof l.message === 'string' && l.message.startsWith(pre));
+        reason = logs.length ? String(logs[logs.length - 1].message).slice(pre.length).trim() : '';
     }
+    if (NO_HOLD_REASON.includes(reason.toLowerCase())) reason = '';
     return { onHold: true, kind: strategic ? 'strategic' : 'api', reason };
 };
 // R38 B11 (row 14 part): the link of an attached Gov. e-invoice file (stored as an uploads path or a full URL).
-export const einvoiceHref = (file?: string | null): string => {
-    const f = String(file || '').trim();
+// R38 B11 fix (G1): a stored value that is not text gives no link ('').
+export const einvoiceHref = (file?: unknown): string => {
+    const f = (typeof file === 'string' ? file : '').trim();
     if (!f) return '';
     return /^https?:\/\//i.test(f) || f.startsWith('/') ? f : `/${f}`;
 };

@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { CustomerOrder, LogEntry, ManufacturingComponent, OrderStatus, AppConfig } from '../types';
-import { getItemEffectiveQty, getOrderCurrency, getOrderConversionRate, getOrderPoType, getPoTypeConfig, safeHtml2Canvas, getOrderHoldInfo, einvoiceHref } from '../utils';
+import { getItemEffectiveQty, getOrderCurrency, getOrderConversionRate, getOrderPoType, getPoTypeConfig, safeHtml2Canvas, getOrderHoldInfo, einvoiceHref, plainText } from '../utils';
 import { useLanguage } from '../contexts/LanguageContext';
 import { STATUS_CONFIG, getDynamicOrderStatusStyle } from '../constants';
 import { dataService } from '../services/dataService';
@@ -36,7 +36,11 @@ const rasterizeLogo = (logoDataUrl: string): Promise<string> => {
   });
 };
 
-const LogTimeline: React.FC<{ logs: LogEntry[], title?: string }> = ({ logs, title }) => (
+// R38 B11 fix (validation G1): the line history (Line Item Activity, filled by B11) and the order log read every stored entry safely:
+// a log list that is not a list, an entry that is not an object, or a message / user / next step that is not text shows nothing.
+const LogTimeline: React.FC<{ logs: LogEntry[], title?: string }> = ({ logs: rawLogs, title }) => {
+  const logs: any[] = Array.isArray(rawLogs) ? rawLogs.filter((l: any) => l && typeof l === 'object' && !Array.isArray(l)) : [];
+  return (
   <div className="space-y-4">
     {title && <h5 className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-4 flex items-center gap-2">
       <i className="fa-solid fa-timeline"></i>
@@ -48,22 +52,22 @@ const LogTimeline: React.FC<{ logs: LogEntry[], title?: string }> = ({ logs, tit
           <div className="absolute -left-[29px] top-1.5 w-3 h-3 rounded-full bg-white border-4 border-blue-500 shadow-sm"></div>
           <div className="flex flex-col gap-1">
             <div className="flex items-center justify-between gap-4">
-              <span className="text-[11px] font-black text-slate-800 leading-tight">{log.message}</span>
+              <span className="text-[11px] font-black text-slate-800 leading-tight">{plainText(log.message)}</span>
               <span className="px-2 py-0.5 bg-slate-100 rounded text-[8px] font-black uppercase text-slate-500 border border-slate-200 shrink-0">
-                User: {log.user || 'System'}
+                User: {plainText(log.user) || 'System'}
               </span>
             </div>
             <div className="text-[9px] text-slate-400 font-bold uppercase tracking-tight flex items-center gap-2">
               <i className="fa-solid fa-clock opacity-50"></i>
-              {new Date(log.timestamp).toLocaleString()}
-              {log.status && <span className="ml-2 text-blue-500">[{log.status}]</span>}
+              {(() => { const ts: any = log.timestamp; const dt = typeof ts === 'number' ? new Date(ts) : (plainText(ts) ? new Date(plainText(ts)) : null); return dt && !Number.isNaN(dt.getTime()) ? dt.toLocaleString() : '-'; })()}
+              {plainText(log.status) && <span className="ml-2 text-blue-500">[{plainText(log.status)}]</span>}
             </div>
-            {log.nextStep && (
+            {plainText(log.nextStep) && (
               <div className="mt-2 p-3 bg-blue-50 rounded-xl border border-blue-100 animate-in slide-in-from-left-1">
                 <div className="text-[8px] font-black text-blue-600 uppercase tracking-widest mb-1">Recommended Next Step</div>
                 <div className="text-[10px] font-bold text-blue-800 flex items-center gap-2">
                   <i className="fa-solid fa-arrow-right-to-bracket text-blue-400"></i>
-                  {log.nextStep}
+                  {plainText(log.nextStep)}
                 </div>
               </div>
             )}
@@ -73,7 +77,8 @@ const LogTimeline: React.FC<{ logs: LogEntry[], title?: string }> = ({ logs, tit
       {logs.length === 0 && <div className="text-[11px] text-slate-400 italic py-8 text-center bg-slate-50 rounded-2xl border-2 border-dashed border-slate-200">No activity recorded yet.</div>}
     </div>
   </div>
-);
+  );
+};
 
 const BoMTable: React.FC<{ components: ManufacturingComponent[]; orderCurrency: string }> = ({ components, orderCurrency }) => {
   const readyCount = components.filter(c => c.status === 'AVAILABLE' || c.status === 'RECEIVED' || c.status === 'STOCKED').length;
@@ -186,6 +191,9 @@ export const OrderDetailsModal: React.FC<OrderDetailsModalProps> = ({ order: ini
   const totalSalesValue = order.items.reduce((s, i) => s + (getItemEffectiveQty(i) * i.pricePerUnit), 0);
   // R38 B11 (row 40): an API hold (flag isHold, status unchanged) is a hold too; the reason is the stored one (or the strategic-hold log line).
   const holdInfo = getOrderHoldInfo(order);
+  // R38 B11 fix (validation G1): the stored deliveries and lines read safely for the Deliveries section (older or hand-made data).
+  const deliveryRows: any[] = Array.isArray((order as any).deliveries) ? (order as any).deliveries.filter((d: any) => d && typeof d === 'object' && !Array.isArray(d)) : [];
+  const orderLines: any[] = Array.isArray(order.items) ? order.items.filter((i: any) => i && typeof i === 'object') : [];
   const { language } = useLanguage();
   const isAr = language === 'ar';
   const isFinanceBlocked = holdInfo.onHold || isOverdue;
@@ -569,19 +577,25 @@ export const OrderDetailsModal: React.FC<OrderDetailsModalProps> = ({ order: ini
           <div className="w-80 bg-slate-50 border-l border-slate-100 overflow-y-auto p-8 custom-scrollbar">
             <div className="sticky top-0">
               {/* R38 B11 (row 41): the deliveries of the order (date, lines and quantities, proof of delivery) */}
-              {(order.deliveries || []).length > 0 && (
+              {/* R38 B11 fix (validation G1): every stored value is read safely (a list that is not a list, a line that is not an object,
+                  a quantity, id, date or file that is not text or a number): such a value shows '-' or is skipped, the page never blanks. */}
+              {deliveryRows.length > 0 && (
                 <div data-testid="order-deliveries" className="mb-6 bg-white rounded-2xl border border-slate-100 p-4">
-                  <h4 className="text-[11px] font-black text-slate-600 uppercase tracking-widest mb-3">{isAr ? `التسليمات (${(order.deliveries || []).length})` : `Deliveries (${(order.deliveries || []).length})`}</h4>
-                  {(order.deliveries || []).map((d, di) => {
-                    const t = d && d.date ? new Date(d.date) : null;
+                  <h4 className="text-[11px] font-black text-slate-600 uppercase tracking-widest mb-3">{isAr ? `التسليمات (${deliveryRows.length})` : `Deliveries (${deliveryRows.length})`}</h4>
+                  {deliveryRows.map((d, di) => {
+                    const dv: any = (d as any).date;
+                    const t = typeof dv === 'number' ? new Date(dv) : (plainText(dv) ? new Date(plainText(dv)) : null);
+                    const did = plainText((d as any).id);
+                    const lines: any[] = Array.isArray((d as any).items) ? (d as any).items.filter((x: any) => x && typeof x === 'object' && !Array.isArray(x)) : [];
+                    const pod = einvoiceHref((d as any).podFilePath);
                     return (
-                      <div key={(d && d.id) || di} className="text-[10px] text-slate-600 border-t border-slate-100 pt-2 mt-2 first:border-t-0 first:pt-0 first:mt-0">
-                        <div className="font-black">{t && !Number.isNaN(t.getTime()) ? t.toLocaleDateString(isAr ? 'ar-EG' : 'en-US') : '-'} <span className="font-mono text-slate-400">{d && d.id}</span></div>
-                        {((d && d.items) || []).map((di2, k) => {
-                          const line = order.items.find(i => i.id === di2.itemId);
-                          return <div key={k}>{(line && line.description) || di2.itemId}: {isAr ? 'الكمية' : 'qty'} {di2.qty}</div>;
+                      <div key={did || di} className="text-[10px] text-slate-600 border-t border-slate-100 pt-2 mt-2 first:border-t-0 first:pt-0 first:mt-0">
+                        <div className="font-black">{t && !Number.isNaN(t.getTime()) ? t.toLocaleDateString(isAr ? 'ar-EG' : 'en-US') : '-'} <span className="font-mono text-slate-400">{did}</span></div>
+                        {lines.map((di2, k) => {
+                          const line: any = orderLines.find((i: any) => i.id === di2.itemId);
+                          return <div key={k}>{plainText(line && line.description) || plainText(di2.itemId) || '-'}: {isAr ? 'الكمية' : 'qty'} {plainText(di2.qty) || '-'}</div>;
                         })}
-                        {d && d.podFilePath && <a href={einvoiceHref(d.podFilePath)} target="_blank" rel="noreferrer" className="text-blue-600 font-bold">{isAr ? 'إثبات التسليم' : 'Proof of delivery'}</a>}
+                        {pod && <a href={pod} target="_blank" rel="noreferrer" className="text-blue-600 font-bold">{isAr ? 'إثبات التسليم' : 'Proof of delivery'}</a>}
                       </div>
                     );
                   })}
@@ -592,7 +606,9 @@ export const OrderDetailsModal: React.FC<OrderDetailsModalProps> = ({ order: ini
                 <div data-testid="order-einvoice" className="mb-6 bg-white rounded-2xl border border-slate-100 p-4 text-[10px] text-slate-600">
                   <h4 className="text-[11px] font-black text-slate-600 uppercase tracking-widest mb-2">{isAr ? 'الفاتورة الإلكترونية الحكومية' : 'Gov. E-Invoice'}</h4>
                   {order.einvoiceFile
-                    ? <a href={einvoiceHref(order.einvoiceFile)} target="_blank" rel="noreferrer" className="text-blue-600 font-bold break-all">{isAr ? 'مرفقة: ' : 'Attached: '}{String(order.einvoiceFile).split('/').pop()}</a>
+                    ? (einvoiceHref(order.einvoiceFile)
+                        ? <a href={einvoiceHref(order.einvoiceFile)} target="_blank" rel="noreferrer" className="text-blue-600 font-bold break-all">{isAr ? 'مرفقة: ' : 'Attached: '}{plainText(order.einvoiceFile).split('/').pop()}</a>
+                        : <span className="font-bold">{isAr ? 'مرفقة: ' : 'Attached: '}-</span>)
                     : <span className="text-amber-600 font-bold">{isAr ? 'مطلوبة، لم تُرفق بعد' : 'Requested, not attached yet'}</span>}
                 </div>
               )}
