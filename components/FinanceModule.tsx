@@ -2953,17 +2953,26 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
   }, [activeTab, orders, customers]);
   // R38 B7: the server's own per-account wallet figures (Account Status rows: general wallet, project general wallet, PO wallet)
   // for the Project Wallets / Customer Wallets tabs and the Receive Payment window. currentBalance does not depend on the range.
-  const [walletIdx, setWalletIdx] = useState<WalletAccountsIndex | null>(null);
+  // R38 B7 gap G1 (v1.0001307): the reading is kept together with the data it was fetched for (orders, customers, supplier
+  // payments) and is used only while that same data is on screen. After any reload (a payment, an advance, a void ...) the
+  // screens fall back to the figure from the reloaded data until the new reading is in, so neither the Orders-tab project
+  // badge nor the Receive Payment credit can show the reading from before the change. The Orders tab (its blanket project
+  // cards carry the Project Wallet badge) fetches it as well.
+  const [walletIdx, setWalletIdx] = useState<{ idx: WalletAccountsIndex; orders: CustomerOrder[]; customers: Customer[]; supplierPayments: any[] } | null>(null);
+  const liveWalletIdx: WalletAccountsIndex | null = walletIdx && walletIdx.orders === orders && walletIdx.customers === customers
+    && walletIdx.supplierPayments === supplierPayments ? walletIdx.idx : null;
   const paymentDialogOpen = decisionModal?.type === 'payment';
+  const walletIdxTab = activeTab === 'project_wallets' || activeTab === 'customer_wallets' || activeTab === 'orders';
   useEffect(() => {
-    if (activeTab !== 'project_wallets' && activeTab !== 'customer_wallets' && !paymentDialogOpen) return;
+    if (!walletIdxTab && !paymentDialogOpen) return;
     let live = true;
+    const forData = { orders, customers, supplierPayments };
     const today = new Date().toISOString().slice(0, 10);
     dataService.getAccountStatus(today, today)
-      .then((r: any) => { if (live) setWalletIdx(walletAccountsIndex(r && r.accounts)); })
+      .then((r: any) => { if (live) setWalletIdx({ idx: walletAccountsIndex(r && r.accounts), ...forData }); })
       .catch(() => { if (live) setWalletIdx(null); });
     return () => { live = false; };
-  }, [activeTab, paymentDialogOpen, orders, customers]);
+  }, [activeTab, walletIdxTab, paymentDialogOpen, orders, customers, supplierPayments]);
   // R36 round 3l (LIMITS-coder-17 6A): the held display rows Account Status leaves out (server decision, computeAccountMovements);
   // the operations log below passes them to shared/operationsLog.js, so the screen lists the same rows as the API
   const [opsLeftOut, setOpsLeftOut] = useState<string[]>([]);
@@ -2976,7 +2985,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
   // figure minus the money on that customer's normal orders of the project (supplier payments and PO openings not counted there).
   const projectWalletOf = useCallback((c: Customer, pName: string, presented: number): number => {
     if (!isRealProjectName(pName)) return presented;
-    const model = customerProjectWallet(walletIdx, c.name, pName, orders);
+    const model = customerProjectWallet(liveWalletIdx, c.name, pName, orders);
     if (model !== null) return model;
     // a PO wallet = money received on the PO - supplier payments allocated to it (+ its opening, not known here)
     const supplierOnOrder = (o: CustomerOrder) => (supplierPayments || []).reduce((s: number, sp: any) => s + (sp.allocations || [])
@@ -2986,7 +2995,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
       .filter(o => o.status !== OrderStatus.REJECTED && !isBlanketLinkedOrder(o) && o.customerName === c.name && getOrderProjectName(o) === pName)
       .reduce((s, o) => s + orderPaidInLE(o as any) - supplierOnOrder(o), 0);
     return Math.round((presented - onNormalOrders) * 100) / 100;
-  }, [walletIdx, orders, getOrderProjectName, supplierPayments]);
+  }, [liveWalletIdx, orders, getOrderProjectName, supplierPayments]);
 
   // Project wallet badge of a project (that customer's, else all customers'); R38 B7: the model figure via projectWalletOf.
   const getProjectWalletBalance = useCallback((projectName: string, customerName?: string): number => {
@@ -9380,7 +9389,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                     // rest as cash received). The customer's walletBalance / walletBalances from the server also hold the money
                     // already paid on its orders (this order included), so they are not credit. Until the Account Status rows are
                     // in, only the general wallet is offered.
-                    const credit = spendableWalletCredit(walletIdx, paymentOrder.customerName, projName);
+                    const credit = spendableWalletCredit(liveWalletIdx, paymentOrder.customerName, projName);
                     const generalOnly = Number(customerObj?.walletBalances?.[GENERAL_WALLET_KEY] || 0);
                     const generalWallet = credit ? credit.general : Math.max(0, generalOnly);
                     const projectWallet = credit ? credit.project : 0;
