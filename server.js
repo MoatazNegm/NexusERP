@@ -44,6 +44,7 @@ import { promises as dns } from 'dns';
 import multer from 'multer';
 import { isMarginBreach } from './shared/margin.js';
 import { ORDER_CANCEL_ROLES, ROLLBACK_TO_LOGGED_DENIED, rollbackToLoggedStateRefusal } from './shared/orderPermissions.js';
+import { mergeBackgroundChanges } from './shared/backgroundMerge.js';
 import { AI_PROVIDERS, CLAUDE_MODELS, CLAUDE_MODEL_IDS, DEFAULT_CLAUDE_MODEL, AI_MODEL_NAME_RE, MAX_AI_MODELS, normalizeModelList, effectiveOpenAiModels, isOpenRouterUrl, modelListInputError } from './shared/aiModels.js';
 import { computeStockValue } from './shared/stockValue.js';
 import { safeMailError, mailSentWith } from './shared/mailError.js';
@@ -4105,7 +4106,12 @@ const THRESHOLD_LABELS = {
     defaultPaymentSlaDays: 'Payment SLA Overdue'
 };
 
+// v1.0001301 (R38 B8): one check at a time. A check that is still sending mail when the 60 s timer fires again
+// made a second check read the same alerts as not yet sent and mail them twice.
+let thresholdAuditRunning = false;
 const runThresholdAudit = async () => {
+    if (thresholdAuditRunning) { console.debug('[Audit] previous check still running; this run skipped'); return; }
+    thresholdAuditRunning = true;
     try {
         console.debug(`[Audit] Routine check started at ${new Date().toISOString()}`);
     // Threshold audits intentionally run against the live DB only — sandbox DBs
@@ -4114,6 +4120,7 @@ const runThresholdAudit = async () => {
     // Live DB"). The on-read migration guard in readDb() still upgrades the live
     // DB's schema if it is behind CURRENT_SCHEMA_VERSION.
     const db = readDb();
+    const dbBase = JSON.parse(JSON.stringify(db)); // v1.0001301: what the check read (for the merge before the write)
     const orders = db.orders || [];
     const notifications = db.notifications || [];
     const settings = resolveSettings(db);
@@ -4395,10 +4402,15 @@ const runThresholdAudit = async () => {
 
     if (dbChanged) {
         db.notifications = notifications;
-        writeDb(db, DB_PATH);
+        // v1.0001301 (R38 B8): the check awaited its mails between its read and this write, and wrote its whole old
+        // copy back, undoing every change users saved meanwhile. Now: read the DB again, apply only what this check
+        // changed (flags, log lines, alert records; shared/backgroundMerge.js) and write, with no await in between.
+        writeDb(mergeBackgroundChanges(dbBase, db, readDb()), DB_PATH);
     }
     } catch (err) {
         console.error('[Audit] Error in runThresholdAudit:', err);
+    } finally {
+        thresholdAuditRunning = false;
     }
 };
 
@@ -10242,10 +10254,24 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     const recipients = getRecipients(groupIds, db);
                     if (recipients.length > 0) {
                         const emails = recipients.map(r => r.email);
-                        const emailRes = await sendEmail(emails, `[NEXUS] PO Rollback: ${order.internalOrderNumber}`,
+                        const rbMailArgs = [emails, `[NEXUS] PO Rollback: ${order.internalOrderNumber}`,
                             `Order ${order.internalOrderNumber} has been rolled back from ${oldStatus} to LOGGED status.\nReason: ${payload?.reason || 'Manual rollback'}`,
-                            settings.emailConfig, req); // v1.0001221: simulated in sandbox mode (as every sandbox mail)
-
+                            settings.emailConfig, req]; // v1.0001221: simulated in sandbox mode (as every sandbox mail)
+                        // v1.0001301 (R38 B8): write first, send after. The mail used to be awaited here, between this request's read
+                        // (getDb at the top of the route) and its write, so a change another user saved meanwhile was undone. The mail
+                        // now goes out after this request has written (and only if the rollback was saved); its log line is added by a
+                        // short fresh read, append and write with no await in between.
+                        const rbOrderId = order.id, rbMark = order.logs[order.logs.length - 1] || {}, rbDbPath = getDbPath(req);
+                        setImmediate(async () => {
+                          try {
+                            const db0 = readDb(rbDbPath);
+                            const o0 = (db0.orders || []).find(o => o.id === rbOrderId);
+                            if (!o0 || !(o0.logs || []).some(l => l && l.timestamp === rbMark.timestamp && l.message === rbMark.message)) return;
+                            const emailRes = await sendEmail(...rbMailArgs);
+                            const dbW = readDb(rbDbPath);
+                            const order = (dbW.orders || []).find(o => o.id === rbOrderId);
+                            if (!order) return;
+                            if (!order.logs) order.logs = [];
                         if (emailRes.success) {
                             recipients.forEach(r => {
                                 order.logs.push(createAuditLog(`[SYSTEM] Rollback Alert Sent to ${r.name} (${r.email}) via group: ${r.groupName}`, order.status, 'System'));
@@ -10253,6 +10279,9 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                         } else {
                             order.logs.push(createAuditLog(`[SYSTEM] Rollback Alert Failed: ${emailRes.error}`, order.status, 'System'));
                         }
+                            writeDb(dbW, rbDbPath);
+                          } catch (e) { console.error('[Rollback alert] ' + (e && e.message)); }
+                        });
                     }
                 }
                 break;
