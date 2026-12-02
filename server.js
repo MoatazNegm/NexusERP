@@ -12232,8 +12232,8 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 } else {
                     // R38 B11: only an order that is IN_HOLD returns to its status before the hold; a release sent for an order that is not
                     // in a strategic hold (e.g. only API-held) keeps its status (it went to LOGGED before).
-                    if (order.status === OrderStatus.IN_HOLD) order.status = order.statusBeforeHold || OrderStatus.LOGGED;
-                    order.logs.push(createAuditLog(`Order released from Hold to ${order.status}`, order.status, user));
+                    const wasInHoldR = order.status === OrderStatus.IN_HOLD; // R38 B11 fix (observation O1): a release of an order that is not IN_HOLD writes no "released from Hold" line
+                    if (wasInHoldR) { order.status = order.statusBeforeHold || OrderStatus.LOGGED; order.logs.push(createAuditLog(`Order released from Hold to ${order.status}`, order.status, user)); }
                     delete order.statusBeforeHold;
                     // R38 B11 (row 42): a strategic release also ends an API hold (POST /orders/:id/hold sets isHold); the screens show both
                     // as "on hold", so one release clears both, and the reason goes with them.
