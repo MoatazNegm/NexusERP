@@ -1,0 +1,77 @@
+// R38 batch B7 (v1.0001306): wallet figures for the Finance screens, on the wallet model (erp-rules 2026-10-23) and ruling 7
+// (a customer's project money is used first, then general money).
+//
+// GET /api/v1/customers PRESENTS `walletBalance` as the company wallet of the customer (stored general + project buckets + the
+// PO wallets of its orders) and groups the PO wallets in `walletBalances` under each order's project ('(No Project)' when none).
+// Those grouped figures are not the project wallets of the model: a normal (non-blanket) order that names a project would add
+// the money already paid on it to that project's figure. The true per-account figures are the server's own Account Status rows
+// (`GET /api/v1/finance/account-status`, `currentBalance`): CUST_SELF (general wallet), CUST_PROJECT (project general wallet),
+// PO (PO wallet). These helpers read them; nothing here changes a stored figure.
+import { orderPaidInLE } from './arap.js';
+import { isRejectedStatus } from './orderMoney.js';
+
+export const GENERAL_WALLET_KEY = '(General Advance / Future Orders)';
+export const NO_PROJECT_KEY = '(No Project)';
+const norm = (s) => String(s === undefined || s === null ? '' : s).trim().toLowerCase();
+const r2 = (x) => Math.round((Number(x) + Number.EPSILON) * 100) / 100;
+const pairKey = (customerName, projectName) => norm(customerName) + '\u0000' + norm(projectName);
+
+// A blanket contract or one of its call-offs: its PO wallet belongs to the project wallet (wallet model).
+export const isBlanketLinkedOrder = (o) => Boolean(o && (o.blanketOrder || o.contractId || o.blanketContractId));
+export const isRealProjectName = (p) => Boolean(norm(p)) && norm(p) !== norm(GENERAL_WALLET_KEY) && norm(p) !== norm(NO_PROJECT_KEY);
+
+// Index of the Account Status rows: general wallet per customer, project general wallet per customer + project, PO wallet per order id.
+export const walletAccountsIndex = (accounts) => {
+  const self = new Map();
+  const project = new Map();
+  const po = new Map();
+  (Array.isArray(accounts) ? accounts : []).forEach((a) => {
+    if (!a || typeof a.key !== 'string') return;
+    const bal = Number(a.currentBalance) || 0;
+    if (a.key.startsWith('CUST_SELF:')) {
+      self.set(norm(a.customerName), r2((self.get(norm(a.customerName)) || 0) + bal));
+    } else if (a.key.startsWith('CUST_PROJECT:')) {
+      const k = pairKey(a.customerName, a.projectName);
+      project.set(k, r2((project.get(k) || 0) + bal));
+    } else if (a.key.startsWith('PO:')) {
+      po.set(a.key.slice(3), { balance: bal, customerName: a.customerName || '', projectName: a.projectName || '' });
+    }
+  });
+  return { self, project, po, loaded: true };
+};
+
+// Money a pay-from-wallet on this order can really use: the customer's general wallet plus the project general wallet of the
+// order's own project (the server draws the own project first, then general; never another project, never money on a PO).
+export const spendableWalletCredit = (index, customerName, projectName) => {
+  if (!index || !index.loaded) return null;
+  const general = Number(index.self.get(norm(customerName))) || 0;
+  const proj = isRealProjectName(projectName) ? (Number(index.project.get(pairKey(customerName, projectName))) || 0) : 0;
+  return { general: r2(Math.max(0, general)), project: r2(Math.max(0, proj)), total: r2(Math.max(0, general) + Math.max(0, proj)) };
+};
+
+// Project wallet of the model for one customer: project general wallet + the PO wallets of the blanket orders (and call-offs)
+// of that project. Normal orders that name the project are NOT in it (their money is on their own PO wallet).
+export const customerProjectWallet = (index, customerName, projectName, orders) => {
+  if (!index || !index.loaded) return null;
+  let total = Number(index.project.get(pairKey(customerName, projectName))) || 0;
+  (orders || []).forEach((o) => {
+    if (!o || isRejectedStatus(o.status) || !isBlanketLinkedOrder(o)) return;
+    if (norm(o.customerName) !== norm(customerName)) return;
+    const row = index.po.get(String(o.id));
+    if (!row || norm(row.projectName) !== norm(projectName)) return;
+    total += Number(row.balance) || 0;
+  });
+  return r2(total);
+};
+
+// Money received from a customer to date (L.E.): what is on its orders (surplus and cancelled money moved to the wallet taken
+// off, shared/arap.js orderPaidInLE, the same reading as Accounts Receivable) plus the wallet money it has not spent (stored
+// general + project buckets). Test 121 step 33: 'customer paid total = gross A + gross B + leftover credit'.
+export const customerMoneyReceivedLE = (customer, orders) => {
+  if (!customer) return 0;
+  const onOrders = (orders || []).filter((o) => o && norm(o.customerName) === norm(customer.name))
+    .reduce((s, o) => s + orderPaidInLE(o), 0);
+  const stored = customer.storedWalletBalance !== undefined && customer.storedWalletBalance !== null
+    ? Number(customer.storedWalletBalance) : Number(customer.walletBalance);
+  return r2(onOrders + (Number(stored) || 0));
+};

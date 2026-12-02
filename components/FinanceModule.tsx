@@ -21,6 +21,7 @@ import { printReport, exportReportExcel, ReportMeta, ReportTable, fileStamp, sta
 import { computeOperationsLog, filterOperations, opsDay, OPS_TYPES, OPS_TYPE_LABELS, OPS_DIRECTION_LABELS } from '../shared/operationsLog';
 import { voidRefusalText } from '../shared/refusalAr';
 import { ledgerRowSource, ledgerReverseRefusal, correctionText } from '../shared/ledgerCorrection'; // R36 batch B2
+import { walletAccountsIndex, spendableWalletCredit, customerProjectWallet, customerMoneyReceivedLE, isBlanketLinkedOrder, isRealProjectName, GENERAL_WALLET_KEY, WalletAccountsIndex } from '../shared/walletView'; // R38 B7
 
 // v1.0001245: status columns sort by the rank of the shown label (workflow order), not by the raw code text.
 // Unknown codes go after the known ones; an empty status stays last (sortRows keeps empty values last).
@@ -2343,14 +2344,17 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
     const rate = orderFxAP(order);
     const revenueOrderCurrency = revenue;
     const grossRevenueOrderCurrency = grossRevenue;
-    const paidOrderCurrency = (order.payments || []).reduce((s, p) => s + (p.amount || 0), 0);
+    // R38 B7 (row 26, test 121 step 15): the money on the order is the payments minus what was moved off it to the customer
+    // wallet (surplus above the gross, cancelled-PO money), the same reading as Accounts Receivable (shared/arap.js). Before, the
+    // surplus counted here and again in the wallet (Paid 42,089.10 for a 37,808.10 order, collections 111.3%).
+    const paidOrderCurrency = orderPaidInAP(order as any);
     const targetRevOrderCurrency = order.appliesWithholdingTax ? grossRevenue * 0.99 : grossRevenue;
     revenue = revenue * rate;
     grossRevenue = grossRevenue * rate;
     outputTax = outputTax * rate;
     const costInOrderCurrency = cost; // kept name for callers: now the L.E. cost (no rate multiplication)
     const grossCostInOrderCurrency = grossSourcedCost;
-    const paid = orderPaymentsLE(order as any);
+    const paid = orderPaidInLE(order as any);
     const marginPct = revenue > 0 ? ((revenue - costInOrderCurrency) / revenue) * 100 : 0;
     const markupPct = costInOrderCurrency > 0 ? ((revenue - costInOrderCurrency) / costInOrderCurrency) * 100 : (revenue > 0 ? 100 : 0);
     const targetRev = targetRevOrderCurrency * rate;
@@ -2494,6 +2498,10 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
           }
         });
 
+        // R38 B7 (row 25, test 121 step 33): Paid to Date is the money received from the customer: what is on its orders (moved
+        // surplus / cancelled money off) plus the wallet money not yet used. Before, it summed the order payments only, with each
+        // surplus counted although it sits in the wallet (52,195.20 against 55,476.20 received).
+        totalPaid = customerMoneyReceivedLE(c, orders);
         const generalWallet = Number(c.walletBalance || 0);
         const projectWalletsTotal = Object.values(c.walletBalances || {}).reduce((s, v) => s + (Number(v) || 0), 0);
         // walletBalance already holds the total of all wallet buckets (general + project), so adding them again double counts
@@ -2932,6 +2940,55 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
     return Number(cust?.walletBalance || 0);
   }, [customers]);
 
+
+  // R30: commitments live in Accounts Receivable / Payable, not in the wallets
+  const [arData, setArData] = useState<any>(null);
+  const [apData, setApData] = useState<any>(null);
+  const [whtMissing, setWhtMissing] = useState<any>(null);
+  useEffect(() => {
+    if (activeTab !== 'project_wallets' && activeTab !== 'customer_wallets') return;
+    dataService.getAR().then(setArData).catch(() => setArData(null));
+    dataService.getMissingWht().then(setWhtMissing).catch(() => setWhtMissing(null));
+    dataService.getAP().then(setApData).catch(() => setApData(null));
+  }, [activeTab, orders, customers]);
+  // R38 B7: the server's own per-account wallet figures (Account Status rows: general wallet, project general wallet, PO wallet)
+  // for the Project Wallets / Customer Wallets tabs and the Receive Payment window. currentBalance does not depend on the range.
+  const [walletIdx, setWalletIdx] = useState<WalletAccountsIndex | null>(null);
+  const paymentDialogOpen = decisionModal?.type === 'payment';
+  useEffect(() => {
+    if (activeTab !== 'project_wallets' && activeTab !== 'customer_wallets' && !paymentDialogOpen) return;
+    let live = true;
+    const today = new Date().toISOString().slice(0, 10);
+    dataService.getAccountStatus(today, today)
+      .then((r: any) => { if (live) setWalletIdx(walletAccountsIndex(r && r.accounts)); })
+      .catch(() => { if (live) setWalletIdx(null); });
+    return () => { live = false; };
+  }, [activeTab, paymentDialogOpen, orders, customers]);
+  // R36 round 3l (LIMITS-coder-17 6A): the held display rows Account Status leaves out (server decision, computeAccountMovements);
+  // the operations log below passes them to shared/operationsLog.js, so the screen lists the same rows as the API
+  const [opsLeftOut, setOpsLeftOut] = useState<string[]>([]);
+  useEffect(() => {
+    if (activeTab !== 'history') return;
+    dataService.getOperationsLogLeftOut().then(setOpsLeftOut).catch(() => setOpsLeftOut([]));
+  }, [activeTab, orders, ledgerEntries]);
+
+  // R38 B7: one customer's project wallet of the model; until the Account Status rows are in (or if they fail) the server's grouped
+  // figure minus the money on that customer's normal orders of the project (supplier payments and PO openings not counted there).
+  const projectWalletOf = useCallback((c: Customer, pName: string, presented: number): number => {
+    if (!isRealProjectName(pName)) return presented;
+    const model = customerProjectWallet(walletIdx, c.name, pName, orders);
+    if (model !== null) return model;
+    // a PO wallet = money received on the PO - supplier payments allocated to it (+ its opening, not known here)
+    const supplierOnOrder = (o: CustomerOrder) => (supplierPayments || []).reduce((s: number, sp: any) => s + (sp.allocations || [])
+      .filter((a: any) => a.orderId === o.id || (a.orderNumber && a.orderNumber === o.internalOrderNumber))
+      .reduce((t: number, a: any) => t + (Number(a.amount) || 0), 0), 0);
+    const onNormalOrders = orders
+      .filter(o => o.status !== OrderStatus.REJECTED && !isBlanketLinkedOrder(o) && o.customerName === c.name && getOrderProjectName(o) === pName)
+      .reduce((s, o) => s + orderPaidInLE(o as any) - supplierOnOrder(o), 0);
+    return Math.round((presented - onNormalOrders) * 100) / 100;
+  }, [walletIdx, orders, getOrderProjectName, supplierPayments]);
+
+  // Project wallet badge of a project (that customer's, else all customers'); R38 B7: the model figure via projectWalletOf.
   const getProjectWalletBalance = useCallback((projectName: string, customerName?: string): number => {
     if (!projectName) return 0;
     const targetProj = projectName.trim().toLowerCase();
@@ -2942,7 +2999,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
       if (cust?.walletBalances) {
         for (const [pName, bal] of Object.entries(cust.walletBalances)) {
           if (pName.trim().toLowerCase() === targetProj) {
-            return Number(bal) || 0;
+            return projectWalletOf(cust, pName, Number(bal) || 0);
           }
         }
       }
@@ -2955,33 +3012,15 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
       if (c.walletBalances) {
         for (const [pName, bal] of Object.entries(c.walletBalances)) {
           if (pName.trim().toLowerCase() === targetProj) {
-            totalProjBal += Number(bal) || 0;
+            totalProjBal += projectWalletOf(c, pName, Number(bal) || 0);
             matched = true;
           }
         }
       }
     }
-    if (matched) return totalProjBal;
+    if (matched) return Math.round(totalProjBal * 100) / 100;
     return 0;
-  }, [customers]);
-
-  // R30: commitments live in Accounts Receivable / Payable, not in the wallets
-  const [arData, setArData] = useState<any>(null);
-  const [apData, setApData] = useState<any>(null);
-  const [whtMissing, setWhtMissing] = useState<any>(null);
-  useEffect(() => {
-    if (activeTab !== 'project_wallets' && activeTab !== 'customer_wallets') return;
-    dataService.getAR().then(setArData).catch(() => setArData(null));
-    dataService.getMissingWht().then(setWhtMissing).catch(() => setWhtMissing(null));
-    dataService.getAP().then(setApData).catch(() => setApData(null));
-  }, [activeTab, orders, customers]);
-  // R36 round 3l (LIMITS-coder-17 6A): the held display rows Account Status leaves out (server decision, computeAccountMovements);
-  // the operations log below passes them to shared/operationsLog.js, so the screen lists the same rows as the API
-  const [opsLeftOut, setOpsLeftOut] = useState<string[]>([]);
-  useEffect(() => {
-    if (activeTab !== 'history') return;
-    dataService.getOperationsLogLeftOut().then(setOpsLeftOut).catch(() => setOpsLeftOut([]));
-  }, [activeTab, orders, ledgerEntries]);
+  }, [customers, projectWalletOf]);
 
   const projectWallets = useMemo(() => {
     const q = projectWalletSearch.trim().toLowerCase();
@@ -2997,9 +3036,13 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
       Object.entries(projMap).forEach(([proj, bal]) => {
         const pName = proj.trim();
         if (!pName) return;
-        const b = Number(bal) || 0;
+        // R38 B7 (row 25, test 121 steps 5 and 13): the server groups the PO wallets of a customer's orders under each order's
+        // project. The project wallet of the model is the project general wallet + the blanket orders' PO wallets only, so a normal
+        // order that names the project adds nothing here; '(No Project)' (PO wallets of orders without a project) is no project.
+        if (!isRealProjectName(pName) && pName !== GENERAL_WALLET_KEY) return;
+        const b = isRealProjectName(pName) ? projectWalletOf(c, pName, Number(bal) || 0) : (Number(bal) || 0);
         if (!map.has(pName)) {
-          const projOrders = orders.filter(o => o.status !== OrderStatus.REJECTED && getOrderProjectName(o) === pName);
+          const projOrders = orders.filter(o => o.status !== OrderStatus.REJECTED && getOrderProjectName(o) === pName && isBlanketLinkedOrder(o));
           map.set(pName, {
             projectName: pName,
             totalBalance: 0,
@@ -3008,7 +3051,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
           });
         }
         const entry = map.get(pName)!;
-        entry.totalBalance += b;
+        entry.totalBalance = Math.round((entry.totalBalance + b) * 100) / 100;
         entry.allocations.push({ customer: c, balance: b });
       });
     });
@@ -3032,7 +3075,8 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
     });
 
     return Array.from(map.values())
-      .filter(item => item.orders.length > 0 || item.totalBalance !== 0)
+      // R38 B7: a project whose customer has a project account stays listed (0.00 when its money was used or moved to a PO)
+      .filter(item => item.orders.length > 0 || item.totalBalance !== 0 || (isRealProjectName(item.projectName) && item.allocations.length > 0))
       .filter(item => {
         if (!q) return true;
         return (
@@ -3046,7 +3090,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
         );
       })
       .sort((a, b) => a.projectName.localeCompare(b.projectName));
-  }, [customers, orders, projectWalletSearch, getOrderProjectName, isOrderBlanket]);
+  }, [customers, orders, projectWalletSearch, getOrderProjectName, isOrderBlanket, projectWalletOf]);
 
   const blanketOrdersByMonth = useMemo(() => {
     const q = blanketHistorySearch.trim().toLowerCase();
@@ -4886,7 +4930,9 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                       getOrderProjectName(o).toLowerCase().trim() === project.toLowerCase().trim()
                     );
                   })
-                  .map(([project, bal]) => ({ project, balance: Number(bal) || 0 }));
+                  // R38 B7: the project wallet of the model (project general wallet + blanket PO wallets), not the server's grouping
+                  // that also holds the money paid on normal orders naming the project
+                  .map(([project, bal]) => ({ project, balance: projectWalletOf(c, project, Number(bal) || 0) }));
                 // Legacy fallback: if a customer only has an aggregate wallet-balance
                 // (pre-existing data), surface it under an unspecified bucket.
                 const legacy = Number(c.walletBalance || 0);
@@ -9328,11 +9374,17 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                   {/* Customer Wallet Balance Credit (if available) */}
                   {paymentOrder && (() => {
                     const customerObj = customers.find(c => c.name === paymentOrder.customerName);
-                    const generalWallet = Number(customerObj?.walletBalance || 0);
                     const projName = getOrderProjectName(paymentOrder);
-                    const projectWallet = Number(customerObj?.walletBalances?.[projName] || 0);
-                    // walletBalance is already the total of all buckets; the server draws on that total
-                    const totalCustomerWallet = Math.max(generalWallet, projectWallet);
+                    // R38 B7 (row 27): the credit a pay-from-wallet can really use is the general wallet plus the project general
+                    // wallet of this order's own project (the server draws the project money first, then general money, and books any
+                    // rest as cash received). The customer's walletBalance / walletBalances from the server also hold the money
+                    // already paid on its orders (this order included), so they are not credit. Until the Account Status rows are
+                    // in, only the general wallet is offered.
+                    const credit = spendableWalletCredit(walletIdx, paymentOrder.customerName, projName);
+                    const generalOnly = Number(customerObj?.walletBalances?.[GENERAL_WALLET_KEY] || 0);
+                    const generalWallet = credit ? credit.general : Math.max(0, generalOnly);
+                    const projectWallet = credit ? credit.project : 0;
+                    const totalCustomerWallet = Math.round((generalWallet + projectWallet) * 100) / 100;
 
                     if (totalCustomerWallet <= 0) return null;
 
@@ -9348,6 +9400,13 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                             </div>
                             <div className="text-[10px] text-emerald-700 font-bold">
                               {totalCustomerWallet.toLocaleString()} {displayCurr} {language === 'ar' ? 'متاح بالحساب' : 'available on account'}
+                            </div>
+                            <div data-testid="wallet-credit-split" className="text-[9px] text-emerald-700/80 font-bold">
+                              {projectWallet > 0 && isRealProjectName(projName)
+                                ? (language === 'ar'
+                                  ? `مشروع ${projName}: ${projectWallet.toLocaleString()} (يُستخدم أولاً) + المحفظة العامة: ${generalWallet.toLocaleString()}`
+                                  : `Project ${projName}: ${projectWallet.toLocaleString()} (used first) + general wallet: ${generalWallet.toLocaleString()}`)
+                                : (language === 'ar' ? `المحفظة العامة: ${generalWallet.toLocaleString()}` : `General wallet: ${generalWallet.toLocaleString()}`)}
                             </div>
                           </div>
                         </div>
