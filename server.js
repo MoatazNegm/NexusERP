@@ -4988,10 +4988,17 @@ const unlinkedCompanyCosts = (db) => {
     let c = 0;
     // R34 round 3 (item 4): a supplier refund lowers the advance it returns (refundOf), so its own record keeps only the part above
     // all advances; a refund of opening money is opening money (like the isOpening advance) and never changes a customer wallet.
-    (db.supplierPayments || []).forEach(sp => { if (!sp.orderId && !sp.poNumber && !sp.isOpening) c += Number(sp.unallocatedAdvance) || 0; });
+    c += unlinkedSupplierAdvances(db);
     (db.ledger || []).forEach(l => { if (l && l.category === 'Tax Settlement' && l.type === 'COST') c += Number(l.amount) || 0; });
     return r2w(c);
 };
+// R38 A1 (ERP-R36-SUPADV): the supplier part of the company costs linked to no PO (the advances supplier payments linked to no PO
+// left unallocated), on its own so Finance > Account Status can list it (computeAccountStatus). Same records and figure as before.
+function unlinkedSupplierAdvances(db) {
+    let c = 0;
+    ((db && db.supplierPayments) || []).forEach(sp => { if (sp && !sp.orderId && !sp.poNumber && !sp.isOpening) c += Number(sp.unallocatedAdvance) || 0; });
+    return r2w(c);
+}
 // R34 round 4 (validator 3, D5): rule G1 also applies when the wallet money is USED. The general wallet a customer can spend
 // (pay-from-wallet, refund) is the stored general bucket minus the company costs linked to no PO (only when the company has
 // exactly one customer, as in computeCustomerWallet), i.e. the same figure as Finance > Initial Balances '<customer> / General wallet'.
@@ -8700,11 +8707,36 @@ const computeAccountStatus = (db, from, to, tzMin, query) => {
     const shownAccounts = accounts.filter(a => !isCancelledPo(a) || Boolean(cancelDayOf.get(a.orderId)));
     const byKey = new Map();
     computeAccountMovements(db).forEach(m => { if (!byKey.has(m.key)) byKey.set(m.key, []); byKey.get(m.key).push(m); });
+    // R38 A1 (ERP-R36-SUPADV, money check 22 O1): rule G1 lowers the ONLY customer's general wallet by the advances of supplier payments
+    // linked to no PO, while the same money is also listed as that supplier's general wallet (it is still the supplier's advance). With no
+    // account for the deducted part the list did not add up (Cash / Bank 500 + supplier general wallet 500 against a general wallet of 500).
+    // The deducted part is listed as its own account of that customer: the supplier part of the Ledger tab line 'Company costs linked to
+    // no PO (rule G1)' (a tax settlement left the company, so it needs no account). Its movements are the G1 rows of the general wallet
+    // that come from supplier payments, with the opposite sign; balance = unlinkedSupplierAdvances. Listed only while rule G1 applies
+    // (exactly one customer) and the company has such a payment. No other account, figure or stored value changes.
+    const g1SupplierLine = (() => {
+        if ((db.customers || []).length !== 1) return null;
+        const c = db.customers[0];
+        const self = accounts.find(a => a && a.group === 'customer' && a.walletType === 'self' && a.customerId === (c && c.id));
+        if (!self) return null;
+        const spIds = new Set((db.supplierPayments || []).filter(sp => sp && sp.id).map(sp => sp.id));
+        const key = `G1_SUPPLIER_ADVANCES:${c.id}`;
+        const rows = (byKey.get(self.key) || []).filter(m => m && m.source === 'COMPANY_COST' && spIds.has(m.ref)).map(m => ({ ...m, key, amount: r2w(-m.amount) }));
+        const balance = unlinkedSupplierAdvances(db);
+        if (!rows.length && Math.abs(balance) <= 0.004) return null;
+        byKey.set(key, rows);
+        return {
+            key, group: 'customer', kind: 'liability', walletType: 'g1_supplier_advances', customerId: c.id, customerName: c.name,
+            label: `${c.name} / Supplier advances taken off the general wallet (rule G1)`,
+            labelAr: `${c.name} / دفعات مقدمة للموردين مخصومة من المحفظة العامة (قاعدة G1)`,
+            balance
+        };
+    })();
     // R36 round 3k (LIMITS-coder-16 6c): the needs-review mark is ONE customer-level rule (shared/reviewMark.js): every account of a
     // customer with an older void / reopen record that is not linked to its own payment is marked; no other account is marked (the
     // row notes of the held-row and void-split readings are kept only on marked accounts, as detail)
     const olderMarks = olderRecordMarks(db.orders || [], db.ledger || []);
-    const list = shownAccounts.filter(accStIncluded).filter(a => accountMatches(a, query)).map(a => {
+    const list = (g1SupplierLine ? [...shownAccounts, g1SupplierLine] : shownAccounts).filter(a => a === g1SupplierLine || accStIncluded(a)).filter(a => accountMatches(a, query)).map(a => {
         const cMark = a.group === 'customer' ? (olderMarks.get(String(a.customerName || '').trim()) || null) : null;
         const mv = (byKey.get(a.key) || []).map(m => ({ ...m, day: accStDay(m.date, tzMin), ...(cMark ? {} : { review: undefined }) }));
         const dated = mv.filter(m => m.day);
