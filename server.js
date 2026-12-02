@@ -12817,12 +12817,17 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 }
 
                 // R38 B11 fix (validation G1): each delivery line is an object with a plain item id (text or a number) and a plain quantity (a
-                // number, or a text that reads as a number, as the Shipments screen and API clients send). Any other value was stored as sent
-                // and blanked Order details (the Deliveries section). Refused before anything is written; numbers and numeric texts as before.
+                // number, as the Shipments screen sends, or a text that reads as a number, as an API client may send). Any other value was stored
+                // as sent and blanked Order details (the Deliveries section). Refused before anything is written; numbers and numeric texts as before.
+                // B11 second fix (validation N1): the Shipments screen sends the line's own id, so for an older or hand-made line without an id
+                // (or with an empty or null id) the item id is missing, empty or null. Such an id is accepted when the order has a line with that
+                // same id (missing matches missing), exactly as the line match below has always paired them; otherwise it is refused as before.
                 {
                     const plainIdD = (v) => (typeof v === 'string' && v.trim() !== '') || (typeof v === 'number' && Number.isFinite(v));
                     const plainQtyD = (v) => (typeof v === 'number' && Number.isFinite(v)) || (typeof v === 'string' && v.trim() !== '' && Number.isFinite(Number(v)));
-                    const badD = payload.items.findIndex(d => !d || typeof d !== 'object' || Array.isArray(d) || !plainIdD(d.itemId) || !plainQtyD(d.qty));
+                    const lineIdD = (v) => (v === undefined || v === null || typeof v === 'string')
+                        && Array.isArray(order.items) && order.items.some(i => i && i.id === v);
+                    const badD = payload.items.findIndex(d => !d || typeof d !== 'object' || Array.isArray(d) || !(plainIdD(d.itemId) || lineIdD(d.itemId)) || !plainQtyD(d.qty));
                     if (badD !== -1) return res.status(400).json({
                         error: `Refused: delivery line ${badD + 1} needs an item id (text) and a quantity (a number); nothing was recorded.`,
                         errorAr: `مرفوض: سطر التسليم رقم ${badD + 1} يحتاج إلى معرّف البند (نص) وكمية (رقم)؛ لم يُسجَّل أي تسليم.`
