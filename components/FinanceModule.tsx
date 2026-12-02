@@ -21,7 +21,7 @@ import { printReport, exportReportExcel, ReportMeta, ReportTable, fileStamp, sta
 import { computeOperationsLog, filterOperations, opsDay, OPS_TYPES, OPS_TYPE_LABELS, OPS_DIRECTION_LABELS } from '../shared/operationsLog';
 import { voidRefusalText } from '../shared/refusalAr';
 import { ledgerRowSource, ledgerReverseRefusal, correctionText } from '../shared/ledgerCorrection'; // R36 batch B2
-import { walletAccountsIndex, spendableWalletCredit, customerProjectWallet, customerMoneyReceivedLE, isBlanketLinkedOrder, isRealProjectName, GENERAL_WALLET_KEY, WalletAccountsIndex } from '../shared/walletView'; // R38 B7
+import { walletAccountsIndex, walletDataFingerprint, spendableWalletCredit, customerProjectWallet, customerMoneyReceivedLE, isBlanketLinkedOrder, isRealProjectName, GENERAL_WALLET_KEY, WalletAccountsIndex } from '../shared/walletView'; // R38 B7
 
 // v1.0001245: status columns sort by the rank of the shown label (workflow order), not by the raw code text.
 // Unknown codes go after the known ones; an empty status stays last (sortRows keeps empty values last).
@@ -2953,26 +2953,47 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
   }, [activeTab, orders, customers]);
   // R38 B7: the server's own per-account wallet figures (Account Status rows: general wallet, project general wallet, PO wallet)
   // for the Project Wallets / Customer Wallets tabs and the Receive Payment window. currentBalance does not depend on the range.
-  // R38 B7 gap G1 (v1.0001307): the reading is kept together with the data it was fetched for (orders, customers, supplier
-  // payments) and is used only while that same data is on screen. After any reload (a payment, an advance, a void ...) the
+  // R38 B7 gap G1 (v1.0001307): the reading is kept together with the data it was fetched for and is used only while that
+  // data is on screen. After a reload whose content changed (a payment, an advance, a void, another user's change ...) the
   // screens fall back to the figure from the reloaded data until the new reading is in, so neither the Orders-tab project
   // badge nor the Receive Payment credit can show the reading from before the change. The Orders tab (its blanket project
   // cards carry the Project Wallet badge) fetches it as well.
-  const [walletIdx, setWalletIdx] = useState<{ idx: WalletAccountsIndex; orders: CustomerOrder[]; customers: Customer[]; supplierPayments: any[] } | null>(null);
-  const liveWalletIdx: WalletAccountsIndex | null = walletIdx && walletIdx.orders === orders && walletIdx.customers === customers
-    && walletIdx.supplierPayments === supplierPayments ? walletIdx.idx : null;
+  // R38 B7 gap G2: the app reloads Finance every 5 seconds (App.tsx refreshKey) and every reload makes new arrays, so the
+  // reading is tied to a content fingerprint (shared/walletView.js walletDataFingerprint of orders, customers, supplier
+  // payments, ledger and contracts), not to the array objects: a reload with the same content keeps the reading (no flicker of
+  // the Receive Payment credit or of the badge), a reload with changed content drops it. Requests (unchanged from G1): on the
+  // Orders, Project Wallets and Customer Wallets tabs and while the payment window is open, one per reload, per content change
+  // and per tab change or window open/close. They are not skipped for a reload with the same content: Account Status figures
+  // the five lists do not carry (e.g. a PO opening entered by another user) would then stay old on the Orders tab.
+  // An answer is used only if the content is still the one it was asked for and no answer to a later request is in already
+  // (late or out-of-order answers are dropped; a request is not cancelled by the next reload, so a round trip longer than
+  // 5 seconds still lands); a refused or failed request keeps a reading of the same content, else none.
+  const walletDataKey = useMemo(() => walletDataFingerprint([orders, customers, supplierPayments, ledgerEntries, contracts]),
+    [orders, customers, supplierPayments, ledgerEntries, contracts]);
+  const [walletIdx, setWalletIdx] = useState<{ idx: WalletAccountsIndex; key: string; seq: number } | null>(null);
+  const liveWalletIdx: WalletAccountsIndex | null = walletIdx && walletIdx.key === walletDataKey ? walletIdx.idx : null;
+  const walletKeyRef = React.useRef(walletDataKey);
+  const walletReqSeq = React.useRef(0);
   const paymentDialogOpen = decisionModal?.type === 'payment';
   const walletIdxTab = activeTab === 'project_wallets' || activeTab === 'customer_wallets' || activeTab === 'orders';
+  const walletPoll = (walletIdxTab || paymentDialogOpen) ? (refreshKey || 0) : -1;
   useEffect(() => {
+    walletKeyRef.current = walletDataKey;
     if (!walletIdxTab && !paymentDialogOpen) return;
-    let live = true;
-    const forData = { orders, customers, supplierPayments };
+    const forKey = walletDataKey;
+    const seq = ++walletReqSeq.current;
     const today = new Date().toISOString().slice(0, 10);
     dataService.getAccountStatus(today, today)
-      .then((r: any) => { if (live) setWalletIdx({ idx: walletAccountsIndex(r && r.accounts), ...forData }); })
-      .catch(() => { if (live) setWalletIdx(null); });
-    return () => { live = false; };
-  }, [activeTab, walletIdxTab, paymentDialogOpen, orders, customers, supplierPayments]);
+      .then((r: any) => {
+        if (walletKeyRef.current !== forKey) return;
+        const idx = walletAccountsIndex(r && r.accounts);
+        setWalletIdx(prev => (prev && prev.seq > seq ? prev : { idx, key: forKey, seq }));
+      })
+      .catch(() => {
+        if (walletKeyRef.current !== forKey) return;
+        setWalletIdx(prev => (prev && (prev.seq > seq || prev.key === forKey) ? prev : null));
+      });
+  }, [activeTab, walletIdxTab, paymentDialogOpen, walletDataKey, walletPoll]);
   // R36 round 3l (LIMITS-coder-17 6A): the held display rows Account Status leaves out (server decision, computeAccountMovements);
   // the operations log below passes them to shared/operationsLog.js, so the screen lists the same rows as the API
   const [opsLeftOut, setOpsLeftOut] = useState<string[]>([]);
@@ -3084,7 +3105,8 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
     });
 
     return Array.from(map.values())
-      // R38 B7: a project whose customer has a project account stays listed (0.00 when its money was used or moved to a PO)
+      // R38 B7: every real project in the server's grouped answer stays listed, at 0.00 when it holds no project money (also a
+      // project that only a normal order names, which then shows 0.00 with "0 Blanket Orders")
       .filter(item => item.orders.length > 0 || item.totalBalance !== 0 || (isRealProjectName(item.projectName) && item.allocations.length > 0))
       .filter(item => {
         if (!q) return true;

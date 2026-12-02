@@ -64,6 +64,23 @@ export const customerProjectWallet = (index, customerName, projectName, orders) 
   return r2(total);
 };
 
+// R38 B7 gap G2: a content fingerprint of the Finance data a wallet reading (Account Status rows) was fetched for. The app reloads
+// Finance every 5 seconds and every reload makes new arrays, so the reading is tied to this text instead of to the array
+// objects: a reload with the same content keeps it, a reload with changed content (a payment, an advance, a void, another
+// user's change ...) drops it until the new answer is in. Strings longer than 256 characters (attached files) are shortened to
+// their length and ends; they carry no money figure. A list that cannot be turned into text gives a key that never matches.
+const FP_LONG_TEXT = 256;
+let fpUnmatched = 0;
+export const walletDataFingerprint = (lists) => {
+  try {
+    return JSON.stringify(Array.isArray(lists) ? lists : [], (k, v) => (typeof v === 'string' && v.length > FP_LONG_TEXT
+      ? '\u0001' + v.length + ':' + v.slice(0, 24) + ':' + v.slice(-24) : v));
+  } catch (e) {
+    fpUnmatched += 1;
+    return '\u0002unmatched:' + fpUnmatched;
+  }
+};
+
 // Money received from a customer to date (L.E.): what is on its orders (surplus and cancelled money moved to the wallet taken
 // off, shared/arap.js orderPaidInLE, the same reading as Accounts Receivable) plus the wallet money it has not spent (stored
 // general + project buckets). Test 121 step 33: 'customer paid total = gross A + gross B + leftover credit'.

@@ -6,4 +6,5 @@ export declare function isRealProjectName(projectName: any): boolean;
 export declare function walletAccountsIndex(accounts: any): WalletAccountsIndex;
 export declare function spendableWalletCredit(index: WalletAccountsIndex | null, customerName: any, projectName: any): { general: number; project: number; total: number } | null;
 export declare function customerProjectWallet(index: WalletAccountsIndex | null, customerName: any, projectName: any, orders: any[]): number | null;
+export declare function walletDataFingerprint(lists: any[]): string;
 export declare function customerMoneyReceivedLE(customer: any, orders: any[]): number;
