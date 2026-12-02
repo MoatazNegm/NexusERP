@@ -7818,15 +7818,24 @@ const ledgerNameClash = (db, rec, list, before) => {
     if (list === null || list === undefined) return null;
     if (!Array.isArray(list)) return maErr('Refused: Ledger accounts must be a list of names (Settings > Ledger accounts); nothing was saved.',
         'مرفوض: يجب أن تكون حسابات الأستاذ قائمة بأسماء (الإعدادات > حسابات الأستاذ)؛ لم يُحفظ شيء.');
+    // R36 settings-guard follow-up (v1.0001304): an entry that is not a text (an object such as {"toString": 1}, a number,
+    // null, a list) was read with String() and an object with a toString field threw (500); other objects were stored and
+    // broke the Ledger accounts tab. Every entry must be a text, and the screen hint ledgerAccountsBefore, when sent, must be
+    // a list of texts; otherwise 400 and nothing is saved. Stored entries are read as text only when they are texts or numbers.
+    if (list.some(x => typeof x !== 'string')) return maErr('Refused: every ledger account must be a name (text) (Settings > Ledger accounts); nothing was saved.',
+        'مرفوض: يجب أن يكون كل حساب أستاذ اسماً نصياً (الإعدادات > حسابات الأستاذ)؛ لم يُحفظ شيء.');
+    if (before !== null && before !== undefined && (!Array.isArray(before) || before.some(x => typeof x !== 'string'))) return maErr('Refused: ledgerAccountsBefore (the list the screen showed before the change) must be a list of names (texts); nothing was saved.',
+        'مرفوض: يجب أن تكون ledgerAccountsBefore (القائمة التي عرضتها الشاشة قبل التغيير) قائمة بأسماء نصية؛ لم يُحفظ شيء.');
+    const asText = (v) => (typeof v === 'string' || typeof v === 'number') ? String(v) : '';
     const stored = (rec || {}).ledgerAccounts;
     // R36 B3d fix (v1.0001298, release-2 blocker): while no list is stored the screen shows its built-in default list and
     // sends it with the first Ledger accounts save; the names it showed before the change (ledgerAccountsBefore) count as
     // already there, so a default name that is also a money-account name no longer refuses the save. A stored list wins.
     const shownBefore = Array.isArray(stored) ? stored : (Array.isArray(before) ? before : []);
-    const had = new Set(shownBefore.map(a => String(a || '').trim().toLowerCase()).filter(Boolean));
+    const had = new Set(shownBefore.map(a => asText(a).trim().toLowerCase()).filter(Boolean));
     const accounts = moneyAccountsOf(db);
     for (const raw of list) {
-        const n = String(raw || '').trim();
+        const n = raw.trim();
         if (!n || had.has(n.toLowerCase())) continue;
         const a = findMoneyAccount(accounts, n);
         if (!a) continue;

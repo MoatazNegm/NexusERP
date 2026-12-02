@@ -3409,6 +3409,8 @@ export const DataMaintenance: React.FC<DataMaintenanceProps> = ({ config, onConf
                             setMessage({ type: 'error', text: moneyErrorText(e, language === 'ar') });
                             return;
                           }
+                          // R36 settings-guard follow-up (v1.0001304): an accepted add clears the refusal banner of an earlier try
+                          setMessage(null);
                           setAccountSearch('');
                         }}
                         className="px-6 py-4 bg-blue-600 text-white rounded-xl font-bold text-sm uppercase tracking-widest hover:bg-blue-700 transition-all"
@@ -3489,6 +3491,7 @@ export const DataMaintenance: React.FC<DataMaintenanceProps> = ({ config, onConf
                                           const newAccounts = ledgerAccounts.filter(acc => acc !== account);
                                           setLedgerAccounts(newAccounts);
                                           await updateSetting('settings', 'ledgerAccounts', newAccounts);
+                                          setMessage(null); // R36 settings-guard follow-up (v1.0001304): no stale refusal banner after an accepted delete
                                           // Also remove from groups
                                           const newGroups = { ...ledgerAccountGroups };
                                           Object.keys(newGroups).forEach(group => {
