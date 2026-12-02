@@ -7694,8 +7694,10 @@ app.post('/api/v1/ledger', (req, res, next) => {
     const amt = Number(body.amount);
     if (body.amount === undefined || body.amount === null || body.amount === '' || !Number.isFinite(amt)) return res.status(400).json({ error: 'Refused: Amount must be a number' });
     if (!(amt > 0)) return res.status(400).json({ error: 'Refused: Amount must be greater than zero' });
-    const roles = Array.isArray(req.roles) ? req.roles : [];
-    if (roles.length && !roles.includes('finance') && !roles.includes('admin')) return res.status(403).json({ error: 'Refused: tax settlements are finance' });
+    // R38 B5 (c): the roles of the SIGNED-IN user decide, in live mode too (req.roles is set in sandbox mode only, so in live mode
+    // management passed this gate). finRolesOf = the verified user's roles (sandbox: req.roles); an admin (also through a group) passes.
+    const roles = finRolesOf(req);
+    if (!isAdminUser(req) && !roles.includes('finance')) return res.status(403).json({ error: 'Refused: tax settlements are finance', errorAr: 'مرفوض: تسوية الضرائب من صلاحية المالية (أو المسؤول) فقط.' });
     return next();
 });
 
@@ -10361,28 +10363,10 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 break;
 
             case 'hard-delete-order':
-                const userHeader = req.headers['x-user'] || 'System';
-                console.log(`[AUTH-DEBUG] Hard Delete requested by user: "${userHeader}" (Resolved User: "${user}")`);
-                
-                let isAuthorized = false;
-                // Shortcut: If username literally contains admin or manager, it's often a superuser setup
-                if (user.toLowerCase().includes('admin') || user.toLowerCase().includes('manager')) {
-                    isAuthorized = true;
-                } else {
-                    // Formal check in DB - case insensitive lookup
-                    const lowerUser = user.toLowerCase();
-                    const caller = (db.users || []).find(u => 
-                        (u.username && u.username.toLowerCase() === lowerUser) || 
-                        (u.name && u.name.toLowerCase() === lowerUser)
-                    );
-                    if (caller && (caller.roles.some(r => r.toLowerCase() === 'admin') || caller.roles.some(r => r.toLowerCase() === 'management'))) {
-                        isAuthorized = true;
-                    }
-                }
-
-                if (!isAuthorized) {
-                    console.error(`[AUTH-FAILURE] Unauthorized hard-delete attempt by "${user}"`);
-                    throw new Error("Unauthorized: Only superusers or management can hard delete an order");
+                // R38 B5 (a): a hard delete is gated by the ADMIN role of the signed-in user only (an admin through a group too:
+                // isAdminUser). Text in the user name no longer grants it, and the management role no longer does either.
+                if (!isAdminUser(req)) {
+                    return res.status(403).json({ error: 'Refused: only an admin can hard delete an order.', errorAr: 'مرفوض: الحذف النهائي للأمر مسموح للمسؤول (admin) فقط.' });
                 }
 
                 // 1. Revert Inventory
@@ -12680,6 +12664,23 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
             }
 
             case 'release-delivery': {
+                // R38 B5 (b): release from the hub (goods leave the company) is done by an admin (also through a group) or by a user
+                // holding a role the Inventory & Hub screen is shown to (settings roleMappings.inventory, default ['inventory']; roles
+                // from the user's groups count, as on the screen). Every other role is refused (403, English and Arabic).
+                {
+                    const relRoles = new Set(finRolesOf(req));
+                    const relName = String(req.headers['x-user'] || '').trim().toLowerCase();
+                    const relFind = (d) => ((d && d.users) || []).find(u => String(u.username || '').toLowerCase() === relName);
+                    const relLive = readDb(DB_PATH);
+                    const relUser = relName ? (relFind(relLive) || relFind(db)) : null;
+                    const relGroups = (relLive.userGroups && relLive.userGroups.length) ? relLive.userGroups : (db.userGroups || []);
+                    if (relUser) relGroups.forEach(g => { if ((relUser.groupIds || []).includes(g.id)) (g.roles || []).forEach(r => relRoles.add(r)); });
+                    const relMap = ((resolveSettings(db, isSandbox(req)) || {}).roleMappings || {}).inventory;
+                    const relAllowed = Array.isArray(relMap) && relMap.length ? relMap : ['inventory'];
+                    if (!isAdminUser(req) && !relAllowed.some(r => relRoles.has(r))) {
+                        return res.status(403).json({ error: `Refused: releasing goods from the hub is done by the inventory roles (${relAllowed.join(', ')}) or an admin.`, errorAr: `مرفوض: إخراج البضاعة من المخزن يتم بأدوار المخزون (${relAllowed.join(', ')}) أو المسؤول فقط.` });
+                    }
+                }
                 // Shipment dispatching goods
                 if (!payload.items || !Array.isArray(payload.items)) throw new Error("Items array required to dispatch.");
 

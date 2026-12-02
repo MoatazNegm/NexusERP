@@ -378,6 +378,23 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
     }
   };
 
+  // R38 B5 (d) (2026-10-19 ruling, erp-rules: LOGGED -> TECHNICAL_REVIEW on the technical user's touch): opening a LOGGED order in
+  // this screen asks the server for the order (GET by id). The server moves it to TECHNICAL_REVIEW when the user is a technical-review
+  // user (a member of a group that may approve the technical review) and answers the order as stored; other users get it unchanged.
+  // The answer replaces the order in the list and, while it is still the one open, in the detail panel.
+  const openLoggedOrder = (o: CustomerOrder) => {
+    dataService.getOrderById(o.id).then(fresh => {
+      if (!fresh || fresh.id !== o.id) return;
+      setOrders(prev => prev.map(x => x.id === fresh.id ? fresh : x));
+      setSelectedOrder(prev => (prev && prev.id === fresh.id ? fresh : prev));
+      setSelectedItem(prev => {
+        if (!prev) return prev;
+        const match = fresh.items.find((i: any) => i.id === prev.id);
+        return match || prev;
+      });
+    }).catch(() => { /* keep the order as listed */ });
+  };
+
   const allReviewableOrders = useMemo(() => {
     const q = searchQuery.toLowerCase().trim();
     return orders.filter(o => {
@@ -1190,7 +1207,7 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
                   return (
                     <tr
                       key={o.id}
-                      onClick={() => { setSelectedOrder(o); if (o.items.length > 0) setSelectedItem(o.items[0]); }}
+                      onClick={() => { setSelectedOrder(o); if (o.items.length > 0) setSelectedItem(o.items[0]); if (o.status === OrderStatus.LOGGED) openLoggedOrder(o); }}
                       className={`transition-all group ${
                         isRolledBack
                           ? 'opacity-60 bg-slate-100/80 hover:bg-slate-200/70 border-l-4 border-l-amber-500 cursor-pointer'

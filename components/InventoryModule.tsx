@@ -1452,7 +1452,8 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
       setPendingDispatch(null);
       setDispatchInputs({});
     } catch (e: any) {
-      alert(e.message || t('inventory.alerts.dispatchFailed'));
+      // R38 B5 (b): a role refusal carries an Arabic text (errorAr): show it on an Arabic screen
+      alert((isAr && e.errorAr) || e.message || t('inventory.alerts.dispatchFailed'));
     } finally {
       setProcessingId(null);
     }

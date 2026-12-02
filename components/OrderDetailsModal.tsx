@@ -165,7 +165,8 @@ export const OrderDetailsModal: React.FC<OrderDetailsModalProps> = ({ order: ini
 
   const savedUserStr = localStorage.getItem('nexus_user');
   const currentUser = savedUserStr ? JSON.parse(savedUserStr) : null;
-  const isSuperUser = currentUser?.roles?.includes('admin') || currentUser?.roles?.includes('management');
+  // R38 B5 (a): the hard delete is for an admin only (the server refuses every other role, management included).
+  const isSuperUser = Boolean(currentUser?.roles?.includes('admin'));
 
   useEffect(() => {
     const checkOverdue = async () => {
