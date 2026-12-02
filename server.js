@@ -56,6 +56,7 @@ import { ledgerReverseRefusal, ledgerCorrectionEntryRefusal, ledgerCustomerMoney
 import { olderRecordMarks } from './shared/reviewMark.js'; // R36 round 3k: the one needs-review rule
 import { settingsSecretsWrapJson, prepareSettingsSave } from './shared/settingsSecrets.js'; // ERP-R37-SETTINGSLEAK
 import { UNASSIGNED_MONEY_ACCOUNT, UNASSIGNED_LABEL, moneyAccountsOf, findMoneyAccount, isMoneyAccountLabel, moneyAccountMovements, computeTreasuryReport, lowestBalanceFrom } from './shared/moneyAccounts.js'; // R36 B3
+import { countsAsReportCost } from './shared/reportCost.js';
 import { computeReceivables, computePayables, orderPaidInLE, orderReceivableLE, closedContractCoverage, orderCommitmentGrossAP, orderWhtAmountAP, orderFxAP } from './shared/arap.js';
 import { isInternalStockOrder, isInternalStockMoneyOrder, isRenamedStockOrder, orderPaymentsLE, isRealizedSale, ownLinesAreSales, paymentLE, blanketRootOf, callOffsOfBlanket, trimRef, resolveBlanketLink, blanketLinkRefusal, blanketLinkMap, isRejectedStatus, sameCustomerName } from './shared/orderMoney.js';
 import { S3Client, ListBucketsCommand, CreateBucketCommand, PutObjectCommand } from '@aws-sdk/client-s3';
@@ -7609,11 +7610,12 @@ app.get('/api/v1/reports/orders', (req, res) => {
     const settings = resolveSettings(db, isSandbox(req));
     const enrichedOrders = orders.map(o => calculateOrderHealth(o, settings));
     // Revenue (net) and real cost are computed from the lines; DELIVERED, WAITING_GOVE and FULFILLED orders count.
+    // R38 B6 (user ruling 6): a component that was not bought (no issued supplier PO yet, or cancelled) is no real cost (shared/reportCost.js, the same test as AP).
     enrichedOrders.forEach(o => {
         let net = 0, cost = 0;
         (o.items || []).forEach(it => {
             net += r2c((getItemEffectiveQty(it) || 0) * (it.pricePerUnit || 0));
-            (it.components || []).forEach(c => { cost += (Number(c.unitCost) || 0) * (Number(c.costBasisQty) || Number(c.quantity) || Number(c.receivedQty) || Number(c.consumedQty) || (c.source === 'CONSUMED' ? (Number(getItemEffectiveQty(it)) || 0) : 0)); });
+            (it.components || []).forEach(c => { if (!countsAsReportCost(c)) return; cost += (Number(c.unitCost) || 0) * (Number(c.costBasisQty) || Number(c.quantity) || Number(c.receivedQty) || Number(c.consumedQty) || (c.source === 'CONSUMED' ? (Number(getItemEffectiveQty(it)) || 0) : 0)); });
         });
         // CX11 (R22): revenue of a foreign-currency order is converted to L.E. at the order's own rate; costs are L.E. already.
         const fxRate = (o.currency && o.currency !== 'L.E.' && Number(o.conversionRate) > 0) ? Number(o.conversionRate) : 1;

@@ -3,7 +3,8 @@ import React, { useState, useMemo, useEffect } from 'react';
 import { CustomerOrder, AppConfig, OrderStatus, Customer, Supplier, LedgerEntry, DEFAULT_CURRENCY } from '../types';
 import { getItemEffectiveQty, getOrderCurrency, getOrderConversionRate } from '../utils';
 import { isMarginBreach } from '../shared/margin';
-import { orderFxRate, isBlanketRootOrder, blanketRootOf, isInternalStockOrder } from '../shared/orderMoney';
+import { orderFxRate, isBlanketRootOrder, blanketRootOf, isInternalStockOrder, isRealizedSale } from '../shared/orderMoney';
+import { countsAsReportCost, isUnboughtComponent } from '../shared/reportCost';
 import { STATUS_CONFIG, getDynamicOrderStatusStyle } from '../constants';
 import { dataService } from '../services/dataService';
 
@@ -77,22 +78,31 @@ export const ProfitabilityReport: React.FC<ProfitabilityReportProps> = ({ orders
   const ownLinesCount = (o: CustomerOrder) => !coveredBlanketRootIds.has(o.id) && !isInternalStockOrder(o);
 
   // --- LOGIC FOR TAB 1: FINANCIAL AUDIT (ORIGINAL) ---
-  const auditOpenOrders = useMemo(() => orders.filter(o => ![OrderStatus.DELIVERED, OrderStatus.WAITING_GOVE, OrderStatus.FULFILLED, OrderStatus.REJECTED].includes(o.status)), [orders]);
-  const auditFulfilledOrders = useMemo(() => orders.filter(o => [OrderStatus.DELIVERED, OrderStatus.WAITING_GOVE, OrderStatus.FULFILLED].includes(o.status)), [orders]);
+  // R38 B6 (user ruling 2 of 2026-11-26): an invoiced but undelivered order is realized. 'Realized' is the shared rule of
+  // Finance > Ledger 'Company Realized Profit', the Net VAT and /api/v1/reports/orders (shared/orderMoney.js isRealizedSale:
+  // INVOICED, HUB_RELEASED, DELIVERED, WAITING_GOVE, FULFILLED, an invoice number set, or a call-off of a closed blanket contract).
+  // Before, INVOICED and HUB_RELEASED orders were listed as open pipeline here.
+  const auditOpenOrders = useMemo(() => orders.filter(o => o.status !== OrderStatus.REJECTED && !isRealizedSale(o, orders as any[])), [orders]);
+  const auditFulfilledOrders = useMemo(() => orders.filter(o => o.status !== OrderStatus.REJECTED && isRealizedSale(o, orders as any[])), [orders]);
 
   const processAuditData = (orderList: CustomerOrder[]) => {
     return orderList.map(order => {
       let revenue = 0;
       let cost = 0;
       let hasPendingCosts = false;
+      // R38 B6 (user ruling 6): a component that was not bought (no issued supplier PO yet, or cancelled) is no cost
+      // (shared/reportCost.js, the same test as AP); the row shows 'Pending' while a part is still to be bought. The minimum
+      // margin alert keeps the planned cost of every part (plannedCost), as before.
+      let plannedCost = 0;
       const counts = ownLinesCount(order);
       order.items.forEach(item => {
         if (!counts) return;
         revenue += (getItemEffectiveQty(item) * item.pricePerUnit);
         item.components?.forEach(comp => {
           const componentTotal = comp.quantity * (comp.unitCost || 0);
-          cost += componentTotal;
-          if (comp.unitCost === 0 && comp.source === 'PROCUREMENT') hasPendingCosts = true;
+          plannedCost += componentTotal;
+          if (countsAsReportCost(comp)) cost += componentTotal;
+          if ((comp.unitCost === 0 && comp.source === 'PROCUREMENT') || isUnboughtComponent(comp)) hasPendingCosts = true;
         });
       });
       // R34 round 7 (O-c): the 1% withholding the customer keeps is no revenue cut (ruling 2026-10-21 22:08: revenue = NET line
@@ -112,7 +122,8 @@ export const ProfitabilityReport: React.FC<ProfitabilityReportProps> = ({ orders
       const isOrderBlanket = !!(order.blanketOrder || order.contractId || order.blanketContractId);
       // R34 round 8 (validator 7, observation): the customer's own minimum margin when set, else the company minimum (the server gate).
       const custMinA = customers.find(c => c.name === order.customerName)?.minimumMarginPct;
-      const isBelowThreshold = !isOrderBlanket && isMarginBreach(costInOrderCurrency, markupPct, (custMinA !== undefined && custMinA !== null) ? Number(custMinA) : config.settings.minimumMarginPct);
+      const plannedMarkupPct = plannedCost > 0 ? ((revenue - plannedCost) / plannedCost) * 100 : (revenue > 0 ? 100 : 0);
+      const isBelowThreshold = !isOrderBlanket && isMarginBreach(plannedCost, plannedMarkupPct, (custMinA !== undefined && custMinA !== null) ? Number(custMinA) : config.settings.minimumMarginPct);
       return { id: order.id, internalOrderNumber: order.internalOrderNumber, customerName: order.customerName, status: order.status, revenue, revenueOrderCurrency, cost, costInOrderCurrency, conversionRate: rate, currency: getOrderCurrency(order), marginAmt, marginPctOnSales, markupPct, hasPendingCosts, isBelowThreshold, _originalOrder: order };
     });
   };
@@ -186,7 +197,7 @@ export const ProfitabilityReport: React.FC<ProfitabilityReportProps> = ({ orders
       if (!counts) return;
       revenueExclTax += (getItemEffectiveQty(item) * item.pricePerUnit);
       item.components?.forEach(comp => {
-        totalCostNet += ((comp.quantity || 0) * (comp.unitCost || 0));
+        if (countsAsReportCost(comp)) totalCostNet += ((comp.quantity || 0) * (comp.unitCost || 0)); // R38 B6: ruling 6
       });
     });
     // R34 round 7 (O-c): no 1% withholding cut (revenue = NET line values, as in Finance > Ledger)
