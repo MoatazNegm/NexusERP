@@ -11707,12 +11707,61 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     // credit = the rows of one customer, the parts add up to what the void takes back. Otherwise the refusal below stays.
                     // R36 round 3o (LIMITS-coder-21 7A, 7B): the refusal below says WHY the replay could not tie the money (rpWhy)
                     let rpWhy = '';
+                    // ERP-R36-SURPLUSVOID (v1.0001281, coder A2; decision 2026-11-30 04:55): a payment paid wholly from a customer wallet on a
+                    // cancelled order that was moved before the cancel, whose money the order's own rows put (in part or in whole) back into the
+                    // PAYER's own general wallet as surplus (the order was already full). Before, the void was refused because two customers
+                    // hold the order's moved money. It is now done as if the payment had never been made: its own surplus is taken back from the
+                    // payer's general wallet, where that part of the wallet part already sits (so it nets to nothing, as on an order that never
+                    // moved), and the rest of the wallet part, which the cancel moved to the general wallet of the customer the cancel credited,
+                    // goes back to the payer's wallet from there (round 3q). Taken only when the replay below ties every part for certain: the
+                    // payer named by the payment's own TRANSFER, every surplus part the void takes back is the payer's, one customer holds the
+                    // cancel's money and still holds the part. Otherwise the refusal stays and says why. A payment with a cash part keeps the
+                    // round 3n refusal (not in this fix).
+                    const vOwnSurTry = Boolean(vHold.many && needG > 0.004 && vp.movedPath && vp.w > 0.004 && !(vp.c > 0.004) && vPayer.cust && !vPayer.unsure);
+                    let vOwnSur = null;
+                    const ownSurPlan = (rpO) => {
+                        const payNmO = String(vPayer.cust.name || '').trim();
+                        if (rpO.sur.some(([nm]) => nm !== payNmO)) { rpWhy = 'a part of the surplus this void takes back is held by another customer than the one whose wallet paid it'; return null; }
+                        const keepO = r2w(Math.max(0, (Number(vp.backSLE) || 0) - (Number(vp.refundLE) || 0)));
+                        const restO = r2w(Math.max(0, vp.w - keepO));
+                        let fromO = null;
+                        if (restO > 0.004) {
+                            const credO = Array.from((rpO.credBy || new Map()).entries());
+                            fromO = credO.length === 1 && credO[0][1] >= restO - 0.01 ? ((db.customers || []).find(c => c && String(c.name || '').trim() === credO[0][0]) || null) : null;
+                            if (!fromO) { rpWhy = 'the paid money the cancel moved is not tied to one customer'; return null; }
+                            if (String(fromO.name || '').trim() === payNmO) fromO = null;
+                        }
+                        if (fromO) {
+                            const curO = String(fromO.name || '').trim() === String(order.customerName || '').trim();
+                            const inO = r2w(availableGeneralWallet(db, fromO) + (curO ? renamedStockSpendable(db, fromO, order) : 0));
+                            if (inO < restO - 0.004) throw new Error(`Refused: voiding payment ${vp.pv.receiptNumber || payload.index} of PO ${order.internalOrderNumber} takes back ${restO.toFixed(2)} L.E. from the general wallet of customer ${fromO.name} (this order's own rows put that money there), but that wallet holds only ${inO.toFixed(2)} L.E. now. Nothing was voided. Add the missing money to that wallet first, or ask Finance to correct the payment another way.`);
+                        }
+                        // ERP-R36-SURPLUSVOID2 (v1.0001282; supervisor decision 2026-12-01 20:48, rule (2) of 2026-11-30 03:28): every part of
+                        // the wallet part goes back to the exact wallet (project or general) that paid it, as the payment's own wallet parts
+                        // (walletBuckets) record them, as if the payment had never been made. The money comes from the customer the cancel
+                        // credited (amtO, into the payer's general wallet) and, for the payer's own surplus, from the payer's general wallet; the
+                        // project parts (toProjO) then move from the payer's general wallet into their project wallets, so the payer's general
+                        // wallet changes by amtO - toProjO. Refused when the parts do not add up to the wallet part, or when the payer's general
+                        // wallet no longer holds what must go back to the project wallets (no wallet below zero; nothing is guessed).
+                        const amtO = fromO ? restO : 0;
+                        const bkO = (vp.pv.walletBuckets && typeof vp.pv.walletBuckets === 'object' && Object.keys(vp.pv.walletBuckets).length) ? vp.pv.walletBuckets : { [SELF_WALLET_KEY]: vp.w };
+                        if (Object.values(bkO).some(v => !Number.isFinite(Number(v)) || Number(v) < -0.004) || Math.abs(r2w(Object.values(bkO).reduce((t, v) => t + (Number(v) || 0), 0)) - vp.w) > 0.01) { rpWhy = "the payment's wallet parts do not add up to its wallet part"; return null; }
+                        const projO = Object.entries(bkO).filter(([k, v]) => k !== SELF_WALLET_KEY && Number(v) > 0.004).map(([k, v]) => [k, r2w(Number(v))]);
+                        const toProjO = r2w(projO.reduce((t, [, v]) => t + v, 0));
+                        const selfDO = r2w(amtO - toProjO);
+                        if (selfDO < -0.004) {
+                            const payNmP = String(vPayer.cust.name || '').trim();
+                            const haveO = r2w(availableGeneralWallet(db, vPayer.cust));
+                            if (haveO < -selfDO - 0.004) throw new Error(`Refused: voiding payment ${vp.pv.receiptNumber || payload.index} of PO ${order.internalOrderNumber} puts back ${toProjO.toFixed(2)} L.E. into the project wallet of customer ${payNmP} that paid it; ${(-selfDO).toFixed(2)} L.E. of that must come from the general wallet of customer ${payNmP} (this payment's own surplus went there), but that wallet holds only ${haveO.toFixed(2)} L.E. now. Nothing was voided. Add the missing amount to that wallet first, or ask Finance to correct the payment another way.`);
+                        }
+                        return { keep: keepO, from: fromO, amt: amtO, proj: projO, toProj: toProjO };
+                    };
                     if (vHold.many && needG > 0.004) {
                         if (vTBv && vTBv.any && !vTBv.sure) rpWhy = `an earlier void of this order (receipt ${vTBv.rcpt}) took money back from customer general wallets and its record does not say how much came from which customer`;
                         else if (vp.fromL > 0.004 || vp.leftLE > 0.004 || vp.perPay || vp.smPlan) rpWhy = 'money that an earlier cancel of this order left in a customer general wallet is involved';
                         else if (closedTakeBack || order.blanketOrder || order.blanketContractId) rpWhy = 'the order is a blanket contract or a call-off';
                         else if (orderFx(order) !== 1) rpWhy = 'the order is in a foreign currency';
-                        else if (vp.movedPath && vp.w > 0.004) rpWhy = 'the payment was paid (partly) from a customer wallet and the order is cancelled';
+                        else if (vp.movedPath && vp.w > 0.004 && !vOwnSurTry) rpWhy = 'the payment was paid (partly) from a customer wallet and the order is cancelled';
                     }
                     if (vHold.many && needG > 0.004 && !rpWhy) {
                         const tbAny = Boolean(vTBv && vTBv.any);
@@ -11773,15 +11822,16 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                                 if (Math.abs(r2w(ca - credAfter) - restT) > 0.01 || restT > ca + 0.004) { rpWhy = 'the parts do not add up to what the void takes back'; return null; }
                                 rest = [[cn, restT]];
                             }
-                            return { sur, rest };
+                            return { sur, rest, credBy };
                         })();
-                        if (rp) {
+                        if (rp && vOwnSurTry) vOwnSur = ownSurPlan(rp); // ERP-R36-SURPLUSVOID: null and rpWhy set when a part cannot be tied
+                        if (rp && !(vOwnSurTry && !vOwnSur)) {
                             const tgtR = vPayerOther ? String(vPayer.cust.name || '').trim() : String(order.customerName || '').trim();
                             const bkRp = (vp.pv.walletBuckets && typeof vp.pv.walletBuckets === 'object' && Object.keys(vp.pv.walletBuckets).length) ? vp.pv.walletBuckets : { [SELF_WALLET_KEY]: vp.w };
                             const sumRp = Object.values(bkRp).reduce((t, v) => t + (Number(v) || 0), 0) || vp.w;
                             const backRp = (!vp.movedPath && vp.w > 0.004) ? r2w(vp.w * (Number(bkRp[SELF_WALLET_KEY]) || 0) / sumRp) : 0;
                             const needBy = new Map();
-                            [...rp.sur, ...rp.rest].forEach(([nm, a]) => needBy.set(nm, r2w((needBy.get(nm) || 0) + a)));
+                            [...(vOwnSur ? [] : rp.sur), ...rp.rest].forEach(([nm, a]) => needBy.set(nm, r2w((needBy.get(nm) || 0) + a)));
                             const custOf = (nm) => (db.customers || []).find(c => c && String(c.name || '').trim() === nm) || null;
                             needBy.forEach((a, nm) => {
                                 const cR = custOf(nm);
@@ -11793,6 +11843,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                             vHold.split = rp.sur.map(([nm, a]) => [custOf(nm), a]);
                             vHold.splitRest = rp.rest.map(([nm, a]) => [custOf(nm), a]);
                             vHold.byName = Array.from(needBy.entries());
+                            if (vOwnSur) { vHold.split = []; vHold.splitRest = []; vHold.ownSur = vOwnSur; } // ERP-R36-SURPLUSVOID: the payer's own surplus part of the wallet part stays in its general wallet (its take-back and its return net to nothing: no wallet changes, no check)
                         }
                     }
                     if ((vHold.many && needG > 0.004) || (closedTakeBack && closedTakeBack.many)) {
@@ -11836,7 +11887,13 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 // payment id); holder: the order's own move rows (vHold). If either is not certain, or the holder's wallet no longer holds the
                 // money, the void is refused and nothing changes. Payer = holder (an order never moved, or moved after the cancel): unchanged.
                 let vWalletBack = null;
-                if (vPlan.movedPath && vPlan.w > 0.004) {
+                if (vHold.ownSur) {
+                    // ERP-R36-SURPLUSVOID (v1.0001281): the payer's own surplus case (vOwnSur above). The part of the wallet part that the cancel
+                    // moved to the general wallet of another customer comes back to the payer's wallet (the buckets the payment used) from that
+                    // wallet, with the round 3q TRANSFER; the part that is the payer's own surplus already sits in the payer's general wallet.
+                    if (vHold.ownSur.from && vHold.ownSur.amt > 0.004) vWalletBack = { from: vHold.ownSur.from, to: vPayer.cust, amt: vHold.ownSur.amt };
+                    [vHold.ownSur.from, vPayer.cust].forEach(c => { if (c && String(c.name || '').trim() !== String(order.customerName || '').trim() && !accStBeforeX.has(c.name)) accStBeforeX.set(c.name, accStJournalSnapshot(db, c.name)); });
+                } else if (vPlan.movedPath && vPlan.w > 0.004) {
                     const vpW = vPlan;
                     const rcW = vpW.pv.receiptNumber || payload.index;
                     const curNmW = String(order.customerName || '').trim();
@@ -11859,7 +11916,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 }
                 {
                     const custM = vHold.cust || (db.customers || []).find(c => c.name === order.customerName); // R36 round 3m (6A)
-                    const needM = r2w((closedTakeBack ? closedTakeBack.backLE : 0) + vNeedG - vBackToG + (vWalletBack ? vWalletBack.amt : 0));
+                    const needM = vHold.ownSur ? r2w(vWalletBack && vWalletBack.from === custM ? vWalletBack.amt : 0) : r2w((closedTakeBack ? closedTakeBack.backLE : 0) + vNeedG - vBackToG + (vWalletBack ? vWalletBack.amt : 0));
                     const availM = custM ? r2w(availableGeneralWallet(db, custM)) : 0;
                     if (custM && needM > 0.004 && availM < needM - 0.004) moveRenamedStockMoneyToGeneral(db, custM, r2w(needM - availM), user, `the void of payment ${order.payments[payload.index].receiptNumber || payload.index} of PO ${order.internalOrderNumber}`, order);
                 }
@@ -11883,6 +11940,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 const vGenBy = {};
                 { const vpG = order.voidedPayments[order.voidedPayments.length - 1]; if (vpG) { vpG.genBackRule = 1; vpG.genBackBy = vGenBy; } }
                 const genAdd = (cG, a) => { const nm = String((cG && cG.name) || '').trim(); if (!nm || !(Math.abs(Number(a) || 0) > 0.004)) return; vGenBy[nm] = r2w((Number(vGenBy[nm]) || 0) + (Number(a) || 0)); };
+                if (vHold.ownSur && vHold.ownSur.keep > 0.004) genAdd(vPayer.cust, vHold.ownSur.keep); // ERP-R36-SURPLUSVOID: the payer's own surplus is its wallet money again, no longer this order's moved money (a later void of the order counts it)
                 if (closedTakeBack) {
                     const { rootC, custC, backLE, keepLE, keepOC } = closedTakeBack;
                     custC.walletBalances = custC.walletBalances || {};
@@ -11976,7 +12034,9 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                         const bkWW = (removed.walletBuckets && typeof removed.walletBuckets === 'object' && Object.keys(removed.walletBuckets).length) ? removed.walletBuckets : { [SELF_WALLET_KEY]: aWW };
                         const bkSumWW = Object.values(bkWW).reduce((t, v) => t + (Number(v) || 0), 0) || aWW;
                         let restWW = aWW;
-                        const keysWW = Object.keys(bkWW);
+                        // ERP-R36-SURPLUSVOID2: in the payer's own-surplus case the part from the cancel holder lands in the payer's general wallet;
+                        // the project parts are put back from there just below (vHold.ownSur.proj)
+                        const keysWW = vHold.ownSur ? [SELF_WALLET_KEY] : Object.keys(bkWW);
                         keysWW.forEach((k, i) => {
                             const part = i === keysWW.length - 1 ? restWW : r2w(aWW * (Number(bkWW[k]) || 0) / bkSumWW);
                             restWW = r2w(restWW - part);
@@ -11986,6 +12046,18 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                         genAdd(cFW, aWW);
                         ledgerPush(db, { type: 'TRANSFER', amount: aWW, description: `Payment VOIDED: wallet part of ${removed.receiptNumber || ''} returned from PO ${order.internalOrderNumber} to the wallet of customer ${cPW.name} that paid it, taken from the general wallet of customer ${cFW.name} that the cancel credited - ${(payload && payload.reason) || 'Correction'}`, category: 'Account Transfer', voidOfPayment: true, ...(removed.payId ? { payId: removed.payId } : {}), walletTransfer: true, fromAccount: `Customer ${cFW.name} / Self`, toAccount: `Customer ${cPW.name} / Self`, customerName: cPW.name }, user);
                         order.logs.push(createAuditLog(`Payment voided: ${aWW.toFixed(2)} L.E. of it was paid from the wallet of customer ${cPW.name}; it went back to that wallet, taken from the general wallet of customer ${cFW.name} that the cancel credited.`, order.status, user));
+                    }
+                    // ERP-R36-SURPLUSVOID2 (v1.0001282): the payer's own-surplus case puts the project parts of the wallet part back into the
+                    // project wallets that paid them, from the payer's general wallet (planned and checked in ownSurPlan above). The total of the
+                    // payer's wallets does not change here; the Account Status journal of this action dates the move on the void.
+                    if (vHold.ownSur && vHold.ownSur.toProj > 0.004 && vPayer.cust) {
+                        const cPJ = vPayer.cust;
+                        cPJ.walletBalances = cPJ.walletBalances || {};
+                        vHold.ownSur.proj.forEach(([kJ, aJ]) => {
+                            cPJ.walletBalances[kJ] = r2w((Number(cPJ.walletBalances[kJ]) || 0) + aJ);
+                            cPJ.walletBalances[SELF_WALLET_KEY] = r2w((Number(cPJ.walletBalances[SELF_WALLET_KEY]) || 0) - aJ);
+                        });
+                        order.logs.push(createAuditLog(`Payment ${removed.receiptNumber || payload.index} voided: ${vHold.ownSur.toProj.toFixed(2)} L.E. put back from the general wallet of customer ${String(cPJ.name || '').trim()} into the project wallet(s) that paid it (${vHold.ownSur.proj.map(([kJ, aJ]) => `${kJ} ${aJ.toFixed(2)}`).join(', ')})`, order.status, user));
                     }
                     const restC = r2w(cashPartLEV - vPlan.refundLE);
                     if (restC > 0.004) ledgerPush(db, { type: 'DEDUCTION', amount: restC, description: `Payment VOIDED: ${order.customerName} - PO ${order.internalOrderNumber} - ${payload.reason || 'Correction'}${fxVd !== 1 ? ` (${(restC / fxVd).toFixed(2)} ${order.currency} at rate ${fxVd})` : ''}`, category: 'Customer Payment Reversal', fromAccount: 'Bank Account', toAccount: acctLabel(order.customerName, 'ORDER', order.internalOrderNumber), customerName: order.customerName, orderId: order.id, poNumber: order.internalOrderNumber, voidOfPayment: true }, user);

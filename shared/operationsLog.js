@@ -228,8 +228,11 @@ export const computeOperationsLog = (db, opts = {}) => {
                 // R36 round 3q (LIMITS-coder-23 7B): a return row out of a customer general wallet (the void of a wallet-paid payment on a
                 // cancelled moved order takes it from the wallet the cancel credited) names that wallet as the from-account, not the PO
                 const retFromW = ret && SELF_RE.test(String(ret.fromAccount || '').trim()) ? String(ret.fromAccount).trim() : '';
-                if (ret || !voidOnCancelled(o, v)) push({ id: `voidw_${o.id}_${i}`, date: v.voidedAt || '', type: 'PAYMENT_VOID', direction: 'move', amount: wp, ...oBase(o), ...(payerR ? { customerName: payerR } : {}), fromAccount: retFromW || poLabel(o), toAccount: `Customer ${payerR || o.customerName || ''} / wallet`,
-                    user: v.user || '', reference: v.receiptNumber || '', reason: v.reason || '', description: `Payment ${v.receiptNumber || ''} voided: ${wp.toFixed(2)} L.E. returned to the customer wallet`.replace('  ', ' ') });
+                // ERP-R36-SURPLUSVOID (v1.0001281): such a return row can be only a part of the wallet part (the rest was the payer's own
+                // surplus, already in the payer's general wallet, so it did not move): the row lists what the return row moved
+                const wpR = retFromW && Number(ret.amount) > 0.004 ? r2(Math.min(wp, Number(ret.amount) || 0)) : wp;
+                if (ret || !voidOnCancelled(o, v)) push({ id: `voidw_${o.id}_${i}`, date: v.voidedAt || '', type: 'PAYMENT_VOID', direction: 'move', amount: wpR, ...oBase(o), ...(payerR ? { customerName: payerR } : {}), fromAccount: retFromW || poLabel(o), toAccount: `Customer ${payerR || o.customerName || ''} / wallet`,
+                    user: v.user || '', reference: v.receiptNumber || '', reason: v.reason || '', description: `Payment ${v.receiptNumber || ''} voided: ${wpR.toFixed(2)} L.E. returned to the customer wallet`.replace('  ', ' ') });
             }
         });
         // an order history 'payment' entry with no payment of its receipt (old data): listed once, as a payment
