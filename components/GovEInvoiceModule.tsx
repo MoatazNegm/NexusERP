@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { dataService } from '../services/dataService';
 import { CustomerOrder, OrderStatus, AppConfig, User } from '../types';
-import { getItemEffectiveQty, getOrderCurrency, getOrderConversionRate, getOrderPoType, getPoTypeConfig } from '../utils';
+import { getItemEffectiveQty, getOrderCurrency, getOrderConversionRate, getOrderPoType, getPoTypeConfig, einvoiceHref } from '../utils';
 
 interface GovEInvoiceModuleProps {
     refreshKey?: number;
@@ -23,8 +23,9 @@ export const GovEInvoiceModule: React.FC<GovEInvoiceModuleProps> = ({ refreshKey
         setLoading(true);
         try {
             const allOrders = await dataService.getOrders();
-            // Filter only orders where e-invoice was requested and not rejected
-            setOrders(allOrders.filter(o => o.einvoiceRequested && o.status !== OrderStatus.REJECTED && (o.status as string) !== 'REJECTED'));
+            // Orders where an e-invoice was requested, or one is attached (R38 B11, row 14 part: an e-invoice attached without a request,
+            // e.g. through the API, was hidden from this module), and not rejected
+            setOrders(allOrders.filter(o => (o.einvoiceRequested || Boolean(o.einvoiceFile)) && o.status !== OrderStatus.REJECTED && (o.status as string) !== 'REJECTED'));
         } catch (e) {
             console.error("Failed to fetch orders:", e);
         } finally {
@@ -137,7 +138,7 @@ export const GovEInvoiceModule: React.FC<GovEInvoiceModuleProps> = ({ refreshKey
                                             <div className="flex justify-end gap-2">
                                                 {order.einvoiceFile ? (
                                                     <a
-                                                        href={`/${order.einvoiceFile}`}
+                                                        href={einvoiceHref(order.einvoiceFile)}
                                                         target="_blank"
                                                         rel="noreferrer"
                                                         className="px-4 py-2 bg-blue-50 text-blue-600 rounded-lg text-[9px] font-black uppercase hover:bg-blue-100 transition-all border border-blue-200 flex items-center gap-2"

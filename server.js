@@ -3220,6 +3220,30 @@ const createAuditLog = (message, status, user) => ({
     status,
     user
 });
+// R38 B11 (row 41): the line changes of an order edit, matched by line id: line added, line removed, line updated (each changed field
+// old -> new). Each added or updated line gets the entry in its own logs (the Line Item Activity tab); the order-level texts are returned.
+const LINE_LOG_FIELDS = [['description', 'description'], ['quantity', 'quantity'], ['unit', 'unit'], ['pricePerUnit', 'unit price'], ['taxPercent', 'tax %'], ['productionType', 'type']];
+const lineChangeLogs = (oldOrder, newOrder, user) => {
+    const out = [];
+    const oldItems = ((oldOrder && oldOrder.items) || []).filter(Boolean), newItems = ((newOrder && newOrder.items) || []).filter(Boolean);
+    const fmt = (v) => (v === undefined || v === null || String(v).trim() === '') ? '-' : String(v).trim();
+    const lab = (it) => `"${String(it.description || it.id || '').trim().slice(0, 80)}"`;
+    const note = (it, m) => { it.logs = Array.isArray(it.logs) ? it.logs : []; it.logs.push(createAuditLog(m, newOrder && newOrder.status, user)); };
+    newItems.forEach(it => {
+        const was = it.id !== undefined ? oldItems.find(o => o.id === it.id) : undefined;
+        if (!was) {
+            const m = `Line added: ${lab(it)} (${fmt(it.quantity)} ${fmt(it.unit)} x ${fmt(it.pricePerUnit)})`;
+            out.push(m); note(it, m);
+            return;
+        }
+        const ch = LINE_LOG_FIELDS.filter(([f]) => fmt(was[f]) !== fmt(it[f]));
+        if (!ch.length) return;
+        const m = `Line updated: ${lab(it)}: ${ch.map(([f, n]) => `${n} ${fmt(was[f])} -> ${fmt(it[f])}`).join(', ')}`;
+        out.push(m); note(it, m);
+    });
+    oldItems.forEach(o => { if (!newItems.some(it => it.id !== undefined && it.id === o.id)) out.push(`Line removed: ${lab(o)} (${fmt(o.quantity)} ${fmt(o.unit)} x ${fmt(o.pricePerUnit)})`); });
+    return out;
+};
 
 // One-time repair: orders that were incorrectly blocked as NEGATIVE_MARGIN when no
 // costs had been identified or when classified as blanket orders are reset.
@@ -5443,6 +5467,10 @@ const addToCollection = (col) => (req, res) => {
         // R36 round 3 fix (validation 3, V3-G2): the amount is stored as the number the check above accepted (text such as '0x1F4' or
         // ' 7 ' was stored as text: the totals read it with Number(), the Ledger tab printed the text).
         req.body.amount = Number(req.body.amount);
+        // R38 B11 (row 79): an entry made through the API without a date gets the time it was written (the screens showed "Invalid Date");
+        // a date that cannot be read is refused.
+        if (req.body.date === undefined || req.body.date === null || String(req.body.date).trim() === '') req.body.date = new Date().toISOString();
+        else if (Number.isNaN(Date.parse(String(req.body.date)))) return res.status(400).json({ error: `Refused: date "${String(req.body.date)}" is not a date (use YYYY-MM-DD or an ISO time).`, errorAr: `مرفوض: التاريخ "${String(req.body.date)}" ليس تاريخًا صالحًا (استخدم YYYY-MM-DD).` });
     }
     const db = getDb(req);
     if (!db[col]) db[col] = [];
@@ -5467,6 +5495,7 @@ const addToCollection = (col) => (req, res) => {
     const user = req.headers['x-user'] || 'System';
     // R36 item P: audit trail of a generic ledger write (server-owned logs)
     if (col === 'ledger') newItem.logs = [createAuditLog(`Ledger entry created: ${String(newItem.type || '').toUpperCase()} ${Number(newItem.amount) || 0} (${newItem.fromAccount || '-'} -> ${newItem.toAccount || '-'})`, undefined, user)];
+    if (col === 'ledger' && (newItem.user === undefined || newItem.user === null || String(newItem.user).trim() === '')) newItem.user = user; // R38 B11 (row 79): an API entry names who wrote it
 
     // CX16: two records created in the same millisecond must never share an id.
     if (!req.body.id) { let n_ = 0; const base_ = newItem.id; while (db[col].some(x => x.id === newItem.id)) newItem.id = `${base_}_${++n_}`; }
@@ -6138,7 +6167,9 @@ const updateInCollection = (col) => (req, res) => {
                 const price = (rawPrice !== undefined && rawPrice !== null && !isNaN(Number(rawPrice))) ? Number(rawPrice) : 0;
                 return {
                     ...it,
-                    pricePerUnit: price
+                    pricePerUnit: price,
+                    // R38 B11 (row 41): a line sent without its own log keeps the stored one (Line Item Activity)
+                    ...((!Array.isArray(it.logs) && oldIt && oldIt.id === it.id && Array.isArray(oldIt.logs)) ? { logs: oldIt.logs } : {})
                 };
             });
         }
@@ -6174,6 +6205,9 @@ const updateInCollection = (col) => (req, res) => {
             if (sh) return res.status(400).json({ error: sh });
         }
         reconcileInventory(oldItem, updated, db);
+        // R38 B11 (row 41): a screen edit names each line change in the order log and in the line's own log (Line Item Activity): line
+        // added, line removed, line updated (the fields that changed, old -> new). The plain "Order modified" line stays as before.
+        if (Array.isArray(req.body.items)) lineChangeLogs(oldItem, updated, user).forEach(m => { updated.logs = updated.logs || []; updated.logs.push(createAuditLog(m, updated.status, user)); });
         if (!req.body.status) {
             updated.logs.push(createAuditLog('Order modified', updated.status, user));
         }
@@ -7261,6 +7295,7 @@ app.post('/api/v1/orders/:id/items', (req, res) => {
 
     order.items = order.items || [];
     order.items.push(newItem);
+    lineChangeLogs({ items: (order.items || []).filter(x => x !== newItem) }, { items: [newItem], status: order.status }, user); // R38 B11 (row 41): the line's own log
     order.logs = order.logs || [];
     order.logs.push(createAuditLog(`Line item added: ${newItem.description} (${newItem.quantity} ${newItem.unit})`, order.status, user));
 
@@ -7293,6 +7328,7 @@ app.put('/api/v1/orders/:id/items/:itemId', (req, res) => {
         if (Number.isFinite(q_) && Math.abs(q_ - Math.round(q_)) > 1e-9) return res.status(400).json({ error: `Rejected: fraction ${q_} is not allowed on a normal order (whole units only).` });
     }
     order.items[itemIdx] = { ...oldItem, ...req.body };
+    lineChangeLogs({ items: [oldItem] }, { items: [order.items[itemIdx]], status: order.status }, user); // R38 B11 (row 41): the line's own log (Line Item Activity)
     order.logs = order.logs || [];
     order.logs.push(createAuditLog(`Line item updated: ${order.items[itemIdx].description || oldItem.description}`, order.status, user));
 
@@ -10549,7 +10585,13 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 const sptItemIdx = order.items.findIndex(i => i.id === payload.itemId);
                 if (sptItemIdx === -1) throw new Error("Item not found");
                 const sptItem = order.items[sptItemIdx];
-                const newType = payload.type; // 'MANUFACTURING' | 'TRADING' | 'OUTSOURCING'
+                // R38 B11 (row 45): the field is payload.type with MANUFACTURING | TRADING | OUTSOURCING (the API guide said productionType
+                // MANUFACTURED). A missing or unknown value is refused with the right field name; before, it stored no type and still
+                // moved a LOGGED order to TECHNICAL_REVIEW.
+                const newType = (payload.type === undefined || payload.type === null) ? '' : String(payload.type).trim().toUpperCase();
+                if (!['MANUFACTURING', 'TRADING', 'OUTSOURCING'].includes(newType)) {
+                    throw new Error(`Refused: set-production-type needs payload.type = MANUFACTURING, TRADING or OUTSOURCING (received ${payload.type === undefined ? (payload.productionType !== undefined ? `productionType "${String(payload.productionType)}"; the field name is type` : 'no type') : `"${String(payload.type)}"`}).`);
+                }
                 const oldType = sptItem.productionType || 'TRADING';
                 
                 sptItem.productionType = newType;
@@ -12164,13 +12206,23 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
             case 'toggle-hold':
                 const isHold = payload?.hold;
                 if (isHold) {
-                    order.statusBeforeHold = order.status;
+                    // R38 B11: a second hold on an order already IN_HOLD keeps the status it had before the first hold (a release then returns there).
+                    if (order.status !== OrderStatus.IN_HOLD) order.statusBeforeHold = order.status;
                     order.status = OrderStatus.IN_HOLD;
+                    // R38 B11 (row 40): the reason typed on the Finance screen ({ hold, reason }) is stored as the order's hold reason, so the
+                    // order screens show it (before it was only in the log text and the details banner said "No reason provided").
+                    { const hr = (payload && payload.reason !== undefined && payload.reason !== null) ? String(payload.reason).trim() : ''; if (hr) order.holdReason = hr; }
                     order.logs.push(createAuditLog(`Order placed in STRATEGIC HOLD: ${payload?.reason || 'No reason provided'}`, order.status, user));
                 } else {
-                    order.status = order.statusBeforeHold || OrderStatus.LOGGED;
+                    // R38 B11: only an order that is IN_HOLD returns to its status before the hold; a release sent for an order that is not
+                    // in a strategic hold (e.g. only API-held) keeps its status (it went to LOGGED before).
+                    if (order.status === OrderStatus.IN_HOLD) order.status = order.statusBeforeHold || OrderStatus.LOGGED;
                     order.logs.push(createAuditLog(`Order released from Hold to ${order.status}`, order.status, user));
                     delete order.statusBeforeHold;
+                    // R38 B11 (row 42): a strategic release also ends an API hold (POST /orders/:id/hold sets isHold); the screens show both
+                    // as "on hold", so one release clears both, and the reason goes with them.
+                    if (order.isHold) { order.isHold = false; order.logs.push(createAuditLog('API hold flag cleared by the strategic release', order.status, user)); }
+                    delete order.holdReason;
                 }
                 break;
 
@@ -12839,7 +12891,8 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
             case 'settle-blanket-order': {
                 // R27: there is no automatic settlement or credit calculation. Settling a blanket order is the
                 // human decision of a finance user and is done with 'close-blanket-order'.
-                throw new Error("Blanket settlement is a finance decision: use the close action (the paid-minus-delivered difference goes to the customer general wallet)");
+                // R38 B11 (row 44): the text names the general wallet only for an over-payment; an under-payment moves no money (R30).
+                throw new Error("Blanket settlement is a finance decision: use the close action (close-blanket-order). It closes the whole blanket contract and all its call-offs; a payment above the delivered gross goes to the customer general wallet, an under-payment moves no money and stays in Accounts Receivable.");
             }
             case 'close-blanket-order': {
                 // Finance closes a blanket order that was delivered LESS than the blanket quantity, when the

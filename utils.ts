@@ -40,6 +40,31 @@ export const getOrderPoType = (
     return 'Manufacturing';
 };
 
+// R38 B11 (rows 40, 42): one reading of "this order is on hold" for every screen. A strategic hold (Finance screen, status IN_HOLD) and
+// an API hold (POST /orders/:id/hold, flag isHold, status unchanged) both count. The reason is the stored holdReason; for a strategic
+// hold written by an older version (no stored reason) it is read back from the latest "Order placed in STRATEGIC HOLD: ..." log line.
+export type OrderHoldInfo = { onHold: boolean; kind: 'strategic' | 'api' | null; reason: string };
+export const getOrderHoldInfo = (order?: Partial<CustomerOrder> | null): OrderHoldInfo => {
+    if (!order) return { onHold: false, kind: null, reason: '' };
+    const strategic = order.status === OrderStatus.IN_HOLD;
+    const api = Boolean((order as any).isHold);
+    if (!strategic && !api) return { onHold: false, kind: null, reason: '' };
+    let reason = String(order.holdReason || '').trim();
+    if (!reason && strategic) {
+        const pre = 'Order placed in STRATEGIC HOLD:';
+        const logs = (order.logs || []).filter(l => l && typeof l.message === 'string' && l.message.startsWith(pre));
+        const last = logs.length ? String(logs[logs.length - 1].message).slice(pre.length).trim() : '';
+        reason = last === 'undefined' || last === 'null' ? '' : last;
+    }
+    return { onHold: true, kind: strategic ? 'strategic' : 'api', reason };
+};
+// R38 B11 (row 14 part): the link of an attached Gov. e-invoice file (stored as an uploads path or a full URL).
+export const einvoiceHref = (file?: string | null): string => {
+    const f = String(file || '').trim();
+    if (!f) return '';
+    return /^https?:\/\//i.test(f) || f.startsWith('/') ? f : `/${f}`;
+};
+
 export const getPoTypeConfig = (poType: PoClassification) => {
     switch (poType) {
         case 'Stock':

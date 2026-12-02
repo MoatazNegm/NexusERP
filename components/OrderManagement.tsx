@@ -10,7 +10,7 @@ import pdfWorkerSrc from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { STATUS_CONFIG } from '../constants';
 import { AddCustomerModal } from './AddCustomerModal';
 import { SortableTable, ColumnDef } from './SortableTable';
-import { getOrderPoType, getPoTypeConfig } from '../utils';
+import { getOrderPoType, getPoTypeConfig, getOrderHoldInfo } from '../utils';
 
 GlobalWorkerOptions.workerSrc = pdfWorkerSrc;
 
@@ -266,7 +266,10 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
   };
 
   const loggedOrders = useMemo(() => {
-    const filtered = existingOrders.filter(o => o.status === OrderStatus.LOGGED || o.status === OrderStatus.NEGATIVE_MARGIN);
+    // R38 B11 (row 42): an order put on strategic hold while it was LOGGED (or NEGATIVE_MARGIN) stays in the Logged Orders list, with its
+    // hold badge (it vanished from every Order Management list while IN_HOLD). A hold taken in a later stage is not a logged order.
+    const heldFromLogged = (o: CustomerOrder) => o.status === OrderStatus.IN_HOLD && (!(o as any).statusBeforeHold || (o as any).statusBeforeHold === OrderStatus.LOGGED || (o as any).statusBeforeHold === OrderStatus.NEGATIVE_MARGIN);
+    const filtered = existingOrders.filter(o => o.status === OrderStatus.LOGGED || o.status === OrderStatus.NEGATIVE_MARGIN || heldFromLogged(o));
 
     return filtered.sort((a, b) => {
       let aVal: any = '';
@@ -2758,6 +2761,12 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
                         {draft.rolledBackToLogged && <div className="mt-1"><span className="text-[9px] font-black text-amber-700 bg-amber-100 px-1.5 py-0.5 rounded border border-amber-300 uppercase tracking-wider flex items-center gap-1 w-fit"><i className="fa-solid fa-rotate-left text-[8px]"></i>Rolled Back — Update Required</span></div>}
                         {draft.loggingComplianceViolation && !isStockOrder(draft) && <div className="mt-1"><span className="text-[9px] font-black text-rose-600 bg-rose-100 px-1.5 py-0.5 rounded border border-rose-200 uppercase tracking-wider">Logging Delay</span></div>}
                         {draft.status === OrderStatus.NEGATIVE_MARGIN && !isStockOrder(draft) && <div className="mt-1"><span className="text-[9px] font-black text-rose-700 bg-rose-100 px-1.5 py-0.5 rounded border border-rose-300 uppercase tracking-wider">Negative Margin</span></div>}
+                        {(() => {
+                          // R38 B11 (rows 40, 42): a held order shows that it is on hold and why (strategic hold or API hold)
+                          const hi = getOrderHoldInfo(draft);
+                          if (!hi.onHold) return null;
+                          return <div className="mt-1" data-testid="logged-hold-badge"><span className="text-[9px] font-black text-amber-800 bg-amber-100 px-1.5 py-0.5 rounded border border-amber-300 uppercase tracking-wider">{hi.kind === 'strategic' ? 'On Hold (Finance) / موقوف' : 'On Hold (API) / معلّق'}: {hi.reason || 'No reason provided / لم يُذكر سبب'}</span></div>;
+                        })()}
                       </td>
                       <td className="px-8 py-6 text-xs text-slate-700 font-black">
                         {draft.orderDate ? new Date(draft.orderDate).toLocaleDateString() : 'N/A'}

@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { CustomerOrder, LogEntry, ManufacturingComponent, OrderStatus, AppConfig } from '../types';
-import { getItemEffectiveQty, getOrderCurrency, getOrderConversionRate, getOrderPoType, getPoTypeConfig, safeHtml2Canvas } from '../utils';
+import { getItemEffectiveQty, getOrderCurrency, getOrderConversionRate, getOrderPoType, getPoTypeConfig, safeHtml2Canvas, getOrderHoldInfo, einvoiceHref } from '../utils';
+import { useLanguage } from '../contexts/LanguageContext';
 import { STATUS_CONFIG, getDynamicOrderStatusStyle } from '../constants';
 import { dataService } from '../services/dataService';
 import { jsPDF } from 'jspdf';
@@ -183,7 +184,11 @@ export const OrderDetailsModal: React.FC<OrderDetailsModalProps> = ({ order: ini
   }, [order.id, order.payments?.length]);
 
   const totalSalesValue = order.items.reduce((s, i) => s + (getItemEffectiveQty(i) * i.pricePerUnit), 0);
-  const isFinanceBlocked = order.status === OrderStatus.IN_HOLD || isOverdue;
+  // R38 B11 (row 40): an API hold (flag isHold, status unchanged) is a hold too; the reason is the stored one (or the strategic-hold log line).
+  const holdInfo = getOrderHoldInfo(order);
+  const { language } = useLanguage();
+  const isAr = language === 'ar';
+  const isFinanceBlocked = holdInfo.onHold || isOverdue;
   // Multi-currency amendment: order details always render in the order's
   // native currency. costLine in the BoM remains in its PO currency (which
   // is its native denomination) — currency only applies to revenue-side
@@ -334,8 +339,12 @@ export const OrderDetailsModal: React.FC<OrderDetailsModalProps> = ({ order: ini
               <i className="fa-solid fa-triangle-exclamation text-xl"></i>
               <div>
                 <span className="font-black uppercase tracking-widest text-sm">Financial Control Active</span>
-                <p className="text-[10px] font-bold opacity-80 uppercase">
-                  {order.status === OrderStatus.IN_HOLD ? `Order paused by Finance: ${order.holdReason || 'No reason provided'}` : 'Customer has overdue payments / Credit Hold.'}
+                <p data-testid="order-hold-banner" className="text-[10px] font-bold opacity-80 uppercase">
+                  {holdInfo.onHold
+                    ? (holdInfo.kind === 'strategic'
+                        ? (isAr ? `الطلب موقوف من الإدارة المالية: ${holdInfo.reason || 'لم يُذكر سبب'}` : `Order paused by Finance: ${holdInfo.reason || 'No reason provided'}`)
+                        : (isAr ? `الطلب معلّق (إيقاف عبر الواجهة البرمجية): ${holdInfo.reason || 'لم يُذكر سبب'}` : `Order on hold (API hold): ${holdInfo.reason || 'No reason provided'}`))
+                    : 'Customer has overdue payments / Credit Hold.'}
                 </p>
               </div>
             </div>
@@ -559,6 +568,34 @@ export const OrderDetailsModal: React.FC<OrderDetailsModalProps> = ({ order: ini
           </div>
           <div className="w-80 bg-slate-50 border-l border-slate-100 overflow-y-auto p-8 custom-scrollbar">
             <div className="sticky top-0">
+              {/* R38 B11 (row 41): the deliveries of the order (date, lines and quantities, proof of delivery) */}
+              {(order.deliveries || []).length > 0 && (
+                <div data-testid="order-deliveries" className="mb-6 bg-white rounded-2xl border border-slate-100 p-4">
+                  <h4 className="text-[11px] font-black text-slate-600 uppercase tracking-widest mb-3">{isAr ? `التسليمات (${(order.deliveries || []).length})` : `Deliveries (${(order.deliveries || []).length})`}</h4>
+                  {(order.deliveries || []).map((d, di) => {
+                    const t = d && d.date ? new Date(d.date) : null;
+                    return (
+                      <div key={(d && d.id) || di} className="text-[10px] text-slate-600 border-t border-slate-100 pt-2 mt-2 first:border-t-0 first:pt-0 first:mt-0">
+                        <div className="font-black">{t && !Number.isNaN(t.getTime()) ? t.toLocaleDateString(isAr ? 'ar-EG' : 'en-US') : '-'} <span className="font-mono text-slate-400">{d && d.id}</span></div>
+                        {((d && d.items) || []).map((di2, k) => {
+                          const line = order.items.find(i => i.id === di2.itemId);
+                          return <div key={k}>{(line && line.description) || di2.itemId}: {isAr ? 'الكمية' : 'qty'} {di2.qty}</div>;
+                        })}
+                        {d && d.podFilePath && <a href={einvoiceHref(d.podFilePath)} target="_blank" rel="noreferrer" className="text-blue-600 font-bold">{isAr ? 'إثبات التسليم' : 'Proof of delivery'}</a>}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+              {/* R38 B11 (row 14 part): the attached Gov. e-invoice (or that it is requested and not attached yet) */}
+              {(order.einvoiceFile || order.einvoiceRequested) && (
+                <div data-testid="order-einvoice" className="mb-6 bg-white rounded-2xl border border-slate-100 p-4 text-[10px] text-slate-600">
+                  <h4 className="text-[11px] font-black text-slate-600 uppercase tracking-widest mb-2">{isAr ? 'الفاتورة الإلكترونية الحكومية' : 'Gov. E-Invoice'}</h4>
+                  {order.einvoiceFile
+                    ? <a href={einvoiceHref(order.einvoiceFile)} target="_blank" rel="noreferrer" className="text-blue-600 font-bold break-all">{isAr ? 'مرفقة: ' : 'Attached: '}{String(order.einvoiceFile).split('/').pop()}</a>
+                    : <span className="text-amber-600 font-bold">{isAr ? 'مطلوبة، لم تُرفق بعد' : 'Requested, not attached yet'}</span>}
+                </div>
+              )}
               <div className="flex items-center gap-3 mb-8 border-b border-slate-200 pb-4"><div className="w-8 h-8 rounded-lg bg-white flex items-center justify-center shadow-sm text-blue-500"><i className="fa-solid fa-timeline text-xs"></i></div><h4 className="text-[11px] font-black text-slate-600 uppercase tracking-widest">Lifecycle Audit</h4></div>
               <LogTimeline logs={order.logs} />
             </div>

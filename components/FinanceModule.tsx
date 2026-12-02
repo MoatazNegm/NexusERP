@@ -2,7 +2,7 @@ import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import * as XLSX from 'xlsx';
 import { dataService } from '../services/dataService';
 import { CustomerOrder, Customer, Supplier, OrderStatus, AppConfig, User, getItemEffectiveStatus, CustomerOrderItem, ManufacturingComponent, CostSheetRecord } from '../types';
-import { getItemEffectiveQty, getOrderConversionRate, getOrderCurrency, getStatusLimitHours, getTechReviewStartTime, getOrderPoType, getPoTypeConfig, safeHtml2Canvas } from '../utils';
+import { getItemEffectiveQty, getOrderConversionRate, getOrderCurrency, getStatusLimitHours, getTechReviewStartTime, getOrderPoType, getPoTypeConfig, safeHtml2Canvas, getOrderHoldInfo, einvoiceHref } from '../utils';
 import { isMarginBreach } from '../shared/margin';
 import { computeCashBank } from '../shared/cashBank';
 import { computeReceivables, computePayables, orderPaidInAP, orderPaidInLE, orderWhtAmountAP, orderFxAP, keptDeliveredPoCostByOrder } from '../shared/arap';
@@ -1631,7 +1631,8 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
               <tr key={entry.id} data-testid={entry.accountStatusOnly ? 'ledger-row-display-only' : undefined} data-display-only={entry.accountStatusOnly ? 'true' : undefined}
                 className={entry.accountStatusOnly ? 'bg-slate-50/70 opacity-60 italic hover:opacity-80 transition-opacity' : 'hover:bg-slate-50/50 transition-colors'}>
                 <td className="px-8 py-5 text-xs font-bold text-slate-500">
-                  {new Date(entry.date).toLocaleDateString()}
+                  {/* R38 B11 (row 79): no "Invalid Date" for an older API entry without a date */}
+                  {(() => { const dt = entry.date ? new Date(entry.date) : null; return dt && !Number.isNaN(dt.getTime()) ? dt.toLocaleDateString() : '-'; })()}
                 </td>
                 <td className="px-8 py-5">
                   <div className="font-black text-slate-800 text-sm">{entry.description}</div>
@@ -1963,6 +1964,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
   // Orders Tab KPI Card Filter State - default is leftmost card (Committed Gross PO)
   type OrderMetricFilter = 'gross_revenue' | 'paid' | 'customer_ar' | 'wip' | 'supplier_ap' | 'customer_advances' | 'net_vat' | 'variance';
   const [orderMetricFilter, setOrderMetricFilter] = useState<OrderMetricFilter>('gross_revenue');
+  const [orderListScope, setOrderListScope] = useState<'active' | 'fulfilled'>('active'); // R38 B11 (row 43)
 
   const toggleOrderExpand = (orderId: string) => {
     setExpandedOrderIds(prev => ({
@@ -3378,7 +3380,9 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
     const q = search.toLowerCase().trim();
     const filtered = ordersWithPL.filter(o => {
       if (isInternalStockOrder(o as any)) return false; // R36 round 3e (validation 6, OB5): the shared order reading (shared/orderMoney.js isInternalStockOrder, also drops rej_<date>_), the same test as the server
-      if ([OrderStatus.FULFILLED, OrderStatus.REJECTED].includes(o.status)) return false;
+      if (o.status === OrderStatus.REJECTED) return false;
+      // R38 B11 (row 43): the Active scope (default) is the list as before (no FULFILLED); the Fulfilled scope lists only FULFILLED orders.
+      if (orderListScope === 'fulfilled' ? o.status !== OrderStatus.FULFILLED : o.status === OrderStatus.FULFILLED) return false;
       if (!q) return true;
 
       // 1. Internal order number & Customer PO reference
@@ -3450,7 +3454,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
     const sorted = sortRows(filtered, value, sortConfig.direction);
 
     return sorted;
-  }, [ordersWithPL, search, sortConfig, getOrderProjectName]);
+  }, [ordersWithPL, search, sortConfig, getOrderProjectName, orderListScope]);
 
   const ordersSummaryMetrics = useMemo(() => {
     let totalGrossRevenue = 0;
@@ -3731,10 +3735,19 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
       // Accept either the internal order number or the raw record ID
       const linked = orders.find(o => o.id === target || o.internalOrderNumber === target);
       if (!linked) { setContractMsg('Settling order not found'); return; }
-      await dataService.settleBlanketOrder(settleModal.contract.id, linked.id);
+      const closed: any = await dataService.settleBlanketOrder(settleModal.contract.id, linked.id);
       setSettleModal(null);
       setSettleOrderId('');
       await fetchData();
+      // R38 B11 (row 44): say what the close did (whole contract closed; over-payment to the general wallet, under-payment stays in AR)
+      if (closed && closed.contractClosed) {
+        const num = closed.internalOrderNumber || settleModal.contract.internalOrderNumber;
+        const moved = Number(closed.surplusMovedToWallet) || 0;
+        const gross = Number(closed.closedDeliveredGross) || 0;
+        alert(language === 'ar'
+          ? `تم إغلاق العقد الإطاري ${num} كاملًا مع كل طلبات السحب. القيمة الإجمالية المسلَّمة ${gross.toLocaleString()}. ${moved > 0 ? `أضيف ${moved.toLocaleString()} إلى المحفظة العامة للعميل.` : 'لم تتحرك أي أموال إلى المحفظة؛ أي مبلغ غير مدفوع يبقى في حسابات العملاء المدينة.'}`
+          : `Blanket contract ${num} is closed with all its call-offs. Delivered gross ${gross.toLocaleString()}. ${moved > 0 ? `${moved.toLocaleString()} moved to the customer general wallet.` : 'No money moved to the wallet; any unpaid amount stays in Accounts Receivable.'}`);
+      }
     } catch (e: any) {
       setContractMsg(e.message || 'Settlement failed');
     }
@@ -3964,7 +3977,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                   <button
                     onClick={() => { setSettleModal({ contract: bo }); setContractMsg(null); setSettleOrderId(''); }}
                     className="px-2.5 py-1.5 bg-teal-600 hover:bg-teal-700 text-white rounded-lg text-[9px] font-black uppercase flex items-center gap-1 transition-all"
-                    title={language === 'ar' ? 'تسوية هذا العقد الإطاري مقابل طلب تسوية' : 'Settle this blanket contract against a settling order'}
+                    title={language === 'ar' ? 'تسوية = إغلاق العقد الإطاري كاملًا مع كل طلبات السحب (قرار مالي)' : 'Settle = close the whole blanket contract with all its call-offs (finance decision)'}
                   >
                     <i className="fa-solid fa-scale-balanced"></i> {language === 'ar' ? 'تسوية' : 'Settle'}
                   </button>
@@ -6865,8 +6878,23 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
             <div className="flex items-center justify-between gap-3 px-1">
               <div className="flex items-center gap-2">
                 <span className="text-xs font-black uppercase tracking-wider text-slate-700">
-                  {language === 'ar' ? 'ملخص المركز المالي للطلبات النشطة' : 'Active Orders Financial Summary'}
+                  {orderListScope === 'fulfilled'
+                    ? (language === 'ar' ? 'ملخص المركز المالي للطلبات المكتملة' : 'Fulfilled Orders Financial Summary')
+                    : (language === 'ar' ? 'ملخص المركز المالي للطلبات النشطة' : 'Active Orders Financial Summary')}
                 </span>
+                {/* R38 B11 (row 43): Active / Fulfilled filter; a FULFILLED order has a Finance card again (the list always dropped them) */}
+                <div className="inline-flex bg-slate-100 rounded-full p-0.5" role="group">
+                  {(['active', 'fulfilled'] as const).map(sc => (
+                    <button
+                      key={sc}
+                      data-testid={`finance-scope-${sc}`}
+                      onClick={() => setOrderListScope(sc)}
+                      className={`px-2.5 py-0.5 rounded-full text-[9px] font-black uppercase transition-colors ${orderListScope === sc ? 'bg-white text-blue-700 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}
+                    >
+                      {sc === 'active' ? (language === 'ar' ? 'النشطة' : 'Active') : (language === 'ar' ? 'المكتملة' : 'Fulfilled')}
+                    </button>
+                  ))}
+                </div>
                 <span className="text-[9px] font-bold text-slate-400 bg-slate-100 px-2 py-0.5 rounded-full uppercase">
                   {ordersSummaryMetrics.totalOrdersCount} {ordersSummaryMetrics.totalOrdersCount === 1 ? (language === 'ar' ? 'طلب' : 'Order') : (language === 'ar' ? 'طلبات' : 'Orders')}
                 </span>
@@ -7290,6 +7318,27 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                                 )}
                               </div>
                             )}
+                            {(() => {
+                              // R38 B11 (rows 40, 42; row 14 part): the hold and its reason, and the attached Gov. e-invoice, on the Finance card
+                              const hi = getOrderHoldInfo(o);
+                              if (!hi.onHold && !o.einvoiceFile) return null;
+                              return (
+                                <div className="mt-1 flex items-center gap-2 flex-wrap text-[9px]">
+                                  {hi.onHold && (
+                                    <span data-testid="finance-hold-reason" className="inline-flex items-center gap-1 px-2 py-0.5 bg-amber-50 text-amber-800 border border-amber-200 rounded font-black uppercase">
+                                      <i className="fa-solid fa-hand"></i>
+                                      {hi.kind === 'strategic' ? (language === 'ar' ? 'موقوف من المالية' : 'On hold (Finance)') : (language === 'ar' ? 'معلّق عبر الواجهة البرمجية' : 'On hold (API)')}: {hi.reason || (language === 'ar' ? 'لم يُذكر سبب' : 'No reason provided')}
+                                    </span>
+                                  )}
+                                  {o.einvoiceFile && (
+                                    <a data-testid="finance-einvoice-link" href={einvoiceHref(o.einvoiceFile)} target="_blank" rel="noreferrer" onClick={e => e.stopPropagation()} className="inline-flex items-center gap-1 px-2 py-0.5 bg-emerald-50 text-emerald-700 border border-emerald-200 rounded font-black uppercase hover:bg-emerald-100">
+                                      <i className="fa-solid fa-file-invoice"></i>
+                                      {language === 'ar' ? 'فاتورة إلكترونية مرفقة' : 'Gov. E-Invoice attached'}: {String(o.einvoiceFile).split('/').pop()}
+                                    </a>
+                                  )}
+                                </div>
+                              );
+                            })()}
                           </td>
                         );
                         if (col === 'date') return (
@@ -8736,7 +8785,8 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                             <div className="flex items-start justify-end gap-3">
                               <div className="text-end">
                                 <div className="text-[9px] text-slate-400 font-bold uppercase tracking-widest">
-                                  {new Date(entry.timestamp).toLocaleString(language === 'ar' ? 'ar-EG' : 'en-US')}
+                                  {/* R38 B11 (row 79): an entry with no readable date (an older API-made ledger entry) shows '-', never "Invalid Date" */}
+                                  {(() => { const dt = entry.timestamp ? new Date(entry.timestamp) : null; return dt && !Number.isNaN(dt.getTime()) ? dt.toLocaleString(language === 'ar' ? 'ar-EG' : 'en-US') : '-'; })()}
                                 </div>
                                 <div className="text-xs font-bold text-slate-600 mt-1">{entry.user}</div>
                               </div>
@@ -9769,7 +9819,13 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                   value={settleOrderId} onChange={e => setSettleOrderId(e.target.value)}
                 />
                 <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest ml-1">
-                  {language === 'ar' ? 'سيقارن العقد الإطاري بنود الطلب حسب الوصف ويودع في المحفظة أي فارق في السعر.' : 'The blanket contract will compare line items by description and credit the wallet with any price difference.'}
+                  {language === 'ar' ? 'ذكر طلب التسوية لا يحصر الإجراء فيه: الإجراء يغلق العقد الإطاري كاملًا مع كل طلبات السحب التابعة له، ولا يمكن تعديل كمياتها بعد ذلك.' : 'Naming a settling order does not limit the action: it closes the whole blanket contract with all its call-offs, whose quantities cannot change afterwards.'}
+                </p>
+                {/* R38 B11 (row 44): what the close does with the money, before the finance user confirms (R27 / R30) */}
+                <p data-testid="settle-money-note" className="text-[10px] font-bold text-slate-500 ml-1 mt-2">
+                  {language === 'ar'
+                    ? 'المدفوع فوق القيمة الإجمالية المسلَّمة (شاملة الضريبة) يُضاف إلى المحفظة العامة للعميل. إذا كان المدفوع أقل، لا تتحرك أي أموال ويبقى الفرق في حسابات العملاء المدينة.'
+                    : 'Payments above the delivered gross value (VAT included) go to the customer general wallet. If less was paid, no money moves: the open amount stays in Accounts Receivable.'}
                 </p>
               </div>
             </div>

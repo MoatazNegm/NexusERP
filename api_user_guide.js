@@ -156,14 +156,14 @@ Every state transition and operational mutation uses this endpoint:
 - \`finalize-study\`: Finalize Technical Review; transitions order to \`WAITING_SUPPLIERS\`.
 - \`rollback-to-logged\`: Rollback order to \`LOGGED\` status for logging team review; freezes Technical Review with lock badge until updated.
 - \`toggle-acceptance\`: Toggle item acceptance in Technical Review (\`{ itemId, isAccepted }\`).
-- \`set-production-type\`: Switch item production mode (\`{ itemId, productionType: 'MANUFACTURED' | 'TRADING' }\`).
+- \`set-production-type\`: Switch item production mode (\`{ itemId, type: 'MANUFACTURING' | 'TRADING' | 'OUTSOURCING' }\`). The field is \`type\`; a missing or other value is refused (400).
 - \`allocate-stock-component\`: Allocate stock components from internal stock orders (\`{ targetItemId, compDescription, quantity, stockOrderId, stockItemId, stockCompId }\`).
 - \`add-component\`: Add BoM component to an order item (\`{ itemId, component: { description, quantity, unitCost, unit, ... } }\`).
 - \`update-component\`: Update existing BoM component (\`{ itemId, componentId, updates: { ... } }\`).
 - \`remove-component\`: Remove component from BoM (\`{ itemId, componentId }\`).
-- \`alter-line-item-qty\`: Alter line item quantity with automatic BoM and price scaling (\`{ itemId, newQuantity }\`).
+- \`alter-line-item-qty\`: Alter line item quantity with automatic BoM and price scaling (\`{ itemId, newQty, reason }\`).
 - \`reject-order\`: Reject customer order (\`{ reason }\`); safely releases any received goods to general warehouse stock.
-- \`toggle-hold\`: Toggle hold status on order (\`{ isHold, reason }\`).
+- \`toggle-hold\`: Strategic hold (\`{ hold: true, reason }\`, status \`IN_HOLD\`, the reason is stored as \`holdReason\`) or release (\`{ hold: false }\`: back to the status before the hold; also clears an API hold set by \`POST /api/v1/orders/:id/hold\`).
 - \`release-margin\`: Authorize margin breach approval for orders blocked by customer minimum margin policy.
 - \`convert-to-stock-order\`: Convert external order into an internal stock replenishment order.
 - \`hard-delete-order\`: Permanent deletion (Admin role required).
@@ -253,7 +253,7 @@ Every state transition and operational mutation uses this endpoint:
 | \`POST\` | \`/api/v1/supplierPayments\` | Record supplier payment (\`{ supplierId, amount, poNumber, paymentMethod, referenceNumber }\`). |
 | \`GET\` | \`/api/v1/supplier-ledger/:supplierId\` | Retrieve comprehensive transactional ledger for a specific supplier. |
 | \`GET\` | \`/api/v1/ledger\` | List general ledger entries. |
-| \`POST\` | \`/api/v1/ledger\` | Record manual general ledger journal entry. |
+| \`POST\` | \`/api/v1/ledger\` | Record manual general ledger journal entry. \`date\` (YYYY-MM-DD or ISO time) is optional: without it the entry gets the time it is written; an unreadable date is refused (400). |
 | \`POST\` | \`/api/upload-wht-certificate\` | Upload Withholding Tax (WHT) certificate file (\`multipart/form-data\`). |
 | \`POST\` | \`/api/upload-supplier-receipt\` | Upload supplier tax payment receipt (\`multipart/form-data\`). |
 
