@@ -253,7 +253,7 @@ Every state transition and operational mutation uses this endpoint:
 | \`POST\` | \`/api/v1/supplierPayments\` | Record supplier payment (\`{ supplierId, amount, poNumber, paymentMethod, referenceNumber }\`). |
 | \`GET\` | \`/api/v1/supplier-ledger/:supplierId\` | Retrieve comprehensive transactional ledger for a specific supplier. |
 | \`GET\` | \`/api/v1/ledger\` | List general ledger entries. |
-| \`POST\` | \`/api/v1/ledger\` | Record manual general ledger journal entry. \`date\` (YYYY-MM-DD or ISO time) is optional: without it the entry gets the time it is written; an unreadable date is refused (400). |
+| \`POST\` | \`/api/v1/ledger\` | Record manual general ledger journal entry. \`date\` (text: YYYY-MM-DD or an ISO time YYYY-MM-DDTHH:MM[:SS[.fff]] with optional Z or +HH:MM; the day must exist) is optional: without it the entry gets the time it is written; any other value (a number, a list, 02/12/2026, 2026-02-30) is refused (400). |
 | \`POST\` | \`/api/upload-wht-certificate\` | Upload Withholding Tax (WHT) certificate file (\`multipart/form-data\`). |
 | \`POST\` | \`/api/upload-supplier-receipt\` | Upload supplier tax payment receipt (\`multipart/form-data\`). |
 

@@ -3245,6 +3245,22 @@ const lineChangeLogs = (oldOrder, newOrder, user) => {
     return out;
 };
 
+// R38 B11 fix (validation G4): a ledger date sent to POST /api/v1/ledger must be text in a form the screens and the stored rows use:
+// YYYY-MM-DD (the date fields) or an ISO time YYYY-MM-DDTHH:MM[:SS[.fff]] with an optional Z or +HH:MM (new Date().toISOString()),
+// and the day must exist in the calendar. Numbers, lists, "1", "02/12/2026", "2026-02-30" and other texts that JavaScript would
+// still read as some date are refused with the existing 400 text. A missing or empty date still gets the time it is written.
+const LEDGER_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,3})?)?(?:Z|[+-](\d{2}):(\d{2}))?)?$/;
+const ledgerDateTextOk = (v) => {
+    if (typeof v !== 'string') return false;
+    const m = LEDGER_DATE_RE.exec(v);
+    if (!m) return false;
+    const y = Number(m[1]), mo = Number(m[2]), d = Number(m[3]);
+    if (y < 1000 || mo < 1 || mo > 12 || d < 1 || d > new Date(Date.UTC(y, mo, 0)).getUTCDate()) return false;
+    if (m[4] !== undefined && (Number(m[4]) > 23 || Number(m[5]) > 59 || (m[6] !== undefined && Number(m[6]) > 59))) return false;
+    if (m[7] !== undefined && (Number(m[7]) > 23 || Number(m[8]) > 59)) return false;
+    return !Number.isNaN(Date.parse(v));
+};
+
 // One-time repair: orders that were incorrectly blocked as NEGATIVE_MARGIN when no
 // costs had been identified or when classified as blanket orders are reset.
 const repairNegativeMarginOrders = (db, targetPath = DB_PATH) => {
@@ -5470,7 +5486,7 @@ const addToCollection = (col) => (req, res) => {
         // R38 B11 (row 79): an entry made through the API without a date gets the time it was written (the screens showed "Invalid Date");
         // a date that cannot be read is refused.
         if (req.body.date === undefined || req.body.date === null || String(req.body.date).trim() === '') req.body.date = new Date().toISOString();
-        else if (Number.isNaN(Date.parse(String(req.body.date)))) return res.status(400).json({ error: `Refused: date "${String(req.body.date)}" is not a date (use YYYY-MM-DD or an ISO time).`, errorAr: `مرفوض: التاريخ "${String(req.body.date)}" ليس تاريخًا صالحًا (استخدم YYYY-MM-DD).` });
+        else if (!ledgerDateTextOk(req.body.date)) return res.status(400).json({ error: `Refused: date "${String(req.body.date)}" is not a date (use YYYY-MM-DD or an ISO time).`, errorAr: `مرفوض: التاريخ "${String(req.body.date)}" ليس تاريخًا صالحًا (استخدم YYYY-MM-DD).` });
     }
     const db = getDb(req);
     if (!db[col]) db[col] = [];
