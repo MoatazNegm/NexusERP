@@ -3743,10 +3743,12 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
       if (closed && closed.contractClosed) {
         const num = closed.internalOrderNumber || settleModal.contract.internalOrderNumber;
         const moved = Number(closed.surplusMovedToWallet) || 0;
+        // R38 B11 fix (validation G2): the close sums the called-off quantities (ordered or altered) of the call-offs, not what was
+        // delivered; the texts say "called-off gross" (the server field keeps its old name closedDeliveredGross, the close log is unchanged).
         const gross = Number(closed.closedDeliveredGross) || 0;
         alert(language === 'ar'
-          ? `تم إغلاق العقد الإطاري ${num} كاملًا مع كل طلبات السحب. القيمة الإجمالية المسلَّمة ${gross.toLocaleString()}. ${moved > 0 ? `أضيف ${moved.toLocaleString()} إلى المحفظة العامة للعميل.` : 'لم تتحرك أي أموال إلى المحفظة؛ أي مبلغ غير مدفوع يبقى في حسابات العملاء المدينة.'}`
-          : `Blanket contract ${num} is closed with all its call-offs. Delivered gross ${gross.toLocaleString()}. ${moved > 0 ? `${moved.toLocaleString()} moved to the customer general wallet.` : 'No money moved to the wallet; any unpaid amount stays in Accounts Receivable.'}`);
+          ? `تم إغلاق العقد الإطاري ${num} كاملًا مع كل طلبات السحب. القيمة الإجمالية لكميات طلبات السحب ${gross.toLocaleString()}. ${moved > 0 ? `أضيف ${moved.toLocaleString()} إلى المحفظة العامة للعميل.` : 'لم تتحرك أي أموال إلى المحفظة؛ أي مبلغ غير مدفوع يبقى في حسابات العملاء المدينة.'}`
+          : `Blanket contract ${num} is closed with all its call-offs. Called-off gross ${gross.toLocaleString()}. ${moved > 0 ? `${moved.toLocaleString()} moved to the customer general wallet.` : 'No money moved to the wallet; any unpaid amount stays in Accounts Receivable.'}`);
       }
     } catch (e: any) {
       setContractMsg(e.message || 'Settlement failed');
@@ -9824,8 +9826,8 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                 {/* R38 B11 (row 44): what the close does with the money, before the finance user confirms (R27 / R30) */}
                 <p data-testid="settle-money-note" className="text-[10px] font-bold text-slate-500 ml-1 mt-2">
                   {language === 'ar'
-                    ? 'المدفوع فوق القيمة الإجمالية المسلَّمة (شاملة الضريبة) يُضاف إلى المحفظة العامة للعميل. إذا كان المدفوع أقل، لا تتحرك أي أموال ويبقى الفرق في حسابات العملاء المدينة.'
-                    : 'Payments above the delivered gross value (VAT included) go to the customer general wallet. If less was paid, no money moves: the open amount stays in Accounts Receivable.'}
+                    ? 'المدفوع فوق القيمة الإجمالية لكميات طلبات السحب (الكمية المطلوبة أو المعدَّلة × السعر، شاملة الضريبة) يُضاف إلى المحفظة العامة للعميل. إذا كان المدفوع أقل، لا تتحرك أي أموال ويبقى الفرق في حسابات العملاء المدينة.'
+                    : 'Payments above the called-off gross value (ordered or altered quantities of the call-offs x price, VAT included) go to the customer general wallet. If less was paid, no money moves: the open amount stays in Accounts Receivable.'}
                 </p>
               </div>
             </div>

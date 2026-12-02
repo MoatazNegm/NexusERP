@@ -12904,7 +12904,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 // R27: there is no automatic settlement or credit calculation. Settling a blanket order is the
                 // human decision of a finance user and is done with 'close-blanket-order'.
                 // R38 B11 (row 44): the text names the general wallet only for an over-payment; an under-payment moves no money (R30).
-                throw new Error("Blanket settlement is a finance decision: use the close action (close-blanket-order). It closes the whole blanket contract and all its call-offs; a payment above the delivered gross goes to the customer general wallet, an under-payment moves no money and stays in Accounts Receivable.");
+                throw new Error("Blanket settlement is a finance decision: use the close action (close-blanket-order). It closes the whole blanket contract and all its call-offs; a payment above the called-off gross (the ordered or altered quantities of the call-offs x price, VAT included) goes to the customer general wallet, an under-payment moves no money and stays in Accounts Receivable.");
             }
             case 'close-blanket-order': {
                 // Finance closes a blanket order that was delivered LESS than the blanket quantity, when the
