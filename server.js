@@ -12800,6 +12800,18 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     throw new Error("Items array is required to confirm partial/full delivery");
                 }
 
+                // R38 B11 fix (validation G1): each delivery line is an object with a plain item id (text or a number) and a plain quantity (a
+                // number, or a text that reads as a number, as the Shipments screen and API clients send). Any other value was stored as sent
+                // and blanked Order details (the Deliveries section). Refused before anything is written; numbers and numeric texts as before.
+                {
+                    const plainIdD = (v) => (typeof v === 'string' && v.trim() !== '') || (typeof v === 'number' && Number.isFinite(v));
+                    const plainQtyD = (v) => (typeof v === 'number' && Number.isFinite(v)) || (typeof v === 'string' && v.trim() !== '' && Number.isFinite(Number(v)));
+                    const badD = payload.items.findIndex(d => !d || typeof d !== 'object' || Array.isArray(d) || !plainIdD(d.itemId) || !plainQtyD(d.qty));
+                    if (badD !== -1) return res.status(400).json({
+                        error: `Refused: delivery line ${badD + 1} needs an item id (text) and a quantity (a number); nothing was recorded.`,
+                        errorAr: `مرفوض: سطر التسليم رقم ${badD + 1} يحتاج إلى معرّف البند (نص) وكمية (رقم)؛ لم يُسجَّل أي تسليم.`
+                    });
+                }
                 if (!order.deliveries) order.deliveries = [];
                 const deliveryId = `DEL-${Date.now()}`;
 

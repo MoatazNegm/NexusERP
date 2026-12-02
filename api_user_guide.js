@@ -233,7 +233,7 @@ Every state transition and operational mutation uses this endpoint:
 | \`POST\` | \`/api/v1/orders/:id/dispatch-action\` (\`action: 'approve-dispatch-receipt'\`) | Finance approval for delivery release. |
 | \`POST\` | \`/api/v1/orders/:id/dispatch-action\` (\`action: 'ship-items'\`) | Mark items as in-transit with carrier & tracking details (\`{ carrier, trackingNumber, dispatchedItems }\`). |
 | \`POST\` | \`/api/upload-pod\` | Upload Proof of Delivery (POD) document/photo (\`multipart/form-data\`, field: \`pod\`). |
-| \`POST\` | \`/api/v1/orders/:id/dispatch-action\` (\`action: 'confirm-delivery'\`) | Confirm delivery to customer with POD image URL; moves order to \`DELIVERED\`. |
+| \`POST\` | \`/api/v1/orders/:id/dispatch-action\` (\`action: 'confirm-delivery'\`) | Confirm delivery to customer with POD image URL; moves order to \`DELIVERED\`. Payload \`{ podFilePath, items: [{ itemId, qty }] }\`: each \`itemId\` is text (or a number) and each \`qty\` a number (or a numeric text); any other value is refused (400) and nothing is recorded. |
 
 ---
 
