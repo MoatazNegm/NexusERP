@@ -143,7 +143,7 @@ export const ShipmentModule: React.FC<ShipmentModuleProps> = ({ config, refreshK
                     lowerText(h.item.description).includes(term) ||
                     matchKeywords;
             })
-            .sort((a, b) => new Date(b.delivery.date).getTime() - new Date(a.delivery.date).getTime());
+            .sort((a, b) => new Date(b.delivery.date).getTime() - new Date(a.delivery.date).getTime()); // an odd date reads as Invalid Date (no throw)
     }, [existingOrders, historySearch]);
 
     const displayOrders = activeTab === 'pending' ? pendingTransitOrders : inTransitOrders;
@@ -328,12 +328,12 @@ export const ShipmentModule: React.FC<ShipmentModuleProps> = ({ config, refreshK
                                                 <div className="font-bold text-slate-700 text-xs">{plainText(h.item.description)}</div>
                                             </td>
                                             <td className="px-8 py-6 text-center">
-                                                <span className="px-3 py-1 bg-slate-100 text-slate-800 rounded-full font-black text-[10px]">{h.qty} {h.item.unit}</span>
+                                                <span className="px-3 py-1 bg-slate-100 text-slate-800 rounded-full font-black text-[10px]">{plainText(h.qty)} {plainText(h.item.unit)}</span>
                                             </td>
                                             <td className="px-8 py-6 text-right">
-                                                {h.delivery.podFilePath ? (
+                                                {plainText(h.delivery.podFilePath) ? ( // second gap fix (sweep): stored text only
                                                     <a
-                                                        href={h.delivery.podFilePath.startsWith('http') || h.delivery.podFilePath.startsWith('/') ? h.delivery.podFilePath : `/${h.delivery.podFilePath}`}
+                                                        href={plainText(h.delivery.podFilePath).startsWith('http') || plainText(h.delivery.podFilePath).startsWith('/') ? plainText(h.delivery.podFilePath) : `/${plainText(h.delivery.podFilePath)}`}
                                                         target="_blank"
                                                         rel="noopener noreferrer"
                                                         className="inline-flex items-center gap-2 px-4 py-2 bg-emerald-50 text-emerald-600 border border-emerald-100 rounded-xl font-black text-[9px] uppercase hover:bg-emerald-100 transition-all"

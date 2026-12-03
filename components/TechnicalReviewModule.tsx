@@ -123,7 +123,7 @@ const AlterOrderCard: React.FC<{ order: CustomerOrder; savingId: string | null; 
               <div className="flex-1 min-w-0">
                 <div className="font-bold text-slate-800 text-sm">{plainText(item.description)}</div>
                 <div className="text-xs text-slate-500 mt-1">
-                  Original: <span className="font-black text-slate-700">{originalQty}</span>
+                  Original: <span className="font-black text-slate-700">{plainText(originalQty)}</span>
                   {isAltered && <span className="ml-2 text-amber-600 font-bold">Altered to: {effQty}</span>}
                   <span className="ml-2 text-blue-600 font-bold">Delivered: {delivered}</span>
                 </div>
@@ -1672,7 +1672,7 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
                                                   <div className="text-[10px] font-bold text-slate-400 mt-1 uppercase flex gap-4">
                                                     <span className="font-mono font-bold text-blue-700">SKU: {i.sku}</span>
                                                     <span className={`font-black ${isOut ? 'text-rose-500' : isLow ? 'text-amber-500' : 'text-emerald-600'}`}>
-                                                      Available: {available} {i.unit}
+                                                      Available: {available} {plainText(i.unit)}
                                                     </span>
                                                     {(i.quantityReserved || 0) > 0 && (
                                                       <span className="text-blue-500">Reserved: {i.quantityReserved}</span>
@@ -1769,7 +1769,7 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
                                                   <div className="text-[10px] font-bold text-slate-400 mt-1 uppercase flex gap-3 flex-wrap items-center">
                                                     <span className="text-emerald-800 font-mono font-bold">Part / SKU: {partNumber}</span>
                                                     <span className="font-black text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
-                                                      Available: {availableQty} {comp.unit || 'pcs'}
+                                                      Available: {availableQty} {plainText(comp.unit) || 'pcs'}
                                                     </span>
                                                     <span className="text-slate-600 font-bold">
                                                       Cost: L.E. {numOf(comp.unitCost).toLocaleString()}
@@ -2133,7 +2133,7 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
                           <div className="text-[10px] font-bold text-slate-400 uppercase mt-0.5 flex gap-3">
                             <span>Ref: {rec.componentNumber || 'N/A'}</span>
                             <span>Supplier: {rec.supplierName}</span>
-                            <span>Qty: {rec.quantity}</span>
+                            <span>Qty: {plainText(rec.quantity)}</span>
                           </div>
                           <div className="text-[9px] font-bold text-amber-600 uppercase bg-amber-50 px-2 py-0.5 rounded mt-1.5 w-fit border border-amber-100">Awaiting Delivery</div>
                         </div>
@@ -2257,16 +2257,16 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
                           </td>
                           <td className="px-6 py-4">
                             <div className="font-bold text-slate-800">{plainText(h.description)}</div>
-                            {h.componentNumber && <div className="text-[10px] font-mono text-blue-600 font-bold">PN: {h.componentNumber}</div>}
-                            {h.productName && <div className="text-[9px] text-slate-400 italic">Item: {h.productName}</div>}
+                            {plainText(h.componentNumber) && <div className="text-[10px] font-mono text-blue-600 font-bold">PN: {plainText(h.componentNumber)}</div>}
+                            {plainText(h.productName) && <div className="text-[9px] text-slate-400 italic">Item: {plainText(h.productName)}</div>}
                           </td>
                           <td className="px-6 py-4">
-                            <div className="font-bold text-slate-700">{h.supplierName}</div>
-                            {h.poNumber && <div className="text-[9px] text-slate-400">PO: {h.poNumber}</div>}
+                            <div className="font-bold text-slate-700">{plainText(h.supplierName)}</div>
+                            {plainText(h.poNumber) && <div className="text-[9px] text-slate-400">PO: {plainText(h.poNumber)}</div>}
                           </td>
-                          <td className="px-6 py-4 text-right font-bold text-slate-700">{h.quantity} <span className="text-[9px] text-slate-400 font-normal">{h.unit || ''}</span></td>
+                          <td className="px-6 py-4 text-right font-bold text-slate-700">{plainText(h.quantity)} <span className="text-[9px] text-slate-400 font-normal">{plainText(h.unit) || ''}</span></td>
                           <td className="px-6 py-4 text-right">
-                            <div className="font-black text-slate-900">{h.price?.toLocaleString()} <span className="text-[9px] text-slate-400 font-normal">L.E.</span></div>
+                            <div className="font-black text-slate-900">{h.price == null ? undefined : numOf(h.price).toLocaleString()} <span className="text-[9px] text-slate-400 font-normal">L.E.</span></div>
                           </td>
                           <td className="px-6 py-4 text-center">
                             <span className="px-2 py-0.5 rounded-full text-[8px] font-black uppercase bg-slate-100 text-slate-700 border border-slate-200">

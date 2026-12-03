@@ -216,10 +216,10 @@ export const GovEInvoiceModule: React.FC<GovEInvoiceModuleProps> = ({ refreshKey
                                                                         <div key={d.id} className="flex justify-between items-center bg-white p-3 rounded-xl border border-slate-200 shadow-sm">
                                                                             <div>
                                                                                 <div className="text-xs font-bold text-slate-800">{new Date(d.date).toLocaleDateString()}</div>
-                                                                                <div className="text-[9px] font-bold text-slate-500 mt-0.5">{objList<any>(d.items).reduce((s, i) => s + i.qty, 0)} items delivered</div>
+                                                                                <div className="text-[9px] font-bold text-slate-500 mt-0.5">{objList<any>(d.items).reduce((s, i) => s + numOf(i.qty), 0)} items delivered</div>
                                                                             </div>
-                                                                            {d.podFilePath ? (
-                                                                                <a href={`/${d.podFilePath}`} target="_blank" rel="noreferrer" className="text-[9px] font-black text-blue-600 uppercase px-3 py-1.5 bg-blue-50 hover:bg-blue-100 rounded-lg border border-blue-200 transition-colors">
+                                                                            {plainText(d.podFilePath) ? (
+                                                                                <a href={`/${plainText(d.podFilePath)}`} target="_blank" rel="noreferrer" className="text-[9px] font-black text-blue-600 uppercase px-3 py-1.5 bg-blue-50 hover:bg-blue-100 rounded-lg border border-blue-200 transition-colors">
                                                                                     <i className="fa-solid fa-file-pdf mr-1"></i> View POD
                                                                                 </a>
                                                                             ) : (
@@ -250,8 +250,8 @@ export const GovEInvoiceModule: React.FC<GovEInvoiceModuleProps> = ({ refreshKey
                                                                     return (
                                                                         <div key={idx} className="px-4 py-3 grid grid-cols-12 gap-4 items-center text-xs">
                                                                             <div className="col-span-5 font-bold text-slate-800">{plainText(c.description)}</div>
-                                                                            <div className="col-span-2 font-mono text-[10px] font-black text-blue-600 uppercase">{c.poNumber || 'N/A'}</div>
-                                                                            <div className="col-span-2 text-center font-bold text-slate-500">{c.quantity} {c.unit}</div>
+                                                                            <div className="col-span-2 font-mono text-[10px] font-black text-blue-600 uppercase">{plainText(c.poNumber) || 'N/A'}</div>
+                                                                            <div className="col-span-2 text-center font-bold text-slate-500">{plainText(c.quantity)} {plainText(c.unit)}</div>
                                                                             <div className="col-span-3 text-right font-black text-amber-700">{purchaseValue.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} {orderCurrency}</div>
                                                                         </div>
                                                                     );

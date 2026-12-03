@@ -1855,7 +1855,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
         const imgHeight = (canvas.height * imgWidth) / canvas.width;
 
         pdf.addImage(imgData, 'PNG', 0, 0, imgWidth, imgHeight);
-        const poNumber = poPrintData.items[0]?.comp.poNumber || 'UNKNOWN';
+        const poNumber = plainText(poPrintData.items[0]?.comp.poNumber) || 'UNKNOWN';
         const safeOrderNumber = sanitizeFileName(poPrintData.order.internalOrderNumber || 'ORDER');
         const suffix = poPrintData.fileNameSuffix ? `-${sanitizeFileName(poPrintData.fileNameSuffix)}` : '';
         pdf.save(`PO-${sanitizeFileName(poNumber)}-${safeOrderNumber}${suffix}.pdf`);
@@ -2736,7 +2736,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                     <div style={{ fontSize: '14px', fontWeight: 900, color: '#0f172a', marginBottom: '15px' }}>{t("procurement.po.title") || "PURCHASE ORDER"}</div>
                     <div style={{ borderTop: '2px solid #0f172a', paddingTop: '8px', marginBottom: '8px' }}>
                       <div style={{ fontSize: '10px', fontWeight: 600, color: '#64748b', marginBottom: '4px' }}>{t("procurement.po.poNumber") || "PO NUMBER"}</div>
-                      <div style={{ fontSize: '16px', fontWeight: 900, color: '#2563eb' }}>{Array.from(new Set(poPrintData.items.map(x => x.comp.poNumber).filter(Boolean))).join(' / ') || poPrintData.items[0]?.comp.poNumber}</div>
+                      <div style={{ fontSize: '16px', fontWeight: 900, color: '#2563eb' }}>{Array.from(new Set(poPrintData.items.map(x => plainText(x.comp.poNumber)).filter(Boolean))).join(' / ') || plainText(poPrintData.items[0]?.comp.poNumber)}</div>
                     </div>
                     <div style={{ borderTop: '2px solid #0f172a', paddingTop: '8px' }}>
                       <div style={{ fontSize: '10px', fontWeight: 600, color: '#64748b', marginBottom: '4px' }}>{t("procurement.po.poDate") || "PO DATE"}</div>
@@ -3175,7 +3175,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                                   </span>
                                 )}
                                 {(() => {
-                                  const supplierPos = Array.from(new Set(comps.map(x => x.comp.poNumber).filter((p): p is string => Boolean(p))));
+                                  const supplierPos = Array.from(new Set(comps.map(x => plainText(x.comp.poNumber)).filter((p): p is string => Boolean(p)))); // second gap fix: stored text only
                                   const statusStyle = getDynamicOrderStatusStyle(o, config);
                                   return (
                                     <>
@@ -3869,7 +3869,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                                       dynamicStatus === 'GRACE_PERIOD' ? 'bg-rose-600 text-white' : 'bg-slate-900 text-white'
                                     }`}>{dynamicStatus.replace(/_/g, ' ')}</span>
                                   )}
-                                  {c.poNumber && (
+                                  {plainText(c.poNumber) && (
                                     <span className="text-[9px] font-black text-blue-700 uppercase border border-blue-200 bg-blue-50 px-2 py-0.5 rounded font-mono ml-1" title="Issued Supplier PO Number">
                                       <i className="fa-solid fa-file-invoice mr-1"></i>{plainText(c.poNumber)}
                                     </span>
@@ -4758,7 +4758,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                                   {t('procurement.cancelPO.extensionTitle')}
                                 </div>
                                 <div className="text-xl font-black text-purple-950 uppercase tracking-tight mt-0.5">
-                                  {activeAction.comp?.poNumber || 'N/A'}
+                                  {plainText(activeAction.comp?.poNumber) || 'N/A'}
                                 </div>
                                 <div className="text-[11px] font-bold text-purple-700 mt-1 max-w-md">
                                   {t('procurement.cancelPO.extensionSubtitle')}
@@ -4924,7 +4924,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                               <div>
                                 <div className="text-[10px] font-black text-rose-400 uppercase tracking-widest">{t('procurement.cancelPO.title')}</div>
                                 <div className="text-xl font-black text-rose-900 uppercase tracking-tight">
-                                  {activeAction.comp?.poNumber || 'N/A'}
+                                  {plainText(activeAction.comp?.poNumber) || 'N/A'}
                                 </div>
                               </div>
                               <div className="text-right">
@@ -4995,7 +4995,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                           </div>
                           <div className="text-right">
                             <div className="text-[10px] font-black text-amber-400 uppercase tracking-widest">{t('procurement.po.poNumber')}</div>
-                            <div className="text-lg font-black text-amber-600">{activeAction.comp?.poNumber || 'N/A'}</div>
+                            <div className="text-lg font-black text-amber-600">{plainText(activeAction.comp?.poNumber) || 'N/A'}</div>
                           </div>
                         </div>
 
@@ -5979,7 +5979,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                         {supplierGroups.map((grp, gIdx) => {
                           const groupIds = grp.items.map(x => x.comp.id!).filter(Boolean);
                           const selectedInGroup = grp.items.filter(x => poDownloadSelectedIds.includes(x.comp.id!));
-                          const posInGroup = Array.from(new Set(grp.items.map(x => x.comp.poNumber).filter(Boolean)));
+                          const posInGroup = Array.from(new Set(grp.items.map(x => plainText(x.comp.poNumber)).filter(Boolean))); // second gap fix: stored text only
                           const groupSubtotal = (selectedInGroup.length > 0 ? selectedInGroup : grp.items).reduce(
                             (sum, { comp }) => sum + ((comp.originalQuantity ?? comp.quantity ?? 0) * (comp.unitCost || 0)),
                             0
@@ -6061,7 +6061,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                                           </div>
                                           <div className="text-[10px] font-bold text-slate-400 flex items-center gap-3 mt-0.5">
                                             <span className="font-mono text-blue-600">{comp.componentNumber || comp.supplierPartNumber || 'N/A'}</span>
-                                            {comp.poNumber && <span className="font-mono">PO: {plainText(comp.poNumber)}</span>}
+                                            {plainText(comp.poNumber) && <span className="font-mono">PO: {plainText(comp.poNumber)}</span>}
                                           </div>
                                         </div>
                                       </div>

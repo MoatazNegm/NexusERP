@@ -245,10 +245,10 @@ const buildStockCardData = (
     matchedOrder = p.order;
     matchedOrderItem = p.item;
     id = `prod-${p.order.id}-${p.item.id}`;
-    partNumber = p.order.internalOrderNumber || p.item.orderNumber || 'PRODUCT';
+    partNumber = p.order.internalOrderNumber || plainText(p.item.orderNumber) || 'PRODUCT';
     description = p.item.description;
     category = 'Finished Product';
-    unit = p.item.unit || 'pcs';
+    unit = plainText(p.item.unit) || 'pcs'; // second gap fix (sweep): stored text only
     poNumber = p.order.customerReferenceNumber || '';
     orderRef = p.order.internalOrderNumber || p.order.customerReferenceNumber || 'N/A';
     customerName = p.order.customerName;
@@ -1111,7 +1111,7 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
       return {
         id: `prod-${p.order.id}-${p.item.id}`,
         stockType: 'Product',
-        identifier: p.order.internalOrderNumber || p.item.orderNumber || 'PRODUCT',
+        identifier: p.order.internalOrderNumber || plainText(p.item.orderNumber) || 'PRODUCT',
         description: p.item.description,
         orderRef: p.order.customerReferenceNumber || p.order.internalOrderNumber || 'N/A',
         poNumber: p.order.customerReferenceNumber,
@@ -1120,7 +1120,7 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
         isPoLinked,
         quantityInStock: qty,
         quantityReserved: rsrv,
-        unit: p.item.unit || 'pcs',
+        unit: plainText(p.item.unit) || 'pcs', // second gap fix (sweep): stored text only
         unitValue: unitVal,
         totalValue: qty * unitVal
       };

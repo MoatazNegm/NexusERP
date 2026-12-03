@@ -2098,7 +2098,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
       const isFinal = totalPaidIncludingThis >= grossRev;
 
       const orderShortId = (order.internalOrderNumber || 'ORDER').replace(/[^\w]/g, '').slice(-6);
-      const safeReceiptNum = payment.receiptNumber || `RCV-${orderShortId}-${String(safeIndex + 1).padStart(2, '0')}-${Date.now().toString().slice(-4)}`;
+      const safeReceiptNum = plainText(payment.receiptNumber) || `RCV-${orderShortId}-${String(safeIndex + 1).padStart(2, '0')}-${Date.now().toString().slice(-4)}`;
 
       // Set up the PDF data
       const pdfData = {
@@ -3770,7 +3770,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
       setPayMoneyAccount('');
       let grossRev = 0;
       (updatedOrder.items || []).forEach((it: any) => grossRev += (getItemEffectiveQty(it) * it.pricePerUnit * (1 + (it.taxPercent / 100))));
-      const totalPaidNow = asList<any>(updatedOrder.payments).reduce((s: number, p: any) => s + (isObj(p) ? p.amount : 0), 0);
+      const totalPaidNow = asList<any>(updatedOrder.payments).reduce((s: number, p: any) => s + (isObj(p) ? numOf(p.amount) : 0), 0); // second gap fix (sweep)
       const lastPayment: any = asList<any>(updatedOrder.payments).filter((x: any) => isObj(x)).slice(-1)[0];
       const previousPayments: any[] = asList<any>(updatedOrder.payments).filter((x: any) => isObj(x)).slice(0, -1);
 
@@ -3778,7 +3778,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
       setPaymentInvoiceData({
         order: updatedOrder,
         paymentAmount: amt,
-        receiptNumber: lastPayment?.receiptNumber || `RCV-${(updatedOrder.internalOrderNumber || '').replace(/[^\w]/g, '').slice(-6)}-${String(updatedOrder.payments?.length || 1).padStart(2, '0')}-${Date.now().toString().slice(-4)}`,
+        receiptNumber: plainText(lastPayment?.receiptNumber) || `RCV-${(updatedOrder.internalOrderNumber || '').replace(/[^\w]/g, '').slice(-6)}-${String(updatedOrder.payments?.length || 1).padStart(2, '0')}-${Date.now().toString().slice(-4)}`,
         isFinal: totalPaidNow >= grossRev,
         previousPayments
       });
@@ -4207,9 +4207,9 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                 {objList<any>(printOrder.items).map(item => (
                   <div key={item.id} className="grid grid-cols-12 border-b-2 text-center font-black text-sm" style={{ borderColor: '#0f172a', color: '#0f172a' }}>
                     <div className="col-span-6 p-4 border-r-2 text-start" style={{ borderColor: '#0f172a' }}>{plainText(item.description)}</div>
-                    <div className="col-span-1 p-4 border-r-2" style={{ borderColor: '#0f172a' }}>{item.pricePerUnit.toLocaleString()}</div>
+                    <div className="col-span-1 p-4 border-r-2" style={{ borderColor: '#0f172a' }}>{numOf(item.pricePerUnit).toLocaleString()}</div>
                     <div className="col-span-1 p-4 border-r-2" style={{ borderColor: '#0f172a' }}>{getItemEffectiveQty(item)}</div>
-                    <div className="col-span-2 p-4 border-r-2" style={{ borderColor: '#0f172a' }}>{item.taxPercent}%</div>
+                    <div className="col-span-2 p-4 border-r-2" style={{ borderColor: '#0f172a' }}>{plainText(item.taxPercent)}%</div>
                     <div className="col-span-2 p-4">{((getItemEffectiveQty(item) * item.pricePerUnit) * (1 + item.taxPercent / 100)).toLocaleString()}</div>
                   </div>
                 ))}
@@ -9470,7 +9470,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
               const paymentOrder = orders.find(o => o.id === decisionModal.entityId);
               let grossSum = 0;
               ((paymentOrder?.items) || []).forEach(it => grossSum += (getItemEffectiveQty(it) * (it.pricePerUnit || 0) * (1 + ((it.taxPercent || 0) / 100))));
-              const totalPaid = asList<any>(paymentOrder?.payments).reduce((s: number, p: any) => s + (isObj(p) ? (p.amount || 0) : 0), 0); // gap fix: entries that are not objects count for nothing
+              const totalPaid = asList<any>(paymentOrder?.payments).reduce((s: number, p: any) => s + (isObj(p) ? numOf(p.amount) : 0), 0); // gap fix: entries that are not objects count for nothing; second gap fix: a text amount is never added as text
               const outstanding = Math.max(0, grossSum - totalPaid);
               const pCurr = paymentOrder ? getOrderCurrency(paymentOrder) : 'L.E.';
               const displayCurr = pCurr === 'L.E.' && language === 'ar' ? 'ج.م' : pCurr;
@@ -9552,13 +9552,13 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                       </div>
                       <div className="max-h-44 overflow-y-auto divide-y divide-slate-100">
                         {prevRows.map(({ p, idx: pIdx }: any) => {
-                          const rcvNum = p.receiptNumber || `RCV-${(paymentOrder?.internalOrderNumber || '').replace(/[^\w]/g, '').slice(-6)}-${String(pIdx + 1).padStart(2, '0')}`;
+                          const rcvNum = plainText(p.receiptNumber) || `RCV-${(paymentOrder?.internalOrderNumber || '').replace(/[^\w]/g, '').slice(-6)}-${String(pIdx + 1).padStart(2, '0')}`;
                           return (
                             <div key={pIdx} className="px-4 py-2.5 flex items-center justify-between gap-3 hover:bg-slate-50/80 transition-colors">
                               <div className="flex flex-col">
                                 <span className="font-mono text-xs font-black text-blue-700">{rcvNum}</span>
                                 <span className="text-[9px] font-bold text-slate-400">
-                                  {p.date ? new Date(p.date).toLocaleDateString(language === 'ar' ? 'ar-EG' : 'en-US') : 'N/A'} {p.memo ? `• ${p.memo}` : ''}
+                                  {p.date ? new Date(p.date).toLocaleDateString(language === 'ar' ? 'ar-EG' : 'en-US') : 'N/A'} {plainText(p.memo) ? `• ${plainText(p.memo)}` : ''}
                                 </span>
                               </div>
                               <div className="flex items-center gap-3">
@@ -9963,7 +9963,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
               <div className="mt-8 pt-8 border-t border-slate-100 flex justify-between items-center text-[10px] font-black uppercase tracking-widest text-slate-400">
                 <div className="flex items-center gap-2">
                   <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
-                  {language === 'ar' ? 'إجمالي المقبوضات:' : 'Total Received:'} {asList<any>(viewPaymentsOrder.payments).reduce((s, p) => s + (isObj(p) ? p.amount : 0), 0).toLocaleString()} {getOrderCurrency(viewPaymentsOrder) === 'L.E.' && language === 'ar' ? 'ج.م' : getOrderCurrency(viewPaymentsOrder)}
+                  {language === 'ar' ? 'إجمالي المقبوضات:' : 'Total Received:'} {asList<any>(viewPaymentsOrder.payments).reduce((s, p) => s + (isObj(p) ? numOf(p.amount) : 0), 0).toLocaleString()} {getOrderCurrency(viewPaymentsOrder) === 'L.E.' && language === 'ar' ? 'ج.م' : getOrderCurrency(viewPaymentsOrder)}
                 </div>
                 <button onClick={() => setViewPaymentsOrder(null)} className="px-8 py-3 bg-slate-900 text-white rounded-xl hover:bg-black transition-all">{t("common.close") || (language === 'ar' ? 'إغلاق' : "Close")}</button>
               </div>

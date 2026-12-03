@@ -29,7 +29,7 @@ import { Login } from './components/Login';
 
 import { dataService } from './services/dataService';
 import { AppConfig, OrderStatus, CustomerOrder, AIProvider, User, UserRole, UserGroup, DEFAULT_CURRENCY, AdminSandboxInfo } from './types';
-import { getItemEffectiveQty, getOrderCurrency, objList, plainText } from './utils';
+import { getItemEffectiveQty, getOrderCurrency, objList, plainText, numOf } from './utils';
 
 // Backend handles threshold calculation (isOverdue flag)
 
@@ -297,13 +297,13 @@ const App: React.FC = () => {
         objList<any>(o.items).forEach(it => { // line-description fix: odd stored lines and components read safely
           blanketRevenueByCurrency[orderCurrency] = (blanketRevenueByCurrency[orderCurrency] || 0) + (getItemEffectiveQty(it) * it.pricePerUnit);
           blanketMarginRevenue += getItemEffectiveQty(it) * it.pricePerUnit * convRate;
-          objList<any>(it.components).forEach(c => blanketCost += ((c.quantity || 0) * (c.unitCost || 0)));
+          objList<any>(it.components).forEach(c => blanketCost += (numOf(c.quantity) * numOf(c.unitCost))); // second gap fix: text figures read as numbers or 0 (no NaN margin)
         });
       } else {
         objList<any>(o.items).forEach(it => {
           revenueByCurrency[orderCurrency] = (revenueByCurrency[orderCurrency] || 0) + (getItemEffectiveQty(it) * it.pricePerUnit);
           marginRevenue += getItemEffectiveQty(it) * it.pricePerUnit * convRate;
-          objList<any>(it.components).forEach(c => totalCost += ((c.quantity || 0) * (c.unitCost || 0)));
+          objList<any>(it.components).forEach(c => totalCost += (numOf(c.quantity) * numOf(c.unitCost)));
         });
       }
     });
@@ -495,7 +495,7 @@ const App: React.FC = () => {
           if (!supplierName || comp.status === 'CANCELLED') return;
           const prevSupplier = supplierSummaryMap.get(supplierName) || { components: 0, spendByCurrency: {} as Record<string, number> };
           const prevSpend = prevSupplier.spendByCurrency[orderCurrency] || 0;
-          const compNet = (comp.quantity || 0) * (comp.unitCost || 0);
+          const compNet = numOf(comp.quantity) * numOf(comp.unitCost);
           prevSupplier.spendByCurrency[orderCurrency] = prevSpend + compNet + compNet * ((comp.taxPercent ?? 14) / 100);
           prevSupplier.components += 1;
           supplierSummaryMap.set(supplierName, prevSupplier);
