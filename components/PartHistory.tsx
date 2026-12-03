@@ -206,23 +206,23 @@ export const PartHistory: React.FC<PartHistoryProps> = ({ orders, suppliers }) =
                         // Detail fields
                         customerName: isStockOrder ? (isAr ? 'طلب مخزن' : 'Internal Stock') : (order.customerName || ''),
                         poNumber: plainText(comp.poNumber),
-                        status: partStatus,
-                        cancellationReason: comp.cancellationReason,
-                        revertReason: comp.revertReason,
+                        status: plainText(partStatus), // raw-render sweep: every shown field of a part row is stored text (or number) only
+                        cancellationReason: plainText(comp.cancellationReason),
+                        revertReason: plainText(comp.revertReason),
                         lastAction: comp.lastAction,
-                        lastActionComment: comp.lastActionComment,
-                        cancelledPoNumber: comp.cancelledPoNumber,
-                        revertedPoNumber: comp.revertedPoNumber,
+                        lastActionComment: plainText(comp.lastActionComment),
+                        cancelledPoNumber: plainText(comp.cancelledPoNumber),
+                        revertedPoNumber: plainText(comp.revertedPoNumber),
                         itemDescription: plainText(item.description),
-                        rfpId: comp.rfpId || '',
-                        awardId: comp.awardId || '',
-                        sendPoId: comp.sendPoId || '',
+                        rfpId: plainText(comp.rfpId),
+                        awardId: plainText(comp.awardId),
+                        sendPoId: plainText(comp.sendPoId),
                         statusUpdatedAt: comp.statusUpdatedAt || '',
                         procurementStartedAt: comp.procurementStartedAt || '',
-                        source: comp.source || '',
-                        productionType: item.productionType || 'MANUFACTURING',
+                        source: plainText(comp.source),
+                        productionType: plainText(item.productionType) || 'MANUFACTURING',
                         isStockOrder,
-                        allocatedFromStockOrderRef: comp.allocatedFromStockOrderRef,
+                        allocatedFromStockOrderRef: plainText(comp.allocatedFromStockOrderRef),
                         orderLogs: objList<any>(order.logs).filter(l =>
                             lowerText(l.message).includes(lowerText(comp.description).substring(0, 15)) ||
                             lowerText(l.message).includes(lowerText(comp.componentNumber)) || // second gap fix: a component number that is not text no longer throws
@@ -233,11 +233,11 @@ export const PartHistory: React.FC<PartHistoryProps> = ({ orders, suppliers }) =
                             lowerText(l.message).includes('cancel') ||
                             lowerText(l.message).includes('revert')
                         ),
-                        replacementHistory: comp.replacementHistory || [],
-                        contractNumber: comp.contractNumber || '',
-                        contractDuration: comp.contractDuration || '',
+                        replacementHistory: objList<any>(comp.replacementHistory).map(h => ({ ...h, remainingDuration: plainText(h.remainingDuration), reason: plainText(h.reason) })),
+                        contractNumber: plainText(comp.contractNumber),
+                        contractDuration: plainText(comp.contractDuration),
                         contractStartDate: comp.contractStartDate || '',
-                        scopeOfWork: comp.scopeOfWork || '',
+                        scopeOfWork: plainText(comp.scopeOfWork),
                     });
                 });
             });

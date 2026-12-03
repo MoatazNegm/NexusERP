@@ -349,7 +349,7 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
       const contract = (order.contractId || order.blanketContractId || '').toLowerCase();
       const project = (order.projectName || '').toLowerCase();
       if (internalRef.includes(q) || poRef.includes(q) || customer.includes(q) || contract.includes(q) || project.includes(q)) return true;
-      for (const item of (order.items || [])) {
+      for (const item of objList<any>(order.items)) {
         if (lowerText(item.description).includes(q)) return true;
       }
       return false;
@@ -420,15 +420,15 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
       const lineCountStr = `${order.items?.length || 0} pos`;
       if (lineCountStr.includes(q) || String(order.items?.length || 0) === q) return true;
 
-      for (const item of (order.items || [])) {
+      for (const item of objList<any>(order.items)) {
         if (lowerText(item.description).includes(q)) return true;
-        if ((item.unit || '').toLowerCase().includes(q)) return true;
+        if (lowerText(item.unit).includes(q)) return true; // search gap fix: a stored non-text value never stops the search
         if (String(item.quantity).includes(q)) return true;
         if (String(item.pricePerUnit).includes(q)) return true;
-        for (const comp of (item.components || [])) {
+        for (const comp of objList<any>(item.components)) {
           if (lowerText(comp.description).includes(q)) return true;
-          if ((comp.componentNumber || '').toLowerCase().includes(q)) return true;
-          if ((comp.source || '').toLowerCase().includes(q)) return true;
+          if (lowerText(comp.componentNumber).includes(q)) return true;
+          if (lowerText(comp.source).includes(q)) return true;
         }
       }
 

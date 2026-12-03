@@ -222,7 +222,7 @@ export const FactoryModule: React.FC<FactoryModuleProps> = ({ config, refreshKey
                                           disabled={processingId === compInputKey || actualStock <= 0}
                                           className="w-20 px-2 py-1 bg-slate-50 border border-slate-200 rounded text-xs font-black text-right focus:border-blue-500 outline-none disabled:opacity-50"
                                         />
-                                        <span className="text-[9px] text-slate-400 font-sans w-6">{comp.unit || 'pcs'}</span>
+                                        <span className="text-[9px] text-slate-400 font-sans w-6">{plainText(comp.unit) || 'pcs'}</span>
                                         <button
                                           onClick={() => handleConsumeComponent(o.id, item.id, comp.id!)}
                                           disabled={processingId === compInputKey || !mfgCompInputs[compInputKey]}

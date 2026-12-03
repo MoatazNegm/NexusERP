@@ -62,7 +62,8 @@ export const SystemLogs: React.FC<{ refreshKey?: number }> = ({ refreshKey }) =>
       // Line-description fix: every stored log list is read through objList (not a list -> none, null entry -> skipped) and the
       // shown fields of an entry are text (a stored value that is not text shows as ''); a line description that is not text shows as ''.
       // This list is for display only; nothing is written back.
-      const logsOf = (v: unknown): LogEntry[] => objList<any>(v).map((l: any) => ({ ...l, user: plainText(l.user), message: plainText(l.message), status: plainText(l.status), nextStep: plainText(l.nextStep) }));
+      // Search gap fix: the reference fields an entry may carry itself are text too (they are shown and searched).
+      const logsOf = (v: unknown): LogEntry[] => objList<any>(v).map((l: any) => ({ ...l, user: plainText(l.user), message: plainText(l.message), status: plainText(l.status), nextStep: plainText(l.nextStep), itemId: plainText(l.itemId), itemRef: plainText(l.itemRef), compRef: plainText(l.compRef), entityName: plainText(l.entityName) }));
 
       const getUserInfo = (username?: string) => {
          const userObj = users.find(u => u.username === username);

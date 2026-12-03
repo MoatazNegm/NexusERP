@@ -1073,7 +1073,7 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
           amount: paymentLE(p, rateP), // L.E. (exact amountLE of a payment entered in L.E., round 5 item 4)
           description: `Payment: ${o.customerName}`,
           category: o.internalOrderNumber,
-          user: p.user || 'System',
+          user: plainText(p.user) || 'System',
           source: 'Customer',
           // R39: a cash payment shows the cash box / bank it came into (a wallet transfer moves no cash)
           ...(isTransferP ? {} : { toAccount: shownCashSides(maList, { toAccount: 'Cash / Bank' }, ledgerRowMoneyAccount(maList, p, null), isArR39).toAccount, moneyAccountR39: ledgerRowMoneyAccount(maList, p, null) }),
@@ -2586,7 +2586,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
       (o.items || []).forEach(it => {
         (it.components || []).forEach(c => {
           if (!c.supplierId && !c.supplierName) return;
-          const sKey = (c.supplierId || c.supplierName || 'unknown').toLowerCase();
+          const sKey = lowerText(c.supplierId) || lowerText(c.supplierName) || 'unknown';
           if (!compBySupplier[sKey]) {
             compBySupplier[sKey] = { totalCommitted: 0, totalDelivered: 0, inputTax: 0, compCount: 0 };
           }
@@ -3421,17 +3421,14 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
         if (lowerText(item.description).includes(q)) return true;
         for (const comp of (item.components || [])) {
           if (lowerText(comp.description).includes(q)) return true;
-          if ((comp.componentNumber || '').toLowerCase().includes(q)) return true;
-          if ((comp.poNumber || '').toLowerCase().includes(q)) return true;
-          if ((comp.supplierPartNumber || '').toLowerCase().includes(q)) return true;
-          if ((comp.supplierName || '').toLowerCase().includes(q)) return true;
-          if ((comp.partNumber || '').toLowerCase().includes(q)) return true;
-          if ((comp.supplierPartNumber || '').toLowerCase().includes(q)) return true;
-          if ((comp.supplierName || '').toLowerCase().includes(q)) return true;
-          if ((comp.poNumber || '').toLowerCase().includes(q)) return true;
-          if ((comp.partNumber || '').toLowerCase().includes(q)) return true;
-          if ((comp.rfpId || '').toLowerCase().includes(q)) return true;
-          if ((comp.awardId || '').toLowerCase().includes(q)) return true;
+          // search gap fix: a stored non-text value in a line field never stops the search
+          if (lowerText(comp.componentNumber).includes(q)) return true;
+          if (lowerText(comp.poNumber).includes(q)) return true;
+          if (lowerText(comp.supplierPartNumber).includes(q)) return true;
+          if (lowerText(comp.supplierName).includes(q)) return true;
+          if (lowerText(comp.partNumber).includes(q)) return true;
+          if (lowerText(comp.rfpId).includes(q)) return true;
+          if (lowerText(comp.awardId).includes(q)) return true;
         }
       }
       return false;
@@ -3629,11 +3626,12 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
         if (lowerText(item.description).includes(q)) return true;
         for (const comp of (item.components || [])) {
           if (lowerText(comp.description).includes(q)) return true;
-          if ((comp.componentNumber || '').toLowerCase().includes(q)) return true;
-          if ((comp.poNumber || '').toLowerCase().includes(q)) return true;
-          if ((comp.supplierPartNumber || '').toLowerCase().includes(q)) return true;
-          if ((comp.supplierName || '').toLowerCase().includes(q)) return true;
-          if ((comp.partNumber || '').toLowerCase().includes(q)) return true;
+          // search gap fix, as in the first order search above
+          if (lowerText(comp.componentNumber).includes(q)) return true;
+          if (lowerText(comp.poNumber).includes(q)) return true;
+          if (lowerText(comp.supplierPartNumber).includes(q)) return true;
+          if (lowerText(comp.supplierName).includes(q)) return true;
+          if (lowerText(comp.partNumber).includes(q)) return true;
         }
       }
 
@@ -4082,7 +4080,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
           pdf.addImage(imgData, 'PNG', 0, 0, imgWidth, imgHeight);
         }
         const safeOrderNum = (paymentInvoiceData.order?.internalOrderNumber || 'Order').replace(/[^\w-]/g, '_');
-        const safeReceiptNum = (paymentInvoiceData.receiptNumber || 'Receipt').replace(/[^\w-]/g, '_');
+        const safeReceiptNum = (plainText(paymentInvoiceData.receiptNumber) || 'Receipt').replace(/[^\w-]/g, '_');
         pdf.save(`Receipt-${safeOrderNum}-${safeReceiptNum}.pdf`);
       } catch (e) {
         console.error('Payment Invoice PDF failed:', e);
@@ -6674,7 +6672,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                             }).map((c: any, ci: number) => (
                               <tr key={ci} className="hover:bg-slate-50 transition-colors group">
                                 <td className="px-6 py-4">
-                                  <div className="font-mono font-black text-blue-600 text-xs uppercase">{c.poNumber || 'N/A'}</div>
+                                  <div className="font-mono font-black text-blue-600 text-xs uppercase">{plainText(c.poNumber) || 'N/A'}</div>
                                   <div className="text-[8px] font-bold text-slate-400 mt-0.5 uppercase tracking-tighter">{plainText(c.orderNumber)}</div>
                                 </td>
                                 <td className="px-6 py-4">
@@ -8039,7 +8037,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                                                   </td>
                                                   <td className="px-5 py-3">
                                                     <span className="font-bold text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded border border-indigo-100">
-                                                      {c.supplierName || (language === 'ar' ? 'غير محدد' : 'Unknown')}
+                                                      {plainText(c.supplierName) || (language === 'ar' ? 'غير محدد' : 'Unknown')}
                                                     </span>
                                                   </td>
                                                   <td className="px-5 py-3 text-center font-mono">
@@ -9004,10 +9002,11 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                               {accountsOf(entry) && <div className="text-xs font-bold text-blue-700 mb-1 break-words" data-testid="history-accounts">{accountsOf(entry)}</div>}
                               <div className="text-sm text-slate-700 font-medium leading-relaxed mb-1 break-words">{plainText(entry.description)}</div>
                               {reviewOf(entry) && <div className="text-xs font-black text-amber-700 mb-1 break-words" data-testid="history-row-review"><i className="fa-solid fa-triangle-exclamation"></i> {reviewOf(entry)}</div>}
-                              {entry.reason && <div className="text-xs font-bold text-rose-700 mb-2 break-words" data-testid="history-reason">{isAr ? 'السبب:' : 'Reason:'} {entry.reason}</div>}
-                              {entry.reference && (
+                              {/* blank page fix: reason, reference and user come from stored order payment, void and log entries; never rendered raw */}
+                              {plainText(entry.reason) && <div className="text-xs font-bold text-rose-700 mb-2 break-words" data-testid="history-reason">{isAr ? 'السبب:' : 'Reason:'} {plainText(entry.reason)}</div>}
+                              {plainText(entry.reference) && (
                                 <div className="text-xs font-bold text-emerald-600 uppercase tracking-widest bg-emerald-50 px-3 py-1 rounded-lg inline-block">
-                                  {isPayment || entry.type === 'PAYMENT_VOID' ? (language === 'ar' ? 'إيصال:' : 'Receipt:') : (isAr ? 'مرجع:' : 'Ref:')} {entry.reference}
+                                  {isPayment || entry.type === 'PAYMENT_VOID' ? (language === 'ar' ? 'إيصال:' : 'Receipt:') : (isAr ? 'مرجع:' : 'Ref:')} {plainText(entry.reference)}
                                 </div>
                               )}
                             </div>
@@ -9017,7 +9016,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                                   {/* R38 B11 (row 79): an entry with no readable date (an older API-made ledger entry) shows '-', never "Invalid Date" */}
                                   {(() => { const dt = entry.timestamp ? new Date(entry.timestamp) : null; return dt && !Number.isNaN(dt.getTime()) ? dt.toLocaleString(language === 'ar' ? 'ar-EG' : 'en-US') : '-'; })()}
                                 </div>
-                                <div className="text-xs font-bold text-slate-600 mt-1">{entry.user}</div>
+                                <div className="text-xs font-bold text-slate-600 mt-1">{plainText(entry.user)}</div>
                               </div>
                               {/* Only the receipt download for payment entries - no other operational buttons */}
                               {receiptPay && order && (
@@ -9377,7 +9376,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                                       <span>{plainText(item.description)}</span>
                                     </div>
                                     <div className="text-[10px] font-bold text-slate-400 mt-0.5 ml-7">
-                                      {language === 'ar' ? 'المطلوب:' : 'Requested:'} {plainText(item.quantity)} {plainText(item.unit) || (language === 'ar' ? 'قطعة' : 'pcs')} · {language === 'ar' ? 'الإنتاج:' : 'Production:'} {item.productionType || 'MANUFACTURING'}
+                                      {language === 'ar' ? 'المطلوب:' : 'Requested:'} {plainText(item.quantity)} {plainText(item.unit) || (language === 'ar' ? 'قطعة' : 'pcs')} · {language === 'ar' ? 'الإنتاج:' : 'Production:'} {plainText(item.productionType) || 'MANUFACTURING'}
                                     </div>
                                   </div>
                                 </div>
@@ -9413,7 +9412,8 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                                           const unreceivedQty = Math.max(0, remainingQty - receivedInStockQty);
                                           const inTransitVal = cat === 'in_transition' ? unreceivedQty * unitCost : 0;
                                           const notOrderedVal = cat === 'not_ordered' ? unreceivedQty * unitCost : 0;
-                                          const partNum = comp.supplierPartNumber || comp.componentNumber || '—';
+                                          // blank page fix: a stored non-text value in a line field is never rendered raw
+                                          const partNum = plainText(comp.supplierPartNumber) || plainText(comp.componentNumber) || '—';
 
                                           return (
                                             <tr key={comp.id || compIdx} className="hover:bg-slate-50">
@@ -9432,15 +9432,15 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                                                   </span>
                                                 ) : (
                                                   <span className="px-2 py-0.5 rounded-full text-[8px] font-black uppercase inline-flex items-center gap-1 bg-amber-100 text-amber-800 border border-amber-200">
-                                                    <i className="fa-solid fa-clock-rotate-left text-amber-600"></i> {language === 'ar' ? 'لم يُطلب' : 'Not Ordered'} ({comp.status || 'NEW'})
+                                                    <i className="fa-solid fa-clock-rotate-left text-amber-600"></i> {language === 'ar' ? 'لم يُطلب' : 'Not Ordered'} ({plainText(comp.status) || 'NEW'})
                                                   </span>
                                                 )}
                                               </td>
                                               <td className="py-2.5 pr-4 text-slate-600 font-bold">
-                                                {comp.supplierName || '—'}
+                                                {plainText(comp.supplierName) || '—'}
                                               </td>
                                               <td className="py-2.5 pr-4 text-right font-bold text-slate-700">
-                                                <div>{remainingQty} {comp.unit || (language === 'ar' ? 'قطعة' : 'pcs')}</div>
+                                                <div>{remainingQty} {plainText(comp.unit) || (language === 'ar' ? 'قطعة' : 'pcs')}</div>
                                                 {allocatedQty > 0 && (
                                                   <div className="text-[8px] text-teal-600 font-bold tracking-tight">
                                                     {language === 'ar' ? `(${allocatedQty} مخصص لأوامر شراء)` : `(${allocatedQty} allocated to POs)`}
@@ -9481,7 +9481,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                                                       </div>
                                                     ) : (
                                                       <div className="text-[8px] font-bold text-amber-600 uppercase tracking-tight">
-                                                        {language === 'ar' ? 'لم يُطلب' : 'Not Ordered'} ({comp.status || 'NEW'})
+                                                        {language === 'ar' ? 'لم يُطلب' : 'Not Ordered'} ({plainText(comp.status) || 'NEW'})
                                                       </div>
                                                     )}
                                                   </>

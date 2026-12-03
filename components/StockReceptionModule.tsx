@@ -79,18 +79,18 @@ export const StockReceptionModule: React.FC<StockReceptionModuleProps> = ({ curr
     const terms = q.split(/\s+/).filter(Boolean);
 
     return transitComponents.filter(r => {
-      const supplierName = (supplierMap.get(r.comp.supplierId || '') || r.comp.supplierName || '').toLowerCase();
+      const supplierName = lowerText(supplierMap.get(r.comp.supplierId || '') || r.comp.supplierName); // search gap fix: a stored non-text value never stops the search
       const compDesc = lowerText(r.comp.description); // blank page gap fix: stored text only
-      const compNum = (r.comp.componentNumber || '').toLowerCase();
-      const supplierPartNum = (r.comp.supplierPartNumber || '').toLowerCase();
+      const compNum = lowerText(r.comp.componentNumber);
+      const supplierPartNum = lowerText(r.comp.supplierPartNumber);
       const itemDesc = lowerText(r.item?.description);
-      const itemNum = (r.item?.orderNumber || '').toLowerCase();
+      const itemNum = lowerText(r.item?.orderNumber);
       const internalOrderNum = (r.order.internalOrderNumber || '').toLowerCase();
       const customerPo = (r.order.customerReferenceNumber || '').toLowerCase();
-      const compPo = (r.comp.poNumber || '').toLowerCase();
+      const compPo = lowerText(r.comp.poNumber);
       const customerName = (r.order.customerName || '').toLowerCase();
       const qtyStr = String(r.comp.quantity ?? '');
-      const unitStr = (r.comp.unit || '').toLowerCase();
+      const unitStr = lowerText(r.comp.unit);
       const qtyWithUnit = `${qtyStr} ${unitStr}`.toLowerCase();
 
       const poType = getOrderPoType(r.order, r.item, r.comp);
@@ -242,7 +242,7 @@ export const StockReceptionModule: React.FC<StockReceptionModuleProps> = ({ curr
                 return (
                   <tr key={comp.id} className={`hover:bg-slate-50 transition-colors group ${orderLocked ? 'opacity-70 grayscale-[0.5]' : ''}`}>
                     <td className="px-6 py-4">
-                      <div className="font-mono text-[10px] text-blue-600 font-black">{comp.componentNumber || '-'}</div>
+                      <div className="font-mono text-[10px] text-blue-600 font-black">{plainText(comp.componentNumber) || '-'}</div>
                     </td>
                     <td className="px-6 py-4">
                       <div className="font-mono text-xs font-black text-blue-600">

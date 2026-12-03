@@ -820,9 +820,9 @@ const ItemStockCardModal: React.FC<{
                           <span className="text-[10px] font-mono font-bold text-slate-500">
                             {formatDate(m.date)}
                           </span>
-                          {m.user && (
+                          {plainText(m.user) && (
                             <span className="text-[9px] font-bold text-slate-500 bg-white px-1.5 py-0.5 rounded border border-slate-200">
-                              {t('inventory.stockCard.byUser')}: {getMovementUser(m.user)}
+                              {t('inventory.stockCard.byUser')}: {getMovementUser(plainText(m.user))}
                             </span>
                           )}
                         </div>
@@ -983,18 +983,18 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
 
     return transitComponents.filter(r => {
       const supplier = suppliers.find(s => s.id === r.comp.supplierId);
-      const supplierName = (supplier?.name || r.comp.supplierName || '').toLowerCase();
+      const supplierName = lowerText(supplier?.name || r.comp.supplierName); // search gap fix: a stored non-text value never stops the search
       const compDesc = lowerText(r.comp.description); // gap fix: stored text only
-      const compNum = (r.comp.componentNumber || '').toLowerCase();
-      const supplierPartNum = (r.comp.supplierPartNumber || '').toLowerCase();
+      const compNum = lowerText(r.comp.componentNumber);
+      const supplierPartNum = lowerText(r.comp.supplierPartNumber);
       const itemDesc = lowerText(r.item?.description);
-      const itemNum = (r.item?.orderNumber || '').toLowerCase();
+      const itemNum = lowerText(r.item?.orderNumber);
       const internalOrderNum = (r.order.internalOrderNumber || '').toLowerCase();
       const customerPo = (r.order.customerReferenceNumber || '').toLowerCase();
-      const compPo = (r.comp.poNumber || '').toLowerCase();
+      const compPo = lowerText(r.comp.poNumber);
       const customerName = (r.order.customerName || '').toLowerCase();
       const qtyStr = String(r.comp.quantity ?? '');
-      const unitStr = (r.comp.unit || '').toLowerCase();
+      const unitStr = lowerText(r.comp.unit);
       const qtyWithUnit = `${qtyStr} ${unitStr}`.toLowerCase();
       const rcvdQtyStr = String(r.comp.receivedQty ?? '');
 
@@ -2121,7 +2121,7 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
                               </span>
                               <span>&bull;</span>
                               <span>
-                                <span className="text-slate-400 font-normal">{t('inventory.labels.orderTarget')}:</span> <strong className="text-slate-800">{p.target.toLocaleString()} {p.item.unit}</strong>
+                                <span className="text-slate-400 font-normal">{t('inventory.labels.orderTarget')}:</span> <strong className="text-slate-800">{p.target.toLocaleString()} {plainText(p.item.unit)}</strong>
                               </span>
                             </div>
                           </div>
@@ -2137,7 +2137,7 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
                                 <span>{Math.round(Math.min(100, (p.hubQty / (p.target || 1)) * 100))}%</span>
                               </div>
                               <div className="text-sm font-black text-emerald-700 font-mono">
-                                {p.hubQty.toLocaleString()} <span className="text-xs font-bold text-emerald-600">{p.item.unit}</span>
+                                {p.hubQty.toLocaleString()} <span className="text-xs font-bold text-emerald-600">{plainText(p.item.unit)}</span>
                               </div>
                               <div className="w-full bg-emerald-200/70 rounded-full h-1 mt-1 overflow-hidden">
                                 <div
@@ -2156,7 +2156,7 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
                                 {totalVal.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} {isAr ? 'ج.م.' : 'L.E.'}
                               </div>
                               <div className="text-[8px] font-bold text-slate-400">
-                                @ {unitVal.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} {isAr ? 'ج.م.' : 'L.E.'} / {p.item.unit}
+                                @ {unitVal.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} {isAr ? 'ج.م.' : 'L.E.'} / {plainText(p.item.unit)}
                               </div>
                             </div>
 
@@ -2239,8 +2239,8 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
                       );
                     }
                   },
-                  { key: 'lineItem', label: t('inventory.labels.productItem'), headerClassName: 'px-8 py-4 text-white', sortValue: r => plainText(r.item.description), render: r => (<><div className="font-bold text-slate-700 text-xs">{plainText(r.item.description)}</div><div className="text-[9px] text-slate-400 mt-0.5">{t('inventory.labels.orderQty')}: {r.target} {r.item.unit}</div></>) },
-                  { key: 'inHub', label: t('inventory.labels.inProductStock'), headerClassName: 'px-8 py-4 text-white text-center', cellClassName: 'px-8 py-6 text-center', sortValue: r => r.hubQty, render: r => (<><div className="font-black text-emerald-600 text-sm">{r.hubQty.toLocaleString()}</div><div className="text-[9px] text-slate-400">{r.item.unit}</div></>) },
+                  { key: 'lineItem', label: t('inventory.labels.productItem'), headerClassName: 'px-8 py-4 text-white', sortValue: r => plainText(r.item.description), render: r => (<><div className="font-bold text-slate-700 text-xs">{plainText(r.item.description)}</div><div className="text-[9px] text-slate-400 mt-0.5">{t('inventory.labels.orderQty')}: {r.target} {plainText(r.item.unit)}</div></>) },
+                  { key: 'inHub', label: t('inventory.labels.inProductStock'), headerClassName: 'px-8 py-4 text-white text-center', cellClassName: 'px-8 py-6 text-center', sortValue: r => r.hubQty, render: r => (<><div className="font-black text-emerald-600 text-sm">{r.hubQty.toLocaleString()}</div><div className="text-[9px] text-slate-400">{plainText(r.item.unit)}</div></>) },
                   {
                     key: 'mfdTarget',
                     label: t('inventory.labels.fulfillmentTarget'),
@@ -2690,7 +2690,7 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
                     <div className="font-bold text-slate-700 text-xs">{plainText(r.comp.description)}</div>
                     {(r.comp.componentNumber || r.comp.supplierPartNumber) && (
                       <div className="text-[9px] font-mono text-slate-400 mt-0.5">
-                        {t('inventory.labels.part')}: {r.comp.componentNumber || r.comp.supplierPartNumber}
+                        {t('inventory.labels.part')}: {plainText(r.comp.componentNumber) || plainText(r.comp.supplierPartNumber)}
                       </div>
                     )}
                   </>
@@ -2705,11 +2705,11 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
                 render: r => (
                   <>
                     <span className="font-black text-slate-900 text-xs">
-                      {r.comp.quantity} <span className="text-slate-400 font-bold">{r.comp.unit}</span>
+                      {plainText(r.comp.quantity)} <span className="text-slate-400 font-bold">{plainText(r.comp.unit)}</span>
                     </span>
                     {(r.comp.receivedQty || 0) > 0 && (
                       <div className="text-[9px] font-bold text-emerald-600 mt-0.5">
-                        {isAr ? 'المستلم:' : 'Rcvd:'} {r.comp.receivedQty} {r.comp.unit}
+                        {isAr ? 'المستلم:' : 'Rcvd:'} {plainText(r.comp.receivedQty)} {plainText(r.comp.unit)}
                       </div>
                     )}
                   </>
@@ -2780,10 +2780,10 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
                     );
                   }
                 },
-                { key: 'lineItem', label: isAr ? 'بند الطلب' : 'Line Item', headerClassName: 'px-8 py-4 text-white', sortValue: r => plainText(r.item.description), render: r => (<><div className="font-bold text-slate-700 text-xs">{plainText(r.item.description)}</div><div className="text-[9px] text-slate-400 mt-0.5">{isAr ? 'الهدف:' : 'Target:'} {getItemEffectiveQty(r.item)} {r.item.unit}</div></>) },
-                { key: 'manufactured', label: isAr ? 'المصنّع' : 'Manufactured', headerClassName: 'px-8 py-4 text-white text-center', cellClassName: 'px-8 py-6 text-center', sortValue: r => r.mfd, render: r => (<><div className="font-black text-blue-600 text-sm">{r.mfd.toLocaleString()}</div><div className="text-[9px] text-slate-400">{r.item.unit}</div></>) },
-                { key: 'inHub', label: isAr ? 'في المركز' : 'In Hub', headerClassName: 'px-8 py-4 text-white text-center', cellClassName: 'px-8 py-6 text-center', sortValue: r => r.hub, render: r => (<><div className="font-black text-emerald-600 text-sm">{r.hub.toLocaleString()}</div><div className="text-[9px] text-slate-400">{r.item.unit}</div></>) },
-                { key: 'readyIntake', label: isAr ? 'جاهز للاستلام' : 'Ready for Intake', headerClassName: 'px-8 py-4 text-white text-center', cellClassName: 'px-8 py-6 text-center', sortValue: r => r.readyForIntake, render: r => (<><div className="font-black text-amber-600 text-sm">{r.readyForIntake.toLocaleString()}</div><div className="text-[9px] text-slate-400">{r.item.unit}</div></>) },
+                { key: 'lineItem', label: isAr ? 'بند الطلب' : 'Line Item', headerClassName: 'px-8 py-4 text-white', sortValue: r => plainText(r.item.description), render: r => (<><div className="font-bold text-slate-700 text-xs">{plainText(r.item.description)}</div><div className="text-[9px] text-slate-400 mt-0.5">{isAr ? 'الهدف:' : 'Target:'} {getItemEffectiveQty(r.item)} {plainText(r.item.unit)}</div></>) },
+                { key: 'manufactured', label: isAr ? 'المصنّع' : 'Manufactured', headerClassName: 'px-8 py-4 text-white text-center', cellClassName: 'px-8 py-6 text-center', sortValue: r => r.mfd, render: r => (<><div className="font-black text-blue-600 text-sm">{r.mfd.toLocaleString()}</div><div className="text-[9px] text-slate-400">{plainText(r.item.unit)}</div></>) },
+                { key: 'inHub', label: isAr ? 'في المركز' : 'In Hub', headerClassName: 'px-8 py-4 text-white text-center', cellClassName: 'px-8 py-6 text-center', sortValue: r => r.hub, render: r => (<><div className="font-black text-emerald-600 text-sm">{r.hub.toLocaleString()}</div><div className="text-[9px] text-slate-400">{plainText(r.item.unit)}</div></>) },
+                { key: 'readyIntake', label: isAr ? 'جاهز للاستلام' : 'Ready for Intake', headerClassName: 'px-8 py-4 text-white text-center', cellClassName: 'px-8 py-6 text-center', sortValue: r => r.readyForIntake, render: r => (<><div className="font-black text-amber-600 text-sm">{r.readyForIntake.toLocaleString()}</div><div className="text-[9px] text-slate-400">{plainText(r.item.unit)}</div></>) },
                 { key: 'sla', label: isAr ? 'اتفاقية مستوى الخدمة' : 'SLA', headerClassName: 'px-8 py-4 text-white', sortable: false, render: r => <ThresholdTimer order={r.order} limitHrs={config.settings.transitToHubLimitHrs} /> },
                 {
                   key: 'action', label: t('inventory.labels.action'), headerClassName: `px-8 py-4 text-white ${isAr ? 'text-left' : 'text-right'}`, cellClassName: `px-8 py-6 ${isAr ? 'text-left' : 'text-right'}`, sortable: false, render: r => (
@@ -2871,7 +2871,7 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
                           return (
                             <div key={i.id} className="flex items-center justify-between gap-3 bg-white/50 p-1.5 rounded-lg border border-slate-100/50">
                               <span className="text-[10px] font-bold text-slate-600 truncate max-w-[120px]">{plainText(i.description)}</span>
-                              <span className="px-2 py-0.5 bg-sky-100 text-sky-700 text-[9px] font-black rounded-full whitespace-nowrap">{max} {i.unit}</span>
+                              <span className="px-2 py-0.5 bg-sky-100 text-sky-700 text-[9px] font-black rounded-full whitespace-nowrap">{max} {plainText(i.unit)}</span>
                             </div>
                           );
                         })}

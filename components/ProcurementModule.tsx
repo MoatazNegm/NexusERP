@@ -2614,10 +2614,10 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                                 <div style={{ padding: '12px 8px', borderRight: '1px solid #0f172a', fontFamily: 'monospace', fontWeight: 600, color: '#94a3b8' }}>{idx + 1}</div>
                                 <div style={{ padding: '12px 8px', borderRight: '1px solid #0f172a', textAlign: 'left' }}>
                                   <div style={{ fontWeight: 900, fontSize: '12px', marginBottom: '4px' }}>{plainText(comp.description)}</div>
-                                  <div style={{ fontSize: '11px', fontWeight: 600, color: '#64748b' }}>{comp.scopeOfWork || ''}</div>
+                                  <div style={{ fontSize: '11px', fontWeight: 600, color: '#64748b' }}>{plainText(comp.scopeOfWork)}</div>
                                 </div>
-                                <div style={{ padding: '12px 8px', borderRight: '1px solid #0f172a', fontFamily: 'monospace', fontWeight: 900, color: '#1e40af', fontSize: '12px' }}>{comp.contractNumber || 'TBD'}</div>
-                                <div style={{ padding: '12px 8px', borderRight: '1px solid #0f172a', fontWeight: 700, color: '#7c3aed' }}>{comp.contractDuration || '-'}</div>
+                                <div style={{ padding: '12px 8px', borderRight: '1px solid #0f172a', fontFamily: 'monospace', fontWeight: 900, color: '#1e40af', fontSize: '12px' }}>{plainText(comp.contractNumber) || 'TBD'}</div>
+                                <div style={{ padding: '12px 8px', borderRight: '1px solid #0f172a', fontWeight: 700, color: '#7c3aed' }}>{plainText(comp.contractDuration) || '-'}</div>
                                 <div style={{ padding: '12px 8px', fontWeight: 900 }}>{plainText(comp.quantity)} {plainText(comp.unit)}</div>
                               </div>
                             ))
@@ -2629,10 +2629,10 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                                   <div style={{ padding: '12px 8px', borderRight: '1px solid #0f172a', fontFamily: 'monospace', fontWeight: 600, color: '#94a3b8' }}>{idx + 1}</div>
                                   <div style={{ padding: '12px 8px', borderRight: '1px solid #0f172a', textAlign: 'left' }}>
                                     <div style={{ fontWeight: 900, fontSize: '12px', marginBottom: '4px' }}>{plainText(comp.description)}</div>
-                                    <div style={{ fontSize: '11px', fontWeight: 600, color: '#64748b' }}>{comp.scopeOfWork || ''}</div>
+                                    <div style={{ fontSize: '11px', fontWeight: 600, color: '#64748b' }}>{plainText(comp.scopeOfWork)}</div>
                                   </div>
-                                  <div style={{ padding: '12px 8px', borderRight: '1px solid #0f172a', fontFamily: 'monospace', fontWeight: 900, color: '#1e40af', fontSize: '12px' }}>{comp.contractNumber || 'TBD'}</div>
-                                  <div style={{ padding: '12px 8px', borderRight: '1px solid #0f172a', fontWeight: 700, color: '#7c3aed' }}>{comp.contractDuration || '-'}</div>
+                                  <div style={{ padding: '12px 8px', borderRight: '1px solid #0f172a', fontFamily: 'monospace', fontWeight: 900, color: '#1e40af', fontSize: '12px' }}>{plainText(comp.contractNumber) || 'TBD'}</div>
+                                  <div style={{ padding: '12px 8px', borderRight: '1px solid #0f172a', fontWeight: 700, color: '#7c3aed' }}>{plainText(comp.contractDuration) || '-'}</div>
                                   <div style={{ padding: '12px 8px', fontWeight: 900 }}>{plainText(comp.quantity)} {plainText(comp.unit)}</div>
                                 </div>
                               ))
@@ -2654,7 +2654,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                             rfpPrintData.comps.map((comp, idx) => {
                               // For trading/manufacturing components, always use componentNumber as the manufacturer part number
                               // componentNumber is auto-generated in technical review and stored in database
-                              const manufacturerPartNum = comp.componentNumber || comp.supplierPartNumber || 'TBD';
+                              const manufacturerPartNum = plainText(comp.componentNumber) || plainText(comp.supplierPartNumber) || 'TBD'; // blank page fix: stored text only
                               return (
                                 <div key={comp.id} className="grid grid-cols-12 border-b text-center text-sm last:border-b-0" style={{ borderColor: '#e2e8f0' }}>
                                   <div className="col-span-1 p-4 border-r-2 font-mono font-bold" style={{ borderColor: '#0f172a', color: '#94a3b8' }}>{idx + 1}</div>
@@ -2666,7 +2666,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                                     )}
                                   </div>
                                   <div className="col-span-3 p-4 border-r-2 font-mono font-bold text-xs" style={{ borderColor: '#0f172a', color: '#1e40af' }}>
-                                    {comp.contractNumber || manufacturerPartNum}
+                                    {plainText(comp.contractNumber) || manufacturerPartNum}
                                   </div>
                                   <div className="col-span-2 p-4 font-black">
                                     {plainText(comp.quantity)} <span className="text-[9px] font-bold uppercase tracking-widest ml-1" style={{ color: '#94a3b8' }}>{plainText(comp.unit)}</span>
@@ -2680,7 +2680,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                               .map((comp, idx) => {
                                 // For trading/manufacturing components, always use componentNumber as the manufacturer part number
                                 // componentNumber is auto-generated in technical review and stored in database
-                                const manufacturerPartNum = comp.componentNumber || comp.supplierPartNumber || 'TBD';
+                                const manufacturerPartNum = plainText(comp.componentNumber) || plainText(comp.supplierPartNumber) || 'TBD'; // blank page fix: stored text only
                                 return (
                                   <div key={comp.id} className="grid grid-cols-12 border-b text-center text-sm last:border-b-0" style={{ borderColor: '#e2e8f0' }}>
                                     <div className="col-span-1 p-4 border-r-2 font-mono font-bold" style={{ borderColor: '#0f172a', color: '#94a3b8' }}>{idx + 1}</div>
@@ -2692,7 +2692,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                                       )}
                                     </div>
                                     <div className="col-span-3 p-4 border-r-2 font-mono font-bold text-xs" style={{ borderColor: '#0f172a', color: '#1e40af' }}>
-                                      {comp.contractNumber || manufacturerPartNum}
+                                      {plainText(comp.contractNumber) || manufacturerPartNum}
                                     </div>
                                     <div className="col-span-2 p-4 font-black">
                                       {plainText(comp.quantity)} <span className="text-[9px] font-bold uppercase tracking-widest ml-1" style={{ color: '#94a3b8' }}>{plainText(comp.unit)}</span>
@@ -2826,10 +2826,10 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                               )}
                             </div>
                             <div style={{ padding: '10px 8px', fontSize: '9px', fontWeight: 700, textAlign: 'center', borderRight: '1px solid #e2e8f0', color: '#2563eb' }}>
-                              {comp.contractNumber || 'N/A'}
+                              {plainText(comp.contractNumber) || 'N/A'}
                             </div>
                             <div style={{ padding: '10px 8px', fontSize: '9px', fontWeight: 700, textAlign: 'center', borderRight: '1px solid #e2e8f0' }}>
-                              {comp.contractDuration || '-'}
+                              {plainText(comp.contractDuration) || '-'}
                             </div>
                             <div style={{ padding: '10px 8px', fontSize: '9px', fontWeight: 700, textAlign: 'center', borderRight: '1px solid #e2e8f0' }}>
                               {plainText(comp.quantity)}
@@ -2881,13 +2881,13 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                               )}
                             </div>
                             <div style={{ padding: '10px 8px', fontSize: '9px', fontWeight: 700, textAlign: 'center', borderRight: '1px solid #e2e8f0', color: '#2563eb' }}>
-                              {comp.supplierPartNumber || comp.componentNumber || 'N/A'}
+                              {plainText(comp.supplierPartNumber) || plainText(comp.componentNumber) || 'N/A'}
                             </div>
                             <div style={{ padding: '10px 8px', fontSize: '9px', fontWeight: 700, textAlign: 'center', borderRight: '1px solid #e2e8f0' }}>
                               {plainText(comp.quantity)}
                             </div>
                             <div style={{ padding: '10px 8px', fontSize: '9px', fontWeight: 700, textAlign: 'center', borderRight: '1px solid #e2e8f0' }}>
-                              {comp.unit === 'pcs' ? 'قطعة' : (comp.unit || 'pcs')}
+                              {comp.unit === 'pcs' ? 'قطعة' : (plainText(comp.unit) || 'pcs')}
                             </div>
                             <div style={{ padding: '10px 8px', fontSize: '9px', fontWeight: 700, textAlign: 'center', borderRight: '1px solid #e2e8f0' }}>
                               {(comp.unitCost || 0).toLocaleString('en-US')} LE
@@ -3874,9 +3874,9 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                                       <i className="fa-solid fa-file-invoice mr-1"></i>{plainText(c.poNumber)}
                                     </span>
                                   )}
-                                  {c.rfpId && ['RFP_SENT', 'AWARDED'].includes(c.status || '') && (
+                                  {plainText(c.rfpId) && ['RFP_SENT', 'AWARDED'].includes(c.status || '') && (
                                     <span className="text-[9px] font-black text-blue-600 uppercase border border-blue-200 bg-blue-50 px-2 rounded ml-1" title="RFP Batch Group">
-                                      BATCH: {c.rfpId.substring(0, 6)}
+                                      BATCH: {plainText(c.rfpId).substring(0, 6)}
                                     </span>
                                   )}
                                   {c.cancellationReason && c.status === 'PENDING_OFFER' && (
@@ -4495,12 +4495,12 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                             <div className="text-[10px] font-black text-slate-400 uppercase tracking-widest">{t('procurement.award.totalQuantity')}</div>
                             <div className="text-xl font-black text-slate-800">
                               {selectedCompIds.length > 0 ? multiComps.filter(m => selectedCompIds.includes(m.comp.id!)).reduce((sum, m) => sum + numOf(m.comp.quantity), 0) : plainText(activeAction.comp.quantity)}
-                              <span className="text-xs font-bold text-slate-400 ml-1">{activeAction.comp.unit}</span>
+                              <span className="text-xs font-bold text-slate-400 ml-1">{plainText(activeAction.comp.unit)}</span>
                             </div>
                           </div>
                           <div className="text-right">
                             <div className="text-[10px] font-black text-slate-400 uppercase tracking-widest">{t('procurement.award.sourcingCode')}</div>
-                            <div className="font-mono text-xs font-bold text-blue-600">{activeAction.comp.componentNumber}</div>
+                            <div className="font-mono text-xs font-bold text-blue-600">{plainText(activeAction.comp.componentNumber)}</div>
                           </div>
                         </div>
 
@@ -4879,20 +4879,20 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                                     {poExtensionData.itemsBreakdown.map(item => (
                                       <tr key={item.comp.id} className="hover:bg-slate-50/50">
                                         <td className="p-2.5">
-                                          <div className="font-black text-slate-900 uppercase text-[10px]">{item.comp.componentNumber}</div>
+                                          <div className="font-black text-slate-900 uppercase text-[10px]">{plainText(item.comp.componentNumber)}</div>
                                           <div className="text-slate-500 text-[10px] truncate max-w-[200px]">{plainText(item.comp.description)}</div>
                                         </td>
-                                        <td className="p-2.5 text-center font-mono">{item.ordQty} {item.comp.unit}</td>
+                                        <td className="p-2.5 text-center font-mono">{item.ordQty} {plainText(item.comp.unit)}</td>
                                         <td className="p-2.5 text-center font-mono text-emerald-600">{item.recQty}</td>
                                         <td className="p-2.5 text-center font-mono text-indigo-600">{item.paidUnits}</td>
                                         <td className="p-2.5 text-center font-mono font-black text-purple-700 bg-purple-50/30">
-                                          {item.newPoQty} {item.comp.unit}
+                                          {item.newPoQty} {plainText(item.comp.unit)}
                                           {item.awaitingReceipt > 0 && (
                                             <div className="text-[9px] text-indigo-600 font-bold">({item.awaitingReceipt} in transit)</div>
                                           )}
                                         </td>
                                         <td className="p-2.5 text-center font-mono font-black text-blue-600">
-                                          {item.leftoverQty > 0 ? `${item.leftoverQty} ${item.comp.unit}` : '—'}
+                                          {item.leftoverQty > 0 ? `${item.leftoverQty} ${plainText(item.comp.unit)}` : '—'}
                                         </td>
                                       </tr>
                                     ))}
@@ -5523,13 +5523,13 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                     <div>
                       <label className="text-[9px] font-bold text-slate-400 uppercase">{t("procurement.rfp.contractId") || "Contract ID"}</label>
                       <p className="text-sm font-black text-blue-600 mt-1">
-                        {replacementModalInfo.comp.contractNumber || replacementModalInfo.comp.componentNumber || 'N/A'}
+                        {plainText(replacementModalInfo.comp.contractNumber) || plainText(replacementModalInfo.comp.componentNumber) || 'N/A'}
                       </p>
                     </div>
                     <div>
                       <label className="text-[9px] font-bold text-slate-400 uppercase">{t("procurement.rfp.duration") || "Duration"}</label>
                       <p className="text-sm font-black text-slate-800 mt-1">
-                        {replacementModalInfo.comp.contractDuration || t('procurement.replacement.notSet')}
+                        {plainText(replacementModalInfo.comp.contractDuration) || t('procurement.replacement.notSet')}
                       </p>
                     </div>
                   </div>
@@ -6060,13 +6060,13 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                                             )}
                                           </div>
                                           <div className="text-[10px] font-bold text-slate-400 flex items-center gap-3 mt-0.5">
-                                            <span className="font-mono text-blue-600">{comp.componentNumber || comp.supplierPartNumber || 'N/A'}</span>
+                                            <span className="font-mono text-blue-600">{plainText(comp.componentNumber) || plainText(comp.supplierPartNumber) || 'N/A'}</span>
                                             {plainText(comp.poNumber) && <span className="font-mono">PO: {plainText(comp.poNumber)}</span>}
                                           </div>
                                         </div>
                                       </div>
                                       <div className="text-right shrink-0">
-                                        <div className="text-xs font-black text-slate-900">{qty.toLocaleString('en-US')} {comp.unit || 'pcs'}</div>
+                                        <div className="text-xs font-black text-slate-900">{qty.toLocaleString('en-US')} {plainText(comp.unit) || 'pcs'}</div>
                                         <div className="text-[10px] font-bold text-slate-500">
                                           @ {(comp.unitCost || 0).toLocaleString('en-US')} LE = <span className="text-slate-800 font-black">{lineTotal.toLocaleString('en-US')} LE</span>
                                         </div>
@@ -6144,8 +6144,8 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                                   <div className="text-[10px] font-bold text-slate-500 flex items-center gap-3 flex-wrap mt-1">
                                     <span className="text-slate-700"><i className="fa-solid fa-building-user text-slate-400 mr-1"></i>{sup.name}</span>
                                     <span className="font-mono text-blue-600">{plainText(comp.poNumber)}</span>
-                                    <span className="font-mono text-slate-400">{comp.componentNumber || comp.supplierPartNumber}</span>
-                                    <span>Qty: <strong className="text-slate-800">{qty.toLocaleString('en-US')} {comp.unit || 'pcs'}</strong></span>
+                                    <span className="font-mono text-slate-400">{plainText(comp.componentNumber) || plainText(comp.supplierPartNumber)}</span>
+                                    <span>Qty: <strong className="text-slate-800">{qty.toLocaleString('en-US')} {plainText(comp.unit) || 'pcs'}</strong></span>
                                     <span>Total: <strong className="text-slate-800">{lineTotal.toLocaleString('en-US')} LE</strong></span>
                                   </div>
                                 </div>
@@ -6276,7 +6276,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                       </div>
                       <div style={{ marginTop: '4px', fontSize: '12px', fontWeight: 'bold' }}>
                         <span style={{ color: '#475569' }}>Contract Number:</span>{' '}
-                        <span style={{ color: '#000' }}>{replacementModalInfo.comp.contractNumber || replacementModalInfo.comp.componentNumber || '-'}</span>
+                        <span style={{ color: '#000' }}>{plainText(replacementModalInfo.comp.contractNumber) || plainText(replacementModalInfo.comp.componentNumber) || '-'}</span>
                       </div>
                     </div>
                   </div>
@@ -6287,7 +6287,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                       <tbody>
                         <tr>
                           <td style={{ padding: '8px', border: '1px solid #cbd5e1', fontWeight: 'bold', width: '30%', backgroundColor: '#f8fafc' }}>{t("procurement.rfp.contractId") || "Contract ID"}</td>
-                          <td style={{ padding: '8px', border: '1px solid #cbd5e1', fontWeight: 'bold', color: '#2563eb' }}>{replacementModalInfo.comp.contractNumber || replacementModalInfo.comp.componentNumber || '-'}</td>
+                          <td style={{ padding: '8px', border: '1px solid #cbd5e1', fontWeight: 'bold', color: '#2563eb' }}>{plainText(replacementModalInfo.comp.contractNumber) || plainText(replacementModalInfo.comp.componentNumber) || '-'}</td>
                         </tr>
                         <tr>
                           <td style={{ padding: '8px', border: '1px solid #cbd5e1', fontWeight: 'bold', backgroundColor: '#f8fafc' }}>Description</td>
@@ -6295,7 +6295,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                         </tr>
                         <tr>
                           <td style={{ padding: '8px', border: '1px solid #cbd5e1', fontWeight: 'bold', backgroundColor: '#f8fafc' }}>Contract Duration</td>
-                          <td style={{ padding: '8px', border: '1px solid #cbd5e1' }}>{replacementModalInfo.comp.contractDuration || 'N/A'}</td>
+                          <td style={{ padding: '8px', border: '1px solid #cbd5e1' }}>{plainText(replacementModalInfo.comp.contractDuration) || 'N/A'}</td>
                         </tr>
                         <tr>
                           <td style={{ padding: '8px', border: '1px solid #cbd5e1', fontWeight: 'bold', backgroundColor: '#f8fafc' }}>Contract Start Date</td>

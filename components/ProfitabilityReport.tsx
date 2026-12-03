@@ -659,8 +659,8 @@ export const ProfitabilityReport: React.FC<ProfitabilityReportProps> = ({ orders
                             <tr className="hover:bg-slate-50/50 transition-colors cursor-pointer" onClick={() => setExpandedPaymentId(expandedPaymentId === p.id ? null : p.id)}>
                               <td className="px-8 py-4 text-xs font-bold text-slate-600">{new Date(p.date).toLocaleDateString()}</td>
                               <td className="px-8 py-4 text-right font-black text-slate-800">{p.amount.toLocaleString(undefined, {minimumFractionDigits:2})}</td>
-                              <td className="px-8 py-4 text-xs font-medium text-slate-500">{p.memo || '-'}</td>
-                              <td className="px-8 py-4 text-xs font-bold text-slate-500">{p.user || '-'}</td>
+                              <td className="px-8 py-4 text-xs font-medium text-slate-500">{plainText(p.memo) || '-'}</td>
+                              <td className="px-8 py-4 text-xs font-bold text-slate-500">{plainText(p.user) || '-'}</td>
                               <td className="px-8 py-4 text-right"><i className={`fa-solid fa-chevron-${expandedPaymentId === p.id ? 'up' : 'down'} text-slate-400 text-[10px]`}></i></td>
                             </tr>
                             {expandedPaymentId === p.id && p.allocations && p.allocations.length > 0 && (
@@ -672,7 +672,7 @@ export const ProfitabilityReport: React.FC<ProfitabilityReportProps> = ({ orders
                                     <tbody>
                                       {p.allocations.map((a: any, ai: number) => (
                                         <tr key={ai} className="border-t border-slate-200/50">
-                                          <td className="px-3 py-2 text-xs font-mono font-bold text-blue-600">{a.orderNumber || a.componentNumber || '-'}</td>
+                                          <td className="px-3 py-2 text-xs font-mono font-bold text-blue-600">{plainText(a.orderNumber) || plainText(a.componentNumber) || '-'}</td>
                                           <td className="px-3 py-2 text-xs font-medium text-slate-600 truncate max-w-[300px]">{plainText(a.description) || '-'}</td>
                                           <td className="px-3 py-2 text-xs font-black text-slate-800 text-right">{a.allocatedAmount?.toLocaleString(undefined, {minimumFractionDigits:2})} L.E.</td>
                                         </tr>
