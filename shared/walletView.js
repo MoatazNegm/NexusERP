@@ -148,3 +148,28 @@ export const customerMoneyReceivedLE = (customer, orders) => {
     ? Number(customer.storedWalletBalance) : Number(customer.walletBalance);
   return r2(onOrders + (Number(stored) || 0));
 };
+
+// R39 (2026-12-03, user request: "money paid on an order counts only as paid on that order"): the customer CREDIT a screen may show
+// as "wallet / advances" = the wallets of the model that money can be spent from: the general wallet + the project general wallets
+// + the PO wallets of the customer's blanket contracts and call-offs (they belong to the project wallet). The PO wallet of a normal
+// order is money paid ON that order, not credit, so it is left out (GET /api/v1/customers walletBalance keeps it: it is the company
+// wallet total of the customer, read by the balance sheet; nothing here changes a stored or served figure).
+// `index` = walletAccountsIndex of the Account Status rows; until they are in (or when they are refused) the stand-in is the served
+// total minus the money on the customer's normal orders (paid in L.E. minus supplier payments allocated to them), as B7 does for a
+// project; PO openings are then not known.
+export const customerCreditTotal = (index, customer, orders, supplierPayments) => {
+  if (!customer) return 0;
+  const cn = norm(customer.name);
+  const live = (orders || []).filter((o) => o && norm(o.customerName) === cn && !isRejectedStatus(o.status));
+  if (index && index.loaded) {
+    let t = Number(index.self.get(cn)) || 0;
+    index.project.forEach((v, k) => { if (k.split('\u0000')[0] === cn) t += Number(v) || 0; });
+    live.filter(isBlanketLinkedOrder).forEach((o) => { const row = index.po.get(String(o.id)); if (row) t += Number(row.balance) || 0; });
+    return r2(t);
+  }
+  const supplierOn = (o) => (supplierPayments || []).reduce((s, sp) => s + ((sp && sp.allocations) || [])
+    .filter((a) => a && (a.orderId === o.id || (a.orderNumber && a.orderNumber === o.internalOrderNumber)))
+    .reduce((u, a) => u + (Number(a.amount) || 0), 0), 0);
+  const onNormal = live.filter((o) => !isBlanketLinkedOrder(o)).reduce((s, o) => s + orderPaidInLE(o) - supplierOn(o), 0);
+  return r2((Number(customer.walletBalance) || 0) - onNormal);
+};

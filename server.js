@@ -7162,7 +7162,10 @@ app.post('/api/v1/supplierRefunds', (req, res) => {
         const rec = { id: `sp_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`, supplierId, supplierName: supplier.name, amount: -amt, isRefund: true, date: date ? new Date(date).toISOString() : new Date().toISOString(), memo: memo || 'Supplier refund received', user, orderId: orderId || undefined, poNumber: poNumber || undefined, unallocatedAdvance: restR > 0.004 ? -restR : 0, allocations: [], refundOf, openingRefund: openingPart || undefined };
         db.supplierPayments.push(rec);
         if (maSr) rec.moneyAccount = maSr.id; // R36 B3: the refund came into this cash box / bank
-        ledgerPush(db, { type: 'ADDITION', amount: amt, description: `Supplier Refund received: ${supplier.name} - ${memo || 'Refund'}`, category: 'Supplier Refund', fromAccount: `Supplier ${supplier.name} / Advance`, toAccount: 'Bank Account', orderId: orderId || undefined, poNumber: poNumber || undefined }, user);
+        // R39 (2026-12-03): a correction of one supplier payment that names no money account returns the money to the account that
+        // payment was paid from (when that account is still open); before R39 it was booked to Unassigned.
+        else if (corrPayB2 && corrPayB2.moneyAccount) { const inhR39 = findMoneyAccount(moneyAccountsOf(db), corrPayB2.moneyAccount); if (inhR39 && inhR39.active !== false) rec.moneyAccount = inhR39.id; }
+        ledgerPush(db, { ...(rec.moneyAccount ? { moneyAccount: rec.moneyAccount } : {}), type: 'ADDITION', amount: amt, description: `Supplier Refund received: ${supplier.name} - ${memo || 'Refund'}`, category: 'Supplier Refund', fromAccount: `Supplier ${supplier.name} / Advance`, toAccount: 'Bank Account', orderId: orderId || undefined, poNumber: poNumber || undefined }, user);
         if (corrPayB2) {
             const atB2 = new Date().toISOString();
             rec.correctionOf = corrPayB2.id; rec.correctionReason = reasonB2;
@@ -7208,6 +7211,7 @@ const writeLedgerReversal = (db, orig, reason, user, nowIso) => {
         description: `Reversal of: ${orig.description || orig.id} - ${reason}`, fromAccount: orig.toAccount, toAccount: orig.fromAccount,
         reversalOf: orig.id, reversalReason: reason, logs: [{ timestamp: nowIso, user, message: `Reversal of ledger row ${orig.id}. Reason: ${reason}` }] };
     if (orig.category !== undefined && orig.category !== null && orig.category !== '') rev.category = orig.category;
+    if (orig.moneyAccount) rev.moneyAccount = orig.moneyAccount; // R39: the reversal goes through the same cash box / bank as the entry it reverses (before R39 it fell to Unassigned)
     orig.reversedBy = rev.id; orig.reversedAt = nowIso; orig.reversedByUser = user; orig.reversalReason = reason;
     orig.logs = Array.isArray(orig.logs) ? orig.logs : [];
     orig.logs.push({ timestamp: nowIso, user, message: `Reversed by ledger row ${rev.id}. Reason: ${reason}` });
@@ -7244,6 +7248,10 @@ app.post('/api/v1/ledger/:id/correct', (req, res) => {
         delete n.reason;
         const whyN = ledgerCorrectionEntryRefusal(n);
         if (whyN) return res.status(400).json({ error: whyN });
+        // R39 (2026-12-03): the corrected entry names its cash box / bank: the one sent (an unknown or closed one is refused, 400 English
+        // and Arabic, nothing written), else the original entry's account while it is open; before R39 it fell to Unassigned.
+        const maCorrR39 = maPick(db, b.moneyAccount); if (maCorrR39 && maCorrR39.error) return res.status(400).json(maCorrR39.body);
+        const origMaR39 = !maCorrR39 && pc.orig.moneyAccount ? findMoneyAccount(moneyAccountsOf(db), pc.orig.moneyAccount) : null;
         const user = String(req.headers['x-user'] || '').trim() || 'Finance';
         const nowIso = new Date().toISOString();
         const rev = writeLedgerReversal(db, pc.orig, pc.reason, user, nowIso);
@@ -7251,6 +7259,7 @@ app.post('/api/v1/ledger/:id/correct', (req, res) => {
             description: n.description, fromAccount: n.fromAccount, toAccount: n.toAccount, correctionOf: pc.orig.id, correctionReason: pc.reason,
             logs: [{ timestamp: nowIso, user, message: `Correction of ledger row ${pc.orig.id} (reversed by ${rev.id}). Reason: ${pc.reason}` }] };
         if (n.category !== undefined && n.category !== null && n.category !== '') ne.category = n.category;
+        if (maCorrR39) ne.moneyAccount = maCorrR39.id; else if (origMaR39 && origMaR39.active !== false) ne.moneyAccount = origMaR39.id;
         pc.orig.correctedBy = ne.id;
         db.ledger.push(ne);
         if (!writeDb(db, getDbPath(req))) return res.status(503).json({ error: 'Refused: the database cannot be written now (read-only); nothing was corrected.' });
@@ -12111,7 +12120,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     // v1.0001221 (G4): the surplus step above already took its part; the rest of the cash part is taken here, and the REFUND
                     // row states the whole cash part refunded.
                     if (vHold.splitRest) vHold.splitRest.forEach(([cS, aS]) => takeGeneral(aS, cS)); else takeGeneral(r2w(vPlan.refundLE - vPlan.backSLE)); // R36 round 3n (7A): the rest from the customer the cancel credited
-                    if (vPlan.refundLE > 0.004) ledgerPush(db, { type: 'REFUND', amount: vPlan.refundLE, description: `Payment VOIDED (cancelled PO ${order.internalOrderNumber}): refunded from customer general wallet - ${payload.reason || 'Correction'}`, category: 'Customer Refunds', voidOfPayment: true, fromAccount: acctLabel(order.customerName, 'SELF', 'Self'), toAccount: 'Bank Account', customerName: order.customerName, orderId: order.id, poNumber: order.internalOrderNumber }, user);
+                    if (vPlan.refundLE > 0.004) ledgerPush(db, { ...(removed && removed.moneyAccount ? { moneyAccount: removed.moneyAccount } : {}), type: 'REFUND', amount: vPlan.refundLE, description: `Payment VOIDED (cancelled PO ${order.internalOrderNumber}): refunded from customer general wallet - ${payload.reason || 'Correction'}`, category: 'Customer Refunds', voidOfPayment: true, fromAccount: acctLabel(order.customerName, 'SELF', 'Self'), toAccount: 'Bank Account', customerName: order.customerName, orderId: order.id, poNumber: order.internalOrderNumber }, user);
                     // R36 round 3q (7B): the wallet part back to the payer's wallet, out of the general wallet the cancel credited (planned above)
                     if (vWalletBack) {
                         const { from: cFW, to: cPW, amt: aWW } = vWalletBack;
@@ -12146,7 +12155,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                         order.logs.push(createAuditLog(`Payment ${removed.receiptNumber || payload.index} voided: ${vHold.ownSur.toProj.toFixed(2)} L.E. put back from the general wallet of customer ${String(cPJ.name || '').trim()} into the project wallet(s) that paid it (${vHold.ownSur.proj.map(([kJ, aJ]) => `${kJ} ${aJ.toFixed(2)}`).join(', ')})`, order.status, user));
                     }
                     const restC = r2w(cashPartLEV - vPlan.refundLE);
-                    if (restC > 0.004) ledgerPush(db, { type: 'DEDUCTION', amount: restC, description: `Payment VOIDED: ${order.customerName} - PO ${order.internalOrderNumber} - ${payload.reason || 'Correction'}${fxVd !== 1 ? ` (${(restC / fxVd).toFixed(2)} ${order.currency} at rate ${fxVd})` : ''}`, category: 'Customer Payment Reversal', fromAccount: 'Bank Account', toAccount: acctLabel(order.customerName, 'ORDER', order.internalOrderNumber), customerName: order.customerName, orderId: order.id, poNumber: order.internalOrderNumber, voidOfPayment: true }, user);
+                    if (restC > 0.004) ledgerPush(db, { ...(removed && removed.moneyAccount ? { moneyAccount: removed.moneyAccount } : {}), type: 'DEDUCTION', amount: restC, description: `Payment VOIDED: ${order.customerName} - PO ${order.internalOrderNumber} - ${payload.reason || 'Correction'}${fxVd !== 1 ? ` (${(restC / fxVd).toFixed(2)} ${order.currency} at rate ${fxVd})` : ''}`, category: 'Customer Payment Reversal', fromAccount: 'Bank Account', toAccount: acctLabel(order.customerName, 'ORDER', order.internalOrderNumber), customerName: order.customerName, orderId: order.id, poNumber: order.internalOrderNumber, voidOfPayment: true }, user);
                 } else if (!removed.transfer && Number(removed.amount) > 0) {
                     if (walletPartLEV > 0.004) {
                         const custR = vPayerOther ? vPayer.cust : custV; // R36 round 3m (6A): the customer whose wallet paid
@@ -12185,10 +12194,10 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     if (vPlan.fromL > 0.004 && custT) {
                         takeGeneral(vPlan.fromL);
                         order.logs.push(createAuditLog(`Payment voided: ${vPlan.fromL.toFixed(2)} L.E. of it was paid money of the earlier cancel that was spent or refunded from the customer general wallet; taken back from the general wallet.`, order.status, user));
-                        if (vPlan.refundLE > 0.004) ledgerPush(db, { type: 'REFUND', amount: vPlan.refundLE, description: `Payment VOIDED (reopened PO ${order.internalOrderNumber}): paid money of the earlier cancel taken back from the customer general wallet - ${payload.reason || 'Correction'}`, category: 'Customer Refunds', voidOfPayment: true, fromAccount: acctLabel(order.customerName, 'SELF', 'Self'), toAccount: 'Bank Account', customerName: order.customerName, orderId: order.id, poNumber: order.internalOrderNumber }, user);
+                        if (vPlan.refundLE > 0.004) ledgerPush(db, { ...(removed && removed.moneyAccount ? { moneyAccount: removed.moneyAccount } : {}), type: 'REFUND', amount: vPlan.refundLE, description: `Payment VOIDED (reopened PO ${order.internalOrderNumber}): paid money of the earlier cancel taken back from the customer general wallet - ${payload.reason || 'Correction'}`, category: 'Customer Refunds', voidOfPayment: true, fromAccount: acctLabel(order.customerName, 'SELF', 'Self'), toAccount: 'Bank Account', customerName: order.customerName, orderId: order.id, poNumber: order.internalOrderNumber }, user);
                     }
                     const dedLE = r2w(cashPartLEV - (vPlan.fromL > 0.004 && custT ? vPlan.refundLE : 0));
-                    if (dedLE > 0.004) ledgerPush(db, { type: 'DEDUCTION', amount: dedLE, description: `Payment VOIDED: ${order.customerName} - PO ${order.internalOrderNumber} - ${payload.reason || 'Correction'}${fxVd !== 1 ? ` (${(dedLE / fxVd).toFixed(2)} ${order.currency} at rate ${fxVd})` : ''}`, category: 'Customer Payment Reversal', fromAccount: 'Bank Account', toAccount: acctLabel(order.customerName, 'ORDER', order.internalOrderNumber), customerName: order.customerName, orderId: order.id, poNumber: order.internalOrderNumber, voidOfPayment: true }, user);
+                    if (dedLE > 0.004) ledgerPush(db, { ...(removed && removed.moneyAccount ? { moneyAccount: removed.moneyAccount } : {}), type: 'DEDUCTION', amount: dedLE, description: `Payment VOIDED: ${order.customerName} - PO ${order.internalOrderNumber} - ${payload.reason || 'Correction'}${fxVd !== 1 ? ` (${(dedLE / fxVd).toFixed(2)} ${order.currency} at rate ${fxVd})` : ''}`, category: 'Customer Payment Reversal', fromAccount: 'Bank Account', toAccount: acctLabel(order.customerName, 'ORDER', order.internalOrderNumber), customerName: order.customerName, orderId: order.id, poNumber: order.internalOrderNumber, voidOfPayment: true }, user);
                 }
                 // R36 round 3m (6A): a take-back REFUND names the general wallet it came from (the holder), not the order's current customer
                 if (vHold.cust) {
@@ -12450,7 +12459,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     const fxP = orderFx(order);
                     const walletLE = fromWalletAmt > 0 ? Math.round((walletUsedLE || fromWalletAmt * fxP) * 100) / 100 : 0;
                     const cashLE = fromWalletAmt > 0 ? Math.round((payAmt * fxP - walletLE) * 100) / 100 : Math.round(cashAmt * fxP * 100) / 100;
-                    if (cashAmt > 0 && cashLE > 0.004) ledgerPush(db, { type: 'ADDITION', amount: cashLE, description: `Customer Payment: ${order.customerName} - PO ${order.internalOrderNumber} - ${payload.memo || 'Regular payment'}`, category: 'Customer Payment', fromAccount: poAcct, toAccount: 'Bank Account', customerName: order.customerName, orderId: order.id, poNumber: order.internalOrderNumber, receiptNumber, payId: paymentEntry.payId }, user);
+                    if (cashAmt > 0 && cashLE > 0.004) ledgerPush(db, { ...(maRp ? { moneyAccount: maRp.id } : {}), type: 'ADDITION', amount: cashLE, description: `Customer Payment: ${order.customerName} - PO ${order.internalOrderNumber} - ${payload.memo || 'Regular payment'}`, category: 'Customer Payment', fromAccount: poAcct, toAccount: 'Bank Account', customerName: order.customerName, orderId: order.id, poNumber: order.internalOrderNumber, receiptNumber, payId: paymentEntry.payId }, user);
                     if (fromWalletAmt > 0) ledgerPush(db, { type: 'TRANSFER', amount: walletLE, description: `Wallet applied to PO ${order.internalOrderNumber}`, category: 'Account Transfer', fromAccount: acctLabel(order.customerName, 'SELF', 'Self'), toAccount: poAcct, customerName: order.customerName, orderId: order.id, poNumber: order.internalOrderNumber, receiptNumber, payId: paymentEntry.payId }, user);
                 }
 
