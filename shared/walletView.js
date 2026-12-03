@@ -8,7 +8,7 @@
 // (`GET /api/v1/finance/account-status`, `currentBalance`): CUST_SELF (general wallet), CUST_PROJECT (project general wallet),
 // PO (PO wallet). These helpers read them; nothing here changes a stored figure.
 import { orderPaidInLE } from './arap.js';
-import { isRejectedStatus } from './orderMoney.js';
+import { isRejectedStatus, orderFxRate } from './orderMoney.js';
 
 export const GENERAL_WALLET_KEY = '(General Advance / Future Orders)';
 export const NO_PROJECT_KEY = '(No Project)';
@@ -47,6 +47,28 @@ export const spendableWalletCredit = (index, customerName, projectName) => {
   const general = Number(index.self.get(norm(customerName))) || 0;
   const proj = isRealProjectName(projectName) ? (Number(index.project.get(pairKey(customerName, projectName))) || 0) : 0;
   return { general: r2(Math.max(0, general)), project: r2(Math.max(0, proj)), total: r2(Math.max(0, general) + Math.max(0, proj)) };
+};
+
+// Dollar wallet fix (2026-12-03): wallet money is kept in L.E. (Account Status, stored buckets). A pay-from-wallet on an order in
+// another currency is typed in the order currency, and the server takes amount x the order rate from the wallet (stored
+// walletPart / walletPartLE). So the credit offered on such an order is the L.E. credit / the order rate, cut DOWN to whole cents:
+// applying that figure never asks for more L.E. than the wallet holds, so no part of it is booked as cash. A foreign-currency
+// order without a usable rate (missing, 0, negative, not a number) cannot be converted: usable is false and nothing is offered
+// (the server would read the rate as 1). An L.E. order keeps its figures exactly (rate 1, no cut).
+const floorCents = (x) => Math.floor(Math.round(Number(x) * 1e6) / 1e4) / 100;
+export const orderHasUsableRate = (order) => {
+  const cur = order && order.currency ? String(order.currency) : 'L.E.';
+  if (cur === 'L.E.') return true;
+  const r = Number(order.conversionRate);
+  return Number.isFinite(r) && r > 0;
+};
+export const walletCreditInOrderCurrency = (creditLE, order) => {
+  const cur = order && order.currency ? String(order.currency) : 'L.E.';
+  const le = r2(Math.max(0, Number(creditLE) || 0));
+  if (cur === 'L.E.') return { foreign: false, usable: true, rate: 1, currency: cur, creditLE: le, creditOC: le };
+  if (!orderHasUsableRate(order)) return { foreign: true, usable: false, rate: null, currency: cur, creditLE: le, creditOC: 0 };
+  const rate = orderFxRate(order);
+  return { foreign: true, usable: true, rate, currency: cur, creditLE: le, creditOC: floorCents(le / rate) };
 };
 
 // Project wallet of the model for one customer: project general wallet + the PO wallets of the blanket orders (and call-offs)

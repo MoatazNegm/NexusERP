@@ -21,7 +21,7 @@ import { printReport, exportReportExcel, ReportMeta, ReportTable, fileStamp, sta
 import { computeOperationsLog, filterOperations, opsDay, OPS_TYPES, OPS_TYPE_LABELS, OPS_DIRECTION_LABELS } from '../shared/operationsLog';
 import { voidRefusalText } from '../shared/refusalAr';
 import { ledgerRowSource, ledgerReverseRefusal, correctionText } from '../shared/ledgerCorrection'; // R36 batch B2
-import { walletAccountsIndex, walletDataFingerprint, spendableWalletCredit, customerProjectWallet, customerMoneyReceivedLE, isBlanketLinkedOrder, isRealProjectName, GENERAL_WALLET_KEY, WalletAccountsIndex } from '../shared/walletView'; // R38 B7
+import { walletAccountsIndex, walletDataFingerprint, spendableWalletCredit, customerProjectWallet, customerMoneyReceivedLE, walletCreditInOrderCurrency, isBlanketLinkedOrder, isRealProjectName, GENERAL_WALLET_KEY, WalletAccountsIndex } from '../shared/walletView'; // R38 B7
 
 // v1.0001245: status columns sort by the rank of the shown label (workflow order), not by the raw code text.
 // Unknown codes go after the known ones; an empty status stays last (sortRows keeps empty values last).
@@ -9471,6 +9471,20 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
 
                     if (totalCustomerWallet <= 0) return null;
 
+                    // Dollar wallet fix (2026-12-03): the wallet figures above are L.E. On an order in another currency the payment is
+                    // typed in the order currency and the server takes amount x the order rate from the wallet, so the credit is shown
+                    // and applied in the order currency (L.E. / rate, cut down to cents) next to its L.E. figure. Without a usable rate
+                    // nothing is offered (the server would read the rate as 1). An L.E. order keeps every text and figure as before.
+                    const oc = walletCreditInOrderCurrency(totalCustomerWallet, paymentOrder);
+                    const leCurr = language === 'ar' ? 'ج.م' : 'L.E.';
+                    const fmt2 = (x: number) => x.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+                    const canApply = !oc.foreign || (oc.usable && oc.creditOC > 0);
+                    const applicableCredit = oc.foreign ? oc.creditOC : totalCustomerWallet;
+                    const typedAmt = parseFloat(paymentAmount) || 0;
+                    const restOC = oc.foreign && oc.usable && useCustomerWallet && typedAmt > oc.creditOC + 0.0000001 ? Math.round((typedAmt - oc.creditOC) * 100) / 100 : 0;
+                    const restLE = restOC > 0 && oc.rate ? Math.round((restOC * oc.rate + Number.EPSILON) * 100) / 100 : 0;
+                    const leSuffix = oc.foreign ? ` ${leCurr}` : '';
+
                     return (
                       <div className="p-3.5 bg-emerald-50 rounded-2xl border border-emerald-200 flex items-center justify-between flex-wrap gap-2">
                         <div className="flex items-center gap-2.5">
@@ -9482,18 +9496,46 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                               {language === 'ar' ? 'رصيد دائن متاح بمحفظة العميل' : 'Customer Wallet Credit Available'}
                             </div>
                             <div className="text-[10px] text-emerald-700 font-bold">
-                              {totalCustomerWallet.toLocaleString()} {displayCurr} {language === 'ar' ? 'متاح بالحساب' : 'available on account'}
+                              {!oc.foreign
+                                ? <>{totalCustomerWallet.toLocaleString()} {displayCurr} {language === 'ar' ? 'متاح بالحساب' : 'available on account'}</>
+                                : oc.usable
+                                  ? (language === 'ar'
+                                    ? `${fmt2(oc.creditOC)} ${displayCurr} (= ${fmt2(oc.creditLE)} ${leCurr} بسعر ${oc.rate}) متاح بالحساب`
+                                    : `${fmt2(oc.creditOC)} ${displayCurr} (= ${fmt2(oc.creditLE)} ${leCurr} at rate ${oc.rate}) available on account`)
+                                  : `${fmt2(oc.creditLE)} ${leCurr} ${language === 'ar' ? 'متاح بالحساب' : 'available on account'}`}
                             </div>
+                            {oc.foreign && (
+                              <div data-testid="wallet-credit-fx" className="text-[9px] text-amber-700 font-bold">
+                                {!oc.usable
+                                  ? (language === 'ar'
+                                    ? `لا يوجد سعر صرف لهذا الأمر بعملة ${displayCurr}، لذلك لا يمكن استخدام رصيد المحفظة (بالجنيه المصري) هنا. أدخل سعر الأمر أولاً.`
+                                    : `This ${displayCurr} order has no exchange rate, so the wallet (kept in L.E.) cannot be applied here. Set the order rate first.`)
+                                  : oc.creditOC <= 0
+                                    ? (language === 'ar'
+                                      ? `رصيد المحفظة أقل من 0.01 ${displayCurr} بسعر الأمر ${oc.rate}؛ لا يمكن استخدام شيء منه.`
+                                      : `The wallet holds less than 0.01 ${displayCurr} at the order rate ${oc.rate}; nothing can be applied.`)
+                                    : (language === 'ar'
+                                      ? `رصيد المحفظة بالجنيه المصري؛ يُستخدم في هذا الأمر بسعر الأمر ${oc.rate} (1 ${displayCurr} = ${oc.rate} ${leCurr}).`
+                                      : `Wallet money is kept in L.E.; on this ${displayCurr} order it is applied at the order rate ${oc.rate} (1 ${displayCurr} = ${oc.rate} L.E.).`)}
+                              </div>
+                            )}
+                            {restOC > 0 && (
+                              <div data-testid="wallet-cash-rest" className="text-[9px] text-rose-700 font-bold">
+                                {language === 'ar'
+                                  ? `يمكن استخدام ${fmt2(oc.creditOC)} ${displayCurr} فقط (${fmt2(oc.creditLE)} ${leCurr}) من المحفظة. الباقي، نحو ${fmt2(restOC)} ${displayCurr} (${fmt2(restLE)} ${leCurr})، يُسجَّل كمبلغ نقدي مستلم.`
+                                  : `Only ${fmt2(oc.creditOC)} ${displayCurr} (${fmt2(oc.creditLE)} L.E.) can come from the wallet. The rest, about ${fmt2(restOC)} ${displayCurr} (${fmt2(restLE)} L.E.), will be booked as cash received.`}
+                              </div>
+                            )}
                             <div data-testid="wallet-credit-split" className="text-[9px] text-emerald-700/80 font-bold">
                               {projectWallet > 0 && isRealProjectName(projName)
                                 ? (language === 'ar'
-                                  ? `مشروع ${projName}: ${projectWallet.toLocaleString()} (يُستخدم أولاً) + المحفظة العامة: ${generalWallet.toLocaleString()}`
-                                  : `Project ${projName}: ${projectWallet.toLocaleString()} (used first) + general wallet: ${generalWallet.toLocaleString()}`)
-                                : (language === 'ar' ? `المحفظة العامة: ${generalWallet.toLocaleString()}` : `General wallet: ${generalWallet.toLocaleString()}`)}
+                                  ? `مشروع ${projName}: ${projectWallet.toLocaleString()}${leSuffix} (يُستخدم أولاً) + المحفظة العامة: ${generalWallet.toLocaleString()}${leSuffix}`
+                                  : `Project ${projName}: ${projectWallet.toLocaleString()}${leSuffix} (used first) + general wallet: ${generalWallet.toLocaleString()}${leSuffix}`)
+                                : (language === 'ar' ? `المحفظة العامة: ${generalWallet.toLocaleString()}${leSuffix}` : `General wallet: ${generalWallet.toLocaleString()}${leSuffix}`)}
                             </div>
                           </div>
                         </div>
-                        <label className="flex items-center gap-2 cursor-pointer bg-white px-3 py-1.5 rounded-xl border border-emerald-300 hover:border-emerald-400 transition-all shadow-xs">
+                        {canApply && <label className="flex items-center gap-2 cursor-pointer bg-white px-3 py-1.5 rounded-xl border border-emerald-300 hover:border-emerald-400 transition-all shadow-xs">
                           <input
                             type="checkbox"
                             checked={useCustomerWallet}
@@ -9501,7 +9543,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                               const checked = e.target.checked;
                               setUseCustomerWallet(checked);
                               if (checked) {
-                                const maxApplicable = Math.min(outstanding, totalCustomerWallet);
+                                const maxApplicable = Math.min(outstanding, applicableCredit); // order currency (L.E. order: the L.E. credit as before)
                                 setPaymentAmount(maxApplicable.toFixed(2));
                                 if (!comment) setComment(language === 'ar' ? `تسوية من رصيد محفظة العميل (${projName || 'دفعة مقدمة'})` : `Settled from customer wallet credit (${projName || 'Advance Prepayment'})`);
                               }
@@ -9511,7 +9553,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                           <span className="text-[10px] font-black uppercase text-emerald-900">
                             {language === 'ar' ? 'استخدام من المحفظة' : 'Apply from Wallet'}
                           </span>
-                        </label>
+                        </label>}
                       </div>
                     );
                   })()}
