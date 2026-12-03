@@ -7,6 +7,7 @@ import { movementText } from '../shared/ledgerCorrection'; // R36 batch B2: Arab
 import { useTableSort, SortTh, asDate } from './useTableSort';
 import { printReport, exportReportExcel, ReportMeta, ReportTable, fileStamp } from '../utils/reportExport';
 import { MoneyAccountSelect } from './TreasuryBankView'; // R36 B3
+import { plainText } from '../utils'; // blank page gap fix: a stored description shows as text only
 
 // R34 (user order 2026-11-08): Finance "Initial Balances" tab, Finance "Balances & Stock Value" report and the
 // Dashboard cards. Figures come from GET /api/v1/finance/position (server computes every account and the stock value).
@@ -532,11 +533,11 @@ const StockValueBlock: React.FC<{ stock: Position['stock'] }> = ({ stock }) => {
                       </thead>
                       <tbody className="divide-y divide-slate-50">
                         {stockSort.sort(`stockItems-${c.key}`, c.items, {
-                          item: (it: any) => [it.sku, it.description].filter(Boolean).join(' ') /* v1.0001247: as shown (SKU then description) */, ref: (it: any) => it.ref, qty: (it: any) => Number(it.quantity),
+                          item: (it: any) => [it.sku, plainText(it.description)].filter(Boolean).join(' ') /* v1.0001247: as shown (SKU then description) */, ref: (it: any) => it.ref, qty: (it: any) => Number(it.quantity),
                           unitValue: (it: any) => Number(it.unitValue), value: (it: any) => Number(it.value),
                         }).map((it: any) => (
                           <tr key={it.id}>
-                            <td className="px-4 py-3 text-xs font-bold text-slate-700">{it.sku ? <span className="font-mono text-slate-400 mr-2">{it.sku}</span> : null}{it.description}</td>
+                            <td className="px-4 py-3 text-xs font-bold text-slate-700">{it.sku ? <span className="font-mono text-slate-400 mr-2">{it.sku}</span> : null}{plainText(it.description)}</td>
                             <td className="px-4 py-3 text-xs font-bold text-slate-500">{it.ref}</td>
                             <td className="px-4 py-3 text-end text-xs font-bold text-slate-700">{Number(it.quantity).toLocaleString()}</td>
                             <td className="px-4 py-3 text-end text-xs font-bold text-slate-500">{fmt(it.unitValue)}</td>

@@ -1,7 +1,7 @@
 
 import React, { useState, useMemo, useEffect } from 'react';
 import { CustomerOrder, AppConfig, OrderStatus, Customer, Supplier, LedgerEntry, DEFAULT_CURRENCY } from '../types';
-import { getItemEffectiveQty, getOrderCurrency, getOrderConversionRate } from '../utils';
+import { getItemEffectiveQty, getOrderCurrency, getOrderConversionRate, plainText } from '../utils';
 import { isMarginBreach } from '../shared/margin';
 import { orderFxRate, isBlanketRootOrder, blanketRootOf, isInternalStockOrder, isRealizedSale } from '../shared/orderMoney';
 import { countsAsReportCost, isUnboughtComponent } from '../shared/reportCost';
@@ -673,7 +673,7 @@ export const ProfitabilityReport: React.FC<ProfitabilityReportProps> = ({ orders
                                       {p.allocations.map((a: any, ai: number) => (
                                         <tr key={ai} className="border-t border-slate-200/50">
                                           <td className="px-3 py-2 text-xs font-mono font-bold text-blue-600">{a.orderNumber || a.componentNumber || '-'}</td>
-                                          <td className="px-3 py-2 text-xs font-medium text-slate-600 truncate max-w-[300px]">{a.description || '-'}</td>
+                                          <td className="px-3 py-2 text-xs font-medium text-slate-600 truncate max-w-[300px]">{plainText(a.description) || '-'}</td>
                                           <td className="px-3 py-2 text-xs font-black text-slate-800 text-right">{a.allocatedAmount?.toLocaleString(undefined, {minimumFractionDigits:2})} L.E.</td>
                                         </tr>
                                       ))}
@@ -707,7 +707,7 @@ export const ProfitabilityReport: React.FC<ProfitabilityReportProps> = ({ orders
                           <tr key={ci} className="hover:bg-slate-50 transition-colors">
                             <td className="px-4 py-4 font-mono font-bold text-blue-600">{c.orderNumber || '-'}</td>
                             <td className="px-4 py-4 font-bold text-slate-500">{c.poNumber || '-'}</td>
-                            <td className="px-4 py-4 font-medium text-slate-700 max-w-[200px] truncate">{c.description}</td>
+                            <td className="px-4 py-4 font-medium text-slate-700 max-w-[200px] truncate">{plainText(c.description)}</td>
                             <td className="px-4 py-4 font-bold text-slate-700 text-right">{c.quantity}</td>
                             <td className="px-4 py-4 font-bold text-slate-700 text-right">{(c.unitCost || 0).toLocaleString()}</td>
                             <td className="px-4 py-4 font-black text-slate-700 text-right">{(c.totalCost || 0).toLocaleString()}</td>

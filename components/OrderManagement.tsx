@@ -10,7 +10,7 @@ import pdfWorkerSrc from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { STATUS_CONFIG } from '../constants';
 import { AddCustomerModal } from './AddCustomerModal';
 import { SortableTable, ColumnDef } from './SortableTable';
-import { getOrderPoType, getPoTypeConfig, getOrderHoldInfo } from '../utils';
+import { getOrderPoType, getPoTypeConfig, getOrderHoldInfo, objList, plainText, lowerText } from '../utils';
 
 GlobalWorkerOptions.workerSrc = pdfWorkerSrc;
 
@@ -234,7 +234,7 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
   };
 
   const getLastEditedInfo = (order: CustomerOrder) => {
-    const realUserLogs = (order.logs || [])
+    const realUserLogs = objList<any>(order.logs) // gap fix G3: logs not a list / null entry read safely
       .filter(log =>
         !!log.timestamp &&
         !!log.user &&
@@ -319,7 +319,7 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
   };
 
   const getSubmittedBy = (order: CustomerOrder) => {
-    const submitLog = (order.logs || [])
+    const submitLog = objList<any>(order.logs) // gap fix G3: logs not a list / null entry read safely
       .filter(log => log.message === 'Order acquisition recorded')
       .sort((a, b) => a.timestamp.localeCompare(b.timestamp))[0];
 
@@ -350,7 +350,7 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
       const project = (order.projectName || '').toLowerCase();
       if (internalRef.includes(q) || poRef.includes(q) || customer.includes(q) || contract.includes(q) || project.includes(q)) return true;
       for (const item of (order.items || [])) {
-        if ((item.description || '').toLowerCase().includes(q)) return true;
+        if (lowerText(item.description).includes(q)) return true;
       }
       return false;
     });
@@ -421,12 +421,12 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
       if (lineCountStr.includes(q) || String(order.items?.length || 0) === q) return true;
 
       for (const item of (order.items || [])) {
-        if ((item.description || '').toLowerCase().includes(q)) return true;
+        if (lowerText(item.description).includes(q)) return true;
         if ((item.unit || '').toLowerCase().includes(q)) return true;
         if (String(item.quantity).includes(q)) return true;
         if (String(item.pricePerUnit).includes(q)) return true;
         for (const comp of (item.components || [])) {
-          if ((comp.description || '').toLowerCase().includes(q)) return true;
+          if (lowerText(comp.description).includes(q)) return true;
           if ((comp.componentNumber || '').toLowerCase().includes(q)) return true;
           if ((comp.source || '').toLowerCase().includes(q)) return true;
         }
@@ -1723,7 +1723,7 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
       render: (c) => (
         <div>
           <span className="font-mono text-xs font-black text-teal-600 uppercase">{c.id}</span>
-          <div className="text-[9px] text-slate-400 font-bold uppercase mt-0.5">{c.description}</div>
+          <div className="text-[9px] text-slate-400 font-bold uppercase mt-0.5">{plainText(c.description)}</div>
         </div>
       )
     },

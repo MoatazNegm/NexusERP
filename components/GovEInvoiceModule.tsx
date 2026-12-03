@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { dataService } from '../services/dataService';
 import { CustomerOrder, OrderStatus, AppConfig, User } from '../types';
-import { getItemEffectiveQty, getOrderCurrency, getOrderConversionRate, getOrderPoType, getPoTypeConfig, einvoiceHref } from '../utils';
+import { getItemEffectiveQty, getOrderCurrency, getOrderConversionRate, getOrderPoType, getPoTypeConfig, einvoiceHref, objList, plainText } from '../utils';
 
 interface GovEInvoiceModuleProps {
     refreshKey?: number;
@@ -87,7 +87,7 @@ export const GovEInvoiceModule: React.FC<GovEInvoiceModuleProps> = ({ refreshKey
                     <tbody className="divide-y divide-slate-50">
                         {orders.map(order => {
                             const grossRevenue = order.items.reduce((s, it) => s + (getItemEffectiveQty(it) * it.pricePerUnit * (1 + (it.taxPercent || 0) / 100)), 0);
-                            const totalPaid = (order.payments || []).reduce((s, p) => s + p.amount, 0);
+                            const totalPaid = objList<any>(order.payments).reduce((s, p) => s + p.amount, 0); // gap fix: odd stored payments read safely
                             const outstanding = Math.max(0, grossRevenue - totalPaid);
                             const components = order.items.flatMap(it => it.components || []).filter(c => c.source === 'PROCUREMENT' || c.poNumber);
 
@@ -190,9 +190,9 @@ export const GovEInvoiceModule: React.FC<GovEInvoiceModuleProps> = ({ refreshKey
                                                         {/* Payments Section */}
                                                         <div>
                                                             <h4 className="text-[10px] font-black uppercase text-slate-400 mb-3 flex items-center gap-2"><i className="fa-solid fa-money-bill-wave"></i> Partial Payments History</h4>
-                                                            {order.payments && order.payments.length > 0 ? (
+                                                            {objList<any>(order.payments).length > 0 ? (
                                                                 <div className="space-y-2">
-                                                                    {order.payments.map((p, idx) => (
+                                                                    {objList<any>(order.payments).map((p, idx) => (
                                                                         <div key={idx} className="flex justify-between items-center bg-white p-3 rounded-xl border border-slate-200 shadow-sm">
                                                                             <div>
                                                                                 <div className="text-sm font-black text-emerald-700">{p.amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} {orderCurrency}</div>
@@ -210,13 +210,13 @@ export const GovEInvoiceModule: React.FC<GovEInvoiceModuleProps> = ({ refreshKey
                                                         {/* Delivery Notes Section */}
                                                         <div>
                                                             <h4 className="text-[10px] font-black uppercase text-slate-400 mb-3 flex items-center gap-2"><i className="fa-solid fa-truck"></i> Delivery Notes (PODs)</h4>
-                                                            {order.deliveries && order.deliveries.length > 0 ? (
+                                                            {objList<any>(order.deliveries).length > 0 ? (
                                                                 <div className="space-y-2">
-                                                                    {order.deliveries.map(d => (
+                                                                    {objList<any>(order.deliveries).map(d => (
                                                                         <div key={d.id} className="flex justify-between items-center bg-white p-3 rounded-xl border border-slate-200 shadow-sm">
                                                                             <div>
                                                                                 <div className="text-xs font-bold text-slate-800">{new Date(d.date).toLocaleDateString()}</div>
-                                                                                <div className="text-[9px] font-bold text-slate-500 mt-0.5">{d.items.reduce((s, i) => s + i.qty, 0)} items delivered</div>
+                                                                                <div className="text-[9px] font-bold text-slate-500 mt-0.5">{objList<any>(d.items).reduce((s, i) => s + i.qty, 0)} items delivered</div>
                                                                             </div>
                                                                             {d.podFilePath ? (
                                                                                 <a href={`/${d.podFilePath}`} target="_blank" rel="noreferrer" className="text-[9px] font-black text-blue-600 uppercase px-3 py-1.5 bg-blue-50 hover:bg-blue-100 rounded-lg border border-blue-200 transition-colors">
@@ -249,7 +249,7 @@ export const GovEInvoiceModule: React.FC<GovEInvoiceModuleProps> = ({ refreshKey
                                                                     const purchaseValue = c.quantity * (c.unitCost || 0) * (1 + (c.taxPercent || 0) / 100);
                                                                     return (
                                                                         <div key={idx} className="px-4 py-3 grid grid-cols-12 gap-4 items-center text-xs">
-                                                                            <div className="col-span-5 font-bold text-slate-800">{c.description}</div>
+                                                                            <div className="col-span-5 font-bold text-slate-800">{plainText(c.description)}</div>
                                                                             <div className="col-span-2 font-mono text-[10px] font-black text-blue-600 uppercase">{c.poNumber || 'N/A'}</div>
                                                                             <div className="col-span-2 text-center font-bold text-slate-500">{c.quantity} {c.unit}</div>
                                                                             <div className="col-span-3 text-right font-black text-amber-700">{purchaseValue.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} {orderCurrency}</div>

@@ -65,7 +65,7 @@ export const computeOperationsLog = (db, opts = {}) => {
     orders.forEach(o => {
         if (!o) return;
         const set = new Set();
-        (o.payments || []).forEach(p => { if (p && p.receiptNumber) { set.add(String(p.receiptNumber)); allReceipts.add(String(p.receiptNumber)); } if (p && p.ledgerEntryId) paymentLedgerIds.add(p.ledgerEntryId); });
+        (Array.isArray(o.payments) ? o.payments : []).forEach(p => { if (p && p.receiptNumber) { set.add(String(p.receiptNumber)); allReceipts.add(String(p.receiptNumber)); } if (p && p.ledgerEntryId) paymentLedgerIds.add(p.ledgerEntryId); });
         (Array.isArray(o.voidedPayments) ? o.voidedPayments : []).forEach(v => { if (v && v.receiptNumber) { set.add(String(v.receiptNumber)); allReceipts.add(String(v.receiptNumber)); } });
         orderReceipts.set(o.id, set);
     });
@@ -163,8 +163,8 @@ export const computeOperationsLog = (db, opts = {}) => {
     orders.forEach(o => {
         if (!o) return;
         const fx = orderFxRate(o);
-        (o.payments || []).forEach((p, idx) => {
-            if (!p) return;
+        (Array.isArray(o.payments) ? o.payments : []).forEach((p, idx) => { // gap fix: payments not a list -> none (index kept)
+            if (!p || typeof p !== 'object') return;
             const le = r2(paymentLE(p, fx));
             const cur = (o.currency && o.currency !== 'L.E.' && fx !== 1) ? ` (${Number(p.amount) || 0} ${o.currency} at rate ${fx})` : '';
             if (p.transfer) {
@@ -250,7 +250,8 @@ export const computeOperationsLog = (db, opts = {}) => {
             pushO(o, { id: `hist_${o.id}_${i}`, date: h.timestamp || '', type: 'CUSTOMER_PAYMENT', direction: 'in', amount: Number.isFinite(a) ? r2(a * fx) : null, ...oBase(o),
                 orderStatus: h.status || o.status || '', fromAccount: `Customer ${o.customerName || ''}`, toAccount: poLabel(o), user: h.user || '', reference: h.receiptNumber || '', description: h.message || 'Payment', legacy: true });
         });
-        (o.logs || []).forEach((l, i) => {
+        (Array.isArray(o.logs) ? o.logs : []).forEach((l, i) => { // gap fix G3: order logs not a list -> none (index kept)
+            if (!l || typeof l !== 'object') return;
             const m = String((l && l.message) || '');
             if (!INVOICE_LOG(m) || m.includes('[SYSTEM]') || m.includes('[AUTO]')) return;
             push({ id: `log_${o.id}_${i}`, date: l.timestamp || '', type: 'INVOICE', direction: 'none', ...oBase(o), orderStatus: l.status || o.status || '', user: l.user || '', description: m });

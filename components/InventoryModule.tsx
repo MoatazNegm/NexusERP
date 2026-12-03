@@ -652,7 +652,7 @@ const ItemStockCardModal: React.FC<{
               <h2 className="text-xl font-black text-white tracking-tight flex items-center gap-2.5 flex-wrap">
                 <span className="font-mono text-blue-300">{data.partNumber}</span>
                 <span className="text-slate-400 font-normal">|</span>
-                <span className="text-slate-100">{data.description}</span>
+                <span className="text-slate-100">{plainText(data.description)}</span>
               </h2>
             </div>
           </div>
@@ -713,7 +713,7 @@ const ItemStockCardModal: React.FC<{
               </div>
               <div>
                 <div className="text-[8px] font-black uppercase text-slate-400">{t('inventory.labels.description')}</div>
-                <div className="text-xs font-bold text-slate-800 mt-0.5">{data.description}</div>
+                <div className="text-xs font-bold text-slate-800 mt-0.5">{plainText(data.description)}</div>
               </div>
               <div>
                 <div className="text-[8px] font-black uppercase text-slate-400">{t('inventory.labels.linkedCustomer')}</div>
@@ -984,10 +984,10 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
     return transitComponents.filter(r => {
       const supplier = suppliers.find(s => s.id === r.comp.supplierId);
       const supplierName = (supplier?.name || r.comp.supplierName || '').toLowerCase();
-      const compDesc = (r.comp.description || '').toLowerCase();
+      const compDesc = lowerText(r.comp.description); // gap fix: stored text only
       const compNum = (r.comp.componentNumber || '').toLowerCase();
       const supplierPartNum = (r.comp.supplierPartNumber || '').toLowerCase();
-      const itemDesc = (r.item?.description || '').toLowerCase();
+      const itemDesc = lowerText(r.item?.description);
       const itemNum = (r.item?.orderNumber || '').toLowerCase();
       const internalOrderNum = (r.order.internalOrderNumber || '').toLowerCase();
       const customerPo = (r.order.customerReferenceNumber || '').toLowerCase();
@@ -1243,7 +1243,7 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
         : false;
       return (
         (i.sku || '').toLowerCase().includes(q) ||
-        (i.description || '').toLowerCase().includes(q) ||
+        lowerText(i.description).includes(q) ||
         (i.poNumber || '').toLowerCase().includes(q) ||
         (i.orderRef || '').toLowerCase().includes(q) ||
         (order?.customerName || '').toLowerCase().includes(q) ||
@@ -1279,7 +1279,7 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
         (p.order.internalOrderNumber || '').toLowerCase().includes(q) ||
         (p.order.customerReferenceNumber || '').toLowerCase().includes(q) ||
         (p.order.customerName || '').toLowerCase().includes(q) ||
-        (p.item.description || '').toLowerCase().includes(q) ||
+        lowerText(p.item.description).includes(q) ||
         typeStr.includes(q) ||
         matchKeywords
       );
@@ -1309,7 +1309,7 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
         : false;
       return (
         r.identifier.toLowerCase().includes(q) ||
-        r.description.toLowerCase().includes(q) ||
+        lowerText(r.description).includes(q) ||
         r.orderRef.toLowerCase().includes(q) ||
         (r.poNumber || '').toLowerCase().includes(q) ||
         r.customerName.toLowerCase().includes(q) ||
@@ -1882,8 +1882,8 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
                               </span>
                             </div>
 
-                            <h4 className="font-black text-slate-800 text-sm group-hover:text-blue-600 transition-colors line-clamp-1" title={r.description}>
-                              {r.description}
+                            <h4 className="font-black text-slate-800 text-sm group-hover:text-blue-600 transition-colors line-clamp-1" title={plainText(r.description)}>
+                              {plainText(r.description)}
                             </h4>
 
                             <div className="flex items-center gap-3 text-[10px] font-bold text-slate-500 flex-wrap">
@@ -1974,7 +1974,7 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
                     render: r => (
                       <>
                         <div className="font-mono text-[10px] font-black text-blue-600">{r.sku}</div>
-                        <div className="font-bold text-slate-800 text-xs">{r.description}</div>
+                        <div className="font-bold text-slate-800 text-xs">{plainText(r.description)}</div>
                         <div className="text-[9px] text-slate-400 font-medium uppercase">{r.category}</div>
                       </>
                     )
@@ -2372,8 +2372,8 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
                               )}
                             </div>
 
-                            <h4 className="font-black text-slate-900 text-sm group-hover:text-blue-600 transition-colors line-clamp-1" title={r.description}>
-                              {r.description}
+                            <h4 className="font-black text-slate-900 text-sm group-hover:text-blue-600 transition-colors line-clamp-1" title={plainText(r.description)}>
+                              {plainText(r.description)}
                             </h4>
 
                             <div className="flex items-center gap-3 text-[10px] font-bold text-slate-500 flex-wrap">
@@ -2479,7 +2479,7 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
                     render: r => (
                       <>
                         <div className="font-mono text-[10px] font-black text-blue-600">{r.identifier}</div>
-                        <div className="font-bold text-slate-800 text-xs truncate max-w-[240px]" title={r.description}>{r.description}</div>
+                        <div className="font-bold text-slate-800 text-xs truncate max-w-[240px]" title={plainText(r.description)}>{plainText(r.description)}</div>
                       </>
                     )
                   },
@@ -3012,7 +3012,7 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
                     return (
                       <div key={item.id} className="bg-slate-50 p-4 rounded-2xl border border-slate-100 flex items-center gap-4">
                         <div className="flex-1">
-                          <div className="font-bold text-slate-700 text-sm mb-1">{item.description}</div>
+                          <div className="font-bold text-slate-700 text-sm mb-1">{plainText(item.description)}</div>
                           <div className="text-[9px] font-black uppercase text-amber-600">{isAr ? `قابل للاستلام: ${max} ${item.unit}` : `Receivable: ${max} ${item.unit}`}</div>
                         </div>
                         <div className="w-24">
@@ -3079,7 +3079,7 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
                 return (
                   <div key={item.id} className="bg-slate-50 p-4 rounded-2xl border border-slate-100 flex items-center gap-4">
                     <div className="flex-1">
-                      <div className="font-bold text-slate-700 text-sm mb-1">{item.description}</div>
+                      <div className="font-bold text-slate-700 text-sm mb-1">{plainText(item.description)}</div>
                       <div className="flex gap-4">
                         <div className="text-[9px] font-black uppercase text-slate-500">{isAr ? 'متاح بالمركز: ' : 'Hub Avail: '}<span className="text-sky-600">{inHub}</span></div>
                         <div className="text-[9px] font-black uppercase text-slate-500">{isAr ? 'تفويض المالية: ' : 'Finance Auth: '}<span className={approved > 0 ? 'text-emerald-600' : 'text-rose-600'}>{approved}</span></div>

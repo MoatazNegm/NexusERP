@@ -55,6 +55,11 @@ export const plainText = (v: unknown): string =>
 export const objList = <T = any>(v: unknown): T[] =>
     Array.isArray(v) ? (v.filter((x: any) => x !== null && typeof x === 'object' && !Array.isArray(x)) as T[]) : [];
 export const lowerText = (v: unknown): string => plainText(v).toLowerCase();
+// Blank page gap fix (validation of 680dcea): where a screen needs the STORED position of an entry (a payment's index is what Void sends,
+// row keys, running totals), the stored list is read through asList (not a list -> empty list, entries kept in place) and each entry is
+// tested with isObj (null, number, text and list entries are skipped there, as objList skips them).
+export const asList = <T = any>(v: unknown): T[] => (Array.isArray(v) ? (v as T[]) : []);
+export const isObj = (x: unknown): x is Record<string, any> => x !== null && typeof x === 'object' && !Array.isArray(x);
 // orderView: the order itself when its lines, logs, payments and deliveries (and each line's components and logs) are lists of objects,
 // which is every order the app writes, so normal data is read exactly as before; otherwise a display-only shallow copy whose odd lists
 // are read through objList. Used where a shared helper whose code is not open to this fix reads the order (getPartialStateMetrics).

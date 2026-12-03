@@ -2,7 +2,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { dataService } from '../services/dataService';
 import { CustomerOrder, CustomerOrderItem, ManufacturingComponent, Supplier, OrderStatus, User } from '../types';
-import { isStockOrder, getOrderPoType, getPoTypeConfig } from '../utils';
+import { isStockOrder, getOrderPoType, getPoTypeConfig, plainText, lowerText } from '../utils';
 
 interface ConfirmDialogState {
   isOpen: boolean;
@@ -80,10 +80,10 @@ export const StockReceptionModule: React.FC<StockReceptionModuleProps> = ({ curr
 
     return transitComponents.filter(r => {
       const supplierName = (supplierMap.get(r.comp.supplierId || '') || r.comp.supplierName || '').toLowerCase();
-      const compDesc = (r.comp.description || '').toLowerCase();
+      const compDesc = lowerText(r.comp.description); // blank page gap fix: stored text only
       const compNum = (r.comp.componentNumber || '').toLowerCase();
       const supplierPartNum = (r.comp.supplierPartNumber || '').toLowerCase();
-      const itemDesc = (r.item?.description || '').toLowerCase();
+      const itemDesc = lowerText(r.item?.description);
       const itemNum = (r.item?.orderNumber || '').toLowerCase();
       const internalOrderNum = (r.order.internalOrderNumber || '').toLowerCase();
       const customerPo = (r.order.customerReferenceNumber || '').toLowerCase();
@@ -278,7 +278,7 @@ export const StockReceptionModule: React.FC<StockReceptionModuleProps> = ({ curr
                     </td>
                     <td className="px-6 py-4">
                       <div className="font-black text-slate-800 flex items-center gap-2">
-                        <span>{comp.description}</span>
+                        <span>{plainText(comp.description)}</span>
                         {comp.isExtension && (
                           <span className="px-1.5 py-0.5 rounded text-[8px] font-black uppercase bg-purple-100 text-purple-800 border border-purple-200" title={`Amended / Extended PO (Original Qty: ${comp.originalPoQuantity || 'N/A'})`}>
                             Amended PO Qty
@@ -380,7 +380,7 @@ export const StockReceptionModule: React.FC<StockReceptionModuleProps> = ({ curr
 
             <div className="p-4 bg-slate-50 rounded-2xl border border-slate-100 mb-8">
               <p className="text-sm text-slate-600 leading-relaxed">
-                Are you sure you want to confirm physical receipt of <span className="font-bold text-slate-900">"{confirmDialog.description}"</span>?
+                Are you sure you want to confirm physical receipt of <span className="font-bold text-slate-900">"{plainText(confirmDialog.description)}"</span>?
                 <br /><br />
                 This will officially reserve the component for its assigned customer order line in the system.
               </p>

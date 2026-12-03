@@ -2,7 +2,7 @@ import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import * as XLSX from 'xlsx';
 import { dataService } from '../services/dataService';
 import { CustomerOrder, Customer, Supplier, OrderStatus, AppConfig, User, getItemEffectiveStatus, CustomerOrderItem, ManufacturingComponent, CostSheetRecord } from '../types';
-import { getItemEffectiveQty, getOrderConversionRate, getOrderCurrency, getStatusLimitHours, getTechReviewStartTime, getOrderPoType, getPoTypeConfig, safeHtml2Canvas, getOrderHoldInfo, einvoiceHref, plainText, objList, orderView } from '../utils';
+import { getItemEffectiveQty, getOrderConversionRate, getOrderCurrency, getStatusLimitHours, getTechReviewStartTime, getOrderPoType, getPoTypeConfig, safeHtml2Canvas, getOrderHoldInfo, einvoiceHref, plainText, objList, orderView, lowerText, asList, isObj } from '../utils';
 import { isMarginBreach } from '../shared/margin';
 import { computeCashBank } from '../shared/cashBank';
 import { computeReceivables, computePayables, orderPaidInAP, orderPaidInLE, orderWhtAmountAP, orderFxAP, keptDeliveredPoCostByOrder } from '../shared/arap';
@@ -758,7 +758,12 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
     </div>
   ));
 
+  // Blank page gap fix G5: the balance figures read the orders through orderView (shared/arap.js, shared/cashBank.js, shared/orderMoney.js
+  // read every payment as an object). orderView gives the order itself for every order the app writes, so the figures on such data
+  // are the same; an older order with payments that are not a list or hold a null / non-object entry is read without those entries.
+  const moneyOrders = useMemo(() => orders.map(o => orderView(o)), [orders]);
   const companyFinancials = useMemo(() => {
+    const orders = moneyOrders; // gap fix G5 (display-only view, never saved)
     // R34 round 3 (validator 2, items 5 and 6): the balance sheet uses the SAME figures as the server (Finance > Initial Balances,
     // /api/v1/ar, /api/v1/ap): Cash / Bank (shared/cashBank.js), AR on every open order and AP on issued supplier POs
     // (shared/arap.js), supplier general wallets = the unallocated supplier advances. Each money flow appears once:
@@ -991,7 +996,7 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
       variance,
       isBalanced
     };
-  }, [orders, supplierPayments, entries, customers, suppliers]);
+  }, [orders, moneyOrders, supplierPayments, entries, customers, suppliers]);
 
   const unifiedEntries = useMemo(() => {
     const all: any[] = [];
@@ -1037,7 +1042,8 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
     const ledgerTransferNotes = new Set(entries.filter(e => e.type === 'TRANSFER' && e.description).map(e => String(e.description)));
     orders.forEach(o => {
       const rateP = orderFxAP(o);
-      (o.payments || []).forEach((p, idx) => {
+      asList<any>(o.payments).forEach((p, idx) => { // gap fix G4: payments not a list -> none; a null / non-object entry is skipped
+        if (!isObj(p)) return;
         if ((p as any).ledgerEntryId) return;
         if (p.receiptNumber && ledgerReceipts.has(String(p.receiptNumber))) return;
         if ((p as any).transfer && (p as any).memo && ledgerTransferNotes.has(String((p as any).memo))) return;
@@ -1635,7 +1641,7 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
                   {(() => { const dt = entry.date ? new Date(entry.date) : null; return dt && !Number.isNaN(dt.getTime()) ? dt.toLocaleDateString() : '-'; })()}
                 </td>
                 <td className="px-8 py-5">
-                  <div className="font-black text-slate-800 text-sm">{entry.description}</div>
+                  <div className="font-black text-slate-800 text-sm">{plainText(entry.description)}</div>
                 </td>
                 <td className="px-8 py-5">
                   <div className="text-xs font-bold text-blue-600 uppercase">
@@ -2068,8 +2074,8 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
     try {
       // Find the payment in the order's payments array, or fallback to paymentEntry directly
       const payment = (order.payments && Array.isArray(order.payments))
-        ? (order.payments.find(p => paymentEntry.receiptNumber && p.receiptNumber === paymentEntry.receiptNumber) ||
-           order.payments.find(p => p.amount === paymentEntry.amount && p.date === paymentEntry.date) ||
+        ? (order.payments.find(p => isObj(p) && paymentEntry.receiptNumber && p.receiptNumber === paymentEntry.receiptNumber) ||
+           order.payments.find(p => isObj(p) && p.amount === paymentEntry.amount && p.date === paymentEntry.date) ||
            paymentEntry)
         : paymentEntry;
 
@@ -2080,10 +2086,10 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
 
       // Find previous payments (all payments before this one)
       const paymentIndex = (order.payments && Array.isArray(order.payments))
-        ? order.payments.findIndex(p => (payment.receiptNumber && p.receiptNumber === payment.receiptNumber) || (p.amount === payment.amount && p.date === payment.date))
+        ? order.payments.findIndex(p => isObj(p) && (payment.receiptNumber && p.receiptNumber === payment.receiptNumber) || (p.amount === payment.amount && p.date === payment.date))
         : -1;
       const safeIndex = paymentIndex >= 0 ? paymentIndex : (order.payments?.length || 0);
-      const previousPayments = order.payments?.slice(0, safeIndex) || [];
+      const previousPayments: any[] = asList<any>(order.payments).slice(0, safeIndex).filter((x: any) => isObj(x));
 
       // Calculate if this is the final payment
       let grossRev = 0;
@@ -2360,7 +2366,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
     outputTax = outputTax * rate;
     const costInOrderCurrency = cost; // kept name for callers: now the L.E. cost (no rate multiplication)
     const grossCostInOrderCurrency = grossSourcedCost;
-    const paid = orderPaidInLE(order as any);
+    const paid = orderPaidInLE(orderView(order) as any); // gap fix: the order itself for every order the app writes
     const marginPct = revenue > 0 ? ((revenue - costInOrderCurrency) / revenue) * 100 : 0;
     const markupPct = costInOrderCurrency > 0 ? ((revenue - costInOrderCurrency) / costInOrderCurrency) * 100 : (revenue > 0 ? 100 : 0);
     const targetRev = targetRevOrderCurrency * rate;
@@ -2667,7 +2673,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
           const gross = net + tax;
           const recQty = kept ? (c.quantity || 0) : (c.receivedQty || 0);
           const isRec = kept || c.status === 'RECEIVED' || c.status === 'STOCKED' || (recQty >= (c.quantity || 0) && (c.quantity || 0) > 0);
-          const itemDesc = (c as any).keptFromItemDescription || it.description;
+          const itemDesc = plainText((c as any).keptFromItemDescription) || plainText(it.description); // gap fix: stored text only
 
           if (!posMap.has(groupKey)) {
             posMap.set(groupKey, {
@@ -2822,7 +2828,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
           po.customerName.toLowerCase().includes(q) ||
           po.poNumber.toLowerCase().includes(q) ||
           po.supplierName.toLowerCase().includes(q) ||
-          po.components.some(c => (c.description || '').toLowerCase().includes(q));
+          po.components.some(c => lowerText(c.description).includes(q));
         if (!matches) return false;
       }
 
@@ -3327,9 +3333,9 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
       if ((o.customerReferenceNumber || '').toLowerCase().includes(q)) return true;
       if ((o.status || '').toLowerCase().includes(q)) return true;
       for (const item of (o.items || [])) {
-        if ((item.description || '').toLowerCase().includes(q)) return true;
+        if (lowerText(item.description).includes(q)) return true;
         for (const comp of (item.components || [])) {
-          if ((comp.description || '').toLowerCase().includes(q)) return true;
+          if (lowerText(comp.description).includes(q)) return true;
           if ((comp.componentNumber || '').toLowerCase().includes(q)) return true;
           if ((comp.poNumber || '').toLowerCase().includes(q)) return true;
           if ((comp.supplierPartNumber || '').toLowerCase().includes(q)) return true;
@@ -3535,9 +3541,9 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
 
       // 7. Line Items & components
       for (const item of (o.items || [])) {
-        if ((item.description || '').toLowerCase().includes(q)) return true;
+        if (lowerText(item.description).includes(q)) return true;
         for (const comp of (item.components || [])) {
-          if ((comp.description || '').toLowerCase().includes(q)) return true;
+          if (lowerText(comp.description).includes(q)) return true;
           if ((comp.componentNumber || '').toLowerCase().includes(q)) return true;
           if ((comp.poNumber || '').toLowerCase().includes(q)) return true;
           if ((comp.supplierPartNumber || '').toLowerCase().includes(q)) return true;
@@ -3761,9 +3767,9 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
       setPayMoneyAccount('');
       let grossRev = 0;
       (updatedOrder.items || []).forEach((it: any) => grossRev += (getItemEffectiveQty(it) * it.pricePerUnit * (1 + (it.taxPercent / 100))));
-      const totalPaidNow = (updatedOrder.payments || []).reduce((s: number, p: any) => s + p.amount, 0);
-      const lastPayment = updatedOrder.payments?.[updatedOrder.payments.length - 1];
-      const previousPayments = updatedOrder.payments?.slice(0, -1) || [];
+      const totalPaidNow = asList<any>(updatedOrder.payments).reduce((s: number, p: any) => s + (isObj(p) ? p.amount : 0), 0);
+      const lastPayment: any = asList<any>(updatedOrder.payments).filter((x: any) => isObj(x)).slice(-1)[0];
+      const previousPayments: any[] = asList<any>(updatedOrder.payments).filter((x: any) => isObj(x)).slice(0, -1);
 
       setIsDownloadingReceipt(true);
       setPaymentInvoiceData({
@@ -3946,7 +3952,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
 
   const getPrintTotal = () => {
     if (!printOrder) return 0;
-    return printOrder.items.reduce((sum, item) => sum + (getItemEffectiveQty(item) * item.pricePerUnit), 0);
+    return objList<any>(printOrder.items).reduce((sum, item) => sum + (getItemEffectiveQty(item) * item.pricePerUnit), 0);
   };
 
 
@@ -4009,7 +4015,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
       render: (c) => (
         <div>
           <span className="font-mono text-xs font-black text-teal-600 uppercase">{c.id}</span>
-          <div className="text-[9px] text-slate-400 font-bold uppercase mt-0.5">{c.description}</div>
+          <div className="text-[9px] text-slate-400 font-bold uppercase mt-0.5">{plainText(c.description)}</div>
         </div>
       )
     },
@@ -4195,9 +4201,9 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                   <div className="col-span-2 p-3 border-r-2" style={{ borderColor: '#0f172a' }}>{t("finance.billing.taxPercent") || "Tax %"}</div>
                   <div className="col-span-2 p-3">Total</div>
                 </div>
-                {printOrder.items.map(item => (
+                {objList<any>(printOrder.items).map(item => (
                   <div key={item.id} className="grid grid-cols-12 border-b-2 text-center font-black text-sm" style={{ borderColor: '#0f172a', color: '#0f172a' }}>
-                    <div className="col-span-6 p-4 border-r-2 text-start" style={{ borderColor: '#0f172a' }}>{item.description}</div>
+                    <div className="col-span-6 p-4 border-r-2 text-start" style={{ borderColor: '#0f172a' }}>{plainText(item.description)}</div>
                     <div className="col-span-1 p-4 border-r-2" style={{ borderColor: '#0f172a' }}>{item.pricePerUnit.toLocaleString()}</div>
                     <div className="col-span-1 p-4 border-r-2" style={{ borderColor: '#0f172a' }}>{getItemEffectiveQty(item)}</div>
                     <div className="col-span-2 p-4 border-r-2" style={{ borderColor: '#0f172a' }}>{item.taxPercent}%</div>
@@ -5969,7 +5975,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                                             <tr key={c.id || cIdx} className="hover:bg-slate-50/70 transition-colors">
                                               <td className="px-5 py-3">
                                                 <div className="font-black text-slate-800 flex items-center gap-1.5 flex-wrap">
-                                                  <span>{c.description}</span>
+                                                  <span>{plainText(c.description)}</span>
                                                   {c.isExtension && (
                                                     <span className="px-1.5 py-0.5 rounded text-[8px] font-black uppercase bg-purple-100 text-purple-800 border border-purple-200" title={`Amended / Extended PO (Original Qty: ${c.originalPoQuantity || 'N/A'})`}>
                                                       {language === 'ar' ? 'ملحق' : 'Ext'} {c.originalPoQuantity ? `(${c.originalPoQuantity})` : ''}
@@ -5987,8 +5993,8 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                                                   </span>
                                                 )}
                                               </td>
-                                              <td className="px-5 py-3 text-slate-500 max-w-xs truncate" title={c.parentItemDesc}>
-                                                {c.parentItemDesc || '-'}
+                                              <td className="px-5 py-3 text-slate-500 max-w-xs truncate" title={plainText(c.parentItemDesc)}>
+                                                {plainText(c.parentItemDesc) || '-'}
                                               </td>
                                               <td className="px-5 py-3 text-end font-mono text-slate-600">
                                                 {(c.unitCost || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} {language === 'ar' ? 'ج.م' : 'L.E.'}
@@ -6520,7 +6526,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                                             }).map((a: any, ai: number) => (
                                               <tr key={ai} className="hover:bg-slate-50/50 transition-colors text-xs font-bold">
                                                 <td className="px-4 py-3 font-mono text-blue-600 uppercase">{a.orderNumber || '-'}</td>
-                                                <td className="px-4 py-3 text-slate-600">{a.description}</td>
+                                                <td className="px-4 py-3 text-slate-600">{plainText(a.description)}</td>
                                                 <td className="px-4 py-3 text-end text-slate-800">{a.amount.toLocaleString()} {language === 'ar' ? 'ج.م' : 'L.E.'}</td>
                                               </tr>
                                             ))}
@@ -6571,7 +6577,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                                   <div className="text-[8px] font-bold text-slate-400 mt-0.5 uppercase tracking-tighter">{c.orderNumber}</div>
                                 </td>
                                 <td className="px-6 py-4">
-                                  <div className="font-bold text-slate-800 text-xs truncate max-w-[200px]" title={c.description}>{c.description}</div>
+                                  <div className="font-bold text-slate-800 text-xs truncate max-w-[200px]" title={plainText(c.description)}>{plainText(c.description)}</div>
                                   <div className="text-[8px] font-bold text-slate-400 uppercase italic mt-0.5">{c.supplierName}</div>
                                 </td>
                                 <td className="px-6 py-4 text-end font-bold text-slate-600">{c.quantity}</td>
@@ -7927,11 +7933,11 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                                               return (
                                                 <tr key={c.id || cIdx} className="hover:bg-slate-50/70 transition-colors">
                                                   <td className="px-5 py-3">
-                                                    <div className="font-black text-slate-800">{c.description}</div>
+                                                    <div className="font-black text-slate-800">{plainText(c.description)}</div>
                                                     {c.poNumber && <div className="text-[9px] font-mono text-slate-400">{language === 'ar' ? 'أمر شراء:' : 'PO:'} {c.poNumber}</div>}
                                                   </td>
-                                                  <td className="px-5 py-3 text-slate-500 max-w-[150px] truncate" title={c.parentItemDesc}>
-                                                    {c.parentItemDesc}
+                                                  <td className="px-5 py-3 text-slate-500 max-w-[150px] truncate" title={plainText(c.parentItemDesc)}>
+                                                    {plainText(c.parentItemDesc)}
                                                   </td>
                                                   <td className="px-5 py-3">
                                                     <span className="font-bold text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded border border-indigo-100">
@@ -7997,7 +8003,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                               return (
                                 <div key={it.id} className="px-4 py-3 grid grid-cols-12 gap-4 items-center hover:bg-slate-50 transition-colors">
                                   <div className="col-span-5">
-                                    <div className="font-bold text-xs text-slate-800 line-clamp-1">{it.description}</div>
+                                    <div className="font-bold text-xs text-slate-800 line-clamp-1">{plainText(it.description)}</div>
                                     <div className="text-[10px] text-slate-500 font-bold mt-0.5">
                                       {language === 'ar' ? 'المستهدف:' : 'Tgt:'} {getItemEffectiveQty(it)} {it.unit} @ {it.pricePerUnit?.toLocaleString() || 'N/A'} {pl.currency === 'L.E.' && language === 'ar' ? 'ج.م' : pl.currency}
                                     </div>
@@ -8869,7 +8875,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                         : entry.type === 'INVOICE' ? (/Invoice/i.test(entry.description) ? (isAr ? 'تم إصدار الفاتورة الضريبية' : 'Tax Invoice Generated') : (isAr ? 'اعتماد مالي' : 'Finance Authorization'))
                         : `${amt !== null ? amt.toLocaleString() : ''} ${cur} ${typeLabel(entry.type)}`;
                       const tone = entry.direction === 'in' ? 'bg-emerald-100 text-emerald-600' : entry.direction === 'out' ? 'bg-rose-100 text-rose-600' : entry.direction === 'move' ? 'bg-slate-100 text-slate-600' : entry.direction === 'opening' ? 'bg-blue-100 text-blue-600' : 'bg-amber-100 text-amber-600';
-                      const receiptPay = isPayment && entry.reference && order && !entry.voided ? ((order.payments || []).find((p: any) => p.receiptNumber === entry.reference) || { amount: entry.amount, date: entry.date, receiptNumber: entry.reference, user: entry.user, memo: entry.description }) : null;
+                      const receiptPay = isPayment && entry.reference && order && !entry.voided ? (asList<any>(order.payments).find((p: any) => isObj(p) && p.receiptNumber === entry.reference) || { amount: entry.amount, date: entry.date, receiptNumber: entry.reference, user: entry.user, memo: entry.description }) : null;
                       return (
                         <div key={`${entry.id}-${idx}`} data-testid="finance-history-entry" data-op-type={entry.type} data-op-id={entry.id} data-order-number={entry.orderNumber || ''} data-amount={entry.amount ?? ''} className="bg-slate-50 rounded-xl border border-slate-200 p-6 hover:bg-white hover:shadow-sm transition-all">
                           <div className="flex items-start justify-between gap-6">
@@ -8895,7 +8901,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                                 </div>
                               </div>
                               {accountsOf(entry) && <div className="text-xs font-bold text-blue-700 mb-1 break-words" data-testid="history-accounts">{accountsOf(entry)}</div>}
-                              <div className="text-sm text-slate-700 font-medium leading-relaxed mb-1 break-words">{entry.description}</div>
+                              <div className="text-sm text-slate-700 font-medium leading-relaxed mb-1 break-words">{plainText(entry.description)}</div>
                               {reviewOf(entry) && <div className="text-xs font-black text-amber-700 mb-1 break-words" data-testid="history-row-review"><i className="fa-solid fa-triangle-exclamation"></i> {reviewOf(entry)}</div>}
                               {entry.reason && <div className="text-xs font-bold text-rose-700 mb-2 break-words" data-testid="history-reason">{isAr ? 'السبب:' : 'Reason:'} {entry.reason}</div>}
                               {entry.reference && (
@@ -9267,7 +9273,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                                       <span className="w-5 h-5 rounded-md bg-slate-100 text-slate-600 flex items-center justify-center text-[10px]">
                                         {itemIdx + 1}
                                       </span>
-                                      <span>{item.description}</span>
+                                      <span>{plainText(item.description)}</span>
                                     </div>
                                     <div className="text-[10px] font-bold text-slate-400 mt-0.5 ml-7">
                                       {language === 'ar' ? 'المطلوب:' : 'Requested:'} {item.quantity} {item.unit || (language === 'ar' ? 'قطعة' : 'pcs')} · {language === 'ar' ? 'الإنتاج:' : 'Production:'} {item.productionType || 'MANUFACTURING'}
@@ -9311,7 +9317,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                                           return (
                                             <tr key={comp.id || compIdx} className="hover:bg-slate-50">
                                               <td className="py-2.5 pr-4">
-                                                <div className="font-bold text-slate-800">{comp.description}</div>
+                                                <div className="font-bold text-slate-800">{plainText(comp.description)}</div>
                                                 <div className="text-[10px] font-mono text-slate-400">SKU: {partNum}</div>
                                               </td>
                                               <td className="py-2.5 pr-4">
@@ -9896,10 +9902,10 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                   </thead>
                   <tbody className="divide-y divide-slate-50">
                     {/* v1.0001244: rows keep their original position (idx) for the running paid total and the receipt number, then are sorted */}
-                    {fs.sort('prevPayments', (viewPaymentsOrder.payments || []).map((p, idx) => ({ p, idx })), {
+                    {fs.sort('prevPayments', asList<any>(viewPaymentsOrder.payments).map((p, idx) => ({ p, idx })).filter(r => isObj(r.p)), { // gap fix: stored index kept
                       receipt: (r: any) => r.p.receiptNumber || `RCV-${(viewPaymentsOrder.internalOrderNumber || '').replace(/[^\w]/g, '').slice(-6)}-${String(r.idx + 1).padStart(2, '0')}`, date: (r: any) => asDate(r.p.date), amount: (r: any) => Number(r.p.amount),
                     }).map(({ p, idx }) => {
-                      const totalPaidAtThisPoint = viewPaymentsOrder.payments?.slice(0, idx + 1).reduce((s, pay) => s + pay.amount, 0) || 0;
+                      const totalPaidAtThisPoint = asList<any>(viewPaymentsOrder.payments).slice(0, idx + 1).reduce((s, pay) => s + (isObj(pay) ? pay.amount : 0), 0) || 0;
                       let grossSum = 0;
                       viewPaymentsOrder.items.forEach(it => grossSum += (getItemEffectiveQty(it) * it.pricePerUnit * (1 + (it.taxPercent / 100))));
                       const isClosingPayment = totalPaidAtThisPoint >= grossSum;

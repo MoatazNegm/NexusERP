@@ -2129,7 +2129,7 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
                     <div key={rec.compId} className="bg-slate-50 border border-slate-100 rounded-2xl p-5">
                       <div className="flex justify-between items-start mb-3">
                         <div>
-                          <div className="font-black text-slate-800 text-sm">{rec.compDesc}</div>
+                          <div className="font-black text-slate-800 text-sm">{plainText(rec.compDesc)}</div>
                           <div className="text-[10px] font-bold text-slate-400 uppercase mt-0.5 flex gap-3">
                             <span>Ref: {rec.componentNumber || 'N/A'}</span>
                             <span>Supplier: {rec.supplierName}</span>

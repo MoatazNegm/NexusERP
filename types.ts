@@ -639,7 +639,8 @@ export interface AppConfig {
 
 export const getItemEffectiveStatus = (item: CustomerOrderItem): string => {
   // Line-description fix: components that are not a list read as none, a null entry is skipped (older stored data).
-  const comps = Array.isArray(item?.components) ? item.components.filter(c => c !== null && typeof c === 'object') : [];
+  // Blank page gap fix (O2): read exactly as objList (utils.ts) reads them: a list entry is skipped too, like a null, number or text entry.
+  const comps = Array.isArray(item?.components) ? item.components.filter(c => c !== null && typeof c === 'object' && !Array.isArray(c)) : [];
   if (comps.length === 0) return 'NO_COMPONENTS';
   const statuses = comps.map(c => c.status || 'NEW');
   // If any component is running outsourcing contract

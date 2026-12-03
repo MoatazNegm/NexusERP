@@ -24,6 +24,7 @@ import {
   ProjectWallet
 } from '../types';
 import { isInternalStockOrder } from '../shared/orderMoney';
+import { lowerText } from '../utils'; // blank page gap fix: the order search reads a stored description as text only
 import { MOCK_ORDERS, MOCK_CUSTOMERS, MOCK_INVENTORY, MOCK_SUPPLIERS, INITIAL_USER_GROUPS, DEFAULT_USERS, INITIAL_CONFIG } from '../constants';
 import { orderModelsByHealth, settingsSaveBody } from '../shared/aiModels.js';
 
@@ -1167,7 +1168,7 @@ class DataService {
           (i.id || '').toLowerCase().includes(q) ||
           (i.orderNumber || '').toLowerCase().includes(q) ||
           ((i as any).supplierPartNumber || '').toLowerCase().includes(q) ||
-          (i.description || '').toLowerCase().includes(q) ||
+          lowerText(i.description).includes(q) ||
           (i.components || []).some(c => 
             (c.componentNumber || '').toLowerCase().includes(q) ||
             (c.poNumber || '').toLowerCase().includes(q) ||
@@ -1181,7 +1182,7 @@ class DataService {
             (c.awardId || '').toLowerCase().includes(q) ||
             (c.contractNumber || '').toLowerCase().includes(q) ||
             (c.status || '').toLowerCase().includes(q) ||
-            (c.description || '').toLowerCase().includes(q)
+            lowerText(c.description).includes(q)
           )
         );
       });

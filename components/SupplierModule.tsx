@@ -2,6 +2,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { dataService } from '../services/dataService';
 import { Supplier, SupplierPart, LogEntry, User, UserRole, AppConfig } from '../types';
+import { plainText } from '../utils'; // blank page gap fix: a component description from an order shows as text only
 import * as XLSX from 'xlsx';
 import { GoogleGenAI } from '@google/genai';
 
@@ -1429,7 +1430,7 @@ Sample rows: ${JSON.stringify(sampleRows)}
                         <div className="text-[9px] text-slate-400 mt-0.5">{new Date(h.date).toLocaleDateString()}</div>
                       </td>
                       <td className="px-6 py-4">
-                        <div className="font-bold text-slate-800">{h.description}</div>
+                        <div className="font-bold text-slate-800">{plainText(h.description)}</div>
                         {h.componentNumber && <div className="text-[10px] font-mono text-blue-600 font-bold">Code: {h.componentNumber}</div>}
                         {h.productName && <div className="text-[9px] text-slate-400 italic">Item: {h.productName}</div>}
                       </td>

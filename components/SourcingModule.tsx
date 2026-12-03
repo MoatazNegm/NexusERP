@@ -2,7 +2,7 @@ import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { isInternalStockOrder } from '../shared/orderMoney';
 import { dataService } from '../services/dataService';
 import { CustomerOrder, OrderStatus, AppConfig, User, Customer, CustomerOrderItem } from '../types';
-import { getItemEffectiveQty, getOrderConversionRate, getOrderPoType, getPoTypeConfig, objList } from '../utils';
+import { getItemEffectiveQty, getOrderConversionRate, getOrderPoType, getPoTypeConfig, objList, plainText, lowerText } from '../utils';
 import { useLanguage, LanguageProvider } from '../contexts/LanguageContext';
 import { LanguageToggle } from './LanguageToggle';
 
@@ -201,7 +201,7 @@ const SourcingModuleInner: React.FC<SourcingModuleProps> = ({ config, refreshKey
       const matchPo = o.customerReferenceNumber?.toLowerCase().includes(q);
       const matchCustomer = o.customerName?.toLowerCase().includes(q);
       const matchProject = o.projectName?.toLowerCase().includes(q);
-      const matchItem = (o.items || []).some(it => it.description?.toLowerCase().includes(q));
+      const matchItem = (o.items || []).some(it => lowerText(it.description).includes(q)); // gap fix: stored text only
 
       return matchInternal || matchPo || matchCustomer || matchProject || matchItem;
     }).sort((a, b) => {
@@ -256,8 +256,8 @@ const SourcingModuleInner: React.FC<SourcingModuleProps> = ({ config, refreshKey
       setMessage({
         type: 'success',
         text: isAr 
-          ? `تم اعتماد تسليم ${qty} ${item.unit || 'قطع'} للبند "${item.description}" بنجاح!` 
-          : `Successfully authorized ${qty} ${item.unit || 'units'} of "${item.description}" for delivery!`
+          ? `تم اعتماد تسليم ${qty} ${item.unit || 'قطع'} للبند "${plainText(item.description)}" بنجاح!` 
+          : `Successfully authorized ${qty} ${item.unit || 'units'} of "${plainText(item.description)}" for delivery!`
       });
 
       // Clear input
@@ -711,7 +711,7 @@ const SourcingModuleInner: React.FC<SourcingModuleProps> = ({ config, refreshKey
                           <div key={item.id} className="px-4 py-3.5 grid grid-cols-12 gap-3 items-center hover:bg-slate-50/80 transition-colors">
                             {/* Item definition */}
                             <div className="col-span-4">
-                              <div className="font-bold text-xs text-slate-800 line-clamp-1">{item.description}</div>
+                              <div className="font-bold text-xs text-slate-800 line-clamp-1">{plainText(item.description)}</div>
                               <div className="text-[10px] text-slate-400 font-bold mt-0.5">
                                 {isAr ? 'المستهدف:' : 'Target:'} {getItemEffectiveQty(item)} {item.unit || 'pcs'} @ {item.pricePerUnit?.toLocaleString() || 'N/A'} {orderFin.currency}
                               </div>

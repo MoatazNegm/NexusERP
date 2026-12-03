@@ -1,5 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import { isInternalStockOrder } from '../shared/orderMoney';
+import { plainText } from '../utils'; // blank page gap fix: a stored line / component description shows as text only
 import { CustomerOrder, Customer, Supplier, LedgerEntry, OrderStatus } from '../types';
 import { dataService } from '../services/dataService';
 import { MoneyAccountSelect, useMoneyAccounts, moneyAccountMissingText } from './TreasuryBankView'; // R36 B3
@@ -1081,7 +1082,7 @@ export const TaxClearancesView: React.FC<TaxClearancesViewProps> = ({
                                     const tax = net * (rate / 100);
                                     return (
                                       <div key={iIdx} className="flex justify-between items-center text-[10px] py-1 border-b border-slate-50">
-                                        <span className="text-slate-700 font-bold truncate max-w-[160px]">{it.description || `Item #${iIdx + 1}`}</span>
+                                        <span className="text-slate-700 font-bold truncate max-w-[160px]">{plainText(it.description) || `Item #${iIdx + 1}`}</span>
                                         <span className="font-mono text-slate-900">{tax.toFixed(2)} ج.م ({rate}%)</span>
                                       </div>
                                     );
@@ -1105,7 +1106,7 @@ export const TaxClearancesView: React.FC<TaxClearancesViewProps> = ({
                                       const cTax = cNet * (cRate / 100);
                                       return (
                                         <div key={cIdx} className="flex justify-between items-center text-[10px] py-1 border-b border-slate-50">
-                                          <span className="text-slate-700 font-medium truncate max-w-[160px]">{comp.description || `Part #${cIdx + 1}`}</span>
+                                          <span className="text-slate-700 font-medium truncate max-w-[160px]">{plainText(comp.description) || `Part #${cIdx + 1}`}</span>
                                           <span className="font-mono text-emerald-700">-{cTax.toFixed(2)} ج.م ({cRate}%)</span>
                                         </div>
                                       );
