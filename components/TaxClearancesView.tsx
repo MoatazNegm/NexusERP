@@ -20,7 +20,7 @@ export interface TaxClearancesViewProps {
   getOrderCurrency: (order: CustomerOrder) => string;
   getItemEffectiveQty: (item: any) => number;
   getItemEffectiveStatus: (item: any) => string;
-  getCustomerWalletBalance: (customerName: string) => number;
+  getCustomerWalletBalance: (customerName: string, order?: any) => number; // R39 gap fix: with the order = that order's Receive Payment wallet credit
 }
 
 type TaxSubTab = 'clearance_orders' | 'dry_run' | 'gov_ledger';
@@ -901,7 +901,7 @@ export const TaxClearancesView: React.FC<TaxClearancesViewProps> = ({
                           <div className="font-bold text-slate-800 text-xs mt-1 flex items-center gap-2">
                             <span>{co.order.customerName}</span>
                             {(() => {
-                              const bal = getCustomerWalletBalance(co.order.customerName);
+                              const bal = getCustomerWalletBalance(co.order.customerName, co.order); // R39 gap fix: the order's wallet credit, not money paid on orders
                               if (bal !== 0) {
                                 return (
                                   <span className={`text-[9px] font-mono font-bold px-1.5 py-0.2 rounded border ${

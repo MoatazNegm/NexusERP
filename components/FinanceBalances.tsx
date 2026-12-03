@@ -563,7 +563,9 @@ const StockValueBlock: React.FC<{ stock: Position['stock'] }> = ({ stock }) => {
 
 const SUMMARY_TILES: { key: keyof Position['summary']; en: string; ar: string; icon: string; color: string }[] = [
   { key: 'cashBank', en: 'Cash / Bank', ar: 'النقدية / البنك', icon: 'fa-building-columns', color: 'text-emerald-600' },
-  { key: 'customerWallets', en: 'Customer wallets', ar: 'محافظ العملاء', icon: 'fa-wallet', color: 'text-teal-600' },
+  // R39 gap fix: the company wallet total of the wallet model (general + project + PO wallets, i.e. incl. money paid on orders);
+  // the figure is unchanged, the label no longer reads as spendable credit (Dashboard "Account Balances" and Balances & Stock Value)
+  { key: 'customerWallets', en: 'Customer money held (incl. paid on orders)', ar: 'أموال العملاء المحتفظ بها (تشمل المدفوع على الأوامر)', icon: 'fa-wallet', color: 'text-teal-600' },
   { key: 'receivables', en: 'Accounts receivable', ar: 'ذمم مدينة', icon: 'fa-file-invoice', color: 'text-sky-600' },
   { key: 'supplierWallets', en: 'Supplier general wallets', ar: 'محافظ الموردين العامة', icon: 'fa-truck-ramp-box', color: 'text-indigo-600' },
   { key: 'payables', en: 'Accounts payable', ar: 'ذمم دائنة', icon: 'fa-hand-holding-dollar', color: 'text-rose-600' },

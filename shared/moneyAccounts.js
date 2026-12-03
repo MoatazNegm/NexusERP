@@ -137,3 +137,60 @@ export const lowestBalanceFrom = (db, accountId, day, dayOf, bankBalance) => {
     const days = Array.from(new Set([day, ...own.filter(m => m.day > day).map(m => m.day)]));
     return Math.min(...days.map(d => r2(a.currentBalance - own.filter(m => m.day > d).reduce((s, m) => s + m.amount, 0))));
 };
+
+// ---- R39 (user request 2026-12-03, "choose the company account ... flexible ... bank account names, cash"): show the cash side of a
+// movement by its money account's NAME. Stored rows keep their texts ("Bank Account", "Cash/Bank", "Cash / Bank": other code reads
+// them, e.g. finLabelToKey and the operations log); only what a screen, print or Excel shows changes. A record written before money
+// accounts existed (or through the API without one) shows "<its text> (Unassigned)"; nothing stored is rewritten.
+export const GENERIC_CASH_LABELS = ['bank account', 'cash/bank', 'cash / bank', 'cash / bank account', 'النقدية / البنك'];
+export const isGenericCashLabel = (s) => GENERIC_CASH_LABELS.includes(norm(s));
+export const moneyAccountLabel = (list, id, isAr) => {
+    const a = id && String(id) !== UNASSIGNED_MONEY_ACCOUNT ? findMoneyAccount(list, id) : null;
+    if (!a) return isAr ? UNASSIGNED_LABEL.nameAr : UNASSIGNED_LABEL.name;
+    return isAr ? (a.nameAr || a.name) : a.name;
+};
+// the text shown in place of a generic cash label
+export const cashSideText = (list, id, raw, isAr) => {
+    const a = id && String(id) !== UNASSIGNED_MONEY_ACCOUNT ? findMoneyAccount(list, id) : null;
+    if (a) return isAr ? (a.nameAr || a.name) : a.name;
+    return `${String(raw || (isAr ? 'النقدية / البنك' : 'Cash / Bank')).trim()} (${isAr ? UNASSIGNED_LABEL.nameAr : UNASSIGNED_LABEL.name})`;
+};
+// Links from ledger rows to the payment records that carry the money account: payments by payId and by receipt number, voided
+// payments by order + void time (a void's ledger rows written before R39 carry no account of their own but the void record does).
+export const paymentLinks = (orders) => {
+    const byPayId = new Map(), byReceipt = new Map(), byVoid = new Map();
+    (Array.isArray(orders) ? orders : []).forEach(o => {
+        if (!o) return;
+        (Array.isArray(o.payments) ? o.payments : []).forEach(p => {
+            if (!p) return;
+            if (p.payId) byPayId.set(String(p.payId), p);
+            if (p.receiptNumber) byReceipt.set(String(p.receiptNumber), p);
+        });
+        (Array.isArray(o.voidedPayments) ? o.voidedPayments : []).forEach(v => {
+            if (!v) return;
+            if (v.voidedAt) byVoid.set(`${o.id}|${v.voidedAt}`, v);
+            if (v.payId && !byPayId.has(String(v.payId))) byPayId.set(String(v.payId), v);
+            if (v.receiptNumber && !byReceipt.has(String(v.receiptNumber))) byReceipt.set(String(v.receiptNumber), v);
+        });
+    });
+    return { byPayId, byReceipt, byVoid };
+};
+// The money account of a ledger row for display: stored on the row, else its payment (payId, receipt), else its void record (order +
+// void time), else the account its From / To text names (moneyAccountOfRecord); UNASSIGNED when none.
+export const ledgerRowMoneyAccount = (list, e, links) => {
+    if (!e) return UNASSIGNED_MONEY_ACCOUNT;
+    const own = findMoneyAccount(list, e.moneyAccount);
+    if (own) return own.id;
+    const L = links || {};
+    const rec = (e.payId && L.byPayId && L.byPayId.get(String(e.payId)))
+        || (e.receiptNumber && L.byReceipt && L.byReceipt.get(String(e.receiptNumber)))
+        || (e.voidOfPayment && e.orderId && L.byVoid && L.byVoid.get(`${e.orderId}|${e.date}`)) || null;
+    const viaRec = rec ? findMoneyAccount(list, rec.moneyAccount) : null;
+    if (viaRec) return viaRec.id;
+    return moneyAccountOfRecord(list, 'ledger', e, null);
+};
+// From / To of a row as shown: a generic cash label becomes the money account name (or "<text> (Unassigned)")
+export const shownCashSides = (list, e, id, isAr) => ({
+    fromAccount: isGenericCashLabel(e && e.fromAccount) ? cashSideText(list, id, e.fromAccount, isAr) : (e ? e.fromAccount : ''),
+    toAccount: isGenericCashLabel(e && e.toAccount) ? cashSideText(list, id, e.toAccount, isAr) : (e ? e.toAccount : '')
+});

@@ -18,6 +18,7 @@
 import { orderFxRate, paymentLE, isInternalStockMoneyOrder } from './orderMoney.js';
 import { legacyVoidGroups } from './cashBank.js';
 import { olderRecordMarks } from './reviewMark.js';
+import { moneyAccountsOf, paymentLinks, ledgerRowMoneyAccount, shownCashSides, moneyAccountLabel, UNASSIGNED_MONEY_ACCOUNT } from './moneyAccounts.js'; // R39
 
 const r2 = (x) => Math.round((Number(x) + Number.EPSILON) * 100) / 100;
 
@@ -348,7 +349,38 @@ export const computeOperationsLog = (db, opts = {}) => {
     // (shared/reviewMark.js, the one needs-review rule) carry the mark: on such data a wallet move can be missing or extra
     const oMarks = olderRecordMarks(orders, ledger);
     if (oMarks.size) rows.forEach(r => { const mk = r.customerName ? oMarks.get(String(r.customerName).trim()) : null; if (mk) r.needsReview = mk; });
+    labelMoneyAccounts(db, rows);
     return rows;
+};
+
+// R39 (user request 2026-12-03): every row whose money went through Cash / Bank names its cash box / bank: fields moneyAccount (id,
+// 'UNASSIGNED' for records written without one), moneyAccountName, moneyAccountNameAr; a generic "Bank Account" / "Cash/Bank" /
+// "Cash / Bank" in From or To is shown as that name ("<text> (Unassigned)" for older records). Only the listed texts change; the
+// rows, amounts, directions and totals are as before. Wallet moves (no cash) get no account.
+const OPS_CASH_TYPES = new Set(['CUSTOMER_PAYMENT', 'PAYMENT_VOID', 'CUSTOMER_ADVANCE', 'CUSTOMER_REFUND', 'SUPPLIER_PAYMENT', 'SUPPLIER_REFUND', 'MANUAL_ENTRY']);
+const labelMoneyAccounts = (db, rows) => {
+    const list = moneyAccountsOf(db);
+    const links = paymentLinks(db.orders || []);
+    const rec = new Map();
+    (db.orders || []).forEach(o => {
+        if (!o) return;
+        (Array.isArray(o.payments) ? o.payments : []).forEach((p, i) => { if (p) rec.set(`pay_${o.id}_${i}`, p); });
+        (Array.isArray(o.voidedPayments) ? o.voidedPayments : []).forEach((v, i) => { if (v) { rec.set(`vpay_${o.id}_${i}`, v); rec.set(`void_${o.id}_${i}`, v); } });
+    });
+    (db.ledger || []).forEach(e => { if (e && e.id) rec.set(`led_${e.id}`, { ledger: e }); });
+    (db.supplierPayments || []).forEach(sp => { if (sp && sp.id) rec.set(`sp_${sp.id}`, sp); });
+    rows.forEach(r => {
+        if (!r || r.direction === 'move') return;
+        const x = rec.get(String(r.id || ''));
+        const generic = shownCashSides(list, r, UNASSIGNED_MONEY_ACCOUNT, false);
+        const hasGeneric = generic.fromAccount !== r.fromAccount || generic.toAccount !== r.toAccount;
+        if (!x && !hasGeneric) return;
+        if (!OPS_CASH_TYPES.has(r.type) && !hasGeneric && !(x && x.ledger && x.ledger.accountKey === 'BANK')) return;
+        const id = x ? (x.ledger ? ledgerRowMoneyAccount(list, x.ledger, links) : ledgerRowMoneyAccount(list, x, null)) : UNASSIGNED_MONEY_ACCOUNT;
+        const sides = shownCashSides(list, r, id, false);
+        r.fromAccount = sides.fromAccount; r.toAccount = sides.toAccount;
+        r.moneyAccount = id; r.moneyAccountName = moneyAccountLabel(list, id, false); r.moneyAccountNameAr = moneyAccountLabel(list, id, true);
+    });
 };
 
 // The local day of a row (a plain YYYY-MM-DD date stays as it is; tzMin = the browser's getTimezoneOffset()), '' when not a date.

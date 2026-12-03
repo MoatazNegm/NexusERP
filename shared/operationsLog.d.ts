@@ -1,6 +1,7 @@
 export interface OperationRow {
   id: string; date: string; type: string; direction: 'in' | 'out' | 'move' | 'opening' | 'none'; amount: number | null;
   fromAccount: string; toAccount: string; user: string; reference: string; reason: string; description: string;
+  moneyAccount?: string; moneyAccountName?: string; moneyAccountNameAr?: string; // R39: the cash box / bank of a row that moved cash
   orderId: string; orderNumber: string; customerReference: string; customerName: string; supplierName: string; orderStatus: string;
   legacy: boolean; voided?: boolean; paymentIndex?: number; ledgerId?: string;
 }

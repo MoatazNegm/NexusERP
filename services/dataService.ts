@@ -505,15 +505,15 @@ class DataService {
     if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.error || 'Reverse failed'); }
     return res.json();
   }
-  async correctLedgerEntry(id: string, body: { reason: string; type: 'COST' | 'ADDITION'; amount: number; description: string; fromAccount: string; toAccount: string }) {
+  async correctLedgerEntry(id: string, body: { reason: string; type: 'COST' | 'ADDITION'; amount: number; description: string; fromAccount: string; toAccount: string; moneyAccount?: string }) { // R39: moneyAccount
     const res = await fetch(`${BACKEND_URL}/api/v1/ledger/${encodeURIComponent(id)}/correct`, { method: 'POST', headers: this.getHeaders(), body: JSON.stringify(body) });
-    if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.error || 'Correct failed'); }
+    if (!res.ok) { const err = await res.json().catch(() => ({})); throw Object.assign(new Error(err.error || 'Correct failed'), err.errorAr ? { errorAr: err.errorAr } : {}); } // R39: keep errorAr
     return res.json();
   }
   // R36 batch B2 (GAP E3): supplier payment correction = supplier refund linked to the payment (correctionOf), reason required
-  async correctSupplierPayment(supplierId: string, paymentId: string, amount: number, reason: string) {
-    const res = await fetch(`${BACKEND_URL}/api/v1/supplierRefunds`, { method: 'POST', headers: this.getHeaders(), body: JSON.stringify({ supplierId, amount, correctionOf: paymentId, reason, memo: reason }) });
-    if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.error || 'Supplier payment correction failed'); }
+  async correctSupplierPayment(supplierId: string, paymentId: string, amount: number, reason: string, moneyAccount?: string) { // R39: moneyAccount
+    const res = await fetch(`${BACKEND_URL}/api/v1/supplierRefunds`, { method: 'POST', headers: this.getHeaders(), body: JSON.stringify({ supplierId, amount, correctionOf: paymentId, reason, memo: reason, ...(moneyAccount ? { moneyAccount } : {}) }) });
+    if (!res.ok) { const err = await res.json().catch(() => ({})); throw Object.assign(new Error(err.error || 'Supplier payment correction failed'), err.errorAr ? { errorAr: err.errorAr } : {}); } // R39: keep errorAr
     return res.json();
   }
   async updateLedgerEntry(id: string, updates: Partial<LedgerEntry>) {
