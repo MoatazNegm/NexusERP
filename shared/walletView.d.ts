@@ -8,6 +8,9 @@ export declare function spendableWalletCredit(index: WalletAccountsIndex | null,
 export declare function customerProjectWallet(index: WalletAccountsIndex | null, customerName: any, projectName: any, orders: any[]): number | null;
 export declare function walletDataFingerprint(lists: any[]): string;
 export declare function customerMoneyReceivedLE(customer: any, orders: any[]): number;
-export interface WalletCreditOC { foreign: boolean; usable: boolean; rate: number | null; currency: string; creditLE: number; creditOC: number }
+export interface WalletCreditOC { foreign: boolean; usable: boolean; rate: number | null; currency: string; creditLE: number; creditOC: number; rateProblem: null | 'missing' | 'placeholder' }
 export declare function orderHasUsableRate(order: any): boolean;
 export declare function walletCreditInOrderCurrency(creditLE: any, order: any): WalletCreditOC;
+export declare function orderRateProblem(order: any): null | 'missing' | 'placeholder';
+export declare function walletPayBooking(typedOC: any, creditLE: any, rate: any): { walletOC: number; walletLE: number; cashLE: number; cashOC: number };
+export declare function walletRateKey(order: any, projectName: any): string;

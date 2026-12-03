@@ -55,21 +55,55 @@ export const spendableWalletCredit = (index, customerName, projectName) => {
 // applying that figure never asks for more L.E. than the wallet holds, so no part of it is booked as cash. A foreign-currency
 // order without a usable rate (missing, 0, negative, not a number) cannot be converted: usable is false and nothing is offered
 // (the server would read the rate as 1). An L.E. order keeps its figures exactly (rate 1, no cut).
+//
+// Dollar wallet gap fix (usdwfix, 2026-12-03, supervisor decision): the app itself never stores a missing rate. The server
+// writes rate 1 for a missing, 0, negative or text rate, and the order form always sends 1 ("Default 1 = no conversion"). No
+// currency the app offers (USD, EUR, SAR, AED, GBP) is near 1 L.E., so on an order whose currency is not L.E. a rate of exactly 1
+// is the "not set yet" value and counts as NO usable rate (reason 'placeholder'): nothing is offered from the wallet until the
+// finance user enters the order's conversion rate. L.E. orders are not affected (their rate is always 1).
 const floorCents = (x) => Math.floor(Math.round(Number(x) * 1e6) / 1e4) / 100;
-export const orderHasUsableRate = (order) => {
-  const cur = order && order.currency ? String(order.currency) : 'L.E.';
-  if (cur === 'L.E.') return true;
+const orderCurrencyOf = (order) => (order && order.currency ? String(order.currency) : 'L.E.');
+export const orderRateProblem = (order) => {
+  if (orderCurrencyOf(order) === 'L.E.') return null;
   const r = Number(order.conversionRate);
-  return Number.isFinite(r) && r > 0;
+  if (!Number.isFinite(r) || r <= 0) return 'missing';
+  if (r === 1) return 'placeholder';
+  return null;
 };
+export const orderHasUsableRate = (order) => orderRateProblem(order) === null;
 export const walletCreditInOrderCurrency = (creditLE, order) => {
-  const cur = order && order.currency ? String(order.currency) : 'L.E.';
+  const cur = orderCurrencyOf(order);
   const le = r2(Math.max(0, Number(creditLE) || 0));
-  if (cur === 'L.E.') return { foreign: false, usable: true, rate: 1, currency: cur, creditLE: le, creditOC: le };
-  if (!orderHasUsableRate(order)) return { foreign: true, usable: false, rate: null, currency: cur, creditLE: le, creditOC: 0 };
+  if (cur === 'L.E.') return { foreign: false, usable: true, rate: 1, currency: cur, creditLE: le, creditOC: le, rateProblem: null };
+  const problem = orderRateProblem(order);
+  if (problem) return { foreign: true, usable: false, rate: null, currency: cur, creditLE: le, creditOC: 0, rateProblem: problem };
   const rate = orderFxRate(order);
-  return { foreign: true, usable: true, rate, currency: cur, creditLE: le, creditOC: floorCents(le / rate) };
+  return { foreign: true, usable: true, rate, currency: cur, creditLE: le, creditOC: floorCents(le / rate), rateProblem: null };
 };
+
+// usdwfix observation O2: what a pay-from-wallet of `typedOC` (order currency) books when it is more than the converted credit,
+// worked out the way the server was SEEN to book it through the app's own requests (server code not opened): the wallet part is
+// the smaller of the typed amount and wallet L.E. / rate rounded to cents; its L.E. figure is that x rate rounded to cents, never
+// more than the wallet; the rest of typed x rate is booked as cash received. Checked against the server's stored walletPart /
+// walletPartLE and the Cash / Bank movement on 11 cases (rates 30.7, 33.123456789, 40, 47.3, 48.65, 49.99, 50; project plus
+// general wallets): 9 of 10 equal to the cent; on a half-cent case (6.35 at 47.3) the Cash / Bank movement was 0.01 higher, the
+// server's own sub-cent rounding (validator O1). Only used for the warning text; nothing is sent to the server from it.
+export const walletPayBooking = (typedOC, creditLE, rate) => {
+  const t = Number(typedOC) || 0;
+  const le = r2(Math.max(0, Number(creditLE) || 0));
+  const fx = Number(rate) || 0;
+  if (!(t > 0) || !(fx > 0)) return { walletOC: 0, walletLE: 0, cashLE: 0, cashOC: 0 };
+  const walletOC = Math.min(t, r2(le / fx));
+  const walletLE = Math.min(le, r2(walletOC * fx));
+  const cashLE = Math.max(0, r2(r2(t * fx) - walletLE));
+  return { walletOC, walletLE, cashLE, cashOC: r2(cashLE / fx) };
+};
+
+// usdwfix: what the wallet credit of an open Receive Payment window depends on besides the wallet figures: the order, its
+// currency, its rate as stored, its customer and project. A tick of Apply from Wallet on a foreign order is only good for the
+// key it was given under.
+export const walletRateKey = (order, projectName) => (order ? [String(order.id), orderCurrencyOf(order), String(order.conversionRate),
+  norm(order.customerName), norm(projectName)].join('\u0000') : '');
 
 // Project wallet of the model for one customer: project general wallet + the PO wallets of the blanket orders (and call-offs)
 // of that project. Normal orders that name the project are NOT in it (their money is on their own PO wallet).

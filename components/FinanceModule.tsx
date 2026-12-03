@@ -21,7 +21,7 @@ import { printReport, exportReportExcel, ReportMeta, ReportTable, fileStamp, sta
 import { computeOperationsLog, filterOperations, opsDay, OPS_TYPES, OPS_TYPE_LABELS, OPS_DIRECTION_LABELS } from '../shared/operationsLog';
 import { voidRefusalText } from '../shared/refusalAr';
 import { ledgerRowSource, ledgerReverseRefusal, correctionText } from '../shared/ledgerCorrection'; // R36 batch B2
-import { walletAccountsIndex, walletDataFingerprint, spendableWalletCredit, customerProjectWallet, customerMoneyReceivedLE, walletCreditInOrderCurrency, isBlanketLinkedOrder, isRealProjectName, GENERAL_WALLET_KEY, WalletAccountsIndex } from '../shared/walletView'; // R38 B7
+import { walletAccountsIndex, walletDataFingerprint, spendableWalletCredit, customerProjectWallet, customerMoneyReceivedLE, walletCreditInOrderCurrency, walletPayBooking, walletRateKey, isBlanketLinkedOrder, isRealProjectName, GENERAL_WALLET_KEY, WalletAccountsIndex } from '../shared/walletView'; // R38 B7
 
 // v1.0001245: status columns sort by the rank of the shown label (workflow order), not by the raw code text.
 // Unknown codes go after the known ones; an empty status stays last (sortRows keeps empty values last).
@@ -2023,6 +2023,10 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
   // Customer Accounts & Advance Prepayment State
   const [useCustomerWallet, setUseCustomerWallet] = useState(false);
   const [payMoneyAccount, setPayMoneyAccount] = useState(''); // R36 B3: the cash box / bank the order payment came into
+  // usdwfix: what a tick of Apply from Wallet was given under (order, currency, rate, customer, project) and the amount it filled;
+  // a note when the screen switched a stale tick off.
+  const [walletTickSnap, setWalletTickSnap] = useState<{ key: string; foreign: boolean; filled: string } | null>(null);
+  const [walletTickNote, setWalletTickNote] = useState<string | null>(null);
   const [customerViewMode, setCustomerViewMode] = useState<'all_accounts' | 'blanket_settlements'>('all_accounts');
   const [customerAccountSearch, setCustomerAccountSearch] = useState('');
   const [advanceModalCustomer, setAdvanceModalCustomer] = useState<{ id: string; name: string; walletBalance?: number; walletBalances?: Record<string, number> } | null>(null);
@@ -3020,6 +3024,64 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
     return Math.round((presented - onNormalOrders) * 100) / 100;
   }, [liveWalletIdx, orders, getOrderProjectName, supplierPayments]);
 
+  // usdwfix: the wallet credit of the Receive Payment window for one order (L.E. figures of R38 B7, converted by the dollar
+  // wallet fix). The window draws it and the two save buttons check a tick against it, so both read the same figures.
+  const paymentWalletView = useCallback((order: any) => {
+    if (!order) return null;
+    const customerObj = customers.find(c => c.name === order.customerName);
+    const projName = getOrderProjectName(order);
+    const credit = spendableWalletCredit(liveWalletIdx, order.customerName, projName);
+    const generalOnly = Number(customerObj?.walletBalances?.[GENERAL_WALLET_KEY] || 0);
+    const generalWallet = credit ? credit.general : Math.max(0, generalOnly);
+    const projectWallet = credit ? credit.project : 0;
+    const totalCustomerWallet = Math.round((generalWallet + projectWallet) * 100) / 100;
+    const oc = walletCreditInOrderCurrency(totalCustomerWallet, order);
+    return { projName, generalWallet, projectWallet, totalCustomerWallet, oc, key: walletRateKey(order, projName), loaded: Boolean(credit) };
+  }, [customers, liveWalletIdx, getOrderProjectName]);
+
+  // usdwfix: a tick of Apply from Wallet on an order in another currency is stale when the window can no longer apply the wallet
+  // (no usable rate, rate 1 counted as none, credit under 0.01) or when the order's currency, rate, customer or project changed
+  // after the tick. L.E. orders keep the old behaviour (null).
+  const staleWalletTick = useCallback((order: any): string | null => {
+    const v = paymentWalletView(order);
+    if (!v) return null;
+    if (!v.oc.foreign && !(walletTickSnap && walletTickSnap.foreign)) return null;
+    if (v.oc.foreign && !v.oc.usable) return language === 'ar'
+      ? `لا يمكن استخدام المحفظة: لا يوجد سعر صرف صالح لهذا الأمر بعملة ${v.oc.currency}. أدخل سعر التحويل للأمر أولاً.`
+      : `The wallet cannot be applied: this ${v.oc.currency} order has no usable exchange rate. Enter the order's conversion rate first.`;
+    if (v.oc.foreign && v.oc.creditOC <= 0 && v.loaded) return language === 'ar'
+      ? 'لا يمكن استخدام المحفظة: رصيدها أقل من 0.01 بعملة الأمر.'
+      : 'The wallet cannot be applied: it holds less than 0.01 in the order currency.';
+    if (walletTickSnap && walletTickSnap.key !== v.key) return language === 'ar'
+      ? 'تغيّر سعر الأمر أو عملته أو عميله أو مشروعه بعد اختيار "استخدام من المحفظة"، فتم إلغاء الاختيار. راجع المبلغ واختر الاستخدام من المحفظة مرة أخرى.'
+      : 'The order rate, currency, customer or project changed after Apply from Wallet was ticked, so the tick was cleared. Check the amount and tick Apply from Wallet again.';
+    return null;
+  }, [paymentWalletView, walletTickSnap, language]);
+
+  // usdwfix: just before a pay-from-wallet on a foreign order is sent, read the order again from the server: a rate cleared or
+  // changed by another user since the last 5-second reload is caught here (the server would read a cleared rate as 1). Nothing is
+  // sent when the stored order no longer matches the tick; the reload then shows the new figures.
+  const freshStaleWalletTick = async (orderId: string): Promise<string | null> => {
+    if (!useCustomerWallet || !walletTickSnap || !walletTickSnap.foreign) return null;
+    let fresh: any = null;
+    try { fresh = ((await dataService.getOrders()) || []).find((o: any) => o.id === orderId) || null; } catch (e) { fresh = null; }
+    if (!fresh) return language === 'ar' ? 'تعذّر التحقق من سعر الأمر الحالي؛ لم يُحفظ شيء. حاول مرة أخرى.' : 'The current order rate could not be checked; nothing was saved. Try again.';
+    return staleWalletTick(fresh);
+  };
+
+  // usdwfix: switch a stale tick off as soon as the window sees it (the Finance data reloads every 5 seconds); the amount it
+  // filled is cleared too unless the user typed another one. The save buttons check again (below), so nothing is taken from the
+  // wallet by a stale tick even if a save comes before this runs.
+  useEffect(() => {
+    if (!decisionModal || decisionModal.type !== 'payment' || !useCustomerWallet) return;
+    const why = staleWalletTick(orders.find(o => o.id === decisionModal.entityId));
+    if (!why) return;
+    setUseCustomerWallet(false);
+    if (walletTickSnap && paymentAmount === walletTickSnap.filled) setPaymentAmount('');
+    setWalletTickSnap(null);
+    setWalletTickNote(why);
+  }, [decisionModal, useCustomerWallet, orders, staleWalletTick, walletTickSnap, paymentAmount]);
+
   // Project wallet badge of a project (that customer's, else all customers'); R38 B7: the model figure via projectWalletOf.
   const getProjectWalletBalance = useCallback((projectName: string, customerName?: string): number => {
     if (!projectName) return 0;
@@ -3638,9 +3700,14 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
     }
     // R36 B3: a cash payment names the cash box / bank it came into (a payment taken fully from the wallet moves no cash)
     if (!useCustomerWallet && !payMoneyAccount) { setErrorMsg(moneyAccountMissingText(language === 'ar')); return; }
+    // usdwfix: a stale Apply from Wallet tick on an order in another currency saves nothing
+    const staleTick = useCustomerWallet ? staleWalletTick(orders.find(o => o.id === decisionModal.entityId)) : null;
+    if (staleTick) { setErrorMsg(staleTick); return; }
 
     setIsProcessing(true);
     try {
+      const freshStale = await freshStaleWalletTick(decisionModal.entityId); // usdwfix
+      if (freshStale) { setErrorMsg(freshStale); await fetchData(); return; }
       const updatedOrder = await dataService.recordPayment(decisionModal.entityId, amt, comment.trim() || 'Payment received', useCustomerWallet, payMoneyAccount || undefined);
       setPayMoneyAccount('');
       let grossRev = 0;
@@ -3687,6 +3754,10 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
           const amt = parseFloat(paymentAmount) || 0;
           if (amt <= 0) throw new Error("Amount must be greater than zero");
           if (!useCustomerWallet && !payMoneyAccount) throw new Error(moneyAccountMissingText(language === 'ar'));
+          const staleTick = useCustomerWallet ? staleWalletTick(orders.find(o => o.id === decisionModal.entityId)) : null; // usdwfix
+          if (staleTick) throw new Error(staleTick);
+          const freshStale = await freshStaleWalletTick(decisionModal.entityId);
+          if (freshStale) { await fetchData(); throw new Error(freshStale); }
           await dataService.recordPayment(decisionModal.entityId, amt, comment.trim() || 'Payment received', useCustomerWallet, payMoneyAccount || undefined);
           setPayMoneyAccount('');
           break;
@@ -3704,7 +3775,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
     }
   };
 
-  const closeModals = () => { setDecisionModal(null); setComment(''); setPaymentAmount(''); setDispatchReceiptInputs({}); setErrorMsg(null); setUseCustomerWallet(false); };
+  const closeModals = () => { setDecisionModal(null); setComment(''); setPaymentAmount(''); setDispatchReceiptInputs({}); setErrorMsg(null); setUseCustomerWallet(false); setWalletTickSnap(null); setWalletTickNote(null); };
 
   // --- Blanket Contracts (Finance Operations) state & handlers ---
   const [settleModal, setSettleModal] = useState<{ contract: CustomerOrder } | null>(null);
@@ -9456,33 +9527,35 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
 
                   {/* Customer Wallet Balance Credit (if available) */}
                   {paymentOrder && (() => {
-                    const customerObj = customers.find(c => c.name === paymentOrder.customerName);
-                    const projName = getOrderProjectName(paymentOrder);
                     // R38 B7 (row 27): the credit a pay-from-wallet can really use is the general wallet plus the project general
                     // wallet of this order's own project (the server draws the project money first, then general money, and books any
                     // rest as cash received). The customer's walletBalance / walletBalances from the server also hold the money
                     // already paid on its orders (this order included), so they are not credit. Until the Account Status rows are
                     // in, only the general wallet is offered.
-                    const credit = spendableWalletCredit(liveWalletIdx, paymentOrder.customerName, projName);
-                    const generalOnly = Number(customerObj?.walletBalances?.[GENERAL_WALLET_KEY] || 0);
-                    const generalWallet = credit ? credit.general : Math.max(0, generalOnly);
-                    const projectWallet = credit ? credit.project : 0;
-                    const totalCustomerWallet = Math.round((generalWallet + projectWallet) * 100) / 100;
-
-                    if (totalCustomerWallet <= 0) return null;
-
-                    // Dollar wallet fix (2026-12-03): the wallet figures above are L.E. On an order in another currency the payment is
+                    // Dollar wallet fix (2026-12-03): the wallet figures are L.E. On an order in another currency the payment is
                     // typed in the order currency and the server takes amount x the order rate from the wallet, so the credit is shown
                     // and applied in the order currency (L.E. / rate, cut down to cents) next to its L.E. figure. Without a usable rate
-                    // nothing is offered (the server would read the rate as 1). An L.E. order keeps every text and figure as before.
-                    const oc = walletCreditInOrderCurrency(totalCustomerWallet, paymentOrder);
+                    // nothing is offered (the server would read the rate as 1); usdwfix: rate 1 on such an order counts as no rate.
+                    // An L.E. order keeps every text and figure as before. (usdwfix: figures from paymentWalletView, shared with the
+                    // save buttons' stale-tick check.)
+                    const wv = paymentWalletView(paymentOrder)!;
+                    const { projName, generalWallet, projectWallet, totalCustomerWallet, oc } = wv;
+                    const tickNote = walletTickNote
+                      ? <div data-testid="wallet-tick-cleared" className="text-[9px] text-rose-700 font-bold">{walletTickNote}</div>
+                      : null;
+
+                    if (totalCustomerWallet <= 0) return tickNote;
+
                     const leCurr = language === 'ar' ? 'ج.م' : 'L.E.';
                     const fmt2 = (x: number) => x.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
                     const canApply = !oc.foreign || (oc.usable && oc.creditOC > 0);
                     const applicableCredit = oc.foreign ? oc.creditOC : totalCustomerWallet;
                     const typedAmt = parseFloat(paymentAmount) || 0;
-                    const restOC = oc.foreign && oc.usable && useCustomerWallet && typedAmt > oc.creditOC + 0.0000001 ? Math.round((typedAmt - oc.creditOC) * 100) / 100 : 0;
-                    const restLE = restOC > 0 && oc.rate ? Math.round((restOC * oc.rate + Number.EPSILON) * 100) / 100 : 0;
+                    // usdwfix O2: above the converted credit the figures are worked out the way the server books them (walletPayBooking)
+                    const booking = oc.foreign && oc.usable && oc.rate && useCustomerWallet && typedAmt > oc.creditOC + 0.0000001
+                      ? walletPayBooking(typedAmt, oc.creditLE, oc.rate) : null;
+                    const restOC = booking ? booking.cashOC : 0;
+                    const restLE = booking ? booking.cashLE : 0;
                     const leSuffix = oc.foreign ? ` ${leCurr}` : '';
 
                     return (
@@ -9506,7 +9579,11 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                             </div>
                             {oc.foreign && (
                               <div data-testid="wallet-credit-fx" className="text-[9px] text-amber-700 font-bold">
-                                {!oc.usable
+                                {!oc.usable && oc.rateProblem === 'placeholder'
+                                  ? (language === 'ar'
+                                    ? `سعر هذا الأمر بعملة ${displayCurr} هو 1 (القيمة الافتراضية، لم يُدخل سعر التحويل)، لذلك لا يمكن استخدام رصيد المحفظة (بالجنيه المصري) هنا. أدخل سعر التحويل للأمر (Conv.) أولاً.`
+                                    : `This ${displayCurr} order still has the default rate 1 (no conversion rate entered), so the wallet (kept in L.E.) cannot be applied here. Enter the order's conversion rate (Conv.) first.`)
+                                  : !oc.usable
                                   ? (language === 'ar'
                                     ? `لا يوجد سعر صرف لهذا الأمر بعملة ${displayCurr}، لذلك لا يمكن استخدام رصيد المحفظة (بالجنيه المصري) هنا. أدخل سعر الأمر أولاً.`
                                     : `This ${displayCurr} order has no exchange rate, so the wallet (kept in L.E.) cannot be applied here. Set the order rate first.`)
@@ -9519,13 +9596,14 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                                       : `Wallet money is kept in L.E.; on this ${displayCurr} order it is applied at the order rate ${oc.rate} (1 ${displayCurr} = ${oc.rate} L.E.).`)}
                               </div>
                             )}
-                            {restOC > 0 && (
+                            {booking && restLE > 0 && (
                               <div data-testid="wallet-cash-rest" className="text-[9px] text-rose-700 font-bold">
                                 {language === 'ar'
-                                  ? `يمكن استخدام ${fmt2(oc.creditOC)} ${displayCurr} فقط (${fmt2(oc.creditLE)} ${leCurr}) من المحفظة. الباقي، نحو ${fmt2(restOC)} ${displayCurr} (${fmt2(restLE)} ${leCurr})، يُسجَّل كمبلغ نقدي مستلم.`
-                                  : `Only ${fmt2(oc.creditOC)} ${displayCurr} (${fmt2(oc.creditLE)} L.E.) can come from the wallet. The rest, about ${fmt2(restOC)} ${displayCurr} (${fmt2(restLE)} L.E.), will be booked as cash received.`}
+                                  ? `يمكن استخدام ${fmt2(booking.walletOC)} ${displayCurr} فقط (${fmt2(booking.walletLE)} ${leCurr}) من المحفظة. الباقي، نحو ${restOC >= 0.01 ? fmt2(restOC) : '< 0.01'} ${displayCurr} (${fmt2(restLE)} ${leCurr})، يُسجَّل كمبلغ نقدي مستلم.`
+                                  : `Only ${fmt2(booking.walletOC)} ${displayCurr} (${fmt2(booking.walletLE)} L.E.) can come from the wallet. The rest, about ${restOC >= 0.01 ? fmt2(restOC) : '< 0.01'} ${displayCurr} (${fmt2(restLE)} L.E.), will be booked as cash received.`}
                               </div>
                             )}
+                            {tickNote}
                             <div data-testid="wallet-credit-split" className="text-[9px] text-emerald-700/80 font-bold">
                               {projectWallet > 0 && isRealProjectName(projName)
                                 ? (language === 'ar'
@@ -9542,9 +9620,12 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                             onChange={(e) => {
                               const checked = e.target.checked;
                               setUseCustomerWallet(checked);
+                              setWalletTickNote(null);
+                              if (!checked) setWalletTickSnap(null);
                               if (checked) {
                                 const maxApplicable = Math.min(outstanding, applicableCredit); // order currency (L.E. order: the L.E. credit as before)
                                 setPaymentAmount(maxApplicable.toFixed(2));
+                                setWalletTickSnap({ key: wv.key, foreign: oc.foreign, filled: maxApplicable.toFixed(2) }); // usdwfix
                                 if (!comment) setComment(language === 'ar' ? `تسوية من رصيد محفظة العميل (${projName || 'دفعة مقدمة'})` : `Settled from customer wallet credit (${projName || 'Advance Prepayment'})`);
                               }
                             }}
