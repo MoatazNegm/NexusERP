@@ -245,8 +245,8 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
     const latestLog = realUserLogs.pop();
 
     return {
-      timestamp: latestLog?.timestamp || order.dataEntryTimestamp,
-      user: latestLog?.user || 'System'
+      timestamp: latestLog?.timestamp || order.dataEntryTimestamp, // (only entries whose time is text or a number get here)
+      user: plainText(latestLog?.user) || 'System' // second gap fix: a number user is read as its text (callers lower-case it)
     };
   };
 

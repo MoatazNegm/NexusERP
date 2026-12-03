@@ -110,7 +110,7 @@ const AlterOrderCard: React.FC<{ order: CustomerOrder; savingId: string | null; 
       </div>
       <div className="divide-y divide-slate-100">
         {objList<CustomerOrderItem>(order.items).map(item => {
-          const originalQty = item.quantity || 1;
+          const originalQty = getItemEffectiveQty({ ...item, alteredQty: undefined }); // second gap fix: the stored quantity (an object reads as missing, 1)
           const effQty = getItemEffectiveQty(item);
           const delivered = item.deliveredQty || 0;
           const isAltered = item.alteredQty !== undefined && item.alteredQty !== null;
