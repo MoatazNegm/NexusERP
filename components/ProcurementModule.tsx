@@ -6,7 +6,7 @@ import * as XLSX from 'xlsx';
 import { PartHistory } from './PartHistory';
 import { useLanguage, LanguageProvider } from '../contexts/LanguageContext';
 import { LanguageToggle } from './LanguageToggle';
-import { getItemEffectiveQty, getOrderPoType, getPoTypeConfig, safeHtml2Canvas, plainText, lowerText, numOf } from '../utils';
+import { getItemEffectiveQty, getOrderPoType, getPoTypeConfig, safeHtml2Canvas, plainText, lowerText, numOf, asList, objList } from '../utils';
 import { getDynamicOrderStatusStyle } from '../constants';
 import { canRollbackToLogged, ROLLBACK_TO_LOGGED_DENIED, rollbackToLoggedStateRefusal } from '../shared/orderPermissions';
 
@@ -663,7 +663,8 @@ const calculateContractEndDate = (startDate: string, duration: string): Date | n
 
 const parseDurationMonths = (duration: string): number => {
   if (!duration) return 0;
-  const normalized = duration.trim();
+  // search gap fix: a stored number is read as its text; this runs while the replacement dialog renders
+  const normalized = plainText(duration).trim();
   const monthsMatch = normalized.match(/(\d+)\s*months?/i);
   if (monthsMatch) return parseInt(monthsMatch[1], 10);
   const yearsMatch = normalized.match(/(\d+)\s*years?/i);
@@ -1235,8 +1236,9 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
   const deriveOutsourcingContractInfo = (components: { item: CustomerOrderItem; comp: ManufacturingComponent }[]) => {
     const outsourcingComp = components.find(({ item, comp }) => item.productionType === 'OUTSOURCING' && (comp.contractNumber || comp.componentNumber || comp.contractStartDate));
     return {
-      contractNumber: outsourcingComp?.comp.contractNumber || outsourcingComp?.comp.componentNumber || '',
-      contractStartDate: outsourcingComp?.comp.contractStartDate || ''
+      // search gap fix: a stored number or object is never put into the form state, whose text methods run while the dialog renders
+      contractNumber: plainText(outsourcingComp?.comp.contractNumber) || plainText(outsourcingComp?.comp.componentNumber) || '',
+      contractStartDate: plainText(outsourcingComp?.comp.contractStartDate)
     };
   };
   const [compHistory, setCompHistory] = useState<any[] | null>(null);
@@ -1651,14 +1653,10 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
   const isFilteredByRfp = useMemo(() => {
     if (activeAction?.type === 'AWARD') {
       const rfpIds = new Set<string>();
-      if (activeAction.comp?.rfpSupplierIds?.length) {
-        activeAction.comp.rfpSupplierIds.forEach(id => rfpIds.add(id));
-      }
+      asList<string>(activeAction.comp?.rfpSupplierIds).forEach(id => rfpIds.add(id));
       if (multiComps?.length) {
         multiComps.forEach(m => {
-          if (m.comp?.rfpSupplierIds?.length) {
-            m.comp.rfpSupplierIds.forEach(id => rfpIds.add(id));
-          }
+          asList<string>(m.comp?.rfpSupplierIds).forEach(id => rfpIds.add(id));
         });
       }
       return rfpIds.size > 0 && suppliers.some(s => s.id && rfpIds.has(s.id));
@@ -1669,14 +1667,10 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
   const awardSuppliersList = useMemo(() => {
     if (activeAction?.type === 'AWARD') {
       const rfpIds = new Set<string>();
-      if (activeAction.comp?.rfpSupplierIds?.length) {
-        activeAction.comp.rfpSupplierIds.forEach(id => rfpIds.add(id));
-      }
+      asList<string>(activeAction.comp?.rfpSupplierIds).forEach(id => rfpIds.add(id));
       if (multiComps?.length) {
         multiComps.forEach(m => {
-          if (m.comp?.rfpSupplierIds?.length) {
-            m.comp.rfpSupplierIds.forEach(id => rfpIds.add(id));
-          }
+          asList<string>(m.comp?.rfpSupplierIds).forEach(id => rfpIds.add(id));
         });
       }
       if (rfpIds.size > 0) {
@@ -1729,7 +1723,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
           freshOrder.items.forEach(i => {
             (i.components || []).forEach(c => {
               if (c.poNumber && ['ORDERED', 'WAITING_CONTRACT_START', 'RUNNING_CONTRACT', 'RECEIVED', 'STOCKED', 'RESERVED', 'PARTIALLY_RECEIVED', 'DEPLETED'].includes(c.status || '')) {
-                const sup = suppliers.find(s => s.id === c.supplierId) || ({ id: c.supplierId || 'unknown', name: c.supplierName || 'Supplier' } as Supplier);
+                const sup = suppliers.find(s => s.id === c.supplierId) || ({ id: c.supplierId || 'unknown', name: plainText(c.supplierName) || 'Supplier' } as Supplier);
                 allEntries.push({ item: i, comp: c, supplier: sup });
               }
             });
@@ -3113,7 +3107,8 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                   // match this order's project name to its "اجمالى <project>" block in the
                   // sheet, then show that block's person count + sum of the right-most column.
                   const projName = group.projectName || getOrderProjName(o);
-                  const sheetData = targetItem.costSheets?.[targetItem.costSheets.length - 1]?.fileData || targetItem.costSheetFile;
+                  // a stored sheet that is not text must not blank the card
+                  const sheetData = plainText(asList<any>(targetItem.costSheets)[asList<any>(targetItem.costSheets).length - 1]?.fileData) || plainText(targetItem.costSheetFile);
                   const isBase64Sheet = Boolean(sheetData && (sheetData.startsWith('data:') || sheetData.startsWith('UEsDB') || sheetData.length > 500));
                   if (projName && sheetData && isBase64Sheet) {
                     const projMetrics = extractCostSheetProjectMetrics(sheetData, projName);
@@ -3441,8 +3436,8 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
 
 
                             {/* Sheet History Chips (Current Month Only) */}
-                            {targetItem?.costSheets && targetItem.costSheets.length >= 1 && (() => {
-                              const allSheets = targetItem.costSheets!;
+                            {objList<any>(targetItem?.costSheets).length >= 1 && (() => {
+                              const allSheets = objList<any>(targetItem!.costSheets);
                               const now = new Date();
                               const curMonth = now.getMonth();
                               const curYear = now.getFullYear();
@@ -3500,7 +3495,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                                               title={`Uploaded: ${new Date(rec.uploadedAt).toLocaleDateString()} | ${rec.workingResourceCount || 0} resources, ${rec.realCost || 0} LE. Click to download.`}
                                             >
                                               {isLatestInMonth && <i className="fa-solid fa-file-excel text-emerald-600 text-[8px]"></i>}
-                                              {rec.fileName} ({new Date(rec.uploadedAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })})
+                                              {plainText(rec.fileName)} ({new Date(rec.uploadedAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })})
                                             </button>
                                             {isLatestInMonth && (
                                               <button
@@ -3671,7 +3666,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                       const allProjectSheetsMap = new Map<string, CostSheetRecord>();
                       groupOrders.forEach(ord => {
                         (ord.items || []).forEach(it => {
-                          (it.costSheets || []).forEach(cs => {
+                          objList<CostSheetRecord>(it.costSheets).forEach(cs => {
                             const key = cs.id || `${cs.fileName}_${cs.uploadedAt}`;
                             if (!allProjectSheetsMap.has(key)) allProjectSheetsMap.set(key, cs);
                           });
@@ -3778,7 +3773,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                                             title={`Uploaded: ${new Date(cs.uploadedAt).toLocaleDateString()} | ${cs.workingResourceCount || 0} resources, ${cs.realCost || 0} LE. Click to download.`}
                                           >
                                             <i className="fa-solid fa-file-excel text-emerald-600 group-hover/btn:scale-110 transition-transform"></i>
-                                            <span className="truncate max-w-[140px]">{cs.fileName}</span>
+                                            <span className="truncate max-w-[140px]">{plainText(cs.fileName)}</span>
                                             <span className="text-[8px] text-emerald-700 opacity-80 font-mono">
                                               ({new Date(cs.uploadedAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })})
                                             </span>
@@ -3953,7 +3948,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                                       <span>•</span>
                                       <span className="text-emerald-700 font-black">
                                         <i className="fa-solid fa-users mr-1"></i>
-                                        {c.workingResourceCount || i.workingResourceCount} Resources
+                                        {plainText(c.workingResourceCount || i.workingResourceCount)} Resources
                                       </span>
                                     </>
                                   ) : null}
@@ -3981,7 +3976,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                                   )}
                                   {c.supplierId && (
                                     <span className="text-blue-600">
-                                      • {t('procurement.component.supplier')}: {formatSupplierName(suppliers.find(s => s.id === c.supplierId)) || c.supplierName || t('procurement.component.unknown')}
+                                      • {t('procurement.component.supplier')}: {formatSupplierName(suppliers.find(s => s.id === c.supplierId)) || plainText(c.supplierName) || t('procurement.component.unknown')}
                                     </span>
                                   )}
                                 </div>
@@ -4046,7 +4041,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                                      <div className="flex items-center gap-2 flex-wrap">
                                        <button onClick={() => {
                                          setActiveAction({ type: 'RFP', order: o, item: i, comp: c });
-                                         setRfpSelection(c.rfpSupplierIds || []);
+                                         setRfpSelection(asList<string>(c.rfpSupplierIds));
                                          // Auto-select other components with the same rfpId if it exists
                                          const sameRfpIds = c.rfpId ? comps.filter(x => x.comp.rfpId === c.rfpId).map(x => x.comp.id!) : [c.id!];
                                          setRfpCompSelection(sameRfpIds);
@@ -4106,7 +4101,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                                         setMultiComps(displayComps);
                                         setSelectedCompIds(displayComps.map(x => x.comp.id!));
                                         setActiveAction({ type: 'AWARD', order: o, item: i, comp: c });
-                                        const initialRfpSuppliers = c.rfpSupplierIds || (sameRfp.length > 0 ? sameRfp.find(x => x.comp.rfpSupplierIds?.length)?.comp.rfpSupplierIds : []);
+                                        const initialRfpSuppliers = asList<string>(c.rfpSupplierIds || (sameRfp.length > 0 ? sameRfp.find(x => x.comp.rfpSupplierIds?.length)?.comp.rfpSupplierIds : []));
                                         setAwardSupplierId(c.supplierId || (initialRfpSuppliers?.length === 1 ? initialRfpSuppliers[0] : ''));
                                         setAwardCosts(Object.fromEntries(displayComps.map(x => [x.comp.id!, (x.comp.unitCost || 0).toString()])));
                                         setAwardTaxPercent((c.taxPercent || 14).toString());
@@ -4135,7 +4130,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                                               );
                                               setMultiComps(sameAwardGroup);
                                               const existingAwardPo = comps.find(x => x.comp.supplierId === c.supplierId && c.awardId && x.comp.awardId === c.awardId && x.comp.poNumber && ['ORDERED', 'PARTIALLY_RECEIVED', 'RECEIVED'].includes(x.comp.status))?.comp.poNumber;
-                                              if (existingAwardPo) setPoNumberInput(existingAwardPo);
+                                              if (plainText(existingAwardPo)) setPoNumberInput(plainText(existingAwardPo));
                                               setSelectedCompIds(sameAwardGroup.length > 0 ? sameAwardGroup.map(x => x.comp.id!) : [c.id!]);
                                               const contractInfo = deriveOutsourcingContractInfo(sameAwardGroup);
                                               setContractNumber(contractInfo.contractNumber);
@@ -4518,7 +4513,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                                     <div className="flex items-center justify-between mb-2">
                                       <div className="flex flex-col cursor-pointer flex-1" onClick={() => setSelectedCompIds(prev => prev.includes(mc.id!) ? prev.filter(x => x !== mc.id) : [...prev, mc.id!])}>
                                         <span className="text-[10px] font-black uppercase text-slate-700">{plainText(mc.description)}</span>
-                                        <span className="text-[9px] font-bold text-slate-400">Qty: {mc.quantity} • Item: {mi.orderNumber}</span>
+                                        <span className="text-[9px] font-bold text-slate-400">Qty: {plainText(mc.quantity)} • Item: {plainText(mi.orderNumber)}</span>
                                       </div>
                                       <button onClick={() => setSelectedCompIds(prev => prev.includes(mc.id!) ? prev.filter(x => x !== mc.id) : [...prev, mc.id!])} className="p-2">
                                         {isSelected ? <i className="fa-solid fa-circle-check text-amber-500 text-lg"></i> : <i className="fa-regular fa-circle text-slate-300 text-lg"></i>}
@@ -4526,7 +4521,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                                     </div>
                                     {isSelected && (
                                       <div className="mt-2 pt-2 border-t border-amber-200/50 flex items-center justify-between animate-in slide-in-from-top-2">
-                                        <span className="text-[10px] font-black text-amber-700 uppercase tracking-widest">{t('procurement.award.pricePerUnit')} {mc.unit || t('procurement.component.item')}</span>
+                                        <span className="text-[10px] font-black text-amber-700 uppercase tracking-widest">{t('procurement.award.pricePerUnit')} {plainText(mc.unit) || t('procurement.component.item')}</span>
                                         <div className="flex items-center gap-2">
                                           <input
                                             type="number" step="any" min="0" placeholder="0.00"
@@ -4691,9 +4686,9 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                                 className={`p-4 rounded-2xl border text-left transition-all flex items-center justify-between ${selectedCompIds.includes(mc.id!) ? 'bg-blue-600 text-white border-blue-700 shadow-lg' : 'bg-slate-50 text-slate-700 border-slate-100 hover:border-blue-200'}`}
                               >
                                 <div className="flex flex-col">
-                                  <span className="text-[10px] font-black uppercase tracking-tight opacity-70">{mc.componentNumber}</span>
+                                  <span className="text-[10px] font-black uppercase tracking-tight opacity-70">{plainText(mc.componentNumber)}</span>
                                   <span className="text-xs font-black uppercase tracking-tight">{plainText(mc.description)}</span>
-                                  <span className="text-[9px] font-bold opacity-60">Qty: {mc.quantity} • Item: {mi.orderNumber}</span>
+                                  <span className="text-[9px] font-bold opacity-60">Qty: {plainText(mc.quantity)} • Item: {plainText(mi.orderNumber)}</span>
                                 </div>
                                 {selectedCompIds.includes(mc.id!) && <i className="fa-solid fa-circle-check"></i>}
                               </button>
@@ -4956,7 +4951,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                                       <i className="fa-solid fa-ban"></i>
                                     </div>
                                     <div className="flex flex-col">
-                                      <span className="text-[10px] font-black uppercase tracking-tight text-slate-400">{mc.componentNumber}</span>
+                                      <span className="text-[10px] font-black uppercase tracking-tight text-slate-400">{plainText(mc.componentNumber)}</span>
                                       <span className="text-[11px] font-black uppercase tracking-tight text-slate-700">{plainText(mc.description)}</span>
                                     </div>
                                   </div>
@@ -5074,7 +5069,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                           <div>
                             <div className="text-[10px] font-black text-emerald-500 uppercase tracking-widest">{t('procurement.revive.title')}</div>
                             <div className="text-xl font-black text-emerald-900 uppercase tracking-tight">
-                              {activeAction.comp?.contractNumber || activeAction.comp?.componentNumber}
+                              {plainText(activeAction.comp?.contractNumber) || plainText(activeAction.comp?.componentNumber)}
                             </div>
                           </div>
                           <div className="text-right">
@@ -5135,7 +5130,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                                   onChange={e => setReviveDuration(e.target.value)}
                                 />
                                 <p className="text-[9px] text-slate-400 font-bold mt-1 ml-1 leading-relaxed">
-                                  Original: {activeAction.comp?.contractDuration}. <span className="text-emerald-500">New Total: {parseInt(activeAction.comp?.contractDuration || '0') + (parseInt(reviveDuration) || 0)} Months.</span>
+                                  Original: {plainText(activeAction.comp?.contractDuration)}. <span className="text-emerald-500">New Total: {parseInt(activeAction.comp?.contractDuration || '0') + (parseInt(reviveDuration) || 0)} Months.</span>
                                 </p>
                               </div>
                             ) : (
@@ -5783,9 +5778,9 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                           <div>
                             <div className="font-black text-slate-800 text-sm">{plainText(rec.compDesc)}</div>
                             <div className="text-[10px] font-bold text-slate-400 uppercase mt-0.5 flex gap-3">
-                              <span>Ref: {rec.componentNumber || 'N/A'}</span>
-                              <span>Supplier: {rec.supplierName}</span>
-                              <span>Qty: {rec.quantity}</span>
+                              <span>Ref: {plainText(rec.componentNumber) || 'N/A'}</span>
+                              <span>Supplier: {plainText(rec.supplierName)}</span>
+                              <span>Qty: {plainText(rec.quantity)}</span>
                             </div>
                             <div className={`text-[9px] font-bold uppercase px-2 py-0.5 rounded mt-1.5 w-fit border ${rec.status === 'ORDERED' ? 'text-emerald-600 bg-emerald-50 border-emerald-100' : rec.status === 'WAITING_CONTRACT_START' ? 'text-purple-600 bg-purple-50 border-purple-100' : 'text-amber-600 bg-amber-50 border-amber-100'
                               }`}>

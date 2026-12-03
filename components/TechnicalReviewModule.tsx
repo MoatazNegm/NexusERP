@@ -667,7 +667,7 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
 
   const generateContractNumber = (item?: CustomerOrderItem, comp?: ManufacturingComponent, hint?: string) => {
     if (hint && hint.trim()) return hint.trim();
-    const rawBase = comp?.componentNumber || item?.id || 'OUTSRC';
+    const rawBase = plainText(comp?.componentNumber) || plainText(item?.id) || 'OUTSRC';
     const base = rawBase.slice(-6).replace(/[^A-Za-z0-9]/g, '').toUpperCase() || 'OUTSRC';
     const timeCode = `${Date.now() % 100000}`.padStart(5, '0');
     const randomCode = Math.floor(Math.random() * 900) + 100;
@@ -931,7 +931,8 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
     setEditContractStartDate(comp.contractStartDate || '');
 
     if (selectedItem?.productionType === 'OUTSOURCING') {
-      const parts = comp.contractDuration ? comp.contractDuration.split(' ') : ['', 'Months'];
+      const duration = plainText(comp.contractDuration);
+      const parts = duration ? duration.split(' ') : ['', 'Months'];
       setEditDurationVal(parts[0]);
       setEditDurationUnit((parts[1] || 'Months') as 'Months' | 'Years');
       setEditScope(comp.scopeOfWork || '');
@@ -1960,7 +1961,7 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
                                     </div>
                                     <div className="flex flex-col gap-0.5 mt-1">
                                       <div className="font-mono text-[9px] text-blue-500">
-                                        {selectedItem.productionType === 'OUTSOURCING' ? (c.contractNumber || c.componentNumber) : c.componentNumber}
+                                        {selectedItem.productionType === 'OUTSOURCING' ? (plainText(c.contractNumber) || plainText(c.componentNumber)) : plainText(c.componentNumber)}
                                       </div>
                                       {selectedItem.productionType === 'OUTSOURCING' && (c.contractDuration || c.contractStartDate) && (
                                         <div className="flex flex-col gap-1 mt-1">
@@ -2131,7 +2132,7 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
                         <div>
                           <div className="font-black text-slate-800 text-sm">{plainText(rec.compDesc)}</div>
                           <div className="text-[10px] font-bold text-slate-400 uppercase mt-0.5 flex gap-3">
-                            <span>Ref: {rec.componentNumber || 'N/A'}</span>
+                            <span>Ref: {plainText(rec.componentNumber) || 'N/A'}</span>
                             <span>Supplier: {rec.supplierName}</span>
                             <span>Qty: {plainText(rec.quantity)}</span>
                           </div>
@@ -2304,7 +2305,7 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
                 <div className="p-8 border-b-2 border-slate-50 flex justify-between items-center bg-slate-50/50">
                   <div>
                     <h3 className="text-xl font-black text-slate-900 tracking-tight">Edit BoM Component</h3>
-                    <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mt-1">Component Ref: {editingComp.componentNumber}</p>
+                    <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mt-1">Component Ref: {plainText(editingComp.componentNumber)}</p>
                   </div>
                   <button onClick={() => setEditingComp(null)} className="w-10 h-10 rounded-2xl bg-white shadow-sm flex items-center justify-center text-slate-400 hover:text-rose-500 transition-all active:scale-90">
                     <i className="fa-solid fa-xmark"></i>

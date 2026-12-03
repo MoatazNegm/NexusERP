@@ -2960,20 +2960,22 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
   const getBlanketOrderLatestCostSheet = useCallback((order: CustomerOrder): { fileName: string; fileData: string; uploadedAt?: string } | null => {
     const items = order.items || [];
     const targetItem =
-      items.find(i => (i.costSheets || []).length > 0) ||
+      items.find(i => objList(i.costSheets).length > 0) ||
       items.find(i => i.costSheetFile) ||
       items.find(i => i.productionType === 'OUTSOURCING') ||
       null;
     if (!targetItem) return null;
-    const history = targetItem.costSheets || [];
+    const history = objList<CostSheetRecord>(targetItem.costSheets); // a stored sheet history that is not a list of records must not blank the table
     if (history.length > 0) {
       const latest = history[history.length - 1];
-      if (latest.fileData) {
-        return { fileName: latest.fileName || 'cost-sheet.xlsx', fileData: latest.fileData, uploadedAt: latest.uploadedAt };
+      const latestData = plainText(latest.fileData);
+      if (latestData) {
+        return { fileName: plainText(latest.fileName) || 'cost-sheet.xlsx', fileData: latestData, uploadedAt: latest.uploadedAt };
       }
     }
-    if (targetItem.costSheetFile) {
-      return { fileName: targetItem.costSheetFileName || 'cost-sheet.xlsx', fileData: targetItem.costSheetFile };
+    const attached = plainText(targetItem.costSheetFile);
+    if (attached) {
+      return { fileName: plainText(targetItem.costSheetFileName) || 'cost-sheet.xlsx', fileData: attached };
     }
     return null;
   }, []);
@@ -3379,7 +3381,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
 
   const openCostSheetModal = async (order: CustomerOrder, targetItem?: CustomerOrderItem | null) => {
     const item = targetItem || (order.items || []).find(i => i.costSheetFile) || (order.items || [])[0];
-    if (!item?.costSheetFile) return;
+    if (!item?.costSheetFile || typeof item.costSheetFile !== 'string') return;
     let fileData = item.costSheetFile;
     if (fileData.startsWith('uploads/')) {
       try {
@@ -3397,7 +3399,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
       }
     }
     setCostSheetModalData({
-      fileName: item.costSheetFileName || `CostSheet-${order.internalOrderNumber || order.customerReferenceNumber}.xlsx`,
+      fileName: plainText(item.costSheetFileName) || `CostSheet-${order.internalOrderNumber || order.customerReferenceNumber}.xlsx`,
       fileData: fileData,
       orderTitle: `${order.internalOrderNumber || ''} ${order.customerReferenceNumber ? `(PO: ${order.customerReferenceNumber})` : ''}`
     });
@@ -8216,7 +8218,8 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                   let matchedProjectBlock = false;
                   let projectMissing = false;
 
-                  const sheetData = targetItem.costSheets?.[targetItem.costSheets.length - 1]?.fileData || targetItem.costSheetFile;
+                  // a stored sheet that is not text must not blank the card
+                  const sheetData = plainText(asList<any>(targetItem.costSheets)[asList<any>(targetItem.costSheets).length - 1]?.fileData) || plainText(targetItem.costSheetFile);
                   const isBase64Sheet = Boolean(sheetData && (sheetData.startsWith('data:') || sheetData.startsWith('UEsDB') || sheetData.length > 500));
 
                   if (projName && sheetData && isBase64Sheet) {
@@ -8516,8 +8519,8 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                             </div>
 
                             {/* Sheet History Chips (Current Month Only) */}
-                            {targetItem?.costSheets && targetItem.costSheets.length >= 1 && (() => {
-                              const allSheets = targetItem.costSheets!;
+                            {objList<any>(targetItem?.costSheets).length >= 1 && (() => {
+                              const allSheets = objList<CostSheetRecord>(targetItem!.costSheets);
                               const now = new Date();
                               const curMonth = now.getMonth();
                               const curYear = now.getFullYear();
@@ -8569,7 +8572,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                                               title={`Uploaded: ${new Date(rec.uploadedAt).toLocaleDateString()} | ${rec.workingResourceCount || 0} resources, ${rec.realCost || 0} LE. Click to download.`}
                                             >
                                               {isLatestInMonth && <i className="fa-solid fa-file-excel text-emerald-600 text-[8px]"></i>}
-                                              {rec.fileName} ({new Date(rec.uploadedAt).toLocaleDateString(language === 'ar' ? 'ar-EG' : 'en-US', { month: 'short', day: 'numeric' })})
+                                              {plainText(rec.fileName)} ({new Date(rec.uploadedAt).toLocaleDateString(language === 'ar' ? 'ar-EG' : 'en-US', { month: 'short', day: 'numeric' })})
                                             </button>
                                           </div>
                                         );
@@ -8591,11 +8594,11 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                           const allProjectSheetsMap = new Map<string, CostSheetRecord>();
                           groupOrders.forEach(ord => {
                             (ord.items || []).forEach(it => {
-                              (it.costSheets || []).forEach(cs => {
+                              objList<CostSheetRecord>(it.costSheets).forEach(cs => {
                                 const key = cs.id || `${cs.fileName}_${cs.uploadedAt}`;
                                 if (!allProjectSheetsMap.has(key)) allProjectSheetsMap.set(key, cs);
                               });
-                              if (it.costSheetFile && (!it.costSheets || it.costSheets.length === 0)) {
+                              if (it.costSheetFile && objList(it.costSheets).length === 0) {
                                 const key = `${it.costSheetFileName || 'sheet'}_${ord.dataEntryTimestamp || ''}`;
                                 if (!allProjectSheetsMap.has(key)) {
                                   allProjectSheetsMap.set(key, {
@@ -8700,7 +8703,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                                                 title={`Uploaded: ${new Date(cs.uploadedAt).toLocaleDateString()} | ${cs.workingResourceCount || 0} resources, ${cs.realCost || 0} LE. Click to download.`}
                                               >
                                                 <i className="fa-solid fa-file-excel text-emerald-600 group-hover/btn:scale-110 transition-transform"></i>
-                                                <span className="truncate max-w-[140px]">{cs.fileName}</span>
+                                                <span className="truncate max-w-[140px]">{plainText(cs.fileName)}</span>
                                                 <span className="text-[8px] text-emerald-700 opacity-80 font-mono">
                                                   ({new Date(cs.uploadedAt).toLocaleDateString(language === 'ar' ? 'ar-EG' : 'en-US', { month: 'short', day: 'numeric' })})
                                                 </span>
