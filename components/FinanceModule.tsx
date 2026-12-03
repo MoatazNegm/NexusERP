@@ -9467,11 +9467,13 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
               const paymentOrder = orders.find(o => o.id === decisionModal.entityId);
               let grossSum = 0;
               ((paymentOrder?.items) || []).forEach(it => grossSum += (getItemEffectiveQty(it) * (it.pricePerUnit || 0) * (1 + ((it.taxPercent || 0) / 100))));
-              const totalPaid = ((paymentOrder?.payments) || []).reduce((s: number, p: any) => s + (p.amount || 0), 0);
+              const totalPaid = asList<any>(paymentOrder?.payments).reduce((s: number, p: any) => s + (isObj(p) ? (p.amount || 0) : 0), 0); // gap fix: entries that are not objects count for nothing
               const outstanding = Math.max(0, grossSum - totalPaid);
               const pCurr = paymentOrder ? getOrderCurrency(paymentOrder) : 'L.E.';
               const displayCurr = pCurr === 'L.E.' && language === 'ar' ? 'ج.م' : pCurr;
-              const prevPayments = paymentOrder?.payments || [];
+              // gap fix: rows of the payment entries that are objects, each with its STORED position (the receipt fallback number uses it)
+              const prevRows: any[] = asList<any>(paymentOrder?.payments).map((p: any, idx: number) => ({ p, idx })).filter((r: any) => isObj(r.p));
+              const prevPayments: any[] = prevRows.map((r: any) => r.p);
               const isFullySettled = outstanding <= 0.01;
 
               return (
@@ -9546,7 +9548,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                         </span>
                       </div>
                       <div className="max-h-44 overflow-y-auto divide-y divide-slate-100">
-                        {prevPayments.map((p: any, pIdx: number) => {
+                        {prevRows.map(({ p, idx: pIdx }: any) => {
                           const rcvNum = p.receiptNumber || `RCV-${(paymentOrder?.internalOrderNumber || '').replace(/[^\w]/g, '').slice(-6)}-${String(pIdx + 1).padStart(2, '0')}`;
                           return (
                             <div key={pIdx} className="px-4 py-2.5 flex items-center justify-between gap-3 hover:bg-slate-50/80 transition-colors">
