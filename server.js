@@ -12825,7 +12825,10 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 {
                     const plainIdD = (v) => (typeof v === 'string' && v.trim() !== '') || (typeof v === 'number' && Number.isFinite(v));
                     const plainQtyD = (v) => (typeof v === 'number' && Number.isFinite(v)) || (typeof v === 'string' && v.trim() !== '' && Number.isFinite(Number(v)));
-                    const lineIdD = (v) => (v === undefined || v === null || typeof v === 'string')
+                    // B11 third fix (validation N2): any other plain (non-object) id, such as true or false, is accepted too when it equals a
+                    // stored line id of this order (an API client can store a line id true; a6b8de3 delivered it). Objects and lists stay
+                    // refused, and a non-text id that matches no line stays refused.
+                    const lineIdD = (v) => (v === null || typeof v !== 'object')
                         && Array.isArray(order.items) && order.items.some(i => i && i.id === v);
                     const badD = payload.items.findIndex(d => !d || typeof d !== 'object' || Array.isArray(d) || !(plainIdD(d.itemId) || lineIdD(d.itemId)) || !plainQtyD(d.qty));
                     if (badD !== -1) return res.status(400).json({
