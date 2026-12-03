@@ -8821,7 +8821,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                 const searchTerm = historySearch.trim().toLowerCase();
                 allHistoryEntries = allHistoryEntries.filter(entry => [
                   entry.orderNumber, entry.customerReference, entry.customerName, entry.supplierName, entry.orderStatus, entry.type, typeLabel(entry.type),
-                  entry.description, entry.reason, entry.fromAccount, entry.toAccount, entry.amount !== null && entry.amount !== undefined ? String(entry.amount) : '',
+                  entry.description, entry.reason, entry.fromAccount, entry.toAccount, entry.moneyAccountName || '', entry.moneyAccountNameAr || '', entry.amount !== null && entry.amount !== undefined ? String(entry.amount) : '',
                   entry.reference, entry.user, new Date(entry.date).toLocaleString()
                 ].join(' ').toLowerCase().includes(searchTerm));
               }
