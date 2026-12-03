@@ -2490,13 +2490,13 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
   }, [supplierPayments]);
 
   const getOrderProjectName = useCallback((order: CustomerOrder): string => {
-    if (order.projectName && order.projectName.trim() !== '') {
-      return order.projectName.trim();
+    if (plainText(order.projectName).trim() !== '') {
+      return plainText(order.projectName).trim();
     }
     if (order.blanketContractId) {
       const parent = orders.find(p => (p.id === order.blanketContractId || p.internalOrderNumber === order.blanketContractId || p.customerReferenceNumber === order.blanketContractId) && p.status !== OrderStatus.REJECTED);
-      if (parent?.projectName && parent.projectName.trim() !== '') {
-        return parent.projectName.trim();
+      if (plainText(parent?.projectName).trim() !== '') {
+        return plainText(parent?.projectName).trim();
       }
     }
     const legacy = (order as any).project || (order as any).project_name || (order as any).projectName || '';
@@ -4489,7 +4489,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                     {(() => {
                       // R39: the cash box / bank this payment came into, both languages as the rest of the receipt (none for a payment
                       // taken fully from the wallet: no cash came in)
-                      const pr: any = (pOrder?.payments || []).find((x: any) => x && x.receiptNumber === pReceipt);
+                      const pr: any = asList(pOrder?.payments).find((x: any) => isObj(x) && x.receiptNumber === pReceipt);
                       if (!pr) return null;
                       if (pr.fromWallet) return <span data-testid="receipt-money-account" className="text-[10px] font-bold text-slate-600">From the customer wallet / من محفظة العميل</span>;
                       const L = maListInnerR39 || [];
