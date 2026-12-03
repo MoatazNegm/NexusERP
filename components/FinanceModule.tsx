@@ -2969,12 +2969,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
     return null;
   }, []);
 
-  const getCustomerWalletBalance = useCallback((customerName?: string): number => {
-    if (!customerName) return 0;
-    const target = customerName.trim().toLowerCase();
-    const cust = customers.find(c => c.name.trim().toLowerCase() === target);
-    return Number(cust?.walletBalance || 0);
-  }, [customers]);
+  // (R39 gap fix: getCustomerWalletBalance moved below paymentWalletView, which it now reads)
 
 
   // R30: commitments live in Accounts Receivable / Payable, not in the wallets
@@ -3011,7 +3006,8 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
   const walletKeyRef = React.useRef(walletDataKey);
   const walletReqSeq = React.useRef(0);
   const paymentDialogOpen = decisionModal?.type === 'payment';
-  const walletIdxTab = activeTab === 'project_wallets' || activeTab === 'customer_wallets' || activeTab === 'orders';
+  // R39 gap fix: Tax Clearances shows the same wallet credit badge as the order cards, so it reads the rows too
+  const walletIdxTab = activeTab === 'project_wallets' || activeTab === 'customer_wallets' || activeTab === 'orders' || activeTab === 'tax_clearances';
   const walletPoll = (walletIdxTab || paymentDialogOpen) ? (refreshKey || 0) : -1;
   useEffect(() => {
     walletKeyRef.current = walletDataKey;
@@ -3062,7 +3058,10 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
   const customerAccountsView = useMemo(() => customerAnalytics.map(ca => {
     const credit = customerCreditTotal(liveWalletIdx, ca.customer, orders, supplierPayments);
     let status = ca.status;
-    if (ca.orderCount > 0) status = ca.totalAR > 0.01 ? 'ar_due' : (credit > 0.01 || ca.totalAdvances > 0.01) ? 'credit_balance' : 'settled';
+    // R39 gap fix (G2): money paid on an order that is not invoiced yet (totalAdvances) is paid on that order, not credit, so it
+    // no longer makes the status "Credit Available"; real credit (advances to the general or a project wallet, blanket PO
+    // wallets, surplus moved to the wallet) is in `credit` and still does.
+    if (ca.orderCount > 0) status = ca.totalAR > 0.01 ? 'ar_due' : credit > 0.01 ? 'credit_balance' : 'settled';
     else status = credit > 0.01 ? 'credit_balance' : 'no_orders';
     return { ...ca, combinedWalletBalance: credit, status };
   }), [customerAnalytics, liveWalletIdx, orders, supplierPayments]);
@@ -3083,6 +3082,33 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
     const oc = walletCreditInOrderCurrency(totalCustomerWallet, order);
     return { projName, generalWallet, projectWallet, totalCustomerWallet, oc, key: walletRateKey(order, projName), loaded: Boolean(credit) };
   }, [customers, liveWalletIdx, getOrderProjectName]);
+
+  // R39 gap fix (G1, 2026-12-03): the "Customer Wallet" badge of an order card, of a blanket card and of a Tax Clearances row
+  // showed the server's company wallet total of the customer (GET /customers walletBalance), which holds the money paid on the
+  // customer's normal orders: after 500 paid on one order every card of that customer read "Customer Wallet: +500.00". The badge
+  // now shows exactly the credit that order's Receive Payment window offers (paymentWalletView: general wallet + the wallet of
+  // the order's own project; in the order currency on a foreign order, with its L.E. figure) and nothing when that is zero.
+  // Without an order (no caller today) it is the customer's credit of the model (customerCreditTotal). No stored or served figure
+  // changes; the company wallet total stays on Project Wallets / Dashboard under a "money held" label.
+  const getCustomerWalletBalance = useCallback((customerName?: string, order?: any): number => {
+    if (!customerName) return 0;
+    if (order) {
+      const v = paymentWalletView(order);
+      return v ? v.totalCustomerWallet : 0;
+    }
+    const target = customerName.trim().toLowerCase();
+    const cust = customers.find(c => c.name.trim().toLowerCase() === target);
+    return cust ? customerCreditTotal(liveWalletIdx, cust, orders, supplierPayments) : 0;
+  }, [customers, paymentWalletView, liveWalletIdx, orders, supplierPayments]);
+  // the badge text: the same figure as the window's line "... available on account" (null = no badge)
+  const walletCreditBadgeText = useCallback((order: any): string | null => {
+    const v = order ? paymentWalletView(order) : null;
+    if (!v || v.totalCustomerWallet <= 0.005) return null;
+    const f2 = (x: number) => x.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const le = language === 'ar' ? 'ج.م' : 'L.E.';
+    if (v.oc.foreign && v.oc.usable) return `+${f2(v.oc.creditOC)} ${v.oc.currency} (= ${f2(v.oc.creditLE)} ${le})`;
+    return `+${f2(v.totalCustomerWallet)} ${le}`;
+  }, [paymentWalletView, language]);
 
   // R39 (user request 2026-12-03, choose the company account): the part of a payment that is new cash (order currency). Without
   // Apply from Wallet it is the whole amount; with it, the amount above the wallet credit the window shows (a part-wallet payment).
@@ -5361,7 +5387,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                             <SortTh sorter={fs} table={`pwAlloc-${item.projectName}`} col="customer" className="px-6 py-3">{language === 'ar' ? 'العميل' : 'Customer'}</SortTh>
                             <SortTh sorter={fs} table={`pwAlloc-${item.projectName}`} col="orders" className="px-6 py-3">{language === 'ar' ? 'الطلبات الإطارية المرتبطة' : 'Related Blanket Orders'}</SortTh>
                             <SortTh sorter={fs} table={`pwAlloc-${item.projectName}`} col="balance" className="px-6 py-3 text-end">{language === 'ar' ? 'رصيد محفظة المشروع' : 'Project Wallet Balance'}</SortTh>
-                            <SortTh sorter={fs} table={`pwAlloc-${item.projectName}`} col="customerTotal" className="px-6 py-3 text-end">{language === 'ar' ? 'إجمالي محفظة العميل' : 'Customer Total Wallet'}</SortTh>
+                            <SortTh sorter={fs} table={`pwAlloc-${item.projectName}`} col="customerTotal" className="px-6 py-3 text-end">{/* R39 gap fix: the company wallet total (incl. money paid on orders), not spendable credit */}{language === 'ar' ? 'أموال العميل المحتفظ بها (تشمل المدفوع على الأوامر)' : 'Customer money held (incl. paid on orders)'}</SortTh>
                             <SortTh sorter={fs} table={`pwAlloc-${item.projectName}`} col="status" className="px-6 py-3">{language === 'ar' ? 'الحالة' : 'Status'}</SortTh>
                           </tr>
                         </thead>
@@ -7476,23 +7502,20 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                                 </span>
                               </span>
                               {!isBlanketOrder && (() => {
-                                const custWallet = getCustomerWalletBalance(o.customerName);
+                                // R39 gap fix (G1): the credit this order's Receive Payment window offers; no badge when it is zero
+                                const badge = walletCreditBadgeText(o);
+                                if (!badge) return null;
                                 return (
                                   <span
-                                    className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg text-[9px] font-black uppercase tracking-tight border shadow-2xs ${
-                                      custWallet > 0
-                                        ? 'bg-teal-50 border-teal-200 text-teal-800'
-                                        : custWallet < 0
-                                        ? 'bg-rose-50 border-rose-200 text-rose-800'
-                                        : 'bg-slate-50 border-slate-200 text-slate-600'
-                                    }`}
-                                    title={`Customer Wallet for ${o.customerName}: ${custWallet.toLocaleString()} L.E.`}
+                                    data-testid="order-wallet-credit-badge"
+                                    className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg text-[9px] font-black uppercase tracking-tight border shadow-2xs bg-teal-50 border-teal-200 text-teal-800"
+                                    title={language === 'ar'
+                                      ? `رصيد محفظة ${o.customerName} المتاح لهذا الأمر (المحفظة العامة + محفظة مشروع الأمر): ${badge}. المبالغ المدفوعة على الأوامر لا تُحسب.`
+                                      : `Wallet credit of ${o.customerName} usable on this order (general wallet + this order's project wallet): ${badge}. Money paid on orders is not included.`}
                                   >
-                                    <i className={`fa-solid fa-user-tag text-[8px] ${custWallet > 0 ? 'text-teal-600' : custWallet < 0 ? 'text-rose-600' : 'text-slate-400'}`}></i>
+                                    <i className="fa-solid fa-user-tag text-[8px] text-teal-600"></i>
                                     <span>{language === 'ar' ? 'محفظة العميل:' : 'Customer Wallet:'}</span>
-                                    <span className="font-mono font-black">
-                                      {custWallet > 0 ? (language === 'ar' ? `+${custWallet.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ج.م` : `+${custWallet.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} L.E.`) : custWallet < 0 ? (language === 'ar' ? `-${Math.abs(custWallet).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ج.م (دين)` : `-${Math.abs(custWallet).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} L.E. (Debt)`) : (language === 'ar' ? '0.00 ج.م' : '0.00 L.E.')}
-                                    </span>
+                                    <span className="font-mono font-black">{badge}</span>
                                   </span>
                                 );
                               })()}
@@ -8428,27 +8451,24 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
 
                             {/* Customer Wallet */}
                             {(() => {
-                              const custWalletBal = getCustomerWalletBalance(latestOrder.customerName);
+                              // R39 gap fix (G1): the credit the Receive Payment window of the card's order offers (general wallet +
+                              // the wallet of its project), not the company wallet total; no badge when it is zero
+                              const badge = walletCreditBadgeText(latestOrder);
+                              if (!badge) return null;
                               return (
                                 <div
-                                  className={`flex items-center gap-2 border px-3 py-1.5 rounded-xl shadow-xs ${
-                                    custWalletBal > 0
-                                      ? 'bg-teal-50 border-teal-200 text-teal-900'
-                                      : custWalletBal < 0
-                                      ? 'bg-rose-50 border-rose-200 text-rose-900'
-                                      : 'bg-slate-50 border-slate-200 text-slate-700'
-                                  }`}
-                                  title={`Total Customer Wallet balance for "${latestOrder.customerName}": ${custWalletBal.toLocaleString()} L.E.`}
+                                  data-testid="blanket-wallet-credit-badge"
+                                  className="flex items-center gap-2 border px-3 py-1.5 rounded-xl shadow-xs bg-teal-50 border-teal-200 text-teal-900"
+                                  title={language === 'ar'
+                                    ? `رصيد محفظة "${latestOrder.customerName}" المتاح (المحفظة العامة + محفظة المشروع): ${badge}. المبالغ المدفوعة على الأوامر لا تُحسب.`
+                                    : `Wallet credit of "${latestOrder.customerName}" (general wallet + project wallet): ${badge}. Money paid on orders is not included.`}
                                 >
-                                  <i className={`fa-solid fa-user-tag text-xs ${custWalletBal > 0 ? 'text-teal-600' : custWalletBal < 0 ? 'text-rose-600' : 'text-slate-400'}`}></i>
+                                  <i className="fa-solid fa-user-tag text-xs text-teal-600"></i>
                                   <div className="flex flex-col">
-                                    <span className={`text-[8px] font-black uppercase tracking-wider leading-none ${custWalletBal > 0 ? 'text-teal-700' : custWalletBal < 0 ? 'text-rose-700' : 'text-slate-400'}`}>
+                                    <span className="text-[8px] font-black uppercase tracking-wider leading-none text-teal-700">
                                       {language === 'ar' ? 'محفظة العميل' : 'Customer Wallet'}
                                     </span>
-                                    <span className="text-[11px] font-black mt-0.5 font-mono">
-                                      {custWalletBal > 0 ? `+${custWalletBal.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${language === 'ar' ? 'ج.م' : 'L.E.'}` : custWalletBal < 0 ? `-${Math.abs(custWalletBal).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${language === 'ar' ? 'ج.م' : 'L.E.'}` : `0.00 ${language === 'ar' ? 'ج.م' : 'L.E.'}`}
-                                      {custWalletBal < 0 && <span className="text-[8px] font-black ml-1 text-rose-600 uppercase font-sans">{language === 'ar' ? '(دين)' : '(Debt)'}</span>}
-                                    </span>
+                                    <span className="text-[11px] font-black mt-0.5 font-mono">{badge}</span>
                                   </div>
                                 </div>
                               );
@@ -10395,7 +10415,9 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
               <div className="flex justify-between items-center text-slate-600">
                 <span>{language === 'ar' ? 'رصيد المحفظة الحالي:' : 'Current Wallet Balance:'}</span>
                 <span className="font-mono font-bold text-emerald-700">
-                  {Math.max(Number(advanceModalCustomer.walletBalance || 0), Object.values(advanceModalCustomer.walletBalances || {}).reduce((s, v) => s + (Number(v) || 0), 0)).toLocaleString()} {language === 'ar' ? 'ج.م' : 'L.E.'}
+                  {/* R39 gap fix (sweep): the customer's credit of the model (general + project + blanket PO wallets), not the company
+                      wallet total that also holds the money paid on its normal orders */}
+                  {customerCreditTotal(liveWalletIdx, (customers.find(c => c.id === advanceModalCustomer.id) || advanceModalCustomer) as any, orders, supplierPayments).toLocaleString()} {language === 'ar' ? 'ج.م' : 'L.E.'}
                 </span>
               </div>
             </div>
