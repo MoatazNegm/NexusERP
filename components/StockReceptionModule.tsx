@@ -286,10 +286,10 @@ export const StockReceptionModule: React.FC<StockReceptionModuleProps> = ({ curr
                         )}
                       </div>
                       <div className="text-[10px] text-slate-400 font-bold uppercase tracking-tight">
-                        Quantity Expected: {Math.max(0, (comp.quantity || 0) - (comp.receivedQty || 0))} {comp.unit}
+                        Quantity Expected: {Math.max(0, (comp.quantity || 0) - (comp.receivedQty || 0))} {plainText(comp.unit)}
                         {(comp.receivedQty || 0) > 0 && (
                           <span className="text-emerald-600 font-bold ml-1">
-                            ({comp.receivedQty} already received of {comp.quantity})
+                            ({comp.receivedQty} already received of {plainText(comp.quantity)})
                           </span>
                         )}
                       </div>
@@ -303,7 +303,7 @@ export const StockReceptionModule: React.FC<StockReceptionModuleProps> = ({ curr
                           <>{order.customerName}</>
                         )}
                       </div>
-                      <div className="text-[10px] font-mono font-black text-blue-500">{item.orderNumber}</div>
+                      <div className="text-[10px] font-mono font-black text-blue-500">{plainText(item.orderNumber)}</div>
                     </td>
                     <td className="px-6 py-4 text-right">
                       <button

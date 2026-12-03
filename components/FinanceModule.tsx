@@ -2,7 +2,7 @@ import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import * as XLSX from 'xlsx';
 import { dataService } from '../services/dataService';
 import { CustomerOrder, Customer, Supplier, OrderStatus, AppConfig, User, getItemEffectiveStatus, CustomerOrderItem, ManufacturingComponent, CostSheetRecord } from '../types';
-import { getItemEffectiveQty, getOrderConversionRate, getOrderCurrency, getStatusLimitHours, getTechReviewStartTime, getOrderPoType, getPoTypeConfig, safeHtml2Canvas, getOrderHoldInfo, einvoiceHref, plainText, objList, orderView, lowerText, asList, isObj } from '../utils';
+import { getItemEffectiveQty, getOrderConversionRate, getOrderCurrency, getStatusLimitHours, getTechReviewStartTime, getOrderPoType, getPoTypeConfig, safeHtml2Canvas, getOrderHoldInfo, einvoiceHref, plainText, objList, orderView, lowerText, asList, isObj, numOf } from '../utils';
 import { isMarginBreach } from '../shared/margin';
 import { computeCashBank } from '../shared/cashBank';
 import { computeReceivables, computePayables, orderPaidInAP, orderPaidInLE, orderWhtAmountAP, orderFxAP, keptDeliveredPoCostByOrder } from '../shared/arap';
@@ -2094,7 +2094,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
       // Calculate if this is the final payment
       let grossRev = 0;
       (order.items || []).forEach(it => grossRev += (getItemEffectiveQty(it) * it.pricePerUnit * (1 + (it.taxPercent / 100))));
-      const totalPaidIncludingThis = previousPayments.reduce((s, p) => s + p.amount, 0) + payment.amount;
+      const totalPaidIncludingThis = previousPayments.reduce((s, p) => s + numOf(p.amount), 0) + numOf(payment.amount); // second gap fix H1
       const isFinal = totalPaidIncludingThis >= grossRev;
 
       const orderShortId = (order.internalOrderNumber || 'ORDER').replace(/[^\w]/g, '').slice(-6);
@@ -2103,7 +2103,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
       // Set up the PDF data
       const pdfData = {
         order: order,
-        paymentAmount: payment.amount,
+        paymentAmount: numOf(payment.amount), // second gap fix H1: the receipt template calls number methods on it
         receiptNumber: safeReceiptNum,
         isFinal: isFinal,
         previousPayments: previousPayments
@@ -2662,17 +2662,20 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
           if (['CANCELLED', 'NEW', 'PENDING_OFFER', 'RFP_SENT', 'AWARDED'].includes(c.status)) return;
           const kept = isKeptPo(c);
 
-          const sId = c.supplierId || (suppliers || []).find(s => s.name?.trim().toLowerCase() === c.supplierName?.trim().toLowerCase())?.id || 'unknown';
-          const sName = c.supplierName || (suppliers || []).find(s => s.id === c.supplierId)?.name || 'Unknown Supplier';
-          const poNum = (c.poNumber || '').trim() || 'NO_PO';
+          // second gap fix (sweep): a stored supplier name or PO number that is not text (object, number) is read through plainText
+          // (an object blanked Finance at sign-in, a number threw on .trim); stored text reads exactly as before
+          const cSupName = plainText(c.supplierName);
+          const sId = c.supplierId || (suppliers || []).find(s => cSupName !== '' && s.name?.trim().toLowerCase() === cSupName.trim().toLowerCase())?.id || 'unknown';
+          const sName = cSupName || (suppliers || []).find(s => s.id === c.supplierId)?.name || 'Unknown Supplier';
+          const poNum = plainText(c.poNumber).trim() || 'NO_PO';
           const groupKey = `${o.id}__${sId}__${poNum}`;
 
-          const net = (c.quantity || 0) * (c.unitCost || 0);
-          const taxRate = c.taxPercent !== undefined ? c.taxPercent : 14;
+          const net = numOf(c.quantity) * numOf(c.unitCost); // second gap fix (sweep): text figures read as numbers or 0, never added as text
+          const taxRate = c.taxPercent !== undefined ? numOf(c.taxPercent) : 14;
           const tax = net * (taxRate / 100);
           const gross = net + tax;
-          const recQty = kept ? (c.quantity || 0) : (c.receivedQty || 0);
-          const isRec = kept || c.status === 'RECEIVED' || c.status === 'STOCKED' || (recQty >= (c.quantity || 0) && (c.quantity || 0) > 0);
+          const recQty = kept ? numOf(c.quantity) : numOf(c.receivedQty);
+          const isRec = kept || c.status === 'RECEIVED' || c.status === 'STOCKED' || (recQty >= numOf(c.quantity) && numOf(c.quantity) > 0);
           const itemDesc = plainText((c as any).keptFromItemDescription) || plainText(it.description); // gap fix: stored text only
 
           if (!posMap.has(groupKey)) {
@@ -2721,7 +2724,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
           po.netValue += net;
           po.taxAmount += tax;
           po.grossTotal += gross;
-          po.totalOrderedQty += (c.quantity || 0);
+          po.totalOrderedQty += numOf(c.quantity);
           po.totalReceivedQty += recQty;
           po.totalComponentsCount += 1;
           if (isRec) po.receivedComponentsCount += 1;
@@ -4230,7 +4233,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
           // Calculate gross total
           let grossTotal = 0;
           pOrder.items.forEach((it: any) => grossTotal += (getItemEffectiveQty(it) * it.pricePerUnit * (1 + (it.taxPercent / 100))));
-          const totalPaidBefore = prevPay.reduce((s: number, p: any) => s + p.amount, 0);
+          const totalPaidBefore = prevPay.reduce((s: number, p: any) => s + numOf(p.amount), 0); // second gap fix H1
           const totalPaidOverall = totalPaidBefore + pAmt;
           const remainingBalance = Math.max(0, grossTotal - totalPaidOverall);
           const pCurrency = getOrderCurrency(pOrder);
@@ -4411,8 +4414,8 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                   <div className="border rounded-xl overflow-hidden" style={{ borderColor: '#e2e8f0' }}>
                     {prevPay.map((p: any, idx: number) => (
                       <div key={idx} className="flex justify-between px-4 py-2 text-xs font-bold border-b last:border-0" style={{ borderColor: '#f1f5f9' }}>
-                        <span style={{ color: '#64748b' }}>{p.receiptNumber || `#${idx + 1}`} — {new Date(p.date).toLocaleDateString()}</span>
-                        <span style={{ color: '#1e293b' }}>{p.amount.toLocaleString()} {pCurrency}</span>
+                        <span style={{ color: '#64748b' }}>{plainText(p.receiptNumber) || `#${idx + 1}`} — {new Date(p.date).toLocaleDateString()}</span>
+                        <span style={{ color: '#1e293b' }}>{numOf(p.amount).toLocaleString()} {pCurrency}</span>
                       </div>
                     ))}
                     <div className="flex justify-between px-4 py-2 text-xs font-black border-t" style={{ backgroundColor: '#f8fafc', borderColor: '#e2e8f0', color: '#0f172a' }}>
@@ -5989,7 +5992,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                                                 </div>
                                                 {c.status && (
                                                   <span className="text-[8px] font-mono uppercase text-slate-400 tracking-wider">
-                                                    {language === 'ar' ? 'الحالة:' : 'Status:'} {c.status}
+                                                    {language === 'ar' ? 'الحالة:' : 'Status:'} {plainText(c.status)}
                                                   </span>
                                                 )}
                                               </td>
@@ -6574,19 +6577,19 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                               <tr key={ci} className="hover:bg-slate-50 transition-colors group">
                                 <td className="px-6 py-4">
                                   <div className="font-mono font-black text-blue-600 text-xs uppercase">{c.poNumber || 'N/A'}</div>
-                                  <div className="text-[8px] font-bold text-slate-400 mt-0.5 uppercase tracking-tighter">{c.orderNumber}</div>
+                                  <div className="text-[8px] font-bold text-slate-400 mt-0.5 uppercase tracking-tighter">{plainText(c.orderNumber)}</div>
                                 </td>
                                 <td className="px-6 py-4">
                                   <div className="font-bold text-slate-800 text-xs truncate max-w-[200px]" title={plainText(c.description)}>{plainText(c.description)}</div>
-                                  <div className="text-[8px] font-bold text-slate-400 uppercase italic mt-0.5">{c.supplierName}</div>
+                                  <div className="text-[8px] font-bold text-slate-400 uppercase italic mt-0.5">{plainText(c.supplierName)}</div>
                                 </td>
-                                <td className="px-6 py-4 text-end font-bold text-slate-600">{c.quantity}</td>
+                                <td className="px-6 py-4 text-end font-bold text-slate-600">{plainText(c.quantity)}</td>
                                 <td className="px-6 py-4 text-end font-bold text-slate-500 text-xs">{(c.unitCost || 0).toLocaleString()}</td>
                                 <td className="px-6 py-4 text-end font-black text-slate-800">{(c.totalCost || 0).toLocaleString()}</td>
                                 <td className="px-6 py-4 text-end font-bold text-emerald-600 text-xs">{(c.deliveredValue || 0).toLocaleString()}</td>
                                 <td className="px-6 py-4 text-end font-black text-violet-600 text-xs">{(c.allocatedPayments || 0).toLocaleString()}</td>
                                 <td className="px-6 py-4 text-end font-black text-rose-600">{((c.totalCost || 0) - (c.allocatedPayments || 0)).toLocaleString()}</td>
-                                <td className="px-6 py-4 text-xs font-black uppercase tracking-widest italic text-slate-400">{c.status}</td>
+                                <td className="px-6 py-4 text-xs font-black uppercase tracking-widest italic text-slate-400">{plainText(c.status)}</td>
                               </tr>
                             ))}
                           </tbody>
@@ -7926,15 +7929,15 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                                               gross: (c: any) => { const n = (c.quantity || 0) * (c.unitCost || 0); return n + n * ((c.taxPercent !== undefined ? c.taxPercent : 0) / 100); },
                                               stage: () => (pl.isInvoiced ? 1 : 0),
                                             }).map((c, cIdx) => {
-                                              const cNet = (c.quantity || 0) * (c.unitCost || 0);
-                                              const cTaxRate = c.taxPercent !== undefined ? c.taxPercent : 0;
+                                              const cNet = numOf(c.quantity) * numOf(c.unitCost); // second gap fix (sweep): text figures never shown as NaN
+                                              const cTaxRate = c.taxPercent !== undefined ? numOf(c.taxPercent) : 0;
                                               const cTax = cNet * (cTaxRate / 100);
                                               const cGross = cNet + cTax;
                                               return (
                                                 <tr key={c.id || cIdx} className="hover:bg-slate-50/70 transition-colors">
                                                   <td className="px-5 py-3">
                                                     <div className="font-black text-slate-800">{plainText(c.description)}</div>
-                                                    {c.poNumber && <div className="text-[9px] font-mono text-slate-400">{language === 'ar' ? 'أمر شراء:' : 'PO:'} {c.poNumber}</div>}
+                                                    {plainText(c.poNumber) && <div className="text-[9px] font-mono text-slate-400">{language === 'ar' ? 'أمر شراء:' : 'PO:'} {plainText(c.poNumber)}</div>}
                                                   </td>
                                                   <td className="px-5 py-3 text-slate-500 max-w-[150px] truncate" title={plainText(c.parentItemDesc)}>
                                                     {plainText(c.parentItemDesc)}
@@ -7945,7 +7948,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                                                     </span>
                                                   </td>
                                                   <td className="px-5 py-3 text-center font-mono">
-                                                    {c.quantity} {c.unit}
+                                                    {plainText(c.quantity)} {plainText(c.unit)}
                                                   </td>
                                                   <td className="px-5 py-3 text-end font-mono">
                                                     {(c.unitCost || 0).toLocaleString()}
@@ -8005,7 +8008,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                                   <div className="col-span-5">
                                     <div className="font-bold text-xs text-slate-800 line-clamp-1">{plainText(it.description)}</div>
                                     <div className="text-[10px] text-slate-500 font-bold mt-0.5">
-                                      {language === 'ar' ? 'المستهدف:' : 'Tgt:'} {getItemEffectiveQty(it)} {it.unit} @ {it.pricePerUnit?.toLocaleString() || 'N/A'} {pl.currency === 'L.E.' && language === 'ar' ? 'ج.م' : pl.currency}
+                                      {language === 'ar' ? 'المستهدف:' : 'Tgt:'} {getItemEffectiveQty(it)} {plainText(it.unit)} @ {it.pricePerUnit?.toLocaleString() || 'N/A'} {pl.currency === 'L.E.' && language === 'ar' ? 'ج.م' : pl.currency}
                                     </div>
                                   </div>
                                   <div className="col-span-1 text-center font-black text-sky-600 text-xs">{inHub}</div>
@@ -8045,7 +8048,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                                           />
                                           {(parseFloat(dispatchReceiptInputs[it.id]) || 0) > maxAffordablePieces + 0.01 && (
                                             <div className="text-[8px] font-black text-rose-500 uppercase tracking-tighter">
-                                              {language === 'ar' ? 'الزيادة:' : 'Excess:'} {((parseFloat(dispatchReceiptInputs[it.id]) || 0) - maxAffordablePieces).toLocaleString()} {it.unit}
+                                              {language === 'ar' ? 'الزيادة:' : 'Excess:'} {((parseFloat(dispatchReceiptInputs[it.id]) || 0) - maxAffordablePieces).toLocaleString()} {plainText(it.unit)}
                                             </div>
                                           )}
                                         </div>
@@ -9276,7 +9279,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                                       <span>{plainText(item.description)}</span>
                                     </div>
                                     <div className="text-[10px] font-bold text-slate-400 mt-0.5 ml-7">
-                                      {language === 'ar' ? 'المطلوب:' : 'Requested:'} {item.quantity} {item.unit || (language === 'ar' ? 'قطعة' : 'pcs')} · {language === 'ar' ? 'الإنتاج:' : 'Production:'} {item.productionType || 'MANUFACTURING'}
+                                      {language === 'ar' ? 'المطلوب:' : 'Requested:'} {plainText(item.quantity)} {plainText(item.unit) || (language === 'ar' ? 'قطعة' : 'pcs')} · {language === 'ar' ? 'الإنتاج:' : 'Production:'} {item.productionType || 'MANUFACTURING'}
                                     </div>
                                   </div>
                                 </div>
@@ -9803,7 +9806,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                   {decisionModal.type === 'cancelPayment' && (
                     <div className="p-4 bg-rose-50 rounded-2xl border border-rose-100 mb-2 space-y-1" data-testid="void-payment-dialog" dir={language === 'ar' ? 'rtl' : 'ltr'}>
                       <p className="text-xs font-black text-rose-900" data-testid="void-payment-target">
-                        {language === 'ar' ? 'الدفعة:' : 'Payment:'} {decisionModal.extraData?.receiptNumber || '-'} · {Number(decisionModal.extraData?.amount || 0).toLocaleString()} {decisionModal.extraData?.currency} · {decisionModal.extraData?.date ? new Date(decisionModal.extraData.date).toLocaleDateString(language === 'ar' ? 'ar-EG' : 'en-US') : ''}
+                        {language === 'ar' ? 'الدفعة:' : 'Payment:'} {plainText(decisionModal.extraData?.receiptNumber) || '-'} · {Number(decisionModal.extraData?.amount || 0).toLocaleString()} {decisionModal.extraData?.currency} · {decisionModal.extraData?.date ? new Date(decisionModal.extraData.date).toLocaleDateString(language === 'ar' ? 'ar-EG' : 'en-US') : ''}
                       </p>
                       <p className="text-xs font-bold text-rose-800 leading-relaxed">
                         {language === 'ar'
@@ -9905,9 +9908,9 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                   <tbody className="divide-y divide-slate-50">
                     {/* v1.0001244: rows keep their original position (idx) for the running paid total and the receipt number, then are sorted */}
                     {fs.sort('prevPayments', asList<any>(viewPaymentsOrder.payments).map((p, idx) => ({ p, idx })).filter(r => isObj(r.p)), { // gap fix: stored index kept
-                      receipt: (r: any) => r.p.receiptNumber || `RCV-${(viewPaymentsOrder.internalOrderNumber || '').replace(/[^\w]/g, '').slice(-6)}-${String(r.idx + 1).padStart(2, '0')}`, date: (r: any) => asDate(r.p.date), amount: (r: any) => Number(r.p.amount),
+                      receipt: (r: any) => plainText(r.p.receiptNumber) || `RCV-${(viewPaymentsOrder.internalOrderNumber || '').replace(/[^\w]/g, '').slice(-6)}-${String(r.idx + 1).padStart(2, '0')}`, date: (r: any) => asDate(r.p.date), amount: (r: any) => numOf(r.p.amount),
                     }).map(({ p, idx }) => {
-                      const totalPaidAtThisPoint = asList<any>(viewPaymentsOrder.payments).slice(0, idx + 1).reduce((s, pay) => s + (isObj(pay) ? pay.amount : 0), 0) || 0;
+                      const totalPaidAtThisPoint = asList<any>(viewPaymentsOrder.payments).slice(0, idx + 1).reduce((s, pay) => s + (isObj(pay) ? numOf(pay.amount) : 0), 0) || 0; // second gap fix H1: a missing or text amount reads as the money helpers read it
                       let grossSum = 0;
                       viewPaymentsOrder.items.forEach(it => grossSum += (getItemEffectiveQty(it) * it.pricePerUnit * (1 + (it.taxPercent / 100))));
                       const isClosingPayment = totalPaidAtThisPoint >= grossSum;
@@ -9916,9 +9919,9 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
 
                       return (
                         <tr key={idx} className="hover:bg-slate-50 transition-colors">
-                          <td className="px-4 py-5 font-mono text-xs font-black text-blue-600 uppercase">{p.receiptNumber || `RCV-${(viewPaymentsOrder.internalOrderNumber || '').replace(/[^\w]/g, '').slice(-6)}-${String(idx + 1).padStart(2, '0')}-${Date.now().toString().slice(-4)}`}</td>
+                          <td className="px-4 py-5 font-mono text-xs font-black text-blue-600 uppercase">{plainText(p.receiptNumber) || `RCV-${(viewPaymentsOrder.internalOrderNumber || '').replace(/[^\w]/g, '').slice(-6)}-${String(idx + 1).padStart(2, '0')}-${Date.now().toString().slice(-4)}`}</td>
                           <td className="px-4 py-5 font-bold text-slate-500 text-xs">{new Date(p.date).toLocaleDateString(language === 'ar' ? 'ar-EG' : 'en-US')}</td>
-                          <td className="px-4 py-5 font-black text-slate-800">{p.amount.toLocaleString()} {displayCurr}</td>
+                          <td className="px-4 py-5 font-black text-slate-800">{numOf(p.amount).toLocaleString()} {displayCurr}</td>
                           <td className="px-4 py-5 text-end">
                             <button
                               onClick={() => {
@@ -9938,7 +9941,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                               <button
                                 data-testid={`void-payment-${idx}`}
                                 onClick={() => {
-                                  const rc = p.receiptNumber || `#${idx + 1}`;
+                                  const rc = plainText(p.receiptNumber) || `#${idx + 1}`;
                                   setViewPaymentsOrder(null);
                                   setDecisionModal({ type: 'cancelPayment', entityId: viewPaymentsOrder.id, entityName: `${viewPaymentsOrder.internalOrderNumber} / ${rc}`, extraData: { index: idx, receiptNumber: p.receiptNumber || '', amount: p.amount, currency: displayCurr, date: p.date, transfer: Boolean((p as any).transfer) } });
                                 }}

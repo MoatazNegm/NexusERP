@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { CustomerOrder, LogEntry, ManufacturingComponent, OrderStatus, AppConfig } from '../types';
-import { getItemEffectiveQty, getOrderCurrency, getOrderConversionRate, getOrderPoType, getPoTypeConfig, safeHtml2Canvas, getOrderHoldInfo, einvoiceHref, plainText, objList, lowerText } from '../utils';
+import { getItemEffectiveQty, getOrderCurrency, getOrderConversionRate, getOrderPoType, getPoTypeConfig, safeHtml2Canvas, getOrderHoldInfo, einvoiceHref, plainText, objList, lowerText, numOf } from '../utils';
 import { useLanguage } from '../contexts/LanguageContext';
 import { STATUS_CONFIG, getDynamicOrderStatusStyle } from '../constants';
 import { dataService } from '../services/dataService';
@@ -123,15 +123,16 @@ const BoMTable: React.FC<{ components: ManufacturingComponent[]; orderCurrency: 
               return (
                 <tr key={comp.id} className="hover:bg-slate-50/50 transition-colors">
                   <td className="px-4 py-3">
-                    <div className="font-mono text-[9px] text-blue-600 font-black">{comp.componentNumber}</div>
-                    {comp.poNumber && (
+                    <div className="font-mono text-[9px] text-blue-600 font-black">{plainText(comp.componentNumber)}</div>
+                    {/* second gap fix (sweep): component number, PO number and supplier name are shown only as stored text or number */}
+                    {plainText(comp.poNumber) && (
                       <div className="font-mono text-[8px] text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded font-black uppercase mt-1 inline-block">
-                        PO: {comp.poNumber}
+                        PO: {plainText(comp.poNumber)}
                       </div>
                     )}
-                    {comp.supplierName && (
+                    {plainText(comp.supplierName) && (
                       <div className="text-[8px] text-slate-400 font-bold uppercase mt-0.5 truncate max-w-[140px]">
-                        {comp.supplierName}
+                        {plainText(comp.supplierName)}
                       </div>
                     )}
                   </td>
@@ -326,9 +327,9 @@ export const OrderDetailsModal: React.FC<OrderDetailsModalProps> = ({ order: ini
             {lineList.map(item => (
               <div key={item.id} className="grid grid-cols-12 border-b-2 border-slate-900 text-center font-black text-sm">
                 <div className="col-span-6 p-4 border-r-2 border-slate-900 text-left">{plainText(item.description)}</div>
-                <div className="col-span-1 p-4 border-r-2 border-slate-900">{item.pricePerUnit.toLocaleString()}</div>
+                <div className="col-span-1 p-4 border-r-2 border-slate-900">{numOf(item.pricePerUnit).toLocaleString()}</div>
                 <div className="col-span-1 p-4 border-r-2 border-slate-900">{getItemEffectiveQty(item)}</div>
-                <div className="col-span-2 p-4 border-r-2 border-slate-900">{item.taxPercent}%</div>
+                <div className="col-span-2 p-4 border-r-2 border-slate-900">{plainText(item.taxPercent)}%</div>
                 <div className="col-span-2 p-4">{((getItemEffectiveQty(item) * item.pricePerUnit) * (1 + item.taxPercent / 100)).toLocaleString()}</div>
               </div>
             ))}
@@ -558,7 +559,7 @@ export const OrderDetailsModal: React.FC<OrderDetailsModalProps> = ({ order: ini
                       <div className="flex-1">
                         <div className="flex items-center gap-3"><div className={`w-2 h-2 rounded-full ${item.isAccepted ? 'bg-green-500 shadow-[0_0_8px_rgba(34,197,94,0.5)]' : 'bg-slate-300'}`}></div><div className="font-mono text-[10px] text-blue-500 font-black uppercase tracking-wider">{plainText(item.orderNumber)}</div></div>
                         <div className="font-bold text-slate-800 text-lg group-hover:text-blue-600 transition-colors">{plainText(item.description)}</div>
-                        <div className="text-xs text-slate-500 mt-1 flex items-center gap-4"><span className="font-medium">{getItemEffectiveQty(item)} {plainText(item.unit)} @ {item.pricePerUnit.toLocaleString()} {orderCurrency}</span></div>
+                        <div className="text-xs text-slate-500 mt-1 flex items-center gap-4"><span className="font-medium">{getItemEffectiveQty(item)} {plainText(item.unit)} @ {numOf(item.pricePerUnit).toLocaleString()} {orderCurrency}</span></div>
                       </div>
                       <div className="text-right flex items-center gap-6">
                         <div className="hidden sm:block"><div className="text-[10px] font-black text-slate-400 uppercase mb-0.5">Line Total</div><div className="font-black text-slate-900 text-lg">{(getItemEffectiveQty(item) * item.pricePerUnit).toLocaleString()} <span className="text-[10px] opacity-40">{orderCurrency}</span></div></div>

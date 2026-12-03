@@ -2,7 +2,7 @@ import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { isInternalStockOrder } from '../shared/orderMoney';
 import { dataService } from '../services/dataService';
 import { CustomerOrder, OrderStatus, AppConfig, User, Customer, CustomerOrderItem } from '../types';
-import { getItemEffectiveQty, getOrderConversionRate, getOrderPoType, getPoTypeConfig, objList, plainText, lowerText } from '../utils';
+import { getItemEffectiveQty, getOrderConversionRate, getOrderPoType, getPoTypeConfig, objList, plainText, lowerText, numOf } from '../utils';
 import { useLanguage, LanguageProvider } from '../contexts/LanguageContext';
 import { LanguageToggle } from './LanguageToggle';
 
@@ -66,7 +66,7 @@ const SourcingModuleInner: React.FC<SourcingModuleProps> = ({ config, refreshKey
     });
 
     const targetRev = order.appliesWithholdingTax ? grossRevenue * 0.99 : grossRevenue;
-    const paid = objList<any>(order.payments).reduce((s, p) => s + (p.amount || 0), 0); // line-description fix: odd stored payments read safely
+    const paid = objList<any>(order.payments).reduce((s, p) => s + numOf(p.amount), 0); // line-description fix: odd stored payments read safely; second gap fix: text amount never added as text
     const balance = Math.max(0, targetRev - paid);
     const coveragePct = targetRev > 0 ? Math.min(100, Math.round((paid / targetRev) * 100)) : 0;
 
@@ -190,8 +190,8 @@ const SourcingModuleInner: React.FC<SourcingModuleProps> = ({ config, refreshKey
         const isFullyAuth = (o.items || []).length > 0 && (o.items || []).every(it => (it.approvedForDispatchQty || 0) >= (it.hubReceivedQty || 0) && (it.hubReceivedQty || 0) > 0);
         if (!isFullyAuth) return false;
       } else if (statusFilter === 'NO_CLEARANCE') {
-        const totalHub = (o.items || []).reduce((s, it) => s + (it.hubReceivedQty || 0), 0);
-        const totalApproved = (o.items || []).reduce((s, it) => s + (it.approvedForDispatchQty || 0), 0);
+        const totalHub = (o.items || []).reduce((s, it) => s + numOf(it.hubReceivedQty), 0); // second gap fix: text quantities never added as text
+        const totalApproved = (o.items || []).reduce((s, it) => s + numOf(it.approvedForDispatchQty), 0);
         if (totalHub > 0 || totalApproved > 0) return false;
       }
 
@@ -199,7 +199,7 @@ const SourcingModuleInner: React.FC<SourcingModuleProps> = ({ config, refreshKey
       if (!q) return true;
       const matchInternal = o.internalOrderNumber?.toLowerCase().includes(q);
       const matchPo = o.customerReferenceNumber?.toLowerCase().includes(q);
-      const matchCustomer = o.customerName?.toLowerCase().includes(q);
+      const matchCustomer = lowerText(o.customerName).includes(q);
       const matchProject = o.projectName?.toLowerCase().includes(q);
       const matchItem = (o.items || []).some(it => lowerText(it.description).includes(q)); // gap fix: stored text only
 
@@ -256,8 +256,8 @@ const SourcingModuleInner: React.FC<SourcingModuleProps> = ({ config, refreshKey
       setMessage({
         type: 'success',
         text: isAr 
-          ? `تم اعتماد تسليم ${qty} ${item.unit || 'قطع'} للبند "${plainText(item.description)}" بنجاح!` 
-          : `Successfully authorized ${qty} ${item.unit || 'units'} of "${plainText(item.description)}" for delivery!`
+          ? `تم اعتماد تسليم ${qty} ${plainText(item.unit) || 'قطع'} للبند "${plainText(item.description)}" بنجاح!` 
+          : `Successfully authorized ${qty} ${plainText(item.unit) || 'units'} of "${plainText(item.description)}" for delivery!`
       });
 
       // Clear input
@@ -540,8 +540,8 @@ const SourcingModuleInner: React.FC<SourcingModuleProps> = ({ config, refreshKey
                     </span>
 
                     {(() => {
-                      const totalOrderHub = (order.items || []).reduce((s, it) => s + (it.hubReceivedQty || 0), 0);
-                      const totalOrderApproved = (order.items || []).reduce((s, it) => s + (it.approvedForDispatchQty || 0), 0);
+                      const totalOrderHub = (order.items || []).reduce((s, it) => s + numOf(it.hubReceivedQty), 0); // second gap fix: as above
+                      const totalOrderApproved = (order.items || []).reduce((s, it) => s + numOf(it.approvedForDispatchQty), 0);
                       const totalOrderPending = (order.items || []).reduce((s, it) => s + Math.max(0, (it.hubReceivedQty || 0) - (it.approvedForDispatchQty || 0)), 0);
 
                       let cBadge = {
@@ -713,13 +713,13 @@ const SourcingModuleInner: React.FC<SourcingModuleProps> = ({ config, refreshKey
                             <div className="col-span-4">
                               <div className="font-bold text-xs text-slate-800 line-clamp-1">{plainText(item.description)}</div>
                               <div className="text-[10px] text-slate-400 font-bold mt-0.5">
-                                {isAr ? 'المستهدف:' : 'Target:'} {getItemEffectiveQty(item)} {item.unit || 'pcs'} @ {item.pricePerUnit?.toLocaleString() || 'N/A'} {orderFin.currency}
+                                {isAr ? 'المستهدف:' : 'Target:'} {getItemEffectiveQty(item)} {plainText(item.unit) || 'pcs'} @ {item.pricePerUnit?.toLocaleString() || 'N/A'} {orderFin.currency}
                               </div>
                             </div>
 
                             {/* Hub Ready */}
                             <div className="col-span-1 text-center font-black text-sky-600 text-xs">
-                              {inHub} {item.unit || 'pcs'}
+                              {inHub} {plainText(item.unit) || 'pcs'}
                             </div>
 
                             {/* Already Authorized */}
@@ -765,7 +765,7 @@ const SourcingModuleInner: React.FC<SourcingModuleProps> = ({ config, refreshKey
                                     />
                                     {isBypassingSuggested && (
                                       <span className="text-[8px] font-black text-amber-600 uppercase tracking-tighter">
-                                        {isAr ? 'تجاوز المقترح:' : 'Bypassing Limit:'} +{(enteredQty - finalSuggestedMax).toFixed(0)} {item.unit}
+                                        {isAr ? 'تجاوز المقترح:' : 'Bypassing Limit:'} +{(enteredQty - finalSuggestedMax).toFixed(0)} {plainText(item.unit)}
                                       </span>
                                     )}
                                   </div>

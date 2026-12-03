@@ -29,7 +29,7 @@ import { Login } from './components/Login';
 
 import { dataService } from './services/dataService';
 import { AppConfig, OrderStatus, CustomerOrder, AIProvider, User, UserRole, UserGroup, DEFAULT_CURRENCY, AdminSandboxInfo } from './types';
-import { getItemEffectiveQty, getOrderCurrency, objList } from './utils';
+import { getItemEffectiveQty, getOrderCurrency, objList, plainText } from './utils';
 
 // Backend handles threshold calculation (isOverdue flag)
 
@@ -491,7 +491,7 @@ const App: React.FC = () => {
         orderValue += (item.quantity || 0) * (item.pricePerUnit || 0);
         objList<any>(item.components).forEach(comp => {
           // CX17: only components given to a supplier count; the supplier is shown by name and the spend is the gross committed (net + VAT).
-          const supplierName = comp.supplierName || comp.supplierId;
+          const supplierName = plainText(comp.supplierName) || plainText(comp.supplierId); // second gap fix: stored text only (an object was a map key and a cell)
           if (!supplierName || comp.status === 'CANCELLED') return;
           const prevSupplier = supplierSummaryMap.get(supplierName) || { components: 0, spendByCurrency: {} as Record<string, number> };
           const prevSpend = prevSupplier.spendByCurrency[orderCurrency] || 0;

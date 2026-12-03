@@ -2,7 +2,7 @@ import React, { useState, useMemo } from 'react';
 import { isInternalStockOrder } from '../shared/orderMoney';
 import { useLanguage } from '../contexts/LanguageContext';
 import { CustomerOrder, ManufacturingComponent, Supplier, ReplacementRequest, OrderStatus } from '../types';
-import { plainText, objList, lowerText } from '../utils';
+import { plainText, objList, lowerText, numOf } from '../utils';
 
 interface PartHistoryProps {
     orders: CustomerOrder[];
@@ -193,19 +193,19 @@ export const PartHistory: React.FC<PartHistoryProps> = ({ orders, suppliers }) =
 
                     rows.push({
                         id: comp.id || `${order.id}-${item.id}-${comp.description}`,
-                        internalPN: comp.componentNumber || '',
-                        mfrPN: comp.supplierPartNumber || '',
+                        internalPN: plainText(comp.componentNumber), // second gap fix: stored text (or number) only; searched and shown
+                        mfrPN: plainText(comp.supplierPartNumber),
                         description: plainText(comp.description),
                         qty: compQty,
-                        unit: comp.unit,
+                        unit: plainText(comp.unit),
                         purchaseDate,
                         usageDate,
-                        price: comp.unitCost || 0,
+                        price: numOf(comp.unitCost), // second gap fix: the price cell calls toLocaleString on it
                         supplier: supp?.name || '',
                         orderRef: order.internalOrderNumber || '',
                         // Detail fields
                         customerName: isStockOrder ? (isAr ? 'طلب مخزن' : 'Internal Stock') : (order.customerName || ''),
-                        poNumber: comp.poNumber || '',
+                        poNumber: plainText(comp.poNumber),
                         status: partStatus,
                         cancellationReason: comp.cancellationReason,
                         revertReason: comp.revertReason,
@@ -225,7 +225,7 @@ export const PartHistory: React.FC<PartHistoryProps> = ({ orders, suppliers }) =
                         allocatedFromStockOrderRef: comp.allocatedFromStockOrderRef,
                         orderLogs: objList<any>(order.logs).filter(l =>
                             lowerText(l.message).includes(lowerText(comp.description).substring(0, 15)) ||
-                            lowerText(l.message).includes((comp.componentNumber || '').toLowerCase()) ||
+                            lowerText(l.message).includes(lowerText(comp.componentNumber)) || // second gap fix: a component number that is not text no longer throws
                             lowerText(l.message).includes('component') ||
                             lowerText(l.message).includes('rfp') ||
                             lowerText(l.message).includes('award') ||
@@ -648,16 +648,16 @@ export const PartHistory: React.FC<PartHistoryProps> = ({ orders, suppliers }) =
                                                                         <div className="flex-1 min-w-0">
                                                                             <div className="flex items-center gap-3 flex-wrap">
                                                                                 <span className="text-[10px] font-mono font-bold text-slate-400">{formatDateTime(log.timestamp)}</span>
-                                                                                {log.status && (
+                                                                                {plainText(log.status) && (
                                                                                     <span className={`text-[8px] font-black uppercase px-1.5 py-0.5 rounded ${STATUS_COLORS[log.status] || 'bg-slate-100 text-slate-500'}`}>
-                                                                                        {log.status.replace(/_/g, ' ')}
+                                                                                        {plainText(log.status).replace(/_/g, ' ')}
                                                                                     </span>
                                                                                 )}
-                                                                                {log.user && <span className="text-[9px] font-bold text-slate-400">{isAr ? `بواسطة ${log.user}` : `by ${log.user}`}</span>}
+                                                                                {plainText(log.user) && <span className="text-[9px] font-bold text-slate-400">{isAr ? `بواسطة ${plainText(log.user)}` : `by ${plainText(log.user)}`}</span>}
                                                                             </div>
                                                                             <p className="text-xs font-bold text-slate-600 mt-0.5 whitespace-pre-wrap leading-relaxed">
-                                                                                {log.message}
-                                                                                {row.productionType === 'OUTSOURCING' && log.message.startsWith('Component updated:') && (
+                                                                                {plainText(log.message)}
+                                                                                {row.productionType === 'OUTSOURCING' && plainText(log.message).startsWith('Component updated:') && (
                                                                                     <span className="block mt-1 font-normal italic text-[10px] text-violet-500">
                                                                                         {isAr ? `(العقد: ${row.contractNumber || row.orderRef}، المدة: ${row.contractDuration || 'غ/م'}، تاريخ البدء: ${row.contractStartDate ? formatDate(row.contractStartDate) : 'غ/م'}، السبب: ${row.scopeOfWork || row.description})` : `(Contract: ${row.contractNumber || row.orderRef}, Duration: ${row.contractDuration || 'N/A'}, Start Date: ${row.contractStartDate ? formatDate(row.contractStartDate) : 'N/A'}, Reason: ${row.scopeOfWork || row.description})`}
                                                                                     </span>

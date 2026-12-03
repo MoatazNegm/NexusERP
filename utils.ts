@@ -4,6 +4,9 @@ import { isInternalStockOrder } from './shared/orderMoney';
 
 export const getItemEffectiveQty = (item: CustomerOrderItem): number => {
     const qty = item.alteredQty !== undefined && item.alteredQty !== null ? item.alteredQty : item.quantity;
+    // second gap fix (sweep): a stored quantity that is an object reads as a missing one (1), so screens that show the quantity never
+    // get an object child (it blanked the page); numbers, text and every app-written value read exactly as before
+    if (qty !== null && typeof qty === 'object' && !Array.isArray(qty)) return 1;
     return qty || 1;
 };
 
@@ -60,6 +63,12 @@ export const lowerText = (v: unknown): string => plainText(v).toLowerCase();
 // tested with isObj (null, number, text and list entries are skipped there, as objList skips them).
 export const asList = <T = any>(v: unknown): T[] => (Array.isArray(v) ? (v as T[]) : []);
 export const isObj = (x: unknown): x is Record<string, any> => x !== null && typeof x === 'object' && !Array.isArray(x);
+// Blank page second gap fix (validation of 5c03eaa, H1 and sweep): a stored figure of an entry (payment amount, line quantity / price /
+// tax, component quantity / cost, delivery qty) is read as the shared money helpers read it (shared/orderMoney.js paymentLE:
+// Number(v) || 0): a number stays the same number, numeric text reads as its number, a missing, null, object or other text value reads
+// as 0. Used where a screen calls a number method on the figure or adds it up, so a missing or text figure can no longer blank the
+// page (undefined.toLocaleString) or turn a total into text ("0abc".toFixed). Nothing is written back.
+export const numOf = (v: unknown): number => Number(v) || 0;
 // orderView: the order itself when its lines, logs, payments and deliveries (and each line's components and logs) are lists of objects,
 // which is every order the app writes, so normal data is read exactly as before; otherwise a display-only shallow copy whose odd lists
 // are read through objList. Used where a shared helper whose code is not open to this fix reads the order (getPartialStateMetrics).

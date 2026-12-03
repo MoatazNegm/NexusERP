@@ -2,7 +2,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { dataService } from '../services/dataService';
 import { InventoryItem, CustomerOrder, Supplier, OrderStatus, CustomerOrderItem, ManufacturingComponent, AppConfig, User } from '../types';
-import { getItemEffectiveQty, isStockOrder, getOrderPoType, getPoTypeConfig, PoClassification, objList, lowerText, plainText } from '../utils';
+import { getItemEffectiveQty, isStockOrder, getOrderPoType, getPoTypeConfig, PoClassification, objList, lowerText, plainText, numOf } from '../utils';
 import { SortableTable, ColumnDef } from './SortableTable';
 import { useLanguage, LanguageProvider } from '../contexts/LanguageContext';
 import { LanguageToggle } from './LanguageToggle';
@@ -270,9 +270,9 @@ const buildStockCardData = (
         (it.components || []).forEach(c => {
           const isMatch =
             (invItem && c.inventoryItemId === invItem.id) ||
-            (c.componentNumber && partNumber && partNumber !== 'N/A' && c.componentNumber.trim().toLowerCase() === partNumber.trim().toLowerCase()) ||
+            (plainText(c.componentNumber) && partNumber && partNumber !== 'N/A' && lowerText(c.componentNumber).trim() === partNumber.trim().toLowerCase()) ||
             (plainText(c.description) && plainText(description) && lowerText(c.description).trim() === lowerText(description).trim()) ||
-            (c.poNumber && poNumber && c.poNumber.trim().toUpperCase() === poNumber.trim().toUpperCase()) ||
+            (plainText(c.poNumber) && poNumber && plainText(c.poNumber).trim().toUpperCase() === poNumber.trim().toUpperCase()) ||
             (orderRef && orderRef !== 'STOCK' && (o.internalOrderNumber === orderRef || o.customerReferenceNumber === orderRef));
           if (isMatch) {
             matchedComponents.push({ order: o, item: it, comp: c });
@@ -527,8 +527,8 @@ const buildStockCardData = (
   const receivedList = uniqueMovements.filter(m => m.action === 'RECEIVED');
   const latestReceived = receivedList[0];
 
-  const totalOrderedQty = orderedList.reduce((s, m) => s + m.quantity, 0);
-  const totalReceivedQty = receivedList.reduce((s, m) => s + m.quantity, 0);
+  const totalOrderedQty = orderedList.reduce((s, m) => s + numOf(m.quantity), 0); // second gap fix (sweep): text quantities never added as text
+  const totalReceivedQty = receivedList.reduce((s, m) => s + numOf(m.quantity), 0);
 
   return {
     id,
@@ -571,7 +571,7 @@ const ItemStockCardModal: React.FC<{
     if (!iso) return 'N/A';
     try {
       const d = new Date(iso);
-      if (isNaN(d.getTime())) return iso;
+      if (isNaN(d.getTime())) return plainText(iso) || 'N/A'; // second gap fix (sweep): an object or list date is never returned as a page child
       return d.toLocaleString(isAr ? 'ar-EG' : undefined, {
         year: 'numeric',
         month: 'short',
@@ -830,10 +830,10 @@ const ItemStockCardModal: React.FC<{
                           {m.notes || getMovementLabel(m)}
                         </div>
                         <div className="flex items-center gap-3 text-[9px] font-bold text-slate-400 mt-1 flex-wrap">
-                          {m.poNumber && <span>{t('inventory.labels.po')}: #{m.poNumber}</span>}
-                          {m.orderRef && <span>{t('inventory.labels.order')}: {m.orderRef}</span>}
-                          {m.customerName && <span>{isAr ? 'الطرف:' : 'Party:'} {m.customerName}</span>}
-                          {m.supplierName && <span>{t('inventory.labels.vendor')}: {m.supplierName}</span>}
+                          {plainText(m.poNumber) && <span>{t('inventory.labels.po')}: #{plainText(m.poNumber)}</span>}
+                          {plainText(m.orderRef) && <span>{t('inventory.labels.order')}: {plainText(m.orderRef)}</span>}
+                          {plainText(m.customerName) && <span>{isAr ? 'الطرف:' : 'Party:'} {plainText(m.customerName)}</span>}
+                          {plainText(m.supplierName) && <span>{t('inventory.labels.vendor')}: {plainText(m.supplierName)}</span>}
                         </div>
                       </div>
                     </div>
@@ -847,7 +847,7 @@ const ItemStockCardModal: React.FC<{
                         m.action === 'DISPATCHED' || m.action === 'RELEASED' ? 'text-rose-600' : 'text-slate-800'
                       }`}>
                         {m.action === 'RECEIVED' ? '+' : m.action === 'RELEASED' || m.action === 'DISPATCHED' ? '-' : ''}
-                        {m.quantity.toLocaleString()} <span className="text-xs font-bold">{m.unit}</span>
+                        {numOf(m.quantity).toLocaleString()} <span className="text-xs font-bold">{plainText(m.unit)}</span>
                       </div>
                     </div>
                   </div>

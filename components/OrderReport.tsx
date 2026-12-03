@@ -1,7 +1,7 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { dataService } from '../services/dataService';
 import { CustomerOrder, OrderStatus, AppConfig, getItemEffectiveStatus } from '../types';
-import { getStatusLimitHours, getTechReviewStartTime, getOrderPoType, getPoTypeConfig, objList, orderView } from '../utils';
+import { getStatusLimitHours, getTechReviewStartTime, getOrderPoType, getPoTypeConfig, objList, orderView, plainText } from '../utils';
 import { STATUS_CONFIG, getDynamicOrderStatusStyle, getPartialStateMetrics } from '../constants';
 import { OrderDetailsModal } from './OrderDetailsModal';
 
@@ -257,7 +257,7 @@ export const OrderReport: React.FC<OrderReportProps> = ({ config, dashboardFilte
                     <div className="text-[10px] text-slate-400 font-medium mt-1">Ref: {order.customerReferenceNumber || 'None'}</div>
                     {(() => {
                       const supplierPos = Array.from(new Set(
-                        objList<any>(order.items).flatMap(it => objList<any>(it.components).map(c => c.poNumber).filter((p): p is string => Boolean(p)))
+                        objList<any>(order.items).flatMap(it => objList<any>(it.components).map(c => plainText(c.poNumber)).filter((p): p is string => Boolean(p))) // second gap fix: a PO number that is not text blanked the Dashboard
                       ));
                       if (supplierPos.length === 0) return null;
                       return (

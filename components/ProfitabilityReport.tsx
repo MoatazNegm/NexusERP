@@ -705,16 +705,16 @@ export const ProfitabilityReport: React.FC<ProfitabilityReportProps> = ({ orders
                       <tbody className="divide-y divide-slate-100 text-xs">
                         {supplierLedger.components.map((c: any, ci: number) => (
                           <tr key={ci} className="hover:bg-slate-50 transition-colors">
-                            <td className="px-4 py-4 font-mono font-bold text-blue-600">{c.orderNumber || '-'}</td>
-                            <td className="px-4 py-4 font-bold text-slate-500">{c.poNumber || '-'}</td>
+                            <td className="px-4 py-4 font-mono font-bold text-blue-600">{plainText(c.orderNumber) || '-'}</td>
+                            <td className="px-4 py-4 font-bold text-slate-500">{plainText(c.poNumber) || '-'}</td>
                             <td className="px-4 py-4 font-medium text-slate-700 max-w-[200px] truncate">{plainText(c.description)}</td>
-                            <td className="px-4 py-4 font-bold text-slate-700 text-right">{c.quantity}</td>
+                            <td className="px-4 py-4 font-bold text-slate-700 text-right">{plainText(c.quantity)}</td>
                             <td className="px-4 py-4 font-bold text-slate-700 text-right">{(c.unitCost || 0).toLocaleString()}</td>
                             <td className="px-4 py-4 font-black text-slate-700 text-right">{(c.totalCost || 0).toLocaleString()}</td>
-                            <td className="px-4 py-4 font-bold text-emerald-600 text-right">{c.receivedQty || 0}</td>
+                            <td className="px-4 py-4 font-bold text-emerald-600 text-right">{plainText(c.receivedQty) || 0}</td>
                             <td className="px-4 py-4 font-black text-emerald-700 text-right">{(c.deliveredValue || 0).toLocaleString()}</td>
                             <td className="px-4 py-4 font-black text-violet-600 text-right cursor-help" title={`Unallocated Balance: ${Math.max(0, c.totalCost - (c.allocatedPayments || 0)).toLocaleString()}`}>{(c.allocatedPayments || 0).toLocaleString()}</td>
-                            <td className="px-4 py-4 text-right"><span className={`text-[8px] font-black uppercase tracking-widest px-2 py-0.5 rounded border ${c.status === 'CONSUMED' || c.status === 'Manufactured' || c.status === 'RECEIVED' ? 'bg-emerald-50 text-emerald-600 border-emerald-100' : 'bg-amber-50 text-amber-600 border-amber-100'}`}>{c.status}</span></td>
+                            <td className="px-4 py-4 text-right"><span className={`text-[8px] font-black uppercase tracking-widest px-2 py-0.5 rounded border ${c.status === 'CONSUMED' || c.status === 'Manufactured' || c.status === 'RECEIVED' ? 'bg-emerald-50 text-emerald-600 border-emerald-100' : 'bg-amber-50 text-amber-600 border-amber-100'}`}>{plainText(c.status)}</span></td>
                           </tr>
                         ))}
                       </tbody>

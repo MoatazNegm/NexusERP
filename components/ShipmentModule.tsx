@@ -389,7 +389,7 @@ export const ShipmentModule: React.FC<ShipmentModuleProps> = ({ config, refreshK
                                                                     {plainText(item.description)}
                                                                 </span>
                                                                 <span className="text-[9px] font-black text-slate-900 bg-white px-2 py-0.5 rounded shadow-sm border border-slate-200">
-                                                                    {relevantQty} {item.unit}
+                                                                    {relevantQty} {plainText(item.unit)}
                                                                 </span>
                                                             </div>
                                                         );
@@ -555,7 +555,7 @@ export const ShipmentModule: React.FC<ShipmentModuleProps> = ({ config, refreshK
                                         return (
                                             <tr key={idx} style={{ borderBottom: '1px solid #f1f5f9' }}>
                                                 <td className="px-6 py-6 font-bold" style={{ letterSpacing: '0px', fontVariantLigatures: 'normal', color: '#1e293b' }}>{plainText(item.description)}</td>
-                                                <td className="px-6 py-6 text-center text-sm font-medium" style={{ color: '#64748b' }}>{item.unit}</td>
+                                                <td className="px-6 py-6 text-center text-sm font-medium" style={{ color: '#64748b' }}>{plainText(item.unit)}</td>
                                                 <td className="px-6 py-6 text-right font-black" style={{ color: '#0f172a' }}>{qty}</td>
                                             </tr>
                                         );

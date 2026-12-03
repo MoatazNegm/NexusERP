@@ -1,7 +1,7 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { dataService } from '../services/dataService';
 import { CustomerOrder, CustomerOrderItem, InventoryItem, ManufacturingComponent, OrderStatus, Supplier, SupplierPart, AppConfig, CompStatus, User, getItemEffectiveStatus } from '../types';
-import { getItemEffectiveQty, getOrderCurrency, getOrderConversionRate, calculateCatalogMatchScore, getTechReviewStartTime, getOrderPoType, getPoTypeConfig, plainText, objList, lowerText } from '../utils';
+import { getItemEffectiveQty, getOrderCurrency, getOrderConversionRate, calculateCatalogMatchScore, getTechReviewStartTime, getOrderPoType, getPoTypeConfig, plainText, objList, lowerText, numOf } from '../utils';
 import { isMarginBreach } from '../shared/margin';
 import { isInternalStockOrder, orderFxRate } from '../shared/orderMoney';
 import { canRollbackToLogged, ROLLBACK_TO_LOGGED_DENIED, rollbackToLoggedStateRefusal } from '../shared/orderPermissions';
@@ -1401,7 +1401,7 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
                             className={`w-full text-left p-5 rounded-2xl border transition-all flex flex-col gap-1 relative overflow-hidden group ${selectedItem?.id === item.id ? 'bg-indigo-600 border-indigo-700 shadow-xl' : 'bg-white border-slate-100 hover:border-slate-300'}`}
                           >
                             <div className="flex justify-between items-center mb-1">
-                              <span className={`text-[8px] font-mono font-black uppercase ${selectedItem?.id === item.id ? 'text-indigo-200' : 'text-blue-500'}`}>{item.orderNumber}</span>
+                              <span className={`text-[8px] font-mono font-black uppercase ${selectedItem?.id === item.id ? 'text-indigo-200' : 'text-blue-500'}`}>{plainText(item.orderNumber)}</span>
                               {item.isAccepted && <i className={`fa-solid fa-circle-check text-[10px] ${selectedItem?.id === item.id ? 'text-white' : 'text-emerald-500'}`}></i>}
                             </div>
                             <div className={`text-sm font-black tracking-tight leading-tight ${selectedItem?.id === item.id ? 'text-white' : 'text-slate-800'}`}>{plainText(item.description)}</div>
@@ -1409,7 +1409,7 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
                               <div data-testid="tr-item-breach" className="mt-1 text-[8px] font-black text-rose-500 uppercase bg-rose-50 px-1.5 py-0.5 rounded border border-rose-100">Profitability Integrity Breach</div>
                             )}
                             <div className={`text-[9px] font-bold mt-2 flex justify-between ${selectedItem?.id === item.id ? 'text-indigo-200' : 'text-slate-400'}`}>
-                              <span>{getItemEffectiveQty(item)} {item.unit}</span>
+                              <span>{getItemEffectiveQty(item)} {plainText(item.unit)}</span>
                               <span className="uppercase">{item.isAccepted ? 'Ready' : 'In Study'}</span>
                             </div>
                           </button>
@@ -1772,16 +1772,16 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
                                                       Available: {availableQty} {comp.unit || 'pcs'}
                                                     </span>
                                                     <span className="text-slate-600 font-bold">
-                                                      Cost: L.E. {(comp.unitCost || 0).toLocaleString()}
+                                                      Cost: L.E. {numOf(comp.unitCost).toLocaleString()}
                                                     </span>
                                                     {comp.poNumber && (
                                                       <span className="text-indigo-700 font-mono font-black">
-                                                        PO#: {comp.poNumber}
+                                                        PO#: {plainText(comp.poNumber)}
                                                       </span>
                                                     )}
                                                     {comp.supplierName && (
                                                       <span className="text-slate-500">
-                                                        Supplier: {comp.supplierName}
+                                                        Supplier: {plainText(comp.supplierName)}
                                                       </span>
                                                     )}
                                                     {purchaseDate && !isInStock && (
@@ -1971,7 +1971,7 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
                                           )}
                                           {c.contractDuration && (
                                             <div className="text-[8px] font-black text-violet-600 uppercase bg-violet-50 px-2 py-0.5 rounded-lg w-fit border border-violet-200">
-                                              <i className="fa-solid fa-hourglass-end mr-1"></i>Duration: {c.contractDuration}
+                                              <i className="fa-solid fa-hourglass-end mr-1"></i>Duration: {plainText(c.contractDuration)}
                                             </div>
                                           )}
                                           {c.contractStartDate && c.contractDuration && (() => {
@@ -1985,16 +1985,16 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
                                         </div>
                                       )}
                                       {selectedItem.productionType !== 'OUTSOURCING' && c.supplierPartNumber && c.supplierPartNumber !== c.componentNumber && (
-                                        <div className="font-mono text-[9px] text-amber-600 font-bold uppercase tracking-widest">MFR P/N: {c.supplierPartNumber}</div>
+                                        <div className="font-mono text-[9px] text-amber-600 font-bold uppercase tracking-widest">MFR P/N: {plainText(c.supplierPartNumber)}</div>
                                       )}
                                     </div>
 
                                   </td>
                                   <td className="px-6 py-4">
-                                    <span className={`px-2 py-0.5 rounded text-[8px] font-black uppercase border ${c.source === 'STOCK' ? 'bg-blue-50 text-blue-600 border-blue-100' : 'bg-amber-50 text-amber-600 border-amber-100'}`}>{c.source}</span>
+                                    <span className={`px-2 py-0.5 rounded text-[8px] font-black uppercase border ${c.source === 'STOCK' ? 'bg-blue-50 text-blue-600 border-blue-100' : 'bg-amber-50 text-amber-600 border-amber-100'}`}>{plainText(c.source)}</span>
                                   </td>
-                                  <td className="px-6 py-4 text-center font-bold text-slate-700">{c.quantity} <span className="text-[10px] text-slate-400 font-normal">{c.unit}</span></td>
-                                  <td className="px-6 py-4 text-right font-black text-slate-500">{c.unitCost.toLocaleString()}</td>
+                                  <td className="px-6 py-4 text-center font-bold text-slate-700">{plainText(c.quantity)} <span className="text-[10px] text-slate-400 font-normal">{plainText(c.unit)}</span></td>
+                                  <td className="px-6 py-4 text-right font-black text-slate-500">{numOf(c.unitCost).toLocaleString()}</td>
                                   <td className="px-6 py-4 text-right font-black text-slate-900">{(c.quantity * c.unitCost).toLocaleString()}</td>
                                   <td className="px-6 py-4 text-right">
                                     {!selectedOrder.rolledBackToLogged && (

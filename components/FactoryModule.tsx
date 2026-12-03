@@ -157,7 +157,7 @@ export const FactoryModule: React.FC<FactoryModuleProps> = ({ config, refreshKey
                         <div className="font-bold text-slate-700 text-sm">{plainText(item.description)}</div>
                         <div className="text-right">
                           <div className="text-[10px] font-black uppercase text-slate-400">Target</div>
-                          <div className="text-sm font-black text-slate-900">{target} <span className="text-[10px] font-bold text-slate-400">{item.unit}</span></div>
+                          <div className="text-sm font-black text-slate-900">{target} <span className="text-[10px] font-bold text-slate-400">{plainText(item.unit)}</span></div>
                           {!isComplete && (
                             <div className="text-[9px] font-black text-amber-600 mt-0.5">Remaining: {(target - current).toLocaleString()}</div>
                           )}
@@ -189,8 +189,8 @@ export const FactoryModule: React.FC<FactoryModuleProps> = ({ config, refreshKey
                                   <div className="flex-1 min-w-0 pr-2">
                                     <div className="font-bold text-slate-700 truncate text-xs">{plainText(comp.description)}</div>
                                     <div className="flex gap-2 text-[9px] font-mono mt-0.5">
-                                      {comp.componentNumber && <span className="text-blue-600">{comp.componentNumber}</span>}
-                                      {comp.supplierPartNumber && <span className="text-amber-600">{comp.supplierPartNumber}</span>}
+                                      {comp.componentNumber && <span className="text-blue-600">{plainText(comp.componentNumber)}</span>}
+                                      {comp.supplierPartNumber && <span className="text-amber-600">{plainText(comp.supplierPartNumber)}</span>}
                                     </div>
                                     <div className="text-[9px] mt-0.5">
                                       <span className="text-slate-400">Allocated: {compAllocated.toLocaleString()}</span>

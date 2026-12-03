@@ -164,7 +164,7 @@ export const computeOperationsLog = (db, opts = {}) => {
         if (!o) return;
         const fx = orderFxRate(o);
         (Array.isArray(o.payments) ? o.payments : []).forEach((p, idx) => { // gap fix: payments not a list -> none (index kept)
-            if (!p || typeof p !== 'object') return;
+            if (!p || typeof p !== 'object' || Array.isArray(p)) return; // second gap fix H3: a list entry is skipped as the screens skip it (isObj)
             const le = r2(paymentLE(p, fx));
             const cur = (o.currency && o.currency !== 'L.E.' && fx !== 1) ? ` (${Number(p.amount) || 0} ${o.currency} at rate ${fx})` : '';
             if (p.transfer) {
@@ -188,7 +188,7 @@ export const computeOperationsLog = (db, opts = {}) => {
                 description: (p.memo || 'Payment') + cur + (wp > 0.004 ? ` - payment ${le.toFixed(2)} L.E., of which ${wp.toFixed(2)} L.E. from the customer wallet (listed as a move); cash ${cash.toFixed(2)} L.E.` : ''), paymentIndex: idx });
         });
         (Array.isArray(o.voidedPayments) ? o.voidedPayments : []).forEach((v, i) => {
-            if (!v) return;
+            if (!v || typeof v !== 'object' || Array.isArray(v)) return; // second gap fix H3: only object entries are voided payments
             const amt = r2(Number(v.amountLE) || 0);
             // R36 round 2 (calc G3): a voided payment's cash part came in and went out; its wallet part (pay-from-wallet) moved from the
             // customer wallet to the PO and back (moves, not counted in Total in / out). Older records without cashLE: the whole amount.
@@ -251,7 +251,7 @@ export const computeOperationsLog = (db, opts = {}) => {
                 orderStatus: h.status || o.status || '', fromAccount: `Customer ${o.customerName || ''}`, toAccount: poLabel(o), user: h.user || '', reference: h.receiptNumber || '', description: h.message || 'Payment', legacy: true });
         });
         (Array.isArray(o.logs) ? o.logs : []).forEach((l, i) => { // gap fix G3: order logs not a list -> none (index kept)
-            if (!l || typeof l !== 'object') return;
+            if (!l || typeof l !== 'object' || Array.isArray(l)) return; // second gap fix H3: same entry test as the screens (isObj)
             const m = String((l && l.message) || '');
             if (!INVOICE_LOG(m) || m.includes('[SYSTEM]') || m.includes('[AUTO]')) return;
             push({ id: `log_${o.id}_${i}`, date: l.timestamp || '', type: 'INVOICE', direction: 'none', ...oBase(o), orderStatus: l.status || o.status || '', user: l.user || '', description: m });

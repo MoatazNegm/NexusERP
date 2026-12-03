@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { dataService } from '../services/dataService';
 import { CustomerOrder, OrderStatus, AppConfig, User } from '../types';
-import { getItemEffectiveQty, getOrderCurrency, getOrderConversionRate, getOrderPoType, getPoTypeConfig, einvoiceHref, objList, plainText } from '../utils';
+import { getItemEffectiveQty, getOrderCurrency, getOrderConversionRate, getOrderPoType, getPoTypeConfig, einvoiceHref, objList, plainText, numOf } from '../utils';
 
 interface GovEInvoiceModuleProps {
     refreshKey?: number;
@@ -87,7 +87,7 @@ export const GovEInvoiceModule: React.FC<GovEInvoiceModuleProps> = ({ refreshKey
                     <tbody className="divide-y divide-slate-50">
                         {orders.map(order => {
                             const grossRevenue = order.items.reduce((s, it) => s + (getItemEffectiveQty(it) * it.pricePerUnit * (1 + (it.taxPercent || 0) / 100)), 0);
-                            const totalPaid = objList<any>(order.payments).reduce((s, p) => s + p.amount, 0); // gap fix: odd stored payments read safely
+                            const totalPaid = objList<any>(order.payments).reduce((s, p) => s + numOf(p.amount), 0); // gap fix: odd stored payments read safely; second gap fix H1: missing / text amount reads as the money helpers read it
                             const outstanding = Math.max(0, grossRevenue - totalPaid);
                             const components = order.items.flatMap(it => it.components || []).filter(c => c.source === 'PROCUREMENT' || c.poNumber);
 
@@ -195,10 +195,10 @@ export const GovEInvoiceModule: React.FC<GovEInvoiceModuleProps> = ({ refreshKey
                                                                     {objList<any>(order.payments).map((p, idx) => (
                                                                         <div key={idx} className="flex justify-between items-center bg-white p-3 rounded-xl border border-slate-200 shadow-sm">
                                                                             <div>
-                                                                                <div className="text-sm font-black text-emerald-700">{p.amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} {orderCurrency}</div>
+                                                                                <div className="text-sm font-black text-emerald-700">{numOf(p.amount).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} {orderCurrency}</div>
                                                                                 <div className="text-[10px] font-bold text-slate-500 mt-0.5">{new Date(p.date).toLocaleDateString()}</div>
                                                                             </div>
-                                                                            <div className="text-[9px] font-black text-slate-500 uppercase">{p.receiptNumber}</div>
+                                                                            <div className="text-[9px] font-black text-slate-500 uppercase">{plainText(p.receiptNumber)}</div>
                                                                         </div>
                                                                     ))}
                                                                 </div>

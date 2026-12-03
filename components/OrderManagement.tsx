@@ -236,11 +236,11 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
   const getLastEditedInfo = (order: CustomerOrder) => {
     const realUserLogs = objList<any>(order.logs) // gap fix G3: logs not a list / null entry read safely
       .filter(log =>
-        !!log.timestamp &&
-        !!log.user &&
-        log.user.trim().toLowerCase() !== 'system'
+        !!plainText(log.timestamp) && // second gap fix (sweep): a time or user that is not text (object, number) is no edit by a user
+        !!plainText(log.user) &&
+        lowerText(log.user).trim() !== 'system'
       )
-      .sort((a, b) => a.timestamp.localeCompare(b.timestamp));
+      .sort((a, b) => plainText(a.timestamp).localeCompare(plainText(b.timestamp)));
 
     const latestLog = realUserLogs.pop();
 
@@ -321,9 +321,9 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
   const getSubmittedBy = (order: CustomerOrder) => {
     const submitLog = objList<any>(order.logs) // gap fix G3: logs not a list / null entry read safely
       .filter(log => log.message === 'Order acquisition recorded')
-      .sort((a, b) => a.timestamp.localeCompare(b.timestamp))[0];
+      .sort((a, b) => plainText(a.timestamp).localeCompare(plainText(b.timestamp)))[0]; // second gap fix: missing / odd time sorts as ''
 
-    return submitLog?.user || 'System';
+    return plainText(submitLog?.user) || 'System';
   };
 
   const loggedStats = useMemo(() => {
