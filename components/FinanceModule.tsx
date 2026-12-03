@@ -2086,7 +2086,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
 
       // Find previous payments (all payments before this one)
       const paymentIndex = (order.payments && Array.isArray(order.payments))
-        ? order.payments.findIndex(p => isObj(p) && (payment.receiptNumber && p.receiptNumber === payment.receiptNumber) || (p.amount === payment.amount && p.date === payment.date))
+        ? order.payments.findIndex(p => isObj(p) && ((payment.receiptNumber && p.receiptNumber === payment.receiptNumber) || (p.amount === payment.amount && p.date === payment.date)))
         : -1;
       const safeIndex = paymentIndex >= 0 ? paymentIndex : (order.payments?.length || 0);
       const previousPayments: any[] = asList<any>(order.payments).slice(0, safeIndex).filter((x: any) => isObj(x));
@@ -9958,7 +9958,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
               <div className="mt-8 pt-8 border-t border-slate-100 flex justify-between items-center text-[10px] font-black uppercase tracking-widest text-slate-400">
                 <div className="flex items-center gap-2">
                   <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
-                  {language === 'ar' ? 'إجمالي المقبوضات:' : 'Total Received:'} {(viewPaymentsOrder.payments || []).reduce((s, p) => s + p.amount, 0).toLocaleString()} {getOrderCurrency(viewPaymentsOrder) === 'L.E.' && language === 'ar' ? 'ج.م' : getOrderCurrency(viewPaymentsOrder)}
+                  {language === 'ar' ? 'إجمالي المقبوضات:' : 'Total Received:'} {asList<any>(viewPaymentsOrder.payments).reduce((s, p) => s + (isObj(p) ? p.amount : 0), 0).toLocaleString()} {getOrderCurrency(viewPaymentsOrder) === 'L.E.' && language === 'ar' ? 'ج.م' : getOrderCurrency(viewPaymentsOrder)}
                 </div>
                 <button onClick={() => setViewPaymentsOrder(null)} className="px-8 py-3 bg-slate-900 text-white rounded-xl hover:bg-black transition-all">{t("common.close") || (language === 'ar' ? 'إغلاق' : "Close")}</button>
               </div>
