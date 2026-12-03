@@ -2,7 +2,7 @@ import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import * as XLSX from 'xlsx';
 import { dataService } from '../services/dataService';
 import { CustomerOrder, Customer, Supplier, OrderStatus, AppConfig, User, getItemEffectiveStatus, CustomerOrderItem, ManufacturingComponent, CostSheetRecord } from '../types';
-import { getItemEffectiveQty, getOrderConversionRate, getOrderCurrency, getStatusLimitHours, getTechReviewStartTime, getOrderPoType, getPoTypeConfig, safeHtml2Canvas, getOrderHoldInfo, einvoiceHref, plainText, objList } from '../utils';
+import { getItemEffectiveQty, getOrderConversionRate, getOrderCurrency, getStatusLimitHours, getTechReviewStartTime, getOrderPoType, getPoTypeConfig, safeHtml2Canvas, getOrderHoldInfo, einvoiceHref, plainText, objList, orderView } from '../utils';
 import { isMarginBreach } from '../shared/margin';
 import { computeCashBank } from '../shared/cashBank';
 import { computeReceivables, computePayables, orderPaidInAP, orderPaidInLE, orderWhtAmountAP, orderFxAP, keptDeliveredPoCostByOrder } from '../shared/arap';
@@ -2353,7 +2353,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
     // R38 B7 (row 26, test 121 step 15): the money on the order is the payments minus what was moved off it to the customer
     // wallet (surplus above the gross, cancelled-PO money), the same reading as Accounts Receivable (shared/arap.js). Before, the
     // surplus counted here and again in the wallet (Paid 42,089.10 for a 37,808.10 order, collections 111.3%).
-    const paidOrderCurrency = orderPaidInAP(order as any);
+    const paidOrderCurrency = orderPaidInAP(orderView(order) as any); // line-description fix: the order itself for every order the app writes
     const targetRevOrderCurrency = order.appliesWithholdingTax ? grossRevenue * 0.99 : grossRevenue;
     revenue = revenue * rate;
     grossRevenue = grossRevenue * rate;

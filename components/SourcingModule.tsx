@@ -2,7 +2,7 @@ import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { isInternalStockOrder } from '../shared/orderMoney';
 import { dataService } from '../services/dataService';
 import { CustomerOrder, OrderStatus, AppConfig, User, Customer, CustomerOrderItem } from '../types';
-import { getItemEffectiveQty, getOrderConversionRate, getOrderPoType, getPoTypeConfig } from '../utils';
+import { getItemEffectiveQty, getOrderConversionRate, getOrderPoType, getPoTypeConfig, objList } from '../utils';
 import { useLanguage, LanguageProvider } from '../contexts/LanguageContext';
 import { LanguageToggle } from './LanguageToggle';
 
@@ -66,7 +66,7 @@ const SourcingModuleInner: React.FC<SourcingModuleProps> = ({ config, refreshKey
     });
 
     const targetRev = order.appliesWithholdingTax ? grossRevenue * 0.99 : grossRevenue;
-    const paid = (order.payments || []).reduce((s, p) => s + (p.amount || 0), 0);
+    const paid = objList<any>(order.payments).reduce((s, p) => s + (p.amount || 0), 0); // line-description fix: odd stored payments read safely
     const balance = Math.max(0, targetRev - paid);
     const coveragePct = targetRev > 0 ? Math.min(100, Math.round((paid / targetRev) * 100)) : 0;
 
