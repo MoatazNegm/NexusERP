@@ -2,7 +2,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { dataService } from '../services/dataService';
 import { InventoryItem, CustomerOrder, Supplier, OrderStatus, CustomerOrderItem, ManufacturingComponent, AppConfig, User } from '../types';
-import { getItemEffectiveQty, isStockOrder, getOrderPoType, getPoTypeConfig, PoClassification } from '../utils';
+import { getItemEffectiveQty, isStockOrder, getOrderPoType, getPoTypeConfig, PoClassification, objList, lowerText, plainText } from '../utils';
 import { SortableTable, ColumnDef } from './SortableTable';
 import { useLanguage, LanguageProvider } from '../contexts/LanguageContext';
 import { LanguageToggle } from './LanguageToggle';
@@ -31,7 +31,7 @@ const ThresholdTimer: React.FC<{ order: CustomerOrder, limitHrs: number }> = ({ 
 
   useEffect(() => {
     const calc = () => {
-      const lastLog = [...order.logs].reverse().find(l => l.status === order.status);
+      const lastLog = [...objList<any>(order.logs)] /* line-description fix: odd stored logs read safely */.reverse().find(l => l.status === order.status);
       const startTime = lastLog ? new Date(lastLog.timestamp).getTime() : new Date(order.dataEntryTimestamp).getTime();
       const elapsedMs = Date.now() - startTime;
       setRemaining((limitHrs * 3600000) - elapsedMs);
@@ -271,7 +271,7 @@ const buildStockCardData = (
           const isMatch =
             (invItem && c.inventoryItemId === invItem.id) ||
             (c.componentNumber && partNumber && partNumber !== 'N/A' && c.componentNumber.trim().toLowerCase() === partNumber.trim().toLowerCase()) ||
-            (c.description && description && c.description.trim().toLowerCase() === description.trim().toLowerCase()) ||
+            (plainText(c.description) && plainText(description) && lowerText(c.description).trim() === lowerText(description).trim()) ||
             (c.poNumber && poNumber && c.poNumber.trim().toUpperCase() === poNumber.trim().toUpperCase()) ||
             (orderRef && orderRef !== 'STOCK' && (o.internalOrderNumber === orderRef || o.customerReferenceNumber === orderRef));
           if (isMatch) {
@@ -297,19 +297,19 @@ const buildStockCardData = (
           orderRef: order.internalOrderNumber,
           customerName: isStockOrder(order) ? 'Internal Stock' : order.customerName,
           supplierName: suppName,
-          user: (order.logs || []).find(l => (l.message || '').toLowerCase().includes('po') || (l.message || '').toLowerCase().includes('acquisition'))?.user || 'Procurement',
+          user: objList<any>(order.logs).find(l => lowerText(l.message).includes('po') || lowerText(l.message).includes('acquisition'))?.user || 'Procurement',
           notes: `Procured for ${order.internalOrderNumber || 'Stock'} (${isStockOrder(order) ? 'Internal Stock' : order.customerName})`,
           badgeClass: 'bg-indigo-50 text-indigo-700 border-indigo-200',
           icon: 'fa-file-invoice'
         });
       }
 
-      const receiptLogs = (order.logs || []).filter(l => {
-        const msg = (l.message || '').toLowerCase();
+      const receiptLogs = objList<any>(order.logs).filter(l => {
+        const msg = lowerText(l.message);
         const hasReceipt = msg.includes('receipt') || msg.includes('received');
-        const descMatch = description && msg.includes(description.trim().toLowerCase().slice(0, 15));
+        const descMatch = plainText(description) && msg.includes(lowerText(description).trim().slice(0, 15));
         const pnMatch = partNumber && partNumber !== 'N/A' && msg.includes(partNumber.trim().toLowerCase());
-        const compDescMatch = comp.description && msg.includes(comp.description.trim().toLowerCase().slice(0, 15));
+        const compDescMatch = plainText(comp.description) && msg.includes(lowerText(comp.description).trim().slice(0, 15));
         return hasReceipt && (descMatch || pnMatch || compDescMatch || msg.includes('trading component receipt') || msg.includes('component receipt'));
       });
 
@@ -439,7 +439,7 @@ const buildStockCardData = (
       poNumber: order.customerReferenceNumber,
       orderRef: order.internalOrderNumber,
       customerName: order.customerName,
-      user: (order.logs || []).find(l => (l.message || '').toLowerCase().includes('acquisition'))?.user || 'Sales',
+      user: objList<any>(order.logs).find(l => lowerText(l.message).includes('acquisition'))?.user || 'Sales',
       notes: `Order booked for ${order.customerName} (PO: ${order.customerReferenceNumber})`,
       badgeClass: 'bg-blue-50 text-blue-700 border-blue-200',
       icon: 'fa-file-invoice'
@@ -447,8 +447,8 @@ const buildStockCardData = (
 
     const hubQty = item.hubReceivedQty || 0;
     if (hubQty > 0) {
-      const hubLogs = (order.logs || []).filter(l => {
-        const m = (l.message || '').toLowerCase();
+      const hubLogs = objList<any>(order.logs).filter(l => {
+        const m = lowerText(l.message);
         return m.includes('hub') || m.includes('trading component receipt') || m.includes('manufactured');
       });
 
@@ -494,7 +494,7 @@ const buildStockCardData = (
     if ((item.dispatchedQty || 0) > 0) {
       movements.push({
         id: `disp-${order.id}-${item.id}`,
-        date: (order.logs || []).find(l => (l.message || '').toLowerCase().includes('dispatch'))?.timestamp || order.statusUpdatedAt || new Date().toISOString(),
+        date: objList<any>(order.logs).find(l => lowerText(l.message).includes('dispatch'))?.timestamp || order.statusUpdatedAt || new Date().toISOString(),
         action: 'DISPATCHED',
         label: 'Dispatched to Customer',
         quantity: item.dispatchedQty || 0,
@@ -2106,8 +2106,8 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
                               </span>
                             </div>
 
-                            <h4 className="font-black text-slate-900 text-sm group-hover:text-emerald-600 transition-colors line-clamp-1" title={p.item.description}>
-                              {p.item.description}
+                            <h4 className="font-black text-slate-900 text-sm group-hover:text-emerald-600 transition-colors line-clamp-1" title={plainText(p.item.description)}>
+                              {plainText(p.item.description)}
                             </h4>
 
                             <div className="flex items-center gap-3 text-[10px] font-bold text-slate-500 flex-wrap">
@@ -2239,7 +2239,7 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
                       );
                     }
                   },
-                  { key: 'lineItem', label: t('inventory.labels.productItem'), headerClassName: 'px-8 py-4 text-white', sortValue: r => r.item.description, render: r => (<><div className="font-bold text-slate-700 text-xs">{r.item.description}</div><div className="text-[9px] text-slate-400 mt-0.5">{t('inventory.labels.orderQty')}: {r.target} {r.item.unit}</div></>) },
+                  { key: 'lineItem', label: t('inventory.labels.productItem'), headerClassName: 'px-8 py-4 text-white', sortValue: r => plainText(r.item.description), render: r => (<><div className="font-bold text-slate-700 text-xs">{plainText(r.item.description)}</div><div className="text-[9px] text-slate-400 mt-0.5">{t('inventory.labels.orderQty')}: {r.target} {r.item.unit}</div></>) },
                   { key: 'inHub', label: t('inventory.labels.inProductStock'), headerClassName: 'px-8 py-4 text-white text-center', cellClassName: 'px-8 py-6 text-center', sortValue: r => r.hubQty, render: r => (<><div className="font-black text-emerald-600 text-sm">{r.hubQty.toLocaleString()}</div><div className="text-[9px] text-slate-400">{r.item.unit}</div></>) },
                   {
                     key: 'mfdTarget',
@@ -2687,7 +2687,7 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
                 sortValue: r => r.comp.description,
                 render: r => (
                   <>
-                    <div className="font-bold text-slate-700 text-xs">{r.comp.description}</div>
+                    <div className="font-bold text-slate-700 text-xs">{plainText(r.comp.description)}</div>
                     {(r.comp.componentNumber || r.comp.supplierPartNumber) && (
                       <div className="text-[9px] font-mono text-slate-400 mt-0.5">
                         {t('inventory.labels.part')}: {r.comp.componentNumber || r.comp.supplierPartNumber}
@@ -2780,7 +2780,7 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
                     );
                   }
                 },
-                { key: 'lineItem', label: isAr ? 'بند الطلب' : 'Line Item', headerClassName: 'px-8 py-4 text-white', sortValue: r => r.item.description, render: r => (<><div className="font-bold text-slate-700 text-xs">{r.item.description}</div><div className="text-[9px] text-slate-400 mt-0.5">{isAr ? 'الهدف:' : 'Target:'} {getItemEffectiveQty(r.item)} {r.item.unit}</div></>) },
+                { key: 'lineItem', label: isAr ? 'بند الطلب' : 'Line Item', headerClassName: 'px-8 py-4 text-white', sortValue: r => plainText(r.item.description), render: r => (<><div className="font-bold text-slate-700 text-xs">{plainText(r.item.description)}</div><div className="text-[9px] text-slate-400 mt-0.5">{isAr ? 'الهدف:' : 'Target:'} {getItemEffectiveQty(r.item)} {r.item.unit}</div></>) },
                 { key: 'manufactured', label: isAr ? 'المصنّع' : 'Manufactured', headerClassName: 'px-8 py-4 text-white text-center', cellClassName: 'px-8 py-6 text-center', sortValue: r => r.mfd, render: r => (<><div className="font-black text-blue-600 text-sm">{r.mfd.toLocaleString()}</div><div className="text-[9px] text-slate-400">{r.item.unit}</div></>) },
                 { key: 'inHub', label: isAr ? 'في المركز' : 'In Hub', headerClassName: 'px-8 py-4 text-white text-center', cellClassName: 'px-8 py-6 text-center', sortValue: r => r.hub, render: r => (<><div className="font-black text-emerald-600 text-sm">{r.hub.toLocaleString()}</div><div className="text-[9px] text-slate-400">{r.item.unit}</div></>) },
                 { key: 'readyIntake', label: isAr ? 'جاهز للاستلام' : 'Ready for Intake', headerClassName: 'px-8 py-4 text-white text-center', cellClassName: 'px-8 py-6 text-center', sortValue: r => r.readyForIntake, render: r => (<><div className="font-black text-amber-600 text-sm">{r.readyForIntake.toLocaleString()}</div><div className="text-[9px] text-slate-400">{r.item.unit}</div></>) },
@@ -2870,7 +2870,7 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
                           const max = Math.max(0, Math.min(inHub, approved));
                           return (
                             <div key={i.id} className="flex items-center justify-between gap-3 bg-white/50 p-1.5 rounded-lg border border-slate-100/50">
-                              <span className="text-[10px] font-bold text-slate-600 truncate max-w-[120px]">{i.description}</span>
+                              <span className="text-[10px] font-bold text-slate-600 truncate max-w-[120px]">{plainText(i.description)}</span>
                               <span className="px-2 py-0.5 bg-sky-100 text-sky-700 text-[9px] font-black rounded-full whitespace-nowrap">{max} {i.unit}</span>
                             </div>
                           );

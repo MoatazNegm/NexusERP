@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { CustomerOrder, LogEntry, ManufacturingComponent, OrderStatus, AppConfig } from '../types';
-import { getItemEffectiveQty, getOrderCurrency, getOrderConversionRate, getOrderPoType, getPoTypeConfig, safeHtml2Canvas, getOrderHoldInfo, einvoiceHref, plainText } from '../utils';
+import { getItemEffectiveQty, getOrderCurrency, getOrderConversionRate, getOrderPoType, getPoTypeConfig, safeHtml2Canvas, getOrderHoldInfo, einvoiceHref, plainText, objList, lowerText } from '../utils';
 import { useLanguage } from '../contexts/LanguageContext';
 import { STATUS_CONFIG, getDynamicOrderStatusStyle } from '../constants';
 import { dataService } from '../services/dataService';
@@ -80,7 +80,9 @@ const LogTimeline: React.FC<{ logs: LogEntry[], title?: string }> = ({ logs: raw
   );
 };
 
-const BoMTable: React.FC<{ components: ManufacturingComponent[]; orderCurrency: string }> = ({ components, orderCurrency }) => {
+const BoMTable: React.FC<{ components: ManufacturingComponent[]; orderCurrency: string }> = ({ components: rawComponents, orderCurrency }) => {
+  // Line-description fix: components read through objList; a description, unit or status that is not text shows as ''.
+  const components = objList<ManufacturingComponent>(rawComponents);
   const readyCount = components.filter(c => c.status === 'AVAILABLE' || c.status === 'RECEIVED' || c.status === 'STOCKED').length;
   const progressPercent = components.length > 0 ? (readyCount / components.length) * 100 : 0;
 
@@ -117,7 +119,7 @@ const BoMTable: React.FC<{ components: ManufacturingComponent[]; orderCurrency: 
           </thead>
           <tbody className="divide-y divide-slate-50">
             {components.map((comp) => {
-              const isService = comp.unit.toLowerCase() === 'hr' || comp.description.toLowerCase().includes('labor');
+              const isService = lowerText(comp.unit) === 'hr' || lowerText(comp.description).includes('labor');
               return (
                 <tr key={comp.id} className="hover:bg-slate-50/50 transition-colors">
                   <td className="px-4 py-3">
@@ -133,10 +135,10 @@ const BoMTable: React.FC<{ components: ManufacturingComponent[]; orderCurrency: 
                       </div>
                     )}
                   </td>
-                  <td className="px-4 py-3"><div className="flex items-center gap-2"><i className={`fa-solid ${isService ? 'fa-user-gear text-indigo-400' : 'fa-box text-amber-400'} text-[10px]`}></i><span className="font-bold text-slate-700">{comp.description}</span></div></td>
-                  <td className="px-4 py-3 font-medium text-slate-500">{comp.quantity} <span className="text-[9px] uppercase">{comp.unit}</span></td>
+                  <td className="px-4 py-3"><div className="flex items-center gap-2"><i className={`fa-solid ${isService ? 'fa-user-gear text-indigo-400' : 'fa-box text-amber-400'} text-[10px]`}></i><span className="font-bold text-slate-700">{plainText(comp.description)}</span></div></td>
+                  <td className="px-4 py-3 font-medium text-slate-500">{plainText(comp.quantity)} <span className="text-[9px] uppercase">{plainText(comp.unit)}</span></td>
                   <td className="px-4 py-3"><span className={`px-2 py-0.5 rounded-md text-[8px] font-black border uppercase tracking-tighter ${comp.source === 'STOCK' ? 'bg-blue-50 text-blue-600 border-blue-100' : 'bg-amber-50 text-amber-600 border-amber-100'}`}>{comp.source}</span></td>
-                  <td className="px-4 py-3"><div className="flex items-center gap-1.5"><div className={`w-1.5 h-1.5 rounded-full ${comp.status === 'RECEIVED' || comp.status === 'AVAILABLE' || comp.status === 'RESERVED' ? 'bg-green-500 shadow-[0_0_8px_rgba(34,197,94,0.4)]' : 'bg-amber-400'}`}></div><span className="text-[9px] font-bold text-slate-500 uppercase">{comp.status.replace('_', ' ')}</span></div></td>
+                  <td className="px-4 py-3"><div className="flex items-center gap-1.5"><div className={`w-1.5 h-1.5 rounded-full ${comp.status === 'RECEIVED' || comp.status === 'AVAILABLE' || comp.status === 'RESERVED' ? 'bg-green-500 shadow-[0_0_8px_rgba(34,197,94,0.4)]' : 'bg-amber-400'}`}></div><span className="text-[9px] font-bold text-slate-500 uppercase">{plainText(comp.status).replace('_', ' ')}</span></div></td>
                   <td className="px-4 py-3 text-right font-mono font-black text-slate-900">{comp.unitCost > 0 ? `${(comp.quantity * comp.unitCost).toLocaleString()} ${orderCurrency}` : 'PENDING'}</td>
                 </tr>
               );
@@ -188,7 +190,10 @@ export const OrderDetailsModal: React.FC<OrderDetailsModalProps> = ({ order: ini
     dataService.getOrderWallet(order.id).then(setOrderWallet).catch(() => setOrderWallet(null));
   }, [order.id, order.payments?.length]);
 
-  const totalSalesValue = order.items.reduce((s, i) => s + (getItemEffectiveQty(i) * i.pricePerUnit), 0);
+  // Line-description fix: lines and order logs read through objList (a stored value that is not a list, or a null entry, blanked the app).
+  const lineList = objList<any>(order.items);
+  const orderLogList = objList<any>(order.logs);
+  const totalSalesValue = lineList.reduce((s, i) => s + (getItemEffectiveQty(i) * i.pricePerUnit), 0);
   // R38 B11 (row 40): an API hold (flag isHold, status unchanged) is a hold too; the reason is the stored one (or the strategic-hold log line).
   const holdInfo = getOrderHoldInfo(order);
   // R38 B11 fix (validation G1): the stored deliveries and lines read safely for the Deliveries section (older or hand-made data).
@@ -267,10 +272,10 @@ export const OrderDetailsModal: React.FC<OrderDetailsModalProps> = ({ order: ini
     line(`Order date: ${order.orderDate || '-'}`);
     y += 3;
     line('Line items', 12);
-    (order.items || []).forEach((it: any, i: number) => line(`${i + 1}. ${String(it.description || it.name || it.itemName || 'Item').slice(0, 60)}  qty ${it.quantity ?? ''}  price ${it.unitPrice ?? it.price ?? ''}`));
+    lineList.forEach((it: any, i: number) => line(`${i + 1}. ${String(plainText(it.description) || plainText(it.name) || plainText(it.itemName) || 'Item').slice(0, 60)}  qty ${it.quantity ?? ''}  price ${it.unitPrice ?? it.price ?? ''}`));
     y += 3;
     line('History', 12);
-    ((order as any).logs || []).forEach((l: any) => line(`${String(l.timestamp || '').slice(0, 19)}  ${l.user || ''}  ${String(l.message || '').slice(0, 70)}`));
+    orderLogList.forEach((l: any) => line(`${plainText(l.timestamp).slice(0, 19)}  ${plainText(l.user)}  ${plainText(l.message).slice(0, 70)}`));
     pdf.save(`Order-${order.internalOrderNumber || order.id}.pdf`);
   };
 
@@ -318,9 +323,9 @@ export const OrderDetailsModal: React.FC<OrderDetailsModalProps> = ({ order: ini
               <div className="col-span-2 p-3 border-r-2 border-slate-900">Tax %</div>
               <div className="col-span-2 p-3">Total</div>
             </div>
-            {order.items.map(item => (
+            {lineList.map(item => (
               <div key={item.id} className="grid grid-cols-12 border-b-2 border-slate-900 text-center font-black text-sm">
-                <div className="col-span-6 p-4 border-r-2 border-slate-900 text-left">{item.description}</div>
+                <div className="col-span-6 p-4 border-r-2 border-slate-900 text-left">{plainText(item.description)}</div>
                 <div className="col-span-1 p-4 border-r-2 border-slate-900">{item.pricePerUnit.toLocaleString()}</div>
                 <div className="col-span-1 p-4 border-r-2 border-slate-900">{getItemEffectiveQty(item)}</div>
                 <div className="col-span-2 p-4 border-r-2 border-slate-900">{item.taxPercent}%</div>
@@ -527,7 +532,7 @@ export const OrderDetailsModal: React.FC<OrderDetailsModalProps> = ({ order: ini
             <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
               <div className="bg-slate-50 p-5 rounded-2xl border border-slate-100 group hover:border-blue-200 transition-colors">
                 <div className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-2">Order Progress</div>
-                <div className="flex items-end gap-2"><div className="text-2xl font-black text-slate-800">{order.items.filter(i => i.isAccepted).length}</div><div className="text-sm text-slate-400 font-bold mb-1">/ {order.items.length} Lines Study Complete</div></div>
+                <div className="flex items-end gap-2"><div className="text-2xl font-black text-slate-800">{lineList.filter(i => i.isAccepted).length}</div><div className="text-sm text-slate-400 font-bold mb-1">/ {lineList.length} Lines Study Complete</div></div>
               </div>
               <div className="bg-slate-50 p-5 rounded-2xl border border-slate-100 group hover:border-emerald-200 transition-colors">
                 <div className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-2">Total Contract Value</div>
@@ -537,7 +542,7 @@ export const OrderDetailsModal: React.FC<OrderDetailsModalProps> = ({ order: ini
                 <div className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-2">Logged Date</div>
                 <div className="text-sm font-bold text-slate-800 flex items-center gap-2">
                   <i className="fa-solid fa-calendar-day text-slate-300"></i>
-                  {new Date(order.logs.find(l => l.status === OrderStatus.LOGGED)?.timestamp || order.dataEntryTimestamp).toLocaleDateString()}
+                  {new Date(orderLogList.find(l => l.status === OrderStatus.LOGGED)?.timestamp || order.dataEntryTimestamp).toLocaleDateString()}
                 </div>
               </div>
             </div>
@@ -547,13 +552,13 @@ export const OrderDetailsModal: React.FC<OrderDetailsModalProps> = ({ order: ini
                 <span className="text-[10px] text-slate-400 font-bold italic">Click any item to view manufacturing parts & log history</span>
               </div>
               <div className="space-y-3">
-                {order.items.map(item => (
+                {lineList.map(item => (
                   <div key={item.id} className={`rounded-2xl border transition-all duration-300 overflow-hidden ${expandedItemId === item.id ? 'border-blue-200 ring-4 ring-blue-50 bg-white' : 'border-slate-200 bg-slate-50/30 hover:bg-white hover:border-slate-300'}`}>
                     <div className="p-5 flex justify-between items-center group cursor-pointer" onClick={() => setExpandedItemId(expandedItemId === item.id ? null : item.id)}>
                       <div className="flex-1">
-                        <div className="flex items-center gap-3"><div className={`w-2 h-2 rounded-full ${item.isAccepted ? 'bg-green-500 shadow-[0_0_8px_rgba(34,197,94,0.5)]' : 'bg-slate-300'}`}></div><div className="font-mono text-[10px] text-blue-500 font-black uppercase tracking-wider">{item.orderNumber}</div></div>
-                        <div className="font-bold text-slate-800 text-lg group-hover:text-blue-600 transition-colors">{item.description}</div>
-                        <div className="text-xs text-slate-500 mt-1 flex items-center gap-4"><span className="font-medium">{getItemEffectiveQty(item)} {item.unit} @ {item.pricePerUnit.toLocaleString()} {orderCurrency}</span></div>
+                        <div className="flex items-center gap-3"><div className={`w-2 h-2 rounded-full ${item.isAccepted ? 'bg-green-500 shadow-[0_0_8px_rgba(34,197,94,0.5)]' : 'bg-slate-300'}`}></div><div className="font-mono text-[10px] text-blue-500 font-black uppercase tracking-wider">{plainText(item.orderNumber)}</div></div>
+                        <div className="font-bold text-slate-800 text-lg group-hover:text-blue-600 transition-colors">{plainText(item.description)}</div>
+                        <div className="text-xs text-slate-500 mt-1 flex items-center gap-4"><span className="font-medium">{getItemEffectiveQty(item)} {plainText(item.unit)} @ {item.pricePerUnit.toLocaleString()} {orderCurrency}</span></div>
                       </div>
                       <div className="text-right flex items-center gap-6">
                         <div className="hidden sm:block"><div className="text-[10px] font-black text-slate-400 uppercase mb-0.5">Line Total</div><div className="font-black text-slate-900 text-lg">{(getItemEffectiveQty(item) * item.pricePerUnit).toLocaleString()} <span className="text-[10px] opacity-40">{orderCurrency}</span></div></div>
@@ -566,7 +571,7 @@ export const OrderDetailsModal: React.FC<OrderDetailsModalProps> = ({ order: ini
                           <button onClick={(e) => { e.stopPropagation(); setExpandedTab('bom'); }} className={`pb-3 text-[10px] font-black uppercase tracking-[0.15em] transition-all relative ${expandedTab === 'bom' ? 'text-blue-600' : 'text-slate-400 hover:text-slate-600'}`}>Manufacturing BoM{expandedTab === 'bom' && <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-blue-600 rounded-full"></div>}</button>
                           <button onClick={(e) => { e.stopPropagation(); setExpandedTab('logs'); }} className={`pb-3 text-[10px] font-black uppercase tracking-[0.15em] transition-all relative ${expandedTab === 'logs' ? 'text-blue-600' : 'text-slate-400 hover:text-slate-600'}`}>Line Item Activity{expandedTab === 'logs' && <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-blue-600 rounded-full"></div>}</button>
                         </div>
-                        {expandedTab === 'bom' ? (<div className="animate-in fade-in duration-500">{item.components && item.components.length > 0 ? (<BoMTable components={item.components} orderCurrency={orderCurrency} />) : (<div className="py-12 text-center bg-white rounded-2xl border-2 border-dashed border-slate-100"><div className="w-16 h-16 bg-slate-50 rounded-full flex items-center justify-center mx-auto mb-4"><i className="fa-solid fa-microscope text-2xl text-slate-200"></i></div><p className="text-xs text-slate-400 font-bold uppercase tracking-widest">No manufacturing study complete</p></div>)}</div>) : (<div className="animate-in fade-in duration-500"><div className="bg-white p-6 rounded-2xl border border-slate-100 shadow-sm"><LogTimeline logs={item.logs} /></div></div>)}
+                        {expandedTab === 'bom' ? (<div className="animate-in fade-in duration-500">{objList(item.components).length > 0 ? (<BoMTable components={item.components} orderCurrency={orderCurrency} />) : (<div className="py-12 text-center bg-white rounded-2xl border-2 border-dashed border-slate-100"><div className="w-16 h-16 bg-slate-50 rounded-full flex items-center justify-center mx-auto mb-4"><i className="fa-solid fa-microscope text-2xl text-slate-200"></i></div><p className="text-xs text-slate-400 font-bold uppercase tracking-widest">No manufacturing study complete</p></div>)}</div>) : (<div className="animate-in fade-in duration-500"><div className="bg-white p-6 rounded-2xl border border-slate-100 shadow-sm"><LogTimeline logs={item.logs} /></div></div>)}
                       </div>
                     )}
                   </div>

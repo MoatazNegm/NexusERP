@@ -6,7 +6,7 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import mermaid from 'mermaid';
 import { CustomerOrder, OrderStatus, AppConfig, User } from '../types';
-import { getItemEffectiveQty } from '../utils';
+import { getItemEffectiveQty, objList, plainText } from '../utils';
 
 interface AIAssistantProps {
   orders: CustomerOrder[];
@@ -186,8 +186,10 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({ orders, config, curren
 
   // Compress the order ledger and workflow state for AI consumption
   const orderLedgerSummary = useMemo(() => {
+    // Line-description fix: lines, components and order logs read through objList (a stored {} or a null log entry blanked the app on load).
     return orders.map(o => {
-      const valueExclTax = o.items.reduce((sum, item) => sum + (getItemEffectiveQty(item) * item.pricePerUnit), 0);
+      const lines = objList<any>(o.items);
+      const valueExclTax = lines.reduce((sum, item) => sum + (getItemEffectiveQty(item) * item.pricePerUnit), 0);
       return {
         id: o.internalOrderNumber,
         po: o.customerReferenceNumber || 'N/A',
@@ -201,8 +203,8 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({ orders, config, curren
         currency: o.currency || 'L.E.',
         isNegativeMargin: o.status === OrderStatus.NEGATIVE_MARGIN,
         loggingDelayViolation: Boolean(o.loggingComplianceViolation),
-        itemCount: o.items.length,
-        items: o.items.map(i => ({
+        itemCount: lines.length,
+        items: lines.map(i => ({
           orderNumber: i.orderNumber,
           description: i.description,
           productionType: i.productionType,
@@ -212,7 +214,7 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({ orders, config, curren
           pendingShip: Math.max(0, (i.approvedForDispatchQty || 0) - (i.dispatchedQty || 0)),
           inTransit: Math.max(0, (i.shippedQty || 0) - (i.deliveredQty || 0)),
           delivered: i.deliveredQty || 0,
-          components: (i.components || []).map(c => ({
+          components: objList<any>(i.components).map(c => ({
             number: c.componentNumber || 'TBD',
             description: c.description,
             source: c.source,
@@ -227,7 +229,7 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({ orders, config, curren
             contractDuration: c.contractDuration
           }))
         })),
-        recentLogs: (o.logs || []).slice(-5).map(l => `[${l.timestamp?.split('T')[1]?.slice(0, 5) || ''}] ${l.message}`)
+        recentLogs: objList<any>(o.logs).slice(-5).map(l => `[${plainText(l.timestamp).split('T')[1]?.slice(0, 5) || ''}] ${l.message}`)
       };
     });
   }, [orders]);

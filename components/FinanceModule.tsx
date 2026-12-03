@@ -2,7 +2,7 @@ import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import * as XLSX from 'xlsx';
 import { dataService } from '../services/dataService';
 import { CustomerOrder, Customer, Supplier, OrderStatus, AppConfig, User, getItemEffectiveStatus, CustomerOrderItem, ManufacturingComponent, CostSheetRecord } from '../types';
-import { getItemEffectiveQty, getOrderConversionRate, getOrderCurrency, getStatusLimitHours, getTechReviewStartTime, getOrderPoType, getPoTypeConfig, safeHtml2Canvas, getOrderHoldInfo, einvoiceHref, plainText } from '../utils';
+import { getItemEffectiveQty, getOrderConversionRate, getOrderCurrency, getStatusLimitHours, getTechReviewStartTime, getOrderPoType, getPoTypeConfig, safeHtml2Canvas, getOrderHoldInfo, einvoiceHref, plainText, objList } from '../utils';
 import { isMarginBreach } from '../shared/margin';
 import { computeCashBank } from '../shared/cashBank';
 import { computeReceivables, computePayables, orderPaidInAP, orderPaidInLE, orderWhtAmountAP, orderFxAP, keptDeliveredPoCostByOrder } from '../shared/arap';
@@ -99,7 +99,7 @@ const ThresholdSentinel: React.FC<{ order: CustomerOrder, config: AppConfig }> =
     const calc = () => {
       const limitHrs = getStatusLimit(order, config.settings);
       if (limitHrs === 0) return;
-      const lastLog = [...order.logs].reverse().find(l => l.status === order.status);
+      const lastLog = [...objList<any>(order.logs)].reverse().find(l => l.status === order.status); // line-description fix: odd stored logs read safely
       const startTime = order.status === OrderStatus.TECHNICAL_REVIEW
         ? getTechReviewStartTime(order)
         : (lastLog ? new Date(lastLog.timestamp).getTime() : new Date(order.dataEntryTimestamp).getTime());

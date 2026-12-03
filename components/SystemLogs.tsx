@@ -3,6 +3,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { dataService } from '../services/dataService';
 import { CustomerOrder, User, UserGroup, LogEntry, Customer, Supplier, InventoryItem } from '../types';
 import { VersionFooter } from './VersionFooter';
+import { plainText, objList } from '../utils';
 
 interface FlattenedLog extends LogEntry {
    sourceType: 'ORDER' | 'ITEM' | 'COMPONENT' | 'CUSTOMER' | 'SUPPLIER' | 'INVENTORY' | 'USER' | 'SETTING';
@@ -58,6 +59,10 @@ export const SystemLogs: React.FC<{ refreshKey?: number }> = ({ refreshKey }) =>
 
    const allLogs = useMemo(() => {
       const list: FlattenedLog[] = [];
+      // Line-description fix: every stored log list is read through objList (not a list -> none, null entry -> skipped) and the
+      // shown fields of an entry are text (a stored value that is not text shows as ''); a line description that is not text shows as ''.
+      // This list is for display only; nothing is written back.
+      const logsOf = (v: unknown): LogEntry[] => objList<any>(v).map((l: any) => ({ ...l, user: plainText(l.user), message: plainText(l.message), status: plainText(l.status), nextStep: plainText(l.nextStep) }));
 
       const getUserInfo = (username?: string) => {
          const userObj = users.find(u => u.username === username);
@@ -66,24 +71,24 @@ export const SystemLogs: React.FC<{ refreshKey?: number }> = ({ refreshKey }) =>
       };
 
       // 1. Order level logs
-      orders.forEach(order => {
-         order.logs?.forEach(log => {
+      objList<CustomerOrder>(orders).forEach(order => {
+         logsOf(order.logs).forEach(log => {
             const { fullName, userGroups } = getUserInfo(log.user);
             list.push({
                ...log,
                message: log.message || '',
                sourceType: 'ORDER',
-               poRef: order.internalOrderNumber || '',
-               poCustomerRef: order.customerReferenceNumber || '',
-               customerName: order.customerName || '',
+               poRef: plainText(order.internalOrderNumber),
+               poCustomerRef: plainText(order.customerReferenceNumber),
+               customerName: plainText(order.customerName),
                userFullName: fullName,
                userGroups
             });
          });
 
          // Item & Component level logs
-         order.items?.forEach(item => {
-            item.logs?.forEach(log => {
+         objList<any>(order.items).forEach(item => {
+            logsOf(item.logs).forEach(log => {
                const { fullName, userGroups } = getUserInfo(log.user);
                const msg = log.message || '';
                const isCompAction = msg.toLowerCase().includes('component') || msg.toLowerCase().includes('bom');
@@ -95,12 +100,12 @@ export const SystemLogs: React.FC<{ refreshKey?: number }> = ({ refreshKey }) =>
                   ...log,
                   message: msg,
                   sourceType: isCompAction ? 'COMPONENT' : 'ITEM',
-                  poRef: order.internalOrderNumber || '',
-                  poCustomerRef: order.customerReferenceNumber || '',
-                  customerName: order.customerName || '',
+                  poRef: plainText(order.internalOrderNumber),
+                  poCustomerRef: plainText(order.customerReferenceNumber),
+                  customerName: plainText(order.customerName),
                   userFullName: fullName,
-                  itemRef: item.description || '',
-                  itemId: item.orderNumber || '',
+                  itemRef: plainText(item.description),
+                  itemId: plainText(item.orderNumber),
                   compRef: extractedComp || undefined,
                   userGroups
                });
@@ -110,7 +115,7 @@ export const SystemLogs: React.FC<{ refreshKey?: number }> = ({ refreshKey }) =>
 
       // 2. Customer Logs
       customers.forEach(cust => {
-         cust.logs?.forEach(log => {
+         logsOf(cust.logs).forEach(log => {
             const { fullName, userGroups } = getUserInfo(log.user);
              list.push({
                 ...log,
@@ -128,7 +133,7 @@ export const SystemLogs: React.FC<{ refreshKey?: number }> = ({ refreshKey }) =>
 
       // 3. Supplier Logs
       suppliers.forEach(supp => {
-         supp.logs?.forEach(log => {
+         logsOf(supp.logs).forEach(log => {
             const { fullName, userGroups } = getUserInfo(log.user);
              list.push({
                 ...log,
@@ -146,7 +151,7 @@ export const SystemLogs: React.FC<{ refreshKey?: number }> = ({ refreshKey }) =>
 
       // 4. Inventory Logs
       inventory.forEach(inv => {
-         inv.logs?.forEach(log => {
+         logsOf(inv.logs).forEach(log => {
             const { fullName, userGroups } = getUserInfo(log.user);
              list.push({
                 ...log,
@@ -164,7 +169,7 @@ export const SystemLogs: React.FC<{ refreshKey?: number }> = ({ refreshKey }) =>
 
       // 5. User Logs
       users.forEach(u => {
-         u.logs?.forEach(log => {
+         logsOf(u.logs).forEach(log => {
             const { fullName, userGroups } = getUserInfo(log.user);
              list.push({
                 ...log,

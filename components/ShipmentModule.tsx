@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { dataService } from '../services/dataService';
 import { CustomerOrder, OrderStatus, AppConfig, User, CustomerOrderItem } from '../types';
-import { getItemEffectiveQty, getOrderPoType, getPoTypeConfig, safeHtml2Canvas } from '../utils';
+import { getItemEffectiveQty, getOrderPoType, getPoTypeConfig, safeHtml2Canvas, plainText, objList, lowerText } from '../utils';
 import jsPDF from 'jspdf';
 
 // Converts SVG data URL to PNG data URL for html2canvas compatibility
@@ -46,7 +46,7 @@ const DeliveryThresholdMarker: React.FC<{ order: CustomerOrder, config: AppConfi
     useEffect(() => {
         const calc = () => {
             const limitHrs = config.settings.deliveryLimitHrs;
-            const lastLog = [...(order.logs || [])].reverse().find(l => l.status === OrderStatus.HUB_RELEASED);
+            const lastLog = [...objList<any>(order.logs)].reverse().find(l => l.status === OrderStatus.HUB_RELEASED);
             const startTime = lastLog ? new Date(lastLog.timestamp).getTime() : new Date(order.dataEntryTimestamp || order.orderDate).getTime();
             const elapsedMs = Date.now() - startTime;
             setRemaining((limitHrs * 3600000) - elapsedMs);
@@ -104,23 +104,24 @@ export const ShipmentModule: React.FC<ShipmentModuleProps> = ({ config, refreshK
     const pendingTransitOrders = useMemo(() => {
         return existingOrders.filter(o => {
             if ([OrderStatus.REJECTED, OrderStatus.IN_HOLD].includes(o.status as OrderStatus)) return false;
-            return o.items.some(i => (i.dispatchedQty || 0) > (i.shippedQty || 0));
+            return objList<CustomerOrderItem>(o.items).some(i => (i.dispatchedQty || 0) > (i.shippedQty || 0));
         });
     }, [existingOrders]);
 
     const inTransitOrders = useMemo(() => {
         return existingOrders.filter(o => {
             if ([OrderStatus.REJECTED, OrderStatus.IN_HOLD].includes(o.status as OrderStatus)) return false;
-            return o.items.some(i => (i.shippedQty || 0) > (i.deliveredQty || 0));
+            return objList<CustomerOrderItem>(o.items).some(i => (i.shippedQty || 0) > (i.deliveredQty || 0));
         });
     }, [existingOrders]);
 
     const deliveryHistory = useMemo(() => {
         const flat: { order: CustomerOrder; delivery: NonNullable<CustomerOrder['deliveries']>[0]; item: CustomerOrderItem; qty: number }[] = [];
         existingOrders.forEach(o => {
-            (o.deliveries || []).forEach(d => {
-                d.items.forEach(di => {
-                    const item = o.items.find(i => i.id === di.itemId);
+            // Line-description fix: deliveries, their lines and the order lines read through objList (a stored {} blanked this screen).
+            objList<any>(o.deliveries).forEach(d => {
+                objList<any>(d.items).forEach(di => {
+                    const item = objList<CustomerOrderItem>(o.items).find(i => i.id === di.itemId);
                     if (item) {
                         flat.push({ order: o, delivery: d, item, qty: di.qty });
                     }
@@ -139,7 +140,7 @@ export const ShipmentModule: React.FC<ShipmentModuleProps> = ({ config, refreshK
                     : false;
                 return h.order.internalOrderNumber?.toLowerCase().includes(term) ||
                     h.order.customerName.toLowerCase().includes(term) ||
-                    h.item.description.toLowerCase().includes(term) ||
+                    lowerText(h.item.description).includes(term) ||
                     matchKeywords;
             })
             .sort((a, b) => new Date(b.delivery.date).getTime() - new Date(a.delivery.date).getTime());
@@ -324,7 +325,7 @@ export const ShipmentModule: React.FC<ShipmentModuleProps> = ({ config, refreshK
                                                 <div className="font-bold text-slate-800 text-xs">{h.order.customerName}</div>
                                             </td>
                                             <td className="px-8 py-6">
-                                                <div className="font-bold text-slate-700 text-xs">{h.item.description}</div>
+                                                <div className="font-bold text-slate-700 text-xs">{plainText(h.item.description)}</div>
                                             </td>
                                             <td className="px-8 py-6 text-center">
                                                 <span className="px-3 py-1 bg-slate-100 text-slate-800 rounded-full font-black text-[10px]">{h.qty} {h.item.unit}</span>
@@ -369,14 +370,14 @@ export const ShipmentModule: React.FC<ShipmentModuleProps> = ({ config, refreshK
                                             </td>
                                             <td className="px-8 py-6">
                                                 <div className="font-black text-slate-800 text-sm tracking-tight">{order.customerName}</div>
-                                                <div className="text-[10px] text-slate-500 mb-2">{order.items.length} POS Fabricated</div>
+                                                <div className="text-[10px] text-slate-500 mb-2">{objList(order.items).length} POS Fabricated</div>
 
                                                 {/* Inline Item Display for Shipment Context */}
                                                 <div className="flex flex-col gap-1 border-t border-slate-100 pt-2 mt-2">
                                                     <div className="text-[8px] font-black uppercase text-slate-400 tracking-widest mb-1">
                                                         {activeTab === 'pending' ? 'Items Ready for Dispatch' : 'Items In Transit'}
                                                     </div>
-                                                    {order.items.map((item, i) => {
+                                                    {objList<CustomerOrderItem>(order.items).map((item, i) => {
                                                         const relevantQty = activeTab === 'pending'
                                                             ? (item.dispatchedQty || 0) - (item.shippedQty || 0)
                                                             : (item.shippedQty || 0) - (item.deliveredQty || 0);
@@ -384,8 +385,8 @@ export const ShipmentModule: React.FC<ShipmentModuleProps> = ({ config, refreshK
                                                         if (relevantQty <= 0) return null;
                                                         return (
                                                             <div key={i} className="flex justify-between items-center bg-slate-50 p-1.5 rounded-lg border border-slate-100">
-                                                                <span className="text-[10px] font-bold text-slate-700 truncate max-w-[150px]" title={item.description}>
-                                                                    {item.description}
+                                                                <span className="text-[10px] font-bold text-slate-700 truncate max-w-[150px]" title={plainText(item.description)}>
+                                                                    {plainText(item.description)}
                                                                 </span>
                                                                 <span className="text-[9px] font-black text-slate-900 bg-white px-2 py-0.5 rounded shadow-sm border border-slate-200">
                                                                     {relevantQty} {item.unit}
@@ -406,7 +407,7 @@ export const ShipmentModule: React.FC<ShipmentModuleProps> = ({ config, refreshK
                                                 )}
                                             </td>
                                             <td className="px-8 py-6 font-black text-slate-700 text-sm">
-                                                {order.items.reduce((s, i) => s + (getItemEffectiveQty(i) * i.pricePerUnit), 0).toLocaleString()} <span className="text-[10px] text-slate-400">L.E.</span>
+                                                {objList<CustomerOrderItem>(order.items).reduce((s, i) => s + (getItemEffectiveQty(i) * i.pricePerUnit), 0).toLocaleString()} <span className="text-[10px] text-slate-400">L.E.</span>
                                             </td>
                                             <td className="px-8 py-6 text-right">
                                                 <div className="flex flex-col gap-2 items-end">
@@ -545,7 +546,7 @@ export const ShipmentModule: React.FC<ShipmentModuleProps> = ({ config, refreshK
                                     </tr>
                                 </thead>
                                 <tbody>
-                                    {printingOrder.items.map((item, idx) => {
+                                    {objList<CustomerOrderItem>(printingOrder.items).map((item, idx) => {
                                         const qty = activeTab === 'pending'
                                             ? (item.dispatchedQty || 0) - (item.shippedQty || 0)
                                             : (item.shippedQty || 0) - (item.deliveredQty || 0);
@@ -553,7 +554,7 @@ export const ShipmentModule: React.FC<ShipmentModuleProps> = ({ config, refreshK
                                         if (qty <= 0) return null;
                                         return (
                                             <tr key={idx} style={{ borderBottom: '1px solid #f1f5f9' }}>
-                                                <td className="px-6 py-6 font-bold" style={{ letterSpacing: '0px', fontVariantLigatures: 'normal', color: '#1e293b' }}>{item.description}</td>
+                                                <td className="px-6 py-6 font-bold" style={{ letterSpacing: '0px', fontVariantLigatures: 'normal', color: '#1e293b' }}>{plainText(item.description)}</td>
                                                 <td className="px-6 py-6 text-center text-sm font-medium" style={{ color: '#64748b' }}>{item.unit}</td>
                                                 <td className="px-6 py-6 text-right font-black" style={{ color: '#0f172a' }}>{qty}</td>
                                             </tr>

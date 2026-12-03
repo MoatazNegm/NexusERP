@@ -1,7 +1,7 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { dataService } from '../services/dataService';
 import { CustomerOrder, OrderStatus, AppConfig, getItemEffectiveStatus } from '../types';
-import { getStatusLimitHours, getTechReviewStartTime, getOrderPoType, getPoTypeConfig } from '../utils';
+import { getStatusLimitHours, getTechReviewStartTime, getOrderPoType, getPoTypeConfig, objList, orderView } from '../utils';
 import { STATUS_CONFIG, getDynamicOrderStatusStyle, getPartialStateMetrics } from '../constants';
 import { OrderDetailsModal } from './OrderDetailsModal';
 
@@ -17,7 +17,7 @@ const ThresholdTimer: React.FC<{ order: CustomerOrder, config: AppConfig }> = ({
     const calc = () => {
       const limitHrs = getStatusLimitHours(order.status, config.settings);
       if (limitHrs === 0) return;
-      const lastLog = [...order.logs].reverse().find(l => l.status === order.status);
+      const lastLog = [...objList<any>(order.logs)].reverse().find(l => l.status === order.status); // line-description fix: odd stored logs read safely
       const startTime = order.status === OrderStatus.TECHNICAL_REVIEW
         ? getTechReviewStartTime(order)
         : (lastLog ? new Date(lastLog.timestamp).getTime() : new Date(order.dataEntryTimestamp).getTime());
@@ -218,7 +218,7 @@ export const OrderReport: React.FC<OrderReportProps> = ({ config, dashboardFilte
                     <div className="flex items-center gap-2">
                       <div className="font-bold text-slate-800 flex items-center gap-2">
                         {order.customerName}
-                        {order.items.some(i => getItemEffectiveStatus(i) !== order.status && !['MIXED', 'NO_COMPONENTS'].includes(getItemEffectiveStatus(i))) && (
+                        {objList<any>(order.items).some(i => getItemEffectiveStatus(i) !== order.status && !['MIXED', 'NO_COMPONENTS'].includes(getItemEffectiveStatus(i))) && (
                           <span className="px-1.5 py-0.5 bg-slate-200 text-slate-600 rounded text-[8px] uppercase font-bold" title="Mixed Line-Item Statuses">Mixed</span>
                         )}
                       </div>
@@ -257,7 +257,7 @@ export const OrderReport: React.FC<OrderReportProps> = ({ config, dashboardFilte
                     <div className="text-[10px] text-slate-400 font-medium mt-1">Ref: {order.customerReferenceNumber || 'None'}</div>
                     {(() => {
                       const supplierPos = Array.from(new Set(
-                        (order.items || []).flatMap(it => (it.components || []).map(c => c.poNumber).filter((p): p is string => Boolean(p)))
+                        objList<any>(order.items).flatMap(it => objList<any>(it.components).map(c => c.poNumber).filter((p): p is string => Boolean(p)))
                       ));
                       if (supplierPos.length === 0) return null;
                       return (
@@ -289,7 +289,7 @@ export const OrderReport: React.FC<OrderReportProps> = ({ config, dashboardFilte
 
                     {/* Partial State Indicators */}
                     {(() => {
-                      const metrics = getPartialStateMetrics(order);
+                      const metrics = getPartialStateMetrics(orderView(order)); // line-description fix: odd stored lists read safely
                       return (
                         <div className="flex flex-col gap-1 mt-1">
                           {metrics.isPartiallyManufactured && (
@@ -313,7 +313,7 @@ export const OrderReport: React.FC<OrderReportProps> = ({ config, dashboardFilte
                   </div>
                 </td>
                 <td className="px-6 py-4 text-right font-black text-slate-300 group-hover:text-blue-500 transition-colors">
-                  {order.items.length} <i className="fa-solid fa-chevron-right text-[10px] ml-2 opacity-0 group-hover:opacity-100 transition-opacity"></i>
+                  {objList(order.items).length} <i className="fa-solid fa-chevron-right text-[10px] ml-2 opacity-0 group-hover:opacity-100 transition-opacity"></i>
                 </td>
               </tr>
             );

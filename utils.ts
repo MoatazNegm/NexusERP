@@ -23,18 +23,19 @@ export const getOrderPoType = (
     if (order?.blanketOrder || Boolean(order?.contractId) || Boolean(order?.blanketContractId)) {
         return 'Blanket';
     }
-    const itemType = (item?.productionType || '').toUpperCase().trim();
+    const itemType = plainText(item?.productionType).toUpperCase().trim();
     if (itemType === 'TRADING') return 'Trade';
     if (itemType === 'MANUFACTURING' || itemType === 'OUTSOURCING') return 'Manufacturing';
 
-    if (order?.items && order.items.length > 0) {
-        const hasMfg = order.items.some(i => {
-            const pt = (i.productionType || '').toUpperCase().trim();
+    const lines = objList<any>(order?.items);
+    if (lines.length > 0) {
+        const hasMfg = lines.some(i => {
+            const pt = plainText(i.productionType).toUpperCase().trim();
             return pt === 'MANUFACTURING' || pt === 'OUTSOURCING';
         });
         if (hasMfg) return 'Manufacturing';
 
-        const hasTrading = order.items.some(i => (i.productionType || '').toUpperCase().trim() === 'TRADING');
+        const hasTrading = lines.some(i => plainText(i.productionType).toUpperCase().trim() === 'TRADING');
         if (hasTrading) return 'Trade';
     }
     return 'Manufacturing';
@@ -47,6 +48,28 @@ export const getOrderPoType = (
 // list, true/false, null) shows as '' so React never gets an object child (it blanked the whole app).
 export const plainText = (v: unknown): string =>
     typeof v === 'string' ? v : (typeof v === 'number' && Number.isFinite(v)) ? String(v) : '';
+// Line-description fix (older stored data): a stored list read on a screen that shows an order (lines, order and line logs,
+// deliveries, payments, components) is read through objList: a value that is not a list reads as an empty list and an entry that is
+// null or not an object is skipped. lowerText is plainText in lower case, for searches and comparisons. Nothing is written back:
+// the stored order keeps its odd value; only what the screen reads is made safe.
+export const objList = <T = any>(v: unknown): T[] =>
+    Array.isArray(v) ? (v.filter((x: any) => x !== null && typeof x === 'object' && !Array.isArray(x)) as T[]) : [];
+export const lowerText = (v: unknown): string => plainText(v).toLowerCase();
+// orderView: the order itself when its lines, logs, payments and deliveries (and each line's components and logs) are lists of objects,
+// which is every order the app writes, so normal data is read exactly as before; otherwise a display-only shallow copy whose odd lists
+// are read through objList. Used where a shared helper whose code is not open to this fix reads the order (getPartialStateMetrics).
+const isObjList = (v: unknown) => v === undefined || v === null || (Array.isArray(v) && v.every(x => x !== null && typeof x === 'object' && !Array.isArray(x)));
+export const orderView = <T = any>(o: T): T => {
+    const x: any = o;
+    if (!x || typeof x !== 'object') return o;
+    const linesOk = isObjList(x.items) && (x.items || []).every((i: any) => isObjList(i.components) && isObjList(i.logs));
+    if (linesOk && isObjList(x.logs) && isObjList(x.payments) && isObjList(x.deliveries)) return o;
+    const fix = (v: unknown) => (v === undefined || v === null) ? v : objList(v);
+    return {
+        ...x, logs: fix(x.logs), payments: fix(x.payments), deliveries: fix(x.deliveries),
+        items: (x.items === undefined || x.items === null) ? x.items : objList<any>(x.items).map((i: any) => (isObjList(i.components) && isObjList(i.logs)) ? i : { ...i, components: fix(i.components), logs: fix(i.logs) })
+    } as T;
+};
 export type OrderHoldInfo = { onHold: boolean; kind: 'strategic' | 'api' | null; reason: string };
 // R38 B11 fix (validation G3): the server writes "No reason provided" into the log line of a hold made without a reason; that text
 // counts as no reason, so the screen shows its own fallback in the screen language ("لم يُذكر سبب" in Arabic).
@@ -172,10 +195,10 @@ export const getTechReviewStartTime = (order: CustomerOrder | null | undefined):
         const t = new Date(order.technicalReviewStartedAt).getTime();
         if (!isNaN(t) && t > 0) return t;
     }
-    const logs = order.logs || [];
+    const logs = objList<any>(order.logs);
     for (let i = logs.length - 1; i >= 0; i--) {
         const l = logs[i];
-        const msg = (l.message || '').toLowerCase();
+        const msg = lowerText(l.message);
         if (l.status === OrderStatus.LOGGED || msg.includes('rollback to logged') || msg.includes('order acquisition')) {
             const t = new Date(l.timestamp).getTime();
             if (!isNaN(t) && t > 0) return t;
@@ -204,7 +227,7 @@ export const calculateCatalogMatchScore = (partNumber?: string, description?: st
     const q = query.toLowerCase().trim();
     if (!q) return 0;
     const p = (partNumber || '').toLowerCase().trim();
-    const d = (description || '').toLowerCase().trim();
+    const d = lowerText(description).trim();
     const v = (vendorName || '').toLowerCase().trim();
 
     const qClean = q.replace(/[\s\-_]/g, '');

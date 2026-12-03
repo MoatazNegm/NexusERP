@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { dataService } from '../services/dataService';
 import { CustomerOrder, OrderStatus, AppConfig, User, getItemEffectiveStatus } from '../types';
-import { getItemEffectiveQty } from '../utils';
+import { getItemEffectiveQty, objList, plainText } from '../utils';
 import { STATUS_CONFIG } from '../constants';
 
 interface FactoryModuleProps {
@@ -28,7 +28,7 @@ export const FactoryModule: React.FC<FactoryModuleProps> = ({ config, refreshKey
     ]);
     setOrders(allOrders.filter(o => 
       [OrderStatus.WAITING_FACTORY, OrderStatus.MANUFACTURING].includes(o.status) ||
-      (o.status === OrderStatus.WAITING_SUPPLIERS && o.items.some(i => ['WAITING_FACTORY', 'MANUFACTURING', 'MANUFACTURED'].includes(getItemEffectiveStatus(i))))
+      (o.status === OrderStatus.WAITING_SUPPLIERS && objList<any>(o.items).some(i => ['WAITING_FACTORY', 'MANUFACTURING', 'MANUFACTURED'].includes(getItemEffectiveStatus(i))))
     ));
     setInventoryState(allInv);
   };
@@ -119,8 +119,8 @@ export const FactoryModule: React.FC<FactoryModuleProps> = ({ config, refreshKey
         </div>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {orders.map(o => {
-            const itemsInProcurementCount = o.items.filter(i => getItemEffectiveStatus(i) === 'WAITING_SUPPLIERS').length;
-            const totalItems = o.items.length;
+            const itemsInProcurementCount = objList<any>(o.items).filter(i => getItemEffectiveStatus(i) === 'WAITING_SUPPLIERS').length;
+            const totalItems = objList(o.items).length;
 
             return (
             <div key={o.id} className="p-6 bg-slate-50 border border-slate-100 rounded-3xl group hover:border-blue-400 transition-all flex flex-col">
@@ -144,7 +144,7 @@ export const FactoryModule: React.FC<FactoryModuleProps> = ({ config, refreshKey
 
               <div className="flex-1 mb-4 flex flex-col gap-2">
                 <div className="text-[10px] font-black text-slate-800 uppercase tracking-widest border-b border-slate-200 pb-2 mb-2">Production Lines</div>
-                {o.items.map(item => {
+                {objList<any>(o.items).map(item => { /* line-description fix: odd stored lines read safely */
                   const target = getItemEffectiveQty(item);
                   const current = item.manufacturedQty || 0;
                   const isComplete = current >= target;
@@ -154,7 +154,7 @@ export const FactoryModule: React.FC<FactoryModuleProps> = ({ config, refreshKey
                   return (
                     <div key={item.id} className="bg-white p-4 rounded-2xl border border-slate-100 flex flex-col gap-3">
                       <div className="flex justify-between items-start">
-                        <div className="font-bold text-slate-700 text-sm">{item.description}</div>
+                        <div className="font-bold text-slate-700 text-sm">{plainText(item.description)}</div>
                         <div className="text-right">
                           <div className="text-[10px] font-black uppercase text-slate-400">Target</div>
                           <div className="text-sm font-black text-slate-900">{target} <span className="text-[10px] font-bold text-slate-400">{item.unit}</span></div>
@@ -165,14 +165,14 @@ export const FactoryModule: React.FC<FactoryModuleProps> = ({ config, refreshKey
                       </div>
 
                       {/* Display Components (BoM) */}
-                      {item.components && item.components.length > 0 && (
+                      {objList(item.components).length > 0 && (
                         <div className="bg-slate-50 border border-slate-100 rounded-xl p-3 mt-1">
                           <div className="text-[9px] font-black uppercase text-slate-400 tracking-widest mb-2 flex justify-between px-1">
                             <span>Bill of Materials</span>
                             <span>Consumed Qty</span>
                           </div>
                           <div className="space-y-1.5">
-                            {item.components.map(comp => {
+                            {objList<any>(item.components).map(comp => {
                               const compInputKey = `${o.id}-${item.id}-${comp.id}`;
                               const compAllocated = comp.quantity || 0;
                               const compConsumed = comp.consumedQty || 0;
@@ -187,7 +187,7 @@ export const FactoryModule: React.FC<FactoryModuleProps> = ({ config, refreshKey
                               return (
                                 <div key={comp.id} className={`flex justify-between items-center bg-white p-2 rounded-lg border shadow-sm ${compDone ? 'border-emerald-200 bg-emerald-50/30' : 'border-slate-100'}`}>
                                   <div className="flex-1 min-w-0 pr-2">
-                                    <div className="font-bold text-slate-700 truncate text-xs">{comp.description}</div>
+                                    <div className="font-bold text-slate-700 truncate text-xs">{plainText(comp.description)}</div>
                                     <div className="flex gap-2 text-[9px] font-mono mt-0.5">
                                       {comp.componentNumber && <span className="text-blue-600">{comp.componentNumber}</span>}
                                       {comp.supplierPartNumber && <span className="text-amber-600">{comp.supplierPartNumber}</span>}
@@ -291,7 +291,7 @@ export const FactoryModule: React.FC<FactoryModuleProps> = ({ config, refreshKey
               </div>
 
               <div className="flex justify-between items-center pt-4 border-t border-slate-200 mt-auto">
-                <div className="text-[10px] font-black text-slate-400 uppercase tracking-widest">{o.items.length} Positions</div>
+                <div className="text-[10px] font-black text-slate-400 uppercase tracking-widest">{objList(o.items).length} Positions</div>
                 {o.status === OrderStatus.WAITING_FACTORY && (
                   <button
                     onClick={() => handleAction(o.id, 'start')}

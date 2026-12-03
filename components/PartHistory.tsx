@@ -2,6 +2,7 @@ import React, { useState, useMemo } from 'react';
 import { isInternalStockOrder } from '../shared/orderMoney';
 import { useLanguage } from '../contexts/LanguageContext';
 import { CustomerOrder, ManufacturingComponent, Supplier, ReplacementRequest, OrderStatus } from '../types';
+import { plainText, objList, lowerText } from '../utils';
 
 interface PartHistoryProps {
     orders: CustomerOrder[];
@@ -128,8 +129,8 @@ export const PartHistory: React.FC<PartHistoryProps> = ({ orders, suppliers }) =
         const map = new Map<string, number>();
         orders.forEach(order => {
             if (order.status === OrderStatus.REJECTED || (order.status as string) === 'REJECTED') return;
-            (order.items || []).forEach(item => {
-                (item.components || []).forEach(comp => {
+            objList<CustomerOrder['items'][number]>(order.items).forEach(item => {
+                objList<ManufacturingComponent>(item.components).forEach(comp => {
                     if (comp.allocatedFromStockOrderId) {
                         const qty = Number(comp.quantity) || 0;
                         const sCompId = comp.allocatedFromStockCompId;
@@ -148,8 +149,9 @@ export const PartHistory: React.FC<PartHistoryProps> = ({ orders, suppliers }) =
         const rows: PartRow[] = [];
         orders.forEach(order => {
             if (order.status === OrderStatus.REJECTED || (order.status as string) === 'REJECTED') return;
-            order.items.forEach(item => {
-                (item.components || []).forEach(comp => {
+            // Line-description fix: lines, components and order logs read through objList; a description that is not text reads as ''.
+            objList<CustomerOrder['items'][number]>(order.items).forEach(item => {
+                objList<ManufacturingComponent>(item.components).forEach(comp => {
                     const isStockOrder = isInternalStockOrder(order as any); // R36 round 3e (validation 6, OB5): the shared order reading (shared/orderMoney.js isInternalStockOrder, also drops rej_<date>_), the same test as the server
 
                     let compQty = Number(comp.quantity) || 0;
@@ -193,7 +195,7 @@ export const PartHistory: React.FC<PartHistoryProps> = ({ orders, suppliers }) =
                         id: comp.id || `${order.id}-${item.id}-${comp.description}`,
                         internalPN: comp.componentNumber || '',
                         mfrPN: comp.supplierPartNumber || '',
-                        description: comp.description || '',
+                        description: plainText(comp.description),
                         qty: compQty,
                         unit: comp.unit,
                         purchaseDate,
@@ -211,7 +213,7 @@ export const PartHistory: React.FC<PartHistoryProps> = ({ orders, suppliers }) =
                         lastActionComment: comp.lastActionComment,
                         cancelledPoNumber: comp.cancelledPoNumber,
                         revertedPoNumber: comp.revertedPoNumber,
-                        itemDescription: item.description || '',
+                        itemDescription: plainText(item.description),
                         rfpId: comp.rfpId || '',
                         awardId: comp.awardId || '',
                         sendPoId: comp.sendPoId || '',
@@ -221,15 +223,15 @@ export const PartHistory: React.FC<PartHistoryProps> = ({ orders, suppliers }) =
                         productionType: item.productionType || 'MANUFACTURING',
                         isStockOrder,
                         allocatedFromStockOrderRef: comp.allocatedFromStockOrderRef,
-                        orderLogs: (order.logs || []).filter(l =>
-                            (l.message || '').toLowerCase().includes((comp.description || '').toLowerCase().substring(0, 15)) ||
-                            (l.message || '').toLowerCase().includes((comp.componentNumber || '').toLowerCase()) ||
-                            (l.message || '').toLowerCase().includes('component') ||
-                            (l.message || '').toLowerCase().includes('rfp') ||
-                            (l.message || '').toLowerCase().includes('award') ||
-                            (l.message || '').toLowerCase().includes('po ') ||
-                            (l.message || '').toLowerCase().includes('cancel') ||
-                            (l.message || '').toLowerCase().includes('revert')
+                        orderLogs: objList<any>(order.logs).filter(l =>
+                            lowerText(l.message).includes(lowerText(comp.description).substring(0, 15)) ||
+                            lowerText(l.message).includes((comp.componentNumber || '').toLowerCase()) ||
+                            lowerText(l.message).includes('component') ||
+                            lowerText(l.message).includes('rfp') ||
+                            lowerText(l.message).includes('award') ||
+                            lowerText(l.message).includes('po ') ||
+                            lowerText(l.message).includes('cancel') ||
+                            lowerText(l.message).includes('revert')
                         ),
                         replacementHistory: comp.replacementHistory || [],
                         contractNumber: comp.contractNumber || '',

@@ -638,7 +638,8 @@ export interface AppConfig {
 }
 
 export const getItemEffectiveStatus = (item: CustomerOrderItem): string => {
-  const comps = item.components || [];
+  // Line-description fix: components that are not a list read as none, a null entry is skipped (older stored data).
+  const comps = Array.isArray(item?.components) ? item.components.filter(c => c !== null && typeof c === 'object') : [];
   if (comps.length === 0) return 'NO_COMPONENTS';
   const statuses = comps.map(c => c.status || 'NEW');
   // If any component is running outsourcing contract

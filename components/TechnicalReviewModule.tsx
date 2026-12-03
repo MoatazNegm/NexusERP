@@ -1,7 +1,7 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { dataService } from '../services/dataService';
 import { CustomerOrder, CustomerOrderItem, InventoryItem, ManufacturingComponent, OrderStatus, Supplier, SupplierPart, AppConfig, CompStatus, User, getItemEffectiveStatus } from '../types';
-import { getItemEffectiveQty, getOrderCurrency, getOrderConversionRate, calculateCatalogMatchScore, getTechReviewStartTime, getOrderPoType, getPoTypeConfig } from '../utils';
+import { getItemEffectiveQty, getOrderCurrency, getOrderConversionRate, calculateCatalogMatchScore, getTechReviewStartTime, getOrderPoType, getPoTypeConfig, plainText, objList, lowerText } from '../utils';
 import { isMarginBreach } from '../shared/margin';
 import { isInternalStockOrder, orderFxRate } from '../shared/orderMoney';
 import { canRollbackToLogged, ROLLBACK_TO_LOGGED_DENIED, rollbackToLoggedStateRefusal } from '../shared/orderPermissions';
@@ -27,7 +27,7 @@ const AlterLineItemsView: React.FC<AlterLineItemsViewProps> = ({ orders, onRefre
     return runningOrders.filter(o =>
       o.internalOrderNumber?.toLowerCase().includes(q) ||
       o.customerName.toLowerCase().includes(q) ||
-      o.items.some(i => i.description.toLowerCase().includes(q))
+      objList<any>(o.items).some(i => lowerText(i.description).includes(q)) // line-description fix: odd stored lines read safely
     );
   }, [runningOrders, search]);
 
@@ -80,7 +80,7 @@ const AlterLineItemsView: React.FC<AlterLineItemsViewProps> = ({ orders, onRefre
 const AlterOrderCard: React.FC<{ order: CustomerOrder; savingId: string | null; onSave: (orderId: string, itemId: string, newQty: number, reason: string) => Promise<void> }> = ({ order, savingId, onSave }) => {
   const [drafts, setDrafts] = useState<Record<string, { qty: string; reason: string }>>(() => {
     const initial: Record<string, { qty: string; reason: string }> = {};
-    order.items.forEach(it => {
+    objList<CustomerOrderItem>(order.items).forEach(it => {
       initial[it.id] = { qty: String(getItemEffectiveQty(it)), reason: it.alterationComment || '' };
     });
     return initial;
@@ -89,7 +89,7 @@ const AlterOrderCard: React.FC<{ order: CustomerOrder; savingId: string | null; 
   // Only sync drafts when a completely different order is loaded (by ID)
   useEffect(() => {
     const synced: Record<string, { qty: string; reason: string }> = {};
-    order.items.forEach(it => {
+    objList<CustomerOrderItem>(order.items).forEach(it => {
       synced[it.id] = { qty: String(getItemEffectiveQty(it)), reason: it.alterationComment || '' };
     });
     setDrafts(synced);
@@ -109,7 +109,7 @@ const AlterOrderCard: React.FC<{ order: CustomerOrder; savingId: string | null; 
         <span className="px-3 py-1 rounded-lg text-[10px] font-black uppercase bg-blue-100 text-blue-700">{order.status}</span>
       </div>
       <div className="divide-y divide-slate-100">
-        {order.items.map(item => {
+        {objList<CustomerOrderItem>(order.items).map(item => {
           const originalQty = item.quantity || 1;
           const effQty = getItemEffectiveQty(item);
           const delivered = item.deliveredQty || 0;
@@ -121,7 +121,7 @@ const AlterOrderCard: React.FC<{ order: CustomerOrder; savingId: string | null; 
           return (
             <div key={item.id} className="px-6 py-4 flex flex-col md:flex-row md:items-center gap-4">
               <div className="flex-1 min-w-0">
-                <div className="font-bold text-slate-800 text-sm">{item.description}</div>
+                <div className="font-bold text-slate-800 text-sm">{plainText(item.description)}</div>
                 <div className="text-xs text-slate-500 mt-1">
                   Original: <span className="font-black text-slate-700">{originalQty}</span>
                   {isAltered && <span className="ml-2 text-amber-600 font-bold">Altered to: {effQty}</span>}
@@ -405,7 +405,7 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
       const matchPO = (o.internalOrderNumber || '').toLowerCase().includes(q);
       const matchCustomer = (o.customerName || '').toLowerCase().includes(q);
       const matchRef = (o.customerReferenceNumber || '').toLowerCase().includes(q);
-      const matchItems = o.items.some(it => (it.description || '').toLowerCase().includes(q));
+      const matchItems = objList<any>(o.items).some(it => lowerText(it.description).includes(q));
       const poType = isOrderBlanket(o) ? 'Blanket' : getOrderPoType(o);
       const poCfg = getPoTypeConfig(poType);
       const matchType = `${poCfg.searchKeywords} normal standard`.includes(q);
@@ -449,8 +449,8 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
           bVal = b.customerName || '';
           break;
         case 'lineCount':
-          aVal = a.items.length;
-          bVal = b.items.length;
+          aVal = objList(a.items).length;
+          bVal = objList(b.items).length;
           break;
         default:
           aVal = a.orderDate || a.dataEntryTimestamp || '';
@@ -486,9 +486,10 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
     }> = {};
 
     orders.forEach(o => {
-      o.items.forEach(it => {
-        it.components?.forEach(c => {
-          const key = (c.description || '').toLowerCase().trim();
+      // Line-description fix: lines and components read through objList; a description that is not text is no part key.
+      objList<CustomerOrderItem>(o.items).forEach(it => {
+        objList<ManufacturingComponent>(it.components).forEach(c => {
+          const key = lowerText(c.description).trim();
           if (!key) return;
           if (!history[key]) {
             history[key] = {
@@ -576,8 +577,8 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
     const stockAllocationMap = new Map<string, number>();
     (orders || []).forEach(o => {
       if (o.status === OrderStatus.REJECTED || (o.status as string) === 'REJECTED') return;
-      (o.items || []).forEach(it => {
-        (it.components || []).forEach(comp => {
+      objList<CustomerOrderItem>(o.items).forEach(it => {
+        objList<ManufacturingComponent>(it.components).forEach(comp => {
           if (comp.allocatedFromStockOrderId) {
             const qty = Number(comp.quantity) || 0;
             const sCompId = comp.allocatedFromStockCompId;
@@ -592,8 +593,8 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
     const stockSuggestions: Extract<RankedCatalogSuggestion, { type: 'STOCK_ORDER' }>[] = [];
 
     stockOrders.forEach(stockOrd => {
-      (stockOrd.items || []).forEach(it => {
-        (it.components || []).forEach(c => {
+      objList<CustomerOrderItem>(stockOrd.items).forEach(it => {
+        objList<ManufacturingComponent>(it.components).forEach(c => {
           if (c.status === 'CANCELLED') return;
           const sku = c.supplierPartNumber || c.componentNumber || '';
           const scorePart = partQuery ? calculateCatalogMatchScore(sku, c.description, 'Internal Stock', partQuery) : 0;
@@ -1072,9 +1073,9 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
     let totalRevenue = 0;
     let totalCost = 0;
 
-    selectedOrder.items.forEach(it => {
+    objList<CustomerOrderItem>(selectedOrder.items).forEach(it => {
       totalRevenue += (getItemEffectiveQty(it) * it.pricePerUnit);
-      it.components?.forEach(c => {
+      objList<ManufacturingComponent>(it.components).forEach(c => {
         totalCost += (c.quantity * (c.unitCost || 0));
       });
     });
@@ -1105,7 +1106,7 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
     };
   }, [selectedOrder, config.settings.minimumMarginPct, customerMinMargins]);
 
-  const allItemsAccepted = selectedOrder?.items.every(it => it.isAccepted) || false;
+  const allItemsAccepted = (selectedOrder ? objList<any>(selectedOrder.items).every(it => it.isAccepted) : false) || false;
 
   return (
     <div className="space-y-6">
@@ -1200,14 +1201,14 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
 
               <tbody className="divide-y divide-slate-50">
                 {queueOrders.map(o => {
-                  const acceptedCount = o.items.filter(it => it.isAccepted).length;
-                  const progress = (acceptedCount / o.items.length) * 100;
+                  const acceptedCount = objList<any>(o.items).filter(it => it.isAccepted).length;
+                  const progress = (acceptedCount / objList(o.items).length) * 100;
                   const isRolledBack = Boolean(o.rolledBackToLogged);
 
                   return (
                     <tr
                       key={o.id}
-                      onClick={() => { setSelectedOrder(o); if (o.items.length > 0) setSelectedItem(o.items[0]); if (o.status === OrderStatus.LOGGED) openLoggedOrder(o); }}
+                      onClick={() => { setSelectedOrder(o); if (objList(o.items).length > 0) setSelectedItem(objList<any>(o.items)[0]); if (o.status === OrderStatus.LOGGED) openLoggedOrder(o); }}
                       className={`transition-all group ${
                         isRolledBack
                           ? 'opacity-60 bg-slate-100/80 hover:bg-slate-200/70 border-l-4 border-l-amber-500 cursor-pointer'
@@ -1246,13 +1247,13 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
                       <td className="px-8 py-6">
                         <div className="font-black text-slate-800 text-sm tracking-tight">{o.customerName}</div>
                         {o.status === OrderStatus.WAITING_SUPPLIERS && (() => {
-                          const itemsInFactoryCount = o.items.filter(i => {
+                          const itemsInFactoryCount = objList<any>(o.items).filter(i => {
                             const eff = getItemEffectiveStatus(i);
                             return ['WAITING_FACTORY', 'MANUFACTURING', 'MANUFACTURED'].includes(eff);
                           }).length;
                           return itemsInFactoryCount > 0 ? (
-                            <div className="text-[9px] font-bold text-orange-600 mt-1 uppercase" title={`${itemsInFactoryCount} of ${o.items.length} line items have all components ready for the factory.`}>
-                              <i className="fa-solid fa-bolt mr-1"></i> {itemsInFactoryCount}/{o.items.length} Items Factory-Ready
+                            <div className="text-[9px] font-bold text-orange-600 mt-1 uppercase" title={`${itemsInFactoryCount} of ${objList(o.items).length} line items have all components ready for the factory.`}>
+                              <i className="fa-solid fa-bolt mr-1"></i> {itemsInFactoryCount}/{objList(o.items).length} Items Factory-Ready
                             </div>
                           ) : null;
                         })()}
@@ -1268,7 +1269,7 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
                         )}
                       </td>
                       <td className="px-8 py-6">
-                        <div className="text-xs font-black text-slate-600">{o.items.length} Positions</div>
+                        <div className="text-xs font-black text-slate-600">{objList(o.items).length} Positions</div>
                       </td>
                       <td className="px-8 py-6">
                         <ThresholdDisplay order={o} config={config} />
@@ -1287,7 +1288,7 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
                               <div className="flex-1 max-w-[100px] h-2 bg-slate-100 rounded-full overflow-hidden">
                                 <div className={`h-full transition-all duration-700 ${progress === 100 ? 'bg-emerald-500' : 'bg-blue-500'}`} style={{ width: `${progress}%` }}></div>
                               </div>
-                              <span className="text-[10px] font-black text-slate-400">{acceptedCount}/{o.items.length}</span>
+                              <span className="text-[10px] font-black text-slate-400">{acceptedCount}/{objList(o.items).length}</span>
                             </>
                           )}
                         </div>
@@ -1387,7 +1388,7 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
                       <h4 className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Order Positions</h4>
                     </div>
                     <div className="flex-1 overflow-y-auto p-4 space-y-2 custom-scrollbar">
-                      {selectedOrder.items.map(item => {
+                      {objList<any>(selectedOrder.items).map(item => {
                         const itemCost = item.components?.reduce((s, c) => s + (c.quantity * c.unitCost), 0) || 0;
                         // R34 round 6 (O1, C23): component costs are L.E.; the line price is in the order currency -> compare in L.E.
                         const itemRev = getItemEffectiveQty(item) * item.pricePerUnit * orderFxRate(selectedOrder);
@@ -1403,7 +1404,7 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
                               <span className={`text-[8px] font-mono font-black uppercase ${selectedItem?.id === item.id ? 'text-indigo-200' : 'text-blue-500'}`}>{item.orderNumber}</span>
                               {item.isAccepted && <i className={`fa-solid fa-circle-check text-[10px] ${selectedItem?.id === item.id ? 'text-white' : 'text-emerald-500'}`}></i>}
                             </div>
-                            <div className={`text-sm font-black tracking-tight leading-tight ${selectedItem?.id === item.id ? 'text-white' : 'text-slate-800'}`}>{item.description}</div>
+                            <div className={`text-sm font-black tracking-tight leading-tight ${selectedItem?.id === item.id ? 'text-white' : 'text-slate-800'}`}>{plainText(item.description)}</div>
                             {isItemNegative && (
                               <div data-testid="tr-item-breach" className="mt-1 text-[8px] font-black text-rose-500 uppercase bg-rose-50 px-1.5 py-0.5 rounded border border-rose-100">Profitability Integrity Breach</div>
                             )}
@@ -1423,7 +1424,7 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
                         <div className="flex justify-between items-end border-b-2 border-slate-100 pb-6">
                           <div>
                             <h4 className="text-[10px] font-black text-slate-400 uppercase tracking-[0.2em] mb-1">Studying Line Item</h4>
-                            <h2 className="text-3xl font-black text-slate-800 tracking-tight">{selectedItem.description}</h2>
+                            <h2 className="text-3xl font-black text-slate-800 tracking-tight">{plainText(selectedItem.description)}</h2>
                             {selectedOrder.googleDriveFileId && (
                               <div className="mt-5 rounded-[2rem] border border-slate-200 overflow-hidden bg-white shadow-sm">
                                 <button
@@ -1759,7 +1760,7 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
                                               >
                                                 <div>
                                                   <div className="font-black text-slate-800 group-hover:text-emerald-700 text-xs flex items-center gap-2">
-                                                    <span>{comp.description}</span>
+                                                    <span>{plainText(comp.description)}</span>
                                                     <span className="text-[9px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300 flex items-center gap-1">
                                                       <i className="fa-solid fa-boxes-stacked text-[8px]"></i>
                                                       Stock Order: {stockOrd.customerReferenceNumber || stockOrd.internalOrderNumber}
@@ -1955,7 +1956,7 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
                                 <tr key={c.id} className="group hover:bg-slate-50/50 transition-colors">
                                   <td className="px-6 py-4">
                                     <div className="font-black text-slate-800 text-xs">
-                                      {selectedItem.productionType === 'OUTSOURCING' && c.scopeOfWork ? c.scopeOfWork : c.description}
+                                      {selectedItem.productionType === 'OUTSOURCING' && plainText(c.scopeOfWork) ? plainText(c.scopeOfWork) : plainText(c.description)}
                                     </div>
                                     <div className="flex flex-col gap-0.5 mt-1">
                                       <div className="font-mono text-[9px] text-blue-500">
@@ -2073,7 +2074,7 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
                                   <p className="text-xs font-medium opacity-80 mt-1">
                                     {orderFinancials.isViolated
                                       ? `Order cannot be finalized due to profitability integrity breach. Please review BoM components or escalate for commercial adjustment.`
-                                      : `All ${selectedOrder.items.length} line items have been technically vetted. System ready for workflow transition.`}
+                                      : `All ${objList(selectedOrder.items).length} line items have been technically vetted. System ready for workflow transition.`}
                                   </p>
                                 </div>
                               </div>
@@ -2255,7 +2256,7 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
                             <div className="text-[9px] text-slate-400 mt-0.5">{new Date(h.date).toLocaleDateString()}</div>
                           </td>
                           <td className="px-6 py-4">
-                            <div className="font-bold text-slate-800">{h.description}</div>
+                            <div className="font-bold text-slate-800">{plainText(h.description)}</div>
                             {h.componentNumber && <div className="text-[10px] font-mono text-blue-600 font-bold">PN: {h.componentNumber}</div>}
                             {h.productName && <div className="text-[9px] text-slate-400 italic">Item: {h.productName}</div>}
                           </td>

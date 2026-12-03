@@ -29,7 +29,7 @@ import { Login } from './components/Login';
 
 import { dataService } from './services/dataService';
 import { AppConfig, OrderStatus, CustomerOrder, AIProvider, User, UserRole, UserGroup, DEFAULT_CURRENCY, AdminSandboxInfo } from './types';
-import { getItemEffectiveQty, getOrderCurrency } from './utils';
+import { getItemEffectiveQty, getOrderCurrency, objList } from './utils';
 
 // Backend handles threshold calculation (isOverdue flag)
 
@@ -294,16 +294,16 @@ const App: React.FC = () => {
       const convRate = (Number.isFinite(Number(o.conversionRate)) && Number(o.conversionRate) > 0) ? Number(o.conversionRate) : 1;
       
       if (o.blanketOrder) {
-        o.items.forEach(it => {
+        objList<any>(o.items).forEach(it => { // line-description fix: odd stored lines and components read safely
           blanketRevenueByCurrency[orderCurrency] = (blanketRevenueByCurrency[orderCurrency] || 0) + (getItemEffectiveQty(it) * it.pricePerUnit);
           blanketMarginRevenue += getItemEffectiveQty(it) * it.pricePerUnit * convRate;
-          it.components?.forEach(c => blanketCost += ((c.quantity || 0) * (c.unitCost || 0)));
+          objList<any>(it.components).forEach(c => blanketCost += ((c.quantity || 0) * (c.unitCost || 0)));
         });
       } else {
-        o.items.forEach(it => {
+        objList<any>(o.items).forEach(it => {
           revenueByCurrency[orderCurrency] = (revenueByCurrency[orderCurrency] || 0) + (getItemEffectiveQty(it) * it.pricePerUnit);
           marginRevenue += getItemEffectiveQty(it) * it.pricePerUnit * convRate;
-          it.components?.forEach(c => totalCost += ((c.quantity || 0) * (c.unitCost || 0)));
+          objList<any>(it.components).forEach(c => totalCost += ((c.quantity || 0) * (c.unitCost || 0)));
         });
       }
     });
@@ -487,9 +487,9 @@ const App: React.FC = () => {
       const orderCurrency = getOrderCurrency(order);
       let orderValue = 0;
 
-      (order.items || []).forEach(item => {
+      objList<any>(order.items).forEach(item => {
         orderValue += (item.quantity || 0) * (item.pricePerUnit || 0);
-        (item.components || []).forEach(comp => {
+        objList<any>(item.components).forEach(comp => {
           // CX17: only components given to a supplier count; the supplier is shown by name and the spend is the gross committed (net + VAT).
           const supplierName = comp.supplierName || comp.supplierId;
           if (!supplierName || comp.status === 'CANCELLED') return;
