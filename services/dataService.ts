@@ -27,6 +27,8 @@ import { isInternalStockOrder } from '../shared/orderMoney';
 import { lowerText } from '../utils'; // blank page gap fix: the order search reads a stored description as text only
 import { MOCK_ORDERS, MOCK_CUSTOMERS, MOCK_INVENTORY, MOCK_SUPPLIERS, INITIAL_USER_GROUPS, DEFAULT_USERS, INITIAL_CONFIG } from '../constants';
 import { orderModelsByHealth, settingsSaveBody } from '../shared/aiModels.js';
+// Blank screens from odd stored records: every fetch( in this file goes through the read-side text guard (services/textGuard.ts).
+import { guardedFetch as fetch } from './textGuard';
 
 const BACKEND_URL = import.meta.env.VITE_BACKEND_URL || '';
 // v1.0001242: the per-browser model speed history the AI callers record (same key as OrderManagement / AIAssistant).

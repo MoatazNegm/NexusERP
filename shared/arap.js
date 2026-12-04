@@ -71,10 +71,11 @@ export const orderPaidInLE = (order) => {
     return r2w(paidLE - outLE);
 };
 const orderProjectNameAP = (order, orders = []) => {
-    let proj = String((order.projectName || '').trim());
+    // Odd older-style records: a project name that is not text counts as no project name.
+    let proj = typeof order.projectName === 'string' ? order.projectName.trim() : '';
     if (!proj && order.blanketContractId) {
         const parent = blanketRootOf(order, orders); // R34 round 13: the shared link rule (same customer, id > number > reference)
-        if (parent && parent.projectName) proj = String(parent.projectName).trim();
+        if (parent && typeof parent.projectName === 'string') proj = parent.projectName.trim();
     }
     return proj;
 };

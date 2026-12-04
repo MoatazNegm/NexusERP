@@ -147,12 +147,13 @@ export const CRMModule: React.FC<CRMModuleProps> = ({ refreshKey, currentUser })
     const normalize = (name: string) => name.toLowerCase().replace(/[^a-z0-9]/g, '');
 
     allCustomers.forEach(c1 => {
-      if (!c1.id || processed.has(c1.id)) return;
+      // A record without a readable name is nobody's duplicate (an empty text is contained in every name)
+      if (!c1.id || !c1.name?.trim() || processed.has(c1.id)) return;
       const cluster = [c1];
       const n1 = normalize(c1.name);
 
       allCustomers.forEach(c2 => {
-        if (!c2.id || c1.id === c2.id || processed.has(c2.id)) return;
+        if (!c2.id || !c2.name?.trim() || c1.id === c2.id || processed.has(c2.id)) return;
         const n2 = normalize(c2.name);
 
         // Similarity criteria: subset or subset after normalization

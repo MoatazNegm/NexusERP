@@ -3074,12 +3074,14 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
   // screen's). idx null with a fresh custList = the B7 stand-in (general wallet only) used when Account Status is refused.
   const paymentWalletView = useCallback((order: any, idx?: WalletAccountsIndex | null, custList?: Customer[]) => {
     if (!order) return null;
-    const customerObj = (custList || customers).find(c => c.name === order.customerName);
+    // An order without a readable customer name is not linked to an unnamed customer or to a nameless wallet: nothing is offered.
+    const named = String(order.customerName ?? '').trim() !== '';
+    const customerObj = named ? (custList || customers).find(c => c.name === order.customerName) : undefined;
     const projName = getOrderProjectName(order);
     const credit = spendableWalletCredit(idx === undefined ? liveWalletIdx : idx, order.customerName, projName);
     const generalOnly = Number(customerObj?.walletBalances?.[GENERAL_WALLET_KEY] || 0);
-    const generalWallet = credit ? credit.general : Math.max(0, generalOnly);
-    const projectWallet = credit ? credit.project : 0;
+    const generalWallet = !named ? 0 : credit ? credit.general : Math.max(0, generalOnly);
+    const projectWallet = !named || !credit ? 0 : credit.project;
     const totalCustomerWallet = Math.round((generalWallet + projectWallet) * 100) / 100;
     const oc = walletCreditInOrderCurrency(totalCustomerWallet, order);
     // wallet-use gap fix G2: the customer's wallet money this order cannot use (other projects, blanket contracts), for the grey text

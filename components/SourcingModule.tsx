@@ -82,9 +82,12 @@ const SourcingModuleInner: React.FC<SourcingModuleProps> = ({ config, refreshKey
   }, []);
 
   // Aggregated customer financial status across all non-rejected orders
-  const getCustomerOverallFinancials = useCallback((customerName: string) => {
-    const custOrders = orders.filter(o => 
-      o.customerName?.trim().toLowerCase() === customerName.trim().toLowerCase() && 
+  const getCustomerOverallFinancials = useCallback((customerName: string, orderId: string) => {
+    // An order without a readable customer name belongs to no known customer: orders and customers
+    // with an empty name are never matched with each other. Its totals are those of this order alone.
+    const nameKey = lowerText(customerName).trim();
+    const custOrders = orders.filter(o =>
+      (nameKey ? lowerText(o.customerName).trim() === nameKey : o.id === orderId) &&
       o.status !== OrderStatus.REJECTED && 
       (o.status as string) !== 'REJECTED'
     );
@@ -101,7 +104,7 @@ const SourcingModuleInner: React.FC<SourcingModuleProps> = ({ config, refreshKey
     });
 
     const totalBalance = Math.max(0, totalTargetRev - totalPaid);
-    const matchedCustomer = customers.find(c => c.name?.trim().toLowerCase() === customerName.trim().toLowerCase());
+    const matchedCustomer = nameKey ? customers.find(c => lowerText(c.name).trim() === nameKey) : undefined;
     const walletBalance = matchedCustomer?.walletBalance || 0;
 
     return {
@@ -487,7 +490,7 @@ const SourcingModuleInner: React.FC<SourcingModuleProps> = ({ config, refreshKey
           filteredOrders.map(order => {
             const isExpanded = Boolean(expandedOrderIds[order.id]);
             const orderFin = getOrderFinancials(order);
-            const custOverall = getCustomerOverallFinancials(order.customerName);
+            const custOverall = getCustomerOverallFinancials(order.customerName, order.id);
             const poType = getOrderPoType(order);
             const poConfig = getPoTypeConfig(poType);
 
