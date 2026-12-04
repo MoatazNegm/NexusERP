@@ -3639,55 +3639,33 @@ const getTechReviewStartTime = (order) => {
 // id-less entry left to match (counted, in order). New entries made by the app always carry a new id.
 const compHasId = (c) => Boolean(c) && typeof c === 'object' && !Array.isArray(c) && c.id !== undefined && c.id !== null && c.id !== '';
 const compIsObj = (c) => Boolean(c) && typeof c === 'object' && !Array.isArray(c);
-// ERP-COMPKEEP gaps (G1): a procurement remainder that allocate-stock-component adds for the part of the request the stock order
-// could not give leaves with the allocation that created it. New remainders carry remainderOfAllocationId (the allocation's
-// component id). A remainder stored before that link existed is the first PROCUREMENT entry AFTER the allocation with the same
-// component number and description that carries no link and is no allocation, extension or stock entry itself.
-// compProcured: the entry has procurement data (RFP, award, PO, sent PO) or a status past NEW / PENDING_OFFER; such an entry is
-// never removed with its allocation.
-const compProcured = (c) => compIsObj(c) && (Boolean(c.rfpId || c.awardId || c.poNumber || c.sendPoId) ||
-    !(c.status === undefined || c.status === null || c.status === '' || c.status === 'NEW' || c.status === 'PENDING_OFFER'));
-const isStockAllocEntry = (c) => compIsObj(c) && Boolean(c.allocatedFromStockOrderId);
-// An entry turned into a stock-order entry (convert-to-stock-order: ORDERED_FOR_STOCK), a PO extension part or a stock entry is
-// no longer the procurement half of the allocation: it is never taken with it (97c828a kept it too, as a stock-order entry).
-const compStockLike = (c) => Boolean(c.allocatedFromStockOrderId || c.isExtension || c.splitFromExtensionPo || c.forStock || c.source === 'STOCK' || c.status === 'ORDERED_FOR_STOCK');
-const allocationRemainders = (comps, alloc) => {
-    if (!Array.isArray(comps) || !compHasId(alloc)) return [];
-    const linkedAll = comps.filter(c => compIsObj(c) && c !== alloc && c.remainderOfAllocationId !== undefined && c.remainderOfAllocationId !== null &&
-        String(c.remainderOfAllocationId) === String(alloc.id));
-    if (linkedAll.length) return linkedAll.filter(c => !compStockLike(c));
-    const at = comps.indexOf(alloc);
-    if (at === -1) return [];
-    const legacy = comps.find((c, i) => i > at && compIsObj(c) && (c.remainderOfAllocationId === undefined || c.remainderOfAllocationId === null) &&
-        !compStockLike(c) && c.source === 'PROCUREMENT' &&
-        c.componentNumber !== undefined && c.componentNumber === alloc.componentNumber && c.description === alloc.description);
-    return legacy ? [legacy] : [];
-};
+// ERP-COMPKEEP third round: an entry that stops the TRADING single-mirror cap (the cap's own "stock allocation" test: stock
+// allocation, PO extension part, stock part or stock-order entry). A line that held one before the request and holds none
+// after it ends exactly as on 97c828a (see storedCompCheck).
+const compStopsCap = (c) => compIsObj(c) && Boolean(c.allocatedFromStockOrderId || c.isExtension || c.splitFromExtensionPo || c.source === 'STOCK' || c.forStock || c.status === 'ORDERED_FOR_STOCK');
 // ERP-COMPKEEP gaps (G3): true for a line whose extra entries the base (97c828a) dropped after every accepted action: a normal
 // (not blanket, not rolled back) TRADING line with no stock allocation, PO extension or stock-order entry. Entries after the
 // first on such a line are kept only because of ERP-COMPKEEP; quantity changes leave them exactly as stored.
 const tradingLineKeepsOnlyFirst = (order, item) => Boolean(order && item) && item.productionType === 'TRADING' && !order.blanketOrder &&
     !order.rolledBackToLogged && Array.isArray(item.components) &&
-    !item.components.some(c => c && (c.allocatedFromStockOrderId || c.isExtension || c.splitFromExtensionPo || c.source === 'STOCK' || c.forStock || c.status === 'ORDERED_FOR_STOCK'));
+    !item.components.some(compStopsCap);
 const storedCompCheck = (snapshot, item) => {
     if (!snapshot || typeof snapshot !== 'object' || !item || typeof item !== 'object') return null;
     const sIt = (Array.isArray(snapshot.items) ? snapshot.items : []).find(i => i && typeof i === 'object' && i.id === item.id);
     if (!sIt) return null;
+    // ERP-COMPKEEP third round (supervisor ruling 2026-12-04): the request took away the line's last stock allocation (every
+    // entry that stops the cap): the protection does not apply, the line is capped exactly as on 97c828a.
+    if (Array.isArray(sIt.components) && sIt.components.some(compStopsCap) &&
+        !(Array.isArray(item.components) ? item.components : []).some(compStopsCap)) return null;
     const sComps = Array.isArray(sIt.components) ? sIt.components : [];
     // ERP-COMPKEEP gaps (G2): each stored id stands for ONE entry, so an entry this request added with an id the line already
     // held is not "stored" (the cap trims it as on base).
     const idCount = new Map();
     sComps.filter(compHasId).forEach(c => idCount.set(String(c.id), (idCount.get(String(c.id)) || 0) + 1));
     let idless = sComps.filter(c => !compHasId(c)).length;
-    // ERP-COMPKEEP gaps (G1): the not-yet-procured remainders of allocations this request removed leave with them.
-    const curIds = new Set((Array.isArray(item.components) ? item.components : []).filter(compHasId).map(c => String(c.id)));
-    const leaving = new Set();
-    sComps.filter(c => isStockAllocEntry(c) && compHasId(c) && !curIds.has(String(c.id))).forEach(a =>
-        allocationRemainders(sComps, a).forEach(r => { if (compHasId(r) && !compProcured(r)) leaving.add(String(r.id)); }));
     return (c) => {
         if (compHasId(c)) {
             const k = String(c.id);
-            if (leaving.has(k)) return false;
             const n = idCount.get(k) || 0;
             if (n <= 0) return false;
             idCount.set(k, n - 1);
@@ -11093,18 +11071,6 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 const rcItem = order.items[rcItemIdx];
                 const rcComp = rcItem.components?.find(c => compHasId(c) && c.id === payload.compId); // ERP-COMPKEEP: a real component with that id
                 if (!rcComp) throw new Error("Component not found");
-                // ERP-COMPKEEP gaps (G1): the procurement remainder of a stock allocation leaves with it, unless it becomes the line's
-                // first entry (kept, as on base). A remainder that already has procurement data refuses the removal (nothing written).
-                let rcRemainders = [];
-                if (isStockAllocEntry(rcComp)) {
-                    const rcAfter = rcItem.components.filter(c => c !== rcComp);
-                    rcRemainders = allocationRemainders(rcItem.components, rcComp).filter(r => rcAfter[0] !== r);
-                    const rcBusy = rcRemainders.find(compProcured);
-                    if (rcBusy) {
-                        const rcRef = [rcBusy.poNumber && `PO ${rcBusy.poNumber}`, rcBusy.rfpId && `RFP ${rcBusy.rfpId}`, rcBusy.awardId && `award ${rcBusy.awardId}`, rcBusy.status && `status ${rcBusy.status}`].filter(Boolean).join(', ');
-                        throw new Error(`Refused: the stock allocation ${rcComp.componentNumber || rcComp.id} cannot be removed because its procurement remainder ${rcBusy.componentNumber || rcBusy.id} (${rcBusy.quantity} ${rcBusy.unit || 'pcs'}) is already in procurement (${rcRef}). Cancel or settle that remainder first.`);
-                    }
-                }
 
                 // Release reservation if STOCK component
                 if (rcComp.source === 'STOCK' && rcComp.inventoryItemId && ['RESERVED', 'AVAILABLE'].includes(rcComp.status)) {
@@ -11163,7 +11129,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     }
                 }
 
-                rcItem.components = rcItem.components?.filter(c => c !== rcComp && !rcRemainders.includes(c)); // ERP-COMPKEEP: only the named entry (and its remainder, G1)
+                rcItem.components = rcItem.components?.filter(c => c !== rcComp); // ERP-COMPKEEP: only the entry it found
                 order.logs.push(createAuditLog(`Component removed: ${rcComp.description}`, order.status, user));
                 break;
             }
@@ -13275,8 +13241,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                         statusUpdatedAt: new Date().toISOString(),
                         contractNumber: payload.contractNumber,
                         contractDuration: payload.contractDuration,
-                        scopeOfWork: payload.scopeOfWork,
-                        remainderOfAllocationId: newCompId // ERP-COMPKEEP gaps (G1): the remainder leaves with this allocation
+                        scopeOfWork: payload.scopeOfWork
                     };
                     targetItem.components.push(remainderComp);
                 }
