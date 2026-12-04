@@ -61,7 +61,7 @@ export const spendableWalletCredit = (index, customerName, projectName) => {
 // currency the app offers (USD, EUR, SAR, AED, GBP) is near 1 L.E., so on an order whose currency is not L.E. a rate of exactly 1
 // is the "not set yet" value and counts as NO usable rate (reason 'placeholder'): nothing is offered from the wallet until the
 // finance user enters the order's conversion rate. L.E. orders are not affected (their rate is always 1).
-const floorCents = (x) => Math.floor(Math.round(Number(x) * 1e6) / 1e4) / 100;
+export const floorCents = (x) => Math.floor(Math.round(Number(x) * 1e6) / 1e4) / 100; // also the server's pay-from-wallet cut (crit A)
 const orderCurrencyOf = (order) => (order && order.currency ? String(order.currency) : 'L.E.');
 export const orderRateProblem = (order) => {
   if (orderCurrencyOf(order) === 'L.E.') return null;
@@ -88,14 +88,16 @@ export const walletCreditInOrderCurrency = (creditLE, order) => {
 // walletPartLE and the Cash / Bank movement on 11 cases (rates 30.7, 33.123456789, 40, 47.3, 48.65, 49.99, 50; project plus
 // general wallets): 9 of 10 equal to the cent; on a half-cent case (6.35 at 47.3) the Cash / Bank movement was 0.01 higher, the
 // server's own sub-cent rounding (validator O1). Only used for the warning text; nothing is sent to the server from it.
+// crit A: the server now cuts the wallet part DOWN to whole cents (never above the credit) and books the cash part as
+// typed x rate minus the wallet L.E., rounded once; this helper does the same, so the warning equals what is booked.
 export const walletPayBooking = (typedOC, creditLE, rate) => {
   const t = Number(typedOC) || 0;
   const le = r2(Math.max(0, Number(creditLE) || 0));
   const fx = Number(rate) || 0;
   if (!(t > 0) || !(fx > 0)) return { walletOC: 0, walletLE: 0, cashLE: 0, cashOC: 0 };
-  const walletOC = Math.min(t, r2(le / fx));
-  const walletLE = Math.min(le, r2(walletOC * fx));
-  const cashLE = Math.max(0, r2(r2(t * fx) - walletLE));
+  const walletOC = Math.min(t, floorCents(le / fx));
+  const walletLE = Math.round(Math.min(le, walletOC * fx) * 100) / 100;
+  const cashLE = walletOC >= t ? 0 : Math.max(0, Math.round((t * fx - walletLE) * 100) / 100);
   return { walletOC, walletLE, cashLE, cashOC: r2(cashLE / fx) };
 };
 

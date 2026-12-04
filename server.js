@@ -54,6 +54,7 @@ import { computeOperationsLog, filterOperations, OPS_TYPES } from './shared/oper
 import { createIdentityGate } from './shared/requestIdentity.js';
 import { ledgerReverseRefusal, ledgerCorrectionEntryRefusal, ledgerCustomerMoneyRefusal, reversalTypeOf, supplierCorrectionRefusal } from './shared/ledgerCorrection.js'; // R36 batch B2
 import { olderRecordMarks } from './shared/reviewMark.js'; // R36 round 3k: the one needs-review rule
+import { orderRateProblem, floorCents as walletFloorCents } from './shared/walletView.js'; // crit A: the screen's rate rule and cent cut
 import { settingsSecretsWrapJson, prepareSettingsSave } from './shared/settingsSecrets.js'; // ERP-R37-SETTINGSLEAK
 import { UNASSIGNED_MONEY_ACCOUNT, UNASSIGNED_LABEL, moneyAccountsOf, findMoneyAccount, isMoneyAccountLabel, moneyAccountMovements, computeTreasuryReport, lowestBalanceFrom } from './shared/moneyAccounts.js'; // R36 B3
 import { countsAsReportCost } from './shared/reportCost.js';
@@ -12429,6 +12430,58 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 // R36 B3b (validation B3-1 G1): answer the refusal with the English error AND the Arabic errorAr, as every other money write
                 // does (a thrown Error carried only the English text). Nothing is written before this point.
                 const maRp = maPick(db, payload && payload.moneyAccount); if (maRp && maRp.error) return res.status(400).json(maRp.body); // R36 B3
+                // crit A (board ERP-USDWALLET-SRV): a pay-from-wallet is checked here, before anything is written (refusals write nothing).
+                // (1) The wallet is kept in L.E.: on an order in another currency it is used only at a usable order rate (the screen's
+                //     rule, shared/walletView.js orderRateProblem: a missing, 0, negative, text or placeholder 1 rate is no rate); the
+                //     server used to read such a rate as 1 (114 USD took 114 L.E.).
+                // (2) The part the wallet gives is cut DOWN to whole cents of the order currency (never above the credit), as the screen
+                //     offers it; the rest of the amount is new cash. New cash needs its cash box or bank (rule R39 of the Receive Payment
+                //     window); a pay-from-wallet that would book cash with no money account named is refused instead of being booked.
+                let wAvail = null;
+                if (payload.fromWallet && payload.amount > 0) {
+                    const curW = String(order.currency || 'L.E.');
+                    const curWAr = curW === 'L.E.' ? 'ج.م' : curW;
+                    const rateProbW = orderRateProblem(order);
+                    if (rateProbW) {
+                        const rTxt = (order.conversionRate === undefined || order.conversionRate === null || order.conversionRate === '') ? 'none' : String(order.conversionRate).slice(0, 20);
+                        return res.status(400).json({
+                            error: `Refused: order ${order.internalOrderNumber} is in ${curW} and has no usable conversion rate (stored: ${rTxt}${rateProbW === 'placeholder' ? ', the default value that means no rate was entered' : ''}). The wallet is kept in L.E. and cannot be applied until the order's conversion rate is entered. Nothing was saved.`,
+                            errorAr: `مرفوض: الأمر ${order.internalOrderNumber} بعملة ${curW} وليس له سعر تحويل صالح (المسجل: ${rTxt === 'none' ? 'لا يوجد' : rTxt}${rateProbW === 'placeholder' ? '، وهي القيمة الافتراضية التي تعني أنه لم يُدخل سعر' : ''}). المحفظة بالجنيه المصري ولا يمكن استخدامها حتى يُدخل سعر التحويل للأمر. لم يُحفظ شيء.`
+                        });
+                    }
+                    wAvail = (() => {
+                        const customer = (db.customers || []).find(c => c.name === order.customerName);
+                        // R34 round 3 (validator 2, item 3): the money available is what the stored wallet buckets hold (a refund or a
+                        // transfer lowers the bucket), not a stale total; the stored total follows the buckets.
+                        // R34 round 4 (validator 3) RULINGS: D4 the PO's OWN project bucket is used first, then the general wallet only; the
+                        // money of another project is never used. D5 the general wallet can give at most the stored general bucket minus the
+                        // company costs linked to no PO (rule G1, = Initial Balances), so the wallet never goes negative.
+                        const bucketsW = (customer && customer.walletBalances) || {};
+                        const hasBucketsW = Object.keys(bucketsW).length > 0;
+                        const projW = orderProjectName(order, db.orders || []);
+                        const projKeysW = projW ? Object.keys(bucketsW).filter(k => k !== SELF_WALLET_KEY && k.trim() === projW) : [];
+                        const projAvailW = Math.round(projKeysW.reduce((t, k) => t + Math.max(0, Number(bucketsW[k]) || 0), 0) * 100) / 100;
+                        // R36 round 3f (V7-G3 / CALC8-G2, supervisor decision 2026-11-29): the shown general wallet is spendable: the money still
+                        // on the customer's cancelled stock orders counts (renamedStockSpendable); the part above the stored bucket is moved into
+                        // it first (moveRenamedStockMoneyToGeneral, no cash). A real shortfall (more asked than the shown wallet) is unchanged:
+                        // the wallet gives what it has and the rest of the payment is new cash.
+                        const stockW = customer ? renamedStockSpendable(db, customer) : 0;
+                        const bucketModeW = hasBucketsW || stockW > 0.004;
+                        const genAvailW = customer ? Math.max(0, bucketModeW ? r2w(availableGeneralWallet(db, customer) + stockW) : Math.round(((Number(customer.walletBalance) || 0) - g1DeductionFor(db)) * 100) / 100) : 0;
+                        const availW = Math.round((projAvailW + genAvailW) * 100) / 100;
+                        return { customer, bucketsW, hasBucketsW, projW, projKeysW, projAvailW, stockW, bucketModeW, genAvailW, availW };
+                    })();
+                    const fxPre = orderFx(order);
+                    const partPre = (wAvail.customer && wAvail.availW > 0) ? r2w(Math.min(payload.amount, walletFloorCents(wAvail.availW / fxPre))) : 0;
+                    const restPre = r2w(payload.amount - partPre);
+                    if (restPre > 0.004 && !maRp) {
+                        const f2 = (x) => Number(x).toFixed(2);
+                        return res.status(400).json({
+                            error: `Refused: Apply from Wallet covers only ${f2(partPre)} ${curW} of the ${f2(payload.amount)} ${curW} (wallet credit ${f2(wAvail.availW || 0)} L.E.); the other ${f2(restPre)} ${curW} would be booked as new cash received. Choose the cash box or bank that cash came into, or lower the amount to the wallet part. Nothing was saved.`,
+                            errorAr: `مرفوض: الاستخدام من المحفظة يغطي ${f2(partPre)} ${curWAr} فقط من ${f2(payload.amount)} ${curWAr} (رصيد المحفظة ${f2(wAvail.availW || 0)} ج.م)؛ الباقي ${f2(restPre)} ${curWAr} سيُسجَّل كنقدية جديدة مستلمة. اختر الخزينة أو البنك الذي دخلت فيه هذه النقدية، أو اخفض المبلغ إلى جزء المحفظة. لم يُحفظ شيء.`
+                        });
+                    }
+                }
                 if (!order.payments) order.payments = [];
                 const paymentIndex = order.payments.length + 1;
                 // Create unique receipt number: RCV-{OrderNumber}-{PaymentIndex}-{Timestamp}
@@ -12463,29 +12516,11 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 let walletUsedForLedger = 0;
                 let walletUsedLE = 0;
                 if (payload.fromWallet && payload.amount > 0) {
-                    const customer = (db.customers || []).find(c => c.name === order.customerName);
-                    // R34 round 3 (validator 2, item 3): the money available is what the stored wallet buckets hold (a refund or a
-                    // transfer lowers the bucket), not a stale total; the stored total follows the buckets.
-                    // R34 round 4 (validator 3) RULINGS: D4 the PO's OWN project bucket is used first, then the general wallet only; the
-                    // money of another project is never used. D5 the general wallet can give at most the stored general bucket minus the
-                    // company costs linked to no PO (rule G1, = Initial Balances), so the wallet never goes negative.
-                    const bucketsW = (customer && customer.walletBalances) || {};
-                    const hasBucketsW = Object.keys(bucketsW).length > 0;
-                    const projW = orderProjectName(order, db.orders || []);
-                    const projKeysW = projW ? Object.keys(bucketsW).filter(k => k !== SELF_WALLET_KEY && k.trim() === projW) : [];
-                    const projAvailW = Math.round(projKeysW.reduce((t, k) => t + Math.max(0, Number(bucketsW[k]) || 0), 0) * 100) / 100;
-                    // R36 round 3f (V7-G3 / CALC8-G2, supervisor decision 2026-11-29): the shown general wallet is spendable: the money still
-                    // on the customer's cancelled stock orders counts (renamedStockSpendable); the part above the stored bucket is moved into
-                    // it first (moveRenamedStockMoneyToGeneral, no cash). A real shortfall (more asked than the shown wallet) is unchanged:
-                    // the wallet gives what it has and the rest of the payment is new cash.
-                    const stockW = customer ? renamedStockSpendable(db, customer) : 0;
-                    const bucketModeW = hasBucketsW || stockW > 0.004;
-                    const genAvailW = customer ? Math.max(0, bucketModeW ? r2w(availableGeneralWallet(db, customer) + stockW) : Math.round(((Number(customer.walletBalance) || 0) - g1DeductionFor(db)) * 100) / 100) : 0;
-                    const availW = Math.round((projAvailW + genAvailW) * 100) / 100;
-                    if (customer && availW > 0) {
+                    const { customer, bucketsW, hasBucketsW, projW, projKeysW, projAvailW, stockW, bucketModeW, genAvailW, availW } = wAvail; // crit A: worked out before the payment is added (same code, moved up)
+                    if (customer && availW > 0 && walletFloorCents(availW / orderFx(order)) > 0) { // crit A: a credit under 0.01 in the order currency gives nothing
                         // the payment is typed in the ORDER currency, the wallet holds L.E. (item 1/3: a USD PO at rate 50 takes 50 L.E. per USD)
                         const fxW = orderFx(order);
-                        const deductAmt = Math.round(Math.min(Number(payload.amount) || 0, availW / fxW) * 100) / 100;
+                        const deductAmt = Math.round(Math.min(Number(payload.amount) || 0, walletFloorCents(availW / fxW)) * 100) / 100; // crit A: cut DOWN to cents, never above the credit
                         const deductLE = Math.round(Math.min(availW, deductAmt * fxW) * 100) / 100;
                         walletUsedForLedger = deductAmt;
                         walletUsedLE = deductLE;
@@ -12537,6 +12572,9 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     const cashLE = fromWalletAmt > 0 ? Math.round((payAmt * fxP - walletLE) * 100) / 100 : Math.round(cashAmt * fxP * 100) / 100;
                     if (cashAmt > 0 && cashLE > 0.004) ledgerPush(db, { ...(maRp ? { moneyAccount: maRp.id } : {}), type: 'ADDITION', amount: cashLE, description: `Customer Payment: ${order.customerName} - PO ${order.internalOrderNumber} - ${payload.memo || 'Regular payment'}`, category: 'Customer Payment', fromAccount: poAcct, toAccount: 'Bank Account', customerName: order.customerName, orderId: order.id, poNumber: order.internalOrderNumber, receiptNumber, payId: paymentEntry.payId }, user);
                     if (fromWalletAmt > 0) ledgerPush(db, { type: 'TRANSFER', amount: walletLE, description: `Wallet applied to PO ${order.internalOrderNumber}`, category: 'Account Transfer', fromAccount: acctLabel(order.customerName, 'SELF', 'Self'), toAccount: poAcct, customerName: order.customerName, orderId: order.id, poNumber: order.internalOrderNumber, receiptNumber, payId: paymentEntry.payId }, user);
+                    // crit A: on an order in another currency a pay-from-wallet keeps the exact L.E. it booked (wallet TRANSFER + cash ADDITION)
+                    // in amountLE (the exact-L.E. rule of shared/orderMoney.js), so Cash / Bank moves by the booked cash part only (3.25 USD at 30.7 moved it by -0.01).
+                    if (fromWalletAmt > 0 && fxP !== 1) paymentEntry.amountLE = r2w(walletLE + (cashAmt > 0 && cashLE > 0.004 ? cashLE : 0));
                 }
 
                 // User ruling 2026-10-21 (21:45): no refund action. A customer payment above the PO gross moves to the customer GENERAL wallet; the PO keeps exactly its commitment.
