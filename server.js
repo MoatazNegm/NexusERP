@@ -3631,7 +3631,31 @@ const getTechReviewStartTime = (order) => {
     return Date.now();
 };
 
-const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipStatusEval = false) => {
+// ERP-COMPKEEP: an accepted order action never removes a component entry the order line already held before the request.
+// The TRADING single-mirror cap below may trim only entries this same request added. storedCompCheck(snapshot, item) gives a
+// test "was this entry stored before?" from the order as it was before the request (null: no snapshot, e.g. a new order or a
+// new line; then the cap works as before): an entry with an id counts as stored when the stored line held that id; an entry
+// without a usable id (an object without id, a list, a text, a number) counts as stored while the stored line still has an
+// id-less entry left to match (counted, in order). New entries made by the app always carry a new id.
+const compHasId = (c) => Boolean(c) && typeof c === 'object' && !Array.isArray(c) && c.id !== undefined && c.id !== null && c.id !== '';
+const storedCompCheck = (snapshot, item) => {
+    if (!snapshot || typeof snapshot !== 'object' || !item || typeof item !== 'object') return null;
+    const sIt = (Array.isArray(snapshot.items) ? snapshot.items : []).find(i => i && typeof i === 'object' && i.id === item.id);
+    if (!sIt) return null;
+    const sComps = Array.isArray(sIt.components) ? sIt.components : [];
+    const ids = new Set(sComps.filter(compHasId).map(c => String(c.id)));
+    let idless = sComps.filter(c => !compHasId(c)).length;
+    return (c) => {
+        if (compHasId(c)) return ids.has(String(c.id));
+        if (idless > 0) { idless -= 1; return true; }
+        return false;
+    };
+};
+
+const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipStatusEval = false, keepSnapshot = null) => {
+    // ERP-COMPKEEP: the order as it was before this request (a separate copy); callers that pass the same object as
+    // oldOrder give that copy as keepSnapshot instead.
+    const compKeepBase = keepSnapshot || (oldOrder && oldOrder !== order ? oldOrder : null);
     // 1. Ensure basic structures
     if (!order.logs) order.logs = [];
     if (!order.items) order.items = [];
@@ -3794,7 +3818,9 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
                         // Cap at 1 component for TRADING to prevent BoM pollution unless split into stock and procurement
                         const hasStockAllocations = item.components.some(c => c.allocatedFromStockOrderId || c.isExtension || c.splitFromExtensionPo || c.source === 'STOCK' || c.forStock || c.status === 'ORDERED_FOR_STOCK');
                         if (!hasStockAllocations && item.components.length > 1) {
-                            item.components = [item.components[0]];
+                            // ERP-COMPKEEP: keep the first entry and every entry the line held before this request.
+                            const wasStored = storedCompCheck(compKeepBase, item);
+                            item.components = wasStored ? item.components.filter((c, i) => i === 0 || wasStored(c)) : [item.components[0]];
                         }
                     }
                 }
@@ -3831,6 +3857,8 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
         }
 
         item.components.forEach((comp, cIdx) => {
+            // ERP-COMPKEEP: an entry that is not a component object (list, text, number) is kept as stored and not completed.
+            if (!comp || typeof comp !== 'object' || Array.isArray(comp)) return;
             if (!comp.id) comp.id = `c_${Date.now()}_${idx}_${cIdx}`;
             if (!comp.componentNumber) {
                 // Priority: Supplier Part Number -> Generated ID
@@ -7318,13 +7346,14 @@ app.post('/api/v1/orders/:id/items', (req, res) => {
         isAccepted: item.isAccepted !== undefined ? item.isAccepted : false
     };
 
+    const compKeepSnap = JSON.parse(JSON.stringify(order)); // ERP-COMPKEEP: the order before this request
     order.items = order.items || [];
     order.items.push(newItem);
     lineChangeLogs({ items: (order.items || []).filter(x => x !== newItem) }, { items: [newItem], status: order.status }, user); // R38 B11 (row 41): the line's own log
     order.logs = order.logs || [];
     order.logs.push(createAuditLog(`Line item added: ${newItem.description} (${newItem.quantity} ${newItem.unit})`, order.status, user));
 
-    const updated = processedOrderInternal(order, db, user, false, order);
+    const updated = processedOrderInternal(order, db, user, false, order, false, compKeepSnap);
     const idx = db.orders.findIndex(o => o.id === order.id);
     db.orders[idx] = updated;
 
@@ -7352,12 +7381,13 @@ app.put('/api/v1/orders/:id/items/:itemId', (req, res) => {
         const q_ = Number(req.body.quantity);
         if (Number.isFinite(q_) && Math.abs(q_ - Math.round(q_)) > 1e-9) return res.status(400).json({ error: `Rejected: fraction ${q_} is not allowed on a normal order (whole units only).` });
     }
+    const compKeepSnap = JSON.parse(JSON.stringify(order)); // ERP-COMPKEEP: the order before this request
     order.items[itemIdx] = { ...oldItem, ...req.body };
     lineChangeLogs({ items: [oldItem] }, { items: [order.items[itemIdx]], status: order.status }, user); // R38 B11 (row 41): the line's own log (Line Item Activity)
     order.logs = order.logs || [];
     order.logs.push(createAuditLog(`Line item updated: ${order.items[itemIdx].description || oldItem.description}`, order.status, user));
 
-    const updated = processedOrderInternal(order, db, user, false, order);
+    const updated = processedOrderInternal(order, db, user, false, order, false, compKeepSnap);
     const idx = db.orders.findIndex(o => o.id === order.id);
     db.orders[idx] = updated;
 
@@ -7380,11 +7410,12 @@ app.delete('/api/v1/orders/:id/items/:itemId', (req, res) => {
     // R34 round 11 (validator 10, defect 3): the lines of a call-off of a closed blanket contract are final on every path.
     { const rootD = closedRootOfCallOff(order, db.orders || []); if (rootD) return res.status(400).json({ error: `Refused: order ${order.internalOrderNumber} is a call-off of the closed blanket contract ${rootD.internalOrderNumber}; the closed settlement is final - no line can be removed.` }); }
 
+    const compKeepSnap = JSON.parse(JSON.stringify(order)); // ERP-COMPKEEP: the order before this request
     const removed = order.items.splice(itemIdx, 1)[0];
     order.logs = order.logs || [];
     order.logs.push(createAuditLog(`Line item removed: ${removed.description}`, order.status, user));
 
-    const updated = processedOrderInternal(order, db, user, false, order);
+    const updated = processedOrderInternal(order, db, user, false, order, false, compKeepSnap);
     const idx = db.orders.findIndex(o => o.id === order.id);
     db.orders[idx] = updated;
 
@@ -11009,7 +11040,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 const rcItemIdx = order.items.findIndex(i => i.id === payload.itemId);
                 if (rcItemIdx === -1) throw new Error("Item not found");
                 const rcItem = order.items[rcItemIdx];
-                const rcComp = rcItem.components?.find(c => c.id === payload.compId);
+                const rcComp = rcItem.components?.find(c => compHasId(c) && c.id === payload.compId); // ERP-COMPKEEP: a real component with that id
                 if (!rcComp) throw new Error("Component not found");
 
                 // Release reservation if STOCK component
@@ -11069,7 +11100,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     }
                 }
 
-                rcItem.components = rcItem.components?.filter(c => c.id !== payload.compId);
+                rcItem.components = rcItem.components?.filter(c => c !== rcComp); // ERP-COMPKEEP: only the named entry
                 order.logs.push(createAuditLog(`Component removed: ${rcComp.description}`, order.status, user));
                 break;
             }
@@ -11078,7 +11109,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 // Atomically update component fields
                 const ucItemIdx = order.items.findIndex(i => i.id === payload.itemId);
                 if (ucItemIdx === -1) throw new Error("Item not found");
-                const ucComp = order.items[ucItemIdx].components?.find(c => c.id === payload.compId);
+                const ucComp = order.items[ucItemIdx].components?.find(c => compHasId(c) && c.id === payload.compId); // ERP-COMPKEEP
                 if (!ucComp) throw new Error("Component not found");
                 // CX03: raising a stock reservation needs free stock for the extra quantity.
                 if (ucComp.source === 'STOCK' && ucComp.inventoryItemId && payload.updates && Number(payload.updates.quantity) > (Number(ucComp.quantity) || 0)) {
@@ -13118,7 +13149,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 // If targetItem is TRADING and has only the initial empty mirror component, replace it
                 if (targetItem.productionType === 'TRADING' && targetItem.components.length === 1) {
                     const firstComp = targetItem.components[0];
-                    if (!firstComp.allocatedFromStockOrderId && (!firstComp.unitCost || firstComp.unitCost === 0) && !firstComp.poNumber && !firstComp.rfpId && !firstComp.awardId) {
+                    if (firstComp && typeof firstComp === 'object' && !Array.isArray(firstComp) && !firstComp.allocatedFromStockOrderId && (!firstComp.unitCost || firstComp.unitCost === 0) && !firstComp.poNumber && !firstComp.rfpId && !firstComp.awardId) { // ERP-COMPKEEP: only an empty mirror component is replaced
                         targetItem.components = [];
                     }
                 }
