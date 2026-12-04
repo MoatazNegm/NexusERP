@@ -101,7 +101,7 @@ const BoMTable: React.FC<{ components: ManufacturingComponent[]; orderCurrency: 
         <div className="text-right">
           <div className="text-[10px] font-bold text-slate-400 uppercase">Est. Mfg Cost</div>
           <div className="text-sm font-black text-slate-900">
-            {components.reduce((sum, c) => sum + (c.quantity * c.unitCost), 0).toLocaleString()} {orderCurrency}
+            {components.reduce((sum, c) => sum + (numOf(c.quantity) * numOf(c.unitCost)), 0).toLocaleString()} {orderCurrency}
           </div>
         </div>
       </div>
@@ -140,7 +140,7 @@ const BoMTable: React.FC<{ components: ManufacturingComponent[]; orderCurrency: 
                   <td className="px-4 py-3 font-medium text-slate-500">{plainText(comp.quantity)} <span className="text-[9px] uppercase">{plainText(comp.unit)}</span></td>
                   <td className="px-4 py-3"><span className={`px-2 py-0.5 rounded-md text-[8px] font-black border uppercase tracking-tighter ${comp.source === 'STOCK' ? 'bg-blue-50 text-blue-600 border-blue-100' : 'bg-amber-50 text-amber-600 border-amber-100'}`}>{plainText(comp.source)}</span></td>
                   <td className="px-4 py-3"><div className="flex items-center gap-1.5"><div className={`w-1.5 h-1.5 rounded-full ${comp.status === 'RECEIVED' || comp.status === 'AVAILABLE' || comp.status === 'RESERVED' ? 'bg-green-500 shadow-[0_0_8px_rgba(34,197,94,0.4)]' : 'bg-amber-400'}`}></div><span className="text-[9px] font-bold text-slate-500 uppercase">{plainText(comp.status).replace('_', ' ')}</span></div></td>
-                  <td className="px-4 py-3 text-right font-mono font-black text-slate-900">{comp.unitCost > 0 ? `${(comp.quantity * comp.unitCost).toLocaleString()} ${orderCurrency}` : 'PENDING'}</td>
+                  <td className="px-4 py-3 text-right font-mono font-black text-slate-900">{comp.unitCost > 0 ? `${(numOf(comp.quantity) * numOf(comp.unitCost)).toLocaleString()} ${orderCurrency}` : 'PENDING'}</td>
                 </tr>
               );
             })}
@@ -194,7 +194,7 @@ export const OrderDetailsModal: React.FC<OrderDetailsModalProps> = ({ order: ini
   // Line-description fix: lines and order logs read through objList (a stored value that is not a list, or a null entry, blanked the app).
   const lineList = objList<any>(order.items);
   const orderLogList = objList<any>(order.logs);
-  const totalSalesValue = lineList.reduce((s, i) => s + (getItemEffectiveQty(i) * i.pricePerUnit), 0);
+  const totalSalesValue = lineList.reduce((s, i) => s + (numOf(getItemEffectiveQty(i)) * numOf(i.pricePerUnit)), 0); // NaN leftovers: unreadable figures count as 0
   // R38 B11 (row 40): an API hold (flag isHold, status unchanged) is a hold too; the reason is the stored one (or the strategic-hold log line).
   const holdInfo = getOrderHoldInfo(order);
   // R38 B11 fix (validation G1): the stored deliveries and lines read safely for the Deliveries section (older or hand-made data).
@@ -330,7 +330,7 @@ export const OrderDetailsModal: React.FC<OrderDetailsModalProps> = ({ order: ini
                 <div className="col-span-1 p-4 border-r-2 border-slate-900">{numOf(item.pricePerUnit).toLocaleString()}</div>
                 <div className="col-span-1 p-4 border-r-2 border-slate-900">{getItemEffectiveQty(item)}</div>
                 <div className="col-span-2 p-4 border-r-2 border-slate-900">{plainText(item.taxPercent)}%</div>
-                <div className="col-span-2 p-4">{((getItemEffectiveQty(item) * item.pricePerUnit) * (1 + item.taxPercent / 100)).toLocaleString()}</div>
+                <div className="col-span-2 p-4">{((numOf(getItemEffectiveQty(item)) * numOf(item.pricePerUnit)) * (1 + numOf(item.taxPercent) / 100)).toLocaleString()}</div>
               </div>
             ))}
           </div>
@@ -562,7 +562,7 @@ export const OrderDetailsModal: React.FC<OrderDetailsModalProps> = ({ order: ini
                         <div className="text-xs text-slate-500 mt-1 flex items-center gap-4"><span className="font-medium">{getItemEffectiveQty(item)} {plainText(item.unit)} @ {numOf(item.pricePerUnit).toLocaleString()} {orderCurrency}</span></div>
                       </div>
                       <div className="text-right flex items-center gap-6">
-                        <div className="hidden sm:block"><div className="text-[10px] font-black text-slate-400 uppercase mb-0.5">Line Total</div><div className="font-black text-slate-900 text-lg">{(getItemEffectiveQty(item) * item.pricePerUnit).toLocaleString()} <span className="text-[10px] opacity-40">{orderCurrency}</span></div></div>
+                        <div className="hidden sm:block"><div className="text-[10px] font-black text-slate-400 uppercase mb-0.5">Line Total</div><div className="font-black text-slate-900 text-lg">{(numOf(getItemEffectiveQty(item)) * numOf(item.pricePerUnit)).toLocaleString()} <span className="text-[10px] opacity-40">{orderCurrency}</span></div></div>
                         <div className={`w-10 h-10 rounded-full flex items-center justify-center bg-white border border-slate-200 text-slate-400 transition-transform duration-300 ${expandedItemId === item.id ? 'rotate-180 bg-blue-600 border-blue-600 text-white shadow-lg' : 'group-hover:border-blue-300 group-hover:text-blue-500'}`}><i className="fa-solid fa-chevron-down text-xs"></i></div>
                       </div>
                     </div>

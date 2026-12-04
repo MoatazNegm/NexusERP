@@ -983,7 +983,7 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
 
     return transitComponents.filter(r => {
       const supplier = suppliers.find(s => s.id === r.comp.supplierId);
-      const supplierName = lowerText(supplier?.name || r.comp.supplierName); // search gap fix: a stored non-text value never stops the search
+      const supplierName = lowerText(plainText(supplier?.name) || r.comp.supplierName); // search gap fix: a stored non-text value never stops the search
       const compDesc = lowerText(r.comp.description); // gap fix: stored text only
       const compNum = lowerText(r.comp.componentNumber);
       const supplierPartNum = lowerText(r.comp.supplierPartNumber);
@@ -2609,7 +2609,7 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
                 className="px-4 py-2.5 bg-white border border-slate-200 rounded-2xl text-[10px] font-black uppercase tracking-widest outline-none focus:ring-4 focus:ring-blue-50 whitespace-nowrap"
               >
                 <option value="all">{t('inventory.reception.globalVendors')}</option>
-                {suppliers.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
+                {suppliers.map(s => <option key={s.id} value={s.id}>{plainText(s.name)}</option>)}
               </select>
             </div>
           </div>
@@ -2666,9 +2666,9 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
                 key: 'vendor',
                 label: t('inventory.labels.vendor'),
                 headerClassName: 'px-8 py-4 text-white',
-                sortValue: r => suppliers.find(s => s.id === r.comp.supplierId)?.name || r.comp.supplierName || '',
+                sortValue: r => plainText(suppliers.find(s => s.id === r.comp.supplierId)?.name) || plainText(r.comp.supplierName),
                 render: r => {
-                  const supplierName = suppliers.find(s => s.id === r.comp.supplierId)?.name || r.comp.supplierName || 'N/A';
+                  const supplierName = plainText(suppliers.find(s => s.id === r.comp.supplierId)?.name) || plainText(r.comp.supplierName) || 'N/A'; // NaN leftovers: a name that is not text is not drawn (it blanked the tab)
                   const isStock = isStockOrder(r.order) || r.comp.status === 'ORDERED_FOR_STOCK' || r.comp.source === 'STOCK';
                   return (
                     <>

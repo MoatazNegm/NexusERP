@@ -2590,12 +2590,12 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
           if (!compBySupplier[sKey]) {
             compBySupplier[sKey] = { totalCommitted: 0, totalDelivered: 0, inputTax: 0, compCount: 0 };
           }
-          const net = (c.quantity || 0) * (c.unitCost || 0);
-          const taxRate = c.taxPercent !== undefined ? c.taxPercent : 0;
+          const net = numOf(c.quantity) * numOf(c.unitCost); // NaN leftovers: an unreadable figure counts as 0
+          const taxRate = c.taxPercent !== undefined ? numOf(c.taxPercent) : 0;
           const tax = net * (taxRate / 100);
           const gross = net + tax;
-          const recQty = c.receivedQty || 0;
-          const delNet = recQty * (c.unitCost || 0);
+          const recQty = numOf(c.receivedQty);
+          const delNet = recQty * numOf(c.unitCost);
           const delGross = delNet * (1 + (taxRate / 100));
 
           compBySupplier[sKey].totalCommitted += gross;
@@ -2609,7 +2609,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
     const payBySupplier: Record<string, number> = {};
     (supplierPayments || []).forEach(sp => {
       const sKey = (sp.supplierId || 'unknown').toLowerCase();
-      payBySupplier[sKey] = (payBySupplier[sKey] || 0) + (sp.amount || 0);
+      payBySupplier[sKey] = (payBySupplier[sKey] || 0) + numOf(sp.amount); // NaN leftovers: a text amount is added as a number, not joined as text
     });
 
     return (suppliers || []).map(s => {
