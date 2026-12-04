@@ -3648,15 +3648,18 @@ const compIsObj = (c) => Boolean(c) && typeof c === 'object' && !Array.isArray(c
 const compProcured = (c) => compIsObj(c) && (Boolean(c.rfpId || c.awardId || c.poNumber || c.sendPoId) ||
     !(c.status === undefined || c.status === null || c.status === '' || c.status === 'NEW' || c.status === 'PENDING_OFFER'));
 const isStockAllocEntry = (c) => compIsObj(c) && Boolean(c.allocatedFromStockOrderId);
+// An entry turned into a stock-order entry (convert-to-stock-order: ORDERED_FOR_STOCK), a PO extension part or a stock entry is
+// no longer the procurement half of the allocation: it is never taken with it (97c828a kept it too, as a stock-order entry).
+const compStockLike = (c) => Boolean(c.allocatedFromStockOrderId || c.isExtension || c.splitFromExtensionPo || c.forStock || c.source === 'STOCK' || c.status === 'ORDERED_FOR_STOCK');
 const allocationRemainders = (comps, alloc) => {
     if (!Array.isArray(comps) || !compHasId(alloc)) return [];
-    const linked = comps.filter(c => compIsObj(c) && c !== alloc && c.remainderOfAllocationId !== undefined && c.remainderOfAllocationId !== null &&
+    const linkedAll = comps.filter(c => compIsObj(c) && c !== alloc && c.remainderOfAllocationId !== undefined && c.remainderOfAllocationId !== null &&
         String(c.remainderOfAllocationId) === String(alloc.id));
-    if (linked.length) return linked;
+    if (linkedAll.length) return linkedAll.filter(c => !compStockLike(c));
     const at = comps.indexOf(alloc);
     if (at === -1) return [];
     const legacy = comps.find((c, i) => i > at && compIsObj(c) && (c.remainderOfAllocationId === undefined || c.remainderOfAllocationId === null) &&
-        !c.allocatedFromStockOrderId && !c.isExtension && !c.splitFromExtensionPo && !c.forStock && c.source === 'PROCUREMENT' &&
+        !compStockLike(c) && c.source === 'PROCUREMENT' &&
         c.componentNumber !== undefined && c.componentNumber === alloc.componentNumber && c.description === alloc.description);
     return legacy ? [legacy] : [];
 };
