@@ -6086,11 +6086,13 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                                       <tbody className="divide-y divide-slate-100 font-bold text-slate-700">
                                         {fs.sort(`spoComp-${po.id}`, po.components, {
                                           description: (c: any) => c.description, parentItem: (c: any) => c.parentItemDesc, unitCost: (c: any) => numOf(c.unitCost),
-                                          qty: (c: any) => c.quantity || 0, net: (c: any) => c.netCost || 0, tax: (c: any) => c.taxAmount || 0, gross: (c: any) => c.grossCost || 0,
-                                          received: (c: any) => (c.quantity ? (c.receivedQty || 0) / c.quantity : 0),
+                                          qty: (c: any) => numOf(c.quantity), net: (c: any) => c.netCost || 0, tax: (c: any) => c.taxAmount || 0, gross: (c: any) => c.grossCost || 0,
+                                          received: (c: any) => (numOf(c.quantity) ? numOf(c.receivedQty) / numOf(c.quantity) : 0),
                                         }).map((c: any, cIdx: number) => {
-                                          const recQty = c.receivedQty || 0;
-                                          const isFull = recQty >= (c.quantity || 0) && (c.quantity || 0) > 0;
+                                          const ordQty = numOf(c.quantity); // unreadable-figure rule: a stored quantity that is not a number reads 0
+                                          const origQty = numOf(c.originalPoQuantity);
+                                          const recQty = numOf(c.receivedQty);
+                                          const isFull = recQty >= ordQty && ordQty > 0;
                                           const isPart = recQty > 0 && !isFull;
 
                                           return (
@@ -6099,8 +6101,8 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                                                 <div className="font-black text-slate-800 flex items-center gap-1.5 flex-wrap">
                                                   <span>{plainText(c.description)}</span>
                                                   {c.isExtension && (
-                                                    <span className="px-1.5 py-0.5 rounded text-[8px] font-black uppercase bg-purple-100 text-purple-800 border border-purple-200" title={`Amended / Extended PO (Original Qty: ${c.originalPoQuantity || 'N/A'})`}>
-                                                      {language === 'ar' ? 'ملحق' : 'Ext'} {c.originalPoQuantity ? `(${c.originalPoQuantity})` : ''}
+                                                    <span className="px-1.5 py-0.5 rounded text-[8px] font-black uppercase bg-purple-100 text-purple-800 border border-purple-200" title={`Amended / Extended PO (Original Qty: ${origQty || 'N/A'})`}>
+                                                      {language === 'ar' ? 'ملحق' : 'Ext'} {origQty ? `(${origQty})` : ''}
                                                     </span>
                                                   )}
                                                   {c.paidUnreceivedQty > 0 && (
@@ -6123,7 +6125,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                                               </td>
                                               <td className="px-5 py-3 text-center font-mono">
                                                 <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700">
-                                                  {(c.quantity || 0).toLocaleString()}
+                                                  {ordQty.toLocaleString()}
                                                 </span>
                                               </td>
                                               <td className="px-5 py-3 text-end font-mono text-slate-700">
@@ -6139,17 +6141,17 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                                                 {isFull ? (
                                                   <span className="px-2 py-0.5 rounded-full text-[8px] font-black uppercase bg-emerald-50 text-emerald-700 border border-emerald-200 inline-flex items-center gap-1 font-mono">
                                                     <i className="fa-solid fa-check"></i>
-                                                    <span>{recQty.toLocaleString()} / {(c.quantity || 0).toLocaleString()} (100%)</span>
+                                                    <span>{recQty.toLocaleString()} / {ordQty.toLocaleString()} (100%)</span>
                                                   </span>
                                                 ) : isPart ? (
                                                   <span className="px-2 py-0.5 rounded-full text-[8px] font-black uppercase bg-amber-50 text-amber-700 border border-amber-200 inline-flex items-center gap-1 font-mono">
                                                     <i className="fa-solid fa-clock"></i>
-                                                    <span>{recQty.toLocaleString()} / {(c.quantity || 0).toLocaleString()} ({Math.round((recQty / (c.quantity || 1)) * 100)}%)</span>
+                                                    <span>{recQty.toLocaleString()} / {ordQty.toLocaleString()} ({ordQty ? Math.round((recQty / ordQty) * 100) : 0}%)</span>
                                                   </span>
                                                 ) : (
                                                   <span className="px-2 py-0.5 rounded-full text-[8px] font-black uppercase bg-slate-100 text-slate-500 border border-slate-200 inline-flex items-center gap-1 font-mono">
                                                     <i className="fa-solid fa-hourglass-start"></i>
-                                                    <span>0 / {(c.quantity || 0).toLocaleString()} (0%)</span>
+                                                    <span>0 / {ordQty.toLocaleString()} (0%)</span>
                                                   </span>
                                                 )}
                                               </td>
@@ -6195,7 +6197,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                                               </div>
                                               <div>
                                                 <div className="font-mono font-black text-slate-800">
-                                                  {(p.allocatedToThisPo || p.amount || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} {language === 'ar' ? 'ج.م' : 'L.E.'}
+                                                  {(numOf(p.allocatedToThisPo) || numOf(p.amount)).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} {language === 'ar' ? 'ج.م' : 'L.E.'}
                                                 </div>
                                                 <div className="text-[9px] text-slate-400">
                                                   {new Date(p.date).toLocaleDateString()} • {language === 'ar' ? 'المرجع:' : 'Ref:'} {p.memo || (language === 'ar' ? 'سداد مورد' : 'Supplier Payment')} • {language === 'ar' ? 'المستخدم:' : 'User:'} {p.user || (language === 'ar' ? 'النظام' : 'System')}
