@@ -3649,15 +3649,25 @@ const compStopsCap = (c) => compIsObj(c) && Boolean(c.allocatedFromStockOrderId 
 const tradingLineKeepsOnlyFirst = (order, item) => Boolean(order && item) && item.productionType === 'TRADING' && !order.blanketOrder &&
     !order.rolledBackToLogged && Array.isArray(item.components) &&
     !item.components.some(compStopsCap);
-const storedCompCheck = (snapshot, item) => {
+// ERP-COMPKEEP fourth round (supervisor ruling 2026-12-04): entries are protected only on a line that, as STORED before the
+// request, was already one the single-mirror cap applies to. Same test as the cap, on the stored order and the stored line:
+// order not rolled back to LOGGED and not blanket; line TRADING (no type counts as TRADING, as in the cap); no entry that
+// stops the cap (stock allocation, PO extension part, stock part, stock-order entry). A line that was blanket, not TRADING,
+// held such an entry, or was new before the request, and is capped in this request, ends exactly as on 97c828a (this also
+// covers the third-round rule: a request that takes away a line's last stock allocation).
+const storedLineIsCapped = (sOrder, sIt) => !sOrder.rolledBackToLogged && !sOrder.blanketOrder &&
+    (sIt.productionType || 'TRADING') === 'TRADING' && Array.isArray(sIt.components) && !sIt.components.some(compStopsCap);
+const storedCompCheck = (snapshot, item, order = null) => {
     if (!snapshot || typeof snapshot !== 'object' || !item || typeof item !== 'object') return null;
-    const sIt = (Array.isArray(snapshot.items) ? snapshot.items : []).find(i => i && typeof i === 'object' && i.id === item.id);
-    if (!sIt) return null;
-    // ERP-COMPKEEP third round (supervisor ruling 2026-12-04): the request took away the line's last stock allocation (every
-    // entry that stops the cap): the protection does not apply, the line is capped exactly as on 97c828a.
-    if (Array.isArray(sIt.components) && sIt.components.some(compStopsCap) &&
-        !(Array.isArray(item.components) ? item.components : []).some(compStopsCap)) return null;
-    const sComps = Array.isArray(sIt.components) ? sIt.components : [];
+    const sameId = (i) => i && typeof i === 'object' && i.id === item.id;
+    // Only entries the SAME stored line held: a line id that two lines carry (stored, or in the request, e.g. a line given the
+    // id of another line) names no single stored line, so nothing is protected on it (base result).
+    const sLines = (Array.isArray(snapshot.items) ? snapshot.items : []).filter(sameId);
+    if (sLines.length !== 1) return null;
+    if (order && Array.isArray(order.items) && order.items.filter(sameId).length !== 1) return null;
+    const sIt = sLines[0];
+    if (!storedLineIsCapped(snapshot, sIt)) return null;
+    const sComps = sIt.components;
     // ERP-COMPKEEP gaps (G2): each stored id stands for ONE entry, so an entry this request added with an id the line already
     // held is not "stored" (the cap trims it as on base).
     const idCount = new Map();
@@ -3843,7 +3853,7 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
                         const hasStockAllocations = item.components.some(c => c.allocatedFromStockOrderId || c.isExtension || c.splitFromExtensionPo || c.source === 'STOCK' || c.forStock || c.status === 'ORDERED_FOR_STOCK');
                         if (!hasStockAllocations && item.components.length > 1) {
                             // ERP-COMPKEEP: keep the first entry and every entry the line held before this request.
-                            const wasStored = storedCompCheck(compKeepBase, item);
+                            const wasStored = storedCompCheck(compKeepBase, item, order);
                             // every entry, the first too, is checked in order so each stored id / id-less slot is used once (G2)
                             item.components = wasStored ? item.components.filter((c, i) => { const s = wasStored(c); return i === 0 || s; }) : [item.components[0]];
                         }
