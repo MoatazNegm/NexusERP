@@ -6094,6 +6094,10 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                                           const recQty = numOf(c.receivedQty);
                                           const isFull = recQty >= ordQty && ordQty > 0;
                                           const isPart = recQty > 0 && !isFull;
+                                          // part percent: stored quantity 0 or none divides by 1, as before the unreadable-figure rule (allocating all of a received
+                                          // stock part leaves quantity 0, received 5: 500%); a stored quantity that cannot be read, or a result that is not finite, shows 0%
+                                          const partPctRaw = ordQty || !c.quantity ? Math.round((recQty / (ordQty || 1)) * 100) : 0;
+                                          const partPct = Number.isFinite(partPctRaw) ? partPctRaw : 0;
 
                                           return (
                                             <tr key={c.id || cIdx} className="hover:bg-slate-50/70 transition-colors">
@@ -6146,7 +6150,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                                                 ) : isPart ? (
                                                   <span className="px-2 py-0.5 rounded-full text-[8px] font-black uppercase bg-amber-50 text-amber-700 border border-amber-200 inline-flex items-center gap-1 font-mono">
                                                     <i className="fa-solid fa-clock"></i>
-                                                    <span>{recQty.toLocaleString()} / {ordQty.toLocaleString()} ({ordQty ? Math.round((recQty / ordQty) * 100) : 0}%)</span>
+                                                    <span>{recQty.toLocaleString()} / {ordQty.toLocaleString()} ({partPct}%)</span>
                                                   </span>
                                                 ) : (
                                                   <span className="px-2 py-0.5 rounded-full text-[8px] font-black uppercase bg-slate-100 text-slate-500 border border-slate-200 inline-flex items-center gap-1 font-mono">
