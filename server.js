@@ -58,7 +58,7 @@ import { settingsSecretsWrapJson, prepareSettingsSave } from './shared/settingsS
 import { UNASSIGNED_MONEY_ACCOUNT, UNASSIGNED_LABEL, moneyAccountsOf, findMoneyAccount, isMoneyAccountLabel, moneyAccountMovements, computeTreasuryReport, lowestBalanceFrom } from './shared/moneyAccounts.js'; // R36 B3
 import { countsAsReportCost } from './shared/reportCost.js';
 import { orderCustomerKey, orderRefKey, duplicateOrderOf, whitespaceDuplicateOrderOf, duplicateOrderRefusal, CUSTOMER_REQUIRED, CUSTOMER_REQUIRED_AR, orderCustomerMissing } from './shared/orderInput.js'; // R38 B9
-import { computeReceivables, computePayables, orderPaidInLE, orderReceivableLE, closedContractCoverage, orderCommitmentGrossAP, orderWhtAmountAP, orderFxAP } from './shared/arap.js';
+import { computeReceivables, computePayables, orderPaidInLE, orderReceivableLE, closedContractCoverage, orderCommitmentGrossAP, orderWhtAmountAP, orderFxAP, figAP, compTaxPctAP } from './shared/arap.js';
 import { isInternalStockOrder, isInternalStockMoneyOrder, isRenamedStockOrder, orderPaymentsLE, isRealizedSale, ownLinesAreSales, paymentLE, blanketRootOf, callOffsOfBlanket, trimRef, resolveBlanketLink, blanketLinkRefusal, blanketLinkMap, isRejectedStatus, sameCustomerName } from './shared/orderMoney.js';
 import { S3Client, ListBucketsCommand, CreateBucketCommand, PutObjectCommand } from '@aws-sdk/client-s3';
 
@@ -8101,7 +8101,9 @@ const finVatBase = (db) => {
             oOut += lineNet * ((it.taxPercent !== undefined ? it.taxPercent : 14) / 100);
             // R34 round 7 (validator 6, defect 6): the BoM of a closed blanket contract's own lines is no realized cost either (its
             // call-offs carry the real components), so no input VAT is taken from it.
-            if (salesLines) (it.components || []).forEach(c => { oIn += ((c.quantity || 0) * (c.unitCost || 0)) * ((c.taxPercent !== undefined ? c.taxPercent : 0) / 100); });
+            // odd-tax fix: shared/arap.js compTaxPctAP (missing = 14, null = 0 as before, unreadable = 0) and figAP (unreadable figure = 0), so one odd
+            // component no longer turns the TAXES figure into NaN (dashboard 0.00); for every number the app stores the figure is unchanged
+            if (salesLines) (it.components || []).forEach(c => { oIn += (figAP(c.quantity) * figAP(c.unitCost)) * (compTaxPctAP(c, 0) / 100); });
         });
         // R34 round 4 (validator 3, D3): the output VAT of a foreign-currency order is converted at the order rate (prices are in the
         // order currency); procurement costs and their input VAT are already in L.E. (ruling R22 C23), they are not converted.
@@ -9384,11 +9386,11 @@ const computeStatement = (db, kind, id, from, to, tzMin) => {
             comps.forEach(comp => {
                 if (!comp || comp.supplierId !== sup.id) return;
                 if (!(comp.source === 'PROCUREMENT' || comp.source === 'CONSUMED') || STMT_EXCLUDED_COMP.includes(comp.status)) return;
-                const tax = comp.taxPercent !== undefined && comp.taxPercent !== null ? Number(comp.taxPercent) : 14;
-                const qty = (comp.quantity || 0) + (comp.allocatedQty || 0);
+                const tax = compTaxPctAP(comp, 14); // odd-tax fix: unreadable percent = 0 (was NaN); missing and null 14 as before
+                const qty = figAP(comp.quantity) + figAP(comp.allocatedQty); // odd-tax fix: added as numbers, never joined as text
                 compIds.add(comp.id);
-                add(comp.procurementStartedAt || comp.statusUpdatedAt || o.orderDate || '', qty * (comp.unitCost || 0) * (1 + tax / 100),
-                    `Supplier PO ${comp.poNumber || ''} - ${comp.description || comp.name || 'item'} (${qty} x ${Number(comp.unitCost || 0).toFixed(2)} + VAT ${tax}%) - order ${o.internalOrderNumber || o.id}`, comp.id, { kind: 'PO' });
+                add(comp.procurementStartedAt || comp.statusUpdatedAt || o.orderDate || '', qty * figAP(comp.unitCost) * (1 + tax / 100),
+                    `Supplier PO ${comp.poNumber || ''} - ${comp.description || comp.name || 'item'} (${qty} x ${figAP(comp.unitCost).toFixed(2)} + VAT ${tax}%) - order ${o.internalOrderNumber || o.id}`, comp.id, { kind: 'PO' });
             });
         });
         sps.forEach(sp => {
@@ -15432,13 +15434,14 @@ app.get('/api/v1/supplier-ledger/:supplierId', (req, res) => {
                     if (matchesSupplier && (comp.source === 'PROCUREMENT' || comp.source === 'CONSUMED') &&
                         !['CANCELLED', 'NEW', 'PENDING_OFFER', 'RFP_SENT', 'AWARDED'].includes(comp.status)) {
                         // R21: the supplier ledger is on the GROSS basis (net + tax), because suppliers are paid gross.
-                        const ledgerTaxMul = 1 + ((comp.taxPercent !== undefined && comp.taxPercent !== null ? Number(comp.taxPercent) : 14) / 100);
-                        const grossUnitCost = (comp.unitCost || 0) * ledgerTaxMul;
+                        // odd-tax fix: shared/arap.js readings (unreadable percent or figure = 0, never NaN or joined text); missing and null percent 14 as before
+                        const ledgerTaxMul = 1 + (compTaxPctAP(comp, 14) / 100);
+                        const grossUnitCost = figAP(comp.unitCost) * ledgerTaxMul;
                         // The quantity allocated away to another order is still owed to / received from the supplier.
-                        const ledgerQty = (comp.quantity || 0) + (comp.allocatedQty || 0);
+                        const ledgerQty = figAP(comp.quantity) + figAP(comp.allocatedQty);
                         const totalCost = ledgerQty * grossUnitCost;
-                        const receivedQty = (comp.receivedQty || 0) + (comp.releasedToStockQty || 0);
-                        const deliveredValue = (comp.receivedValueNet !== undefined && comp.receivedValueNet !== null) ? comp.receivedValueNet * ledgerTaxMul : receivedQty * grossUnitCost;
+                        const receivedQty = figAP(comp.receivedQty) + figAP(comp.releasedToStockQty);
+                        const deliveredValue = (comp.receivedValueNet !== undefined && comp.receivedValueNet !== null) ? figAP(comp.receivedValueNet) * ledgerTaxMul : receivedQty * grossUnitCost;
                         const pendingQty = Math.max(0, ledgerQty - receivedQty);
                         const pendingValue = pendingQty * grossUnitCost;
 
@@ -15475,7 +15478,7 @@ app.get('/api/v1/supplier-ledger/:supplierId', (req, res) => {
             const matchesSupplier = isAll || selectedIds.includes(payment.supplierId);
             if (matchesSupplier) {
                 (payment.allocations || []).forEach(alloc => {
-                    allocatedPerComponent[alloc.componentId] = (allocatedPerComponent[alloc.componentId] || 0) + alloc.amount;
+                    allocatedPerComponent[alloc.componentId] = (allocatedPerComponent[alloc.componentId] || 0) + figAP(alloc.amount); // odd-tax fix: never joined as text
                 });
             }
         });
@@ -15493,7 +15496,7 @@ app.get('/api/v1/supplier-ledger/:supplierId', (req, res) => {
         const totalCommitted = components.reduce((s, c) => s + c.totalCost, 0);
         const totalDelivered = components.reduce((s, c) => s + c.deliveredValue, 0);
         const totalPending = components.reduce((s, c) => s + c.pendingValue, 0);
-        const totalPaid = payments.reduce((s, p) => s + p.amount, 0);
+        const totalPaid = payments.reduce((s, p) => s + figAP(p.amount), 0); // odd-tax fix: a text payment is added as a number (was joined: "30012")
         const balance = totalDelivered - totalPaid;
         const overallBalance = totalCommitted - totalPaid;
 

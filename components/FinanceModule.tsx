@@ -5,7 +5,7 @@ import { CustomerOrder, Customer, Supplier, OrderStatus, AppConfig, User, getIte
 import { getItemEffectiveQty, getOrderConversionRate, getOrderCurrency, getStatusLimitHours, getTechReviewStartTime, getOrderPoType, getPoTypeConfig, safeHtml2Canvas, getOrderHoldInfo, einvoiceHref, plainText, objList, orderView, lowerText, asList, isObj, numOf } from '../utils';
 import { isMarginBreach } from '../shared/margin';
 import { computeCashBank } from '../shared/cashBank';
-import { computeReceivables, computePayables, orderPaidInAP, orderPaidInLE, orderWhtAmountAP, orderFxAP, keptDeliveredPoCostByOrder } from '../shared/arap';
+import { computeReceivables, computePayables, orderPaidInAP, orderPaidInLE, orderWhtAmountAP, orderFxAP, keptDeliveredPoCostByOrder, compTaxPctAP } from '../shared/arap';
 import { paymentLE, orderPaymentsLE, isRealizedSale, ownLinesAreSales, isInternalStockOrder, isRenamedStockOrder } from '../shared/orderMoney';
 import { STATUS_CONFIG, getDynamicOrderStatusStyle } from '../constants';
 import { useLanguage, LanguageProvider } from '../contexts/LanguageContext';
@@ -47,6 +47,16 @@ const compStatusRank = rankBy([
 const customerAccountStatusRank = rankBy(['ar_due', 'credit_balance', 'settled', 'no_orders']);
 // Supplier AP badge: Payment Due, In Production (committed), Overpaid, Settled, No Orders.
 const supplierApStatusRank = rankBy(['payment_due', 'committed', 'overpaid', 'settled', 'no_orders']);
+
+// odd-tax fix (point b): the percent named in a "Tax (14%)" / "Input VAT (14%)" label is the percent the figures under it really use.
+// rates = the percents applied to the rows counted there. No rows, or every row at 14: "14%" (the label reads exactly as before); one
+// other percent: that percent ("5%"); several: the distinct percents, lowest first ("0% / 14%"), at most three, else "mixed" in words.
+const pctLabel = (rates: Iterable<number>, ar: boolean): string => {
+  const set = Array.from(new Set(Array.from(rates).map(r => Math.round(r * 100) / 100))).sort((a, b) => a - b);
+  if (set.length === 0 || (set.length === 1 && set[0] === 14)) return '14%';
+  if (set.length <= 3) return set.map(r => `${r.toLocaleString('en-US')}%`).join(' / ');
+  return ar ? 'نسب مختلفة' : 'mixed %';
+};
 
 // Converts SVG data URL to PNG data URL for html2canvas compatibility
 const rasterizeLogo = (logoDataUrl: string): Promise<string> => {
@@ -844,17 +854,19 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
       const salesLines = ownLinesAreSales(o);
 
       (o.items || []).forEach(it => {
-        const lineNet = salesLines ? getItemEffectiveQty(it) * (it.pricePerUnit || 0) : 0;
+        // odd-tax fix (Ledger tab): figures through numOf and the component percent through compTaxPctAP, the same readings as the
+        // server VAT (finance position) and the AP figures, so one odd figure no longer turns the balance sheet into NaN
+        const lineNet = salesLines ? numOf(getItemEffectiveQty(it)) * numOf(it.pricePerUnit) : 0;
         netRevenue += lineNet;
-        const itTax = it.taxPercent !== undefined ? it.taxPercent : 14;
+        const itTax = it.taxPercent !== undefined ? numOf(it.taxPercent) : 14;
         orderOutputTax += lineNet * (itTax / 100);
 
         // R34 round 7 (validator 6, defect 6): the BoM of a closed blanket contract's own lines is no realized cost (its call-offs carry
         // the real components), the same rule as the server VAT: no cost, no input VAT from it.
         if (salesLines) (it.components || []).forEach(c => {
-          const cNet = (c.quantity || 0) * (c.unitCost || 0);
+          const cNet = numOf(c.quantity) * numOf(c.unitCost);
           netCost += cNet;
-          const cTax = c.taxPercent !== undefined ? c.taxPercent : 0;
+          const cTax = compTaxPctAP(c, 0);
           orderInputTax += cNet * (cTax / 100);
         });
       });
@@ -922,8 +934,8 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
       // R34 round 5 (validator 4, item 5, ruling C23): procurement costs are already in L.E.; no rate multiplication
       (o.items || []).forEach(it => {
         (it.components || []).forEach(c => {
-          const cNet = (c.quantity || 0) * (c.unitCost || 0);
-          const cTax = c.taxPercent !== undefined ? c.taxPercent : 0;
+          const cNet = numOf(c.quantity) * numOf(c.unitCost); // odd-tax fix: unreadable figure or percent = 0, missing percent = 14
+          const cTax = compTaxPctAP(c, 0);
           totalSupplierCommitted += (cNet + (cNet * (cTax / 100)));
         });
       });
@@ -1169,9 +1181,10 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
 
   const totals = useMemo(() => {
     return glFiltered.reduce((acc, curr) => {
-      if (curr.type === 'ADDITION') acc.additions += curr.amount;
+      // odd-tax fix: a stored amount is added through numOf (a text amount such as a supplier payment "12" was joined as text: "30012")
+      if (curr.type === 'ADDITION') acc.additions += numOf(curr.amount);
       // R34: opening balances are not cash movements; round 4 (D7): a TRANSFER moves money between accounts, it is no cost
-      else if (curr.type === 'COST' || curr.type === 'REFUND') acc.costs += curr.amount;
+      else if (curr.type === 'COST' || curr.type === 'REFUND') acc.costs += numOf(curr.amount);
       return acc;
     }, { additions: 0, costs: 0 });
   }, [glFiltered]);
@@ -1720,7 +1733,7 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
                   )}
                 </td>
                 <td className="px-8 py-5 text-end font-black text-slate-800 text-sm">
-                  {entry.amount.toLocaleString()} {language === 'ar' ? 'ج.م' : 'L.E.'}
+                  {numOf(entry.amount).toLocaleString()} {language === 'ar' ? 'ج.م' : 'L.E.'}{/* odd-tax fix: an object amount printed "[object Object]" */}
                 </td>
                 <td className="px-8 py-5 text-xs font-bold text-slate-500">
                   {entry.user}
@@ -2361,17 +2374,20 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
     let grossSourcedCost = 0;
 
     order.items.forEach(it => {
-      const lineNet = getItemEffectiveQty(it) * (it.pricePerUnit || 0);
+      // odd-tax fix (Finance Operations order cards and summary): stored figures read through numOf and the component percent through
+      // shared/arap.js compTaxPctAP (missing = 14, the percent the server applies when it records supplier money; null = 0 as before;
+      // unreadable = 0), so one odd figure no longer prints NaN or drops the order from "Committed Supplier AP". Numbers read as before.
+      const lineNet = numOf(getItemEffectiveQty(it)) * numOf(it.pricePerUnit);
       revenue += lineNet;
-      const taxRate = it.taxPercent !== undefined ? it.taxPercent : 14;
+      const taxRate = it.taxPercent !== undefined ? numOf(it.taxPercent) : 14;
       const lineTax = lineNet * (taxRate / 100);
       outputTax += lineTax;
       grossRevenue += lineNet + lineTax;
 
       (it.components || []).forEach(c => {
-        const cNet = (c.quantity || 0) * (c.unitCost || 0);
+        const cNet = numOf(c.quantity) * numOf(c.unitCost);
         cost += cNet;
-        const cTaxRate = c.taxPercent !== undefined ? c.taxPercent : 0;
+        const cTaxRate = compTaxPctAP(c, 0);
         const cTax = cNet * (cTaxRate / 100);
         inputTax += cTax;
         grossSourcedCost += (cNet + cTax);
@@ -2421,7 +2437,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
     // Supplier payments disbursed to this order via allocation
     const supplierPaidForOrder = (supplierPayments || []).reduce((s, sp) => {
       const allocs = (sp.allocations || []).filter((a: any) => a.orderId === order.id || (a.orderNumber && a.orderNumber === order.internalOrderNumber));
-      return s + allocs.reduce((sum: number, a: any) => sum + (a.amount || 0), 0);
+      return s + allocs.reduce((sum: number, a: any) => sum + numOf(a.amount), 0); // odd-tax fix: added as a number, never joined as text
     }, 0);
 
     // Supplier AP (Unpaid supplier obligation for this order)
@@ -2581,7 +2597,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
   }, [customers, orders, getPL]);
 
   const supplierAnalytics = useMemo(() => {
-    const compBySupplier: Record<string, { totalCommitted: number; totalDelivered: number; inputTax: number; compCount: number }> = {};
+    const compBySupplier: Record<string, { totalCommitted: number; totalDelivered: number; inputTax: number; compCount: number; rates?: number[] }> = {};
     (orders || []).forEach(o => {
       (o.items || []).forEach(it => {
         (it.components || []).forEach(c => {
@@ -2591,7 +2607,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
             compBySupplier[sKey] = { totalCommitted: 0, totalDelivered: 0, inputTax: 0, compCount: 0 };
           }
           const net = numOf(c.quantity) * numOf(c.unitCost); // NaN leftovers: an unreadable figure counts as 0
-          const taxRate = c.taxPercent !== undefined ? numOf(c.taxPercent) : 0;
+          const taxRate = compTaxPctAP(c, 0); // odd-tax fix: a missing percent = 14 (was 0 here, 14 in the PO table and the server AP); null 0 as before
           const tax = net * (taxRate / 100);
           const gross = net + tax;
           const recQty = numOf(c.receivedQty);
@@ -2602,6 +2618,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
           compBySupplier[sKey].totalDelivered += delGross;
           compBySupplier[sKey].inputTax += tax;
           compBySupplier[sKey].compCount += 1;
+          (compBySupplier[sKey].rates = compBySupplier[sKey].rates || []).push(taxRate); // odd-tax fix (point b): for the Input VAT header
         });
       });
     });
@@ -2641,6 +2658,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
         overpaid,
         inputTax: cData.inputTax,
         compCount: cData.compCount,
+        rates: cData.rates || [],
         status
       };
     });
@@ -2701,7 +2719,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
           const groupKey = `${o.id}__${sId}__${poNum}`;
 
           const net = numOf(c.quantity) * numOf(c.unitCost); // second gap fix (sweep): text figures read as numbers or 0, never added as text
-          const taxRate = c.taxPercent !== undefined ? numOf(c.taxPercent) : 14;
+          const taxRate = compTaxPctAP(c, 0); // same reading as before (missing 14, null 0, unreadable 0), now from one shared place
           const tax = net * (taxRate / 100);
           const gross = net + tax;
           const recQty = kept ? numOf(c.quantity) : numOf(c.receivedQty);
@@ -2787,7 +2805,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
         let allocSum = 0;
         (sp.allocations || []).forEach(a => {
           if (compIds.has(a.componentId)) {
-            allocSum += (a.amount || 0);
+            allocSum += numOf(a.amount); // odd-tax fix: added as a number, never joined as text
           }
         });
 
@@ -2798,7 +2816,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
             allocatedToThisPo: allocSum
           });
         } else if ((!sp.allocations || sp.allocations.length === 0) && sp.orderId === po.orderId && (sp.poNumber === po.poNumber || po.poNumber === 'N/A')) {
-          paid += (sp.amount || 0);
+          paid += numOf(sp.amount); // odd-tax fix
           matchedPayments.push({
             ...sp,
             allocatedToThisPo: sp.amount
@@ -2820,14 +2838,14 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
         let compPaid = 0;
         (matchedPayments || []).forEach(sp => {
           (sp.allocations || []).forEach((a: any) => {
-            if (a.componentId === c.id) compPaid += (a.amount || 0);
+            if (a.componentId === c.id) compPaid += numOf(a.amount); // odd-tax fix
           });
         });
         if (compPaid === 0 && po.components.length === 1) {
           compPaid = po.paidAmount;
         }
         c.allocatedPaidAmount = Math.round(compPaid * 100) / 100;
-        const grossUnitCost = (c.unitCost || 0) * (1 + ((c.taxRate !== undefined ? c.taxRate : 14) / 100));
+        const grossUnitCost = numOf(c.unitCost) * (1 + ((c.taxRate !== undefined ? c.taxRate : 14) / 100)); // odd-tax fix: object cost = 0
         const paidUnits = grossUnitCost > 0 ? (compPaid / grossUnitCost) : 0;
         c.paidUnits = Math.round(paidUnits * 1000) / 1000;
         const recQty = c.receivedQty || 0;
@@ -2883,6 +2901,9 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
 
   // R36 batch B2: supplier money paid but not yet allocated to a PO (unallocated advances; refunds and corrections already lowered them)
   const supplierUnallocatedTotal = useMemo(() => Math.round((supplierPayments || []).reduce((t: number, p: any) => t + ((p && !p.isRefund && !p.isOpening) ? Math.max(0, Number(p.unallocatedAdvance) || 0) : 0), 0) * 100) / 100, [supplierPayments]);
+  // odd-tax fix (point b): the percents the supplier PO figures use (Input VAT tile: every PO; PO table header: the rows shown)
+  const supplierPoRates = useMemo(() => supplierPOsList.flatMap(po => po.components.map((c: any) => numOf(c.taxRate))), [supplierPOsList]);
+  const shownSupplierPoRates = useMemo(() => filteredSupplierPOs.flatMap(po => po.components.map((c: any) => numOf(c.taxRate))), [filteredSupplierPOs]);
   const supplierPoSummaryMetrics = useMemo(() => {
     return supplierPOsList.reduce((acc, po) => {
       acc.totalCount += 1;
@@ -5626,7 +5647,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
               <div className="text-[9px] font-black uppercase tracking-wider text-purple-700 mb-1 flex items-center justify-between">
                 <div className="flex items-center gap-1.5">
                   <i className="fa-solid fa-receipt text-purple-600"></i>
-                  <span>{language === 'ar' ? 'ضريبة المدخلات (14%)' : 'Input VAT (14%)'}</span>
+                  <span>{language === 'ar' ? `ضريبة المدخلات (${pctLabel(supplierPoRates, true)})` : `Input VAT (${pctLabel(supplierPoRates, false)})`}</span>
                 </div>
                 {supplierMetricFilter === 'vat' && (
                   <span className="w-1.5 h-1.5 rounded-full bg-purple-600 animate-pulse shrink-0"></span>
@@ -5845,7 +5866,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                       <SortTh sorter={fs} table="supplierPOs" col="customerPo" className="px-5 py-3.5 text-start">{language === 'ar' ? 'أمر شراء العميل' : 'Customer PO #'}</SortTh>
                       <SortTh sorter={fs} table="supplierPOs" col="supplierPo" className="px-5 py-3.5 text-start">{language === 'ar' ? 'أمر شراء المورد' : 'Supplier PO #'}</SortTh>
                       <SortTh sorter={fs} table="supplierPOs" col="net" className="px-5 py-3.5 text-end">{language === 'ar' ? 'القيمة (صافي)' : 'Value (Net)'}</SortTh>
-                      <SortTh sorter={fs} table="supplierPOs" col="tax" className="px-5 py-3.5 text-end">{language === 'ar' ? 'الضريبة (14%)' : 'Tax (14%)'}</SortTh>
+                      <SortTh sorter={fs} table="supplierPOs" col="tax" className="px-5 py-3.5 text-end">{language === 'ar' ? `الضريبة (${pctLabel(shownSupplierPoRates, true)})` : `Tax (${pctLabel(shownSupplierPoRates, false)})`}</SortTh>
                       <SortTh sorter={fs} table="supplierPOs" col="gross" className="px-5 py-3.5 text-end">{language === 'ar' ? 'الإجمالي (شامل)' : 'Total (Gross)'}</SortTh>
                       <SortTh sorter={fs} table="supplierPOs" col="receipt" className="px-5 py-3.5 text-center">{language === 'ar' ? 'حالة الاستلام' : 'Receipt Status'}</SortTh>
                       <SortTh sorter={fs} table="supplierPOs" col="paid" className="px-5 py-3.5 text-end">{language === 'ar' ? 'المدفوع / رصيد المورد' : 'Paid / AP Balance'}</SortTh>
@@ -6057,14 +6078,14 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                                           <SortTh sorter={fs} table={`spoComp-${po.id}`} col="unitCost" className="px-5 py-3 text-end">{language === 'ar' ? 'سعر الوحدة' : 'Unit Cost'}</SortTh>
                                           <SortTh sorter={fs} table={`spoComp-${po.id}`} col="qty" className="px-5 py-3 text-center">{language === 'ar' ? 'الكمية المطلوبة' : 'Ordered Qty'}</SortTh>
                                           <SortTh sorter={fs} table={`spoComp-${po.id}`} col="net" className="px-5 py-3 text-end">{language === 'ar' ? 'القيمة الصافية' : 'Net Value'}</SortTh>
-                                          <SortTh sorter={fs} table={`spoComp-${po.id}`} col="tax" className="px-5 py-3 text-end">{language === 'ar' ? 'الضريبة (14%)' : 'Tax (14%)'}</SortTh>
+                                          <SortTh sorter={fs} table={`spoComp-${po.id}`} col="tax" className="px-5 py-3 text-end">{language === 'ar' ? `الضريبة (${pctLabel(po.components.map((c: any) => numOf(c.taxRate)), true)})` : `Tax (${pctLabel(po.components.map((c: any) => numOf(c.taxRate)), false)})`}</SortTh>
                                           <SortTh sorter={fs} table={`spoComp-${po.id}`} col="gross" className="px-5 py-3 text-end">{language === 'ar' ? 'الإجمالي الشامل' : 'Total Gross'}</SortTh>
                                           <SortTh sorter={fs} table={`spoComp-${po.id}`} col="received" className="px-5 py-3 text-center">{language === 'ar' ? 'حالة وكمية الاستلام' : 'Received Status & Qty'}</SortTh>
                                         </tr>
                                       </thead>
                                       <tbody className="divide-y divide-slate-100 font-bold text-slate-700">
                                         {fs.sort(`spoComp-${po.id}`, po.components, {
-                                          description: (c: any) => c.description, parentItem: (c: any) => c.parentItemDesc, unitCost: (c: any) => c.unitCost || 0,
+                                          description: (c: any) => c.description, parentItem: (c: any) => c.parentItemDesc, unitCost: (c: any) => numOf(c.unitCost),
                                           qty: (c: any) => c.quantity || 0, net: (c: any) => c.netCost || 0, tax: (c: any) => c.taxAmount || 0, gross: (c: any) => c.grossCost || 0,
                                           received: (c: any) => (c.quantity ? (c.receivedQty || 0) / c.quantity : 0),
                                         }).map((c: any, cIdx: number) => {
@@ -6098,7 +6119,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                                                 {plainText(c.parentItemDesc) || '-'}
                                               </td>
                                               <td className="px-5 py-3 text-end font-mono text-slate-600">
-                                                {(c.unitCost || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} {language === 'ar' ? 'ج.م' : 'L.E.'}
+                                                {numOf(c.unitCost).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} {language === 'ar' ? 'ج.م' : 'L.E.'}
                                               </td>
                                               <td className="px-5 py-3 text-center font-mono">
                                                 <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700">
@@ -6278,7 +6299,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                           <SortTh sorter={fs} table="apMaster" col="paid" className="px-5 py-3.5 text-end">{language === 'ar' ? 'المدفوع حتى تاريخه' : 'Paid to Date'}</SortTh>
                           <SortTh sorter={fs} table="apMaster" col="fulfilledAP" className="px-5 py-3.5 text-end">{language === 'ar' ? 'مستحق السداد (بضاعة مستلمة)' : 'Fulfilled AP (Due)'}</SortTh>
                           <SortTh sorter={fs} table="apMaster" col="totalAP" className="px-5 py-3.5 text-end">{language === 'ar' ? 'إجمالي رصيد الدائنين' : 'Total Open AP'}</SortTh>
-                          <SortTh sorter={fs} table="apMaster" col="inputVat" className="px-5 py-3.5 text-end">{language === 'ar' ? 'ضريبة المدخلات (14%)' : 'Input VAT (14%)'}</SortTh>
+                          <SortTh sorter={fs} table="apMaster" col="inputVat" className="px-5 py-3.5 text-end">{language === 'ar' ? `ضريبة المدخلات (${pctLabel(supplierAnalytics.flatMap(x => x.rates), true)})` : `Input VAT (${pctLabel(supplierAnalytics.flatMap(x => x.rates), false)})`}</SortTh>
                           <SortTh sorter={fs} table="apMaster" col="status" className="px-4 py-3.5 text-center">{language === 'ar' ? 'الحالة' : 'Status'}</SortTh>
                           <th className="px-6 py-3.5 text-end">{language === 'ar' ? 'الإجراءات' : 'Actions'}</th>
                         </tr>
@@ -6593,7 +6614,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                               <React.Fragment key={p.id}>
                                 <tr className="hover:bg-slate-50/50 transition-colors cursor-pointer" onClick={() => setExpandedPaymentId(expandedPaymentId === p.id ? null : p.id)}>
                                   <td className="px-6 py-4 text-xs font-bold text-slate-600">{new Date(p.date).toLocaleDateString()}</td>
-                                  <td className="px-6 py-4 text-sm font-black text-slate-800">{(p.amount || 0).toLocaleString()} {language === 'ar' ? 'ج.م' : 'L.E.'}</td>
+                                  <td className="px-6 py-4 text-sm font-black text-slate-800">{numOf(p.amount).toLocaleString()} {language === 'ar' ? 'ج.م' : 'L.E.'}</td>
                                   <td className="px-6 py-4 text-xs font-medium text-slate-500 truncate max-w-xs">{p.memo || '-'}</td>
                                   <td className="px-6 py-4 text-xs font-bold text-slate-500 uppercase">{p.user || '-'}</td>
                                   <td className="px-6 py-4 text-end whitespace-nowrap">
@@ -6628,7 +6649,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                                               <tr key={ai} className="hover:bg-slate-50/50 transition-colors text-xs font-bold">
                                                 <td className="px-4 py-3 font-mono text-blue-600 uppercase">{a.orderNumber || '-'}</td>
                                                 <td className="px-4 py-3 text-slate-600">{plainText(a.description)}</td>
-                                                <td className="px-4 py-3 text-end text-slate-800">{a.amount.toLocaleString()} {language === 'ar' ? 'ج.م' : 'L.E.'}</td>
+                                                <td className="px-4 py-3 text-end text-slate-800">{numOf(a.amount).toLocaleString()} {language === 'ar' ? 'ج.م' : 'L.E.'}</td>
                                               </tr>
                                             ))}
                                           </tbody>
@@ -6669,7 +6690,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                           <tbody className="divide-y divide-slate-100">
                             {fs.sort('supLedgerComp', supplierLedger.components, {
                               po: (c: any) => c.poNumber, description: (c: any) => c.description, qty: (c: any) => Number(c.quantity),
-                              unitCost: (c: any) => c.unitCost || 0, total: (c: any) => c.totalCost || 0, delivered: (c: any) => c.deliveredValue || 0,
+                              unitCost: (c: any) => numOf(c.unitCost), total: (c: any) => c.totalCost || 0, delivered: (c: any) => c.deliveredValue || 0,
                               allocated: (c: any) => c.allocatedPayments || 0, balance: (c: any) => (c.totalCost || 0) - (c.allocatedPayments || 0), status: (c: any) => compStatusRank(c.status),
                             }).map((c: any, ci: number) => (
                               <tr key={ci} className="hover:bg-slate-50 transition-colors group">
@@ -6682,7 +6703,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                                   <div className="text-[8px] font-bold text-slate-400 uppercase italic mt-0.5">{plainText(c.supplierName)}</div>
                                 </td>
                                 <td className="px-6 py-4 text-end font-bold text-slate-600">{plainText(c.quantity)}</td>
-                                <td className="px-6 py-4 text-end font-bold text-slate-500 text-xs">{(c.unitCost || 0).toLocaleString()}</td>
+                                <td className="px-6 py-4 text-end font-bold text-slate-500 text-xs">{numOf(c.unitCost).toLocaleString()}</td>
                                 <td className="px-6 py-4 text-end font-black text-slate-800">{(c.totalCost || 0).toLocaleString()}</td>
                                 <td className="px-6 py-4 text-end font-bold text-emerald-600 text-xs">{(c.deliveredValue || 0).toLocaleString()}</td>
                                 <td className="px-6 py-4 text-end font-black text-violet-600 text-xs">{(c.allocatedPayments || 0).toLocaleString()}</td>
@@ -8010,7 +8031,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                                               <SortTh sorter={fs} table={`ordComp-${o.id}`} col="qty" className="px-5 py-2.5 text-center">{language === 'ar' ? 'الكمية' : 'Qty'}</SortTh>
                                               <SortTh sorter={fs} table={`ordComp-${o.id}`} col="unitCost" className="px-5 py-2.5 text-end">{language === 'ar' ? 'سعر الوحدة' : 'Unit Cost'}</SortTh>
                                               <SortTh sorter={fs} table={`ordComp-${o.id}`} col="net" className="px-5 py-2.5 text-end">{language === 'ar' ? 'صافي التكلفة' : 'Net Sourced'}</SortTh>
-                                              <SortTh sorter={fs} table={`ordComp-${o.id}`} col="vat" className="px-5 py-2.5 text-end">{language === 'ar' ? 'ضريبة المدخلات (14%)' : 'Input VAT (14%)'}</SortTh>
+                                              <SortTh sorter={fs} table={`ordComp-${o.id}`} col="vat" className="px-5 py-2.5 text-end">{language === 'ar' ? `ضريبة المدخلات (${pctLabel(orderComponents.map((c: any) => compTaxPctAP(c, 0)), true)})` : `Input VAT (${pctLabel(orderComponents.map((c: any) => compTaxPctAP(c, 0)), false)})`}</SortTh>
                                               <SortTh sorter={fs} table={`ordComp-${o.id}`} col="gross" className="px-5 py-2.5 text-end">{language === 'ar' ? 'إجمالي التكلفة' : 'Gross Sourced'}</SortTh>
                                               <SortTh sorter={fs} table={`ordComp-${o.id}`} col="stage" className="px-5 py-2.5 text-center">{language === 'ar' ? 'المرحلة' : 'Stage'}</SortTh>
                                             </tr>
@@ -8018,14 +8039,14 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                                           <tbody className="divide-y divide-slate-100 font-bold text-slate-700">
                                             {fs.sort(`ordComp-${o.id}`, orderComponents, {
                                               description: (c: any) => c.description, targetItem: (c: any) => c.parentItemDesc, supplier: (c: any) => c.supplierName,
-                                              qty: (c: any) => c.quantity || 0, unitCost: (c: any) => c.unitCost || 0,
-                                              net: (c: any) => (c.quantity || 0) * (c.unitCost || 0),
-                                              vat: (c: any) => (c.quantity || 0) * (c.unitCost || 0) * ((c.taxPercent !== undefined ? c.taxPercent : 0) / 100),
-                                              gross: (c: any) => { const n = (c.quantity || 0) * (c.unitCost || 0); return n + n * ((c.taxPercent !== undefined ? c.taxPercent : 0) / 100); },
+                                              qty: (c: any) => c.quantity || 0, unitCost: (c: any) => numOf(c.unitCost),
+                                              net: (c: any) => numOf(c.quantity) * numOf(c.unitCost),
+                                              vat: (c: any) => numOf(c.quantity) * numOf(c.unitCost) * (compTaxPctAP(c, 0) / 100),
+                                              gross: (c: any) => { const n = numOf(c.quantity) * numOf(c.unitCost); return n + n * (compTaxPctAP(c, 0) / 100); },
                                               stage: () => (pl.isInvoiced ? 1 : 0),
                                             }).map((c, cIdx) => {
                                               const cNet = numOf(c.quantity) * numOf(c.unitCost); // second gap fix (sweep): text figures never shown as NaN
-                                              const cTaxRate = c.taxPercent !== undefined ? numOf(c.taxPercent) : 0;
+                                              const cTaxRate = compTaxPctAP(c, 0); // odd-tax fix: missing = 14 like the order card and the server AP; null 0, unreadable 0
                                               const cTax = cNet * (cTaxRate / 100);
                                               const cGross = cNet + cTax;
                                               return (
@@ -8046,7 +8067,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                                                     {plainText(c.quantity)} {plainText(c.unit)}
                                                   </td>
                                                   <td className="px-5 py-3 text-end font-mono">
-                                                    {(c.unitCost || 0).toLocaleString()}
+                                                    {numOf(c.unitCost).toLocaleString()}
                                                   </td>
                                                   <td className="px-5 py-3 text-end font-mono">
                                                     {cNet.toLocaleString()}

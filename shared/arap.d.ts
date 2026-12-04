@@ -6,3 +6,5 @@ export declare function orderCommitmentGrossAP(order: any): number;
 export declare function orderFxAP(order: any): number;
 export declare function orderPaidInLE(order: any): number;
 export declare function keptDeliveredPoCostByOrder(orders?: any[]): Map<string, number>;
+export declare function figAP(v: unknown): number;
+export declare function compTaxPctAP(comp: any, nullAs: number): number;

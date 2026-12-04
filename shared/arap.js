@@ -11,6 +11,21 @@ import { isInternalStockOrder, orderFxRate, orderPaymentsLE, blanketRootOf, isCl
 
 const REJECTED = 'REJECTED';
 const r2w = x => Math.round((Number(x) + Number.EPSILON) * 100) / 100;
+// Odd stored tax percent fix (branch coder-oddtax): one reading of a stored component figure and of a component's input tax percent,
+// used by the AP figures here, by the server (finance position taxes, supplier ledger, supplier statement) and by Finance screens.
+// figAP: a number stays the same number, numeric text reads as its number, anything else (missing, null, other text, object) reads 0
+// (the odd-data rule of DEVELOPMENT.md, utils.ts numOf). compTaxPctAP: no stored percent (field missing) = 14, the percent the app stores
+// on every component it makes and the one the server applies when it records supplier money (payment allocation, PO cancel / extension,
+// kept PO cap); a stored null keeps each place's own reading (`nullAs`, unchanged: the server itself reads null as 14 in some places and
+// as 0 in others, so no single rule exists for it); any other stored value reads through figAP (an unreadable one counts 0, never NaN).
+// For every value the app writes (a number) both give exactly the stored value, so normal data reads exactly as before.
+export const figAP = (v) => Number(v) || 0;
+export const compTaxPctAP = (comp, nullAs) => {
+    const v = comp ? comp.taxPercent : undefined;
+    if (v === undefined) return 14;
+    if (v === null) return nullAs;
+    return figAP(v);
+};
 const effQtyAP = (item) => {
     const qty = (item && item.alteredQty !== undefined && item.alteredQty !== null) ? item.alteredQty : (item && item.quantity);
     return qty || 1;
@@ -185,8 +200,8 @@ export const keptDeliveredPoCostByOrder = (orders = []) => {
         let v = 0;
         comps.forEach(comp => {
             if (!(comp.source === 'PROCUREMENT' || comp.source === 'CONSUMED') || ['CANCELLED', 'NEW', 'PENDING_OFFER', 'RFP_SENT', 'AWARDED'].includes(comp.status)) return;
-            const mul = 1 + ((comp.taxPercent !== undefined && comp.taxPercent !== null ? Number(comp.taxPercent) : 14) / 100);
-            v += ((comp.quantity || 0) + (comp.allocatedQty || 0)) * (comp.unitCost || 0) * mul;
+            const mul = 1 + (compTaxPctAP(comp, 14) / 100); // odd-tax fix: an unreadable percent or figure counts 0 (was NaN / joined text)
+            v += (figAP(comp.quantity) + figAP(comp.allocatedQty)) * figAP(comp.unitCost) * mul;
         });
         if (v > 0.004) out.set(o.id, r2w(v));
     });
@@ -213,8 +228,8 @@ export const computePayables = (db) => {
         const byOrderSupplier = new Map();
         comps.forEach(comp => {
             if (!(comp.source === 'PROCUREMENT' || comp.source === 'CONSUMED') || ['CANCELLED', 'NEW', 'PENDING_OFFER', 'RFP_SENT', 'AWARDED'].includes(comp.status)) return;
-            const mul = 1 + ((comp.taxPercent !== undefined && comp.taxPercent !== null ? Number(comp.taxPercent) : 14) / 100);
-            const committed = ((comp.quantity || 0) + (comp.allocatedQty || 0)) * (comp.unitCost || 0) * mul;
+            const mul = 1 + (compTaxPctAP(comp, 14) / 100); // odd-tax fix: an unreadable percent or figure counts 0, so one odd row no longer makes the AP total NaN (dashboard 0.00)
+            const committed = (figAP(comp.quantity) + figAP(comp.allocatedQty)) * figAP(comp.unitCost) * mul;
             const k = comp.supplierId || comp.supplierName || '';
             if (!byOrderSupplier.has(k)) byOrderSupplier.set(k, { supplierId: comp.supplierId, supplierName: comp.supplierId ? supName(comp.supplierId) : (comp.supplierName || 'Unknown'), committed: 0, paid: 0 });
             const e = byOrderSupplier.get(k); e.committed += committed; e.paid += Math.min(committed, allocPerComp[comp.id] || 0);
