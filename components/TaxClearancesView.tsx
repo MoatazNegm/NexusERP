@@ -1,6 +1,7 @@
 import React, { useState, useMemo } from 'react';
 import { isInternalStockOrder } from '../shared/orderMoney';
-import { plainText } from '../utils'; // blank page gap fix: a stored line / component description shows as text only
+import { plainText, numOf } from '../utils'; // blank page gap fix: a stored line / component description shows as text only
+import { compTaxPctAP } from '../shared/arap'; // Tax Clearances NaN fix: the same percent reading as the Ledger tab and the server VAT
 import { CustomerOrder, Customer, Supplier, LedgerEntry, OrderStatus } from '../types';
 import { dataService } from '../services/dataService';
 import { MoneyAccountSelect, useMoneyAccounts, moneyAccountMissingText } from './TreasuryBankView'; // R36 B3
@@ -162,11 +163,14 @@ export const TaxClearancesView: React.FC<TaxClearancesViewProps> = ({
       let inputTax = 0;
 
       (o.items || []).forEach(it => {
-        const qty = getItemEffectiveQty(it);
+        // Tax Clearances NaN fix: the unreadable-figure rule (an unreadable figure or percent counts 0, never NaN) and the readings of the
+        // Ledger tab: line percent missing = 14, otherwise numOf (null 0 as before); component percent through compTaxPctAP(c, 0)
+        // (missing = 14 as the app stores on every component it makes, null 0 as before). Numbers read exactly as before.
+        const qty = numOf(getItemEffectiveQty(it));
         const price = Number(it.pricePerUnit) || 0;
         const lineNet = qty * price;
         netRevenue += lineNet;
-        const taxRate = it.taxPercent !== undefined ? Number(it.taxPercent) : 14;
+        const taxRate = it.taxPercent !== undefined ? numOf(it.taxPercent) : 14;
         outputTax += lineNet * (taxRate / 100);
 
         (it.components || []).forEach(c => {
@@ -174,7 +178,7 @@ export const TaxClearancesView: React.FC<TaxClearancesViewProps> = ({
           const cCost = Number(c.unitCost) || 0;
           const cNet = cQty * cCost;
           netCost += cNet;
-          const cTaxRate = c.taxPercent !== undefined ? Number(c.taxPercent) : 0;
+          const cTaxRate = compTaxPctAP(c, 0);
           inputTax += cNet * (cTaxRate / 100);
         });
       });
@@ -1076,9 +1080,9 @@ export const TaxClearancesView: React.FC<TaxClearancesViewProps> = ({
                                 </div>
                                 <div className="space-y-1">
                                   {(co.order.items || []).map((it, iIdx) => {
-                                    const qty = getItemEffectiveQty(it);
+                                    const qty = numOf(getItemEffectiveQty(it)); // Tax Clearances NaN fix: same readings as the table above
                                     const net = qty * (Number(it.pricePerUnit) || 0);
-                                    const rate = it.taxPercent !== undefined ? Number(it.taxPercent) : 14;
+                                    const rate = it.taxPercent !== undefined ? numOf(it.taxPercent) : 14;
                                     const tax = net * (rate / 100);
                                     return (
                                       <div key={iIdx} className="flex justify-between items-center text-[10px] py-1 border-b border-slate-50">
@@ -1102,7 +1106,7 @@ export const TaxClearancesView: React.FC<TaxClearancesViewProps> = ({
                                       const cQty = Number(comp.quantity) || 0;
                                       const cCost = Number(comp.unitCost) || 0;
                                       const cNet = cQty * cCost;
-                                      const cRate = comp.taxPercent !== undefined ? Number(comp.taxPercent) : 0;
+                                      const cRate = compTaxPctAP(comp, 0); // Tax Clearances NaN fix: same reading as the table above
                                       const cTax = cNet * (cRate / 100);
                                       return (
                                         <div key={cIdx} className="flex justify-between items-center text-[10px] py-1 border-b border-slate-50">
@@ -1485,7 +1489,7 @@ export const TaxClearancesView: React.FC<TaxClearancesViewProps> = ({
               <tbody className="divide-y divide-slate-100 bg-white">
                 {tcSort.sort('taxLedger', govTaxPayments, {
                   date: (p: any) => asDate(p.date), receipt: (p: any) => p.receiptNumber, description: (p: any) => p.description,
-                  fromAccount: (p: any) => p.fromAccount || 'Cash/Bank', amount: (p: any) => Number(p.amount),
+                  fromAccount: (p: any) => p.fromAccount || 'Cash/Bank', amount: (p: any) => numOf(p.amount),
                   posSettled: (p: any) => { const al = paymentAllocations.find((a: any) => a.ledgerId === p.id); return al ? al.ordersSettled.length : 0; },
                 }).map((p, idx) => {
                   const alloc = paymentAllocations.find(a => a.ledgerId === p.id);
@@ -1519,7 +1523,7 @@ export const TaxClearancesView: React.FC<TaxClearancesViewProps> = ({
                         </span>
                       </td>
                       <td className="px-3 py-3.5 text-end font-mono font-black text-purple-950 text-sm">
-                        {Number(p.amount).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}{' '}
+                        {numOf(p.amount).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}{' '}
                         <span className="text-xs font-bold">{language === 'ar' ? 'ج.م' : 'L.E.'}</span>
                       </td>
                       <td className="px-3 py-3.5 text-center">
