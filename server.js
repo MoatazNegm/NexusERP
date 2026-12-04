@@ -3687,10 +3687,101 @@ const storedCompCheck = (snapshot, item, order = null) => {
     };
 };
 
+// ERP-ALLOC-REM (supervisor ruling 2026-12-04, NEW allocations only): a link that only the server writes.
+// allocate-stock-component marks the allocation entry it makes (stockAllocMark: { clean }) and writes on the procurement
+// remainder it makes remainderOfAllocation: { allocationId: <id of that allocation>, quantity: <remainder quantity> }.
+// Neither field is ever taken from a request: processedOrderInternal (allocLinkSanitize) gives every entry the value that the
+// SAME stored line held for that id before the request (first entry with that id only) or removes the field; only the entries
+// the allocation route made in this same request keep what it wrote. clean: the line, as stored before that allocation, was a
+// normal TRADING line (not blanket, not rolled back to LOGGED) whose only cap-stopping entries (compStopsCap) were clean marked
+// allocations, so it holds no remainder without a link. A line with any other cap-stopping entry (an allocation without the
+// mark, i.e. all existing data, a PO extension part, a stock part, a stock-order entry) keeps today's behaviour exactly.
+const ALLOC_MARK_F = 'stockAllocMark';
+const REM_LINK_F = 'remainderOfAllocation';
+const allocLinkFresh = new WeakSet(); // entries allocate-stock-component made in the running request (used up once)
+const compAllocMarked = (c) => compIsObj(c) && Boolean(c.allocatedFromStockOrderId) && compIsObj(c[ALLOC_MARK_F]);
+const compRemLinked = (c) => compIsObj(c) && compIsObj(c[REM_LINK_F]) && typeof c[REM_LINK_F].allocationId === 'string' && c[REM_LINK_F].allocationId !== '';
+const allocLineIsNormalTrading = (order, item) => Boolean(order && item) && typeof order === 'object' && typeof item === 'object' &&
+    !order.rolledBackToLogged && !order.blanketOrder && (item.productionType || 'TRADING') === 'TRADING';
+const allocOnlyCleanStops = (comps) => comps.every(c => !compStopsCap(c) || (compAllocMarked(c) && c[ALLOC_MARK_F].clean === true));
+const allocLineIsClean = (order, item) => allocLineIsNormalTrading(order, item) &&
+    (item.components === undefined || item.components === null || (Array.isArray(item.components) && allocOnlyCleanStops(item.components)));
+// A remainder still exactly as the allocation wrote it: same quantity, not yet in procurement (no RFP, award, PO), nothing
+// received or booked to stock, not turned into a stock-order or stock entry. Only such a remainder leaves with its allocation;
+// one that was scaled, edited in quantity, sent out, awarded, ordered or received keeps today's behaviour.
+const remIsPlain = (c) => compRemLinked(c) && c.source === 'PROCUREMENT' && (c.status === 'PENDING_OFFER' || c.status === 'NEW') &&
+    Number.isFinite(Number(c.quantity)) && Number(c.quantity) === Number(c[REM_LINK_F].quantity) &&
+    !c.rfpId && !c.awardId && !c.poNumber && !c.sendPoId && !(Number(c.receivedQty) > 0) && !(Number(c.stockBooked) > 0) && !compStopsCap(c);
+const allocStoredLine = (snapshot, order, item) => {
+    if (!snapshot || typeof snapshot !== 'object' || !item || typeof item !== 'object') return null;
+    const sameId = (i) => i && typeof i === 'object' && i.id === item.id;
+    const sl = (Array.isArray(snapshot.items) ? snapshot.items : []).filter(sameId);
+    if (sl.length !== 1) return null;
+    if (!order || !Array.isArray(order.items) || order.items.filter(sameId).length !== 1) return null;
+    return sl[0];
+};
+const allocLinkSanitize = (snapshot, order, item) => {
+    if (!item || typeof item !== 'object' || !Array.isArray(item.components)) return;
+    const sIt = allocStoredLine(snapshot, order, item);
+    const stored = new Map();
+    if (sIt && Array.isArray(sIt.components)) sIt.components.forEach(c => { if (compHasId(c) && !stored.has(String(c.id))) stored.set(String(c.id), c); });
+    const seen = new Set();
+    item.components.forEach(c => {
+        if (!compIsObj(c)) return;
+        const fresh = allocLinkFresh.has(c);
+        if (fresh) allocLinkFresh.delete(c);
+        const k = compHasId(c) ? String(c.id) : null;
+        const firstOfId = k !== null && !seen.has(k);
+        if (k !== null) seen.add(k);
+        if (fresh && firstOfId && !stored.has(k)) return; // written by allocate-stock-component in this request
+        const s = firstOfId ? stored.get(k) : undefined;
+        [ALLOC_MARK_F, REM_LINK_F].forEach(f => {
+            if (compIsObj(s) && compIsObj(s[f])) { if (c !== s) c[f] = JSON.parse(JSON.stringify(s[f])); }
+            else if (Object.prototype.hasOwnProperty.call(c, f)) delete c[f];
+        });
+    });
+};
+// On a normal TRADING line whose stored cap-stopping entries are all clean marked allocations (at least one): a plain remainder
+// linked to an allocation this request took away leaves with it (never the line's first entry, which the mirror logic uses).
+// Returns the keep test for the single-mirror cap (used only when no cap-stopping entry is left, i.e. the request took away the
+// line's last allocation): the first entry and every entry the stored line held, except remainders linked to an allocation that
+// is no longer on the line (those leave as on 97c828a). null: today's behaviour.
+const allocLinkPlan = (snapshot, order, item) => {
+    if (!allocLineIsNormalTrading(order, item) || !Array.isArray(item.components)) return null;
+    const sIt = allocStoredLine(snapshot, order, item);
+    if (!sIt || !allocLineIsNormalTrading(snapshot, sIt) || !Array.isArray(sIt.components)) return null;
+    const sAllocs = sIt.components.filter(compAllocMarked);
+    if (!sAllocs.length || !allocOnlyCleanStops(sIt.components)) return null;
+    const alive = new Set(item.components.filter(c => compAllocMarked(c) && compHasId(c)).map(c => String(c.id)));
+    const gone = new Set(sAllocs.filter(c => compHasId(c) && !alive.has(String(c.id))).map(c => String(c.id)));
+    if (gone.size) {
+        const first = item.components[0];
+        item.components = item.components.filter(c => c === first || !(remIsPlain(c) && gone.has(c[REM_LINK_F].allocationId)));
+    }
+    const idCount = new Map();
+    let idless = 0;
+    sIt.components.forEach(c => { if (compHasId(c)) idCount.set(String(c.id), (idCount.get(String(c.id)) || 0) + 1); else idless += 1; });
+    // every stored id that a linked remainder carries (a copy saved under the same id, without the link, goes with it)
+    const remIds = new Map();
+    sIt.components.forEach(c => { if (compRemLinked(c) && compHasId(c) && !remIds.has(String(c.id))) remIds.set(String(c.id), c[REM_LINK_F].allocationId); });
+    return (c) => {
+        const linkedOut = (compRemLinked(c) && !alive.has(c[REM_LINK_F].allocationId)) ||
+            (compHasId(c) && remIds.has(String(c.id)) && !alive.has(remIds.get(String(c.id))));
+        let st = false;
+        if (compHasId(c)) {
+            const k = String(c.id);
+            const n = idCount.get(k) || 0;
+            if (n > 0) { idCount.set(k, n - 1); st = true; }
+        } else if (idless > 0) { idless -= 1; st = true; }
+        return st && !linkedOut;
+    };
+};
+
 const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipStatusEval = false, keepSnapshot = null) => {
     // ERP-COMPKEEP: the order as it was before this request (a separate copy); callers that pass the same object as
     // oldOrder give that copy as keepSnapshot instead.
     const compKeepBase = keepSnapshot || (oldOrder && oldOrder !== order ? oldOrder : null);
+    const allocLinkKeep = new Map(); // ERP-ALLOC-REM: per line, the keep test for the single-mirror cap
     // 1. Ensure basic structures
     if (!order.logs) order.logs = [];
     if (!order.items) order.items = [];
@@ -3723,6 +3814,9 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
         if (!item.orderNumber && order.internalOrderNumber) item.orderNumber = `${order.internalOrderNumber}-${idx + 1}`;
         if (!item.logs) item.logs = [];
         if (!item.components) item.components = [];
+        // ERP-ALLOC-REM: link fields only as the server wrote them; a plain remainder leaves with its allocation.
+        allocLinkSanitize(compKeepBase, order, item);
+        { const allocKeep = allocLinkPlan(compKeepBase, order, item); if (allocKeep) allocLinkKeep.set(item, allocKeep); }
 
         // Normalize quantity: blank, null, undefined, NaN, or <= 0 becomes 1
         const qtyNum = Number(item.quantity);
@@ -3854,7 +3948,8 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
                         const hasStockAllocations = item.components.some(c => c.allocatedFromStockOrderId || c.isExtension || c.splitFromExtensionPo || c.source === 'STOCK' || c.forStock || c.status === 'ORDERED_FOR_STOCK');
                         if (!hasStockAllocations && item.components.length > 1) {
                             // ERP-COMPKEEP: keep the first entry and every entry the line held before this request.
-                            const wasStored = storedCompCheck(compKeepBase, item, order);
+                            // ERP-ALLOC-REM: a line whose last (linked) allocation this request took away keeps its other entries.
+                            const wasStored = storedCompCheck(compKeepBase, item, order) || allocLinkKeep.get(item) || null;
                             // every entry, the first too, is checked in order so each stored id / id-less slot is used once (G2)
                             item.components = wasStored ? item.components.filter((c, i) => { const s = wasStored(c); return i === 0 || s; }) : [item.components[0]];
                         }
@@ -13226,6 +13321,8 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 reconcileInventory(oldStockOrder, stockOrder, db);
                 db.orders[stockOrderIdx] = stockOrder;
 
+                // ERP-ALLOC-REM: can every entry of the line, as stored before this allocation, be told apart by the link?
+                const allocLineClean = allocLineIsClean(order, targetItem);
                 // 2. Prepare component on target order item
                 if (!targetItem.components) targetItem.components = [];
 
@@ -13267,6 +13364,8 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     allocatedFromStockCompId: stockComp.id,
                     allocatedFromStockItemId: foundStockItem.id
                 };
+                newComp[ALLOC_MARK_F] = { clean: allocLineClean }; // ERP-ALLOC-REM: server-written mark
+                allocLinkFresh.add(newComp);
                 targetItem.components.push(newComp);
 
                 // 3. If remainder requested beyond available stock, add remainder procurement component
@@ -13293,6 +13392,8 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                         contractDuration: payload.contractDuration,
                         scopeOfWork: payload.scopeOfWork
                     };
+                    remainderComp[REM_LINK_F] = { allocationId: newCompId, quantity: remainderQty }; // ERP-ALLOC-REM: server-written link
+                    allocLinkFresh.add(remainderComp);
                     targetItem.components.push(remainderComp);
                 }
 
