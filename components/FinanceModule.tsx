@@ -22,7 +22,7 @@ import { printReport, exportReportExcel, ReportMeta, ReportTable, fileStamp, sta
 import { computeOperationsLog, filterOperations, opsDay, OPS_TYPES, OPS_TYPE_LABELS, OPS_DIRECTION_LABELS } from '../shared/operationsLog';
 import { voidRefusalText } from '../shared/refusalAr';
 import { ledgerRowSource, ledgerReverseRefusal, correctionText } from '../shared/ledgerCorrection'; // R36 batch B2
-import { customerCreditTotal, walletAccountsIndex, walletDataFingerprint, spendableWalletCredit, customerProjectWallet, customerMoneyReceivedLE, walletCreditInOrderCurrency, walletPayBooking, walletRateKey, isBlanketLinkedOrder, isRealProjectName, GENERAL_WALLET_KEY, WalletAccountsIndex } from '../shared/walletView'; // R38 B7
+import { isWalletAccountLabel, isWalletOnlyLedgerEntry, customerCreditTotal, walletAccountsIndex, walletDataFingerprint, spendableWalletCredit, customerProjectWallet, customerMoneyReceivedLE, walletCreditInOrderCurrency, walletPayBooking, walletRateKey, isBlanketLinkedOrder, isRealProjectName, GENERAL_WALLET_KEY, WalletAccountsIndex } from '../shared/walletView'; // R38 B7
 
 // v1.0001245: status columns sort by the rank of the shown label (workflow order), not by the raw code text.
 // Unknown codes go after the known ones; an empty status stays last (sortRows keeps empty values last).
@@ -1043,6 +1043,8 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
     // 1. Manual entries
     entries.forEach(e => {
       if (e.id?.startsWith('sp_ledg_') || e.category === 'Supplier Payment') return;
+      // Wallet use (user order 2026-12-05): a move only between wallet accounts (no cash box or bank) is not a ledger row
+      if (isWalletOnlyLedgerEntry(e)) return;
       const fromGroup = getAccountGroup(e.fromAccount || e.category, config);
       const toGroup = getAccountGroup(e.toAccount, config);
       const maId = ledgerRowMoneyAccount(maList, e, linksR39);
@@ -1078,6 +1080,9 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
         if (p.receiptNumber && ledgerReceipts.has(String(p.receiptNumber))) return;
         if ((p as any).transfer && (p as any).memo && ledgerTransferNotes.has(String((p as any).memo))) return;
         const isTransferP = Boolean((p as any).transfer) || Boolean((p as any).fromWallet);
+        // Wallet use (user order 2026-12-05): a pay-from-wallet or an account transfer moved money only between wallets (it was
+        // listed as a TRANSFER, never counted); the cash it came from is on its own row, so it is no ledger row
+        if (isTransferP) return;
         all.push({
           id: `cust_${o.id}_${idx}`,
           date: p.date,
@@ -1162,7 +1167,9 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
   const glAccountOptions = useMemo(() => {
     const set = new Set<string>();
     (ledgerAccounts || []).forEach(a => { const v = String(a || '').trim(); if (v) set.add(v); });
-    unifiedEntries.forEach(e => { [e.fromAccount || e.category, e.toAccount].forEach((v: any) => { const x = String(v || '').trim(); if (x) set.add(x); }); });
+    // Wallet use (user order 2026-12-05): wallet accounts (Customer X / Self, / PO n, / Project p; Supplier X / Advance, / PO n)
+    // are not real accounts, so they are not offered in the account filter
+    unifiedEntries.forEach(e => { [e.fromAccount || e.category, e.toAccount].forEach((v: any) => { const x = String(v || '').trim(); if (x && !isWalletAccountLabel(x)) set.add(x); }); });
     return Array.from(set).sort((a, b) => a.localeCompare(b));
   }, [unifiedEntries, ledgerAccounts]);
   const glFiltered = useMemo(() => filteredEntries.filter(e => {
@@ -9738,7 +9745,30 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                       ? <div data-testid="wallet-tick-cleared" className="text-[9px] text-rose-700 font-bold">{walletTickNote}</div>
                       : null;
 
-                    if (totalCustomerWallet <= 0) return tickNote;
+                    // Wallet use (user order 2026-12-05): the wallet section stays in the window also when the customer has no wallet
+                    // credit for this order (once the Account Status rows are in), so the user always finds it; nothing can be applied
+                    // then (no tick). Money paid on orders is not wallet credit (R39), money of another project is not offered here.
+                    if (totalCustomerWallet <= 0) {
+                      if (!wv.loaded) return tickNote;
+                      return (
+                        <div data-testid="wallet-credit-none" className="p-3.5 bg-slate-50 rounded-2xl border border-slate-200 flex items-center gap-2.5">
+                          <div className="w-8 h-8 rounded-xl bg-slate-100 text-slate-500 flex items-center justify-center font-bold">
+                            <i className="fa-solid fa-wallet"></i>
+                          </div>
+                          <div>
+                            <div className="text-xs font-black text-slate-700">
+                              {language === 'ar' ? 'محفظة العميل: لا يوجد رصيد متاح لهذا الأمر' : 'Customer wallet: no credit available for this order'}
+                            </div>
+                            <div className="text-[10px] text-slate-500 font-bold">
+                              {language === 'ar'
+                                ? `المحفظة العامة: 0${isRealProjectName(projName) ? ` + مشروع ${projName}: 0` : ''} ج.م. المبالغ المدفوعة على الأوامر تُحسب على أوامرها فقط ولا تُعد رصيد محفظة.`
+                                : `General wallet: 0${isRealProjectName(projName) ? ` + project ${projName}: 0` : ''} L.E. Money paid on orders counts only on its own order and is not wallet credit.`}
+                            </div>
+                            {tickNote}
+                          </div>
+                        </div>
+                      );
+                    }
 
                     const leCurr = language === 'ar' ? 'ج.م' : 'L.E.';
                     const fmt2 = (x: number) => x.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -9864,7 +9894,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                       const cashR = paymentCashPart(paymentOrder, typedR, useCustomerWallet);
                       if (useCustomerWallet && typedR > 0 && cashR <= 0.004) return (
                         <div data-testid="payment-money-account-none" className="text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2">
-                          {language === 'ar' ? 'الدفعة مأخوذة بالكامل من المحفظة: لا تدخل نقدية، فلا يلزم اختيار خزينة أو بنك.' : 'Taken fully from the wallet: no cash comes in, so no cash box or bank is needed.'}
+                          {language === 'ar' ? 'الدفعة مأخوذة بالكامل من المحفظة: لا تدخل نقدية، فلا يلزم اختيار خزينة أو بنك، ولا يتغير رصيد أي خزينة أو بنك ولا يُضاف قيد في دفتر الأستاذ (المبلغ سُجِّل عند استلامه أول مرة).' : 'Taken fully from the wallet: no cash comes in, so no cash box or bank is needed; no cash box or bank balance changes and no ledger row is added (the money was recorded when it first came in).'}
                         </div>
                       );
                       return (
@@ -9872,7 +9902,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                           <MoneyAccountSelect value={payMoneyAccount} onChange={setPayMoneyAccount} direction="in" testId="payment-money-account" />
                           {useCustomerWallet && cashR > 0.004 && (
                             <div data-testid="payment-money-account-cashpart" className="text-[10px] font-bold text-amber-700">
-                              {language === 'ar' ? `الجزء النقدي ${cashR.toLocaleString()} ${displayCurr} (فوق رصيد المحفظة): اختر الخزينة أو البنك الذي استلمه.` : `Cash part ${cashR.toLocaleString()} ${displayCurr} (above the wallet credit): choose the cash box or bank it came into.`}
+                              {language === 'ar' ? `الجزء النقدي ${cashR.toLocaleString()} ${displayCurr} (فوق رصيد المحفظة): اختر الخزينة أو البنك الذي استلمه. هذا الجزء وحده يدخل الخزينة أو البنك ودفتر الأستاذ؛ جزء المحفظة لا يغيرهما.` : `Cash part ${cashR.toLocaleString()} ${displayCurr} (above the wallet credit): choose the cash box or bank it came into. Only this part goes into the cash box / bank and the ledger; the wallet part changes neither.`}
                             </div>
                           )}
                         </>

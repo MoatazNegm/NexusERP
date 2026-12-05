@@ -175,3 +175,22 @@ export const customerCreditTotal = (index, customer, orders, supplierPayments) =
   const onNormal = live.filter((o) => !isBlanketLinkedOrder(o)).reduce((s, o) => s + orderPaidInLE(o) - supplierOn(o), 0);
   return r2((Number(customer.walletBalance) || 0) - onNormal);
 };
+
+// Wallet use (user order 2026-12-05): wallet accounts are not real accounts. The server writes a ledger TRANSFER between two
+// wallet accounts when money moves only inside the customer's wallets: "Wallet applied to PO n" (Customer X / Self or the
+// project wallet -> Customer X / PO n), a payment above the PO gross moved to the general wallet (PO n -> Self), the wallet part
+// of a void. No cash box or bank moves in such a row; the money came in once, on its own ADDITION row. The Ledger tab leaves
+// these rows and the wallet account names out (rows, account list, filters, totals, print, Excel); the stored rows stay as they
+// are (Account Status, Cash / Bank and the operations log read them) and the wallet tabs show the wallets as before.
+// Labels the server writes for wallet accounts: "Customer <name> / Self", "Customer <name> / PO <n>", "Customer <name> / Project
+// <p>", "Supplier <name> / Advance", "Supplier <name> / PO <n>". "Customer <name> / Withholding held by customer" is no wallet.
+const WALLET_LABEL_RE = /^(customer .+ \/ (self|po .+|project .+)|supplier .+ \/ (advance|po .+))$/;
+export const isWalletAccountLabel = (label) => {
+  if (typeof label !== 'string') return false;
+  return WALLET_LABEL_RE.test(label.trim().toLowerCase());
+};
+// A ledger entry that moves money only between wallet accounts (both sides wallet labels, type TRANSFER). TRANSFER rows are not
+// counted in the Ledger totals, so leaving them out changes no total.
+export const isWalletOnlyLedgerEntry = (e) => Boolean(e && typeof e === 'object'
+  && String(e.type || '').toUpperCase() === 'TRANSFER'
+  && isWalletAccountLabel(e.fromAccount) && isWalletAccountLabel(e.toAccount));

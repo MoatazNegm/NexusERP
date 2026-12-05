@@ -15,3 +15,5 @@ export declare function orderRateProblem(order: any): null | 'missing' | 'placeh
 export declare function walletPayBooking(typedOC: any, creditLE: any, rate: any): { walletOC: number; walletLE: number; cashLE: number; cashOC: number };
 export declare function walletRateKey(order: any, projectName: any): string;
 export declare function customerCreditTotal(index: WalletAccountsIndex | null, customer: any, orders: any[], supplierPayments?: any[]): number;
+export declare function isWalletAccountLabel(label: any): boolean;
+export declare function isWalletOnlyLedgerEntry(e: any): boolean;
