@@ -47,8 +47,32 @@ const orderOfCustomer = (orders, cust, ref) => {
   return pick(exact) || pick(mine);
 };
 
-// unallocated advance of one supplier (L.E.): the sum the app keeps on its supplier payments (Account Status SUP_GEN reads the same)
-const supplierAdvanceLE = (db, supplierId) => r2(arr(db.supplierPayments).reduce((s, p) => s + (p && String(p.supplierId) === String(supplierId) ? (Number(p.unallocatedAdvance) || 0) : 0), 0));
+// unallocated advance of one supplier (L.E.) = what Account Status shows on its general wallet (SUP_GEN:<id>):
+//  - the sum the app keeps on its supplier payments (unallocatedAdvance; refunds carry a negative figure), plus
+//  - R46 round 3 (Q1): an opening advance written before 940498e (2026-11-08) exists ONLY as an OPENING ledger row with accountKey
+//    SUP_GEN:<id>, without the sp_open supplier payment that later openings also write. Such a row counts in full (signed: a later
+//    lowering of the opening is a negative OPENING row); the app's own refund books its take-back as a negative unallocatedAdvance,
+//    so it is never counted twice. An OPENING row that an isOpening supplier payment points at (openingLedgerId) is already in the
+//    first sum and is skipped (also when the row names that payment in supplierPaymentId); an isOpening payment without either
+//    link is matched to one unlinked OPENING row of the same amount, so that row is not counted a second time.
+const supplierAdvanceLE = (db, supplierId) => {
+  const sid = String(supplierId);
+  const sps = arr(db.supplierPayments).filter((p) => p && String(p.supplierId) === sid);
+  const fromPayments = sps.reduce((s, p) => s + (Number(p.unallocatedAdvance) || 0), 0);
+  const linked = new Set(sps.filter((p) => p.isOpening && p.openingLedgerId).map((p) => String(p.openingLedgerId)));
+  const spIds = new Set(sps.map((p) => String(p.id)));
+  const unlinkedOpenPays = sps.filter((p) => p.isOpening && !p.openingLedgerId).map((p) => r2(Number(p.amount) || 0));
+  let oldOpenings = 0;
+  arr(db.ledger).forEach((e) => {
+    if (!e || String(e.type || '').toUpperCase() !== 'OPENING' || txt(e.accountKey) !== 'SUP_GEN:' + sid || linked.has(String(e.id))
+      || (e.supplierPaymentId && spIds.has(String(e.supplierPaymentId)))) return; // linked either way (the app writes both links)
+    const amt = r2(Number(e.amount) || 0);
+    const i = unlinkedOpenPays.indexOf(amt);
+    if (i >= 0) { unlinkedOpenPays.splice(i, 1); return; }
+    oldOpenings += amt;
+  });
+  return r2(fromPayments + oldOpenings);
+};
 
 const newId = (p) => `${p}${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
 
