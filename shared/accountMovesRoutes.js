@@ -157,6 +157,13 @@ export const registerAccountMoveGuards = (app, deps) => {
   });
 
   // ---- G8: the generic ledger entry ----
+  const partyRefusal = (p, label) => {
+    const who = p && p.kind === 'supplier' ? 'supplier' : 'customer';
+    const whoAr = who === 'supplier' ? 'المورد' : 'العميل';
+    const nm = p ? p.name : txt(label);
+    return T(`Refused: this ledger entry names the ${who} account of ${nm}; a plain ledger row would move a cash box or bank without changing that ${who}'s wallet. Use Finance > Ledger > Add entry with the ${who} as From or To (it records the advance, refund or payment), or Move wallet money.`,
+      `مرفوض: هذا القيد يذكر حساب ${whoAr} ${nm}؛ القيد العادي يحرك خزينة أو بنكاً دون أن تتغير محفظة ${whoAr}. استخدم المالية > دفتر الأستاذ > إضافة قيد مع ${whoAr} في "من" أو "إلى" (يسجل الدفعة المقدمة أو الرد أو الدفعة)، أو نقل أموال المحفظة.`);
+  };
   const ledgerRefusal = (req, body, isCorrect) => {
     const db = getDb(req);
     const e = isObj(body) ? body : {};
@@ -204,17 +211,15 @@ export const registerAccountMoveGuards = (app, deps) => {
     }
     const moneySide = typ === 'COST' ? from : to;
     const other = typ === 'COST' ? to : from;
+    // a side naming a customer or supplier (any spelling) is refused with that reason first, whatever its position
+    for (const side of [from, to]) {
+      if (isMoney(side)) continue;
+      const ps = partyOfLedgerLabel(side, customers, suppliers);
+      if (ps || isWalletAccountLabel(side)) return partyRefusal(ps, side);
+    }
     if (!isMoney(moneySide)) {
       return T(`Refused: a ${typ === 'COST' ? 'COST is paid FROM' : 'ADDITION is received INTO'} a cash box or bank; "${txt(moneySide)}" is not one. Choose the cash box or bank as ${typ === 'COST' ? 'From' : 'To'}.`,
         `مرفوض: ${typ === 'COST' ? 'التكلفة تُدفع من' : 'الإضافة تُستلم في'} خزينة أو بنك؛ "${txt(moneySide)}" ليس كذلك. اختر الخزينة أو البنك في ${typ === 'COST' ? '"من"' : '"إلى"'}.`);
-    }
-    const p = partyOfLedgerLabel(other, customers, suppliers);
-    if (p || isWalletAccountLabel(other)) {
-      const who = p && p.kind === 'supplier' ? 'supplier' : 'customer';
-      const whoAr = who === 'supplier' ? 'المورد' : 'العميل';
-      const nm = p ? p.name : txt(other);
-      return T(`Refused: this ledger entry names the ${who} account of ${nm}; a plain ledger row would move a cash box or bank without changing that ${who}'s wallet. Use Finance > Ledger > Add entry with the ${who} as From or To (it records the advance, refund or payment), or Move wallet money.`,
-        `مرفوض: هذا القيد يذكر حساب ${whoAr} ${nm}؛ القيد العادي يحرك خزينة أو بنكاً دون أن تتغير محفظة ${whoAr}. استخدم المالية > دفتر الأستاذ > إضافة قيد مع ${whoAr} في "من" أو "إلى" (يسجل الدفعة المقدمة أو الرد أو الدفعة)، أو نقل أموال المحفظة.`);
     }
     // allow-list: the other side must be one of Settings > Ledger accounts (what the Add entry and Correct lists offer). When no list
     // is stored at all (a fresh install before Settings was saved) the screens show the built-in list, which the server does not hold:
