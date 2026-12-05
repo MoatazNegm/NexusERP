@@ -16,13 +16,13 @@ import { extractCostSheetMetrics, extractCostSheetProjectMetrics } from './Procu
 import { TaxClearancesView } from './TaxClearancesView';
 import { InitialBalancesView, FinancialPositionView, AccountStatusView } from './FinanceBalances';
 import { TreasuryBankView, MoneyAccountSelect, moneyAccountMissingText, useMoneyAccounts } from './TreasuryBankView'; // R36 B3, R39
-import { paymentLinks, ledgerRowMoneyAccount, shownCashSides, moneyAccountLabel, UNASSIGNED_MONEY_ACCOUNT } from '../shared/moneyAccounts'; // R39
+import { paymentLinks, ledgerRowMoneyAccount, shownCashSides, moneyAccountLabel, findMoneyAccount, UNASSIGNED_MONEY_ACCOUNT } from '../shared/moneyAccounts'; // R39
 import { StatementModal } from './FinanceStatement';
 import { printReport, exportReportExcel, ReportMeta, ReportTable, fileStamp, stampOf } from '../utils/reportExport';
 import { computeOperationsLog, filterOperations, opsDay, OPS_TYPES, OPS_TYPE_LABELS, OPS_DIRECTION_LABELS } from '../shared/operationsLog';
 import { voidRefusalText } from '../shared/refusalAr';
 import { ledgerRowSource, ledgerReverseRefusal, correctionText } from '../shared/ledgerCorrection'; // R36 batch B2
-import { isWalletAccountLabel, isWalletOnlyLedgerEntry, customerCreditTotal, walletAccountsIndex, walletDataFingerprint, spendableWalletCredit, customerProjectWallet, customerMoneyReceivedLE, walletCreditInOrderCurrency, walletPayBooking, walletRateKey, isBlanketLinkedOrder, isRealProjectName, GENERAL_WALLET_KEY, WalletAccountsIndex } from '../shared/walletView'; // R38 B7
+import { isWalletAccountLabel, isWalletLedgerEntry, paymentIsWalletOnly, walletCreditElsewhere, customerCreditTotal, walletAccountsIndex, walletDataFingerprint, spendableWalletCredit, customerProjectWallet, customerMoneyReceivedLE, walletCreditInOrderCurrency, walletPayBooking, walletRateKey, isBlanketLinkedOrder, isRealProjectName, GENERAL_WALLET_KEY, WalletAccountsIndex } from '../shared/walletView'; // R38 B7
 
 // v1.0001245: status columns sort by the rank of the shown label (workflow order), not by the raw code text.
 // Unknown codes go after the known ones; an empty status stays last (sortRows keeps empty values last).
@@ -1043,8 +1043,9 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
     // 1. Manual entries
     entries.forEach(e => {
       if (e.id?.startsWith('sp_ledg_') || e.category === 'Supplier Payment') return;
-      // Wallet use (user order 2026-12-05): a move only between wallet accounts (no cash box or bank) is not a ledger row
-      if (isWalletOnlyLedgerEntry(e)) return;
+      // Wallet use (user order 2026-12-05): a move only between wallet accounts (no cash box or bank) is not a ledger row; gap fix
+      // G1: nor is the opening of a wallet account (Initial Balances, accountKey CUST_SELF / CUST_PROJECT / PO / SUP_GEN)
+      if (isWalletLedgerEntry(e)) return;
       const fromGroup = getAccountGroup(e.fromAccount || e.category, config);
       const toGroup = getAccountGroup(e.toAccount, config);
       const maId = ledgerRowMoneyAccount(maList, e, linksR39);
@@ -1081,8 +1082,10 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
         if ((p as any).transfer && (p as any).memo && ledgerTransferNotes.has(String((p as any).memo))) return;
         const isTransferP = Boolean((p as any).transfer) || Boolean((p as any).fromWallet);
         // Wallet use (user order 2026-12-05): a pay-from-wallet or an account transfer moved money only between wallets (it was
-        // listed as a TRANSFER, never counted); the cash it came from is on its own row, so it is no ledger row
-        if (isTransferP) return;
+        // listed as a TRANSFER, never counted); the cash it came from is on its own row, so it is no ledger row. Gap fix O1: only a
+        // PURELY wallet one leaves (shared/walletView.js paymentIsWalletOnly); an older part-wallet payment with a cash or bank part
+        // (or with no recorded wallet part) stays listed exactly as before.
+        if (isTransferP && paymentIsWalletOnly(p, paymentLE(p, rateP), rateP)) return;
         all.push({
           id: `cust_${o.id}_${idx}`,
           date: p.date,
@@ -1169,9 +1172,10 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
     (ledgerAccounts || []).forEach(a => { const v = String(a || '').trim(); if (v) set.add(v); });
     // Wallet use (user order 2026-12-05): wallet accounts (Customer X / Self, / PO n, / Project p; Supplier X / Advance, / PO n)
     // are not real accounts, so they are not offered in the account filter
-    unifiedEntries.forEach(e => { [e.fromAccount || e.category, e.toAccount].forEach((v: any) => { const x = String(v || '').trim(); if (x && !isWalletAccountLabel(x)) set.add(x); }); });
+    // Gap fix: a cash box or bank whose own name looks like a wallet label (e.g. "Customer X / Self") is a real account and stays
+    unifiedEntries.forEach(e => { [e.fromAccount || e.category, e.toAccount].forEach((v: any) => { const x = String(v || '').trim(); if (x && (!isWalletAccountLabel(x) || findMoneyAccount(maListR39 || [], x))) set.add(x); }); });
     return Array.from(set).sort((a, b) => a.localeCompare(b));
-  }, [unifiedEntries, ledgerAccounts]);
+  }, [unifiedEntries, ledgerAccounts, maListR39]);
   const glFiltered = useMemo(() => filteredEntries.filter(e => {
     if (!glRangeError && (glFrom || glTo)) {
       const d = glDay(e.date);
@@ -3119,8 +3123,10 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
     const projectWallet = credit ? credit.project : 0;
     const totalCustomerWallet = Math.round((generalWallet + projectWallet) * 100) / 100;
     const oc = walletCreditInOrderCurrency(totalCustomerWallet, order);
-    return { projName, generalWallet, projectWallet, totalCustomerWallet, oc, key: walletRateKey(order, projName), loaded: Boolean(credit) };
-  }, [customers, liveWalletIdx, getOrderProjectName]);
+    // wallet-use gap fix G2: the customer's wallet money this order cannot use (other projects, blanket contracts), for the grey text
+    const elsewhere = walletCreditElsewhere(idx === undefined ? liveWalletIdx : idx, order.customerName, projName, orders, order.id);
+    return { projName, generalWallet, projectWallet, totalCustomerWallet, oc, key: walletRateKey(order, projName), loaded: Boolean(credit), elsewhere };
+  }, [customers, liveWalletIdx, getOrderProjectName, orders]);
 
   // R39 gap fix (G1, 2026-12-03): the "Customer Wallet" badge of an order card, of a blanket card and of a Tax Clearances row
   // showed the server's company wallet total of the customer (GET /customers walletBalance), which holds the money paid on the
@@ -9764,6 +9770,26 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                                 ? `المحفظة العامة: 0${isRealProjectName(projName) ? ` + مشروع ${projName}: 0` : ''} ج.م. المبالغ المدفوعة على الأوامر تُحسب على أوامرها فقط ولا تُعد رصيد محفظة.`
                                 : `General wallet: 0${isRealProjectName(projName) ? ` + project ${projName}: 0` : ''} L.E. Money paid on orders counts only on its own order and is not wallet credit.`}
                             </div>
+                            {/* wallet-use gap fix G2: wallet money of the customer that this order cannot use, with amount and where */}
+                            {Array.isArray(wv.elsewhere) && wv.elsewhere.length > 0 && (() => {
+                              const fmtE = (x: number) => x.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+                              const ar = language === 'ar';
+                              const parts = wv.elsewhere.map((w: any) => w.kind === 'project'
+                                ? (ar ? `محفظة مشروع ${w.name}: ${fmtE(w.amount)} ج.م` : `project ${w.name} wallet: ${fmtE(w.amount)} L.E.`)
+                                : (ar ? `عقد إطاري ${w.name}${w.project ? ` (مشروع ${w.project})` : ''}: ${fmtE(w.amount)} ج.م` : `blanket contract ${w.name}${w.project ? ` (project ${w.project})` : ''}: ${fmtE(w.amount)} L.E.`));
+                              const hasProj = wv.elsewhere.some((w: any) => w.kind === 'project');
+                              const hasBlanket = wv.elsewhere.some((w: any) => w.kind === 'blanket');
+                              const why = ar
+                                ? [hasProj ? 'أموال المشروع تُستخدم فقط في أوامر نفس المشروع' : '', hasBlanket ? 'أموال العقد الإطاري تبقى للعقد حتى تسويته من المالية' : ''].filter(Boolean).join('؛ ')
+                                : [hasProj ? 'project money is used only on orders of that same project' : '', hasBlanket ? 'blanket contract money stays with its contract until finance settles it' : ''].filter(Boolean).join('; ');
+                              return (
+                                <div data-testid="wallet-credit-elsewhere" className="text-[10px] text-amber-700 font-bold">
+                                  {ar
+                                    ? `لدى العميل أموال في محافظ لا يمكن استخدامها لهذا الأمر: ${parts.join('؛ ')} (${why}).`
+                                    : `The customer holds wallet money this order cannot use: ${parts.join('; ')} (${why}).`}
+                                </div>
+                              );
+                            })()}
                             {tickNote}
                           </div>
                         </div>

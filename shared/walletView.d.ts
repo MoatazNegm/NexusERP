@@ -1,6 +1,6 @@
 export declare const GENERAL_WALLET_KEY: string;
 export declare const NO_PROJECT_KEY: string;
-export interface WalletAccountsIndex { self: Map<string, number>; project: Map<string, number>; po: Map<string, { balance: number; customerName: string; projectName: string }>; loaded: boolean; }
+export interface WalletAccountsIndex { self: Map<string, number>; project: Map<string, number>; projectNames?: Map<string, string>; po: Map<string, { balance: number; customerName: string; projectName: string }>; loaded: boolean; }
 export declare function isBlanketLinkedOrder(order: any): boolean;
 export declare function isRealProjectName(projectName: any): boolean;
 export declare function walletAccountsIndex(accounts: any): WalletAccountsIndex;
@@ -17,3 +17,9 @@ export declare function walletRateKey(order: any, projectName: any): string;
 export declare function customerCreditTotal(index: WalletAccountsIndex | null, customer: any, orders: any[], supplierPayments?: any[]): number;
 export declare function isWalletAccountLabel(label: any): boolean;
 export declare function isWalletOnlyLedgerEntry(e: any): boolean;
+export declare const WALLET_OPENING_KEY_PREFIXES: string[];
+export declare function isWalletOpeningLedgerEntry(e: any): boolean;
+export declare function isWalletLedgerEntry(e: any): boolean;
+export declare function paymentIsWalletOnly(p: any, amountLE: any, rate: any): boolean;
+export interface WalletElsewhere { kind: 'project' | 'blanket'; name: string; project?: string; amount: number }
+export declare function walletCreditElsewhere(index: WalletAccountsIndex | null, customerName: any, projectName: any, orders: any[], orderId?: any): WalletElsewhere[];

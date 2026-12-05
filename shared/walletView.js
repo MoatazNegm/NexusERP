@@ -24,6 +24,7 @@ export const isRealProjectName = (p) => Boolean(norm(p)) && norm(p) !== norm(GEN
 export const walletAccountsIndex = (accounts) => {
   const self = new Map();
   const project = new Map();
+  const projectNames = new Map(); // wallet-use gap fix (G2): pairKey -> the project name as the rows give it, for the screen text
   const po = new Map();
   (Array.isArray(accounts) ? accounts : []).forEach((a) => {
     if (!a || typeof a.key !== 'string') return;
@@ -33,11 +34,12 @@ export const walletAccountsIndex = (accounts) => {
     } else if (a.key.startsWith('CUST_PROJECT:')) {
       const k = pairKey(a.customerName, a.projectName);
       project.set(k, r2((project.get(k) || 0) + bal));
+      if (!projectNames.has(k)) projectNames.set(k, String(a.projectName === undefined || a.projectName === null ? '' : a.projectName).trim());
     } else if (a.key.startsWith('PO:')) {
       po.set(a.key.slice(3), { balance: bal, customerName: a.customerName || '', projectName: a.projectName || '' });
     }
   });
-  return { self, project, po, loaded: true };
+  return { self, project, projectNames, po, loaded: true };
 };
 
 // Money a pay-from-wallet on this order can really use: the customer's general wallet plus the project general wallet of the
@@ -194,3 +196,70 @@ export const isWalletAccountLabel = (label) => {
 export const isWalletOnlyLedgerEntry = (e) => Boolean(e && typeof e === 'object'
   && String(e.type || '').toUpperCase() === 'TRANSFER'
   && isWalletAccountLabel(e.fromAccount) && isWalletAccountLabel(e.toAccount));
+
+// Wallet-use gap fix (validator G1, 2026-12-05): Finance > Initial Balances writes an OPENING ledger entry for each opening it
+// books, with the account's key in `accountKey` (server's own keys, the same ones the balance sheet reads): CUST_SELF:<customer>
+// (customer general wallet), CUST_PROJECT:<customer>:<project> (customer project general wallet), PO:<order> (customer PO
+// wallet), SUP_GEN:<supplier> (supplier general wallet = unallocated advances). These are wallet accounts: their opening rows
+// move no cash box or bank (counterpart "Opening Balance Equity"), so the Ledger tab leaves them out like the wallet-only
+// TRANSFER rows. The decision reads the KEY, never the label: a label is "<name> / General wallet", "<name> / Project <p>
+// (general)", "<name> / PO <n>", and a customer, supplier or project name may itself hold "/", "General wallet" or "Project".
+// Openings on BANK (a cash box or bank, with its money account), AR:, AP:, TAX_VAT, TAX_WHT and LEDGER: stay. OPENING rows are
+// not counted in the Ledger totals (additions / costs), so leaving them out changes no total; the balance-sheet card reads the
+// stored entries and is not affected. An OPENING entry without an accountKey is kept (it cannot be told apart for certain).
+export const WALLET_OPENING_KEY_PREFIXES = ['CUST_SELF:', 'CUST_PROJECT:', 'PO:', 'SUP_GEN:'];
+export const isWalletOpeningLedgerEntry = (e) => {
+  if (!e || typeof e !== 'object' || String(e.type || '').toUpperCase() !== 'OPENING') return false;
+  const k = typeof e.accountKey === 'string' ? e.accountKey.trim() : '';
+  return WALLET_OPENING_KEY_PREFIXES.some((p) => k.startsWith(p) && k.length > p.length);
+};
+// A ledger row the Ledger tab leaves out: a wallet-only TRANSFER or a wallet account's opening.
+export const isWalletLedgerEntry = (e) => isWalletOnlyLedgerEntry(e) || isWalletOpeningLedgerEntry(e);
+
+// Wallet-use gap fix (validator O1): an order payment that has no ledger entry of its own (older data) is shown on the Ledger tab
+// from the order. A pay-from-wallet or an account transfer was listed there as a TRANSFER (never counted). Only a purely wallet
+// movement leaves the view: an account transfer, or a pay-from-wallet whose recorded wallet part (walletPartLE, else walletPart x
+// the order rate) covers the whole payment in L.E. A pay-from-wallet with a cash or bank part, or one whose wallet part is not
+// recorded (it cannot be told for certain), stays listed exactly as before (fb40fdb). `amountLE` = the payment in L.E.
+export const paymentIsWalletOnly = (p, amountLE, rate) => {
+  if (!p || typeof p !== 'object') return false;
+  if (p.transfer && !p.fromWallet) return true;
+  if (!p.fromWallet) return false;
+  const hasLE = p.walletPartLE !== undefined && p.walletPartLE !== null && p.walletPartLE !== '' && Number.isFinite(Number(p.walletPartLE));
+  const hasOC = p.walletPart !== undefined && p.walletPart !== null && p.walletPart !== '' && Number.isFinite(Number(p.walletPart));
+  if (!hasLE && !hasOC) return false;
+  const fx = Number(rate) > 0 ? Number(rate) : 1;
+  const walletLE = hasLE ? Number(p.walletPartLE) : Number(p.walletPart) * fx;
+  const le = Number(amountLE);
+  if (!Number.isFinite(le)) return false;
+  return r2(le - walletLE) <= 0.004;
+};
+
+// Wallet-use gap fix (validator G2): wallet money of the customer that a pay-from-wallet on THIS order cannot use, for the grey
+// "no credit available for this order" text (it makes nothing usable): the project general wallets of the customer's OTHER
+// projects (or all of them when the order names no project), and the PO wallets of the customer's blanket contracts and
+// call-offs (blanket money stays with its contract; R27 / wallet model). Positive figures only, in L.E., from the same Account
+// Status rows the window reads (index). [] when the rows are not in.
+export const walletCreditElsewhere = (index, customerName, projectName, orders, orderId) => {
+  if (!index || !index.loaded) return [];
+  const cn = norm(customerName);
+  const own = isRealProjectName(projectName) ? norm(projectName) : null;
+  const out = [];
+  index.project.forEach((v, k) => {
+    const parts = k.split('\u0000');
+    if (parts[0] !== cn || (own !== null && parts[1] === own)) return;
+    const amt = r2(Number(v) || 0);
+    if (amt <= 0.004) return;
+    const shown = (index.projectNames && index.projectNames.get(k)) || parts[1];
+    out.push({ kind: 'project', name: shown, amount: amt });
+  });
+  (orders || []).forEach((o) => {
+    if (!o || isRejectedStatus(o.status) || !isBlanketLinkedOrder(o)) return;
+    if (norm(o.customerName) !== cn || (orderId !== undefined && orderId !== null && String(o.id) === String(orderId))) return;
+    const row = index.po.get(String(o.id));
+    const amt = row ? r2(Number(row.balance) || 0) : 0;
+    if (amt <= 0.004) return;
+    out.push({ kind: 'blanket', name: String(o.internalOrderNumber || o.id), project: isRealProjectName(row.projectName) ? String(row.projectName) : '', amount: amt });
+  });
+  return out;
+};
