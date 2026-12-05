@@ -14,7 +14,17 @@ export const GENERAL_WALLET_KEY = '(General Advance / Future Orders)';
 export const NO_PROJECT_KEY = '(No Project)';
 const norm = (s) => String(s === undefined || s === null ? '' : s).trim().toLowerCase();
 const r2 = (x) => Math.round((Number(x) + Number.EPSILON) * 100) / 100;
-const pairKey = (customerName, projectName) => norm(customerName) + '\u0000' + norm(projectName);
+// Wallet use fix 2 (validator V2-G1, 2026-12-05): ONE project-name comparison for every place of the screens that reads or
+// spends a project wallet. It is the comparison the server was SEEN to use through the app's own requests (server code not
+// opened): spaces before and after the name do not count; everything else does (letter case, inner spaces, accents, Arabic
+// digits). The app keeps two spellings that differ only in letter case apart: the project is free text on the order and on the
+// advance, the server books a separate CUST_PROJECT account per spelling (Account Status lists both), Project Wallets lists
+// both, and the server refuses to spend one spelling's money on an order of the other. So the window offers, and the tabs add
+// up, only the money of the order's own spelling; the other spelling's money is named in the grey "cannot use" text. A name
+// that is not text keeps its older handling (String of it), a separate known fault not fixed here.
+export const projectKey = (p) => String(p === undefined || p === null ? '' : p).trim();
+export const sameProject = (a, b) => projectKey(a) === projectKey(b);
+const pairKey = (customerName, projectName) => norm(customerName) + '\u0000' + projectKey(projectName);
 
 // A blanket contract or one of its call-offs: its PO wallet belongs to the project wallet (wallet model).
 export const isBlanketLinkedOrder = (o) => Boolean(o && (o.blanketOrder || o.contractId || o.blanketContractId));
@@ -107,7 +117,7 @@ export const walletPayBooking = (typedOC, creditLE, rate) => {
 // currency, its rate as stored, its customer and project. A tick of Apply from Wallet on a foreign order is only good for the
 // key it was given under.
 export const walletRateKey = (order, projectName) => (order ? [String(order.id), orderCurrencyOf(order), String(order.conversionRate),
-  norm(order.customerName), norm(projectName)].join('\u0000') : '');
+  norm(order.customerName), projectKey(projectName)].join('\u0000') : '');
 
 // Project wallet of the model for one customer: project general wallet + the PO wallets of the blanket orders (and call-offs)
 // of that project. Normal orders that name the project are NOT in it (their money is on their own PO wallet).
@@ -118,7 +128,7 @@ export const customerProjectWallet = (index, customerName, projectName, orders) 
     if (!o || isRejectedStatus(o.status) || !isBlanketLinkedOrder(o)) return;
     if (norm(o.customerName) !== norm(customerName)) return;
     const row = index.po.get(String(o.id));
-    if (!row || norm(row.projectName) !== norm(projectName)) return;
+    if (!row || !sameProject(row.projectName, projectName)) return;
     total += Number(row.balance) || 0;
   });
   return r2(total);
@@ -243,7 +253,7 @@ export const paymentIsWalletOnly = (p, amountLE, rate) => {
 export const walletCreditElsewhere = (index, customerName, projectName, orders, orderId) => {
   if (!index || !index.loaded) return [];
   const cn = norm(customerName);
-  const own = isRealProjectName(projectName) ? norm(projectName) : null;
+  const own = isRealProjectName(projectName) ? projectKey(projectName) : null; // fix 2: the other spelling's money is "elsewhere"
   const out = [];
   index.project.forEach((v, k) => {
     const parts = k.split('\u0000');

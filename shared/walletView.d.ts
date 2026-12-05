@@ -3,6 +3,8 @@ export declare const NO_PROJECT_KEY: string;
 export interface WalletAccountsIndex { self: Map<string, number>; project: Map<string, number>; projectNames?: Map<string, string>; po: Map<string, { balance: number; customerName: string; projectName: string }>; loaded: boolean; }
 export declare function isBlanketLinkedOrder(order: any): boolean;
 export declare function isRealProjectName(projectName: any): boolean;
+export declare function projectKey(projectName: any): string;
+export declare function sameProject(a: any, b: any): boolean;
 export declare function walletAccountsIndex(accounts: any): WalletAccountsIndex;
 export declare function spendableWalletCredit(index: WalletAccountsIndex | null, customerName: any, projectName: any): { general: number; project: number; total: number } | null;
 export declare function customerProjectWallet(index: WalletAccountsIndex | null, customerName: any, projectName: any, orders: any[]): number | null;

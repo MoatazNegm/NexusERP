@@ -22,7 +22,7 @@ import { printReport, exportReportExcel, ReportMeta, ReportTable, fileStamp, sta
 import { computeOperationsLog, filterOperations, opsDay, OPS_TYPES, OPS_TYPE_LABELS, OPS_DIRECTION_LABELS } from '../shared/operationsLog';
 import { voidRefusalText } from '../shared/refusalAr';
 import { ledgerRowSource, ledgerReverseRefusal, correctionText } from '../shared/ledgerCorrection'; // R36 batch B2
-import { isWalletAccountLabel, isWalletLedgerEntry, paymentIsWalletOnly, walletCreditElsewhere, customerCreditTotal, walletAccountsIndex, walletDataFingerprint, spendableWalletCredit, customerProjectWallet, customerMoneyReceivedLE, walletCreditInOrderCurrency, walletPayBooking, walletRateKey, isBlanketLinkedOrder, isRealProjectName, GENERAL_WALLET_KEY, WalletAccountsIndex } from '../shared/walletView'; // R38 B7
+import { isWalletAccountLabel, isWalletLedgerEntry, paymentIsWalletOnly, walletCreditElsewhere, customerCreditTotal, walletAccountsIndex, walletDataFingerprint, spendableWalletCredit, customerProjectWallet, customerMoneyReceivedLE, walletCreditInOrderCurrency, walletPayBooking, walletRateKey, isBlanketLinkedOrder, isRealProjectName, projectKey, sameProject, GENERAL_WALLET_KEY, WalletAccountsIndex } from '../shared/walletView'; // R38 B7
 
 // v1.0001245: status columns sort by the rank of the shown label (workflow order), not by the raw code text.
 // Unknown codes go after the known ones; an empty status stays last (sortRows keeps empty values last).
@@ -3259,16 +3259,18 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
   }, [decisionModal, useCustomerWallet, orders, staleWalletTick, walletTickSnap, paymentAmount]);
 
   // Project wallet badge of a project (that customer's, else all customers'); R38 B7: the model figure via projectWalletOf.
+  // Wallet use fix 2 (V2-G1): the project is matched with the shared comparison (shared/walletView.js projectKey: spaces before
+  // and after do not count, letter case does), the same one the server spends by; "PR-Q" and "pr-q" are two project wallets.
   const getProjectWalletBalance = useCallback((projectName: string, customerName?: string): number => {
     if (!projectName) return 0;
-    const targetProj = projectName.trim().toLowerCase();
+    const targetProj = projectKey(projectName);
 
     // If customerName provided, prioritize that customer's project wallet balance
     if (customerName) {
       const cust = customers.find(c => c.name.trim().toLowerCase() === customerName.trim().toLowerCase());
       if (cust?.walletBalances) {
         for (const [pName, bal] of Object.entries(cust.walletBalances)) {
-          if (pName.trim().toLowerCase() === targetProj) {
+          if (projectKey(pName) === targetProj) {
             return projectWalletOf(cust, pName, Number(bal) || 0);
           }
         }
@@ -3281,7 +3283,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
     for (const c of customers) {
       if (c.walletBalances) {
         for (const [pName, bal] of Object.entries(c.walletBalances)) {
-          if (pName.trim().toLowerCase() === targetProj) {
+          if (projectKey(pName) === targetProj) {
             totalProjBal += projectWalletOf(c, pName, Number(bal) || 0);
             matched = true;
           }
@@ -3817,7 +3819,9 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
       const projName = getOrderProjectName(o);
 
       if (isBlanket && projName) {
-        const normProj = projName.toLowerCase().trim();
+        // wallet use fix 2 (V2-G1): one card per project as the server keeps it (shared projectKey), so the card's PROJECT WALLET
+        // badge is the wallet of the orders it lists ("PR-Q" and "pr-q" are two projects with two wallets)
+        const normProj = projectKey(projName);
         if (processedProjects.has(normProj)) {
           // Already grouped with the first sorted order of this project!
           return;
@@ -3826,7 +3830,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
 
         // Find all blanket orders matching this project name from metricFilteredOrders
         const matchingOrders = metricFilteredOrders.filter(
-          other => isOrderBlanket(other) && getOrderProjectName(other).toLowerCase().trim() === normProj
+          other => isOrderBlanket(other) && projectKey(getOrderProjectName(other)) === normProj
         );
 
         // Sort matching orders by date descending so the latest order is at index 0
@@ -5228,10 +5232,12 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                   .filter(([project, bal]) => {
                     const balance = Number(bal) || 0;
                     if (balance === 0) return false;
+                    // wallet use fix 2 (V2-G1): a project row belongs here only when a blanket order names that same project
+                    // (shared comparison projectKey); a blanket of "pr-q" no longer pulls in the separate "PR-Q" wallet
                     return orders.some(o =>
                       o.status !== OrderStatus.REJECTED &&
                       isOrderBlanket(o) &&
-                      getOrderProjectName(o).toLowerCase().trim() === project.toLowerCase().trim()
+                      sameProject(getOrderProjectName(o), project)
                     );
                   })
                   // R38 B7: the project wallet of the model (project general wallet + blanket PO wallets), not the server's grouping
