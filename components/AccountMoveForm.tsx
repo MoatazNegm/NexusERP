@@ -43,7 +43,7 @@ export const AccountMovePicker: React.FC<{ label: string; value: MoveAccount | n
   return (
     <div className="space-y-1.5 relative" data-testid={testId}>
       <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest ml-1">{label}</label>
-      <button type="button" data-testid={`${testId}-open`} onClick={() => setOpen(!open)} className={`w-full p-3 border-2 rounded-2xl text-start text-xs font-black min-h-[52px] ${value ? 'bg-blue-50/40 border-blue-400 text-slate-800' : 'bg-slate-50 border-slate-200 text-slate-400'}`}>
+      <button type="button" data-testid={`${testId}-open`} onClick={() => { setOpen(!open); setQ(''); }} className={`w-full p-3 border-2 rounded-2xl text-start text-xs font-black min-h-[52px] ${value ? 'bg-blue-50/40 border-blue-400 text-slate-800' : 'bg-slate-50 border-slate-200 text-slate-400'}`}>
         {value ? (isAr ? value.labelAr : value.label) : (isAr ? 'اختر الحساب: خزينة، بنك، عميل، مشروع، أمر شراء، مورد...' : 'Choose: cash box, bank, customer, project, PO, supplier...')}
         {value && <span className="block text-[9px] font-bold text-slate-400 uppercase">{isAr ? ACCOUNT_GROUPS[value.group].ar : ACCOUNT_GROUPS[value.group].en}{note && note(value) ? ' - ' + note(value) : ''}</span>}
       </button>
