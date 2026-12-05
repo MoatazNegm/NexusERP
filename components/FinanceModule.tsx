@@ -8311,6 +8311,19 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                                     <i className={`fa-solid ${isExpanded ? 'fa-chevron-up' : 'fa-chevron-down'} text-[8px]`}></i>
                                   </span>
                                 </span>
+                                {/* R46: a blanket contract or call-off card has no Receive Payment button; pay each of its orders from the customer's wallets */}
+                                {groupOrders.map((go: any) => {
+                                  const cR46 = (customers || []).find(c => String(c.name || '').trim().toLowerCase() === String(go.customerName || '').trim().toLowerCase());
+                                  if (!cR46 || go.status === OrderStatus.REJECTED) return null;
+                                  return (
+                                    <button key={`wm-${go.id}`} type="button" data-testid={`po-wallet-move-${go.id}`}
+                                      onClick={(e) => { e.stopPropagation(); setMoveModal({ mode: 'wallet', customerId: cR46.id, orderId: go.id }); }}
+                                      className="px-2 py-0.5 rounded-md bg-blue-600 text-white text-[9px] font-black uppercase inline-flex items-center gap-1"
+                                      title={language === 'ar' ? 'سداد هذا الأمر من أموال محفظة العميل' : 'Pay this order from the customer wallet'}>
+                                      <i className="fa-solid fa-wallet text-[8px]"></i> {language === 'ar' ? `من المحفظة: ${go.internalOrderNumber || go.id}` : `Use wallet: ${go.internalOrderNumber || go.id}`}
+                                    </button>
+                                  );
+                                })}
                               </div>
 
                               {/* Quick info of latest order & dropdown link to show project orders history subcard */}
