@@ -6510,7 +6510,7 @@ const deleteContractTemplate = (req, res) => {
 
 // --- ROUTES ---
 // R46 (user order 2026-12-05): checks of money moves between accounts run before the app's own routes (shared/accountMovesRoutes.js)
-registerAccountMoveGuards(app, { getDb: (req) => getDb(req), gate: (req, what) => customerMoneyGate(req, what), moneyAccountsOf: (db) => moneyAccountsOf(db),
+registerAccountMoveGuards(app, { getDb: (req) => getDb(req), gate: (req, what, roles) => customerMoneyGate(req, what, roles), moneyAccountsOf: (db) => moneyAccountsOf(db), saveDb: (req, db) => writeDb(db, getDbPath(req)),
   arap: { orderReceivableLE: (o, os) => orderReceivableLE(o, os), orderPaidInLE: (o) => orderPaidInLE(o), orderCommitmentGrossAP: (o) => orderCommitmentGrossAP(o) } });
 
 app.get('/api/v1/order-wallets', (req, res) => {
