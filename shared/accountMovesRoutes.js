@@ -181,6 +181,18 @@ export const registerAccountMoveGuards = (app, deps) => {
   });
 
   // ---- G8: the generic ledger entry ----
+  // R46 round 3 (N1): every account label a real screen sends to POST /api/v1/ledger by itself (found one caller at a time:
+  // dataService.ledgerMove / addLedgerEntry / recordTaxSettlement / correctLedgerEntry; no other component, service or server flow
+  // posts to this route - the server's own money actions write their rows directly and never pass this check):
+  //  - Finance > Ledger > Add entry (AccountMoveForm): a cash box / bank by its name (with moneyAccount), a Settings ledger account,
+  //    and the PO payment "Customer <name> / PO <number>" (with orderId and poNumber);
+  //  - Finance > Ledger > Correct: the same cash box / bank and Settings ledger account labels;
+  //  - Tax Clearances > Record Tax Payment (recordTaxSettlement): COST From the chosen cash box / bank name (or "Cash/Bank" when the
+  //    dialog has no money account) To the fixed system account below, category "Tax Settlement", optional receipt number and file.
+  // The fixed system account is accepted whatever Settings > Ledger accounts holds (it is not one of its names in the built-in list,
+  // and the user cannot add or remove it there); only as that COST shape.
+  const TAX_AUTHORITY_LABEL = 'Tax Authority / مصلحة الضرائب';
+  const isTaxCostShape = (e, isMoney) => String(e.type || '').toUpperCase() === 'COST' && isMoney(e.fromAccount) && canonName(e.toAccount) === canonName(TAX_AUTHORITY_LABEL);
   const partyRefusal = (p, label) => {
     const who = p && p.kind === 'supplier' ? 'supplier' : 'customer';
     const whoAr = who === 'supplier' ? 'المورد' : 'العميل';
@@ -248,6 +260,7 @@ export const registerAccountMoveGuards = (app, deps) => {
     // allow-list: the other side must be one of Settings > Ledger accounts (what the Add entry and Correct lists offer). When no list
     // is stored at all (a fresh install before Settings was saved) the screens show the built-in list, which the server does not hold:
     // then only the refusals above apply.
+    if (!isCorrect && isTaxCostShape(e, isMoney)) return null; // N1: the tax dialog's fixed system account (see TAX_AUTHORITY_LABEL)
     const st = arr(db.settings)[0];
     const accts = st && Array.isArray(st.ledgerAccounts) ? st.ledgerAccounts : null;
     if (accts && !accts.some((a) => canonName(a) === canonName(other))) {
