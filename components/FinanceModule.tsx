@@ -1062,8 +1062,22 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
     const maList = maListR39 || [];
     const isArR39 = language === 'ar';
     const linksR39 = paymentLinks(orders);
+    // R46 fix round (G5-G7): a customer's direct payment to a supplier moved no company money. It is ONE row "Paid directly (no
+    // company account)" (type PAID_DIRECTLY, counted in no total), from its customer side (the wallet ledger row, or the PO payment)
+    // to the supplier; its supplier record is not listed again. Reverse on the original row undoes both sides once.
+    const dpReversed = new Set<string>();
+    entries.forEach((e: any) => { if (e && e.directPayment && e.reversalOf) dpReversed.add(String(e.directPayment)); });
+    orders.forEach(o => asList<any>(o.payments).forEach((p: any) => { if (isObj(p) && p.directPayment && p.reversalOf) dpReversed.add(String(p.directPayment)); }));
     // 1. Manual entries
     entries.forEach(e => {
+      if ((e as any).directPayment) {
+        const d: any = e;
+        all.push({ ...d, type: 'PAID_DIRECTLY', source: 'Customer', isLedgerEntry: false, rawFromAccount: d.fromAccount, rawToAccount: d.toAccount,
+          fromAccount: d.reversalOf ? d.toAccount : d.account, toAccount: d.reversalOf ? d.fromAccount : d.toAccount,
+          directPaymentId: String(d.directPayment), directReverseId: (!d.reversalOf && !dpReversed.has(String(d.directPayment))) ? d.id : null,
+          ...(d.reversalOf ? { reversalOf: d.reversalOf } : (dpReversed.has(String(d.directPayment)) ? { reversedBy: 'direct' } : {})), fromGroup: null, toGroup: null });
+        return;
+      }
       if (e.id?.startsWith('sp_ledg_') || e.category === 'Supplier Payment') return;
       // Wallet use (user order 2026-12-05): a move only between wallet accounts (no cash box or bank) is not a ledger row; gap fix
       // G1: nor is the opening of a wallet account (Initial Balances, accountKey CUST_SELF / CUST_PROJECT / PO / SUP_GEN)
@@ -1099,6 +1113,15 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
       const rateP = orderFxAP(o);
       asList<any>(o.payments).forEach((p, idx) => { // gap fix G4: payments not a list -> none; a null / non-object entry is skipped
         if (!isObj(p)) return;
+        if ((p as any).directPayment) { // R46 fix round: a direct payment on a PO (or its reversal), ONE row, no company account
+          const d: any = p; const po = o.internalOrderNumber || o.id;
+          all.push({ id: d.reversalOf ? `dpr_${o.id}_${idx}` : String(d.directPayment), date: d.date, type: 'PAID_DIRECTLY', amount: Math.abs(paymentLE(d, rateP)),
+            description: d.memo || `Direct payment: ${o.customerName}`, category: po, user: plainText(d.user) || 'System', source: 'Customer', isLedgerEntry: false,
+            fromAccount: d.reversalOf ? `Supplier ${d.supplierName || ''} / Advance` : `Customer ${o.customerName} / PO ${po}`, toAccount: d.reversalOf ? `Customer ${o.customerName} / PO ${po}` : `Supplier ${d.supplierName || ''} / Advance`,
+            directPaymentId: String(d.directPayment), directReverseId: (!d.reversalOf && !dpReversed.has(String(d.directPayment))) ? String(d.directPayment) : null,
+            ...(d.reversalOf ? { reversalOf: d.reversalOf } : (dpReversed.has(String(d.directPayment)) ? { reversedBy: 'direct' } : {})), fromGroup: null, toGroup: null });
+          return;
+        }
         if ((p as any).ledgerEntryId) return;
         if (p.receiptNumber && ledgerReceipts.has(String(p.receiptNumber))) return;
         if ((p as any).transfer && (p as any).memo && ledgerTransferNotes.has(String((p as any).memo))) return;
@@ -1127,6 +1150,7 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
 
     // 3. Supplier payments (these don't have from/to accounts, so they stay as-is)
     supplierPayments.forEach(sp => {
+      if ((sp as any).directPayment) return; // R46 fix round: listed once, from its customer side (PAID_DIRECTLY row)
       if (sp.isOpening) return; // R34 D4: an opening supplier advance is shown by its OPENING ledger entry, it is not a payment
       if (sp.isRefund) return; // R34 round 3 (item 5): a supplier refund is shown once, by its ledger ADDITION 'Supplier Refund' entry
       all.push({
@@ -1229,8 +1253,8 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
   });
   // R36 item B: the printed / exported rows are the rows on the screen (filters, search and sort applied) and the totals cards.
   const glTypeLabel = (ty: string) => language === 'ar'
-    ? ({ ADDITION: 'إضافة', OPENING: 'رصيد افتتاحي', TRANSFER: 'تحويل', REFUND: 'استرداد', COST: 'تكلفة' } as any)[ty] || ty
-    : ty;
+    ? ({ ADDITION: 'إضافة', OPENING: 'رصيد افتتاحي', TRANSFER: 'تحويل', REFUND: 'استرداد', COST: 'تكلفة', PAID_DIRECTLY: 'مدفوع مباشرة (دون حساب للشركة)' } as any)[ty] || ty
+    : (ty === 'PAID_DIRECTLY' ? 'PAID DIRECTLY (no company account)' : ty);
   const glSourceLabel = (so: string) => language === 'ar' ? (({ Manual: 'يدوي', Customer: 'عميل', Supplier: 'مورد', Tax: 'ضرائب', System: 'النظام' } as any)[so] || so) : so;
   const glReport = (): { meta: ReportMeta; table: ReportTable } => {
     const isAr = language === 'ar';
@@ -1754,9 +1778,10 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
                     entry.type === 'OPENING' ? 'bg-blue-50 text-blue-600 border-blue-100' :
                     entry.type === 'TRANSFER' ? 'bg-slate-100 text-slate-600 border-slate-200' :
                     entry.type === 'REFUND' ? 'bg-amber-50 text-amber-700 border-amber-100' :
+                    entry.type === 'PAID_DIRECTLY' ? 'bg-violet-50 text-violet-700 border-violet-200' :
                     'bg-rose-50 text-rose-600 border-rose-100'
                   }`}>
-                    {entry.type === 'ADDITION' ? (language === 'ar' ? 'إضافة' : 'ADDITION') : entry.type === 'OPENING' ? (language === 'ar' ? 'رصيد افتتاحي' : 'OPENING') : entry.type === 'TRANSFER' ? (language === 'ar' ? 'تحويل' : 'TRANSFER') : entry.type === 'REFUND' ? (language === 'ar' ? 'استرداد' : 'REFUND') : (language === 'ar' ? 'تكلفة' : 'COST')}
+                    {entry.type === 'PAID_DIRECTLY' ? (language === 'ar' ? 'مدفوع مباشرة - دون حساب للشركة' : 'PAID DIRECTLY - no company account') : entry.type === 'ADDITION' ? (language === 'ar' ? 'إضافة' : 'ADDITION') : entry.type === 'OPENING' ? (language === 'ar' ? 'رصيد افتتاحي' : 'OPENING') : entry.type === 'TRANSFER' ? (language === 'ar' ? 'تحويل' : 'TRANSFER') : entry.type === 'REFUND' ? (language === 'ar' ? 'استرداد' : 'REFUND') : (language === 'ar' ? 'تكلفة' : 'COST')}
                   </span>
                   {entry.accountStatusOnly && (
                     <span data-testid="ledger-display-only-badge" title={t('finance.ledger.displayOnlyHint')}
@@ -1774,6 +1799,11 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
                 <td className="px-4 py-5 whitespace-nowrap">
                   {/* R36 batch B2 (GAP E1): Reverse / Correct only on a manual entry (shape rule, shared/ledgerCorrection.js) for finance / management / admin.
                       v1.0001292 (FB823 step 5): and only on a server ledger entry; a row this screen builds itself (cust_ / supp_) never gets them. */}
+                  {canFixLedger && entry.directReverseId && (
+                    <div className="flex gap-1">
+                      <button data-testid={`ledger-reverse-${entry.id}`} onClick={() => openFix({ ...entry, id: entry.directReverseId }, 'reverse')} className="px-2 py-1 rounded-lg text-[9px] font-black uppercase border bg-rose-50 text-rose-600 border-rose-200 hover:bg-rose-100">{language === 'ar' ? 'عكس القيد' : 'Reverse'}</button>
+                    </div>
+                  )}
                   {canFixLedger && entry.isLedgerEntry === true && !ledgerReverseRefusal(entry) && (
                     <div className="flex gap-1">
                       <button data-testid={`ledger-reverse-${entry.id}`} onClick={() => openFix(entry, 'reverse')} className="px-2 py-1 rounded-lg text-[9px] font-black uppercase border bg-rose-50 text-rose-600 border-rose-200 hover:bg-rose-100">{language === 'ar' ? 'عكس القيد' : 'Reverse'}</button>
@@ -9731,6 +9761,39 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                       ? <div data-testid="wallet-tick-cleared" className="text-[9px] text-rose-700 font-bold">{walletTickNote}</div>
                       : null;
 
+                    // R46 fix round: the "money elsewhere" hint (and its move button) shows whenever the customer holds wallet money this
+                    // window cannot use, also when some credit is usable here (before: only when the usable credit was 0)
+                    const elsewhereBox = (Array.isArray(wv.elsewhere) && wv.elsewhere.length > 0) ? (() => {
+                              const fmtE = (x: number) => x.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+                              const ar = language === 'ar';
+                              const parts = wv.elsewhere.map((w: any) => w.kind === 'project'
+                                ? (ar ? `محفظة مشروع ${w.name}: ${fmtE(w.amount)} ج.م` : `project ${w.name} wallet: ${fmtE(w.amount)} L.E.`)
+                                : (ar ? `عقد إطاري ${w.name}${w.project ? ` (مشروع ${w.project})` : ''}: ${fmtE(w.amount)} ج.م` : `blanket contract ${w.name}${w.project ? ` (project ${w.project})` : ''}: ${fmtE(w.amount)} L.E.`));
+                              const hasProj = wv.elsewhere.some((w: any) => w.kind === 'project');
+                              const hasBlanket = wv.elsewhere.some((w: any) => w.kind === 'blanket');
+                              const why = ar
+                                ? [hasProj ? 'أموال المشروع تُستخدم فقط في أوامر نفس المشروع' : '', hasBlanket ? 'أموال العقد الإطاري تبقى للعقد حتى تسويته من المالية' : ''].filter(Boolean).join('؛ ')
+                                : [hasProj ? 'project money is used only on orders of that same project' : '', hasBlanket ? 'blanket contract money stays with its contract until finance settles it' : ''].filter(Boolean).join('; ');
+                              return (
+                                <div data-testid="wallet-credit-elsewhere" className="text-[10px] text-amber-700 font-bold">
+                                  {ar
+                                    ? `لدى العميل أموال في محافظ لا يمكن استخدامها لهذا الأمر: ${parts.join('؛ ')} (${why}).`
+                                    : `The customer holds wallet money this order cannot use: ${parts.join('; ')} (${why}).`}
+                                  {(() => { // R46: an explicit move by the user may bring the customer's own project money to this PO
+                                    // R46 fix round (G2): the customer whose name is EXACTLY the order's (the one the server's move accepts)
+                                    const exR46 = (customers || []).filter(c => c && typeof c.name === 'string' && c.name === paymentOrder.customerName);
+                                    const cR46 = exR46.length === 1 ? exR46[0] : null;
+                                    if (!cR46 || !hasProj) return null;
+                                    return (
+                                      <button type="button" data-testid="wallet-move-from-payment" onClick={() => { const oid = paymentOrder.id; setDecisionModal(null); setMoveModal({ mode: 'wallet', customerId: cR46.id, orderId: oid }); }}
+                                        className="mt-1 block px-2 py-1 rounded-lg bg-blue-600 text-white text-[9px] font-black uppercase">
+                                        {ar ? 'نقل أموال المحفظة إلى هذا الأمر' : 'Move wallet money to this PO'}
+                                      </button>
+                                    );
+                                  })()}
+                                </div>
+                              );
+                            })() : null;
                     // Wallet use (user order 2026-12-05): the wallet section stays in the window also when the customer has no wallet
                     // credit for this order (once the Account Status rows are in), so the user always finds it; nothing can be applied
                     // then (no tick). Money paid on orders is not wallet credit (R39), money of another project is not offered here.
@@ -9750,36 +9813,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                                 ? `المحفظة العامة: 0${isRealProjectName(projName) ? ` + مشروع ${projName}: 0` : ''} ج.م. المبالغ المدفوعة على الأوامر تُحسب على أوامرها فقط ولا تُعد رصيد محفظة.`
                                 : `General wallet: 0${isRealProjectName(projName) ? ` + project ${projName}: 0` : ''} L.E. Money paid on orders counts only on its own order and is not wallet credit.`}
                             </div>
-                            {/* wallet-use gap fix G2: wallet money of the customer that this order cannot use, with amount and where */}
-                            {Array.isArray(wv.elsewhere) && wv.elsewhere.length > 0 && (() => {
-                              const fmtE = (x: number) => x.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-                              const ar = language === 'ar';
-                              const parts = wv.elsewhere.map((w: any) => w.kind === 'project'
-                                ? (ar ? `محفظة مشروع ${w.name}: ${fmtE(w.amount)} ج.م` : `project ${w.name} wallet: ${fmtE(w.amount)} L.E.`)
-                                : (ar ? `عقد إطاري ${w.name}${w.project ? ` (مشروع ${w.project})` : ''}: ${fmtE(w.amount)} ج.م` : `blanket contract ${w.name}${w.project ? ` (project ${w.project})` : ''}: ${fmtE(w.amount)} L.E.`));
-                              const hasProj = wv.elsewhere.some((w: any) => w.kind === 'project');
-                              const hasBlanket = wv.elsewhere.some((w: any) => w.kind === 'blanket');
-                              const why = ar
-                                ? [hasProj ? 'أموال المشروع تُستخدم فقط في أوامر نفس المشروع' : '', hasBlanket ? 'أموال العقد الإطاري تبقى للعقد حتى تسويته من المالية' : ''].filter(Boolean).join('؛ ')
-                                : [hasProj ? 'project money is used only on orders of that same project' : '', hasBlanket ? 'blanket contract money stays with its contract until finance settles it' : ''].filter(Boolean).join('; ');
-                              return (
-                                <div data-testid="wallet-credit-elsewhere" className="text-[10px] text-amber-700 font-bold">
-                                  {ar
-                                    ? `لدى العميل أموال في محافظ لا يمكن استخدامها لهذا الأمر: ${parts.join('؛ ')} (${why}).`
-                                    : `The customer holds wallet money this order cannot use: ${parts.join('; ')} (${why}).`}
-                                  {(() => { // R46: an explicit move by the user may bring the customer's own project money to this PO
-                                    const cR46 = (customers || []).find(c => String(c.name || '').trim().toLowerCase() === String(paymentOrder.customerName || '').trim().toLowerCase());
-                                    if (!cR46 || !hasProj) return null;
-                                    return (
-                                      <button type="button" data-testid="wallet-move-from-payment" onClick={() => { const oid = paymentOrder.id; setDecisionModal(null); setMoveModal({ mode: 'wallet', customerId: cR46.id, orderId: oid }); }}
-                                        className="mt-1 block px-2 py-1 rounded-lg bg-blue-600 text-white text-[9px] font-black uppercase">
-                                        {ar ? 'نقل أموال المحفظة إلى هذا الأمر' : 'Move wallet money to this PO'}
-                                      </button>
-                                    );
-                                  })()}
-                                </div>
-                              );
-                            })()}
+                            {elsewhereBox}
                             {tickNote}
                           </div>
                         </div>
@@ -9844,6 +9878,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                               </div>
                             )}
                             {tickNote}
+                            {elsewhereBox}
                             <div data-testid="wallet-credit-split" className="text-[9px] text-emerald-700/80 font-bold">
                               {projectWallet > 0 && isRealProjectName(projName)
                                 ? (language === 'ar'

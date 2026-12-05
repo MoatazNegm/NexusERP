@@ -504,6 +504,10 @@ class DataService {
   async supplierRefundMove(supplierId: string, amount: number, memo: string, moneyAccount?: string) {
     return this.moneyMovePost(`/api/v1/supplierRefunds`, { supplierId, amount, memo, ...(moneyAccount ? { moneyAccount } : {}) });
   }
+  // R46 fix round (G5-G7): the customer paid the supplier directly; ONE server action records both sides or nothing
+  async directPayment(body: { customerId: string; supplierId: string; amount: number; memo: string; from: { type: string; ref?: string } }) {
+    return this.moneyMovePost(`/api/v1/finance/direct-payments`, body);
+  }
   async ledgerMove(entry: any) {
     return this.moneyMovePost(`/api/v1/ledger`, entry);
   }

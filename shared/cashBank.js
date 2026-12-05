@@ -171,8 +171,13 @@ export const legacyVoidGroups = (orders = [], ledger = []) => {
     return { byRow, byOrder, voidAdds, liveTransfers, voidTransfers, trfOwner };
 };
 
+// R46 fix round (G5-G7): a customer's direct payment to a supplier (records with directPayment, shared/accountMovesRoutes.js) moved no
+// company money: its ledger row, its supplier payment and its PO payment are left out of Cash / Bank, every money account and the
+// movement rows (they are listed as "paid directly", no company account).
+const notDirect = (x) => !(x && typeof x === 'object' && x.directPayment);
 export const computeCashBank = (orders = [], ledger = [], supplierPayments = []) => {
-    const led = Array.isArray(ledger) ? ledger : [];
+    const led = (Array.isArray(ledger) ? ledger : []).filter(notDirect);
+    supplierPayments = (Array.isArray(supplierPayments) ? supplierPayments : []).filter(notDirect);
     const byId = new Map();
     (orders || []).forEach(o => { if (o && o.id) byId.set(o.id, o); });
     // the wallet part of a pay-from-wallet payment: ledger TRANSFER wallet -> PO with the receipt of that payment (L.E.)
@@ -200,7 +205,7 @@ export const computeCashBank = (orders = [], ledger = [], supplierPayments = [])
         if (isInternalOrderCB(o)) return;
         // R34 round 5 (validator 4, item 4): a payment entered in L.E. keeps its exact L.E. amount (amountLE), see shared/orderMoney.js
         const fx = fxCB(o);
-        const cashLE = (o.payments || []).reduce((s, p) => s + (p && !p.transfer ? paymentLE(p, fx) : 0), 0);
+        const cashLE = (o.payments || []).reduce((s, p) => s + (p && !p.transfer && !p.directPayment ? paymentLE(p, fx) : 0), 0);
         const walletPartLE = walletPartByOrder.get(o.id) || 0;
         customerCashIn += cashLE - walletPartLE;
     });
@@ -245,7 +250,8 @@ export const legacyVoidOrigin = (led, e, byId, paymentLedgerIds) => {
 };
 // R36 B3: tagOf (optional) names the money account of each row's record (shared/moneyAccounts.js); without it the rows are unchanged.
 export const cashBankMovements = (orders = [], ledger = [], supplierPayments = [], tagOf = null) => {
-    const led = Array.isArray(ledger) ? ledger : [];
+    const led = (Array.isArray(ledger) ? ledger : []).filter(notDirect);
+    supplierPayments = (Array.isArray(supplierPayments) ? supplierPayments : []).filter(notDirect);
     const rows = [];
     const tg = typeof tagOf === 'function' ? (k, x) => ({ moneyAccount: tagOf(k, x) }) : () => ({});
     const byId = new Map();
@@ -274,7 +280,7 @@ export const cashBankMovements = (orders = [], ledger = [], supplierPayments = [
         const fx = fxCB(o);
         const taken = new Set();
         (o.payments || []).forEach(p => {
-            if (!p || p.transfer) return;
+            if (!p || p.transfer || p.directPayment) return;
             let amt = paymentLE(p, fx);
             const k = p.receiptNumber ? `${o.id}|${p.receiptNumber}` : null;
             if (walletByPay.has(p)) amt -= walletByPay.get(p);

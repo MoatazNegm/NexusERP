@@ -58,9 +58,11 @@ export const AccountMovePicker: React.FC<{ label: string; value: MoveAccount | n
                 <div key={g} data-testid={`${testId}-group-${g}`}>
                   <div className="text-[9px] font-black uppercase tracking-widest text-slate-400 px-1">{isAr ? ACCOUNT_GROUPS[g].ar : ACCOUNT_GROUPS[g].en} ({list.length})</div>
                   {list.map(a => (
-                    <div key={a.key} data-testid={`${testId}-opt`} data-key={a.key} onClick={() => { onChange(a); setOpen(false); setQ(''); }}
-                      className={`p-2 rounded-xl cursor-pointer text-xs font-bold ${value && value.key === a.key ? 'bg-blue-600 text-white' : 'hover:bg-slate-100 text-slate-700'} ${a.kind === 'customerProject' || a.kind === 'customerPO' ? (isAr ? 'pr-5' : 'pl-5') : ''}`}>
+                    <div key={a.key} data-testid={`${testId}-opt`} data-key={a.key} data-blocked={a.blocked ? '1' : undefined} title={a.blocked ? (isAr ? a.blocked.ar : a.blocked.en) : undefined}
+                      onClick={() => { if (a.blocked) return; onChange(a); setOpen(false); setQ(''); }}
+                      className={`p-2 rounded-xl text-xs font-bold ${a.blocked ? 'cursor-not-allowed text-slate-400 bg-slate-50' : 'cursor-pointer'} ${!a.blocked && value && value.key === a.key ? 'bg-blue-600 text-white' : (a.blocked ? '' : 'hover:bg-slate-100 text-slate-700')} ${a.kind === 'customerProject' || a.kind === 'customerPO' ? (isAr ? 'pr-5' : 'pl-5') : ''}`}>
                       {isAr ? a.labelAr : a.label}{note && note(a) ? <span className="text-[9px] opacity-70"> - {note(a)}</span> : null}
+                      {a.blocked ? <span data-testid={`${testId}-opt-reason`} className="block text-[9px] font-bold text-rose-500">{isAr ? a.blocked.ar : a.blocked.en}</span> : null}
                     </div>
                   ))}
                 </div>
@@ -93,16 +95,9 @@ export const performMove = async (plan: MovePlan, from: MoveAccount, to: MoveAcc
       return dataService.supplierPaymentMove(to.supplierId!, amount, memo, from.moneyAccountId);
     case 'supplierRefund':
       return dataService.supplierRefundMove(from.supplierId!, amount, memo, to.moneyAccountId);
-    case 'customerToSupplier': {
-      // both records on "Unassigned" (no money account named): in, then out; no company cash box or bank moves
-      if (from.kind === 'customerPO') await dataService.ledgerMove({ type: 'ADDITION', amount, description: `${memo} (paid directly to ${to.supplierName})`, fromAccount: `Customer ${from.customerName} / PO ${from.poNumber}`, toAccount: `Paid directly to supplier ${to.supplierName}`, orderId: from.orderId, poNumber: from.poNumber, date: nowIso });
-      else await dataService.customerAdvance(from.customerId!, amount, `${memo} (paid directly to ${to.supplierName})`, plan.projectName);
-      try {
-        return await dataService.supplierPaymentMove(to.supplierId!, amount, `${memo} (paid directly by customer ${from.customerName})`);
-      } catch (e: any) {
-        throw Object.assign(new Error(`The customer side was recorded, the supplier payment was refused: ${e.message}`), { errorAr: `سُجل جانب العميل، ورُفضت دفعة المورد: ${e.errorAr || e.message}` });
-      }
-    }
+    case 'directPayment':
+      // R46 fix round (G5-G7): ONE server action records both sides or nothing (no company cash box, bank or Unassigned moves)
+      return dataService.directPayment({ customerId: from.customerId!, supplierId: to.supplierId!, amount, memo, from: plan.source! });
     case 'ledgerCost':
       return dataService.ledgerMove({ type: 'COST', amount, description: memo, fromAccount: from.label, toAccount: to.label, moneyAccount: from.moneyAccountId, date: nowIso });
     case 'ledgerAddition':

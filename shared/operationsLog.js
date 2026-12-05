@@ -23,7 +23,7 @@ import { moneyAccountsOf, paymentLinks, ledgerRowMoneyAccount, shownCashSides, m
 const r2 = (x) => Math.round((Number(x) + Number.EPSILON) * 100) / 100;
 
 export const OPS_TYPES = ['CUSTOMER_PAYMENT', 'PAYMENT_VOID', 'WALLET_TRANSFER', 'WALLET_MOVE', 'CUSTOMER_ADVANCE', 'CUSTOMER_REFUND',
-    'SUPPLIER_PAYMENT', 'SUPPLIER_REFUND', 'MANUAL_ENTRY', 'OPENING', 'TAX_SETTLEMENT', 'INVOICE'];
+    'SUPPLIER_PAYMENT', 'SUPPLIER_REFUND', 'MANUAL_ENTRY', 'OPENING', 'TAX_SETTLEMENT', 'INVOICE', 'DIRECT_PAYMENT'];
 export const OPS_TYPE_LABELS = {
     CUSTOMER_PAYMENT: ['Customer payment', 'دفعة عميل'],
     PAYMENT_VOID: ['Payment void', 'إلغاء دفعة'],
@@ -37,6 +37,8 @@ export const OPS_TYPE_LABELS = {
     OPENING: ['Opening balance', 'رصيد افتتاحي'],
     TAX_SETTLEMENT: ['Tax settlement', 'سداد ضرائب'],
     INVOICE: ['Invoice event', 'حدث فاتورة'],
+    // R46 fix round (G5-G7): the customer paid the supplier directly; no company cash box or bank moved (direction 'move')
+    DIRECT_PAYMENT: ['Paid directly (no company account)', 'مدفوع مباشرة (دون حساب للشركة)'],
 };
 export const OPS_DIRECTION_LABELS = { in: ['In', 'وارد'], out: ['Out', 'منصرف'], move: ['Move', 'تحويل'], opening: ['Opening', 'افتتاحي'], none: ['-', '-'] };
 
@@ -167,6 +169,12 @@ export const computeOperationsLog = (db, opts = {}) => {
         (Array.isArray(o.payments) ? o.payments : []).forEach((p, idx) => { // gap fix: payments not a list -> none (index kept)
             if (!p || typeof p !== 'object' || Array.isArray(p)) return; // second gap fix H3: a list entry is skipped as the screens skip it (isObj)
             const le = r2(paymentLE(p, fx));
+            if (p.directPayment) { // R46 fix round: one row per side change of a direct payment on a PO; its supplier record is not listed again
+                push({ id: `pay_${o.id}_${idx}`, date: p.date || '', type: 'DIRECT_PAYMENT', direction: 'move', amount: Math.abs(le), ...oBase(o),
+                    fromAccount: le >= 0 ? poLabel(o) : `Supplier ${p.supplierName || ''}`, toAccount: le >= 0 ? `Supplier ${p.supplierName || ''}` : poLabel(o),
+                    user: p.user || '', reference: p.directPayment, description: p.memo || 'Direct payment', paymentIndex: idx });
+                return;
+            }
             const cur = (o.currency && o.currency !== 'L.E.' && fx !== 1) ? ` (${Number(p.amount) || 0} ${o.currency} at rate ${fx})` : '';
             if (p.transfer) {
                 if (p.receiptNumber && transferReceipts.has(String(p.receiptNumber))) return; // listed once by its ledger TRANSFER
@@ -302,6 +310,11 @@ export const computeOperationsLog = (db, opts = {}) => {
         const o = e.orderId ? byId.get(e.orderId) : null;
         const base = { id: `led_${id}`, date: e.date || '', amount: Math.abs(amt), fromAccount: e.fromAccount || '', toAccount: e.toAccount || '', user: e.user || '', reference: e.receiptNumber || id,
             description: e.description || cat || typ, reason: e.reason || '', customerName: e.customerName || (o ? o.customerName : '') || '', ...(o ? { orderId: o.id, orderNumber: o.internalOrderNumber || '', customerReference: o.customerReferenceNumber ? String(o.customerReferenceNumber) : '', orderStatus: o.status || '' } : { orderNumber: e.poNumber || '' }), ledgerId: id };
+        if (e.directPayment) { // R46 fix round: a direct payment (or its reversal) on a customer wallet: ONE row, no company account
+            const w = e.reversalOf ? (e.fromAccount || '') : (e.account || ''), sp = e.reversalOf ? (e.toAccount || '') : (e.toAccount || '');
+            push({ ...base, type: 'DIRECT_PAYMENT', direction: 'move', fromAccount: e.reversalOf ? sp : w, toAccount: e.reversalOf ? w : sp, reference: e.directPayment });
+            return;
+        }
         if (id.startsWith('sp_ledg_') || cat === 'Supplier Payment' || cat === 'Supplier Refund') return; // listed from supplierPayments
         if (typ === 'OPENING') { push({ ...base, type: 'OPENING', direction: 'opening', amount: amt, toAccount: e.account || e.toAccount || '' }); return; }
         if (isVoidRow(e)) {
@@ -338,7 +351,7 @@ export const computeOperationsLog = (db, opts = {}) => {
     });
 
     sps.forEach(sp => {
-        if (!sp || sp.isOpening) return;
+        if (!sp || sp.isOpening || sp.directPayment) return; // a direct payment is listed once, from its customer side
         const amt = r2(Number(sp.amount) || 0);
         const allocs = Array.from(new Set((sp.allocations || []).map(a => a && (a.orderNumber || a.poNumber)).filter(Boolean))).join(', ');
         const common = { id: `sp_${sp.id}`, date: sp.date || '', amount: Math.abs(amt), supplierName: sp.supplierName || '', user: sp.user || '', reference: sp.id, orderNumber: sp.poNumber || allocs || '', description: sp.memo || '' };
