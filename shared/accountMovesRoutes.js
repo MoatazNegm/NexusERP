@@ -194,6 +194,10 @@ export const registerAccountMoveGuards = (app, deps) => {
   // and the user cannot add or remove it there); only as that COST shape.
   const TAX_AUTHORITY_LABEL = 'Tax Authority / مصلحة الضرائب';
   const isTaxCostShape = (e, isMoney) => String(e.type || '').toUpperCase() === 'COST' && isMoney(e.fromAccount) && canonName(e.toAccount) === canonName(TAX_AUTHORITY_LABEL);
+  // R46 round 4 (N1b): the dialog's exact payment (that COST shape WITH category "Tax Settlement", no PO) is judged before the
+  // customer / supplier name check: a customer or supplier named "Tax Authority" (or the whole label) must not block it. The row moves
+  // a cash box or bank to the fixed tax account only; no party wallet, order or AR/AP figure reads it as that party's.
+  const isTaxDialogPayment = (e, isMoney) => isTaxCostShape(e, isMoney) && txt(e.category).replace(/\s+/g, ' ').toLowerCase() === 'tax settlement';
   // R46 round 3 (N2): fields that only the server writes and that server or shared code trusts (Cash / Bank, the operations log, the
   // Ledger tab, Account Status, the Reverse / Correct rules and the direct-payment records). A client may never send them on a new
   // ledger entry or a correction; the app's own route already refused part of them, this list holds every one (directPayment, the
@@ -280,6 +284,7 @@ export const registerAccountMoveGuards = (app, deps) => {
     }
     const moneySide = typ === 'COST' ? from : to;
     const other = typ === 'COST' ? to : from;
+    if (!isCorrect && isTaxDialogPayment(e, isMoney)) return null; // N1b: before the party check (a party may carry that name)
     // a side naming a customer or supplier (any spelling) is refused with that reason first, whatever its position
     for (const side of [from, to]) {
       if (isMoney(side)) continue;
