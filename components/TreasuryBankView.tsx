@@ -111,7 +111,7 @@ const SOURCE_TEXT: Record<string, [string, string]> = {
   SUPPLIER_PAYMENT: ['Supplier payment', 'دفعة مورد'], SUPPLIER_REFUND: ['Supplier refund', 'رد من مورد'], OPENING: ['Opening balance', 'رصيد افتتاحي'], MONEY_TRANSFER: ['Transfer', 'تحويل']
 };
 
-export const TreasuryBankView: React.FC<{ refreshKey?: number; companyName?: string; printedBy?: string; roles?: string[] }> = ({ refreshKey, companyName, printedBy, roles }) => {
+export const TreasuryBankView: React.FC<{ refreshKey?: number; companyName?: string; printedBy?: string; roles?: string[]; onOtherMove?: () => void }> = ({ onOtherMove, refreshKey, companyName, printedBy, roles }) => {
   const { language } = useLanguage();
   const isAr = language === 'ar';
   const cur = isAr ? 'ج.م' : 'L.E.';
@@ -266,6 +266,12 @@ export const TreasuryBankView: React.FC<{ refreshKey?: number; companyName?: str
           </div>
           <button data-testid="tb-tf-submit" disabled={busy} onClick={submitTransfer} className={`${btn} bg-blue-600 text-white disabled:opacity-40`}>{isAr ? 'تحويل' : 'Transfer'}</button>
           {tfMsg && <div data-testid="tb-tf-message" className={`text-xs font-bold ${tfMsg.ok ? 'text-emerald-700' : 'text-rose-600'}`}>{tfMsg.text}</div>}
+          {onOtherMove && (
+            <div className="pt-2 border-t flex flex-wrap items-center gap-3">
+              <span className="text-xs text-slate-500">{isAr ? 'من أو إلى أي حساب آخر: عميل (المحفظة العامة، مشروع، أمر شراء)، مورد، أو حساب أستاذ:' : 'From or to any other account: a customer (general wallet, project, PO), a supplier or a ledger account:'}</span>
+              <button data-testid="tb-other-move" onClick={onOtherMove} className={`${btn} bg-slate-900 text-white`}>{isAr ? 'حركة أموال - كل الحسابات' : 'Money movement - all accounts'}</button>
+            </div>
+          )}
         </div>
       )}
       <div className="p-6 bg-white rounded-3xl border">

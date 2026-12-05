@@ -483,6 +483,30 @@ class DataService {
     if (!res.ok) { const err = await res.json(); throw new Error(err.error || 'Allocation failed'); }
     return res.json();
   }
+  // R46: money moves between accounts (shared/accountMoves.js planMove). Each goes to the app's existing action; the error keeps errorAr.
+  async moneyMovePost(path: string, body: any): Promise<any> {
+    const res = await fetch(`${BACKEND_URL}${path}`, { method: 'POST', headers: this.getHeaders(), body: JSON.stringify(body) });
+    if (!res.ok) { const err = await res.json().catch(() => ({})); throw Object.assign(new Error(err.error || 'Refused'), err.errorAr ? { errorAr: err.errorAr } : {}); }
+    return res.json().catch(() => ({}));
+  }
+  async walletTransfer(customerId: string, body: { amount: number; from: { type: string; ref?: string }; to: { type: string; ref?: string }; memo?: string }) {
+    return this.moneyMovePost(`/api/v1/customers/${encodeURIComponent(customerId)}/wallet-transfer`, body);
+  }
+  async customerRefund(customerId: string, amount: number, memo: string, moneyAccount?: string) {
+    return this.moneyMovePost(`/api/v1/customers/${encodeURIComponent(customerId)}/refund`, { amount, memo, ...(moneyAccount ? { moneyAccount } : {}) });
+  }
+  async customerAdvance(customerId: string, amount: number, memo: string, projectName?: string, moneyAccount?: string) {
+    return this.moneyMovePost(`/api/v1/customers/${encodeURIComponent(customerId)}/advance-payment`, { amount, memo, ...(projectName ? { projectName } : {}), ...(moneyAccount ? { moneyAccount } : {}) });
+  }
+  async supplierPaymentMove(supplierId: string, amount: number, memo: string, moneyAccount?: string) {
+    return this.moneyMovePost(`/api/v1/supplierPayments`, { supplierId, amount, memo, ...(moneyAccount ? { moneyAccount } : {}) });
+  }
+  async supplierRefundMove(supplierId: string, amount: number, memo: string, moneyAccount?: string) {
+    return this.moneyMovePost(`/api/v1/supplierRefunds`, { supplierId, amount, memo, ...(moneyAccount ? { moneyAccount } : {}) });
+  }
+  async ledgerMove(entry: any) {
+    return this.moneyMovePost(`/api/v1/ledger`, entry);
+  }
   async alterLineItemQty(orderId: string, itemId: string, newQty: number, reason: string) {
     return this.dispatchAction(orderId, 'alter-line-item-qty', { itemId, newQty, reason });
   }

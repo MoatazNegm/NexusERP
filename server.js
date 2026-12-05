@@ -43,6 +43,7 @@ import net from 'net';
 import { promises as dns } from 'dns';
 import multer from 'multer';
 import { isMarginBreach } from './shared/margin.js';
+import { registerAccountMoveGuards } from './shared/accountMovesRoutes.js'; // R46: money moves between accounts
 import { ORDER_CANCEL_ROLES, ROLLBACK_TO_LOGGED_DENIED, rollbackToLoggedStateRefusal } from './shared/orderPermissions.js';
 import { mergeBackgroundChanges } from './shared/backgroundMerge.js';
 import { AI_PROVIDERS, CLAUDE_MODELS, CLAUDE_MODEL_IDS, DEFAULT_CLAUDE_MODEL, AI_MODEL_NAME_RE, MAX_AI_MODELS, normalizeModelList, effectiveOpenAiModels, isOpenRouterUrl, modelListInputError } from './shared/aiModels.js';
@@ -6508,6 +6509,10 @@ const deleteContractTemplate = (req, res) => {
 };
 
 // --- ROUTES ---
+// R46 (user order 2026-12-05): checks of money moves between accounts run before the app's own routes (shared/accountMovesRoutes.js)
+registerAccountMoveGuards(app, { getDb: (req) => getDb(req), gate: (req, what) => customerMoneyGate(req, what), moneyAccountsOf: (db) => moneyAccountsOf(db),
+  arap: { orderReceivableLE: (o, os) => orderReceivableLE(o, os), orderPaidInLE: (o) => orderPaidInLE(o), orderCommitmentGrossAP: (o) => orderCommitmentGrossAP(o) } });
+
 app.get('/api/v1/order-wallets', (req, res) => {
     const db = getDb(req);
     const orders = db.orders || [];

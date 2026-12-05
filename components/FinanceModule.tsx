@@ -18,6 +18,8 @@ import { InitialBalancesView, FinancialPositionView, AccountStatusView } from '.
 import { TreasuryBankView, MoneyAccountSelect, moneyAccountMissingText, useMoneyAccounts } from './TreasuryBankView'; // R36 B3, R39
 import { paymentLinks, ledgerRowMoneyAccount, shownCashSides, moneyAccountLabel, findMoneyAccount, UNASSIGNED_MONEY_ACCOUNT } from '../shared/moneyAccounts'; // R39
 import { StatementModal } from './FinanceStatement';
+import { AccountMoveModal, AccountMovePicker } from './AccountMoveForm'; // R46
+import { buildMoveAccounts, planMove, MoveAccount } from '../shared/accountMoves'; // R46
 import { printReport, exportReportExcel, ReportMeta, ReportTable, fileStamp, stampOf } from '../utils/reportExport';
 import { computeOperationsLog, filterOperations, opsDay, OPS_TYPES, OPS_TYPE_LABELS, OPS_DIRECTION_LABELS } from '../shared/operationsLog';
 import { voidRefusalText } from '../shared/refusalAr';
@@ -699,8 +701,22 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
     // R39: the form edits the STORED texts (rawFromAccount / rawToAccount), not the money-account names the list shows
     setFixAmount(String(row.amount ?? '')); setFixDesc(row.description || ''); setFixFrom(row.rawFromAccount ?? row.fromAccount ?? ''); setFixTo(row.rawToAccount ?? row.toAccount ?? '');
     setFixMoneyAccount(row.moneyAccountR39 && row.moneyAccountR39 !== UNASSIGNED_MONEY_ACCOUNT ? row.moneyAccountR39 : '');
+    // R46: start from the original's accounts where they are in the list (its cash box / bank on the cash side)
+    const maKeyR46 = row.moneyAccountR39 && row.moneyAccountR39 !== UNASSIGNED_MONEY_ACCOUNT ? 'MA:' + row.moneyAccountR39 : '';
+    const byLabelR46 = (t: any) => fixAccounts.find(a => a.kind === 'ledger' && a.label.toLowerCase() === String(t || '').trim().toLowerCase()) || null;
+    const maAccR46 = fixAccounts.find(a => a.key === maKeyR46) || null;
+    const isAdd = String(row.type).toUpperCase() === 'ADDITION';
+    setFixFromAcc(isAdd ? byLabelR46(row.rawFromAccount ?? row.fromAccount) : (maAccR46 || null));
+    setFixToAcc(isAdd ? (maAccR46 || null) : byLabelR46(row.rawToAccount ?? row.toAccount));
   };
   const [fixMoneyAccount, setFixMoneyAccount] = useState(''); // R39: the cash box / bank of the corrected entry (default: the original's)
+  // R46: the Correct form offers ALL accounts (same list as Add entry). A correction writes a new manual cost or addition, so the
+  // corrected pair must be a cash box / bank and another ledger account (ledgerCost / ledgerAddition); for a customer, supplier or
+  // bank-to-bank movement the form says to reverse the entry and record that movement with Add entry.
+  const fixAccounts = useMemo(() => buildMoveAccounts({ moneyAccounts: maListR39 || [], customers, orders, suppliers, ledgerAccounts }), [maListR39, customers, orders, suppliers, ledgerAccounts]);
+  const [fixFromAcc, setFixFromAcc] = useState<MoveAccount | null>(null);
+  const [fixToAcc, setFixToAcc] = useState<MoveAccount | null>(null);
+  const fixPlan = useMemo(() => planMove(fixFromAcc, fixToAcc), [fixFromAcc, fixToAcc]);
   const submitFix = async () => {
     if (!fixRow) return;
     if (!fixReason.trim()) { setFixError(language === 'ar' ? 'سبب العكس أو التصحيح إلزامي' : 'A reason is required'); return; }
@@ -708,9 +724,15 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
     try {
       if (fixMode === 'reverse') await dataService.reverseLedgerEntry(fixRow.id, fixReason.trim());
       else {
-        // R39: a correction is a new manual addition or cost, so it names its cash box / bank like Add entry does
-        if (!fixMoneyAccount) { setFixError(moneyAccountMissingText(language === 'ar')); setFixBusy(false); return; }
-        await dataService.correctLedgerEntry(fixRow.id, { reason: fixReason.trim(), type: fixType, amount: parseFloat(fixAmount), description: fixDesc, fromAccount: fixFrom, toAccount: fixTo, moneyAccount: fixMoneyAccount });
+        const isAr = language === 'ar';
+        if (!fixPlan.ok) { setFixError(isAr ? fixPlan.refusal!.ar : fixPlan.refusal!.en); setFixBusy(false); return; }
+        if (fixPlan.action !== 'ledgerCost' && fixPlan.action !== 'ledgerAddition') {
+          setFixError(isAr ? 'التصحيح يكتب قيد تكلفة أو إضافة بين خزينة / بنك وحساب أستاذ آخر. لحركة عميل أو مورد أو تحويل بين خزينتين: اعكس هذا القيد ثم سجل الحركة من "إضافة قيد".'
+            : 'A correction writes a cost or addition between a cash box / bank and another ledger account. For a customer, supplier or bank-to-bank movement: reverse this entry, then record the movement with Add entry.');
+          setFixBusy(false); return;
+        }
+        const costR46 = fixPlan.action === 'ledgerCost';
+        await dataService.correctLedgerEntry(fixRow.id, { reason: fixReason.trim(), type: costR46 ? 'COST' : 'ADDITION', amount: parseFloat(fixAmount), description: fixDesc, fromAccount: fixFromAcc!.label, toAccount: fixToAcc!.label, moneyAccount: costR46 ? fixFromAcc!.moneyAccountId : fixToAcc!.moneyAccountId });
       }
       setFixRow(null);
       onRefresh();
@@ -1786,15 +1808,15 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
             {fixError && <div data-testid="ledger-fix-error" className="mb-4 p-3 bg-rose-50 text-rose-600 rounded-xl text-xs font-bold border border-rose-100">{fixError}</div>}
             {fixMode === 'correct' && (
               <div className="space-y-3 mb-4">
-                <div className="flex gap-2">
-                  <button data-testid="ledger-fix-type-cost" onClick={() => setFixType('COST')} className={`flex-1 py-2 rounded-xl text-[10px] font-black uppercase border ${fixType === 'COST' ? 'bg-rose-600 text-white' : 'bg-white text-slate-500'}`}>{language === 'ar' ? 'تكلفة' : 'COST'}</button>
-                  <button data-testid="ledger-fix-type-addition" onClick={() => setFixType('ADDITION')} className={`flex-1 py-2 rounded-xl text-[10px] font-black uppercase border ${fixType === 'ADDITION' ? 'bg-emerald-600 text-white' : 'bg-white text-slate-500'}`}>{language === 'ar' ? 'إضافة' : 'ADDITION'}</button>
-                </div>
                 <input data-testid="ledger-fix-amount" type="number" value={fixAmount} onChange={e => setFixAmount(e.target.value)} placeholder={language === 'ar' ? 'المبلغ' : 'Amount'} className="w-full p-3 border rounded-xl text-sm font-bold" />
                 <input data-testid="ledger-fix-description" value={fixDesc} onChange={e => setFixDesc(e.target.value)} placeholder={language === 'ar' ? 'البيان' : 'Description'} className="w-full p-3 border rounded-xl text-sm font-bold" />
-                <input data-testid="ledger-fix-from" value={fixFrom} onChange={e => setFixFrom(e.target.value)} placeholder={language === 'ar' ? 'من حساب' : 'From account'} className="w-full p-3 border rounded-xl text-sm font-bold" />
-                <input data-testid="ledger-fix-to" value={fixTo} onChange={e => setFixTo(e.target.value)} placeholder={language === 'ar' ? 'إلى حساب' : 'To account'} className="w-full p-3 border rounded-xl text-sm font-bold" />
-                <MoneyAccountSelect value={fixMoneyAccount} onChange={setFixMoneyAccount} direction={fixType === 'ADDITION' ? 'in' : 'out'} testId="ledger-fix-money-account" />
+                <AccountMovePicker label={language === 'ar' ? 'من حساب' : 'From account'} value={fixFromAcc} onChange={setFixFromAcc} accounts={fixAccounts} testId="ledger-fix-from" />
+                <AccountMovePicker label={language === 'ar' ? 'إلى حساب' : 'To account'} value={fixToAcc} onChange={setFixToAcc} accounts={fixAccounts} testId="ledger-fix-to" />
+                {fixFromAcc && fixToAcc && (
+                  <div data-testid="ledger-fix-effect" className={`p-3 rounded-xl text-[11px] font-bold border ${fixPlan.ok ? 'bg-blue-50 text-blue-800 border-blue-100' : 'bg-rose-50 text-rose-700 border-rose-100'}`}>
+                    {fixPlan.ok ? (language === 'ar' ? fixPlan.effect!.ar : fixPlan.effect!.en) : (language === 'ar' ? fixPlan.refusal!.ar : fixPlan.refusal!.en)}
+                  </div>
+                )}
               </div>
             )}
             <label className="text-[10px] font-black text-slate-500 uppercase">{language === 'ar' ? 'السبب (إلزامي)' : 'Reason (required)'}</label>
@@ -1806,108 +1828,11 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
           </div>
         </div>
       )}
+      {/* R46 (user order 2026-12-05): Add entry lists ALL accounts (cash boxes and banks, customers with their general wallet,
+          project wallets and POs, suppliers, other ledger accounts) and books each pair through its own action (shared/accountMoves.js). */}
       {showAddModal && (
-        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-md z-[200] flex items-center justify-center p-4">
-          <div className="bg-white rounded-[2.5rem] shadow-2xl w-full max-w-2xl p-10 animate-in zoom-in-95 border border-slate-100 max-h-[90vh] overflow-y-auto custom-scrollbar">
-            <div className="flex items-center gap-6 mb-8">
-              <div className="w-16 h-16 rounded-3xl bg-blue-50 text-blue-600 flex items-center justify-center text-3xl shadow-inner">
-                <i className="fa-solid fa-file-invoice-dollar"></i>
-              </div>
-              <div>
-                <h3 className="text-xl font-black text-slate-800 uppercase tracking-tight">{t('finance.ledger.addEntry')}</h3>
-                <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">{language === 'ar' ? 'تسجيل حركة محاسبية جديدة' : 'Record a new accounting entry'}</p>
-              </div>
-            </div>
-
-            {error && <div className="mb-6 p-4 bg-rose-50 text-rose-600 rounded-2xl text-xs font-bold border border-rose-100 flex items-center gap-3"><i className="fa-solid fa-circle-exclamation"></i>{error}</div>}
-
-            <div className="space-y-6">
-              <div className="flex gap-4">
-                <button 
-                  onClick={() => setType('COST')}
-                  className={`flex-1 py-4 rounded-2xl text-[10px] font-black uppercase tracking-widest transition-all border-2 ${
-                    type === 'COST' ? 'bg-rose-50 border-rose-500 text-rose-700' : 'bg-slate-50 border-slate-100 text-slate-400'
-                  }`}
-                >
-                  <i className="fa-solid fa-minus-circle mr-2"></i> {t("finance.ledger.costExpense")}
-                </button>
-                <button 
-                  onClick={() => setType('ADDITION')}
-                  className={`flex-1 py-4 rounded-2xl text-[10px] font-black uppercase tracking-widest transition-all border-2 ${
-                    type === 'ADDITION' ? 'bg-emerald-50 border-emerald-500 text-emerald-700' : 'bg-slate-50 border-slate-100 text-slate-400'
-                  }`}
-                >
-                  <i className="fa-solid fa-plus-circle mr-2"></i> {t("finance.ledger.additionIncome")}
-                </button>
-              </div>
-
-              <div className="space-y-1.5">
-                  <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest ml-1">{t('common.amount')} ({language === 'ar' ? 'ج.م' : 'L.E.'})</label>
-                <input 
-                  type="number" step="0.01" autoFocus
-                  className="w-full p-4 border rounded-2xl bg-slate-50 font-black text-2xl outline-none focus:ring-4 focus:ring-blue-50 focus:bg-white"
-                  value={amount} onChange={e => setAmount(e.target.value)}
-                  placeholder="0.00"
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                  <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest ml-1">{t('common.description')}</label>
-                <input 
-                  type="text"
-                  className="w-full p-4 border rounded-2xl bg-slate-50 text-sm font-bold outline-none focus:ring-4 focus:ring-blue-50 focus:bg-white"
-                  value={description} onChange={e => setDescription(e.target.value)}
-                  placeholder={t("finance.ledger.whatIsThisFor")}
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-4">
-                <LedgerAccountPicker
-                  label={t("finance.ledger.fromAccountLabel")}
-                  value={fromAccount}
-                  onChange={(val, sel) => { setFromAccount(val); setFromSelection(sel); }}
-                  ledgerAccounts={ledgerAccounts}
-                  ledgerAccountGroups={config.settings.ledgerAccountGroups}
-                  customersWithOrders={customersWithOrders}
-                  language={language}
-                  isOpen={openPicker === 'from'}
-                  onOpen={() => setOpenPicker('from')}
-                  onClose={() => setOpenPicker(null)}
-                />
-                <LedgerAccountPicker
-                  label={t("finance.ledger.toAccountLabel")}
-                  value={toAccount}
-                  onChange={(val, sel) => { setToAccount(val); setToSelection(sel); }}
-                  ledgerAccounts={ledgerAccounts}
-                  ledgerAccountGroups={config.settings.ledgerAccountGroups}
-                  customersWithOrders={customersWithOrders}
-                  language={language}
-                  isOpen={openPicker === 'to'}
-                  onOpen={() => setOpenPicker('to')}
-                  onClose={() => setOpenPicker(null)}
-                />
-              </div>
-              <MoneyAccountSelect value={entryMoneyAccount} onChange={setEntryMoneyAccount} direction={type === 'ADDITION' ? 'in' : 'out'} testId="ledger-money-account" />
-            </div>
-
-            <div className="mt-10 flex gap-3">
-              <button 
-                onClick={() => setShowAddModal(false)} 
-                className="flex-1 py-4 bg-slate-100 text-slate-500 font-black rounded-2xl uppercase text-[10px] tracking-widest hover:bg-slate-200"
-              >
-                {t('common.cancel')}
-              </button>
-              <button 
-                onClick={handleAddEntry} 
-                disabled={loading}
-                className="flex-[2] py-4 bg-slate-900 text-white rounded-2xl font-black text-[10px] uppercase tracking-widest shadow-xl flex items-center justify-center gap-2 hover:bg-black transition-all"
-              >
-                {loading ? <i className="fa-solid fa-spinner fa-spin"></i> : <i className="fa-solid fa-check"></i>}
-                {t('common.save')}
-              </button>
-            </div>
-          </div>
-        </div>
+        <AccountMoveModal mode="entry" customers={customers || []} orders={orders || []} suppliers={suppliers || []} ledgerAccounts={ledgerAccounts || []}
+          onClose={() => setShowAddModal(false)} onDone={() => onRefresh()} />
       )}
     </div>
   );
@@ -1982,6 +1907,8 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
     setDragOverCol(null);
   };
 
+  // R46: Move wallet money (customer wallet -> its PO or project) and the all-accounts money movement of Treasury & Bank
+  const [moveModal, setMoveModal] = useState<null | { mode: 'transfer' | 'wallet'; customerId?: string; orderId?: string }>(null);
   const [decisionModal, setDecisionModal] = useState<{
     type: 'orderHold' | 'orderReject' | 'customerHold' | 'supplierBlacklist' | 'marginRelease' | 'billing' | 'payment' | 'cancelInvoice' | 'cancelPayment' | 'revertToSourcing';
     entityId: string;
@@ -5091,6 +5018,17 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                                     <i className="fa-solid fa-plus text-[8px]"></i>
                                     <span>{language === 'ar' ? 'إيداع دفعة' : 'Deposit Adv'}</span>
                                   </button>
+                                  {/* R46: move money already in this customer's wallet (general or a project wallet) to one of its POs or projects */}
+                                  <button
+                                    type="button"
+                                    data-testid={`wallet-move-${ca.customer.id}`}
+                                    onClick={() => setMoveModal({ mode: 'wallet', customerId: ca.customer.id })}
+                                    className="px-3 py-1.5 rounded-xl text-[9px] font-black uppercase bg-blue-50 border border-blue-200 text-blue-700 hover:bg-blue-100 transition-all inline-flex items-center gap-1 cursor-pointer"
+                                    title={language === 'ar' ? 'نقل أموال من محفظة العميل إلى أمر شراء أو مشروع' : 'Move money from the customer wallet to a PO or a project'}
+                                  >
+                                    <i className="fa-solid fa-right-left text-[8px]"></i>
+                                    <span>{language === 'ar' ? 'نقل أموال المحفظة' : 'Move wallet money'}</span>
+                                  </button>
                                   <button
                                     type="button"
                                     onClick={() => setExpandedCustomerIds(prev => ({ ...prev, [ca.customer.id]: !prev[ca.customer.id] }))}
@@ -7147,7 +7085,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
       ) : activeTab === 'account_status' ? (
         <AccountStatusView refreshKey={refreshKey} companyName={config.settings.companyName} printedBy={currentUser?.username} />
       ) : activeTab === 'treasury_bank' ? (
-        <TreasuryBankView refreshKey={refreshKey} companyName={config.settings.companyName} printedBy={currentUser?.username} roles={(currentUser?.roles || []) as string[]} />
+        <TreasuryBankView onOtherMove={() => setMoveModal({ mode: 'transfer' })} refreshKey={refreshKey} companyName={config.settings.companyName} printedBy={currentUser?.username} roles={(currentUser?.roles || []) as string[]} />
       ) : activeTab !== 'ledger' && activeTab !== 'history' && activeTab !== 'contracts' && activeTab !== 'customer_wallets' && activeTab !== 'blanket_history' && activeTab !== 'stock_orders' ? (
       <div className="space-y-4">
         {activeTab === 'orders' && (
@@ -7825,6 +7763,22 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                                 <span className="mt-0.5">{language === 'ar' ? 'استلام' : 'Receive'}</span>
                                 <span>{language === 'ar' ? 'دفعة' : 'Payment'}</span>
                               </button>
+                              {(() => { // R46: pay this PO with money already in the customer's wallets (general or any of its project wallets)
+                                const custR46 = (customers || []).find(c => String(c.name || '').trim().toLowerCase() === String(o.customerName || '').trim().toLowerCase());
+                                if (!custR46) return null;
+                                return (
+                                  <button
+                                    data-testid={`po-wallet-move-${o.id}`}
+                                    onClick={() => setMoveModal({ mode: 'wallet', customerId: custR46.id, orderId: o.id })}
+                                    className="px-2 py-1 min-h-[32px] bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-[8px] font-black uppercase shadow-sm shrink-0 flex flex-col items-center justify-center text-center leading-tight"
+                                    title={language === 'ar' ? 'سداد أمر الشراء من أموال محفظة العميل' : 'Pay this PO from the customer wallet'}
+                                  >
+                                    <i className="fa-solid fa-wallet text-[9px]"></i>
+                                    <span className="mt-0.5">{language === 'ar' ? 'من' : 'Use'}</span>
+                                    <span>{language === 'ar' ? 'المحفظة' : 'Wallet'}</span>
+                                  </button>
+                                );
+                              })()}
                               <div className="flex gap-1 items-center shrink-0">
                                 {!o.einvoiceRequested && (
                                   <button
@@ -9587,6 +9541,10 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
           </div>
         </div>
       )}
+      {moveModal && (
+        <AccountMoveModal mode={moveModal.mode} customers={customers || []} orders={orders || []} suppliers={suppliers || []} ledgerAccounts={config.settings.ledgerAccounts || []}
+          walletCustomerId={moveModal.customerId} presetToOrderId={moveModal.orderId} onClose={() => setMoveModal(null)} onDone={() => fetchData()} />
+      )}
       {decisionModal && (
         <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-md z-[100] flex items-center justify-center p-4">
           <div className={`bg-white rounded-[2.5rem] shadow-2xl w-full p-8 md:p-10 animate-in zoom-in-95 border border-slate-100 max-h-[92vh] overflow-y-auto ${decisionModal.type === 'payment' ? 'max-w-2xl' : 'max-w-lg'}`}>
@@ -9796,6 +9754,16 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                                   {ar
                                     ? `لدى العميل أموال في محافظ لا يمكن استخدامها لهذا الأمر: ${parts.join('؛ ')} (${why}).`
                                     : `The customer holds wallet money this order cannot use: ${parts.join('; ')} (${why}).`}
+                                  {(() => { // R46: an explicit move by the user may bring the customer's own project money to this PO
+                                    const cR46 = (customers || []).find(c => String(c.name || '').trim().toLowerCase() === String(paymentOrder.customerName || '').trim().toLowerCase());
+                                    if (!cR46 || !hasProj) return null;
+                                    return (
+                                      <button type="button" data-testid="wallet-move-from-payment" onClick={() => { const oid = paymentOrder.id; setDecisionModal(null); setMoveModal({ mode: 'wallet', customerId: cR46.id, orderId: oid }); }}
+                                        className="mt-1 block px-2 py-1 rounded-lg bg-blue-600 text-white text-[9px] font-black uppercase">
+                                        {ar ? 'نقل أموال المحفظة إلى هذا الأمر' : 'Move wallet money to this PO'}
+                                      </button>
+                                    );
+                                  })()}
                                 </div>
                               );
                             })()}
