@@ -16,7 +16,7 @@
 //  - display-only rows of Account Status (accountStatusOnly) are not money events and are not listed, except the wallet money a payment void
 //    took back (R36 round 2, calc G4), listed as an automatic wallet move.
 import { orderFxRate, paymentLE, isInternalStockMoneyOrder } from './orderMoney.js';
-import { legacyVoidGroups } from './cashBank.js';
+import { legacyVoidGroups, directPaymentIds, isDirectRecord } from './cashBank.js';
 import { olderRecordMarks } from './reviewMark.js';
 import { moneyAccountsOf, paymentLinks, ledgerRowMoneyAccount, shownCashSides, moneyAccountLabel, UNASSIGNED_MONEY_ACCOUNT } from './moneyAccounts.js'; // R39
 
@@ -58,6 +58,7 @@ const isVoidRow = (e) => Boolean(e.voidOfPayment) || String(e.category || '') ==
 export const computeOperationsLog = (db, opts = {}) => {
     const asoLeftOut = new Set(Array.from((opts && opts.asoLeftOut) || []).map(String));
     const orders = (db && db.orders) || [], ledger = (db && db.ledger) || [], sps = (db && db.supplierPayments) || [];
+    const dpIdsOL = directPaymentIds(sps); // R46 round 3 (N2): a ledger flag naming no direct payment is an ordinary row
     const rows = [];
     const byId = new Map();
     orders.forEach(o => { if (o && o.id) byId.set(o.id, o); });
@@ -169,7 +170,7 @@ export const computeOperationsLog = (db, opts = {}) => {
         (Array.isArray(o.payments) ? o.payments : []).forEach((p, idx) => { // gap fix: payments not a list -> none (index kept)
             if (!p || typeof p !== 'object' || Array.isArray(p)) return; // second gap fix H3: a list entry is skipped as the screens skip it (isObj)
             const le = r2(paymentLE(p, fx));
-            if (p.directPayment) { // R46 fix round: one row per side change of a direct payment on a PO; its supplier record is not listed again
+            if (isDirectRecord(p, dpIdsOL)) { // R46 fix round: one row per side change of a direct payment on a PO; its supplier record is not listed again
                 push({ id: `pay_${o.id}_${idx}`, date: p.date || '', type: 'DIRECT_PAYMENT', direction: 'move', amount: Math.abs(le), ...oBase(o),
                     fromAccount: le >= 0 ? poLabel(o) : `Supplier ${p.supplierName || ''}`, toAccount: le >= 0 ? `Supplier ${p.supplierName || ''}` : poLabel(o),
                     user: p.user || '', reference: p.directPayment, description: p.memo || 'Direct payment', paymentIndex: idx });
@@ -310,7 +311,7 @@ export const computeOperationsLog = (db, opts = {}) => {
         const o = e.orderId ? byId.get(e.orderId) : null;
         const base = { id: `led_${id}`, date: e.date || '', amount: Math.abs(amt), fromAccount: e.fromAccount || '', toAccount: e.toAccount || '', user: e.user || '', reference: e.receiptNumber || id,
             description: e.description || cat || typ, reason: e.reason || '', customerName: e.customerName || (o ? o.customerName : '') || '', ...(o ? { orderId: o.id, orderNumber: o.internalOrderNumber || '', customerReference: o.customerReferenceNumber ? String(o.customerReferenceNumber) : '', orderStatus: o.status || '' } : { orderNumber: e.poNumber || '' }), ledgerId: id };
-        if (e.directPayment) { // R46 fix round: a direct payment (or its reversal) on a customer wallet: ONE row, no company account
+        if (isDirectRecord(e, dpIdsOL)) { // R46 fix round: a direct payment (or its reversal) on a customer wallet: ONE row, no company account (round 3: only a real one)
             const w = e.reversalOf ? (e.fromAccount || '') : (e.account || ''), sp = e.reversalOf ? (e.toAccount || '') : (e.toAccount || '');
             push({ ...base, type: 'DIRECT_PAYMENT', direction: 'move', fromAccount: e.reversalOf ? sp : w, toAccount: e.reversalOf ? w : sp, reference: e.directPayment });
             return;

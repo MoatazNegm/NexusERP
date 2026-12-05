@@ -4,7 +4,7 @@ import { dataService } from '../services/dataService';
 import { CustomerOrder, Customer, Supplier, OrderStatus, AppConfig, User, getItemEffectiveStatus, CustomerOrderItem, ManufacturingComponent, CostSheetRecord } from '../types';
 import { getItemEffectiveQty, getOrderConversionRate, getOrderCurrency, getStatusLimitHours, getTechReviewStartTime, getOrderPoType, getPoTypeConfig, safeHtml2Canvas, getOrderHoldInfo, einvoiceHref, plainText, objList, orderView, lowerText, asList, isObj, numOf } from '../utils';
 import { isMarginBreach } from '../shared/margin';
-import { computeCashBank } from '../shared/cashBank';
+import { computeCashBank, directPaymentIds, isDirectRecord } from '../shared/cashBank';
 import { computeReceivables, computePayables, orderPaidInAP, orderPaidInLE, orderWhtAmountAP, orderFxAP, keptDeliveredPoCostByOrder, compTaxPctAP } from '../shared/arap';
 import { paymentLE, orderPaymentsLE, isRealizedSale, ownLinesAreSales, isInternalStockOrder, isRenamedStockOrder } from '../shared/orderMoney';
 import { STATUS_CONFIG, getDynamicOrderStatusStyle } from '../constants';
@@ -1066,11 +1066,13 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
     // company account)" (type PAID_DIRECTLY, counted in no total), from its customer side (the wallet ledger row, or the PO payment)
     // to the supplier; its supplier record is not listed again. Reverse on the original row undoes both sides once.
     const dpReversed = new Set<string>();
+    // R46 round 3 (N2): only a real direct payment (its supplier side exists) is shown this way; a flag naming none is an ordinary row
+    const dpIdsR3 = directPaymentIds(asList<any>(supplierPayments));
     entries.forEach((e: any) => { if (e && e.directPayment && e.reversalOf) dpReversed.add(String(e.directPayment)); });
     orders.forEach(o => asList<any>(o.payments).forEach((p: any) => { if (isObj(p) && p.directPayment && p.reversalOf) dpReversed.add(String(p.directPayment)); }));
     // 1. Manual entries
     entries.forEach(e => {
-      if ((e as any).directPayment) {
+      if (isDirectRecord(e, dpIdsR3)) {
         const d: any = e;
         all.push({ ...d, type: 'PAID_DIRECTLY', source: 'Customer', isLedgerEntry: false, rawFromAccount: d.fromAccount, rawToAccount: d.toAccount,
           fromAccount: d.reversalOf ? d.toAccount : d.account, toAccount: d.reversalOf ? d.fromAccount : d.toAccount,
@@ -1113,7 +1115,7 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
       const rateP = orderFxAP(o);
       asList<any>(o.payments).forEach((p, idx) => { // gap fix G4: payments not a list -> none; a null / non-object entry is skipped
         if (!isObj(p)) return;
-        if ((p as any).directPayment) { // R46 fix round: a direct payment on a PO (or its reversal), ONE row, no company account
+        if (isDirectRecord(p, dpIdsR3)) { // R46 fix round: a direct payment on a PO (or its reversal), ONE row, no company account
           const d: any = p; const po = o.internalOrderNumber || o.id;
           all.push({ id: d.reversalOf ? `dpr_${o.id}_${idx}` : String(d.directPayment), date: d.date, type: 'PAID_DIRECTLY', amount: Math.abs(paymentLE(d, rateP)),
             description: d.memo || `Direct payment: ${o.customerName}`, category: po, user: plainText(d.user) || 'System', source: 'Customer', isLedgerEntry: false,

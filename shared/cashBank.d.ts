@@ -1,4 +1,6 @@
 export interface CashBankBreakdown { customerCashIn: number; advancesIn: number; refundsOut: number; manualAdditions: number; manualCosts: number; supplierCashOut: number; balance: number; }
+export declare function directPaymentIds(supplierPayments?: any[]): Set<string>;
+export declare function isDirectRecord(x: any, ids: Set<string>): boolean;
 export declare function computeCashBank(orders?: any[], ledger?: any[], supplierPayments?: any[]): CashBankBreakdown;
 export interface CashBankMovement { date: string; amount: number; source: string; description: string; ref: string; }
 export declare function cashBankMovements(orders?: any[], ledger?: any[], supplierPayments?: any[], tagOf?: ((kind: string, record: any) => string) | null): CashBankMovement[];

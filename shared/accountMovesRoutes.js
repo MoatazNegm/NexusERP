@@ -22,6 +22,7 @@ import { findCustomerOrder, poDueLE, partyOfLedgerLabel, poCustomerProblem, poRa
   contractOverRefusal, contractLockedRefusal, isOpenContractFamily, canonName } from './accountMoves.js';
 import { findMoneyAccount, isGenericCashLabel } from './moneyAccounts.js';
 import { isWalletAccountLabel, GENERAL_WALLET_KEY } from './walletView.js';
+import { directPaymentIds, isDirectRecord } from './cashBank.js';
 import { orderFxRate, isRejectedStatus } from './orderMoney.js';
 
 const r2 = (x) => Math.round((Number(x) + Number.EPSILON) * 100) / 100;
@@ -193,6 +194,36 @@ export const registerAccountMoveGuards = (app, deps) => {
   // and the user cannot add or remove it there); only as that COST shape.
   const TAX_AUTHORITY_LABEL = 'Tax Authority / مصلحة الضرائب';
   const isTaxCostShape = (e, isMoney) => String(e.type || '').toUpperCase() === 'COST' && isMoney(e.fromAccount) && canonName(e.toAccount) === canonName(TAX_AUTHORITY_LABEL);
+  // R46 round 3 (N2): fields that only the server writes and that server or shared code trusts (Cash / Bank, the operations log, the
+  // Ledger tab, Account Status, the Reverse / Correct rules and the direct-payment records). A client may never send them on a new
+  // ledger entry or a correction; the app's own route already refused part of them, this list holds every one (directPayment, the
+  // link and party fields a direct payment or a supplier / customer action writes, display-only and void markers, opening links, ids).
+  const LEDGER_SERVER_FIELDS = ['directPayment', 'reversalOf', 'reversedBy', 'correctionOf', 'correctedBy', 'accountStatusOnly', 'asoLeftOut',
+    'voidOfPayment', 'voidRecorded', 'voidedAt', 'payId', 'isOpening', 'accountKey', 'openingLedgerId', 'supplierPaymentId', 'supplierId',
+    'supplierName', 'customerId', 'customerName', 'account', 'refundOf', 'isRefund', 'ledgerEntryId', 'orderNotFound', 'needsReview',
+    'walletTransfer', 'journalAction', 'transfer', 'fromWallet', 'walletPart', 'walletPartLE', 'surplusBackLE', 'history', 'logs', 'id',
+    'reviewMark', 'heldFor', 'contractId', 'blanketContractId'];
+  // categories only the app's own money actions write (Cash / Bank, the Source column and the reversal rules read them)
+  const SYSTEM_CATEGORIES = ['customer payment', 'customer advance', 'customer refunds', 'customer refund', 'customer payment reversal',
+    'account transfer', 'withholding tax', 'supplier payment', 'supplier refund', 'tax settlement', 'tax payment', 'opening balance',
+    'direct payment', 'direct payment reversal'];
+  // the fields a screen sends; anything else that is not a server field is dropped before the app's route stores the row
+  const LEDGER_CLIENT_FIELDS = ['type', 'amount', 'description', 'fromAccount', 'toAccount', 'moneyAccount', 'date', 'user', 'notes',
+    'orderId', 'poNumber', 'category', 'receiptNumber', 'receiptFile'];
+  const sent = (v) => v !== undefined && v !== null && v !== '' && v !== false;
+  const markerRefusal = (b, isCorrect, isMoney) => {
+    const bad = LEDGER_SERVER_FIELDS.filter((f) => Object.prototype.hasOwnProperty.call(b, f) && sent(b[f]));
+    const tax = !isCorrect && isTaxCostShape(b, isMoney);
+    if (!tax) ['receiptNumber', 'receiptFile'].forEach((f) => { if (sent(b[f])) bad.push(f); });
+    const cat = txt(b.category).replace(/\s+/g, ' ').toLowerCase();
+    if (cat && SYSTEM_CATEGORIES.includes(cat) && !(tax && cat === 'tax settlement')) bad.push(`category "${txt(b.category)}"`);
+    if (!bad.length) return null;
+    return T(`Refused: ${bad.join(', ')} ${bad.length > 1 ? 'are' : 'is'} written only by the app's own money actions (the direct payment, Reverse / Correct, the customer and supplier actions, the tax dialog); a ${isCorrect ? 'correction' : 'ledger entry'} sent here cannot carry ${bad.length > 1 ? 'them' : 'it'}. Nothing was recorded.`,
+      `مرفوض: ${bad.join('، ')} تكتبها الإجراءات المالية للنظام فقط (الدفع المباشر، عكس القيد / تصحيحه، إجراءات العملاء والموردين، نافذة سداد الضرائب)؛ لا يجوز أن ${isCorrect ? 'يحملها التصحيح' : 'يحملها القيد'} المرسل هنا. لم يُسجل شيء.`);
+  };
+  const dropUnknown = (b, isCorrect) => {
+    Object.keys(b).forEach((k) => { if (!LEDGER_CLIENT_FIELDS.includes(k) && !(isCorrect && k === 'reason')) delete b[k]; });
+  };
   const partyRefusal = (p, label) => {
     const who = p && p.kind === 'supplier' ? 'supplier' : 'customer';
     const whoAr = who === 'supplier' ? 'المورد' : 'العميل';
@@ -208,6 +239,8 @@ export const registerAccountMoveGuards = (app, deps) => {
     const list = moneyAccountsOf(db);
     const isMoney = (s) => typeof s === 'string' && Boolean(txt(s)) && (Boolean(findMoneyAccount(list, s)) || isGenericCashLabel(s));
     const from = e.fromAccount, to = e.toAccount;
+    const mk = markerRefusal(e, isCorrect, isMoney); // N2 first: a server-only field is refused whatever the rest of the entry
+    if (mk) return mk;
     if (typ !== 'COST' && typ !== 'ADDITION') {
       return T(`Refused: a ledger entry made here is a COST (money out of a cash box or bank) or an ADDITION (money into one); type "${txt(e.type)}" is not one of them. A move between two cash boxes or banks is a Treasury & Bank transfer.`,
         `مرفوض: القيد هنا إما تكلفة (مال يخرج من خزينة أو بنك) أو إضافة (مال يدخل إليها)؛ النوع "${txt(e.type)}" ليس منهما. النقل بين خزينتين أو بنكين تحويل من الخزينة والبنوك.`);
@@ -275,6 +308,7 @@ export const registerAccountMoveGuards = (app, deps) => {
       if (gate(req, 'a ledger entry', PAYMENT_ROLES)) return next(); // the app's route answers the role refusal
       const r = ledgerRefusal(req, req.body, false);
       if (r) return refuse(res, r);
+      if (isObj(req.body)) dropUnknown(req.body, false); // N2: only the fields a screen sends reach the stored row
     } catch (e) { /* the app's route decides */ }
     return next();
   });
@@ -283,9 +317,10 @@ export const registerAccountMoveGuards = (app, deps) => {
       if (gate(req, 'a ledger correction', PAYMENT_ROLES)) return next();
       const db = getDb(req);
       const row = arr(db.ledger).find((x) => x && String(x.id) === String(req.params.id));
-      if (row && row.directPayment) return refuse(res, directNoEdit());
+      if (isDirectRecord(row, directPaymentIds(db.supplierPayments))) return refuse(res, directNoEdit());
       const r = ledgerRefusal(req, req.body, true);
       if (r) return refuse(res, r);
+      if (isObj(req.body)) dropUnknown(req.body, true);
     } catch (e) { /* the app's route decides */ }
     return next();
   });
@@ -295,7 +330,7 @@ export const registerAccountMoveGuards = (app, deps) => {
     try {
       const db = getDb(req);
       const row = arr(db.ledger).find((x) => x && String(x.id) === String(req.params.id));
-      if (row && row.directPayment) return refuse(res, directNoEdit());
+      if (isDirectRecord(row, directPaymentIds(db.supplierPayments))) return refuse(res, directNoEdit());
     } catch (e) { /* the app's route decides */ }
     return next();
   };
@@ -479,7 +514,7 @@ export const registerAccountMoveGuards = (app, deps) => {
       const db = getDb(req);
       const id = String(req.params.id);
       const row = arr(db.ledger).find((x) => x && String(x.id) === id);
-      if (row && row.directPayment) {
+      if (isDirectRecord(row, directPaymentIds(db.supplierPayments))) { // round 3 (N2): a flag naming no direct payment = ordinary row
         if (row.reversalOf) return refuse(res, T('Refused: this row is itself the reversal of a direct payment.', 'مرفوض: هذا السطر هو نفسه عكس لدفع مباشر.'));
         return reverseDirect(req, res, row.directPayment);
       }
