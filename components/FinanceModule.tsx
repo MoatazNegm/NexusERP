@@ -3265,19 +3265,22 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
     if (!projectName) return 0;
     const targetProj = projectKey(projectName);
 
-    // If customerName provided, prioritize that customer's project wallet balance
+    // With a customer name: only that customer's own wallet of this exact project spelling (fix 3, validation V3-G1). When the
+    // customer holds none, the model figure of that customer and spelling (its blanket PO wallets of the project), else 0; never
+    // other customers' money (the blanket card badge showed another customer's "PR-Y" money on a card of a customer who held 0).
     if (customerName) {
       const cust = customers.find(c => c.name.trim().toLowerCase() === customerName.trim().toLowerCase());
-      if (cust?.walletBalances) {
-        for (const [pName, bal] of Object.entries(cust.walletBalances)) {
-          if (projectKey(pName) === targetProj) {
-            return projectWalletOf(cust, pName, Number(bal) || 0);
-          }
+      if (!cust) return 0;
+      for (const [pName, bal] of Object.entries(cust.walletBalances || {})) {
+        if (projectKey(pName) === targetProj) {
+          return projectWalletOf(cust, pName, Number(bal) || 0);
         }
       }
+      const model = isRealProjectName(projectName) ? customerProjectWallet(liveWalletIdx, cust.name, projectName, orders) : null;
+      return model !== null ? model : 0;
     }
 
-    // Aggregate across all customers for this project name
+    // No customer name given: aggregate across all customers for this project name (unchanged)
     let totalProjBal = 0;
     let matched = false;
     for (const c of customers) {
@@ -3292,7 +3295,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
     }
     if (matched) return Math.round(totalProjBal * 100) / 100;
     return 0;
-  }, [customers, projectWalletOf]);
+  }, [customers, projectWalletOf, liveWalletIdx, orders]);
 
   const projectWallets = useMemo(() => {
     const q = projectWalletSearch.trim().toLowerCase();
