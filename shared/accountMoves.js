@@ -85,7 +85,7 @@ export const ACCOUNT_GROUPS = {
 };
 
 // The project of an order as the server books it (spaces around the name do not count; see shared/walletView.js projectKey).
-const projKey = (p) => txt(p);
+const projKey = (p) => (typeof p === 'string' ? p.trim() : ''); // ERP-PROJ-TEXT: a project name that is not text is an empty name
 const T = (en, ar) => ({ en, ar });
 
 // Build every account a money movement can name. Inputs are the lists the Finance screen already loads.

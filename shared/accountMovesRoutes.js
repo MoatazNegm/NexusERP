@@ -378,7 +378,7 @@ export const registerAccountMoveGuards = (app, deps) => {
       if (st === 'PROJECT') {
         const p = txt(src.ref);
         const known = p && (Object.keys(isObj(cust.walletBalances) ? cust.walletBalances : {}).some((k) => txt(k) === p)
-          || orders.some((o) => o && o.customerName === C && txt(o.projectName) === p));
+          || orders.some((o) => o && o.customerName === C && (typeof o.projectName === 'string' ? o.projectName.trim() : '') === p)); // ERP-PROJ-TEXT
         if (!known) return refuse(res, T(`Refused: "${p}" is not a project of ${C}. Choose one of its projects.`, `مرفوض: "${p}" ليس مشروعاً لـ ${C}. اختر أحد مشروعاته.`));
         bucket = p;
       }

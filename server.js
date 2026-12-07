@@ -589,6 +589,10 @@ const parseCostSheetProjectBlocks = (input) => {
     }
 };
 
+// ERP-PROJ-TEXT (coder-alloc2): a project name is text. A stored project name that is not text (number, object, list, null,
+// true/false) reads as an empty name everywhere, so such a record gives the same answers as one with an empty name (no 500);
+// the stored value itself is never rewritten. shared/arap.js reads it the same way.
+const projText = (v) => (typeof v === 'string' ? v : '');
 const normalizeProjectName = (raw) => {
     const normRegex = new RegExp('[^\\p{L}\\p{N}]+', 'gu');
     return String(raw || '')
@@ -621,6 +625,7 @@ const findCostSheetProjectBlock = (blocks, projectName) => {
 };
 
 const extractCostSheetProjectMetrics = (input, projectName) => {
+    projectName = projText(projectName); // ERP-PROJ-TEXT
     if (!input || !projectName || !String(projectName).trim()) return null;
     const blocks = parseCostSheetProjectBlocks(input);
     const match = findCostSheetProjectBlock(blocks, projectName);
@@ -634,6 +639,7 @@ const extractCostSheetProjectMetrics = (input, projectName) => {
 };
 
 const extractCostSheetMetrics = (base64Data, projectName) => {
+    projectName = projText(projectName); // ERP-PROJ-TEXT
     if (!base64Data) return { resourceCount: 0, realCost: 0, invoiceTotal: 0 };
 
     try {
@@ -5144,10 +5150,10 @@ const openingSumFor = (ledger, key) => {
     return r2w(c.m.get(key) || 0);
 };
 const orderProjectName = (order, orders = []) => {
-    let proj = String((order.projectName || '').trim());
+    let proj = projText(order.projectName).trim(); // ERP-PROJ-TEXT
     if (!proj && order.blanketContractId) {
         const parent = blanketRootOf(order, orders); // R34 round 13: the shared link rule (same customer, id > number > reference)
-        if (parent && parent.projectName) proj = String(parent.projectName).trim();
+        if (parent && projText(parent.projectName)) proj = projText(parent.projectName).trim();
     }
     return proj;
 };
@@ -6653,10 +6659,10 @@ app.get('/api/v1/project-wallets', (req, res) => {
                 const projOrders = orders.filter(o => {
                     if (o.status === OrderStatus.REJECTED) return false;
                     const isBlanket = Boolean(o.blanketOrder || o.contractId || o.blanketContractId);
-                    let ordProj = String((o.projectName || '').trim());
+                    let ordProj = projText(o.projectName).trim(); // ERP-PROJ-TEXT
                     if (!ordProj && o.blanketContractId) {
                         const parent = blanketRootOf(o, orders); // R34 round 13: the shared link rule
-                        if (parent && parent.projectName) ordProj = String(parent.projectName).trim();
+                        if (parent && projText(parent.projectName)) ordProj = projText(parent.projectName).trim();
                     }
                     return ordProj === trimmed;
                 });
@@ -7277,6 +7283,10 @@ app.post('/api/v1/customers/:id/advance-payment', (req, res) => {
         }
         const customer = (db.customers || []).find(c => c.id === id || c.name === id);
         if (!customer) return res.status(404).json({ error: "Customer not found" });
+        // ERP-PROJ-TEXT: a project name sent as a number, object, list or true/false is refused (it used to answer 500); nothing is written
+        if (projectName !== undefined && projectName !== null && typeof projectName !== 'string') {
+            return res.status(400).json({ error: 'Refused: the project name must be text.', errorAr: 'مرفوض: اسم المشروع يجب أن يكون نصاً.' });
+        }
         const maAd = maPick(db, (req.body || {}).moneyAccount); if (maAd && maAd.error) return res.status(400).json(maAd.body); // R36 B3
 
         const projKey = (projectName && projectName.trim()) ? projectName.trim() : '(General Advance / Future Orders)';
@@ -7889,7 +7899,7 @@ app.get('/api/v1/reports/orders', (req, res) => {
             (o.internalOrderNumber && o.internalOrderNumber.toLowerCase().includes(q)) ||
             (o.customerReferenceNumber && o.customerReferenceNumber.toLowerCase().includes(q)) ||
             (o.customerName && o.customerName.toLowerCase().includes(q)) ||
-            (o.projectName && o.projectName.toLowerCase().includes(q)) ||
+            (projText(o.projectName) && projText(o.projectName).toLowerCase().includes(q)) || // ERP-PROJ-TEXT
             (o.status && o.status.toLowerCase().includes(q)) ||
             (o.contractId && o.contractId.toLowerCase().includes(q)) ||
             (o.blanketContractId && o.blanketContractId.toLowerCase().includes(q)) ||
@@ -10932,7 +10942,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 let metrics = { resourceCount: 0, realCost: 0, invoiceTotal: 0 };
                 if (payload.costSheetFile) {
                     try {
-                        const targetProj = payload.projectName || order.projectName;
+                        const targetProj = projText(payload.projectName) || projText(order.projectName); // ERP-PROJ-TEXT
                         metrics = extractCostSheetMetrics(payload.costSheetFile, targetProj);
                     } catch (err) {
                         console.error("[CostSheet] Failed to extract metrics:", err);
