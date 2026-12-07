@@ -445,7 +445,7 @@ const OrderStatus = {
 const getItemEffectiveStatus = (item) => {
     const comps = item.components || [];
     if (comps.length === 0) return 'NO_COMPONENTS';
-    const statuses = comps.map(c => c.status || 'NEW');
+    const statuses = comps.map(c => (c && c.status) || 'NEW'); // ERP-NULL-PART (O1): a null part counts as NEW, as a plain-value part does
     // If any component is running outsourcing contract
     if (statuses.some(s => s === 'RUNNING_OUTSOURCING_CONTRACT')) return 'RUNNING_OUTSOURCING_CONTRACT';
     // If any component still needs procurement action
@@ -3343,7 +3343,8 @@ const reconcileStockAllocations = (db, targetPath = null) => {
         if (order.status === OrderStatus.REJECTED || order.status === 'REJECTED') return;
         (order.items || []).forEach(item => {
             (item.components || []).forEach(comp => {
-                if (comp.allocatedFromStockOrderId) {
+                // ERP-NULL-PART (O1): a null part (older or odd stored data) holds no allocation; it must not make every read fail
+                if (comp && comp.allocatedFromStockOrderId) {
                     const sId = comp.allocatedFromStockOrderId;
                     if (!allocationsByStockOrder.has(sId)) allocationsByStockOrder.set(sId, []);
                     allocationsByStockOrder.get(sId).push({
@@ -3370,7 +3371,7 @@ const reconcileStockAllocations = (db, targetPath = null) => {
                 changed = true;
             }
             (it.components || []).forEach(c => {
-                if (c.awardId === 'yangyse' && c.supplierId === 'suppliers_1780909390618' && c.poNumber && c.poNumber !== 'PO-829515') {
+                if (c && c.awardId === 'yangyse' && c.supplierId === 'suppliers_1780909390618' && c.poNumber && c.poNumber !== 'PO-829515') {
                     c.supersededPoNumber = c.poNumber;
                     c.poNumber = 'PO-829515';
                     c.sendPoId = '2euwy25';
@@ -3397,6 +3398,9 @@ const reconcileStockAllocations = (db, targetPath = null) => {
             // ERP-ALLOC-PART: which parts of this line an allocation names (objects only; an odd entry is matched in the loop as before)
             const heldBy = (item.components || []).map(c => compIsObj(c) ? allocList.filter(a => allocNamesPart(a, item, c, partIds)) : null);
             (item.components || []).forEach((comp, ci) => {
+                // ERP-NULL-PART (O1): a null or plain-value part (number, text, true/false) has no figures to reconcile and
+                // cannot be written to; it is left as stored (an object or list part is handled as before)
+                if (comp === null || typeof comp !== 'object') return;
                 // Find matching allocations for this component
                 const matchingAllocs = heldBy[ci] !== null ? heldBy[ci] : allocList.filter(a => allocNamesPart(a, item, comp, partIds));
                 // ERP-ALLOC-PART: another part of the same line holds an allocation that names it by part id (the line's allocated
@@ -5170,6 +5174,7 @@ const calculateOrderHealth = (order, settings) => {
     if (!isOverdue) {
         for (const item of (order.items || [])) {
             for (const comp of (item.components || [])) {
+                if (!comp) continue; // ERP-NULL-PART (O1): a null part has no status or time
                 const compLimitKey = COMP_STATUS_TO_THRESHOLD[comp.status];
                 if (compLimitKey) {
                     const limitHrs = settings[compLimitKey];
@@ -5555,7 +5560,7 @@ const sweepContractStarts = (db, todayStr) => {
     (db.orders || []).forEach(o => {
         if (o.status === OrderStatus.REJECTED) return;
         (o.items || []).forEach(it => (it.components || []).forEach(c => {
-            if (c.status !== 'WAITING_CONTRACT_START' || !c.contractStartDate) return;
+            if (!c || c.status !== 'WAITING_CONTRACT_START' || !c.contractStartDate) return; // ERP-NULL-PART (O1): a null part is skipped
             const d = String(c.contractStartDate).slice(0, 10);
             if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || d > todayStr) return;
             c.status = 'RUNNING_CONTRACT';
@@ -5580,7 +5585,7 @@ const getCollection = (col) => (req, res) => {
             (o.items || []).forEach(it => {
                 if (it.productionType === 'OUTSOURCING') return;
                 (it.components || []).forEach(c => {
-                    if (c.source !== 'PROCUREMENT' || !['ORDERED', 'ORDERED_FOR_STOCK', 'PARTIALLY_RECEIVED'].includes(c.status)) return;
+                    if (!c || c.source !== 'PROCUREMENT' || !['ORDERED', 'ORDERED_FOR_STOCK', 'PARTIALLY_RECEIVED'].includes(c.status)) return; // ERP-NULL-PART (O1)
                     const left = (Number(c.quantity) || 0) - (Number(c.receivedQty) || 0);
                     if (left <= 0) return;
                     const key = String(c.description || '').trim().toLowerCase();
