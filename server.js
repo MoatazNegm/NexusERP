@@ -744,7 +744,7 @@ const marginReleaseSig = (items, minMargin, conversionRate) => {
     let rev = 0, cost = 0;
     (items || []).forEach(it => {
         rev += ((getItemEffectiveQty(it) || 0) * (it.pricePerUnit || 0));
-        (it.components || []).forEach(c => { cost += ((c.quantity || 0) * (c.unitCost || 0)); });
+        (it.components || []).forEach(c => { if (!c) return; cost += ((c.quantity || 0) * (c.unitCost || 0)); }); // ERP-NULL-PART (O1-money): a null part counts 0
     });
     const rate = (Number.isFinite(Number(conversionRate)) && Number(conversionRate) > 0) ? Number(conversionRate) : 1;
     return `${rev.toFixed(2)}|${cost.toFixed(2)}|${rate}|${Number(minMargin)}`;
@@ -765,18 +765,20 @@ const evaluateMarginStatus = (items, minMargin, currentStatus, conversionRate = 
             
             if (it.productionType === 'OUTSOURCING' && !it.techTouched) {
                 // R30 ruling 19:12: an outsourcing order created by sales stays LOGGED; only a technical-user touch (set-production-type, accept, or costed components) moves it.
-                const touchedComps = it.components.some(c => c.unitCost > 0 || c.supplierId || c.source === 'STOCK' || (c.status && c.status !== 'PENDING_OFFER' && c.status !== 'NEW'));
+                const touchedComps = it.components.some(c => c != null && (c.unitCost > 0 || c.supplierId || c.source === 'STOCK' || (c.status && c.status !== 'PENDING_OFFER' && c.status !== 'NEW')));
                 if (touchedComps) hasActiveTechReview = true;
             } else if (it.productionType === 'MANUFACTURING' || it.productionType === 'OUTSOURCING') {
                 hasActiveTechReview = true;
             } else {
-                const isModified = it.components.length > 1 || it.components.some(c => 
-                    c.unitCost > 0 || c.supplierId || c.source === 'STOCK' || (c.status && c.status !== 'PENDING_OFFER' && c.status !== 'NEW')
+                const isModified = it.components.length > 1 || it.components.some(c => c != null && (
+                    c.unitCost > 0 || c.supplierId || c.source === 'STOCK' || (c.status && c.status !== 'PENDING_OFFER' && c.status !== 'NEW'))
                 );
                 if (isModified) hasActiveTechReview = true;
             }
 
+            // ERP-NULL-PART (O1-money): a null part (odd stored data) counts 0 and touches nothing, as a plain-value part already does
             it.components.forEach(c => {
+                if (c == null) return;
                 totalCost += ((c.quantity || 0) * (c.unitCost || 0));
             });
         }
@@ -796,7 +798,7 @@ const evaluateMarginStatus = (items, minMargin, currentStatus, conversionRate = 
         // If an exempt order somehow had NEGATIVE_MARGIN (e.g. legacy data), auto-recover it!
         if (currentStatus === OrderStatus.NEGATIVE_MARGIN) {
             const hasProcurementActive = (items || []).some(it => 
-                (it.components || []).some(c => ['PENDING_OFFER', 'RFP_SENT', 'AWARDED', 'ORDERED', 'WAITING_CONTRACT_START'].includes(c.status))
+                (it.components || []).some(c => c != null && ['PENDING_OFFER', 'RFP_SENT', 'AWARDED', 'ORDERED', 'WAITING_CONTRACT_START'].includes(c.status))
             );
             if (hasProcurementActive) {
                 return OrderStatus.WAITING_SUPPLIERS;
@@ -3289,7 +3291,7 @@ const repairNegativeMarginOrders = (db, targetPath = DB_PATH) => {
         }
         const totalCost = (order.items || []).reduce((sum, item) =>
             sum + (item.components || []).reduce((cSum, c) =>
-                cSum + ((c.quantity || 0) * (c.unitCost || 0)), 0), 0);
+                c ? cSum + ((c.quantity || 0) * (c.unitCost || 0)) : cSum, 0), 0); // ERP-NULL-PART (O1-money): a null part counts 0
         if (totalCost === 0) {
             order.status = OrderStatus.LOGGED;
             order.loggingComplianceViolation = false;
@@ -3572,6 +3574,7 @@ const reconcileInventory = (oldOrder, newOrder, db) => {
         if (!order) return map;
         (order.items || []).forEach(item => {
             (item.components || []).forEach(comp => {
+                if (comp == null) return; // ERP-NULL-PART (O1-money): a null part reserves no stock
                 if (comp.inventoryItemId && ((comp.status === 'RECEIVED' && !isStockOrder(order)) || comp.status === 'RESERVED' || comp.source === 'STOCK') && comp.source !== 'CONSUMED') {
                     const current = map.get(comp.inventoryItemId) || 0;
                     // R23: the consumed part has left stock, so it is no longer reserved
@@ -3991,9 +3994,9 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
         if (oldOrder) {
             const oldItem = (oldOrder.items || []).find(i => i.id === item.id);
             if (oldItem) {
-                // simple stringify check for BoM change
-                const oldComps = JSON.stringify((oldItem.components || []).map(c => ({ id: c.id, description: c.description, quantity: c.quantity, unit: c.unit, source: c.source, supplierPartNumber: c.supplierPartNumber })));
-                const newComps = JSON.stringify((item.components || []).map(c => ({ id: c.id, description: c.description, quantity: c.quantity, unit: c.unit, source: c.source, supplierPartNumber: c.supplierPartNumber })));
+                // simple stringify check for BoM change (ERP-NULL-PART O1-money: a null part compares as null, it is not read)
+                const oldComps = JSON.stringify((oldItem.components || []).map(c => c == null ? c : ({ id: c.id, description: c.description, quantity: c.quantity, unit: c.unit, source: c.source, supplierPartNumber: c.supplierPartNumber })));
+                const newComps = JSON.stringify((item.components || []).map(c => c == null ? c : ({ id: c.id, description: c.description, quantity: c.quantity, unit: c.unit, source: c.source, supplierPartNumber: c.supplierPartNumber })));
                 const isAlreadyPastTechReview = Boolean(order.technicalReviewFinishedAt) || (order.status && ![OrderStatus.LOGGED, OrderStatus.TECHNICAL_REVIEW].includes(order.status));
                 if (!isAlreadyPastTechReview && oldComps !== newComps && item.isAccepted) {
                     item.isAccepted = false;
@@ -4231,17 +4234,17 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
                 if (drivingItems.length > 0) {
                     // Check if ANY procurement component in driving items still needs action
                     const anyStillInProcurement = drivingItems.some(item =>
-                        (item.components || []).some(comp =>
-                            comp.source === 'PROCUREMENT' && ['PENDING_OFFER', 'RFP_SENT', 'AWARDED', 'ORDERED'].includes(comp.status) && (comp.receivedQty || 0) < (comp.quantity || 0)
+                        (item.components || []).some(comp => // ERP-NULL-PART (O1-money): a null part is skipped (neither waiting nor ready)
+                            comp != null && comp.source === 'PROCUREMENT' && ['PENDING_OFFER', 'RFP_SENT', 'AWARDED', 'ORDERED'].includes(comp.status) && (comp.receivedQty || 0) < (comp.quantity || 0)
                         )
                     );
 
                     // Check if driving items have components ready (Reserved/Received/In Stock, or fully received)
                     const anyReservedOrReceived = drivingItems.some(item =>
-                        (item.components || []).some(comp =>
+                        (item.components || []).some(comp => comp != null && (
                             ['RESERVED', 'RECEIVED', 'STOCKED', 'IN_STOCK'].includes(comp.status) ||
                             ((comp.receivedQty || 0) >= (comp.quantity || 0))
-                        )
+                        ))
                     );
 
                     if (anyReservedOrReceived && !anyStillInProcurement) {
@@ -4259,6 +4262,7 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
                                 item.status = 'Manufactured';
                                 item.hubReceivedQty = getItemEffectiveQty(item);
                                 (item.components || []).forEach(comp => {
+                                    if (comp == null) return; // ERP-NULL-PART (O1-money): a null part is skipped, stored as it is
                                     if (comp.status !== 'Manufactured') {
                                         comp.status = 'Manufactured';
                                         comp.statusUpdatedAt = new Date().toISOString();
@@ -5343,7 +5347,7 @@ const orderCommitmentGross = (order) => {
     let gross = 0, cost = 0;
     (order.items || []).forEach(it => {
         gross += (getItemEffectiveQty(it) || 0) * (it.pricePerUnit || 0) * (1 + ((it.taxPercent || 0) / 100));
-        (it.components || []).forEach(c => { cost += (c.quantity || 0) * (c.unitCost || 0); });
+        (it.components || []).forEach(c => { if (!c) return; cost += (c.quantity || 0) * (c.unitCost || 0); }); // ERP-NULL-PART (O1-money): a null part counts 0
     });
     // User ruling 2026-10-21 (22:08): the 1% withholding is not part of revenue, AR or AP; it is a separate Tax-tab line (base = NET).
     return r2w(gross > 0 ? gross : cost);
@@ -5706,8 +5710,9 @@ const validateOrderItems = (items, customerName, customerPoNumber = '') => {
 // allocation keep reading them. Returns [{ item, comp }] (item is null for a kept PO moved off the lines).
 const orderPoComponents = (order) => {
     const out = [];
-    ((order && order.items) || []).forEach(item => (item.components || []).forEach(comp => out.push({ item, comp })));
-    ((order && order.keptSupplierPos) || []).forEach(comp => out.push({ item: null, comp }));
+    // ERP-NULL-PART (O1-money): a null part (odd stored data) is no supplier PO; it is left out here (and stays stored as it is)
+    ((order && order.items) || []).forEach(item => (item.components || []).forEach(comp => { if (comp != null) out.push({ item, comp }); }));
+    ((order && order.keptSupplierPos) || []).forEach(comp => { if (comp != null) out.push({ item: null, comp }); });
     return out;
 };
 // v1.0001218: a supplier PO component that an order cancel kept because the supplier delivered on it (amended to the delivered quantity,
@@ -6791,6 +6796,7 @@ app.get('/api/v1/procurement/history', (req, res) => {
         if (order.status === OrderStatus.REJECTED) return;
         (order.items || []).forEach(item => {
             (item.components || []).forEach(comp => {
+                if (comp == null) return; // ERP-NULL-PART (O1-money): a null part has no price history
                 const compDesc = (comp.description || comp.componentName || '').toLowerCase();
                 const compPn = (comp.componentNumber || comp.supplierPartNumber || comp.partNumber || '').toLowerCase();
 
@@ -7956,7 +7962,7 @@ app.get('/api/v1/procurement/unique-po-number', (req, res) => {
     (db.orders || []).forEach(o => {
         (o.items || []).forEach(it => {
             (it.components || []).forEach(c => {
-                if (c.poNumber && c.poNumber.startsWith(prefix)) {
+                if (c && c.poNumber && c.poNumber.startsWith(prefix)) { // ERP-NULL-PART (O1-money): a null part holds no PO number
                     const num = parseInt(c.poNumber.replace(prefix, ''), 10);
                     if (!isNaN(num)) existingNumbers.push(num);
                 }
@@ -7997,7 +8003,7 @@ app.get('/api/v1/reports/orders', (req, res) => {
                 (i.description && i.description.toLowerCase().includes(q)) ||
                 (i.orderNumber && i.orderNumber.toLowerCase().includes(q)) ||
                 (i.supplierPartNumber && i.supplierPartNumber.toLowerCase().includes(q)) ||
-                (i.components || []).some(c =>
+                (i.components || []).some(c => c != null && ( // ERP-NULL-PART (O1-money): a null part matches nothing
                     (c.poNumber && c.poNumber.toLowerCase().includes(q)) ||
                     (c.supersededPoNumber && c.supersededPoNumber.toLowerCase().includes(q)) ||
                     (c.cancelledPoNumber && c.cancelledPoNumber.toLowerCase().includes(q)) ||
@@ -8010,7 +8016,7 @@ app.get('/api/v1/reports/orders', (req, res) => {
                     (c.rfpId && c.rfpId.toLowerCase().includes(q)) ||
                     (c.awardId && c.awardId.toLowerCase().includes(q)) ||
                     (c.contractNumber && c.contractNumber.toLowerCase().includes(q))
-                )
+                ))
             )
         );
     }
@@ -8380,7 +8386,8 @@ const finVatBase = (db) => {
             // call-offs carry the real components), so no input VAT is taken from it.
             // odd-tax fix: shared/arap.js compTaxPctAP (missing = 14, null = 0 as before, unreadable = 0) and figAP (unreadable figure = 0), so one odd
             // component no longer turns the TAXES figure into NaN (dashboard 0.00); for every number the app stores the figure is unchanged
-            if (salesLines) (it.components || []).forEach(c => { oIn += (figAP(c.quantity) * figAP(c.unitCost)) * (compTaxPctAP(c, 0) / 100); });
+            // ERP-NULL-PART (O1-money): a null part (odd stored data) counts 0, as a plain-value part already does
+            if (salesLines) (it.components || []).forEach(c => { if (!c) return; oIn += (figAP(c.quantity) * figAP(c.unitCost)) * (compTaxPctAP(c, 0) / 100); });
         });
         // R34 round 4 (validator 3, D3): the output VAT of a foreign-currency order is converted at the order rate (prices are in the
         // order currency); procurement costs and their input VAT are already in L.E. (ruling R22 C23), they are not converted.
@@ -10162,8 +10169,8 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
         (order.items || []).forEach(item => {
             // 1. Customer Trading Items received to Product Hub (move from Product Stock to Component Stock)
             const isTrading = item.productionType === 'TRADING';
-            const hubQty = Math.max(0, (Number(item.hubReceivedQty) || 0) - (item.components || []).filter(c => c.viaWarehouse && (!specificCompId || c.id === specificCompId)).reduce((a, c) => a + Math.max(0, (Number(c.receivedQty) || 0)), 0));
-            if (isTrading && hubQty > 0 && (!specificCompId || (item.components || []).some(c => c.id === specificCompId))) {
+            const hubQty = Math.max(0, (Number(item.hubReceivedQty) || 0) - (item.components || []).filter(c => c != null && c.viaWarehouse && (!specificCompId || c.id === specificCompId)).reduce((a, c) => a + Math.max(0, (Number(c.receivedQty) || 0)), 0));
+            if (isTrading && hubQty > 0 && (!specificCompId || (item.components || []).some(c => c != null && c.id === specificCompId))) {
                 const sku = item.orderNumber || (item.components && item.components[0]?.componentNumber) || (item.components && item.components[0]?.supplierPartNumber) || `SKU-${Date.now()}`;
                 const desc = item.description || (item.components && item.components[0]?.description) || 'Trading Item';
                 const unit = item.unit || (item.components && item.components[0]?.unit) || 'pcs';
@@ -10206,6 +10213,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
 
             // 2. Manufacturing / Standard Components
             (item.components || []).forEach(comp => {
+                if (comp == null) return; // ERP-NULL-PART (O1-money): a null part holds no received stock
                 if (specificCompId && comp.id !== specificCompId) return;
 
                 const receivedQty = Number(comp.receivedQty) || (['RECEIVED', 'STOCKED', 'RESERVED'].includes(comp.status) ? Number(comp.quantity) || 0 : 0);
@@ -10849,7 +10857,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 }
                 // v1.0001217: what each supplier PO delivered is captured BEFORE the release below (the release moves receivedQty of goods to releasedToStockQty).
                 const deliveredBeforeCancel = {};
-                order.items.forEach(item => (item.components || []).forEach(comp => { deliveredBeforeCancel[comp.id] = (Number(comp.receivedQty) || 0) + (Number(comp.releasedToStockQty) || 0); }));
+                order.items.forEach(item => (item.components || []).forEach(comp => { if (comp == null) return; deliveredBeforeCancel[comp.id] = (Number(comp.receivedQty) || 0) + (Number(comp.releasedToStockQty) || 0); }));
                 // Release all received components and trading items in Hub to general warehouse component stock (a received service is not stock: CX06)
                 transferReceivedItemsToFreeStock(order, db, `Order Rejection: ${payload?.reason || 'Business decision'}`, user);
                 // CX12: supplier POs of the cancelled order that received nothing are cancelled (supplier commitment drops).
@@ -10858,6 +10866,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 // partly delivered it is amended to the delivered quantity (extension path, no leftover re-procurement); the supplier link and delivered value stay.
                 order.items.forEach(item => {
                     (item.components || []).forEach(comp => {
+                        if (comp == null) return; // ERP-NULL-PART (O1-money): a null part holds no PO and no stock; skipped, stored as it is
                         if (comp.source === 'PROCUREMENT' && ['ORDERED', 'WAITING_CONTRACT_START', 'RUNNING_CONTRACT', 'RUNNING_OUTSOURCING_CONTRACT'].includes(comp.status) && comp.poNumber) {
                             const delivered = deliveredBeforeCancel[comp.id] || 0;
                             if (delivered > 0) {
@@ -10883,6 +10892,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 // Release any remaining reserved inventory back to free stock
                 order.items.forEach(item => {
                     (item.components || []).forEach(comp => {
+                        if (comp == null) return; // ERP-NULL-PART (O1-money)
                         if (['RESERVED', 'RECEIVED', 'STOCKED'].includes(comp.status)) {
                             if (!isStockOrder(order) || comp.source === 'STOCK') updateInventoryItem(db, comp, 'RELEASE', order);
                             comp.status = 'IN_STOCK'; // Or specific status indicating released
@@ -10896,7 +10906,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 // (AP keeps it although the order is REJECTED; a reopen moves it to order.keptSupplierPos), and the money that was paid on it goes back
                 // onto it up to its kept value (supplier PO wallet); only the excess stays in the supplier general wallet.
                 order.items.forEach(item => (item.components || []).forEach(comp => {
-                    if ((comp.source === 'PROCUREMENT' || comp.source === 'CONSUMED') && comp.poNumber && (comp.supplierId || comp.supplierName)
+                    if (comp != null && (comp.source === 'PROCUREMENT' || comp.source === 'CONSUMED') && comp.poNumber && (comp.supplierId || comp.supplierName)
                         && !['CANCELLED', 'NEW', 'PENDING_OFFER', 'RFP_SENT', 'AWARDED'].includes(String(comp.status || '').toUpperCase())
                         && ((deliveredBeforeCancel[comp.id] || 0) > 0 || comp.source === 'CONSUMED')) comp.keptOnOrderCancel = true;
                 }));

@@ -40,7 +40,8 @@ export const orderCommitmentGrossAP = (order) => {
     let gross = 0, cost = 0;
     (order.items || []).forEach(it => {
         gross += (effQtyAP(it) || 0) * (it.pricePerUnit || 0) * (1 + ((it.taxPercent || 0) / 100));
-        (it.components || []).forEach(c => { cost += (c.quantity || 0) * (c.unitCost || 0); });
+        // ERP-NULL-PART (O1-money): a null part (odd stored data) counts 0, as a plain-value part already does
+        (it.components || []).forEach(c => { if (!c) return; cost += (c.quantity || 0) * (c.unitCost || 0); });
     });
     return r2w(gross > 0 ? gross : cost);
 };
@@ -228,7 +229,8 @@ export const computePayables = (db) => {
         if (rejected && !comps.length) return;
         const byOrderSupplier = new Map();
         comps.forEach(comp => {
-            if (!(comp.source === 'PROCUREMENT' || comp.source === 'CONSUMED') || ['CANCELLED', 'NEW', 'PENDING_OFFER', 'RFP_SENT', 'AWARDED'].includes(comp.status)) return;
+            // ERP-NULL-PART (O1-money): a null part is no supplier PO (skipped, as a plain-value part already is)
+            if (!comp || !(comp.source === 'PROCUREMENT' || comp.source === 'CONSUMED') || ['CANCELLED', 'NEW', 'PENDING_OFFER', 'RFP_SENT', 'AWARDED'].includes(comp.status)) return;
             const mul = 1 + (compTaxPctAP(comp, 14) / 100); // odd-tax fix: an unreadable percent or figure counts 0, so one odd row no longer makes the AP total NaN (dashboard 0.00)
             const committed = (figAP(comp.quantity) + figAP(comp.allocatedQty)) * figAP(comp.unitCost) * mul;
             const k = comp.supplierId || comp.supplierName || '';

@@ -36,14 +36,14 @@ const isItemTradeSV = (inv, orders) => {
     if (!order || isStockOrderSV(order)) return false;
     if (poTypeSV(order) === 'Trade') return true;
     return (order.items || []).some(it => it.productionType === 'TRADING' && (
-        (it.components || []).some(c => c.inventoryItemId === inv.id || c.componentNumber === inv.sku || c.description === inv.description) ||
+        (it.components || []).some(c => c != null && (c.inventoryItemId === inv.id || c.componentNumber === inv.sku || c.description === inv.description)) ||
         it.orderNumber === inv.sku || it.description === inv.description));
 };
 // D3 (supervisor ruling 2026-11-08): finished products are valued at COST: the line's real cost per unit, then the
 // component cost per unit, the selling price only as the last fallback (nothing else known).
 const productUnitValueSV = (item) => {
     if (item.realCost && item.realCost > 0) return Number(item.realCost);
-    const compTotal = (item.components || []).reduce((s, c) => s + ((c.quantity || 0) * (c.unitCost || 0)), 0);
+    const compTotal = (item.components || []).reduce((s, c) => c == null ? s : s + ((c.quantity || 0) * (c.unitCost || 0)), 0); // ERP-NULL-PART: a null part counts 0
     const q = effQty(item) || 1;
     if (compTotal > 0 && q > 0) return compTotal / q;
     if (item.pricePerUnit && item.pricePerUnit > 0) return Number(item.pricePerUnit);
@@ -53,6 +53,7 @@ const productUnitValueSV = (item) => {
 // allocated to the line) are already counted as inventory (trading goods / components) until they are delivered;
 // they are not counted again as product-hub stock (server.js transferReceivedItemsToFreeStock subtracts them the same way).
 const warehouseBackedQtySV = (item) => (item.components || []).reduce((s, c) => {
+    if (c == null) return s; // ERP-NULL-PART (O1-money): a null part (odd stored data) counts 0, as a plain-value part already does
     if (c.viaWarehouse) return s + Math.max(0, (Number(c.receivedQty) || 0) - (Number(c.consumedQty) || 0));
     if (c.source === 'STOCK' && c.inventoryItemId) return s + Math.max(0, (Number(c.quantity) || 0) - (Number(c.consumedQty) || 0));
     return s;
@@ -97,7 +98,7 @@ export const computeStockValue = (inventory = [], orders = []) => {
                 }
             }
             (item.components || []).forEach(comp => {
-                if (comp.status !== 'ORDERED' && comp.status !== 'ORDERED_FOR_STOCK') return;
+                if (comp == null || (comp.status !== 'ORDERED' && comp.status !== 'ORDERED_FOR_STOCK')) return; // ERP-NULL-PART: a null part is no stock in transit
                 const pending = Math.max(0, (Number(comp.quantity) || 0) - (Number(comp.receivedQty) || 0));
                 if (pending <= 0) return;
                 const unit = Number(comp.unitCost) || 0;
