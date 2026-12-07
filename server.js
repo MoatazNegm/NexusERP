@@ -3411,7 +3411,11 @@ const reconcileStockAllocations = (db, targetPath = null) => {
                     // ERP-ALLOC-PART F2: on a line with several parts, a part that an allocation names by its own part id has
                     // its base (originalQuantity) as this code uses it; mark it so that dropping that allocation later gives
                     // back that base exactly as before (server-written, kept against request bodies like statusBeforeDepleted)
-                    if (multiPart && compIsObj(comp) && comp[OWN_BASE_F] !== true && matchingAllocs.some(a => a.compId && a.compId === comp.id && partIds.has(a.compId))) {
+                    // ERP-ALLOC-PART G-A (VALID-alloc2c): a part that is not fully received and that an allocation matches in
+                    // any way (also an older entry without a usable part id, matched by line id or description) is marked as
+                    // well: its originalQuantity is the base this code uses for it, so a later drop gives it back as before
+                    if (multiPart && compIsObj(comp) && comp[OWN_BASE_F] !== true && (stockPartReceivedBase(comp) === null ||
+                        matchingAllocs.some(a => a.compId && a.compId === comp.id && partIds.has(a.compId)))) {
                         comp[OWN_BASE_F] = true;
                         changed = true;
                     }
@@ -3449,7 +3453,12 @@ const reconcileStockAllocations = (db, targetPath = null) => {
                         }
                         changed = true;
                     }
-                } else if (multiPart && compIsObj(comp) && (Number(comp.allocatedQty) || 0) > 0 && comp[OWN_BASE_F] !== true) {
+                } else if (multiPart && compIsObj(comp) && (Number(comp.allocatedQty) || 0) > 0 && comp[OWN_BASE_F] !== true &&
+                    (heldByOther || stockPartReceivedBase(comp) !== null)) {
+                    // ERP-ALLOC-PART G-A (VALID-alloc2c): a part that is not fully received is taken as a live copy only while
+                    // another part of its line is named by its own part id (the live copy shape); otherwise (an older entry
+                    // without a usable part id was dropped, or the part's own older allocation went away) it is given back
+                    // below from its original as before
                     // ERP-ALLOC-PART F2 (VALID-alloc2b): no allocation names this part, it holds an allocated figure, and no
                     // allocation of this code ever named it: the figure was copied onto it by an older version (live matched an
                     // allocation to every part of the line and set this part's originalQuantity from the line or another part).
