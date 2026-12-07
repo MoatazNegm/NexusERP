@@ -761,7 +761,7 @@ const evaluateMarginStatus = (items, minMargin, currentStatus, conversionRate = 
         totalRevenue += ((getItemEffectiveQty(it) || 0) * (it.pricePerUnit || 0));
         if (it.isAccepted) anyAccepted = true;
         // ERP-NULL-PART round 3 (G-B): a null part is no part here (same as no part); plain values still count as before
-        const realParts = Array.isArray(it.components) ? it.components.filter(c => c != null) : it.components;
+        const realParts = Array.isArray(it.components) ? it.components.filter(c => c != null) : []; // ERP-NULL-PART (G5): parts that are not a list are no parts (an object or number already counted none)
         if (it.components && realParts.length > 0) {
             hasComponents = true;
             
@@ -3344,6 +3344,11 @@ const partListOf = (item) => Array.isArray(item.components) ? item.components : 
 // The default part is added after the nulls, so every stored null stays at its place; an empty or missing list is set as before.
 const partsOnlyNull = (item) => Array.isArray(item.components) && item.components.length > 0 && item.components.every(c => c == null);
 const setDefaultPart = (item, comp) => { if (partsOnlyNull(item)) item.components.push(comp); else item.components = [comp]; };
+// ERP-NULL-PART (odd-parts gaps G1/G2): a part is a plain object (not null, not a plain value, not a list); a part's text field that is
+// not text reads as text when it is a number and as empty otherwise (the stored value is never changed).
+const isPartObject = (c) => c != null && typeof c === 'object' && !Array.isArray(c);
+const isPartText = (v) => typeof v === 'string' || (typeof v === 'number' && Number.isFinite(v));
+const partText = (v) => (typeof v === 'string' ? v : isPartText(v) ? String(v) : '');
 // ERP-NULL-PART (O1 follow-up): the margin/status evaluation reads every part's fields; it is given a view of the lines in which a
 // line holding a null part is a shallow copy without the null (same part objects). Built only when a null part exists, so normal
 // data passes the very same list; nothing stored changes.
@@ -3590,7 +3595,7 @@ const reconcileInventory = (oldOrder, newOrder, db) => {
         const map = new Map();
         if (!order) return map;
         (order.items || []).forEach(item => {
-            (item.components || []).forEach(comp => {
+            partListOf(item).forEach(comp => { // ERP-NULL-PART (G5): parts that are not a list reserve nothing
                 if (comp == null) return; // ERP-NULL-PART (O1-money): a null part reserves no stock
                 if (comp.inventoryItemId && ((comp.status === 'RECEIVED' && !isStockOrder(order)) || comp.status === 'RESERVED' || comp.source === 'STOCK') && comp.source !== 'CONSUMED') {
                     const current = map.get(comp.inventoryItemId) || 0;
@@ -4013,8 +4018,8 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
             const oldItem = (oldOrder.items || []).find(i => i.id === item.id);
             if (oldItem) {
                 // simple stringify check for BoM change (ERP-NULL-PART O1-money: a null part compares as null, it is not read)
-                const oldComps = JSON.stringify((oldItem.components || []).map(c => c == null ? c : ({ id: c.id, description: c.description, quantity: c.quantity, unit: c.unit, source: c.source, supplierPartNumber: c.supplierPartNumber })));
-                const newComps = JSON.stringify((item.components || []).map(c => c == null ? c : ({ id: c.id, description: c.description, quantity: c.quantity, unit: c.unit, source: c.source, supplierPartNumber: c.supplierPartNumber })));
+                const oldComps = JSON.stringify(partListOf(oldItem).map(c => c == null ? c : ({ id: c.id, description: c.description, quantity: c.quantity, unit: c.unit, source: c.source, supplierPartNumber: c.supplierPartNumber })));
+                const newComps = JSON.stringify(partListOf(item).map(c => c == null ? c : ({ id: c.id, description: c.description, quantity: c.quantity, unit: c.unit, source: c.source, supplierPartNumber: c.supplierPartNumber })));
                 const isAlreadyPastTechReview = Boolean(order.technicalReviewFinishedAt) || (order.status && ![OrderStatus.LOGGED, OrderStatus.TECHNICAL_REVIEW].includes(order.status));
                 if (!isAlreadyPastTechReview && oldComps !== newComps && item.isAccepted) {
                     item.isAccepted = false;
@@ -4077,7 +4082,7 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
                         if (match) newComp.supplierPartNumber = match.partNumber;
 
                         setDefaultPart(item, newComp); // ERP-NULL-PART (odd-parts leftovers): a parts list of only nulls gets the default too; the nulls stay stored
-                    } else if (item.components && item.components.length > 0 && item.components.some(c => c != null && typeof c === 'object')) {
+                    } else if (Array.isArray(item.components) && item.components.length > 0 && item.components.some(c => c != null && typeof c === 'object')) { // ERP-NULL-PART (G5): parts that are not a list are kept as stored
                         // Mirror sync: Only the first component is active in TRADING
                         // ERP-NULL-PART round 2 (G1): a null part is skipped (kept as stored); the first part that is not null is the mirror
                         const comp = item.components.find(c => c != null && typeof c === 'object'); // ERP-NULL-PART (O1 follow-up): a plain-value part (text, number) is skipped too
@@ -4168,7 +4173,7 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
                     };
                     setDefaultPart(item, newComp); // ERP-NULL-PART (odd-parts leftovers): a parts list of only nulls gets the default too; the nulls stay stored
                 } else {
-                    item.components.forEach(comp => {
+                    partListOf(item).forEach(comp => { // ERP-NULL-PART (G5): parts that are not a list get no default part and are kept as stored
                         if (comp == null || typeof comp !== 'object') return; // ERP-NULL-PART round 2 (G1); odd-parts leftovers: a null or plain-value part (text, true, number) is skipped and kept as stored, as in finalize-study
                         if (comp.noRfpNeeded === undefined) comp.noRfpNeeded = true;
                         if (isOrderApproved && comp.noRfpNeeded && comp.source !== 'STOCK' && (comp.status === 'PENDING_OFFER' || !comp.status || comp.status === 'NEW')) {
@@ -4179,7 +4184,7 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
             }
         }
 
-        item.components.forEach((comp, cIdx) => {
+        partListOf(item).forEach((comp, cIdx) => { // ERP-NULL-PART (G5): parts that are not a list count as none
             // ERP-COMPKEEP: an entry that is not a component object (list, text, number) is kept as stored and not completed.
             if (!comp || typeof comp !== 'object' || Array.isArray(comp)) return;
             if (!comp.id) comp.id = `c_${Date.now()}_${idx}_${cIdx}`;
@@ -5823,7 +5828,7 @@ function reattachKeptSupplierAllocations(db, order, released) {
 const firstFraction = (vals) => (vals || []).map(Number).find(q => Number.isFinite(q) && Math.abs(q - Math.round(q)) > 1e-9);
 const orderFraction = (o) => {
     const q = [];
-    (o.items || []).forEach(i => { if (i && i.quantity !== undefined) q.push(i.quantity); (i && i.components || []).forEach(c => c && c.quantity !== undefined && q.push(c.quantity)); });
+    (o.items || []).forEach(i => { if (i && i.quantity !== undefined) q.push(i.quantity); (i ? partListOf(i) : []).forEach(c => c && c.quantity !== undefined && q.push(c.quantity)); }); // ERP-NULL-PART (G5): parts that are not a list count as none
     return firstFraction(q);
 };
 const addToCollection = (col) => (req, res) => {
@@ -6819,12 +6824,15 @@ app.get('/api/v1/procurement/history', (req, res) => {
         if (order.status === OrderStatus.REJECTED) return;
         (order.items || []).forEach(item => {
             partListOf(item).forEach(comp => { // ERP-NULL-PART (odd-parts leftovers): parts that are not a list count as none
-                if (comp == null || typeof comp !== 'object') return; // ERP-NULL-PART (O1-money; leftovers): a null or plain-value part has no price history
-                const compDesc = (comp.description || comp.componentName || '').toLowerCase();
-                const compPn = (comp.componentNumber || comp.supplierPartNumber || comp.partNumber || '').toLowerCase();
+                if (!isPartObject(comp)) return; // ERP-NULL-PART (O1-money; leftovers; G1): a null, plain-value or list part has no price history
+                // G2: a number reads as its text; any other non-text value no longer stops the search and matches nothing
+                const rawDesc = comp.description || comp.componentName || '';
+                const rawPn = comp.componentNumber || comp.supplierPartNumber || comp.partNumber || '';
+                const compDesc = partText(rawDesc).toLowerCase();
+                const compPn = partText(rawPn).toLowerCase();
 
-                const matchDesc = descLower && (compDesc.includes(descLower) || descLower.includes(compDesc));
-                const matchPart = pnLower && (compPn.includes(pnLower) || pnLower.includes(compPn));
+                const matchDesc = descLower && isPartText(rawDesc) && (compDesc.includes(descLower) || descLower.includes(compDesc));
+                const matchPart = pnLower && isPartText(rawPn) && (compPn.includes(pnLower) || pnLower.includes(compPn));
 
                 if (matchDesc || matchPart) {
                     const supplier = (db.suppliers || []).find(s => s.id === comp.supplierId);
@@ -6834,8 +6842,8 @@ app.get('/api/v1/procurement/history', (req, res) => {
                         customerName: order.customerName || 'N/A',
                         customerPo: order.customerPo || '',
                         productName: item.productName || item.description || item.name || '',
-                        componentNumber: comp.componentNumber || comp.supplierPartNumber || comp.partNumber || '',
-                        description: comp.description || comp.componentName || '',
+                        componentNumber: partText(comp.componentNumber || comp.supplierPartNumber || comp.partNumber || ''), // G2: text on the screen
+                        description: partText(comp.description || comp.componentName || ''),
                         date: comp.statusUpdatedAt || order.orderDate || order.dataEntryTimestamp || new Date().toISOString(),
                         price: comp.unitCost ?? comp.cost ?? 0,
                         quantity: comp.quantity || 1,
@@ -10474,6 +10482,13 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
         switch (action) {
             case 'finalize-study':
                 if (order.items.some(it => !it.isAccepted)) throw new Error("All items must be accepted before finalizing study");
+                { // ERP-NULL-PART (G5): a line whose stored parts value is not a list cannot finish technical review (its parts and costs
+                  // cannot be read; running it without them would leave its costs out). Nothing is written; the stored value is kept.
+                  const oddIdx = order.items.findIndex(it => it && it.components && !Array.isArray(it.components));
+                  if (oddIdx >= 0) return res.status(400).json({
+                      error: `Refused: line ${oddIdx + 1} of order ${order.internalOrderNumber || order.id} has parts that are not a list; correct the line's parts in Technical Review first. Nothing was changed.`,
+                      errorAr: `مرفوض: البند رقم ${oddIdx + 1} في الأمر ${order.internalOrderNumber || order.id} مكوناته ليست قائمة؛ صحّح مكونات البند في المراجعة الفنية أولاً. لم يتم تغيير أي شيء.` });
+                }
                 
                 // Ensure all items have their procurement components and transition properly
                 order.items.forEach((item, idx) => {
