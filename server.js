@@ -3292,8 +3292,8 @@ const repairNegativeMarginOrders = (db, targetPath = DB_PATH) => {
             return;
         }
         const totalCost = (order.items || []).reduce((sum, item) =>
-            sum + (item.components || []).reduce((cSum, c) =>
-                c ? cSum + ((c.quantity || 0) * (c.unitCost || 0)) : cSum, 0), 0); // ERP-NULL-PART (O1-money): a null part counts 0
+            sum + partListOf(item).reduce((cSum, c) =>
+                c ? cSum + ((c.quantity || 0) * (c.unitCost || 0)) : cSum, 0), 0); // ERP-NULL-PART (O1-money): a null part counts 0; (O1 follow-up round 2, G1) parts that are not a list count as no parts, so this startup repair no longer stops the server
         if (totalCost === 0) {
             order.status = OrderStatus.LOGGED;
             order.loggingComplianceViolation = false;
