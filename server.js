@@ -3631,10 +3631,11 @@ const handleStockReceipts = (oldOrder, newOrder, db) => {
 
     (newOrder.items || []).forEach(item => {
         (item.components || []).forEach(comp => {
+            if (comp == null) return; // ERP-NULL-PART round 2 (G1): a null part is skipped and kept as stored
             // Find corresponding component in old order to detect status change
             // If new order (oldOrder is null), checks if status is already RECEIVED (unlikely but possible)
             const oldComp = oldOrder
-                ? (oldOrder.items.find(i => i.id === item.id)?.components || []).find(c => c.id === comp.id)
+                ? (oldOrder.items.find(i => i.id === item.id)?.components || []).find(c => c != null && c.id === comp.id)
                 : null;
 
             const oldStatus = oldComp ? oldComp.status : 'NEW';
@@ -4019,6 +4020,7 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
                     // Do NOT force a single mirror component or overwrite descriptions/quantities.
                     if (item.components && Array.isArray(item.components)) {
                         item.components.forEach((comp, cIdx) => {
+                            if (comp == null) return; // ERP-NULL-PART round 2 (G1): a null part is skipped and kept as stored
                             if (!comp.componentNumber) {
                                 comp.componentNumber = comp.supplierPartNumber || `CMP-${order.internalOrderNumber}-${idx + 1}-${cIdx + 1}`;
                             }
@@ -4058,9 +4060,10 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
                         if (match) newComp.supplierPartNumber = match.partNumber;
 
                         item.components = [newComp];
-                    } else if (item.components && item.components.length > 0) {
+                    } else if (item.components && item.components.length > 0 && item.components.some(c => c != null)) {
                         // Mirror sync: Only the first component is active in TRADING
-                        const comp = item.components[0];
+                        // ERP-NULL-PART round 2 (G1): a null part is skipped (kept as stored); the first part that is not null is the mirror
+                        const comp = item.components.find(c => c != null);
                         if (comp.description !== item.description) {
                             comp.description = item.description;
                         }
@@ -4076,7 +4079,7 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
 
                         // Only sync comp.quantity directly from item.quantity for non-stock orders without allocations
                         // A PO amended by extension keeps its amended quantity; the leftover is a separate component.
-                        const hasExtensionSplit = item.components.some(c => c.isExtension || c.splitFromExtensionPo);
+                        const hasExtensionSplit = item.components.some(c => c != null && (c.isExtension || c.splitFromExtensionPo));
                         if (!isStock && !hasAllocations && !hasExtensionSplit) {
                             if (!comp.allocatedFromStockOrderId && comp.source !== 'STOCK' && !comp.forStock && comp.quantity !== getItemEffectiveQty(item)) {
                                 comp.quantity = getItemEffectiveQty(item);
@@ -4116,13 +4119,13 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
                             comp.status = 'NEW';
                         }
                         // Cap at 1 component for TRADING to prevent BoM pollution unless split into stock and procurement
-                        const hasStockAllocations = item.components.some(c => c.allocatedFromStockOrderId || c.isExtension || c.splitFromExtensionPo || c.source === 'STOCK' || c.forStock || c.status === 'ORDERED_FOR_STOCK');
-                        if (!hasStockAllocations && item.components.length > 1) {
+                        const hasStockAllocations = item.components.some(c => c != null && (c.allocatedFromStockOrderId || c.isExtension || c.splitFromExtensionPo || c.source === 'STOCK' || c.forStock || c.status === 'ORDERED_FOR_STOCK'));
+                        if (!hasStockAllocations && item.components.filter(c => c != null).length > 1) { // ERP-NULL-PART round 2 (G1): a null part is not counted
                             // ERP-COMPKEEP: keep the first entry and every entry the line held before this request.
                             // ERP-ALLOC-REM: a line whose last (linked) allocation this request took away keeps its other entries.
                             const wasStored = storedCompCheck(compKeepBase, item, order) || allocLinkKeep.get(item) || null;
                             // every entry, the first too, is checked in order so each stored id / id-less slot is used once (G2)
-                            item.components = wasStored ? item.components.filter((c, i) => { const s = wasStored(c); return i === 0 || s; }) : [item.components[0]];
+                            item.components = wasStored ? item.components.filter((c, i) => { const s = wasStored(c); return i === 0 || c === comp || s; }) : [comp]; // ERP-NULL-PART round 2 (G1): comp is item.components[0] unless that is null
                         }
                     }
                 }
@@ -4149,6 +4152,7 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
                     item.components = [newComp];
                 } else {
                     item.components.forEach(comp => {
+                        if (comp == null) return; // ERP-NULL-PART round 2 (G1): a null part is skipped and kept as stored
                         if (comp.noRfpNeeded === undefined) comp.noRfpNeeded = true;
                         if (isOrderApproved && comp.noRfpNeeded && comp.source !== 'STOCK' && (comp.status === 'PENDING_OFFER' || !comp.status || comp.status === 'NEW')) {
                             comp.status = 'RUNNING_OUTSOURCING_CONTRACT';
@@ -4288,7 +4292,7 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
                     }
                 } else if (statusDriver === 'outsourcing') {
                     const anyNeedsRfp = outsourcingItems.some(item =>
-                        (item.components || []).some(comp => comp.noRfpNeeded === false && ['PENDING_OFFER', 'RFP_SENT', 'AWARDED'].includes(comp.status))
+                        (item.components || []).filter(e0 => e0 != null).some(comp => comp.noRfpNeeded === false && ['PENDING_OFFER', 'RFP_SENT', 'AWARDED'].includes(comp.status))
                     );
                     // R30 ruling 16:20: outside blanket outsourcing the order stays WAITING_SUPPLIERS until every supplier item is received (component statuses are independent).
                     const blLike = Boolean(order.blanketOrder || order.contractId || order.blanketContractId);
@@ -11173,7 +11177,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
             case 'receive-component': {
                 const itemIdx = order.items.findIndex(i => i.id === payload.itemId);
                 if (itemIdx === -1) throw new Error("Item not found");
-                const compIdx = order.items[itemIdx].components?.findIndex(c => c.id === payload.compId);
+                const compIdx = order.items[itemIdx].components?.findIndex(c => c != null && c.id === payload.compId); // ERP-NULL-PART round 2 (G1): a null part is skipped
                 if (compIdx === -1) throw new Error("Component not found");
 
                 const item = order.items[itemIdx];
@@ -11235,7 +11239,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
 
                     // Check if all trading components are received and move to hub
                     // C06/TR11: warehouse stock allocated to the line (source STOCK) is available at once; only the procured parts must be received.
-                    const compReady = (comp) => comp.source === 'STOCK' || comp.status === 'ORDERED_FOR_STOCK' || comp.forStock || ['RESERVED', 'RECEIVED', 'STOCKED', 'IN_STOCK', 'Manufactured'].includes(comp.status) || (comp.receivedQty || 0) >= (comp.quantity || 0);
+                    const compReady = (comp) => comp == null || comp.source === 'STOCK' || comp.status === 'ORDERED_FOR_STOCK' || comp.forStock || ['RESERVED', 'RECEIVED', 'STOCKED', 'IN_STOCK', 'Manufactured'].includes(comp.status) || (comp.receivedQty || 0) >= (comp.quantity || 0);
                     const allTradingCompsReceived = item.components?.every(compReady) || false;
                     const allTradingItemsReady = order.items.filter(i => i.productionType === 'TRADING').every(i => (i.components || []).every(compReady));
                     if (allTradingCompsReceived && allTradingItemsReady) {
@@ -11266,7 +11270,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 }
                 // Auto-fulfill Internal Stock orders when all components are delivered to stock
                 if (isStockOrder(order)) {
-                    const allComps = (order.items || []).flatMap(it => it.components || []);
+                    const allComps = (order.items || []).flatMap(it => it.components || []).filter(c => c != null); // ERP-NULL-PART round 2 (G1)
                     const allCompsReceived = allComps.length > 0 && allComps.every(c => (c.receivedQty || 0) >= (c.quantity || 0));
                     if (allCompsReceived && order.status !== OrderStatus.FULFILLED) {
                         order.status = OrderStatus.FULFILLED;
@@ -11282,7 +11286,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 // The inventory entry will be created when the part is physically received via Reception
                 const ctsItemIdx = order.items.findIndex(i => i.id === payload.itemId);
                 if (ctsItemIdx === -1) throw new Error("Item not found");
-                const ctsCompIdx = order.items[ctsItemIdx].components?.findIndex(c => c.id === payload.compId);
+                const ctsCompIdx = order.items[ctsItemIdx].components?.findIndex(c => c != null && c.id === payload.compId);
                 if (ctsCompIdx === -1) throw new Error("Component not found");
 
                 const ctsComp = order.items[ctsItemIdx].components[ctsCompIdx];
@@ -11498,7 +11502,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
             case 'revive-contract': {
                 const rcItemIdx = order.items.findIndex(i => i.id === payload.itemId);
                 if (rcItemIdx === -1) throw new Error("Item not found");
-                const rcComp = order.items[rcItemIdx].components?.find(c => c.id === payload.compId);
+                const rcComp = order.items[rcItemIdx].components?.find(c => c != null && c.id === payload.compId);
                 if (!rcComp) throw new Error("Component not found");
 
                 const oldDuration = rcComp.contractDuration;
@@ -11517,7 +11521,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 const ccItemIdx = order.items.findIndex(i => i.id === payload.itemId);
                 if (ccItemIdx === -1) throw new Error("Item not found");
                 const item = order.items[ccItemIdx];
-                const ccComp = item.components?.find(c => c.id === payload.compId);
+                const ccComp = item.components?.find(c => c != null && c.id === payload.compId);
                 if (!ccComp) throw new Error("Component not found");
                 const cancelReason = (payload.reason || '').trim() || 'PO cancelled by user';
                 const isExtension = Boolean(payload.isExtension);
@@ -11706,7 +11710,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     });
                 } else if (payload.itemId && payload.compId) {
                     const item = order.items.find(i => i.id === payload.itemId);
-                    const comp = item?.components?.find(c => c.id === payload.compId);
+                    const comp = item?.components?.find(c => c != null && c.id === payload.compId);
                     if (item && comp) targets.push({ item, comp });
                 }
 
@@ -12995,7 +12999,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 if (!payload.itemId || !payload.compId || !payload.qty) throw new Error("Item ID, Component ID and quantity required");
                 const cfcItem = order.items.find(i => i.id === payload.itemId);
                 if (!cfcItem) throw new Error("Item not found");
-                const cfcComp = (cfcItem.components || []).find(c => c.id === payload.compId);
+                const cfcComp = (cfcItem.components || []).find(c => c != null && c.id === payload.compId);
                 if (!cfcComp) throw new Error("Component not found");
 
                 const cfcTotalAllocated = cfcComp.quantity || 0;
