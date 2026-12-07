@@ -3392,6 +3392,8 @@ const reconcileStockAllocations = (db, targetPath = null) => {
         const partIds = stockPartIdsOf(order); // ERP-ALLOC-PART
 
         (order.items || []).forEach(item => {
+            // ERP-ALLOC-PART F2: a line with two or more parts (where an older version copied one part's figures onto another)
+            const multiPart = (Array.isArray(item.components) ? item.components.filter(compIsObj).length : 0) > 1;
             // ERP-ALLOC-PART: which parts of this line an allocation names (objects only; an odd entry is matched in the loop as before)
             const heldBy = (item.components || []).map(c => compIsObj(c) ? allocList.filter(a => allocNamesPart(a, item, c, partIds)) : null);
             (item.components || []).forEach((comp, ci) => {
@@ -3406,6 +3408,13 @@ const reconcileStockAllocations = (db, targetPath = null) => {
                 // ERP-ALLOC-LINE (a): the line follows only when it mirrors the part (stockLineFollows, tested before anything changes)
                 const lineFollows = stockLineFollows(item, comp);
                 if (totalAllocated > 0) {
+                    // ERP-ALLOC-PART F2: on a line with several parts, a part that an allocation names by its own part id has
+                    // its base (originalQuantity) as this code uses it; mark it so that dropping that allocation later gives
+                    // back that base exactly as before (server-written, kept against request bodies like statusBeforeDepleted)
+                    if (multiPart && compIsObj(comp) && comp[OWN_BASE_F] !== true && matchingAllocs.some(a => a.compId && a.compId === comp.id && partIds.has(a.compId))) {
+                        comp[OWN_BASE_F] = true;
+                        changed = true;
+                    }
                     // Determine base quantity
                     const baseQty = comp.originalQuantity !== undefined
                         ? comp.originalQuantity
@@ -3440,6 +3449,20 @@ const reconcileStockAllocations = (db, targetPath = null) => {
                         }
                         changed = true;
                     }
+                } else if (multiPart && compIsObj(comp) && (Number(comp.allocatedQty) || 0) > 0 && comp[OWN_BASE_F] !== true) {
+                    // ERP-ALLOC-PART F2 (VALID-alloc2b): no allocation names this part, it holds an allocated figure, and no
+                    // allocation of this code ever named it: the figure was copied onto it by an older version (live matched an
+                    // allocation to every part of the line and set this part's originalQuantity from the line or another part).
+                    // Its originalQuantity is not trusted: received stock takes its received quantity; anything else keeps its
+                    // stored quantity. Nothing is copied from the line or from another part; the line keeps its figures.
+                    const baseQty = stockPartReceivedBase(comp) !== null ? stockPartReceivedBase(comp) : Math.max(0, Number(comp.quantity) || 0);
+                    comp.originalQuantity = baseQty;
+                    comp.allocatedQty = 0;
+                    comp.quantity = baseQty;
+                    comp[OWN_BASE_F] = true;
+                    if (!heldByOther) item.allocatedQty = 0;
+                    drainRestore(comp, false); // ERP-ALLOC-LEFT (c): only with a kept status
+                    changed = true;
                 } else if ((comp.allocatedQty || 0) > 0 || ((item.allocatedQty || 0) > 0 && !heldByOther)) {
                     // All allocations removed
                     // ERP-ALLOC-PART: a part that never held an allocation is not set from the line or from another part's figures
@@ -3843,6 +3866,22 @@ const stockPartOfEntry = (stockOrder, entry) => {
 // server-written only: drainStatusSanitize keeps the stored value against request bodies. A part drained by an earlier version
 // has no field and keeps today's behaviour on every path.
 const DRAIN_F = 'statusBeforeDepleted';
+// ERP-ALLOC-PART F2 (VALID-alloc2b): stockBaseOwn = true on a stock part of a line with several parts once this code has used
+// its originalQuantity as its own base (an allocation named it by part id) or has set that base itself (received quantity, or
+// its stored quantity). Server-written only (kept against request bodies like statusBeforeDepleted).
+const OWN_BASE_F = 'stockBaseOwn';
+const RECEIVED_ST = ['STOCKED', 'RECEIVED', 'IN_STOCK'];
+// The quantity of a stock part that was received in full (status STOCKED / RECEIVED / IN_STOCK, or DEPLETED after such a
+// status or with no kept status) with a stored received quantity; null otherwise (not received, partly received, no figure).
+const stockPartReceivedBase = (comp) => {
+    if (!compIsObj(comp)) return null;
+    const r = Number(comp.receivedQty);
+    if (!Number.isFinite(r) || r <= 0) return null;
+    const kept = comp[DRAIN_F];
+    const full = RECEIVED_ST.includes(comp.status) ||
+        (comp.status === 'DEPLETED' && (kept === undefined || kept === null || kept === '' || RECEIVED_ST.includes(kept)));
+    return full ? r : null;
+};
 const drainFresh = new WeakSet(); // parts whose field the server set or removed in the running request
 const drainMark = (comp, fresh) => {
     if (!compIsObj(comp) || comp.status === 'DEPLETED') return;
@@ -3872,8 +3911,10 @@ const drainStatusSanitize = (snapshot, order, item) => {
         if (k !== null) seen.add(k);
         if (drainFresh.has(c)) { drainFresh.delete(c); return; } // set or removed by the server in this request
         const st = firstOfId ? stored.get(k) : undefined;
-        if (compIsObj(st) && Object.prototype.hasOwnProperty.call(st, DRAIN_F)) { if (c !== st) c[DRAIN_F] = st[DRAIN_F]; }
-        else if (Object.prototype.hasOwnProperty.call(c, DRAIN_F)) delete c[DRAIN_F];
+        [DRAIN_F, OWN_BASE_F].forEach(f => { // ERP-ALLOC-PART F2: the own-base marker is server-written as well
+            if (compIsObj(st) && Object.prototype.hasOwnProperty.call(st, f)) { if (c !== st) c[f] = st[f]; }
+            else if (Object.prototype.hasOwnProperty.call(c, f)) delete c[f];
+        });
     });
 };
 
