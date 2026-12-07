@@ -30,20 +30,23 @@ const isComponentPoLinkedSV = (inv, orders) => {
     if (order && isStockOrderSV(order)) return false;
     return true;
 };
+// ERP-NULL-PART (O1 follow-up, odd parts): a stored `components` that is not a list (object, text, number) counts as no
+// parts; a list, null or missing value reads as `(item.components || [])` did. The stored value is not changed.
+const partsSV = (item) => Array.isArray(item.components) ? item.components : [];
 const isItemTradeSV = (inv, orders) => {
     if (!inv.orderRef) return false;
     const order = findOrderByRef(orders, inv.orderRef);
     if (!order || isStockOrderSV(order)) return false;
     if (poTypeSV(order) === 'Trade') return true;
     return (order.items || []).some(it => it.productionType === 'TRADING' && (
-        (it.components || []).some(c => c != null && (c.inventoryItemId === inv.id || c.componentNumber === inv.sku || c.description === inv.description)) ||
+        partsSV(it).some(c => c != null && (c.inventoryItemId === inv.id || c.componentNumber === inv.sku || c.description === inv.description)) ||
         it.orderNumber === inv.sku || it.description === inv.description));
 };
 // D3 (supervisor ruling 2026-11-08): finished products are valued at COST: the line's real cost per unit, then the
 // component cost per unit, the selling price only as the last fallback (nothing else known).
 const productUnitValueSV = (item) => {
     if (item.realCost && item.realCost > 0) return Number(item.realCost);
-    const compTotal = (item.components || []).reduce((s, c) => c == null ? s : s + ((c.quantity || 0) * (c.unitCost || 0)), 0); // ERP-NULL-PART: a null part counts 0
+    const compTotal = partsSV(item).reduce((s, c) => c == null ? s : s + ((c.quantity || 0) * (c.unitCost || 0)), 0); // ERP-NULL-PART: a null part counts 0
     const q = effQty(item) || 1;
     if (compTotal > 0 && q > 0) return compTotal / q;
     if (item.pricePerUnit && item.pricePerUnit > 0) return Number(item.pricePerUnit);
@@ -52,7 +55,7 @@ const productUnitValueSV = (item) => {
 // D2: a trading line's goods that sit in the warehouse (supplier parts received via the warehouse, or warehouse stock
 // allocated to the line) are already counted as inventory (trading goods / components) until they are delivered;
 // they are not counted again as product-hub stock (server.js transferReceivedItemsToFreeStock subtracts them the same way).
-const warehouseBackedQtySV = (item) => (item.components || []).reduce((s, c) => {
+const warehouseBackedQtySV = (item) => partsSV(item).reduce((s, c) => {
     if (c == null) return s; // ERP-NULL-PART (O1-money): a null part (odd stored data) counts 0, as a plain-value part already does
     if (c.viaWarehouse) return s + Math.max(0, (Number(c.receivedQty) || 0) - (Number(c.consumedQty) || 0));
     if (c.source === 'STOCK' && c.inventoryItemId) return s + Math.max(0, (Number(c.quantity) || 0) - (Number(c.consumedQty) || 0));
@@ -97,7 +100,7 @@ export const computeStockValue = (inventory = [], orders = []) => {
                     add('product_hub', { id: `${order.id}:${item.id}`, sku: order.internalOrderNumber || '', description: item.description || '', ref: order.customerReferenceNumber || order.internalOrderNumber || '', customerName: order.customerName, quantity: inHub, unitValue: unit, value: inHub * unit });
                 }
             }
-            (item.components || []).forEach(comp => {
+            partsSV(item).forEach(comp => {
                 if (comp == null || (comp.status !== 'ORDERED' && comp.status !== 'ORDERED_FOR_STOCK')) return; // ERP-NULL-PART: a null part is no stock in transit
                 const pending = Math.max(0, (Number(comp.quantity) || 0) - (Number(comp.receivedQty) || 0));
                 if (pending <= 0) return;

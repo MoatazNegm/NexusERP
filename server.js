@@ -443,7 +443,7 @@ const OrderStatus = {
 
 // Per-item effective status: determines what workflow stage a line item is in based on its components
 const getItemEffectiveStatus = (item) => {
-    const comps = item.components || [];
+    const comps = partListOf(item); // ERP-NULL-PART (O1 follow-up): parts that are not a list count as none
     if (comps.length === 0) return 'NO_COMPONENTS';
     const statuses = comps.map(c => (c && c.status) || 'NEW'); // ERP-NULL-PART (O1): a null part counts as NEW, as a plain-value part does
     // If any component is running outsourcing contract
@@ -3048,7 +3048,7 @@ const applySchemaMigrations = (db, targetPath = DB_PATH) => {
                                     it.invoiceTotal = m.invoiceTotal;
                                 } catch (e) {}
                             }
-                            (it.components || []).forEach(c => {
+                            partListOf(it).forEach(c => { if (c == null || typeof c !== 'object') return; // ERP-NULL-PART (O1 follow-up): a null or plain-value part is skipped and stays stored
                                 if (c.noRfpNeeded === undefined) c.noRfpNeeded = true;
                                 if (c.noRfpNeeded && ['PENDING_OFFER', 'NEW', undefined].includes(c.status)) {
                                     c.status = 'RUNNING_OUTSOURCING_CONTRACT';
@@ -3062,7 +3062,7 @@ const applySchemaMigrations = (db, targetPath = DB_PATH) => {
                             });
                         }
                     });
-                    const allProcComps = o.items.flatMap(it => it.components || []).filter(c => c.source === 'PROCUREMENT');
+                    const allProcComps = o.items.flatMap(it => partListOf(it)).filter(c => c != null && c.source === 'PROCUREMENT');
                     const anyNeedsRfp = allProcComps.some(c => !c.noRfpNeeded && ['NEW', 'PENDING_OFFER', 'RFP_SENT', 'AWARDED'].includes(c.status));
                     if (!anyNeedsRfp && (o.status === OrderStatus.WAITING_SUPPLIERS || !o.status)) {
                         o.status = OrderStatus.RUNNING_OUTSOURCING_CONTRACT;
@@ -3336,6 +3336,17 @@ const repairTradingMirrorOrders = (db, targetPath = DB_PATH) => {
     if (changed) writeDb(db, targetPath);
 };
 
+// ERP-NULL-PART (O1 follow-up, odd parts): the parts of a line as a list for reading. A stored `components` that is not a
+// list (an object, text, number) is read as no parts, so the data-file read and sign-in no longer fail; the stored value is
+// never rewritten here. A list, null or missing value reads exactly as `(item.components || [])` did.
+const partListOf = (item) => Array.isArray(item.components) ? item.components : [];
+// ERP-NULL-PART (O1 follow-up): the margin/status evaluation reads every part's fields; it is given a view of the lines in which a
+// line holding a null part is a shallow copy without the null (same part objects). Built only when a null part exists, so normal
+// data passes the very same list; nothing stored changes.
+const linesWithoutNullParts = (items) => (Array.isArray(items) && items.some(it => it != null && Array.isArray(it.components) && it.components.some(c => c == null)))
+    ? items.map(it => (it != null && Array.isArray(it.components) && it.components.some(c => c == null)) ? { ...it, components: it.components.filter(c => c != null) } : it)
+    : items;
+
 // Repair / reconcile stock order allocations across any database (live or sandbox)
 const reconcileStockAllocations = (db, targetPath = null) => {
     if (!db || !Array.isArray(db.orders) || db.orders.length === 0) return false;
@@ -3346,7 +3357,7 @@ const reconcileStockAllocations = (db, targetPath = null) => {
     db.orders.forEach(order => {
         if (order.status === OrderStatus.REJECTED || order.status === 'REJECTED') return;
         (order.items || []).forEach(item => {
-            (item.components || []).forEach(comp => {
+            partListOf(item).forEach(comp => {
                 // ERP-NULL-PART (O1): a null part (older or odd stored data) holds no allocation; it must not make every read fail
                 if (comp && comp.allocatedFromStockOrderId) {
                     const sId = comp.allocatedFromStockOrderId;
@@ -3374,7 +3385,7 @@ const reconcileStockAllocations = (db, targetPath = null) => {
                 it.isAccepted = true;
                 changed = true;
             }
-            (it.components || []).forEach(c => {
+            partListOf(it).forEach(c => {
                 if (c && c.awardId === 'yangyse' && c.supplierId === 'suppliers_1780909390618' && c.poNumber && c.poNumber !== 'PO-829515') {
                     c.supersededPoNumber = c.poNumber;
                     c.poNumber = 'PO-829515';
@@ -3400,8 +3411,8 @@ const reconcileStockAllocations = (db, targetPath = null) => {
             // ERP-ALLOC-PART F2: a line with two or more parts (where an older version copied one part's figures onto another)
             const multiPart = (Array.isArray(item.components) ? item.components.filter(compIsObj).length : 0) > 1;
             // ERP-ALLOC-PART: which parts of this line an allocation names (objects only; an odd entry is matched in the loop as before)
-            const heldBy = (item.components || []).map(c => compIsObj(c) ? allocList.filter(a => allocNamesPart(a, item, c, partIds)) : null);
-            (item.components || []).forEach((comp, ci) => {
+            const heldBy = partListOf(item).map(c => compIsObj(c) ? allocList.filter(a => allocNamesPart(a, item, c, partIds)) : null);
+            partListOf(item).forEach((comp, ci) => {
                 // ERP-NULL-PART (O1): a null or plain-value part (number, text, true/false) has no figures to reconcile and
                 // cannot be written to; it is left as stored (an object or list part is handled as before)
                 if (comp === null || typeof comp !== 'object') return;
@@ -3523,7 +3534,7 @@ const reconcileOrdersMarginOnThresholdChange = (db, oldMinMargin, newMinMargin, 
 
         const isBlanket = Boolean(order.blanketOrder || order.contractId || order.blanketContractId);
         const isStock = isStockOrder(order);
-        nextStatus = evaluateMarginStatus(order.items, newMinMargin, oldStatus || OrderStatus.LOGGED, marginFx(order), isBlanket, isStock, order.marginReleasedSig);
+        nextStatus = evaluateMarginStatus(linesWithoutNullParts(order.items), newMinMargin, oldStatus || OrderStatus.LOGGED, marginFx(order), isBlanket, isStock, order.marginReleasedSig);
 
         if (nextStatus !== oldStatus) {
             order.status = nextStatus;
@@ -4062,10 +4073,10 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
                         if (match) newComp.supplierPartNumber = match.partNumber;
 
                         item.components = [newComp];
-                    } else if (item.components && item.components.length > 0 && item.components.some(c => c != null)) {
+                    } else if (item.components && item.components.length > 0 && item.components.some(c => c != null && typeof c === 'object')) {
                         // Mirror sync: Only the first component is active in TRADING
                         // ERP-NULL-PART round 2 (G1): a null part is skipped (kept as stored); the first part that is not null is the mirror
-                        const comp = item.components.find(c => c != null);
+                        const comp = item.components.find(c => c != null && typeof c === 'object'); // ERP-NULL-PART (O1 follow-up): a plain-value part (text, number) is skipped too
                         if (comp.description !== item.description) {
                             comp.description = item.description;
                         }
@@ -4201,7 +4212,7 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
         let nextStatus = order.status || OrderStatus.LOGGED;
         const isBlanket = Boolean(order.blanketOrder || order.contractId || order.blanketContractId);
         const isStock = isStockOrder(order);
-        nextStatus = evaluateMarginStatus(order.items, minMargin, order.status || OrderStatus.LOGGED, marginFx(order), isBlanket, isStock, order.marginReleasedSig);
+        nextStatus = evaluateMarginStatus(linesWithoutNullParts(order.items), minMargin, order.status || OrderStatus.LOGGED, marginFx(order), isBlanket, isStock, order.marginReleasedSig);
 
         if (nextStatus !== order.status) {
             const old = order.status || 'NEW';
@@ -5183,7 +5194,7 @@ const calculateOrderHealth = (order, settings) => {
     // 2. Check Component Level Thresholds (Procurement)
     if (!isOverdue) {
         for (const item of (order.items || [])) {
-            for (const comp of (item.components || [])) {
+            for (const comp of partListOf(item)) {
                 if (!comp) continue; // ERP-NULL-PART (O1): a null part has no status or time
                 const compLimitKey = COMP_STATUS_TO_THRESHOLD[comp.status];
                 if (compLimitKey) {
@@ -5569,7 +5580,7 @@ const sweepContractStarts = (db, todayStr) => {
     let changed = false;
     (db.orders || []).forEach(o => {
         if (o.status === OrderStatus.REJECTED) return;
-        (o.items || []).forEach(it => (it.components || []).forEach(c => {
+        (o.items || []).forEach(it => partListOf(it).forEach(c => {
             if (!c || c.status !== 'WAITING_CONTRACT_START' || !c.contractStartDate) return; // ERP-NULL-PART (O1): a null part is skipped
             const d = String(c.contractStartDate).slice(0, 10);
             if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || d > todayStr) return;
@@ -5594,7 +5605,7 @@ const getCollection = (col) => (req, res) => {
             if ([OrderStatus.REJECTED, OrderStatus.FULFILLED].includes(o.status)) return;
             (o.items || []).forEach(it => {
                 if (it.productionType === 'OUTSOURCING') return;
-                (it.components || []).forEach(c => {
+                partListOf(it).forEach(c => {
                     if (!c || c.source !== 'PROCUREMENT' || !['ORDERED', 'ORDERED_FOR_STOCK', 'PARTIALLY_RECEIVED'].includes(c.status)) return; // ERP-NULL-PART (O1)
                     const left = (Number(c.quantity) || 0) - (Number(c.receivedQty) || 0);
                     if (left <= 0) return;
@@ -5700,6 +5711,8 @@ const validateOrderItems = (items, customerName, customerPoNumber = '') => {
         const components = item.components || [];
         for (let j = 0; j < components.length; j++) {
             const comp = components[j];
+            // ERP-NULL-PART (O1 follow-up): a null part in the request is refused like any other part without data (was a 500)
+            if (comp == null) return `Item ${i + 1} component ${j + 1} is empty (no part data)`;
             const cQty = Number(comp.quantity);
             if (!Number.isFinite(cQty) || cQty <= 0) return `Item ${i + 1} component ${j + 1} quantity must be a positive number`;
             const cost = Number(comp.unitCost);
@@ -5717,7 +5730,7 @@ const validateOrderItems = (items, customerName, customerPoNumber = '') => {
 const orderPoComponents = (order) => {
     const out = [];
     // ERP-NULL-PART (O1-money): a null part (odd stored data) is no supplier PO; it is left out here (and stays stored as it is)
-    ((order && order.items) || []).forEach(item => (item.components || []).forEach(comp => { if (comp != null) out.push({ item, comp }); }));
+    ((order && order.items) || []).forEach(item => partListOf(item).forEach(comp => { if (comp != null) out.push({ item, comp }); }));
     ((order && order.keptSupplierPos) || []).forEach(comp => { if (comp != null) out.push({ item: null, comp }); });
     return out;
 };
@@ -8393,7 +8406,7 @@ const finVatBase = (db) => {
             // odd-tax fix: shared/arap.js compTaxPctAP (missing = 14, null = 0 as before, unreadable = 0) and figAP (unreadable figure = 0), so one odd
             // component no longer turns the TAXES figure into NaN (dashboard 0.00); for every number the app stores the figure is unchanged
             // ERP-NULL-PART (O1-money): a null part (odd stored data) counts 0, as a plain-value part already does
-            if (salesLines) (it.components || []).forEach(c => { if (!c) return; oIn += (figAP(c.quantity) * figAP(c.unitCost)) * (compTaxPctAP(c, 0) / 100); });
+            if (salesLines) partListOf(it).forEach(c => { if (!c) return; oIn += (figAP(c.quantity) * figAP(c.unitCost)) * (compTaxPctAP(c, 0) / 100); });
         });
         // R34 round 4 (validator 3, D3): the output VAT of a foreign-currency order is converted at the order rate (prices are in the
         // order currency); procurement costs and their input VAT are already in L.E. (ruling R22 C23), they are not converted.
@@ -9671,7 +9684,7 @@ const computeStatement = (db, kind, id, from, to, tzMin) => {
             if (!o) return;
             const rejected = o.status === OrderStatus.REJECTED;
             const comps = [];
-            (o.items || []).forEach(it => (it.components || []).forEach(comp => { if (!rejected || isKeptDeliveredPo(comp)) comps.push(comp); }));
+            (o.items || []).forEach(it => partListOf(it).forEach(comp => { if (!rejected || isKeptDeliveredPo(comp)) comps.push(comp); }));
             (o.keptSupplierPos || []).forEach(comp => { if (isKeptDeliveredPo(comp)) comps.push(comp); });
             comps.forEach(comp => {
                 if (!comp || comp.supplierId !== sup.id) return;
@@ -10493,7 +10506,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                             statusUpdatedAt: new Date().toISOString()
                         }];
                     }
-                    (item.components || []).forEach(comp => {
+                    partListOf(item).forEach(comp => { if (comp == null || typeof comp !== 'object') return; // ERP-NULL-PART (O1 follow-up): a null or plain-value part is skipped and stays stored
                         if (isOutsourcing || comp.contractNumber) {
                             if (comp.noRfpNeeded === undefined) comp.noRfpNeeded = true;
                             if (comp.noRfpNeeded && comp.source !== 'STOCK' && ['NEW', 'PENDING_OFFER'].includes(comp.status)) {
@@ -10516,7 +10529,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 });
 
                 // Check if the order is purely outsourcing with no RFP needed -> RUNNING_OUTSOURCING_CONTRACT
-                const allProcComps = order.items.flatMap(it => it.components || []).filter(c => c.source === 'PROCUREMENT');
+                const allProcComps = order.items.flatMap(it => partListOf(it)).filter(c => c != null && c.source === 'PROCUREMENT');
                 const anyNeedsRfp = allProcComps.some(c => !c.noRfpNeeded && ['NEW', 'PENDING_OFFER', 'RFP_SENT', 'AWARDED'].includes(c.status));
                 const anyRunningOutsourcing = allProcComps.some(c => c.status === 'RUNNING_OUTSOURCING_CONTRACT' || (c.noRfpNeeded && (c.contractNumber || order.items.some(i => i.productionType === 'OUTSOURCING'))));
 
@@ -11088,7 +11101,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 ucsItem.costSheetCellColors = payload.costSheetCellColors || undefined;
 
                 // Sync to components of this item
-                (ucsItem.components || []).forEach(comp => {
+                partListOf(ucsItem).forEach(comp => { if (comp == null || typeof comp !== 'object') return; // ERP-NULL-PART (O1 follow-up): a null or plain-value part is skipped and stays stored
                     comp.workingResourceCount = ucsItem.workingResourceCount;
                     comp.realCost = ucsItem.realCost;
                     comp.invoiceTotal = ucsItem.invoiceTotal;
@@ -11101,7 +11114,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 });
 
                 // Check order status: if pure outsourcing or all components are in running outsourcing contract / done
-                const allProcComps = order.items.flatMap(it => it.components || []).filter(c => c.source === 'PROCUREMENT');
+                const allProcComps = order.items.flatMap(it => partListOf(it)).filter(c => c != null && c.source === 'PROCUREMENT');
                 const anyNeedsRfp = allProcComps.some(c => !c.noRfpNeeded && ['NEW', 'PENDING_OFFER', 'RFP_SENT', 'AWARDED'].includes(c.status));
                 const anyRunningOutsourcing = allProcComps.some(c => c.status === 'RUNNING_OUTSOURCING_CONTRACT' || (c.noRfpNeeded && (c.contractNumber || order.items.some(i => i.productionType === 'OUTSOURCING'))));
 
@@ -13460,7 +13473,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 let foundStockItem = null;
                 let stockComp = null;
                 for (const item of (stockOrder.items || [])) {
-                    const match = (item.components || []).find(c => c.id === payload.stockCompId);
+                    const match = partListOf(item).find(c => c != null && c.id === payload.stockCompId);
                     if (match) {
                         foundStockItem = item;
                         stockComp = match;
@@ -13471,9 +13484,9 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 // Fallback by description or SKU if not found by exact ID
                 if (!stockComp) {
                     for (const item of (stockOrder.items || [])) {
-                        const match = (item.components || []).find(c => 
+                        const match = partListOf(item).find(c => c != null && typeof c === 'object' && ( 
                             c.description === payload.description || 
-                            (payload.partNumber && (c.supplierPartNumber === payload.partNumber || c.componentNumber === payload.partNumber))
+                            (payload.partNumber && (c.supplierPartNumber === payload.partNumber || c.componentNumber === payload.partNumber))) // ERP-NULL-PART (O1 follow-up): a null or plain-value part is no stock part
                         );
                         if (match) {
                             foundStockItem = item;

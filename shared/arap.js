@@ -20,6 +20,9 @@ const r2w = x => Math.round((Number(x) + Number.EPSILON) * 100) / 100;
 // as 0 in others, so no single rule exists for it); any other stored value reads through figAP (an unreadable one counts 0, never NaN).
 // For every value the app writes (a number) both give exactly the stored value, so normal data reads exactly as before.
 export const figAP = (v) => Number(v) || 0;
+// ERP-NULL-PART (O1 follow-up, odd parts): a line's parts as a list; a stored `components` that is not a list (object, text,
+// number) counts as no parts (the stored value is not changed). A list, null or missing value reads as `(it.components || [])`.
+export const partsOfAP = (it) => Array.isArray(it.components) ? it.components : [];
 export const compTaxPctAP = (comp, nullAs) => {
     const v = comp ? comp.taxPercent : undefined;
     if (v === undefined) return 14;
@@ -41,7 +44,7 @@ export const orderCommitmentGrossAP = (order) => {
     (order.items || []).forEach(it => {
         gross += (effQtyAP(it) || 0) * (it.pricePerUnit || 0) * (1 + ((it.taxPercent || 0) / 100));
         // ERP-NULL-PART (O1-money): a null part (odd stored data) counts 0, as a plain-value part already does
-        (it.components || []).forEach(c => { if (!c) return; cost += (c.quantity || 0) * (c.unitCost || 0); });
+        partsOfAP(it).forEach(c => { if (!c) return; cost += (c.quantity || 0) * (c.unitCost || 0); });
     });
     return r2w(gross > 0 ? gross : cost);
 };
@@ -197,7 +200,7 @@ export const keptDeliveredPoCostByOrder = (orders = []) => {
     const out = new Map();
     (orders || []).forEach(o => {
         const comps = [];
-        if (o.status === REJECTED) (o.items || []).forEach(it => (it.components || []).forEach(comp => { if (isKeptDeliveredPoAP(comp)) comps.push(comp); }));
+        if (o.status === REJECTED) (o.items || []).forEach(it => partsOfAP(it).forEach(comp => { if (isKeptDeliveredPoAP(comp)) comps.push(comp); }));
         (o.keptSupplierPos || []).forEach(comp => { if (isKeptDeliveredPoAP(comp)) comps.push(comp); });
         let v = 0;
         comps.forEach(comp => {
@@ -224,7 +227,7 @@ export const computePayables = (db) => {
         // A reopened cancelled order carries those POs in keptSupplierPos (off the order lines), whatever its status.
         const rejected = o.status === REJECTED;
         const comps = [];
-        (o.items || []).forEach(it => (it.components || []).forEach(comp => { if (!rejected || isKeptDeliveredPoAP(comp)) comps.push(comp); }));
+        (o.items || []).forEach(it => partsOfAP(it).forEach(comp => { if (!rejected || isKeptDeliveredPoAP(comp)) comps.push(comp); }));
         (o.keptSupplierPos || []).forEach(comp => { if (isKeptDeliveredPoAP(comp)) comps.push(comp); });
         if (rejected && !comps.length) return;
         const byOrderSupplier = new Map();
