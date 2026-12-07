@@ -3395,6 +3395,8 @@ const reconcileStockAllocations = (db, targetPath = null) => {
 
                 const totalAllocated = matchingAllocs.reduce((sum, a) => sum + (Number(a.quantity) || 0), 0);
 
+                // ERP-ALLOC-LINE (a): the line follows only when it mirrors the part (stockLineFollows, tested before anything changes)
+                const lineFollows = stockLineFollows(item, comp);
                 if (totalAllocated > 0) {
                     // Determine base quantity
                     const baseQty = comp.originalQuantity !== undefined
@@ -3408,20 +3410,25 @@ const reconcileStockAllocations = (db, targetPath = null) => {
                     const expectedRemaining = Math.max(0, Number((baseQty - totalAllocated).toFixed(3)));
 
                     if (comp.originalQuantity !== baseQty ||
-                        item.originalQuantity !== baseQty ||
+                        (lineFollows && item.originalQuantity !== baseQty) ||
                         comp.allocatedQty !== totalAllocated ||
-                        item.allocatedQty !== totalAllocated ||
+                        (lineFollows && item.allocatedQty !== totalAllocated) ||
                         comp.quantity !== expectedRemaining ||
-                        item.quantity !== expectedRemaining) {
+                        (lineFollows && item.quantity !== expectedRemaining)) {
 
                         comp.originalQuantity = baseQty;
-                        item.originalQuantity = baseQty;
                         comp.allocatedQty = totalAllocated;
-                        item.allocatedQty = totalAllocated;
                         comp.quantity = expectedRemaining;
-                        item.quantity = expectedRemaining;
+                        if (lineFollows) {
+                            item.originalQuantity = baseQty;
+                            item.allocatedQty = totalAllocated;
+                            item.quantity = expectedRemaining;
+                        }
                         if (expectedRemaining <= 0) {
+                            drainMark(comp, false); // ERP-ALLOC-LEFT (c)
                             comp.status = 'DEPLETED';
+                        } else {
+                            drainRestore(comp, false); // ERP-ALLOC-LEFT (c): an allocation of a drained part went away
                         }
                         changed = true;
                     }
@@ -3431,7 +3438,8 @@ const reconcileStockAllocations = (db, targetPath = null) => {
                     comp.allocatedQty = 0;
                     item.allocatedQty = 0;
                     comp.quantity = baseQty;
-                    item.quantity = baseQty;
+                    if (lineFollows) item.quantity = baseQty;
+                    drainRestore(comp, false); // ERP-ALLOC-LEFT (c): the allocation never happened
                     changed = true;
                 }
             });
@@ -3778,6 +3786,59 @@ const allocLinkPlan = (snapshot, order, item) => {
     };
 };
 
+// ERP-ALLOC-LINE (coder-alloc2, CHECK-ALLOCLEFT fault (a)): an allocation takes from the stock PART. The source LINE follows it
+// only when it mirrors that part: a TRADING line of an internal stock order whose quantity is the part's quantity ("bolts 5" with
+// its part bolts 5). Any other source line (a MANUFACTURING kit holding the part, a stock line lowered after receipt, a customer
+// order used as a source through the API) keeps its own quantity, and the part's figures come from the part alone. Before this
+// fix the line was lowered as well and its figure was then copied back onto the part (3 of 5 from a line of 1 left the part at 0).
+// stockLineFollows: the stored test for a line that already holds allocations (the allocation wrote item.originalQuantity equal
+// to the part's originalQuantity). A part without originalQuantity (never allocated by this code) keeps today's behaviour.
+const stockLineFollows = (item, comp) => !compIsObj(comp) || comp.originalQuantity === undefined ||
+    (compIsObj(item) && (item.productionType || 'TRADING') === 'TRADING' && item.originalQuantity !== undefined &&
+        Number(item.originalQuantity) === Number(comp.originalQuantity));
+const allocLineMirrors = (order, item, partBase) => isStockOrder(order) && compIsObj(item) && (item.productionType || 'TRADING') === 'TRADING' &&
+    Number(item.originalQuantity !== undefined ? item.originalQuantity : item.quantity) === Number(partBase);
+// ERP-ALLOC-LEFT (coder-alloc2, fault (c)): when a drain turns a stock part DEPLETED the server keeps the status the part had
+// (statusBeforeDepleted). Every path that gives quantity back (order save, line change, line delete, reject: through the stock
+// sweep; Technical Review remove; rollback to LOGGED; the stock-order mirror) restores that status as if the allocation never
+// happened, so received stock is offered and allocated again as received stock (RESERVED, inventory reserved). The field is
+// server-written only: drainStatusSanitize keeps the stored value against request bodies. A part drained by an earlier version
+// has no field and keeps today's behaviour on every path.
+const DRAIN_F = 'statusBeforeDepleted';
+const drainFresh = new WeakSet(); // parts whose field the server set or removed in the running request
+const drainMark = (comp, fresh) => {
+    if (!compIsObj(comp) || comp.status === 'DEPLETED') return;
+    if (typeof comp.status === 'string' && comp.status !== '') comp[DRAIN_F] = comp.status; else delete comp[DRAIN_F];
+    if (fresh) drainFresh.add(comp);
+};
+// Restores the kept status of a DEPLETED part that holds quantity again; true when it did. Without a kept status nothing changes.
+const drainRestore = (comp, fresh) => {
+    if (!compIsObj(comp) || comp.status !== 'DEPLETED' || !((Number(comp.quantity) || 0) > 0)) return false;
+    const st = comp[DRAIN_F];
+    if (typeof st !== 'string' || st === '' || st === 'DEPLETED') return false;
+    comp.status = st;
+    delete comp[DRAIN_F];
+    if (fresh) drainFresh.add(comp);
+    return true;
+};
+const drainStatusSanitize = (snapshot, order, item) => {
+    if (!item || typeof item !== 'object' || !Array.isArray(item.components)) return;
+    const sIt = allocStoredLine(snapshot, order, item);
+    const stored = new Map();
+    if (sIt && Array.isArray(sIt.components)) sIt.components.forEach(c => { if (compHasId(c) && !stored.has(String(c.id))) stored.set(String(c.id), c); });
+    const seen = new Set();
+    item.components.forEach(c => {
+        if (!compIsObj(c)) return;
+        const k = compHasId(c) ? String(c.id) : null;
+        const firstOfId = k !== null && !seen.has(k);
+        if (k !== null) seen.add(k);
+        if (drainFresh.has(c)) { drainFresh.delete(c); return; } // set or removed by the server in this request
+        const st = firstOfId ? stored.get(k) : undefined;
+        if (compIsObj(st) && Object.prototype.hasOwnProperty.call(st, DRAIN_F)) { if (c !== st) c[DRAIN_F] = st[DRAIN_F]; }
+        else if (Object.prototype.hasOwnProperty.call(c, DRAIN_F)) delete c[DRAIN_F];
+    });
+};
+
 const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipStatusEval = false, keepSnapshot = null) => {
     // ERP-COMPKEEP: the order as it was before this request (a separate copy); callers that pass the same object as
     // oldOrder give that copy as keepSnapshot instead.
@@ -3817,6 +3878,7 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
         if (!item.components) item.components = [];
         // ERP-ALLOC-REM: link fields only as the server wrote them; a plain remainder leaves with its allocation.
         allocLinkSanitize(compKeepBase, order, item);
+        drainStatusSanitize(compKeepBase, order, item); // ERP-ALLOC-LEFT (c): kept drain status only as the server wrote it
         { const allocKeep = allocLinkPlan(compKeepBase, order, item); if (allocKeep) allocLinkKeep.set(item, allocKeep); }
 
         // Normalize quantity: blank, null, undefined, NaN, or <= 0 becomes 1
@@ -3924,6 +3986,16 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
                             if (!comp.allocatedFromStockOrderId && comp.source !== 'STOCK' && !comp.forStock && comp.quantity !== getItemEffectiveQty(item)) {
                                 comp.quantity = getItemEffectiveQty(item);
                             }
+                        } else if (hasAllocations && !stockLineFollows(item, comp)) {
+                            // ERP-ALLOC-LINE (a): a line that does not mirror its part keeps its quantity; the part is set from its own figures
+                            const remaining = Math.max(0, Number(((Number(comp.originalQuantity) || 0) - (Number(comp.allocatedQty) || 0)).toFixed(3)));
+                            comp.quantity = remaining;
+                            if (remaining <= 0) {
+                                drainMark(comp, false);
+                                comp.status = 'DEPLETED';
+                            } else {
+                                drainRestore(comp, false); // ERP-ALLOC-LEFT (c)
+                            }
                         } else if (hasAllocations) {
                             const totalBase = (item.originalQuantity !== undefined ? item.originalQuantity : ((item.quantity || 0) + (item.allocatedQty || comp.allocatedQty || 0)));
                             if (item.originalQuantity === undefined) item.originalQuantity = totalBase;
@@ -3931,13 +4003,16 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
                             comp.quantity = remaining;
                             item.quantity = remaining;
                             if (remaining <= 0) {
+                                drainMark(comp, false); // ERP-ALLOC-LEFT (c): keep the status the drain replaces
                                 comp.status = 'DEPLETED';
+                            } else {
+                                drainRestore(comp, false); // ERP-ALLOC-LEFT (c): part of a drained part came back
                             }
-                        } else if (isStock && item.originalQuantity !== undefined) {
+                        } else if (isStock && item.originalQuantity !== undefined && stockLineFollows(item, comp)) {
                             // All allocations have been returned or restored back to stock order
                             comp.quantity = item.originalQuantity;
                             item.quantity = item.originalQuantity;
-                            if (comp.status === 'DEPLETED') {
+                            if (comp.status === 'DEPLETED' && !drainRestore(comp, false)) { // ERP-ALLOC-LEFT (c): kept status first
                                 comp.status = isOrderApproved ? 'PENDING_OFFER' : 'NEW';
                             }
                         }
@@ -7524,6 +7599,8 @@ app.put('/api/v1/orders/:id/items/:itemId', (req, res) => {
     order.logs.push(createAuditLog(`Line item updated: ${order.items[itemIdx].description || oldItem.description}`, order.status, user));
 
     const updated = processedOrderInternal(order, db, user, false, order, false, compKeepSnap);
+    // ERP-ALLOC-LEFT (c): a stock allocation this line change or delete drops releases its inventory reservation (as the order save does)
+    reconcileInventory(compKeepSnap, updated, db);
     const idx = db.orders.findIndex(o => o.id === order.id);
     db.orders[idx] = updated;
 
@@ -7552,6 +7629,8 @@ app.delete('/api/v1/orders/:id/items/:itemId', (req, res) => {
     order.logs.push(createAuditLog(`Line item removed: ${removed.description}`, order.status, user));
 
     const updated = processedOrderInternal(order, db, user, false, order, false, compKeepSnap);
+    // ERP-ALLOC-LEFT (c): a stock allocation this line change or delete drops releases its inventory reservation (as the order save does)
+    reconcileInventory(compKeepSnap, updated, db);
     const idx = db.orders.findIndex(o => o.id === order.id);
     db.orders[idx] = updated;
 
@@ -10417,11 +10496,12 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
 
                                 if (stockComponent && stockItem) {
                                     const returnQty = Number(oldComp.quantity) || 0;
+                                    const lineFollowsRet = stockLineFollows(stockItem, stockComponent); // ERP-ALLOC-LINE (a)
                                     stockComponent.allocatedQty = Math.max(0, (stockComponent.allocatedQty || 0) - returnQty);
-                                    stockItem.allocatedQty = Math.max(0, (stockItem.allocatedQty || 0) - returnQty);
+                                    if (lineFollowsRet) stockItem.allocatedQty = Math.max(0, (stockItem.allocatedQty || 0) - returnQty);
                                     stockComponent.quantity = Number(((stockComponent.quantity || 0) + returnQty).toFixed(3));
-                                    stockItem.quantity = Number(((stockItem.quantity || 0) + returnQty).toFixed(3));
-                                    if (stockComponent.status === 'DEPLETED') {
+                                    if (lineFollowsRet) stockItem.quantity = Number(((stockItem.quantity || 0) + returnQty).toFixed(3));
+                                    if (stockComponent.status === 'DEPLETED' && !drainRestore(stockComponent, true)) { // ERP-ALLOC-LEFT (c): kept status first
                                         stockComponent.status = stockComponent.source === 'STOCK' ? 'AVAILABLE' : 'PENDING_OFFER';
                                     }
                                     stockComponent.statusUpdatedAt = new Date().toISOString();
@@ -11220,11 +11300,12 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
 
                         if (stockComponent && stockItem) {
                             const returnQty = Number(rcComp.quantity) || 0;
+                            const lineFollowsRet = stockLineFollows(stockItem, stockComponent); // ERP-ALLOC-LINE (a)
                             stockComponent.allocatedQty = Math.max(0, (stockComponent.allocatedQty || 0) - returnQty);
-                            stockItem.allocatedQty = Math.max(0, (stockItem.allocatedQty || 0) - returnQty);
+                            if (lineFollowsRet) stockItem.allocatedQty = Math.max(0, (stockItem.allocatedQty || 0) - returnQty);
                             stockComponent.quantity = Number(((stockComponent.quantity || 0) + returnQty).toFixed(3));
-                            stockItem.quantity = Number(((stockItem.quantity || 0) + returnQty).toFixed(3));
-                            if (stockComponent.status === 'DEPLETED') {
+                            if (lineFollowsRet) stockItem.quantity = Number(((stockItem.quantity || 0) + returnQty).toFixed(3));
+                            if (stockComponent.status === 'DEPLETED' && !drainRestore(stockComponent, true)) { // ERP-ALLOC-LEFT (c): kept status first
                                 stockComponent.status = stockComponent.source === 'STOCK' ? 'AVAILABLE' : 'PENDING_OFFER';
                             }
                             stockComponent.statusUpdatedAt = new Date().toISOString();
@@ -13295,7 +13376,9 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 const remainingStockQty = Number((stockQty - allocateQty).toFixed(3));
 
                 // 1. Update source stock order
-                if (foundStockItem.originalQuantity === undefined) {
+                // ERP-ALLOC-LINE (a): the line follows only when it mirrors the part (internal stock order, TRADING, same quantity)
+                const allocLineFollows = allocLineMirrors(stockOrder, foundStockItem, stockComp.originalQuantity !== undefined ? stockComp.originalQuantity : stockQty);
+                if (allocLineFollows && foundStockItem.originalQuantity === undefined) {
                     foundStockItem.originalQuantity = foundStockItem.quantity;
                 }
                 if (stockComp.originalQuantity === undefined) {
@@ -13303,14 +13386,16 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 }
 
                 stockComp.allocatedQty = (stockComp.allocatedQty || 0) + allocateQty;
-                foundStockItem.allocatedQty = (foundStockItem.allocatedQty || 0) + allocateQty;
-
-                foundStockItem.quantity = Math.max(0, Number(((foundStockItem.quantity || 0) - allocateQty).toFixed(3)));
+                if (allocLineFollows) {
+                    foundStockItem.allocatedQty = (foundStockItem.allocatedQty || 0) + allocateQty;
+                    foundStockItem.quantity = Math.max(0, Number(((foundStockItem.quantity || 0) - allocateQty).toFixed(3)));
+                }
                 stockComp.quantity = remainingStockQty;
                 stockComp.statusUpdatedAt = new Date().toISOString();
 
                 if (remainingStockQty <= 0.0001) {
                     stockComp.quantity = 0;
+                    drainMark(stockComp, true); // ERP-ALLOC-LEFT (c): keep the status the drain replaces
                     stockComp.status = 'DEPLETED';
                 }
 
