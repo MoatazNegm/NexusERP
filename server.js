@@ -760,7 +760,9 @@ const evaluateMarginStatus = (items, minMargin, currentStatus, conversionRate = 
     (items || []).forEach(it => {
         totalRevenue += ((getItemEffectiveQty(it) || 0) * (it.pricePerUnit || 0));
         if (it.isAccepted) anyAccepted = true;
-        if (it.components && it.components.length > 0) {
+        // ERP-NULL-PART round 3 (G-B): a null part is no part here (same as no part); plain values still count as before
+        const realParts = Array.isArray(it.components) ? it.components.filter(c => c != null) : it.components;
+        if (it.components && realParts.length > 0) {
             hasComponents = true;
             
             if (it.productionType === 'OUTSOURCING' && !it.techTouched) {
@@ -770,7 +772,7 @@ const evaluateMarginStatus = (items, minMargin, currentStatus, conversionRate = 
             } else if (it.productionType === 'MANUFACTURING' || it.productionType === 'OUTSOURCING') {
                 hasActiveTechReview = true;
             } else {
-                const isModified = it.components.length > 1 || it.components.some(c => c != null && (
+                const isModified = realParts.length > 1 || it.components.some(c => c != null && (
                     c.unitCost > 0 || c.supplierId || c.source === 'STOCK' || (c.status && c.status !== 'PENDING_OFFER' && c.status !== 'NEW'))
                 );
                 if (isModified) hasActiveTechReview = true;
@@ -11548,7 +11550,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 let updatedCount = 0;
                 order.items.forEach(item => {
                     item.components?.forEach(comp => {
-                        if (payload.components.includes(comp.id)) {
+                        if (comp != null && payload.components.includes(comp.id)) {
                             comp.status = 'RFP_SENT';
                             comp.noRfpNeeded = false;
                             comp.rfpId = rfpId;
@@ -11569,7 +11571,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 let updatedCount = 0;
                 order.items.forEach(item => {
                     item.components?.forEach(comp => {
-                        const targetComponent = payload.components.find(c => c.id === comp.id);
+                        const targetComponent = comp == null ? undefined : payload.components.find(c => c.id === comp.id);
                         if (targetComponent) {
                             comp.status = 'AWARDED';
                             comp.awardId = awardId;
@@ -11588,7 +11590,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
             }
 
             case 'issue-po-batch': {
-                const existingSiblingSendPoId = (order.items || []).flatMap(it => it.components || []).find(c => payload.poNumber && c.poNumber === payload.poNumber && c.sendPoId)?.sendPoId;
+                const existingSiblingSendPoId = (order.items || []).flatMap(it => it.components || []).find(c => payload.poNumber && c != null && c.poNumber === payload.poNumber && c.sendPoId)?.sendPoId;
                 const sendPoId = existingSiblingSendPoId || Math.random().toString(36).substring(2, 9);
                 if (!payload.components || !Array.isArray(payload.components)) throw new Error("components array required");
 
@@ -11599,12 +11601,16 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     minMargin = customer.minimumMarginPct;
                 }
 
-                if (!canIssuePoForOrder(order, minMargin)) {
+                // ERP-NULL-PART round 3 (G-A): the PO checks see the order without its null parts; an order without null parts is passed as it is
+                const poView = (order.items || []).some(it => Array.isArray(it.components) && it.components.some(c => c == null))
+                    ? { ...order, items: order.items.map(it => Array.isArray(it.components) ? { ...it, components: it.components.filter(c => c != null) } : it) }
+                    : order;
+                if (!canIssuePoForOrder(poView, minMargin)) {
                     throw new Error("Cannot issue PO: not all procurement components in the order have reached AWARDED status, or margin protection is active.");
                 }
 
                 const selectedComponentIds = payload.components;
-                const allProcurementComps = orderComponentsRequiringPo(order);
+                const allProcurementComps = orderComponentsRequiringPo(poView);
                 const selectedComponents = allProcurementComps.filter(comp => selectedComponentIds.includes(comp.id));
                 
                 if (selectedComponents.length !== selectedComponentIds.length) {
@@ -11618,7 +11624,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 let auditDetails = [];
                 order.items.forEach(item => {
                     item.components?.forEach(comp => {
-                        if (selectedComponentIds.includes(comp.id)) {
+                        if (comp != null && selectedComponentIds.includes(comp.id)) {
                             const prodType = (item.productionType || '').toUpperCase().trim();
                             if (prodType === 'OUTSOURCING') {
                                 comp.status = 'WAITING_CONTRACT_START';
@@ -11640,7 +11646,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                         }
                     });
                 });
-                { const supIds = new Set(); order.items.forEach(it => (it.components || []).forEach(c => { if (c.sendPoId === sendPoId && c.supplierId) supIds.add(c.supplierId); })); supIds.forEach(sid => autoCoverFromExcess(db, sid, payload.poNumber)); }
+                { const supIds = new Set(); order.items.forEach(it => (it.components || []).forEach(c => { if (c != null && c.sendPoId === sendPoId && c.supplierId) supIds.add(c.supplierId); })); supIds.forEach(sid => autoCoverFromExcess(db, sid, payload.poNumber)); }
                 order.logs.push(createAuditLog(`Issued PO batch ${payload.poNumber} for ${updatedCount} components (PO Group ID: ${sendPoId}). ${auditDetails.join(' ')}`, order.status, user));
 
                 break;
@@ -11655,7 +11661,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 const targets = [];
                 order.items.forEach(item => {
                     item.components?.forEach(comp => {
-                        if (comp.sendPoId === payload.sendPoId && ['ORDERED', 'WAITING_CONTRACT_START', 'RUNNING_CONTRACT', 'RECEIVED', 'STOCKED', 'RESERVED'].includes(comp.status)) {
+                        if (comp != null && comp.sendPoId === payload.sendPoId && ['ORDERED', 'WAITING_CONTRACT_START', 'RUNNING_CONTRACT', 'RECEIVED', 'STOCKED', 'RESERVED'].includes(comp.status)) {
                             targets.push({ item, comp });
                         }
                     });
@@ -11695,7 +11701,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 if (payload.sendPoId) {
                     order.items.forEach(item => {
                         item.components?.forEach(comp => {
-                            if (comp.sendPoId === payload.sendPoId && ['ORDERED', 'WAITING_CONTRACT_START', 'RUNNING_CONTRACT', 'RECEIVED', 'STOCKED', 'RESERVED'].includes(comp.status)) {
+                            if (comp != null && comp.sendPoId === payload.sendPoId && ['ORDERED', 'WAITING_CONTRACT_START', 'RUNNING_CONTRACT', 'RECEIVED', 'STOCKED', 'RESERVED'].includes(comp.status)) {
                                 targets.push({ item, comp });
                             }
                         });
@@ -11703,7 +11709,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 } else if (payload.selectedCompIds && Array.isArray(payload.selectedCompIds)) {
                     order.items.forEach(item => {
                         item.components?.forEach(comp => {
-                            if (payload.selectedCompIds.includes(comp.id)) {
+                            if (comp != null && payload.selectedCompIds.includes(comp.id)) {
                                 targets.push({ item, comp });
                             }
                         });
@@ -11736,7 +11742,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 if (!payload.componentId) throw new Error("componentId required");
                 const itemIdx = order.items.findIndex(i => i.id === payload.itemId);
                 if (itemIdx === -1) throw new Error("Item not found");
-                const comp = order.items[itemIdx].components?.find(c => c.id === payload.componentId);
+                const comp = order.items[itemIdx].components?.find(c => c != null && c.id === payload.componentId);
                 if (!comp) throw new Error("Component not found");
                 if (!['ORDERED', 'WAITING_CONTRACT_START', 'RUNNING_CONTRACT', 'RECEIVED', 'STOCKED', 'RESERVED'].includes(comp.status)) {
                     throw new Error("Component is not in a PO or received status");
