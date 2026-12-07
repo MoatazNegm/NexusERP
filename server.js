@@ -3340,6 +3340,10 @@ const repairTradingMirrorOrders = (db, targetPath = DB_PATH) => {
 // list (an object, text, number) is read as no parts, so the data-file read and sign-in no longer fail; the stored value is
 // never rewritten here. A list, null or missing value reads exactly as `(item.components || [])` did.
 const partListOf = (item) => Array.isArray(item.components) ? item.components : [];
+// ERP-NULL-PART (odd-parts leftovers): a line whose parts list holds only nulls gets the same default part as an empty list.
+// The default part is added after the nulls, so every stored null stays at its place; an empty or missing list is set as before.
+const partsOnlyNull = (item) => Array.isArray(item.components) && item.components.length > 0 && item.components.every(c => c == null);
+const setDefaultPart = (item, comp) => { if (partsOnlyNull(item)) item.components.push(comp); else item.components = [comp]; };
 // ERP-NULL-PART (O1 follow-up): the margin/status evaluation reads every part's fields; it is given a view of the lines in which a
 // line holding a null part is a shallow copy without the null (same part objects). Built only when a null part exists, so normal
 // data passes the very same list; nothing stored changes.
@@ -4055,7 +4059,7 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
                     // Standard non-blanket TRADING mirror logic
                     // Ensure exactly one component that mirrors the item (skip if fully depleted/allocated)
                     const isFullyDepleted = (item.allocatedQty || 0) >= getItemEffectiveQty(item) && (item.allocatedQty || 0) > 0;
-                    if ((!item.components || item.components.length === 0) && !isFullyDepleted) {
+                    if ((!item.components || item.components.length === 0 || partsOnlyNull(item)) && !isFullyDepleted) {
                         const newComp = {
                             id: `c_${Date.now()}_${idx}_0`,
                             description: item.description,
@@ -4072,7 +4076,7 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
                         const match = (db.suppliers || []).flatMap(s => s.priceList || []).find(p => String(p?.description || '').trim().toLowerCase() === String(item.description || '').trim().toLowerCase());
                         if (match) newComp.supplierPartNumber = match.partNumber;
 
-                        item.components = [newComp];
+                        setDefaultPart(item, newComp); // ERP-NULL-PART (odd-parts leftovers): a parts list of only nulls gets the default too; the nulls stay stored
                     } else if (item.components && item.components.length > 0 && item.components.some(c => c != null && typeof c === 'object')) {
                         // Mirror sync: Only the first component is active in TRADING
                         // ERP-NULL-PART round 2 (G1): a null part is skipped (kept as stored); the first part that is not null is the mirror
@@ -4146,7 +4150,7 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
 
             if (item.productionType === 'OUTSOURCING') {
                 if (item.noRfpNeeded === undefined) item.noRfpNeeded = true;
-                if (!item.components || item.components.length === 0) {
+                if (!item.components || item.components.length === 0 || partsOnlyNull(item)) {
                     const contractNum = order.contractId || order.blanketContractId || `CON-${order.internalOrderNumber || 'ORD'}-${idx + 1}`;
                     const newComp = {
                         id: `c_${Date.now()}_${idx}_0`,
@@ -4162,10 +4166,10 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
                         contractNumber: contractNum,
                         contractStartDate: order.orderDate || undefined
                     };
-                    item.components = [newComp];
+                    setDefaultPart(item, newComp); // ERP-NULL-PART (odd-parts leftovers): a parts list of only nulls gets the default too; the nulls stay stored
                 } else {
                     item.components.forEach(comp => {
-                        if (comp == null) return; // ERP-NULL-PART round 2 (G1): a null part is skipped and kept as stored
+                        if (comp == null || typeof comp !== 'object') return; // ERP-NULL-PART round 2 (G1); odd-parts leftovers: a null or plain-value part (text, true, number) is skipped and kept as stored, as in finalize-study
                         if (comp.noRfpNeeded === undefined) comp.noRfpNeeded = true;
                         if (isOrderApproved && comp.noRfpNeeded && comp.source !== 'STOCK' && (comp.status === 'PENDING_OFFER' || !comp.status || comp.status === 'NEW')) {
                             comp.status = 'RUNNING_OUTSOURCING_CONTRACT';
@@ -6814,8 +6818,8 @@ app.get('/api/v1/procurement/history', (req, res) => {
     (db.orders || []).forEach(order => {
         if (order.status === OrderStatus.REJECTED) return;
         (order.items || []).forEach(item => {
-            (item.components || []).forEach(comp => {
-                if (comp == null) return; // ERP-NULL-PART (O1-money): a null part has no price history
+            partListOf(item).forEach(comp => { // ERP-NULL-PART (odd-parts leftovers): parts that are not a list count as none
+                if (comp == null || typeof comp !== 'object') return; // ERP-NULL-PART (O1-money; leftovers): a null or plain-value part has no price history
                 const compDesc = (comp.description || comp.componentName || '').toLowerCase();
                 const compPn = (comp.componentNumber || comp.supplierPartNumber || comp.partNumber || '').toLowerCase();
 
@@ -10484,9 +10488,9 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                         } catch (e) {}
                     }
 
-                    if (!item.components || item.components.length === 0) {
+                    if (!item.components || item.components.length === 0 || partsOnlyNull(item)) { // ERP-NULL-PART (odd-parts leftovers): only-null parts get the default too, nulls kept
                         const contractNum = order.contractId || order.blanketContractId || `CON-${order.internalOrderNumber || 'ORD'}-${idx + 1}`;
-                        item.components = [{
+                        setDefaultPart(item, {
                             id: `c_${Date.now()}_${idx}_0`,
                             description: item.description,
                             quantity: getItemEffectiveQty(item),
@@ -10504,7 +10508,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                             contractStartDate: order.orderDate || undefined,
                             procurementStartedAt: new Date().toISOString(),
                             statusUpdatedAt: new Date().toISOString()
-                        }];
+                        });
                     }
                     partListOf(item).forEach(comp => { if (comp == null || typeof comp !== 'object') return; // ERP-NULL-PART (O1 follow-up): a null or plain-value part is skipped and stays stored
                         if (isOutsourcing || comp.contractNumber) {
