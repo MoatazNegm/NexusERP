@@ -3389,15 +3389,17 @@ const reconcileStockAllocations = (db, targetPath = null) => {
         }
 
         const allocList = allocationsByStockOrder.get(order.id) || [];
+        const partIds = stockPartIdsOf(order); // ERP-ALLOC-PART
 
         (order.items || []).forEach(item => {
-            (item.components || []).forEach(comp => {
+            // ERP-ALLOC-PART: which parts of this line an allocation names (objects only; an odd entry is matched in the loop as before)
+            const heldBy = (item.components || []).map(c => compIsObj(c) ? allocList.filter(a => allocNamesPart(a, item, c, partIds)) : null);
+            (item.components || []).forEach((comp, ci) => {
                 // Find matching allocations for this component
-                const matchingAllocs = allocList.filter(a =>
-                    (a.compId && comp.id && a.compId === comp.id) ||
-                    (a.itemId && item.id && a.itemId === item.id) ||
-                    (a.description && String(comp.description || '').trim().toLowerCase() === a.description)
-                );
+                const matchingAllocs = heldBy[ci] !== null ? heldBy[ci] : allocList.filter(a => allocNamesPart(a, item, comp, partIds));
+                // ERP-ALLOC-PART: another part of the same line holds an allocation that names it by part id (the line's allocated
+                // figure is not this part's); older matches never set this, so older allocations keep today's behaviour
+                const heldByOther = heldBy.some((m, j) => j !== ci && Array.isArray(m) && m.some(a => a.compId && partIds.has(a.compId)));
 
                 const totalAllocated = matchingAllocs.reduce((sum, a) => sum + (Number(a.quantity) || 0), 0);
 
@@ -3438,13 +3440,15 @@ const reconcileStockAllocations = (db, targetPath = null) => {
                         }
                         changed = true;
                     }
-                } else if ((comp.allocatedQty || 0) > 0 || (item.allocatedQty || 0) > 0) {
+                } else if ((comp.allocatedQty || 0) > 0 || ((item.allocatedQty || 0) > 0 && !heldByOther)) {
                     // All allocations removed
-                    const baseQty = comp.originalQuantity !== undefined ? comp.originalQuantity : (item.originalQuantity !== undefined ? item.originalQuantity : (comp.quantity || 0));
+                    // ERP-ALLOC-PART: a part that never held an allocation is not set from the line or from another part's figures
+                    const lineOwn = lineFollows && (!heldByOther || comp.originalQuantity !== undefined);
+                    const baseQty = comp.originalQuantity !== undefined ? comp.originalQuantity : ((item.originalQuantity !== undefined && !heldByOther) ? item.originalQuantity : (comp.quantity || 0));
                     comp.allocatedQty = 0;
-                    item.allocatedQty = 0;
+                    if (!heldByOther || lineOwn) item.allocatedQty = 0;
                     comp.quantity = baseQty;
-                    if (lineFollows) item.quantity = baseQty;
+                    if (lineOwn) item.quantity = baseQty;
                     drainRestore(comp, false); // ERP-ALLOC-LEFT (c): the allocation never happened
                     changed = true;
                 }
@@ -3803,7 +3807,35 @@ const stockLineFollows = (item, comp) => !compIsObj(comp) || comp.originalQuanti
     (compIsObj(item) && (item.productionType || 'TRADING') === 'TRADING' && item.originalQuantity !== undefined &&
         Number(item.originalQuantity) === Number(comp.originalQuantity));
 const allocLineMirrors = (order, item, partBase) => isStockOrder(order) && compIsObj(item) && (item.productionType || 'TRADING') === 'TRADING' &&
+    (Array.isArray(item.components) ? item.components.filter(compIsObj).length : 0) <= 1 && // ERP-ALLOC-PART: a line with several parts mirrors none
     Number(item.originalQuantity !== undefined ? item.originalQuantity : item.quantity) === Number(partBase);
+// ERP-ALLOC-PART (fix-alloc2, VALID-alloc2 G1): an allocation entry stores the id of the stock part it took from
+// (allocatedFromStockCompId). When that id is a part of the source order, the allocation belongs to that part alone: the other parts
+// of the same line (a kit with bolts and screws, a line with two parts of the same name) and the line keep their figures. An
+// allocation without that id, or whose id is no longer a part of the source order, keeps the older match (part id, line id or
+// description) exactly as before.
+const stockPartIdsOf = (order) => {
+    const ids = new Set();
+    (order && Array.isArray(order.items) ? order.items : []).forEach(it => {
+        (compIsObj(it) && Array.isArray(it.components) ? it.components : []).forEach(c => { if (compHasId(c)) ids.add(c.id); });
+    });
+    return ids;
+};
+const allocNamesPart = (a, item, comp, partIds) => (a.compId && partIds.has(a.compId))
+    ? (compIsObj(comp) && a.compId === comp.id)
+    : ((a.compId && comp.id && a.compId === comp.id) ||
+        (a.itemId && item.id && a.itemId === item.id) ||
+        (a.description && String(comp.description || '').trim().toLowerCase() === a.description));
+// The stock part an allocation entry came from, by its stored part id (null when the entry has none or the id is not in the order).
+const stockPartOfEntry = (stockOrder, entry) => {
+    const pid = compIsObj(entry) ? entry.allocatedFromStockCompId : undefined;
+    if (pid === undefined || pid === null || pid === '') return null;
+    for (const sItem of (stockOrder && Array.isArray(stockOrder.items) ? stockOrder.items : [])) {
+        const m = (compIsObj(sItem) && Array.isArray(sItem.components) ? sItem.components : []).find(c => compIsObj(c) && c.id === pid);
+        if (m) return { item: sItem, comp: m };
+    }
+    return null;
+};
 // ERP-ALLOC-LEFT (coder-alloc2, fault (c)): when a drain turns a stock part DEPLETED the server keeps the status the part had
 // (statusBeforeDepleted). Every path that gives quantity back (order save, line change, line delete, reject: through the stock
 // sweep; Technical Review remove; rollback to LOGGED; the stock-order mirror) restores that status as if the allocation never
@@ -10488,8 +10520,10 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                                 const oldStockOrder = JSON.parse(JSON.stringify(stockOrder));
                                 let stockItem = null;
                                 let stockComponent = null;
+                                const byPartId = stockPartOfEntry(stockOrder, oldComp); // ERP-ALLOC-PART: the part it came from
+                                if (byPartId) { stockItem = byPartId.item; stockComponent = byPartId.comp; }
 
-                                for (const sItem of (stockOrder.items || [])) {
+                                for (const sItem of (byPartId ? [] : (stockOrder.items || []))) {
                                     if (oldComp.allocatedFromStockItemId && sItem.id === oldComp.allocatedFromStockItemId) {
                                         stockItem = sItem;
                                     }
@@ -11292,8 +11326,10 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                         const oldStockOrder = JSON.parse(JSON.stringify(stockOrder));
                         let stockItem = null;
                         let stockComponent = null;
+                        const byPartId = stockPartOfEntry(stockOrder, rcComp); // ERP-ALLOC-PART: the part it came from
+                        if (byPartId) { stockItem = byPartId.item; stockComponent = byPartId.comp; }
 
-                        for (const sItem of (stockOrder.items || [])) {
+                        for (const sItem of (byPartId ? [] : (stockOrder.items || []))) {
                             if (rcComp.allocatedFromStockItemId && sItem.id === rcComp.allocatedFromStockItemId) {
                                 stockItem = sItem;
                             }
