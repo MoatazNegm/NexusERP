@@ -3357,6 +3357,10 @@ const isEmptyPart = (c) => c != null && typeof c === 'object' && !Array.isArray(
     (k === 'keptEmpty' && c[k] === true) || (k === 'id' && c.keptEmpty === true));
 const partsOnlyEmpty = (item) => Array.isArray(item.components) && item.components.length > 0 && item.components.every(c => c == null || isEmptyPart(c));
 const setDefaultPart = (item, comp) => { if (partsOnlyEmpty(item)) item.components.push(comp); else item.components = [comp]; };
+// ERP-NULL-PART (R3): a TRADING line uses its first part object as its mirror part, so its default part takes the place of the first empty object
+// (as the save's mirror sync fills that object on base; it keeps that object's id if it has one), the other empty objects stay; nulls keep their
+// place and a list of only nulls gets it at the end, as setDefaultPart.
+const setTradingDefaultPart = (item, comp) => { if (!partsOnlyEmpty(item)) { item.components = [comp]; return; } const at = item.components.findIndex(c => c != null); if (at < 0) { item.components.push(comp); return; } const old = item.components[at]; item.components[at] = (old.id != null && old.id !== '') ? Object.assign({}, comp, { id: old.id }) : comp; };
 // ERP-NULL-PART (odd-parts gaps G1/G2): a part is a plain object (not null, not a plain value, not a list); a part's text field that is
 // not text reads as text when it is a number and as empty otherwise (the stored value is never changed).
 const isPartObject = (c) => c != null && typeof c === 'object' && !Array.isArray(c);
@@ -4125,7 +4129,7 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
                     // Standard non-blanket TRADING mirror logic
                     // Ensure exactly one component that mirrors the item (skip if fully depleted/allocated)
                     const isFullyDepleted = (item.allocatedQty || 0) >= getItemEffectiveQty(item) && (item.allocatedQty || 0) > 0;
-                    if ((!item.components || item.components.length === 0 || partsOnlyNull(item)) && !isFullyDepleted) {
+                    if ((!item.components || item.components.length === 0 || partsOnlyEmpty(item)) && !isFullyDepleted) { // ERP-NULL-PART (R3): a list of only nulls and empty objects ({}) gets the mirror part like []
                         const newComp = {
                             id: `c_${Date.now()}_${idx}_0`,
                             description: item.description,
@@ -4142,7 +4146,7 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
                         const match = (db.suppliers || []).flatMap(s => s.priceList || []).find(p => String(p?.description || '').trim().toLowerCase() === String(item.description || '').trim().toLowerCase());
                         if (match) newComp.supplierPartNumber = match.partNumber;
 
-                        setDefaultPart(item, newComp); // ERP-NULL-PART (odd-parts leftovers): a parts list of only nulls gets the default too; the nulls stay stored
+                        setTradingDefaultPart(item, newComp); // ERP-NULL-PART (R3): takes the place of the first empty object, so it is the line's mirror part // ERP-NULL-PART (odd-parts leftovers): a parts list of only nulls gets the default too; the nulls stay stored
                     } else if (Array.isArray(item.components) && item.components.length > 0 && item.components.some(c => c != null && typeof c === 'object')) { // ERP-NULL-PART (G5): parts that are not a list are kept as stored
                         // Mirror sync: Only the first component is active in TRADING
                         // ERP-NULL-PART round 2 (G1): a null part is skipped (kept as stored); the first part that is not null is the mirror
@@ -10593,9 +10597,9 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     // ERP-NULL-PART (G3): a TRADING line holding only nulls gets the part the start-up repair gives an empty TRADING
                     // list (unit cost 0; same order conditions: not rolled back, not blanket), so it finalizes exactly like that list
                     // (same status and figures). The nulls stay stored. Other types and orders keep the finalize default below.
-                    if (partsOnlyNull(item) && (item.productionType || 'TRADING') === 'TRADING' && !order.rolledBackToLogged && !order.blanketOrder) {
+                    if (partsOnlyEmpty(item) && (item.productionType || 'TRADING') === 'TRADING' && !order.rolledBackToLogged && !order.blanketOrder) { // ERP-NULL-PART (R3): empty objects count as no part, like nulls
                         item.productionType = 'TRADING';
-                        setDefaultPart(item, tradingMirrorPart(db, order, item, idx));
+                        setTradingDefaultPart(item, tradingMirrorPart(db, order, item, idx)); // ERP-NULL-PART (R3): takes the place of the first empty object (nulls keep their place)
                     }
                     let metrics = { resourceCount: 0, realCost: 0, invoiceTotal: 0 };
                     if (item.costSheetFile) {
@@ -10607,7 +10611,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                         } catch (e) {}
                     }
 
-                    if (!item.components || item.components.length === 0 || partsOnlyNull(item) || ((isOutsourcing || item.productionType === 'MANUFACTURING') && partsOnlyEmpty(item))) { // ERP-NULL-PART (odd-parts leftovers; O-a: empty part objects too on OUTSOURCING / MANUFACTURING lines): only-null parts get the default too, nulls kept
+                    if (!item.components || item.components.length === 0 || partsOnlyNull(item) || ((isOutsourcing || item.productionType === 'MANUFACTURING' || (item.productionType || 'TRADING') === 'TRADING') && partsOnlyEmpty(item))) { /* ERP-NULL-PART (R3): a TRADING line of a rolled-back or blanket order holding only nulls and empty objects gets the finalize default like [] */ // ERP-NULL-PART (odd-parts leftovers; O-a: empty part objects too on OUTSOURCING / MANUFACTURING lines): only-null parts get the default too, nulls kept
                         const contractNum = order.contractId || order.blanketContractId || `CON-${order.internalOrderNumber || 'ORD'}-${idx + 1}`;
                         setDefaultPart(item, {
                             id: `c_${Date.now()}_${idx}_0`,
