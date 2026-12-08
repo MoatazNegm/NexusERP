@@ -3349,7 +3349,11 @@ const partListOf = (item) => Array.isArray(item.components) ? item.components : 
 // ERP-NULL-PART (odd-parts leftovers): a line whose parts list holds only nulls gets the same default part as an empty list.
 // The default part is added after the nulls, so every stored null stays at its place; an empty or missing list is set as before.
 const partsOnlyNull = (item) => Array.isArray(item.components) && item.components.length > 0 && item.components.every(c => c == null);
-const setDefaultPart = (item, comp) => { if (partsOnlyNull(item)) item.components.push(comp); else item.components = [comp]; };
+// ERP-NULL-PART (O-a): an empty part object ({} or every field null / empty text) is no part. A line holding only nulls and empty
+// objects gets the default part like an empty list (finalize-study, OUTSOURCING / MANUFACTURING); the entries stay stored before it.
+const isEmptyPart = (c) => c != null && typeof c === 'object' && !Array.isArray(c) && Object.keys(c).every(k => c[k] == null || c[k] === '');
+const partsOnlyEmpty = (item) => Array.isArray(item.components) && item.components.length > 0 && item.components.every(c => c == null || isEmptyPart(c));
+const setDefaultPart = (item, comp) => { if (partsOnlyEmpty(item)) item.components.push(comp); else item.components = [comp]; };
 // ERP-NULL-PART (odd-parts gaps G1/G2): a part is a plain object (not null, not a plain value, not a list); a part's text field that is
 // not text reads as text when it is a number and as empty otherwise (the stored value is never changed).
 const isPartObject = (c) => c != null && typeof c === 'object' && !Array.isArray(c);
@@ -4241,6 +4245,9 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
         partListOf(item).forEach((comp, cIdx) => { // ERP-NULL-PART (G5): parts that are not a list count as none
             // ERP-COMPKEEP: an entry that is not a component object (list, text, number) is kept as stored and not completed.
             if (!comp || typeof comp !== 'object' || Array.isArray(comp)) return;
+            // ERP-NULL-PART (O-a): a line holding only nulls and empty part objects keeps them as stored (no id, number or status is
+            // added), so a later finalize-study gives it the default part like an empty list, saved first or not.
+            if (isEmptyPart(comp) && partsOnlyEmpty(item)) return;
             if (!comp.id) comp.id = `c_${Date.now()}_${idx}_${cIdx}`;
             if (!comp.componentNumber) {
                 // Priority: Supplier Part Number -> Generated ID
@@ -10562,11 +10569,13 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                   // [5], [true], [["x"]]) cannot finish technical review: it would run as a contract with no part and no cost (AP 0
                   // where an empty list gets its contract part). A list of only nulls gets the default part like an empty list.
                   // Nothing is written; the stored value is kept. Correct the line with a parts list (order save or line edit).
-                  const noPartIdx = order.items.findIndex(it => it && it.productionType === 'OUTSOURCING' && Array.isArray(it.components) &&
-                      it.components.length > 0 && !partsOnlyNull(it) && !it.components.some(compIsObj));
+                  // ERP-NULL-PART (M-odd, O-a): a MANUFACTURING line is refused the same way (it ran to WAITING_FACTORY with no part and no cost);
+                  // an empty part object ({}) is no part, like a null.
+                  const noPartIdx = order.items.findIndex(it => it && (it.productionType === 'OUTSOURCING' || it.productionType === 'MANUFACTURING') && Array.isArray(it.components) &&
+                      it.components.length > 0 && !partsOnlyEmpty(it) && !it.components.some(c => compIsObj(c) && !isEmptyPart(c)));
                   if (noPartIdx >= 0) return res.status(400).json({
-                      error: `Refused: line ${noPartIdx + 1} of order ${order.internalOrderNumber || order.id} is an outsourcing line whose parts list holds no part (only empty or plain values); correct the line's parts in Technical Review first. Nothing was changed.`,
-                      errorAr: `مرفوض: البند رقم ${noPartIdx + 1} في الأمر ${order.internalOrderNumber || order.id} بند تعهيد وقائمة مكوناته لا تحتوي على أي مكوّن (قيم فارغة أو بسيطة فقط)؛ صحّح مكونات البند في المراجعة الفنية أولاً. لم يتم تغيير أي شيء.` });
+                      error: `Refused: line ${noPartIdx + 1} of order ${order.internalOrderNumber || order.id} ${order.items[noPartIdx].productionType === 'MANUFACTURING' ? 'is a manufacturing line' : 'is an outsourcing line'} whose parts list holds no part (only empty or plain values); correct the line's parts in Technical Review first. Nothing was changed.`,
+                      errorAr: `مرفوض: البند رقم ${noPartIdx + 1} في الأمر ${order.internalOrderNumber || order.id} ${order.items[noPartIdx].productionType === 'MANUFACTURING' ? 'بند تصنيع' : 'بند تعهيد'} وقائمة مكوناته لا تحتوي على أي مكوّن (قيم فارغة أو بسيطة فقط)؛ صحّح مكونات البند في المراجعة الفنية أولاً. لم يتم تغيير أي شيء.` });
                 }
 
                 // Ensure all items have their procurement components and transition properly
@@ -10589,7 +10598,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                         } catch (e) {}
                     }
 
-                    if (!item.components || item.components.length === 0 || partsOnlyNull(item)) { // ERP-NULL-PART (odd-parts leftovers): only-null parts get the default too, nulls kept
+                    if (!item.components || item.components.length === 0 || partsOnlyNull(item) || ((isOutsourcing || item.productionType === 'MANUFACTURING') && partsOnlyEmpty(item))) { // ERP-NULL-PART (odd-parts leftovers; O-a: empty part objects too on OUTSOURCING / MANUFACTURING lines): only-null parts get the default too, nulls kept
                         const contractNum = order.contractId || order.blanketContractId || `CON-${order.internalOrderNumber || 'ORD'}-${idx + 1}`;
                         setDefaultPart(item, {
                             id: `c_${Date.now()}_${idx}_0`,
