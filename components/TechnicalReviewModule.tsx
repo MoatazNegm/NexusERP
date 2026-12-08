@@ -3,6 +3,7 @@ import { dataService } from '../services/dataService';
 import { CustomerOrder, CustomerOrderItem, InventoryItem, ManufacturingComponent, OrderStatus, Supplier, SupplierPart, AppConfig, CompStatus, User, getItemEffectiveStatus } from '../types';
 import { getItemEffectiveQty, getOrderCurrency, getOrderConversionRate, calculateCatalogMatchScore, getTechReviewStartTime, getOrderPoType, getPoTypeConfig, plainText, objList, lowerText, numOf } from '../utils';
 import { isMarginBreach } from '../shared/margin';
+import { stockPartOffer } from '../shared/stockOffer';
 import { isInternalStockOrder, orderFxRate } from '../shared/orderMoney';
 import { canRollbackToLogged, ROLLBACK_TO_LOGGED_DENIED, rollbackToLoggedStateRefusal } from '../shared/orderPermissions';
 import { PartHistory } from './PartHistory';
@@ -611,19 +612,9 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
 
           const descKey = `${stockOrd.id}:::${String(c.description || '').trim().toLowerCase()}`;
           const allocatedTotal = (c.id && stockAllocationMap.get(c.id)) || stockAllocationMap.get(descKey) || 0;
-          const baseQty = c.originalQuantity !== undefined
-            ? c.originalQuantity
-            : (it.originalQuantity !== undefined
-              ? it.originalQuantity
-              : (((c.allocatedQty || 0) > 0)
-                ? (c.quantity + c.allocatedQty)
-                : c.quantity));
-          const effCompQty = allocatedTotal > 0 ? Math.max(0, Number((baseQty - allocatedTotal).toFixed(3))) : c.quantity;
-
-          const isInStock = c.status === 'RECEIVED' || c.status === 'STOCKED' || (c.receivedQty !== undefined && c.receivedQty >= effCompQty);
-          const availableQty = isInStock
-            ? Math.max(0, (c.receivedQty || effCompQty) - (c.consumedQty || 0))
-            : Math.max(0, effCompQty - (c.consumedQty || 0));
+          // ERP-ALLOC-SHORT: received stock offers its received quantity, but never more than the part still holds
+          // (shared/stockOffer.js; before: 5 received with 3 allocated still showed AVAILABLE 5)
+          const { effQty: effCompQty, isInStock, availableQty } = stockPartOffer(c, it, allocatedTotal);
 
           if (availableQty <= 0) return; // Skip depleted stock order components
 

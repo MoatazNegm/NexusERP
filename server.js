@@ -13798,6 +13798,14 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 allocLinkFresh.add(newComp);
                 targetItem.components.push(newComp);
 
+                // ERP-ALLOC-SHORT (coder alloc3): the part of the request the stock part cannot give is never dropped silently. A
+                // request that names its remainder (remainderQty, as Technical Review sends it) gets the units it asked to allocate
+                // above what the part holds added to that remainder, so allocated + remainder always equal what was asked (allocate 5
+                // with remainder 0 from a part holding 2: 2 allocated, 3 to procure). A request without remainderQty keeps its
+                // default below. Nothing changes when the part holds what was asked.
+                if (payload.remainderQty !== undefined && payload.remainderQty !== null && requestedQty > allocateQty) {
+                    payload.remainderQty = Math.max(0, Number(payload.remainderQty) || 0) + Number((requestedQty - allocateQty).toFixed(3));
+                }
                 // 3. If remainder requested beyond available stock, add remainder procurement component
                 const remainderQty = payload.remainderQty !== undefined && payload.remainderQty !== null
                     ? (Number(payload.remainderQty) || 0)
