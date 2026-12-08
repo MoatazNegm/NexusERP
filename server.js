@@ -3542,7 +3542,7 @@ const reconcileStockAllocations = (db, targetPath = null) => {
                             drainMark(comp, false); // ERP-ALLOC-LEFT (c)
                             comp.status = 'DEPLETED';
                         } else {
-                            drainRestore(comp, false); // ERP-ALLOC-LEFT (c): an allocation of a drained part went away
+                            drainRestore(comp, false, order); // ERP-ALLOC-LEFT (c): an allocation of a drained part went away (round 2: older drains too)
                         }
                         changed = true;
                     }
@@ -3563,7 +3563,7 @@ const reconcileStockAllocations = (db, targetPath = null) => {
                     comp.quantity = baseQty;
                     comp[OWN_BASE_F] = true;
                     if (!heldByOther) item.allocatedQty = 0;
-                    drainRestore(comp, false); // ERP-ALLOC-LEFT (c): only with a kept status
+                    drainRestore(comp, false, order); // ERP-ALLOC-LEFT (c): kept status, or (round 2) an older drain's certain status
                     changed = true;
                 } else if ((comp.allocatedQty || 0) > 0 || ((item.allocatedQty || 0) > 0 && !heldByOther)) {
                     // All allocations removed
@@ -3574,7 +3574,7 @@ const reconcileStockAllocations = (db, targetPath = null) => {
                     if (!heldByOther || lineOwn) item.allocatedQty = 0;
                     comp.quantity = baseQty;
                     if (lineOwn) item.quantity = baseQty;
-                    drainRestore(comp, false); // ERP-ALLOC-LEFT (c): the allocation never happened
+                    drainRestore(comp, false, order); // ERP-ALLOC-LEFT (c): the allocation never happened (round 2: older drains too)
                     changed = true;
                 }
             });
@@ -4021,10 +4021,26 @@ const drainMark = (comp, fresh) => {
     if (typeof comp.status === 'string' && comp.status !== '') comp[DRAIN_F] = comp.status; else delete comp[DRAIN_F];
     if (fresh) drainFresh.add(comp);
 };
-// Restores the kept status of a DEPLETED part that holds quantity again; true when it did. Without a kept status nothing changes.
-const drainRestore = (comp, fresh) => {
+// ERP-ALLOC-LEFT round 2 (coder alloc3): a part drained by an older version (aa86c26 or earlier) carries no kept status. When
+// its quantity comes back, the status is read from what is stored on the part, only where that is certain: a part of an internal
+// stock order whose received quantity covers its whole base (originalQuantity, else its quantity) was received in full, so it is
+// STOCKED (the status receive-component gives a fully received part of a stock order; STOCKED / RECEIVED / IN_STOCK are read
+// alike by the allocation); a part with source STOCK and no receipt is AVAILABLE (what the Technical Review remove and the rollback
+// to LOGGED already gave it). Anything else (a procurement part not or only partly received) keeps today's result (null).
+const olderDrainStatus = (comp, owner) => {
+    if (!compIsObj(comp) || !owner || typeof owner !== 'object' || !isStockOrder(owner)) return null;
+    const r = Number(comp.receivedQty);
+    const b = (comp.originalQuantity !== undefined && comp.originalQuantity !== null) ? Number(comp.originalQuantity) : Number(comp.quantity);
+    if (Number.isFinite(r) && r > 0 && Number.isFinite(b) && b > 0 && r >= b) return 'STOCKED';
+    if (comp.source === 'STOCK' && !(Number.isFinite(r) && r > 0)) return 'AVAILABLE';
+    return null;
+};
+// Restores the kept status of a DEPLETED part that holds quantity again; true when it did. Without a kept status nothing changes,
+// unless the part's stock order is given (owner): then an older drain takes olderDrainStatus (ERP-ALLOC-LEFT round 2).
+const drainRestore = (comp, fresh, owner) => {
     if (!compIsObj(comp) || comp.status !== 'DEPLETED' || !((Number(comp.quantity) || 0) > 0)) return false;
-    const st = comp[DRAIN_F];
+    let st = comp[DRAIN_F];
+    if (st === undefined && owner) st = olderDrainStatus(comp, owner); // ERP-ALLOC-LEFT round 2: older drain, no kept status
     if (typeof st !== 'string' || st === '' || st === 'DEPLETED') return false;
     comp.status = st;
     delete comp[DRAIN_F];
@@ -4210,7 +4226,7 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
                                 drainMark(comp, false);
                                 comp.status = 'DEPLETED';
                             } else {
-                                drainRestore(comp, false); // ERP-ALLOC-LEFT (c)
+                                drainRestore(comp, false, order); // ERP-ALLOC-LEFT (c) (round 2: older drains of a stock order too)
                             }
                         } else if (hasAllocations) {
                             const totalBase = (item.originalQuantity !== undefined ? item.originalQuantity : ((item.quantity || 0) + (item.allocatedQty || comp.allocatedQty || 0)));
@@ -4222,13 +4238,13 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
                                 drainMark(comp, false); // ERP-ALLOC-LEFT (c): keep the status the drain replaces
                                 comp.status = 'DEPLETED';
                             } else {
-                                drainRestore(comp, false); // ERP-ALLOC-LEFT (c): part of a drained part came back
+                                drainRestore(comp, false, order); // ERP-ALLOC-LEFT (c): part of a drained part came back (round 2: older drains too)
                             }
                         } else if (isStock && item.originalQuantity !== undefined && stockLineFollows(item, comp)) {
                             // All allocations have been returned or restored back to stock order
                             comp.quantity = item.originalQuantity;
                             item.quantity = item.originalQuantity;
-                            if (comp.status === 'DEPLETED' && !drainRestore(comp, false)) { // ERP-ALLOC-LEFT (c): kept status first
+                            if (comp.status === 'DEPLETED' && !drainRestore(comp, false, order)) { // ERP-ALLOC-LEFT (c): kept status first (round 2: older drains)
                                 comp.status = isOrderApproved ? 'PENDING_OFFER' : 'NEW';
                             }
                         }
@@ -10788,7 +10804,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                                     if (lineFollowsRet) stockItem.allocatedQty = Math.max(0, (stockItem.allocatedQty || 0) - returnQty);
                                     stockComponent.quantity = Number(((stockComponent.quantity || 0) + returnQty).toFixed(3));
                                     if (lineFollowsRet) stockItem.quantity = Number(((stockItem.quantity || 0) + returnQty).toFixed(3));
-                                    if (stockComponent.status === 'DEPLETED' && !drainRestore(stockComponent, true)) { // ERP-ALLOC-LEFT (c): kept status first
+                                    if (stockComponent.status === 'DEPLETED' && !drainRestore(stockComponent, true, stockOrder)) { // ERP-ALLOC-LEFT (c): kept status first (round 2: older drains)
                                         stockComponent.status = stockComponent.source === 'STOCK' ? 'AVAILABLE' : 'PENDING_OFFER';
                                     }
                                     stockComponent.statusUpdatedAt = new Date().toISOString();
@@ -10914,6 +10930,31 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                             spreadMovedLeftoverLE(order, r2w(Math.max(0, restLE) - sharesNow));
                             const oldLeftLE = r2w(movedLE - creditLE);
                             order.logs.push(createAuditLog(`Reopen: ${r2w(creditLE - takeLE).toFixed(2)} L.E. of the paid amount is no longer in the customer general wallet (spent or refunded); it stays off this order, which shows it as unpaid.${oldLeftLE > 0.004 ? ` With the ${oldLeftLE.toFixed(2)} L.E. of an earlier cancel, ${Math.max(0, restLE).toFixed(2)} L.E. is off this order.` : ''}`, order.status, user));
+                        }
+                    }
+                }
+                // ERP-ALLOC-LEFT round 2 (CHECK-ALLOCLEFT (d)): a reopened cancelled order takes back the numbers it had before the
+                // cancel (every rej_<date>_ prefix dropped from the internal number and the customer reference), so the duplicate PO
+                // reference rule, documents and searches see the live order under its own numbers again. It keeps the cancelled names (as
+                // before) when the plain reference is used by another not-cancelled order of the same customer, when another order holds
+                // the plain internal number, or when dropping the prefix would change the money reading of the order (a STOCK- reference
+                // of a normal customer: isInternalStockMoneyOrder), so no money moves between customer money and internal stock money.
+                if (rollbackOld.status === OrderStatus.REJECTED) {
+                    const dropRejN = (s) => String(s).replace(/^(rej_\d{4}-\d{2}-\d{2}_)+/, '');
+                    const curNum = order.internalOrderNumber, curRef = order.customerReferenceNumber;
+                    const plainNum = typeof curNum === 'string' ? dropRejN(curNum) : curNum;
+                    const plainRef = typeof curRef === 'string' ? dropRejN(curRef) : curRef;
+                    if (plainNum !== curNum || plainRef !== curRef) {
+                        const refTaken = plainRef !== curRef ? duplicateOrderOf(db.orders || [], plainRef, order.customerName, order.id) : undefined;
+                        const numTaken = plainNum !== curNum && (db.orders || []).some(o => o && o.id !== order.id && typeof o.internalOrderNumber === 'string' && o.internalOrderNumber.trim() === String(plainNum).trim());
+                        const moneyFlip = isInternalStockMoneyOrder({ ...order, customerReferenceNumber: plainRef }) !== isInternalStockMoneyOrder(order);
+                        if (!refTaken && !numTaken && !moneyFlip) {
+                            order.internalOrderNumber = plainNum;
+                            order.customerReferenceNumber = plainRef;
+                            order.logs.push(createAuditLog(`Reopen: order numbers restored to ${plainNum} / ${plainRef} (cancelled names ${curNum} / ${curRef}).`, order.status, user));
+                        } else {
+                            const why = refTaken ? `reference ${plainRef} is used by order ${refTaken.internalOrderNumber}` : (numTaken ? `internal number ${plainNum} is used by another order` : 'a STOCK- reference would make its money internal stock money');
+                            order.logs.push(createAuditLog(`Reopen: order keeps the cancelled numbers ${curNum} / ${curRef} (${why}).`, order.status, user));
                         }
                     }
                 }
@@ -11596,7 +11637,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                             if (lineFollowsRet) stockItem.allocatedQty = Math.max(0, (stockItem.allocatedQty || 0) - returnQty);
                             stockComponent.quantity = Number(((stockComponent.quantity || 0) + returnQty).toFixed(3));
                             if (lineFollowsRet) stockItem.quantity = Number(((stockItem.quantity || 0) + returnQty).toFixed(3));
-                            if (stockComponent.status === 'DEPLETED' && !drainRestore(stockComponent, true)) { // ERP-ALLOC-LEFT (c): kept status first
+                            if (stockComponent.status === 'DEPLETED' && !drainRestore(stockComponent, true, stockOrder)) { // ERP-ALLOC-LEFT (c): kept status first (round 2: older drains)
                                 stockComponent.status = stockComponent.source === 'STOCK' ? 'AVAILABLE' : 'PENDING_OFFER';
                             }
                             stockComponent.statusUpdatedAt = new Date().toISOString();
@@ -13667,6 +13708,10 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 // The part of the request above what the stock order holds is no longer dropped silently: it becomes a procurement remainder.
                 if (stockQty <= 0) throw new Error("Nothing left to allocate in this stock order component");
                 const allocateQty = Math.min(requestedQty, stockQty);
+                // ERP-ALLOC-LEFT round 2: a part an older version left DEPLETED although it holds quantity again (no kept status) takes
+                // the status its stored figures give (olderDrainStatus) before it is classified, so returned received stock is
+                // allocated as received stock (RESERVED, source STOCK, inventory reserved); every other part is classified as before
+                if (stockComp.status === 'DEPLETED') drainRestore(stockComp, true, stockOrder);
                 const stockStatusBefore = stockComp.status; // C16: classify the source before a drain turns it DEPLETED
                 const remainingStockQty = Number((stockQty - allocateQty).toFixed(3));
 
