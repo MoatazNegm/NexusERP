@@ -3832,6 +3832,35 @@ const storedCompCheck = (snapshot, item, order = null) => {
         return false;
     };
 };
+// ERP-COMPKEEP N1: a part Procurement acted on (RFP sent, award, PO issued, units received).
+const compProcActed = (c) => compIsObj(c) && Boolean(c.rfpId || c.awardId || c.poNumber || (Number(c.receivedQty) || 0) > 0);
+// ERP-COMPKEEP N1: the plain order save that ends a rollback (stored order rolledBackToLogged, the request clears it) runs the
+// TRADING single-mirror cap on a line the cap never touched while rolled back, and storedCompCheck protects nothing there
+// (storedLineIsCapped is false for a rolled-back stored order). The cap then kept only the mirror entry and dropped a part with
+// an RFP, award, PO or receipt (its AP and VAT with it). This test keeps exactly those stored parts (by their stored id, each id
+// once) on such a line: stored order rolled back and not blanket, stored line TRADING without a cap-stopping entry. Every other
+// entry is capped as before (null for every other case, so the cap works as before).
+const storedRollbackActedCheck = (snapshot, item, order = null) => {
+    if (!snapshot || typeof snapshot !== 'object' || !item || typeof item !== 'object') return null;
+    if (!snapshot.rolledBackToLogged || snapshot.blanketOrder) return null;
+    const sameId = (i) => i && typeof i === 'object' && i.id === item.id;
+    const sLines = (Array.isArray(snapshot.items) ? snapshot.items : []).filter(sameId);
+    if (sLines.length !== 1) return null;
+    if (order && Array.isArray(order.items) && order.items.filter(sameId).length !== 1) return null;
+    const sIt = sLines[0];
+    if ((sIt.productionType || 'TRADING') !== 'TRADING' || !Array.isArray(sIt.components) || sIt.components.some(compStopsCap)) return null;
+    const idCount = new Map();
+    sIt.components.filter(c => compHasId(c) && compProcActed(c)).forEach(c => idCount.set(String(c.id), (idCount.get(String(c.id)) || 0) + 1));
+    if (idCount.size === 0) return null;
+    return (c) => {
+        if (!compHasId(c)) return false;
+        const k = String(c.id);
+        const n = idCount.get(k) || 0;
+        if (n <= 0) return false;
+        idCount.set(k, n - 1);
+        return true;
+    };
+};
 
 // ERP-ALLOC-REM (supervisor ruling 2026-12-04, NEW allocations only): a link that only the server writes.
 // allocate-stock-component marks the allocation entry it makes (stockAllocMark: { clean }) and writes on the procurement
@@ -4214,7 +4243,8 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
                             // ERP-ALLOC-REM: a line whose last (linked) allocation this request took away keeps its other entries.
                             const wasStored = storedCompCheck(compKeepBase, item, order) || allocLinkKeep.get(item) || null;
                             // every entry, the first too, is checked in order so each stored id / id-less slot is used once (G2)
-                            item.components = wasStored ? item.components.filter((c, i) => { const s = wasStored(c); return i === 0 || c === comp || s; }) : [comp]; // ERP-NULL-PART round 2 (G1): comp is item.components[0] unless that is null
+                            const rbActed = wasStored ? null : storedRollbackActedCheck(compKeepBase, item, order); // ERP-COMPKEEP N1: parts Procurement acted on survive the save that ends a rollback
+                            item.components = wasStored ? item.components.filter((c, i) => { const s = wasStored(c); return i === 0 || c === comp || s; }) : (rbActed ? item.components.filter(c => { const s = rbActed(c); return c === comp || s; }) : [comp]); // ERP-NULL-PART round 2 (G1): comp is item.components[0] unless that is null
                         }
                     }
                 }
