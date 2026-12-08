@@ -1652,7 +1652,8 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
             <i className="fa-solid fa-plus-circle"></i> {t('finance.ledger.totalAdditions')}
           </div>
           <div className="text-3xl font-black text-emerald-800 tracking-tight">
-            {totals.additions.toLocaleString()} <span className="text-sm">L.E.</span>
+            {/* REL-OBS item 3: every Ledger card shows the unit of the screen language, like the Net balance card */}
+            {totals.additions.toLocaleString()} <span className="text-sm">{language === 'ar' ? 'ج.م' : 'L.E.'}</span>
           </div>
         </div>
         <div className="bg-rose-50 border border-rose-100 p-6 rounded-[2rem] shadow-sm">
@@ -1660,7 +1661,7 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
             <i className="fa-solid fa-minus-circle"></i> {t('finance.ledger.totalCosts')}
           </div>
           <div className="text-3xl font-black text-rose-800 tracking-tight">
-            {totals.costs.toLocaleString()} <span className="text-sm">L.E.</span>
+            {totals.costs.toLocaleString()} <span className="text-sm">{language === 'ar' ? 'ج.م' : 'L.E.'}</span>
           </div>
         </div>
         <div className="bg-blue-50 border border-blue-100 p-6 rounded-[2rem] shadow-sm">
