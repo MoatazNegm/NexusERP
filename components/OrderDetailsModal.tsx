@@ -195,6 +195,14 @@ export const OrderDetailsModal: React.FC<OrderDetailsModalProps> = ({ order: ini
   const lineList = objList<any>(order.items);
   const orderLogList = objList<any>(order.logs);
   const totalSalesValue = lineList.reduce((s, i) => s + (numOf(getItemEffectiveQty(i)) * numOf(i.pricePerUnit)), 0); // NaN leftovers: unreadable figures count as 0
+  // REL-OBS item 2: the printed tax invoice rows include VAT (gross), so its totals print Subtotal (net), VAT and GRAND TOTAL
+  // (gross = net + VAT, the ledger-gross ruling), each rounded to cents so the printed figures add up. Display only; the order
+  // window's own total (Total Contract Value) stays net.
+  const round2 = (n: number) => Math.round(n * 100) / 100;
+  const invoiceNet = round2(totalSalesValue);
+  const invoiceVat = round2(lineList.reduce((s, i) => s + (numOf(getItemEffectiveQty(i)) * numOf(i.pricePerUnit)) * numOf(i.taxPercent) / 100, 0));
+  const invoiceGross = round2(invoiceNet + invoiceVat);
+  const money2 = (n: number) => n.toLocaleString(undefined, { maximumFractionDigits: 2 });
   // R38 B11 (row 40): an API hold (flag isHold, status unchanged) is a hold too; the reason is the stored one (or the strategic-hold log line).
   const holdInfo = getOrderHoldInfo(order);
   // R38 B11 fix (validation G1): the stored deliveries and lines read safely for the Deliveries section (older or hand-made data).
@@ -336,9 +344,17 @@ export const OrderDetailsModal: React.FC<OrderDetailsModalProps> = ({ order: ini
           </div>
           <div className="flex justify-end">
             <div className="w-64 border-2 border-slate-900 divide-y-2 divide-slate-900 font-black">
+              <div className="grid grid-cols-2">
+                <div className="p-3 border-r-2 border-slate-900 text-xs uppercase">SUBTOTAL (NET)</div>
+                <div data-testid="invoice-subtotal" className="p-3 text-right text-sm">{money2(invoiceNet)} {orderCurrency}</div>
+              </div>
+              <div className="grid grid-cols-2">
+                <div className="p-3 border-r-2 border-slate-900 text-xs uppercase">VAT</div>
+                <div data-testid="invoice-vat" className="p-3 text-right text-sm">{money2(invoiceVat)} {orderCurrency}</div>
+              </div>
               <div className="grid grid-cols-2 bg-slate-100">
                 <div className="p-3 border-r-2 border-slate-900 text-sm uppercase">GRAND TOTAL</div>
-                <div className="p-3 text-right text-xl">{totalSalesValue.toLocaleString()} {orderCurrency}</div>
+                <div data-testid="invoice-grand-total" className="p-3 text-right text-xl">{money2(invoiceGross)} {orderCurrency}</div>
               </div>
             </div>
           </div>
