@@ -3305,6 +3305,25 @@ const repairNegativeMarginOrders = (db, targetPath = DB_PATH) => {
     if (changed) writeDb(db, targetPath);
 };
 
+// ERP-NULL-PART (G3): the part the start-up repair gives a TRADING line that has no parts. finalize-study gives the same
+// part to a TRADING line holding only nulls (nulls kept), so it finalizes exactly like the equivalent empty list.
+const tradingMirrorPart = (db, order, item, idx) => {
+    const newComp = {
+        id: `c_${Date.now()}_${idx}_0`,
+        description: item.description,
+        quantity: getItemEffectiveQty(item),
+        unit: item.unit || 'pcs',
+        unitCost: 0,
+        taxPercent: 14,
+        source: 'PROCUREMENT',
+        status: 'PENDING_OFFER',
+        componentNumber: `CMP-${order.internalOrderNumber}-${idx + 1}-1`
+    };
+    const match = (db.suppliers || []).flatMap(s => s.priceList || []).find(p => String(p?.description || '').trim().toLowerCase() === String(item.description || '').trim().toLowerCase());
+    if (match) newComp.supplierPartNumber = match.partNumber;
+    return newComp;
+};
+
 // Repair: ensure TRADING line items have their initial mirror component if missing and not rolled back
 const repairTradingMirrorOrders = (db, targetPath = DB_PATH) => {
     if (!db.orders || db.orders.length === 0) return;
@@ -3315,20 +3334,7 @@ const repairTradingMirrorOrders = (db, targetPath = DB_PATH) => {
             const pType = item.productionType || 'TRADING';
             if (pType === 'TRADING' && (!item.components || item.components.length === 0)) {
                 item.productionType = 'TRADING';
-                const newComp = {
-                    id: `c_${Date.now()}_${idx}_0`,
-                    description: item.description,
-                    quantity: getItemEffectiveQty(item),
-                    unit: item.unit || 'pcs',
-                    unitCost: 0,
-                    taxPercent: 14,
-                    source: 'PROCUREMENT',
-                    status: 'PENDING_OFFER',
-                    componentNumber: `CMP-${order.internalOrderNumber}-${idx + 1}-1`
-                };
-                const match = (db.suppliers || []).flatMap(s => s.priceList || []).find(p => String(p?.description || '').trim().toLowerCase() === String(item.description || '').trim().toLowerCase());
-                if (match) newComp.supplierPartNumber = match.partNumber;
-                item.components = [newComp];
+                item.components = [tradingMirrorPart(db, order, item, idx)];
                 changed = true;
             }
         });
@@ -10552,9 +10558,27 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                       errorAr: `مرفوض: البند رقم ${oddIdx + 1} في الأمر ${order.internalOrderNumber || order.id} مكوناته ليست قائمة؛ صحّح مكونات البند في المراجعة الفنية أولاً. لم يتم تغيير أي شيء.` });
                 }
                 
+                { // ERP-NULL-PART (G4): an OUTSOURCING line whose parts list holds entries but no part object ([null, "odd"], ["odd"],
+                  // [5], [true], [["x"]]) cannot finish technical review: it would run as a contract with no part and no cost (AP 0
+                  // where an empty list gets its contract part). A list of only nulls gets the default part like an empty list.
+                  // Nothing is written; the stored value is kept. Correct the line with a parts list (order save or line edit).
+                  const noPartIdx = order.items.findIndex(it => it && it.productionType === 'OUTSOURCING' && Array.isArray(it.components) &&
+                      it.components.length > 0 && !partsOnlyNull(it) && !it.components.some(compIsObj));
+                  if (noPartIdx >= 0) return res.status(400).json({
+                      error: `Refused: line ${noPartIdx + 1} of order ${order.internalOrderNumber || order.id} is an outsourcing line whose parts list holds no part (only empty or plain values); correct the line's parts in Technical Review first. Nothing was changed.`,
+                      errorAr: `مرفوض: البند رقم ${noPartIdx + 1} في الأمر ${order.internalOrderNumber || order.id} بند تعهيد وقائمة مكوناته لا تحتوي على أي مكوّن (قيم فارغة أو بسيطة فقط)؛ صحّح مكونات البند في المراجعة الفنية أولاً. لم يتم تغيير أي شيء.` });
+                }
+
                 // Ensure all items have their procurement components and transition properly
                 order.items.forEach((item, idx) => {
                     const isOutsourcing = item.productionType === 'OUTSOURCING';
+                    // ERP-NULL-PART (G3): a TRADING line holding only nulls gets the part the start-up repair gives an empty TRADING
+                    // list (unit cost 0; same order conditions: not rolled back, not blanket), so it finalizes exactly like that list
+                    // (same status and figures). The nulls stay stored. Other types and orders keep the finalize default below.
+                    if (partsOnlyNull(item) && (item.productionType || 'TRADING') === 'TRADING' && !order.rolledBackToLogged && !order.blanketOrder) {
+                        item.productionType = 'TRADING';
+                        setDefaultPart(item, tradingMirrorPart(db, order, item, idx));
+                    }
                     let metrics = { resourceCount: 0, realCost: 0, invoiceTotal: 0 };
                     if (item.costSheetFile) {
                         try {
