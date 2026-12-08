@@ -163,6 +163,10 @@ const AlterOrderCard: React.FC<{ order: CustomerOrder; savingId: string | null; 
   );
 };
 
+// ERP-NULL-PART (odd-parts gap G6, screen side): a line's stored parts read for this screen's costs and part table. A value that is
+// not a list (object, text, number, true) reads as an empty list and a null or plain-value entry is skipped (utils objList), so such
+// stored data no longer blanks the page; a missing value stays missing (shown as before). Nothing is written back.
+const partsView = (v: unknown): any[] | undefined => (v === undefined || v === null ? undefined : objList<any>(v));
 // R38 B10 (ERP-T66-S12-CRASH, ERP-T74-REGSEARCH): declared at module level. It used to be a const inside the component,
 // declared AFTER the search filter (allReviewableOrders) that calls it while rendering, so the first letter typed in
 // "Search Registry..." threw "Cannot access 'isOrderBlanket' before initialization" and blanked the whole page.
@@ -994,7 +998,7 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
     { const stRef = rollbackToLoggedStateRefusal(selectedOrder, orders); if (stRef) { alert(stRef); return; } }
     const found: OrderedCompRecord[] = [];
     selectedOrder.items.forEach(item => {
-      (item.components || []).forEach(comp => {
+      objList<ManufacturingComponent>(item.components).forEach(comp => {
         if (comp.status === 'ORDERED' || comp.status === 'AWARDED') {
           const supplier = suppliers.find(s => s.id === comp.supplierId);
           found.push({
@@ -1390,7 +1394,7 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
                     </div>
                     <div className="flex-1 overflow-y-auto p-4 space-y-2 custom-scrollbar">
                       {objList<any>(selectedOrder.items).map(item => {
-                        const itemCost = item.components?.reduce((s, c) => s + (c.quantity * c.unitCost), 0) || 0;
+                        const itemCost = partsView(item.components)?.reduce((s, c) => s + (c.quantity * c.unitCost), 0) || 0;
                         // R34 round 6 (O1, C23): component costs are L.E.; the line price is in the order currency -> compare in L.E.
                         const itemRev = getItemEffectiveQty(item) * item.pricePerUnit * orderFxRate(selectedOrder);
                         const isItemNegative = itemRev > 0 && itemCost > itemRev;
@@ -1471,7 +1475,7 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
                           <div className="text-right">
                             <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1">Accumulated BoM Cost</p>
                             <div className="text-4xl font-black text-slate-900" data-testid="tr-bom-cost">
-                              {selectedItem.components?.reduce((s, c) => s + (c.quantity * c.unitCost), 0).toLocaleString()} <span className="text-sm font-bold opacity-30">L.E.</span>
+                              {partsView(selectedItem.components)?.reduce((s, c) => s + (c.quantity * c.unitCost), 0).toLocaleString()} <span className="text-sm font-bold opacity-30">L.E.</span>
                             </div>
                           </div>
                         </div>
@@ -1953,7 +1957,7 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
                               </tr>
                             </thead>
                             <tbody className="divide-y divide-slate-100">
-                              {selectedItem.components?.map(c => (
+                              {partsView(selectedItem.components)?.map(c => (
                                 <tr key={c.id} className="group hover:bg-slate-50/50 transition-colors">
                                   <td className="px-6 py-4">
                                     <div className="font-black text-slate-800 text-xs">
@@ -2017,7 +2021,7 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
                                   </td>
                                 </tr>
                               ))}
-                              {(!selectedItem.components || selectedItem.components.length === 0) && (
+                              {(!Array.isArray(selectedItem.components) || selectedItem.components.length === 0) && (
                                 <tr>
                                   <td colSpan={6} className="px-6 py-16 text-center">
                                     <div className="flex flex-col items-center gap-3 text-slate-300">
@@ -2036,7 +2040,7 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
                             <div className="flex gap-6">
                               <div className="text-center">
                                 <div className="text-[8px] font-black text-slate-400 uppercase tracking-widest mb-1">BoM Weight</div>
-                                <div className="text-lg font-black text-slate-800">{selectedItem.components?.length || 0} Items</div>
+                                <div className="text-lg font-black text-slate-800">{(Array.isArray(selectedItem.components) ? selectedItem.components.length : 0) || 0} Items</div>
                               </div>
                               <div className="w-px h-10 bg-slate-200"></div>
                               <div className="text-center">

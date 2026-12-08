@@ -3349,6 +3349,54 @@ const setDefaultPart = (item, comp) => { if (partsOnlyNull(item)) item.component
 const isPartObject = (c) => c != null && typeof c === 'object' && !Array.isArray(c);
 const isPartText = (v) => typeof v === 'string' || (typeof v === 'number' && Number.isFinite(v));
 const partText = (v) => (typeof v === 'string' ? v : isPartText(v) ? String(v) : '');
+// ERP-NULL-PART (odd-parts gap G6): a request that writes line parts (order create, order save, line add, line edit) may not bring
+// parts that are not a list (an object, text, number or true) or a list entry that is not a part (text, number, true/false or a
+// list); it is refused 400 in English and Arabic and nothing is written. A null entry and a null, missing, false, 0 or empty-text
+// value keep today's handling. A save may send back an odd value (or odd entry) that the same stored line (same line id) already
+// holds, so older stored data stays savable (the screens send the whole order back).
+const sameJsonValue = (a, b) => { try { return JSON.stringify(a) === JSON.stringify(b); } catch (e) { return false; } };
+const PART_KIND_EN = (v) => (Array.isArray(v) ? 'a list' : typeof v === 'string' ? 'text' : typeof v === 'number' ? 'a number' : typeof v === 'boolean' ? 'a true/false value' : 'not a part');
+const oddPartsInRequest = (parts, storedParts) => {
+    if (!parts) return null;
+    if (!Array.isArray(parts)) return sameJsonValue(parts, storedParts) ? null : { en: 'are not a list', ar: 'ليست قائمة' };
+    const storedOdd = Array.isArray(storedParts) ? storedParts.filter(s => s != null && !isPartObject(s)) : [];
+    for (let j = 0; j < parts.length; j++) {
+        const p = parts[j];
+        if (p == null || isPartObject(p)) continue;
+        if (storedOdd.some(s => sameJsonValue(s, p))) continue;
+        return { en: `hold entry ${j + 1} that is ${PART_KIND_EN(p)}, not a part`, ar: `تحتوي على العنصر ${j + 1} وهو ليس مكوّنًا` };
+    }
+    return null;
+};
+const partsRequestRefusal = (items, storedOrder) => {
+    if (!Array.isArray(items)) return null;
+    const storedItems = storedOrder && Array.isArray(storedOrder.items) ? storedOrder.items : [];
+    for (let i = 0; i < items.length; i++) {
+        const it = items[i];
+        if (it == null || typeof it !== 'object') continue;
+        const old = it.id !== undefined ? storedItems.find(s => s != null && s.id === it.id) : undefined;
+        const why = oddPartsInRequest(it.components, old ? old.components : undefined);
+        if (why) return partsRefusalBody(i + 1, why);
+    }
+    return null;
+};
+const partsRefusalBody = (lineNo, why) => ({
+    error: `Refused: the parts of line ${lineNo} ${why.en}; the parts of a line must be a list of parts. Nothing was changed.`,
+    errorAr: `مرفوض: مكونات البند ${lineNo} ${why.ar}؛ يجب أن تكون مكونات البند قائمة من المكونات. لم يتم تغيير أي شيء.`
+});
+// ERP-NULL-PART (odd-parts gap G5b): the automatic status steps of WAITING_SUPPLIERS, MANUFACTURING and MANUFACTURING_COMPLETED read
+// every line's parts as a list and stopped with a 500 on a stored value that is not a list. The order save now answers that case
+// with a clear refusal (400, English and Arabic, nothing written) naming the line; every other save is unchanged.
+const nonListPartsSaveRefusal = (order) => {
+    const its = order && Array.isArray(order.items) ? order.items : [];
+    const i = its.findIndex(it => it != null && it.components && !Array.isArray(it.components));
+    if (i < 0) return null;
+    const num = order.internalOrderNumber || order.id;
+    return {
+        error: `Refused: line ${i + 1} of order ${num} has parts that are not a list, so this order cannot be saved in status ${order.status}; send that line's parts as a list of parts first. Nothing was changed.`,
+        errorAr: `مرفوض: مكونات البند ${i + 1} من الطلب ${num} ليست قائمة، لذلك لا يمكن حفظ هذا الطلب في الحالة ${order.status}؛ أرسل مكونات هذا البند كقائمة من المكونات أولاً. لم يتم تغيير أي شيء.`
+    };
+};
 // ERP-NULL-PART (O1 follow-up): the margin/status evaluation reads every part's fields; it is given a view of the lines in which a
 // line holding a null part is a shallow copy without the null (same part objects). Built only when a null part exists, so normal
 // data passes the very same list; nothing stored changes.
@@ -5902,6 +5950,7 @@ const addToCollection = (col) => (req, res) => {
         if (orderCustomerMissing({ customerName: req.body.customerName, customerReferenceNumber: req.body.customerReferenceNumber || req.body.customerPoNumber })) {
             return res.status(400).json({ error: CUSTOMER_REQUIRED, errorAr: CUSTOMER_REQUIRED_AR });
         }
+        { const pr = partsRequestRefusal(req.body.items, null); if (pr) return res.status(400).json(pr); } // ERP-NULL-PART (G6)
         const itemValidationError = validateOrderItems(req.body.items, req.body.customerName, req.body.customerReferenceNumber || req.body.customerPoNumber);
         if (itemValidationError) {
             return res.status(400).json({ error: itemValidationError });
@@ -6249,6 +6298,8 @@ const updateInCollection = (col) => (req, res) => {
     if (col === 'orders' && req.body.items !== undefined) {
         const badQ = orderFraction(updated);
         if (badQ !== undefined) return res.status(400).json({ error: `Rejected: fraction ${badQ} is not allowed (whole units only).` });
+        const pr = partsRequestRefusal(req.body.items, oldItem); // ERP-NULL-PART (G6)
+        if (pr) return res.status(400).json(pr);
     }
 
     if (col === 'users' && !isAdminUser(req)) {
@@ -6572,7 +6623,16 @@ const updateInCollection = (col) => (req, res) => {
             updated.logs.push(createAuditLog('Order updated by Order Management team after rollback. Technical Review unlocked with new SLA clock.', updated.status, user));
         }
 
-        updated = processedOrderInternal(updated, db, user, false, oldItem);
+        // ERP-NULL-PART (odd-parts gap G5b): a line whose stored parts are not a list stops the automatic status steps of some statuses
+        // (WAITING_SUPPLIERS, MANUFACTURING, MANUFACTURING_COMPLETED); that case is answered with a clear refusal, nothing written (the
+        // database read of this request is dropped). Any other error is passed on as before.
+        try {
+            updated = processedOrderInternal(updated, db, user, false, oldItem);
+        } catch (e) {
+            const nl = nonListPartsSaveRefusal(updated);
+            if (nl) return res.status(400).json(nl);
+            throw e;
+        }
         // R34 round 13 (validator 12, defect 1): the edit never moves or drops a call-off link silently: no other order's call-off may
         // resolve to another contract after it (a renamed reference, a changed customer or blanket flag), and the edited call-off keeps
         // its contract unless its link itself was changed (that new link was checked by the link rule above).
@@ -7680,6 +7740,7 @@ app.post('/api/v1/orders/:id/items', (req, res) => {
     if (!item.description || !item.unit) {
         return res.status(400).json({ error: "Item description and unit are required" });
     }
+    { const why = oddPartsInRequest(item.components, undefined); if (why) return res.status(400).json(partsRefusalBody((order.items || []).length + 1, why)); } // ERP-NULL-PART (G6)
     const newItem = {
         id: item.id || `item_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
         description: String(item.description).trim(),
@@ -7722,6 +7783,7 @@ app.put('/api/v1/orders/:id/items/:itemId', (req, res) => {
     // R34 round 11 (validator 10, defect 3): the lines of a call-off of a closed blanket contract are final on every path.
     { const rootP = closedRootOfCallOff(order, db.orders || []); if (rootP) return res.status(400).json({ error: `Refused: order ${order.internalOrderNumber} is a call-off of the closed blanket contract ${rootP.internalOrderNumber}; the closed settlement is final - no line can be changed.` }); }
     const oldItem = order.items[itemIdx];
+    { const why = oddPartsInRequest(req.body.components, oldItem && oldItem.components); if (why) return res.status(400).json(partsRefusalBody(itemIdx + 1, why)); } // ERP-NULL-PART (G6)
     if (req.body.quantity !== undefined) {
         const q_ = Number(req.body.quantity);
         if (Number.isFinite(q_) && Math.abs(q_ - Math.round(q_)) > 1e-9) return res.status(400).json({ error: `Rejected: fraction ${q_} is not allowed on a normal order (whole units only).` });
