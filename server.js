@@ -4106,8 +4106,10 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
                     // Blanket order in Trade Mode: Technical review adds components with any qty needed.
                     // Do NOT force a single mirror component or overwrite descriptions/quantities.
                     if (item.components && Array.isArray(item.components)) {
+                        const keepEmptyBl = partsOnlyEmpty(item); // ERP-NULL-PART (G-B): a line holding only nulls and empty objects keeps them as no part (as the non-blanket save)
                         item.components.forEach((comp, cIdx) => {
                             if (comp == null) return; // ERP-NULL-PART round 2 (G1): a null part is skipped and kept as stored
+                            if (keepEmptyBl && isEmptyPart(comp)) return; // ERP-NULL-PART (G-B): not numbered here; the part loop below gives it only an id and keptEmpty
                             if (!comp.componentNumber) {
                                 comp.componentNumber = comp.supplierPartNumber || `CMP-${order.internalOrderNumber}-${idx + 1}-${cIdx + 1}`;
                             }
@@ -4147,7 +4149,7 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
                         if (match) newComp.supplierPartNumber = match.partNumber;
 
                         setTradingDefaultPart(item, newComp); // ERP-NULL-PART (R3): takes the place of the first empty object, so it is the line's mirror part // ERP-NULL-PART (odd-parts leftovers): a parts list of only nulls gets the default too; the nulls stay stored
-                    } else if (Array.isArray(item.components) && item.components.length > 0 && item.components.some(c => c != null && typeof c === 'object')) { // ERP-NULL-PART (G5): parts that are not a list are kept as stored
+                    } else if (Array.isArray(item.components) && item.components.length > 0 && item.components.some(c => c != null && typeof c === 'object') && !partsOnlyEmpty(item)) { // ERP-NULL-PART (G-C): a fully allocated line of only nulls/empty objects is left like an empty list // ERP-NULL-PART (G5): parts that are not a list are kept as stored
                         // Mirror sync: Only the first component is active in TRADING
                         // ERP-NULL-PART round 2 (G1): a null part is skipped (kept as stored); the first part that is not null is the mirror
                         const comp = item.components.find(c => c != null && typeof c === 'object'); // ERP-NULL-PART (O1 follow-up): a plain-value part (text, number) is skipped too
@@ -10613,7 +10615,9 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
 
                     if (!item.components || item.components.length === 0 || partsOnlyNull(item) || ((isOutsourcing || item.productionType === 'MANUFACTURING' || (item.productionType || 'TRADING') === 'TRADING') && partsOnlyEmpty(item))) { /* ERP-NULL-PART (R3): a TRADING line of a rolled-back or blanket order holding only nulls and empty objects gets the finalize default like [] */ // ERP-NULL-PART (odd-parts leftovers; O-a: empty part objects too on OUTSOURCING / MANUFACTURING lines): only-null parts get the default too, nulls kept
                         const contractNum = order.contractId || order.blanketContractId || `CON-${order.internalOrderNumber || 'ORD'}-${idx + 1}`;
-                        setDefaultPart(item, {
+                        // ERP-NULL-PART (G-A): on a TRADING line (not blanket) the default part takes the place of the first empty object, so it is the line's
+                        // mirror part and a later order save keeps it (appended after the kept entries, the save's mirror sync filled the first entry and dropped it)
+                        (((item.productionType || 'TRADING') === 'TRADING' && !isOutsourcing && !order.blanketOrder) ? setTradingDefaultPart : setDefaultPart)(item, {
                             id: `c_${Date.now()}_${idx}_0`,
                             description: item.description,
                             quantity: getItemEffectiveQty(item),
