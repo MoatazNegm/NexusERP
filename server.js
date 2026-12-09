@@ -9389,7 +9389,26 @@ const computeAccountStatus = (db, from, to, tzMin, query) => {
     // customer with an older void / reopen record that is not linked to its own payment is marked; no other account is marked (the
     // row notes of the held-row and void-split readings are kept only on marked accounts, as detail)
     const olderMarks = olderRecordMarks(db.orders || [], db.ledger || []);
-    const list = (g1SupplierLine ? [...shownAccounts, g1SupplierLine] : shownAccounts).filter(a => a === g1SupplierLine || accStIncluded(a)).filter(a => accountMatches(a, query)).map(a => {
+    // ERP-ACCT-STATUS-LIST (user order 2026-12-09): the money accounts of Finance > Treasury & Bank (banks, cash boxes, any other money
+    // account of shared/moneyAccounts.js, plus Unassigned while it holds or moves money) are financial accounts of the ledger, but the list
+    // only had the one 'Cash / Bank' line, so no report per bank or cash box was possible. One line per money account, key MONEY:<id>,
+    // with the opening / entered / paid / closing and the dated movements of the Treasury & Bank report (read only, nothing is stored or
+    // changed; the lines add up to the 'Cash / Bank' line exactly). The existing lines stay as they were.
+    const moneyLines = (() => {
+        try {
+            const rep = computeTreasuryReport(db, { from, to, dayOf: (d) => accStDay(d, tzMin), bankBalance: maBankBalance(db) });
+            const out = [];
+            rep.accounts.forEach(t => {
+                if (t.id === UNASSIGNED_MONEY_ACCOUNT && !t.movementCount && Math.abs(t.currentBalance) <= 0.004 && Math.abs(t.openingBalance) <= 0.004 && Math.abs(t.closingBalance) <= 0.004) return;
+                const key = `MONEY:${t.id}`;
+                byKey.set(key, moneyAccountMovements(db).filter(m => m.moneyAccount === t.id && Math.abs(Number(m.amount) || 0) > 0.004).map(m => ({ key, date: m.date || '', amount: r2w(m.amount), source: m.source, description: m.description || '', ref: m.ref || '' })));
+                out.push({ key, group: 'company', kind: 'asset', walletType: 'money_account', moneyAccount: t.id, label: t.name, labelAr: t.nameAr || t.name, balance: t.currentBalance });
+            });
+            return out;
+        } catch (e) { console.error('[AccountStatus] money accounts failed:', e && e.message); return []; }
+    })();
+    const moneyLineSet = new Set(moneyLines);
+    const list = [...shownAccounts, ...(g1SupplierLine ? [g1SupplierLine] : []), ...moneyLines].filter(a => a === g1SupplierLine || moneyLineSet.has(a) || accStIncluded(a)).filter(a => accountMatches(a, query)).map(a => {
         const cMark = a.group === 'customer' ? (olderMarks.get(String(a.customerName || '').trim()) || null) : null;
         const mv = (byKey.get(a.key) || []).map(m => ({ ...m, day: accStDay(m.date, tzMin), ...(cMark ? {} : { review: undefined }) }));
         const dated = mv.filter(m => m.day);
