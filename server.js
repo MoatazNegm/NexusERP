@@ -13135,7 +13135,11 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     if (fromWalletAmt > 0) ledgerPush(db, { type: 'TRANSFER', amount: walletLE, description: `Wallet applied to PO ${order.internalOrderNumber}`, category: 'Account Transfer', fromAccount: acctLabel(order.customerName, 'SELF', 'Self'), toAccount: poAcct, customerName: order.customerName, orderId: order.id, poNumber: order.internalOrderNumber, receiptNumber, payId: paymentEntry.payId }, user);
                     // crit A: on an order in another currency a pay-from-wallet keeps the exact L.E. it booked (wallet TRANSFER + cash ADDITION)
                     // in amountLE (the exact-L.E. rule of shared/orderMoney.js), so Cash / Bank moves by the booked cash part only (3.25 USD at 30.7 moved it by -0.01).
-                    if (fromWalletAmt > 0 && fxP !== 1) paymentEntry.amountLE = r2w(walletLE + (cashAmt > 0 && cashLE > 0.004 ? cashLE : 0));
+                    // ERP-USDCASH-RATE (supervisor ruling 2026-12-09): a payment keeps the L.E. it was booked at. A cash-only payment on an
+                    // order in another currency now stores amountLE too (= its cash ADDITION), so a later change of the order rate no longer
+                    // restates Cash / Bank, the PO wallet or the money account for it (114 USD at 50 stays 5,700.00 L.E., before 4,560.00 at 40).
+                    // New payments are booked at the rate of their moment; payments stored before keep their old reading (no data rewrite).
+                    if (fxP !== 1) paymentEntry.amountLE = r2w(walletLE + (cashAmt > 0 && cashLE > 0.004 ? cashLE : 0));
                 }
 
                 // User ruling 2026-10-21 (21:45): no refund action. A customer payment above the PO gross moves to the customer GENERAL wallet; the PO keeps exactly its commitment.
