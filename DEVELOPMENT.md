@@ -2334,3 +2334,7 @@ node server.js   # or watch in your shell
 5. **`types.ts`** — domain model and enums.
 6. **`components/{Feature}Module.tsx`** for the feature you're touching.
 7. **The full sandbox spec** at `C:\Users\moata\.local\share\kilo\plans\1786643099095-user-sandbox-plan.md` (Amendment v3.5.1) — only when touching sandbox code.
+
+### Account Status printed total does not count the cash twice (ERP-ACCT-STATUS-TOTAL, user order 2026-12-09)
+
+Finding: the printed / Excel list of Account Status ends with a totals line that was a plain sum of the rows shown. Since ERP-ACCT-STATUS-LIST the list also holds one `MONEY:<id>` row per money account, which break the `Cash / Bank` row (key `BANK`) down, so with the "all" filter the cash was counted twice. Fix (front end only, `components/FinanceBalances.tsx`, `statusTotalRows`): the totals line leaves the `MONEY:<id>` rows out when the `Cash / Bank` row is among the rows shown, and sums them instead when a filter or search hides `Cash / Bank`. The rows stay listed and unchanged; the row count in the label is still the number of rows shown. There is no per-group total on the screen. No server, money, stored-data or permission change. Sheet FB2190.

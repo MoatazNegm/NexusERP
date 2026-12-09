@@ -623,6 +623,11 @@ export const FinancialPositionView: React.FC<{ refreshKey?: number }> = ({ refre
 // R36 round 3j: an older record the server cannot tie to one payment for certain carries a 'needs review' mark (order and receipt)
 interface ReviewMark { en: string; ar: string; order?: string; receipt?: string }
 interface StatusMove { date: string; day: string; amount: number; entered: number; paid: number; balance?: number; source: string; description: string; ref: string; needsReview?: ReviewMark }
+// ACCT-STATUS-TOTAL: the rows a printed total must add up. The per-account money rows (key MONEY:<id>) break the 'Cash / Bank' row
+// (key BANK) down; when BANK is among the rows shown they are left out of the sum, otherwise (BANK hidden) they are summed instead.
+export const statusTotalRows = <T extends { key: string }>(rows: T[]): T[] =>
+  rows.some(a => a.key === 'BANK') ? rows.filter(a => !String(a.key).startsWith('MONEY:')) : rows;
+
 interface StatusAccount { key: string; group: Account['group']; walletType?: string; label: string; labelAr: string; customerName?: string; supplierName?: string; orderNumber?: string; customerReference?: string; projectName?: string; currentBalance: number; openingBalance: number; entered: number; paid: number; net: number; closingBalance: number; movementCount: number; undated: number; needsReview?: ReviewMark[]; movements: StatusMove[] }
 
 const pad2 = (n: number) => String(n).padStart(2, '0');
@@ -699,7 +704,10 @@ export const AccountStatusView: React.FC<{ refreshKey?: number; companyName?: st
   const listTitle = isAr ? 'حالة الحسابات' : 'Account Status';
   const stmtTitle = isAr ? 'كشف حساب' : 'Account statement';
   const listTable = (): ReportTable => {
-    const tot = (f: (a: StatusAccount) => number) => rr2(sortedShown.reduce((s, a) => s + (Number(f(a)) || 0), 0));
+    // ACCT-STATUS-TOTAL: the MONEY:<id> rows are a breakdown of the 'Cash / Bank' row (BANK), so the totals count them only when that row
+    // is not shown (a filter or a search hides it); with both shown the cash would be counted twice. The rows themselves stay listed.
+    const totalRows = statusTotalRows(sortedShown);
+    const tot = (f: (a: StatusAccount) => number) => rr2(totalRows.reduce((s, a) => s + (Number(f(a)) || 0), 0));
     return {
       sheetName: isAr ? 'الحسابات' : 'Accounts',
       columns: [{ label: isAr ? 'الحساب' : 'Account' }, { label: isAr ? 'المجموعة' : 'Group' }, { label: isAr ? 'رصيد أول الفترة' : 'Opening balance', align: 'end' },
