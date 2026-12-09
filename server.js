@@ -6353,7 +6353,10 @@ const updateInCollection = (col) => (req, res) => {
     if (col === 'orders' && req.body.orderDate !== undefined && req.body.orderDate !== null && req.body.orderDate !== '' && isNaN(new Date(req.body.orderDate).getTime())) {
         return res.status(400).json({ error: 'Invalid orderDate.' });
     }
-    if (col === 'orders') { const pw = projectNameWriteRefusal(req.body, oldItem); if (pw) return res.status(400).json(pw); } // PROJNAME-WRITE
+    // PROJNAME-WRITE round 2 (supervisor ruling: a permission or lock refusal answers before a data-shape refusal): when the order
+    // lock further down applies (an Order Management / Sales-only caller sends the items of an order past Technical Review), the
+    // project-name check is skipped so that the lock's 403 answers, as on 6716495; nothing is written either way.
+    if (col === 'orders' && !(req.body.items !== undefined && ORDER_EDIT_LOCKED_REASON(req, oldItem))) { const pw = projectNameWriteRefusal(req.body, oldItem); if (pw) return res.status(400).json(pw); } // PROJNAME-WRITE
     // R36 round 3d (validation 5, V5-G2): an order edit cannot turn an order holding money into an internal stock order, and a
     // customer rename cannot turn such orders of that customer into internal stock orders (checked before anything changes).
     if (col === 'orders') { const sm = stockMoneyRefusal(oldItem, updated, 'this order edit'); if (sm) return res.status(400).json({ error: sm }); }
