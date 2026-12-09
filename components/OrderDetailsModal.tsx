@@ -198,10 +198,17 @@ export const OrderDetailsModal: React.FC<OrderDetailsModalProps> = ({ order: ini
   // REL-OBS item 2: the printed tax invoice rows include VAT (gross), so its totals print Subtotal (net), VAT and GRAND TOTAL
   // (gross = net + VAT, the ledger-gross ruling), each rounded to cents so the printed figures add up. Display only; the order
   // window's own total (Total Contract Value) stays net.
+  // INV-ROUND (validation G1): with prices of more than 2 decimals the old Grand total (rounded net + rounded VAT) could differ by
+  // 0.01 from the rows. Now the Grand total is the rows' exact sum (net + VAT) rounded to cents once, and the printed VAT is
+  // Grand total minus Subtotal, so the three printed figures add up and match the rows. When the net is already whole cents
+  // (every order with whole-cent prices) the figures are computed exactly as before, so those invoices print unchanged.
   const round2 = (n: number) => Math.round(n * 100) / 100;
-  const invoiceNet = round2(totalSalesValue);
-  const invoiceVat = round2(lineList.reduce((s, i) => s + (numOf(getItemEffectiveQty(i)) * numOf(i.pricePerUnit)) * numOf(i.taxPercent) / 100, 0));
-  const invoiceGross = round2(invoiceNet + invoiceVat);
+  const roundCents = (n: number) => Math.round(Number((n * 100).toPrecision(15))) / 100; // drops float noise first (28.499999999999996 -> 28.5)
+  const netIsWholeCents = Math.abs(totalSalesValue - round2(totalSalesValue)) < 1e-7;
+  const invoiceNet = netIsWholeCents ? round2(totalSalesValue) : roundCents(totalSalesValue);
+  const invoiceVatExact = lineList.reduce((s, i) => s + (numOf(getItemEffectiveQty(i)) * numOf(i.pricePerUnit)) * numOf(i.taxPercent) / 100, 0);
+  const invoiceGross = netIsWholeCents ? round2(invoiceNet + round2(invoiceVatExact)) : roundCents(totalSalesValue + invoiceVatExact);
+  const invoiceVat = netIsWholeCents ? round2(invoiceVatExact) : roundCents(invoiceGross - invoiceNet);
   const money2 = (n: number) => n.toLocaleString(undefined, { maximumFractionDigits: 2 });
   // R38 B11 (row 40): an API hold (flag isHold, status unchanged) is a hold too; the reason is the stored one (or the strategic-hold log line).
   const holdInfo = getOrderHoldInfo(order);
