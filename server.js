@@ -6008,6 +6008,7 @@ const addToCollection = (col) => (req, res) => {
     if (col === 'orders' && req.body.orderDate !== undefined && req.body.orderDate !== null && req.body.orderDate !== '' && isNaN(new Date(req.body.orderDate).getTime())) {
         return res.status(400).json({ error: 'Invalid orderDate.' });
     }
+    if (col === 'orders') { const pw = projectNameWriteRefusal(req.body, null); if (pw) return res.status(400).json(pw); } // PROJNAME-WRITE
     // R34 round 13 (validator 12, defect 4): a status sent with the create is stored only as an OrderStatus value (normalised spelling);
     // an unknown value is refused. No status (or an empty one) starts the order as LOGGED, as before.
     if (col === 'orders' && req.body.status !== undefined && req.body.status !== null && req.body.status !== '') {
@@ -6226,6 +6227,19 @@ const blanketLinkShiftRefusal = (before, afterOrders, selfId, skipSelf) => {
 // non-string or empty value. ORDER_STATUS_VALUES is the list the generic order edit accepts.
 const ORDER_STATUS_VALUES = Object.values(OrderStatus);
 const canonicalOrderStatus = (v) => (typeof v === 'string' && v.trim()) ? v.trim().toUpperCase().replace(/[\s-]+/g, '_') : null;
+// PROJNAME-WRITE (supervisor hardening 2026-12-09): the order writes (generic create POST and generic edit PUT of /api/v1/orders)
+// refuse a NEW or CHANGED project name that is not text (a number, object, list or true/false), with the advance payment's text
+// (ERP-PROJ-TEXT); nothing is written. A null or missing project name keeps today's handling (no project). An edit may send back
+// unchanged the odd value the stored order already holds (the screens send the whole order back), so older stored records stay
+// savable; the stored value is never rewritten (it reads as an empty name, projText).
+const PROJECT_NAME_TEXT_REFUSAL = { error: 'Refused: the project name must be text.', errorAr: 'مرفوض: اسم المشروع يجب أن يكون نصاً.' };
+const projectNameWriteRefusal = (body, oldItem) => {
+    if (!body || typeof body !== 'object' || !Object.prototype.hasOwnProperty.call(body, 'projectName')) return null;
+    const v = body.projectName;
+    if (v === undefined || v === null || typeof v === 'string') return null;
+    if (oldItem && Object.prototype.hasOwnProperty.call(oldItem, 'projectName') && sameJsonValue(v, oldItem.projectName)) return null;
+    return PROJECT_NAME_TEXT_REFUSAL;
+};
 // R34 round 10 (validator 9, defect 3): helpers for the lines of a call-off of a closed blanket contract.
 const closedRootOfCallOff = (o, orders) => { const r = (o && o.blanketContractId) ? blanketRootOf(o, orders || []) : null; return (r && r.contractClosed) ? r : null; };
 // R34 round 12 (validator 11, defect 5): the money a closed contract kept at its close pays its call-offs (shared/arap.js
@@ -6339,6 +6353,7 @@ const updateInCollection = (col) => (req, res) => {
     if (col === 'orders' && req.body.orderDate !== undefined && req.body.orderDate !== null && req.body.orderDate !== '' && isNaN(new Date(req.body.orderDate).getTime())) {
         return res.status(400).json({ error: 'Invalid orderDate.' });
     }
+    if (col === 'orders') { const pw = projectNameWriteRefusal(req.body, oldItem); if (pw) return res.status(400).json(pw); } // PROJNAME-WRITE
     // R36 round 3d (validation 5, V5-G2): an order edit cannot turn an order holding money into an internal stock order, and a
     // customer rename cannot turn such orders of that customer into internal stock orders (checked before anything changes).
     if (col === 'orders') { const sm = stockMoneyRefusal(oldItem, updated, 'this order edit'); if (sm) return res.status(400).json({ error: sm }); }
