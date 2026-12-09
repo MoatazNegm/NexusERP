@@ -13,6 +13,20 @@ const localToday = () => new Date(Date.now() - new Date().getTimezoneOffset() * 
 const currentMonthRange = () => { const t = localToday(); const [y, m] = t.split('-').map(Number); return { from: `${t.slice(0, 7)}-01`, to: `${t.slice(0, 7)}-${String(new Date(Date.UTC(y, m, 0)).getUTCDate()).padStart(2, '0')}` }; };
 const kindText = (k: string, isAr: boolean) => k === 'cash' ? (isAr ? 'خزينة' : 'Cash box') : k === 'bank' ? (isAr ? 'بنك' : 'Bank') : (isAr ? 'غير محدد' : 'Unassigned');
 export const moneyAccountName = (a: { name: string; nameAr?: string } | undefined, isAr: boolean) => a ? (isAr ? (a.nameAr || a.name) : a.name) : '';
+// REL-OBS item 1: Settings > Ledger accounts on an English screen shows a ledger account name that is the Arabic name (or an
+// earlier Arabic name) of a money account as that money account's English name (the built-in default list holds two such names).
+// Display only: the stored ledger name, saves, groups and deletes keep the stored text; on an Arabic screen, for any other name,
+// or while the money-account list is missing, the stored text shows as before.
+const hasArabic = (s: string) => /[؀-ۿ]/.test(s);
+export const ledgerAccountLabel = (account: string, list: MoneyAccount[] | null | undefined, isAr: boolean): string => {
+  if (isAr || typeof account !== 'string' || !Array.isArray(list)) return account;
+  const key = account.trim().toLowerCase();
+  if (!key || !hasArabic(key)) return account;
+  const same = (v: unknown) => typeof v === 'string' && v.trim().toLowerCase() === key;
+  const hit = list.find(a => a && typeof a === 'object' && typeof a.name === 'string' && a.name.trim()
+    && (same(a.nameAr) || (Array.isArray(a.aliases) && a.aliases.some(same))));
+  return hit ? hit.name : account;
+};
 // the message of a refused money request in the screen language (the server sends errorAr with its refusals)
 export const moneyErrorText = (e: any, isAr: boolean) => (isAr && e && e.errorAr) ? e.errorAr : ((e && e.message) || (isAr ? 'تعذر الحفظ' : 'Failed'));
 export const moneyAccountMissingText = (isAr: boolean) => isAr ? 'مرفوض: اختر الخزينة أو البنك الذي استلمت فيه الأموال أو دفعت منه' : 'Refused: choose the cash box or bank the money was received into or paid from';

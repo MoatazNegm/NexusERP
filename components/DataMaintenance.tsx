@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { dataService } from '../services/dataService';
-import { MoneyAccountsEditor, moneyErrorText } from './TreasuryBankView'; // R36 B3: money accounts (cash boxes and banks) in Settings
+import { MoneyAccountsEditor, moneyErrorText, useMoneyAccounts, ledgerAccountLabel } from './TreasuryBankView'; // R36 B3: money accounts (cash boxes and banks) in Settings
 import { useLanguage } from '../contexts/LanguageContext';
 import { CLAUDE_MODELS, DEFAULT_CLAUDE_MODEL, OPENROUTER_DEFAULT_MODELS, MAX_AI_MODELS, AI_MODEL_NAME_RE, isOpenRouterUrl, normalizeModelList } from '../shared/aiModels';
 import { AppConfig, UserGroup, UserRole, User, OpenAIConfig, EmailConfig, HelpLink, GoogleDriveConfig, LocalStorageConfig, StorageBackend, ApiKey, SandboxMember, DropboxConfig } from '../types';
@@ -48,6 +48,9 @@ export const DataMaintenance: React.FC<DataMaintenanceProps> = ({ config, onConf
   const [isProcessing, setIsProcessing] = useState(false);
   const [message, setMessage] = useState<{ type: 'success' | 'error' | 'info', text: string } | null>(null);
   const { language } = useLanguage(); // R36 B3c: refusal text of a ledger account name in the screen language
+  // REL-OBS item 1: the money accounts (read only) so the Ledger accounts list can show a money account's English name on an English screen
+  const { list: moneyAccountList } = useMoneyAccounts();
+  const ledgerLabel = (account: string) => ledgerAccountLabel(account, moneyAccountList, language === 'ar');
 
   const [aiDraftGemini, setAiDraftGemini] = useState(config.settings.geminiConfig || { apiKey: '', modelName: 'gemini-3.5-flash' });
   const [aiDraftOpenAI, setAiDraftOpenAI] = useState<any>(() => {
@@ -3364,7 +3367,7 @@ export const DataMaintenance: React.FC<DataMaintenanceProps> = ({ config, onConf
                                     }}
                                     className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
                                   />
-                                  {account}
+                                  {ledgerLabel(account)}
                                 </label>
                               ))}
                             </div>
@@ -3444,18 +3447,19 @@ export const DataMaintenance: React.FC<DataMaintenanceProps> = ({ config, onConf
                     ) : (
                       <div className="divide-y divide-slate-100">
                         {ledgerAccounts
-                          .filter(account => !accountSearch || account.toLowerCase().includes(accountSearch.toLowerCase()))
+                          .filter(account => !accountSearch || account.toLowerCase().includes(accountSearch.toLowerCase()) || ledgerLabel(account).toLowerCase().includes(accountSearch.toLowerCase()))
                           .map((account, index) => {
                             const accountGroup = getAccountGroup(account);
+                            const shownName = ledgerLabel(account); // REL-OBS item 1 (display only)
                             return (
                               <div key={account} className="px-6 py-4 hover:bg-slate-50 transition-colors">
                                 <div className="flex items-center justify-between">
                                   <div className="flex items-center gap-3">
                                     <div className="w-8 h-8 rounded-lg bg-blue-100 text-blue-600 flex items-center justify-center text-sm font-bold">
-                                      {account.charAt(0).toUpperCase()}
+                                      {shownName.charAt(0).toUpperCase()}
                                     </div>
                                     <div>
-                                      <div className="font-bold text-slate-800 text-sm">{account}</div>
+                                      <div className="font-bold text-slate-800 text-sm">{shownName}</div>
                                       <div className="text-xs text-slate-500">
                                         {(() => {
                                           const groups = Object.entries(ledgerAccountGroups)
@@ -3487,7 +3491,7 @@ export const DataMaintenance: React.FC<DataMaintenanceProps> = ({ config, onConf
                                   <div className="flex items-center gap-2">
                                     <button
                                       onClick={async () => {
-                                        if (window.confirm(`Are you sure you want to delete the account "${account}"?`)) {
+                                        if (window.confirm(`Are you sure you want to delete the account "${shownName}"?`)) {
                                           const newAccounts = ledgerAccounts.filter(acc => acc !== account);
                                           setLedgerAccounts(newAccounts);
                                           await updateSetting('settings', 'ledgerAccounts', newAccounts);
