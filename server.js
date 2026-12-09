@@ -6329,6 +6329,14 @@ const updateInCollection = (col) => (req, res) => {
     const user = req.headers['x-user'] || 'System';
     const oldItem = db[col][index];
     { const gm = genericMoneyWriteGate(req, col, oldItem, req.body); if (gm) return res.status(403).json({ error: gm }); }
+    // CHECK-ORDER (supervisor ruling 2026-12-09: a permission or lock refusal answers before any data-shape refusal): the order lock
+    // (a caller whose roles are all Order Management / Sales sends the lines of an order whose status is past Technical Review) answers
+    // its 403 here, right after the money permission gate and before the order date, project name, stock-money and customer / PO
+    // reference 400s. It reads only the caller's roles, the body's lines key and the stored status; nothing is written before it.
+    // The same check further down is left as it was (it no longer fires first).
+    if (col === 'orders' && req.body.items !== undefined && ORDER_EDIT_LOCKED_REASON(req, oldItem)) {
+        return res.status(403).json({ error: ORDER_EDIT_LOCKED_REASON(req, oldItem) });
+    }
     // R34 round 10 (validator 9, defect 5): the id of a ledger row is its key (orders point at it by ledgerEntryId, the system rows are
     // recognised by it); the generic edit sends it only unchanged.
     if (col === 'ledger' && req.body && req.body.id !== undefined && String(req.body.id) !== String(oldItem.id)) {
@@ -6354,8 +6362,9 @@ const updateInCollection = (col) => (req, res) => {
         return res.status(400).json({ error: 'Invalid orderDate.' });
     }
     // PROJNAME-WRITE round 2 (supervisor ruling: a permission or lock refusal answers before a data-shape refusal): when the order
-    // lock further down applies (an Order Management / Sales-only caller sends the items of an order past Technical Review), the
-    // project-name check is skipped so that the lock's 403 answers, as on 6716495; nothing is written either way.
+    // lock applies (an Order Management / Sales-only caller sends the items of an order past Technical Review), the project-name
+    // check is skipped so that the lock's 403 answers, as on 6716495; nothing is written either way. Since CHECK-ORDER the lock
+    // answers above (after the money gate), so this skip is a kept safety only.
     if (col === 'orders' && !(req.body.items !== undefined && ORDER_EDIT_LOCKED_REASON(req, oldItem))) { const pw = projectNameWriteRefusal(req.body, oldItem); if (pw) return res.status(400).json(pw); } // PROJNAME-WRITE
     // R36 round 3d (validation 5, V5-G2): an order edit cannot turn an order holding money into an internal stock order, and a
     // customer rename cannot turn such orders of that customer into internal stock orders (checked before anything changes).
