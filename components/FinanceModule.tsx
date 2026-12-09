@@ -4,6 +4,7 @@ import { dataService } from '../services/dataService';
 import { CustomerOrder, Customer, Supplier, OrderStatus, AppConfig, User, getItemEffectiveStatus, CustomerOrderItem, ManufacturingComponent, CostSheetRecord } from '../types';
 import { getItemEffectiveQty, getOrderConversionRate, getOrderCurrency, getStatusLimitHours, getTechReviewStartTime, getOrderPoType, getPoTypeConfig, safeHtml2Canvas, getOrderHoldInfo, einvoiceHref, plainText, objList, orderView, lowerText, asList, isObj, numOf } from '../utils';
 import { isMarginBreach } from '../shared/margin';
+import { isTakenFromStockEntry, ownRowAllocIndex, heldAwayQty } from '../shared/allocHeld'; // ERP-ALLOC-DUPBLOCK
 import { computeCashBank, directPaymentIds, isDirectRecord } from '../shared/cashBank';
 import { computeReceivables, computePayables, orderPaidInAP, orderPaidInLE, orderWhtAmountAP, orderFxAP, keptDeliveredPoCostByOrder, compTaxPctAP } from '../shared/arap';
 import { paymentLE, orderPaymentsLE, isRealizedSale, ownLinesAreSales, isInternalStockOrder, isRenamedStockOrder } from '../shared/orderMoney';
@@ -2569,15 +2570,17 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
 
   const supplierAnalytics = useMemo(() => {
     const compBySupplier: Record<string, { totalCommitted: number; totalDelivered: number; inputTax: number; compCount: number; rates?: number[] }> = {};
+    const allocOwnRows = ownRowAllocIndex(orders || []); // ERP-ALLOC-DUPBLOCK
     (orders || []).forEach(o => {
       (o.items || []).forEach(it => {
         (it.components || []).forEach(c => {
           if (!c.supplierId && !c.supplierName) return;
+          if (isTakenFromStockEntry(c)) return; // ERP-ALLOC-DUPBLOCK: counted on its stock part (heldAwayQty), as in the PO view
           const sKey = lowerText(c.supplierId) || lowerText(c.supplierName) || 'unknown';
           if (!compBySupplier[sKey]) {
             compBySupplier[sKey] = { totalCommitted: 0, totalDelivered: 0, inputTax: 0, compCount: 0 };
           }
-          const net = numOf(c.quantity) * numOf(c.unitCost); // NaN leftovers: an unreadable figure counts as 0
+          const net = (numOf(c.quantity) + heldAwayQty(allocOwnRows, o, c)) * numOf(c.unitCost); // NaN leftovers: an unreadable figure counts as 0; ERP-ALLOC-DUPBLOCK: + units allocated away
           const taxRate = compTaxPctAP(c, 0); // odd-tax fix: a missing percent = 14 (was 0 here, 14 in the PO table and the server AP); null 0 as before
           const tax = net * (taxRate / 100);
           const gross = net + tax;
@@ -2670,6 +2673,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
     // (read-only): on a cancelled order its kept components are still on the lines (keptOnOrderCancel), on a reopened order they sit in
     // order.keptSupplierPos. Same test as the server / shared/arap.js (kept = amended to the delivered quantity, so it is all received).
     const isKeptPo = (c: any) => Boolean(c && c.poNumber && (c.keptOnOrderCancel || c.lastAction === 'KEPT_ON_ORDER_CANCEL') && !['CANCELLED', 'NEW', 'PENDING_OFFER', 'RFP_SENT', 'AWARDED'].includes(String(c.status || '').toUpperCase()));
+    const allocOwnRows = ownRowAllocIndex(orders || []); // ERP-ALLOC-DUPBLOCK
     (orders || []).forEach(o => {
       const rejected = o.status === OrderStatus.REJECTED;
       const lineGroups: { it: any; comps: any[] }[] = (o.items || []).map(it => ({ it, comps: (it.components || []).filter((c: any) => !rejected || isKeptPo(c)) }));
@@ -2679,6 +2683,9 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
         comps.forEach((c: any) => {
           if (!c.supplierId && !c.supplierName) return;
           if (['CANCELLED', 'NEW', 'PENDING_OFFER', 'RFP_SENT', 'AWARDED'].includes(c.status)) return;
+          // ERP-ALLOC-DUPBLOCK: goods allocated out of RECEIVED stock are no purchase of this order (the server AP, supplier ledger and
+          // supplier payments never count them); the PO stays with the stock part, which counts them through heldAwayQty below
+          if (isTakenFromStockEntry(c)) return;
           const kept = isKeptPo(c);
 
           // second gap fix (sweep): a stored supplier name or PO number that is not text (object, number) is read through plainText
@@ -2689,12 +2696,15 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
           const poNum = plainText(c.poNumber).trim() || 'NO_PO';
           const groupKey = `${o.id}__${sId}__${poNum}`;
 
-          const net = numOf(c.quantity) * numOf(c.unitCost); // second gap fix (sweep): text figures read as numbers or 0, never added as text
+          // ERP-ALLOC-DUPBLOCK: a stock part's PO also holds the units allocated away from it as received stock (0 for a part never allocated)
+          const heldAway = heldAwayQty(allocOwnRows, o, c);
+          const poQty = numOf(c.quantity) + heldAway;
+          const net = poQty * numOf(c.unitCost); // second gap fix (sweep): text figures read as numbers or 0, never added as text
           const taxRate = compTaxPctAP(c, 0); // same reading as before (missing 14, null 0, unreadable 0), now from one shared place
           const tax = net * (taxRate / 100);
           const gross = net + tax;
           const recQty = kept ? numOf(c.quantity) : numOf(c.receivedQty);
-          const isRec = kept || c.status === 'RECEIVED' || c.status === 'STOCKED' || (recQty >= numOf(c.quantity) && numOf(c.quantity) > 0);
+          const isRec = kept || c.status === 'RECEIVED' || c.status === 'STOCKED' || (recQty >= poQty && poQty > 0);
           const itemDesc = plainText((c as any).keptFromItemDescription) || plainText(it.description); // gap fix: stored text only
 
           if (!posMap.has(groupKey)) {
@@ -2738,12 +2748,13 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
             taxAmount: tax,
             grossCost: gross,
             receivedQty: recQty,
-            isReceived: isRec
+            isReceived: isRec,
+            ...(heldAway > 0 ? { allocPoQty: poQty, heldAwayQty: heldAway } : {}) // ERP-ALLOC-DUPBLOCK: the row shows the PO quantity
           });
           po.netValue += net;
           po.taxAmount += tax;
           po.grossTotal += gross;
-          po.totalOrderedQty += numOf(c.quantity);
+          po.totalOrderedQty += poQty;
           po.totalReceivedQty += recQty;
           po.totalComponentsCount += 1;
           if (isRec) po.receivedComponentsCount += 1;
@@ -6081,10 +6092,12 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                                       <tbody className="divide-y divide-slate-100 font-bold text-slate-700">
                                         {fs.sort(`spoComp-${po.id}`, po.components, {
                                           description: (c: any) => c.description, parentItem: (c: any) => c.parentItemDesc, unitCost: (c: any) => numOf(c.unitCost),
-                                          qty: (c: any) => numOf(c.quantity), net: (c: any) => c.netCost || 0, tax: (c: any) => c.taxAmount || 0, gross: (c: any) => c.grossCost || 0,
-                                          received: (c: any) => (numOf(c.quantity) ? numOf(c.receivedQty) / numOf(c.quantity) : 0),
+                                          qty: (c: any) => numOf(c.allocPoQty ?? c.quantity), net: (c: any) => c.netCost || 0, tax: (c: any) => c.taxAmount || 0, gross: (c: any) => c.grossCost || 0,
+                                          received: (c: any) => (numOf(c.allocPoQty ?? c.quantity) ? numOf(c.receivedQty) / numOf(c.allocPoQty ?? c.quantity) : 0),
                                         }).map((c: any, cIdx: number) => {
-                                          const ordQty = numOf(c.quantity); // unreadable-figure rule: a stored quantity that is not a number reads 0
+                                          // unreadable-figure rule: a stored quantity that is not a number reads 0; ERP-ALLOC-DUPBLOCK: a stock part
+                                          // allocated from shows its PO quantity (quantity left + units allocated away), set only on such a part
+                                          const ordQty = numOf(c.allocPoQty ?? c.quantity);
                                           const origQty = numOf(c.originalPoQuantity);
                                           const recQty = numOf(c.receivedQty);
                                           const isFull = recQty >= ordQty && ordQty > 0;

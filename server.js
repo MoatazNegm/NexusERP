@@ -48,6 +48,7 @@ import { ORDER_CANCEL_ROLES, ROLLBACK_TO_LOGGED_DENIED, rollbackToLoggedStateRef
 import { mergeBackgroundChanges } from './shared/backgroundMerge.js';
 import { AI_PROVIDERS, CLAUDE_MODELS, CLAUDE_MODEL_IDS, DEFAULT_CLAUDE_MODEL, AI_MODEL_NAME_RE, MAX_AI_MODELS, normalizeModelList, effectiveOpenAiModels, isOpenRouterUrl, modelListInputError } from './shared/aiModels.js';
 import { computeStockValue } from './shared/stockValue.js';
+import { ownRowAllocIndex, heldAwayQty } from './shared/allocHeld.js'; // ERP-ALLOC-DUPBLOCK: the PO a stock part keeps after allocations
 import { safeMailError, mailSentWith } from './shared/mailError.js';
 import { computeCashBank, cashBankMovements, legacyVoidOrigin, legacyVoidGroups, isLegacyVoidReversal } from './shared/cashBank.js';
 import { accountMatches } from './shared/accountSearch.js';
@@ -15912,8 +15913,15 @@ const allocatedPerComponent = (db, supplierId) => {
     (db.supplierPayments || []).filter(sp => sp.supplierId === supplierId).forEach(sp => (sp.allocations || []).forEach(a => { alloc[a.componentId] = (alloc[a.componentId] || 0) + (Number(a.amount) || 0); }));
     return alloc;
 };
+// ERP-ALLOC-DUPBLOCK (coder alloc4): the quantity a payment may cover on a supplier PO component. A stock part that was allocated
+// from keeps its whole PO: the quantity left plus the units allocated away as received stock (heldAwayQty, shared/allocHeld.js), the
+// same figure the AP, the supplier ledger and the statements already count (quantity + allocatedQty), less the units an in-transit
+// allocation entry counts as its own PO row. Before, only the quantity left was payable, so paying the PO in full left the rest as
+// supplier credit while the AP still showed it owed. A component never allocated from reads exactly as before.
+const poHeldQtyOf = (idx, order, comp) => { const away = heldAwayQty(idx, order, comp); return away > 0 ? (Number(comp.quantity) || 0) + away : (comp.quantity || 0); };
 const poComponentEntries = (db, supplierId, { orderId, poNumber, componentId, all } = {}) => {
     const out = [];
+    const allocOwnRows = ownRowAllocIndex(db.orders || []); // ERP-ALLOC-DUPBLOCK
     (db.orders || []).forEach(order => orderPoComponents(order).forEach(({ comp }) => {  // v1.0001218: kept delivered POs of a reopened order too
         // a fully consumed procured component keeps its PO and supplier (source turns CONSUMED), so payments to that PO still allocate to it
         if (!(comp.source === 'PROCUREMENT' || (comp.source === 'CONSUMED' && comp.poNumber)) || comp.supplierId !== supplierId) return;
@@ -15921,7 +15929,7 @@ const poComponentEntries = (db, supplierId, { orderId, poNumber, componentId, al
         const hit = all || (componentId && comp.id === componentId) || (!componentId && ((orderId && order.id === orderId) || (poNumber && comp.poNumber === poNumber)));
         if (!hit) return;
         const taxRate = comp.taxPercent !== undefined ? comp.taxPercent : 14;
-        out.push({ componentId: comp.id, orderId: order.id, orderNumber: order.internalOrderNumber, itemDescription: comp.description, poNumber: comp.poNumber, totalCost: (comp.quantity || 0) * (comp.unitCost || 0) * (1 + taxRate / 100), at: comp.procurementStartedAt || comp.statusUpdatedAt || order.dataEntryTimestamp });
+        out.push({ componentId: comp.id, orderId: order.id, orderNumber: order.internalOrderNumber, itemDescription: comp.description, poNumber: comp.poNumber, totalCost: poHeldQtyOf(allocOwnRows, order, comp) * (comp.unitCost || 0) * (1 + taxRate / 100), at: comp.procurementStartedAt || comp.statusUpdatedAt || order.dataEntryTimestamp });
     }));
     out.sort((a, b) => new Date(a.at).getTime() - new Date(b.at).getTime());
     return out;
