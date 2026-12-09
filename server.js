@@ -3698,7 +3698,9 @@ const reconcileInventory = (oldOrder, newOrder, db) => {
             const invItem = db.inventory.find(inv => inv.id === id);
             if (invItem) {
                 // v1.0001196: a reservation is never negative (a release function that already freed the stock must not be released a second time)
-                invItem.quantityReserved = Math.max(0, (invItem.quantityReserved || 0) + delta);
+                // ERP-CONSUME-NORESERVE (coder consume): an odd stored reservation (text, object) is read as a number, so a text "6" is not
+                // joined as text ("6"+2 = "62") and an object does not become NaN (stored as null); a number reads exactly as before
+                invItem.quantityReserved = Math.max(0, (Number(invItem.quantityReserved) || 0) + delta);
                 console.log(`[Inventory] Reconciled ${invItem.sku}: Delta ${delta}, New Reserved: ${invItem.quantityReserved}`);
             }
         });
@@ -13291,7 +13293,8 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                         }
                         cfcInvItem.quantityInStock = Math.max(0, currentStock - cfcConsumedQty);
                         if (cfcInvItem.quantity !== undefined) delete cfcInvItem.quantity;
-                        console.log(`[Inventory] [CONSUME_COMP] Consumed ${cfcConsumedQty.toFixed(2)} of ${cfcInvItem.sku}. InStock: ${cfcInvItem.quantityInStock.toFixed(2)}, Reserved: ${cfcInvItem.quantityReserved.toFixed(2)}`);
+                        // ERP-CONSUME-NORESERVE (coder consume): a stock item with no reservation field (or null, '', text, object) counts as 0 reserved here, like the other inventory paths; before, this log line threw and the consume was refused with a raw script error
+                        console.log(`[Inventory] [CONSUME_COMP] Consumed ${cfcConsumedQty.toFixed(2)} of ${cfcInvItem.sku}. InStock: ${cfcInvItem.quantityInStock.toFixed(2)}, Reserved: ${(Number(cfcInvItem.quantityReserved) || 0).toFixed(2)}`);
                     }
                 }
 
