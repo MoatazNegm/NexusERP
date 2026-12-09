@@ -5955,6 +5955,10 @@ const addToCollection = (col) => (req, res) => {
     // the order payment booking, Cash / Bank and the operations log all read the same type; other types are refused in ledgerCreateRefusal.
     if (col === 'ledger' && req.body && typeof req.body.type === 'string') req.body.type = req.body.type.trim().toUpperCase();
     { const gm = genericMoneyWriteGate(req, col, null, req.body); if (gm) return res.status(403).json({ error: gm }); }
+    // CREATE-LOCK (supervisor ruling 2026-12-09): the order create obeys the order lock of the save. A caller the lock would refuse on a
+    // save of an order in the status this create would store gets the same 403 and text, right after the money gate and before any
+    // data-shape 400; callers the lock lets through and creates in an editable status are unchanged.
+    if (col === 'orders') { const cl = ORDER_CREATE_LOCKED_REASON(req); if (cl) return res.status(403).json({ error: cl }); }
     { const sr = systemMoneyRowRefusal(col, null, req.body); if (sr) return res.status(400).json({ error: sr }); }
     if (col === 'ledger') { // R36 item P, round 2 (G1, G3, G4): role gate from what the row really is; no system ids, money flags or void marker
         const dbL = getDb(req);
@@ -6206,6 +6210,19 @@ const ORDER_EDIT_LOCKED_REASON = (req, order) => {
     if (roles.length === 0 || !roles.every(r => r === 'order_management' || r === 'sales')) return null;
     if (!order || ORDER_EDIT_EDITABLE_STATUSES.includes(String(order.status))) return null;
     return 'This order is locked: it has passed Technical Review and can no longer be edited.';
+};
+// CREATE-LOCK (supervisor ruling 2026-12-09): the order lock on the generic create (POST /api/v1/orders). The order is judged in the
+// status the create would store: no status, null or "" starts it as LOGGED (editable, no lock); a status that is not an order status gets
+// the create's own 400 further on (no lock here); any other spelling is read as canonicalOrderStatus reads it. A create always writes the
+// order's lines, so the lock does not wait for an items key as the save does. Same roles, statuses and text as ORDER_EDIT_LOCKED_REASON.
+const ORDER_CREATE_LOCKED_REASON = (req) => {
+    const s = (req.body && typeof req.body === 'object') ? req.body.status : undefined;
+    let st = 'LOGGED';
+    if (s !== undefined && s !== null && s !== '') {
+        st = canonicalOrderStatus(s);
+        if (!st || !ORDER_STATUS_VALUES.includes(st)) return null;
+    }
+    return ORDER_EDIT_LOCKED_REASON(req, { status: st });
 };
 // R34 round 13 (validator 12, defect 1): the call-off links before a change (blanketLinkMap) against after it; the first call-off that would
 // resolve to another contract (or lose its contract) gives the refusal text, else null. skipSelf leaves out the edited order (its link
