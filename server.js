@@ -7876,7 +7876,7 @@ app.post('/api/v1/ledger/:id/correct', (req, res) => {
         const pc = ledgerFixPrecheck(req, db);
         if (pc.error) return res.status(pc.code).json({ error: pc.error });
         const b = req.body || {};
-        const n = { ...b, type: String(b.type || pc.orig.type || '').toUpperCase(), description: String(b.description || '').trim(),
+        const n = { ...b, type: String(b.type || pc.orig.type || '').trim().toUpperCase(), /* ERP-LEDGER-TYPE-TRIM */ description: String(b.description || '').trim(),
             fromAccount: String(b.fromAccount || '').trim(), toAccount: String(b.toAccount || '').trim(),
             category: (b.category !== undefined ? b.category : pc.orig.category) };
         delete n.reason;
@@ -8930,14 +8930,14 @@ app.post('/api/v1/finance/opening-balances/confirm', (req, res) => {
 // Opening entries are written only by the two-step flow above and never edited afterwards (audit trail).
 app.post('/api/v1/ledger', (req, res, next) => {
     const b = req.body || {};
-    if (String(b.type || '').toUpperCase() === 'OPENING' || String(b.category || '') === FIN_OPENING_CATEGORY) return res.status(403).json({ error: 'Refused: opening balances are entered in Finance > Initial balances (review and confirm)' });
+    if (String(b.type || '').trim().toUpperCase() === 'OPENING' || String(b.category || '') === FIN_OPENING_CATEGORY) return res.status(403).json({ error: 'Refused: opening balances are entered in Finance > Initial balances (review and confirm)' });
     return next();
 });
 app.put('/api/v1/ledger/:id', (req, res, next) => {
     const db = getDb(req);
     const e = (db.ledger || []).find(l => l && l.id === req.params.id);
     const b = req.body || {};
-    if ((e && e.type === 'OPENING') || String(b.type || '').toUpperCase() === 'OPENING' || String(b.category || '') === FIN_OPENING_CATEGORY) return res.status(403).json({ error: 'Refused: opening balance entries cannot be changed; book a new opening delta instead' });
+    if ((e && e.type === 'OPENING') || String(b.type || '').trim().toUpperCase() === 'OPENING' || String(b.category || '') === FIN_OPENING_CATEGORY) return res.status(403).json({ error: 'Refused: opening balance entries cannot be changed; book a new opening delta instead' });
     return next();
 });
 

@@ -1,0 +1,92 @@
+[
+  {
+    "step_number": "1",
+    "description": "[FB2800 normal] Area: Finance > Ledger: Add entry and Correct (API POST /api/v1/ledger, POST /api/v1/ledger/<id>/correct) and Move wallet money (POST /api/v1/customers/<id>/wallet-transfer). Version: v1.0001317 or later (fix ERP-LEDGER-TYPE-TRIM: a padded or lower-case type is judged and stored trimmed and in upper case). Common data: a private test copy with made-up data only. Money accounts are the four default ones (\"Company Treasury\" cash box, \"CIB Bank Account\", \"NBE Bank Account\", \"QNB Al Ahli Bank Account\"). Settings > Ledger accounts holds exactly \"Utilities\", \"Other income\", \"Owner Capital\". Customer \"Made Up Co\" (id cu1) with general wallet 3,000.00 L.E. and order o1 (internal number INT-1, 10 x 100.00 at 14 % tax = 1,140.00 gross, no payment, status WAITING_SUPPLIERS). Supplier \"Made Up Supplier\" (su1). Users: made_up_admin (admin), made_up_fin (finance), made_up_mgmt (management), made_up_sales (sales). Unless a step says otherwise the ledger is empty. API calls name the user in the x-user header. As made_up_fin POST /api/v1/ledger {type: \" Addition \", amount: 150, description: \"made-up entry\", fromAccount: \"Other income\", toAccount: \"Company Treasury\", date: today}.",
+    "success_symptom": "HTTP 201. The stored row has type \"ADDITION\" (no spaces, upper case), amount 150, From \"Other income\", To \"Company Treasury\". Before the fix the same body was refused with 400 \"a ledger entry made here is a COST ... or an ADDITION ...; type \" Addition \" is not one of them\".",
+    "points": 1,
+    "record": [
+      "status"
+    ]
+  },
+  {
+    "step_number": "2",
+    "description": "[FB2800 normal] Area: Finance > Ledger: Add entry and Correct (API POST /api/v1/ledger, POST /api/v1/ledger/<id>/correct) and Move wallet money (POST /api/v1/customers/<id>/wallet-transfer). Version: v1.0001317 or later (fix ERP-LEDGER-TYPE-TRIM: a padded or lower-case type is judged and stored trimmed and in upper case). Common data: a private test copy with made-up data only. Money accounts are the four default ones (\"Company Treasury\" cash box, \"CIB Bank Account\", \"NBE Bank Account\", \"QNB Al Ahli Bank Account\"). Settings > Ledger accounts holds exactly \"Utilities\", \"Other income\", \"Owner Capital\". Customer \"Made Up Co\" (id cu1) with general wallet 3,000.00 L.E. and order o1 (internal number INT-1, 10 x 100.00 at 14 % tax = 1,140.00 gross, no payment, status WAITING_SUPPLIERS). Supplier \"Made Up Supplier\" (su1). Users: made_up_admin (admin), made_up_fin (finance), made_up_mgmt (management), made_up_sales (sales). Unless a step says otherwise the ledger is empty. API calls name the user in the x-user header. Open Finance > Ledger and read the new row; open Treasury & Bank for Company Treasury.",
+    "success_symptom": "The row shows type ADDITION and 150.00; Company Treasury is 150.00 higher than before the entry (the entry counts exactly like one typed \"ADDITION\").",
+    "points": 1,
+    "record": [
+      "status"
+    ]
+  },
+  {
+    "step_number": "3",
+    "description": "[FB2801 edge] Area: Finance > Ledger: Add entry and Correct (API POST /api/v1/ledger, POST /api/v1/ledger/<id>/correct) and Move wallet money (POST /api/v1/customers/<id>/wallet-transfer). Version: v1.0001317 or later (fix ERP-LEDGER-TYPE-TRIM: a padded or lower-case type is judged and stored trimmed and in upper case). Common data: a private test copy with made-up data only. Money accounts are the four default ones (\"Company Treasury\" cash box, \"CIB Bank Account\", \"NBE Bank Account\", \"QNB Al Ahli Bank Account\"). Settings > Ledger accounts holds exactly \"Utilities\", \"Other income\", \"Owner Capital\". Customer \"Made Up Co\" (id cu1) with general wallet 3,000.00 L.E. and order o1 (internal number INT-1, 10 x 100.00 at 14 % tax = 1,140.00 gross, no payment, status WAITING_SUPPLIERS). Supplier \"Made Up Supplier\" (su1). Users: made_up_admin (admin), made_up_fin (finance), made_up_mgmt (management), made_up_sales (sales). Unless a step says otherwise the ledger is empty. API calls name the user in the x-user header. As made_up_mgmt POST /api/v1/ledger {type: \"<TAB>cost  \" (a tab, lower case, two trailing spaces), amount: 80, fromAccount: \"Company Treasury\", toAccount: \"Utilities\", description: \"made-up entry\"}.",
+    "success_symptom": "HTTP 201; the stored row has type \"COST\" and amount 80; Company Treasury drops by 80.00.",
+    "points": 1,
+    "record": [
+      "status"
+    ]
+  },
+  {
+    "step_number": "4",
+    "description": "[FB2802 refusal] Area: Finance > Ledger: Add entry and Correct (API POST /api/v1/ledger, POST /api/v1/ledger/<id>/correct) and Move wallet money (POST /api/v1/customers/<id>/wallet-transfer). Version: v1.0001317 or later (fix ERP-LEDGER-TYPE-TRIM: a padded or lower-case type is judged and stored trimmed and in upper case). Common data: a private test copy with made-up data only. Money accounts are the four default ones (\"Company Treasury\" cash box, \"CIB Bank Account\", \"NBE Bank Account\", \"QNB Al Ahli Bank Account\"). Settings > Ledger accounts holds exactly \"Utilities\", \"Other income\", \"Owner Capital\". Customer \"Made Up Co\" (id cu1) with general wallet 3,000.00 L.E. and order o1 (internal number INT-1, 10 x 100.00 at 14 % tax = 1,140.00 gross, no payment, status WAITING_SUPPLIERS). Supplier \"Made Up Supplier\" (su1). Users: made_up_admin (admin), made_up_fin (finance), made_up_mgmt (management), made_up_sales (sales). Unless a step says otherwise the ledger is empty. API calls name the user in the x-user header. As made_up_fin POST /api/v1/ledger three times, each From \"Company Treasury\" To \"Utilities\" amount 100: type \" Transfer \", type \"   \" (spaces only), type \" opening \".",
+    "success_symptom": "All three are refused (400 \"type ... is not one of them\" for \" Transfer \" and the spaces-only type; \" opening \" is refused with 400 or 403) and no ledger row is added.",
+    "points": 1,
+    "record": [
+      "status"
+    ]
+  },
+  {
+    "step_number": "5",
+    "description": "[FB2802 refusal] Area: Finance > Ledger: Add entry and Correct (API POST /api/v1/ledger, POST /api/v1/ledger/<id>/correct) and Move wallet money (POST /api/v1/customers/<id>/wallet-transfer). Version: v1.0001317 or later (fix ERP-LEDGER-TYPE-TRIM: a padded or lower-case type is judged and stored trimmed and in upper case). Common data: a private test copy with made-up data only. Money accounts are the four default ones (\"Company Treasury\" cash box, \"CIB Bank Account\", \"NBE Bank Account\", \"QNB Al Ahli Bank Account\"). Settings > Ledger accounts holds exactly \"Utilities\", \"Other income\", \"Owner Capital\". Customer \"Made Up Co\" (id cu1) with general wallet 3,000.00 L.E. and order o1 (internal number INT-1, 10 x 100.00 at 14 % tax = 1,140.00 gross, no payment, status WAITING_SUPPLIERS). Supplier \"Made Up Supplier\" (su1). Users: made_up_admin (admin), made_up_fin (finance), made_up_mgmt (management), made_up_sales (sales). Unless a step says otherwise the ledger is empty. API calls name the user in the x-user header. As made_up_fin POST /api/v1/ledger {type: \" cost \", amount: 100, fromAccount: \"Company Treasury\", toAccount: \"Made Up Co\"}; then the same with toAccount \"Not A Listed Account\".",
+    "success_symptom": "The first is refused with 400 \"this ledger entry names the customer account of Made Up Co ...\"; the second with 400 \"\"Not A Listed Account\" is not one of the ledger accounts in Settings > Ledger accounts\". The padded type no longer hides these reasons behind the type refusal; nothing is stored.",
+    "points": 1,
+    "record": [
+      "status"
+    ]
+  },
+  {
+    "step_number": "6",
+    "description": "[FB2803 correction] Area: Finance > Ledger: Add entry and Correct (API POST /api/v1/ledger, POST /api/v1/ledger/<id>/correct) and Move wallet money (POST /api/v1/customers/<id>/wallet-transfer). Version: v1.0001317 or later (fix ERP-LEDGER-TYPE-TRIM: a padded or lower-case type is judged and stored trimmed and in upper case). Common data: a private test copy with made-up data only. Money accounts are the four default ones (\"Company Treasury\" cash box, \"CIB Bank Account\", \"NBE Bank Account\", \"QNB Al Ahli Bank Account\"). Settings > Ledger accounts holds exactly \"Utilities\", \"Other income\", \"Owner Capital\". Customer \"Made Up Co\" (id cu1) with general wallet 3,000.00 L.E. and order o1 (internal number INT-1, 10 x 100.00 at 14 % tax = 1,140.00 gross, no payment, status WAITING_SUPPLIERS). Supplier \"Made Up Supplier\" (su1). Users: made_up_admin (admin), made_up_fin (finance), made_up_mgmt (management), made_up_sales (sales). Unless a step says otherwise the ledger is empty. API calls name the user in the x-user header. Take the COST row of step 3. As made_up_fin POST /api/v1/ledger/<its id>/correct {reason: \"made-up correction\", type: \" Cost \", amount: 90, description: \"made-up corrected\", fromAccount: \"Company Treasury\", toAccount: \"Utilities\"}.",
+    "success_symptom": "HTTP 2xx. A reversal row and a new row with correctionOf = the original id are written; the new row has type \"COST\" (trimmed, upper case) and amount 90. Company Treasury ends 90.00 below its level before step 3.",
+    "points": 1,
+    "record": [
+      "status"
+    ]
+  },
+  {
+    "step_number": "7",
+    "description": "[FB2803 correction] Area: Finance > Ledger: Add entry and Correct (API POST /api/v1/ledger, POST /api/v1/ledger/<id>/correct) and Move wallet money (POST /api/v1/customers/<id>/wallet-transfer). Version: v1.0001317 or later (fix ERP-LEDGER-TYPE-TRIM: a padded or lower-case type is judged and stored trimmed and in upper case). Common data: a private test copy with made-up data only. Money accounts are the four default ones (\"Company Treasury\" cash box, \"CIB Bank Account\", \"NBE Bank Account\", \"QNB Al Ahli Bank Account\"). Settings > Ledger accounts holds exactly \"Utilities\", \"Other income\", \"Owner Capital\". Customer \"Made Up Co\" (id cu1) with general wallet 3,000.00 L.E. and order o1 (internal number INT-1, 10 x 100.00 at 14 % tax = 1,140.00 gross, no payment, status WAITING_SUPPLIERS). Supplier \"Made Up Supplier\" (su1). Users: made_up_admin (admin), made_up_fin (finance), made_up_mgmt (management), made_up_sales (sales). Unless a step says otherwise the ledger is empty. API calls name the user in the x-user header. On a fresh COST row (Company Treasury to Utilities, 70) POST /correct as made_up_fin with type \" Cost \" and toAccount \"Made Up Co\".",
+    "success_symptom": "Refused with 400 (customer account named); the row is not reversed or corrected.",
+    "points": 1,
+    "record": [
+      "status"
+    ]
+  },
+  {
+    "step_number": "8",
+    "description": "[FB2804 neighbour regression] Area: Finance > Ledger: Add entry and Correct (API POST /api/v1/ledger, POST /api/v1/ledger/<id>/correct) and Move wallet money (POST /api/v1/customers/<id>/wallet-transfer). Version: v1.0001317 or later (fix ERP-LEDGER-TYPE-TRIM: a padded or lower-case type is judged and stored trimmed and in upper case). Common data: a private test copy with made-up data only. Money accounts are the four default ones (\"Company Treasury\" cash box, \"CIB Bank Account\", \"NBE Bank Account\", \"QNB Al Ahli Bank Account\"). Settings > Ledger accounts holds exactly \"Utilities\", \"Other income\", \"Owner Capital\". Customer \"Made Up Co\" (id cu1) with general wallet 3,000.00 L.E. and order o1 (internal number INT-1, 10 x 100.00 at 14 % tax = 1,140.00 gross, no payment, status WAITING_SUPPLIERS). Supplier \"Made Up Supplier\" (su1). Users: made_up_admin (admin), made_up_fin (finance), made_up_mgmt (management), made_up_sales (sales). Unless a step says otherwise the ledger is empty. API calls name the user in the x-user header. As made_up_fin POST a plain {type: \"COST\", amount: 20, Company Treasury to Utilities}; as made_up_admin POST {type: \"ADDITION\", amount: 30, fromAccount: \"Owner Capital\", toAccount: \"CIB Bank Account\"}.",
+    "success_symptom": "Both HTTP 201 with stored types COST and ADDITION, exactly as before the fix.",
+    "points": 1,
+    "record": [
+      "status"
+    ]
+  },
+  {
+    "step_number": "9",
+    "description": "[FB2804 role variant] Area: Finance > Ledger: Add entry and Correct (API POST /api/v1/ledger, POST /api/v1/ledger/<id>/correct) and Move wallet money (POST /api/v1/customers/<id>/wallet-transfer). Version: v1.0001317 or later (fix ERP-LEDGER-TYPE-TRIM: a padded or lower-case type is judged and stored trimmed and in upper case). Common data: a private test copy with made-up data only. Money accounts are the four default ones (\"Company Treasury\" cash box, \"CIB Bank Account\", \"NBE Bank Account\", \"QNB Al Ahli Bank Account\"). Settings > Ledger accounts holds exactly \"Utilities\", \"Other income\", \"Owner Capital\". Customer \"Made Up Co\" (id cu1) with general wallet 3,000.00 L.E. and order o1 (internal number INT-1, 10 x 100.00 at 14 % tax = 1,140.00 gross, no payment, status WAITING_SUPPLIERS). Supplier \"Made Up Supplier\" (su1). Users: made_up_admin (admin), made_up_fin (finance), made_up_mgmt (management), made_up_sales (sales). Unless a step says otherwise the ledger is empty. API calls name the user in the x-user header. As made_up_sales POST /api/v1/ledger {type: \" Addition \", amount: 10, fromAccount: \"Other income\", toAccount: \"Company Treasury\"}.",
+    "success_symptom": "HTTP 403 role refusal (\"ledger entries are written by finance / management / admin; made_up_sales (role sales) is refused\"); nothing stored. Trimming never lets a wrong role in.",
+    "points": 1,
+    "record": [
+      "status"
+    ]
+  },
+  {
+    "step_number": "10",
+    "description": "[FB2804 neighbour regression] Area: Finance > Ledger: Add entry and Correct (API POST /api/v1/ledger, POST /api/v1/ledger/<id>/correct) and Move wallet money (POST /api/v1/customers/<id>/wallet-transfer). Version: v1.0001317 or later (fix ERP-LEDGER-TYPE-TRIM: a padded or lower-case type is judged and stored trimmed and in upper case). Common data: a private test copy with made-up data only. Money accounts are the four default ones (\"Company Treasury\" cash box, \"CIB Bank Account\", \"NBE Bank Account\", \"QNB Al Ahli Bank Account\"). Settings > Ledger accounts holds exactly \"Utilities\", \"Other income\", \"Owner Capital\". Customer \"Made Up Co\" (id cu1) with general wallet 3,000.00 L.E. and order o1 (internal number INT-1, 10 x 100.00 at 14 % tax = 1,140.00 gross, no payment, status WAITING_SUPPLIERS). Supplier \"Made Up Supplier\" (su1). Users: made_up_admin (admin), made_up_fin (finance), made_up_mgmt (management), made_up_sales (sales). Unless a step says otherwise the ledger is empty. API calls name the user in the x-user header. As made_up_fin POST /api/v1/customers/cu1/wallet-transfer {from: {type: \"SELF\"}, to: {type: \" order \", ref: \"INT-1\"}, amount: 5000, memo: \"made-up\"}; then the same with amount 100.",
+    "success_symptom": "The 5000 move is refused with 400 \"PO INT-1 has only 1140.00 L.E. still due; a wallet move may pay at most that\"; the 100 move is accepted (2xx) as an ORDER move: the general wallet drops by 100.00 and INT-1 shows 100.00 paid. Before the fix both were refused with \"Unknown account type  order \".",
+    "points": 1,
+    "record": [
+      "status"
+    ]
+  }
+]

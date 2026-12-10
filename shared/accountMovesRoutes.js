@@ -35,6 +35,9 @@ const PAYMENT_ROLES = ['admin', 'management', 'finance'];
 const isObj = (x) => Boolean(x) && typeof x === 'object' && !Array.isArray(x);
 const arr = (x) => (Array.isArray(x) ? x : []);
 const poOf = (o) => txt(o.internalOrderNumber || o.customerReferenceNumber || o.id);
+// ERP-LEDGER-TYPE-TRIM (v1.0001317): a type sent as text is judged and stored trimmed and in upper case (' Addition ' = 'ADDITION'),
+// the same way the app's own ledger route stores it, before any check reads it. A type that is only spaces is left as sent (refused).
+const normType = (x) => { if (isObj(x) && typeof x.type === 'string' && x.type.trim()) x.type = x.type.trim().toUpperCase(); };
 
 // The order a wallet move / direct payment names for this customer: by id, internal number or customer reference, among the
 // orders whose customer name is this customer's name in any spelling (so a PO under another spelling is found and refused WITH
@@ -65,7 +68,7 @@ const supplierAdvanceLE = (db, supplierId) => {
   const unlinkedOpenPays = sps.filter((p) => p.isOpening && !p.openingLedgerId).map((p) => r2(Number(p.amount) || 0));
   let oldOpenings = 0;
   arr(db.ledger).forEach((e) => {
-    if (!e || String(e.type || '').toUpperCase() !== 'OPENING' || txt(e.accountKey) !== 'SUP_GEN:' + sid || linked.has(String(e.id))
+    if (!e || txt(e.type).toUpperCase() !== 'OPENING' || txt(e.accountKey) !== 'SUP_GEN:' + sid || linked.has(String(e.id))
       || (e.supplierPaymentId && spIds.has(String(e.supplierPaymentId)))) return; // linked either way (the app writes both links)
     const amt = r2(Number(e.amount) || 0);
     const i = unlinkedOpenPays.indexOf(amt);
@@ -83,8 +86,9 @@ export const registerAccountMoveGuards = (app, deps) => {
 
   app.post('/api/v1/customers/:id/wallet-transfer', (req, res, next) => {
     try {
-      if (gate(req, 'a customer wallet transfer')) return next(); // the app's route answers the role refusal
       const b = req.body || {};
+      normType(b.from); normType(b.to); // ERP-LEDGER-TYPE-TRIM: ' order ' is the ORDER side for this check and for the app's route
+      if (gate(req, 'a customer wallet transfer')) return next(); // the app's route answers the role refusal
       const db = getDb(req);
       const cust = arr(db.customers).find((c) => c && String(c.id) === String(req.params.id));
       if (!cust) return next();
@@ -92,7 +96,7 @@ export const registerAccountMoveGuards = (app, deps) => {
       const amount = Number(b.amount);
       for (const side of ['from', 'to']) {
         const s = isObj(b[side]) ? b[side] : null;
-        if (!s || String(s.type || '').toUpperCase() !== 'ORDER') continue;
+        if (!s || txt(s.type).toUpperCase() !== 'ORDER') continue;
         const o = orderOfCustomer(orders, cust, s.ref);
         if (!o || o.status === 'REJECTED') continue; // the app's route refuses these with its own text
         const pc = poCustomerProblem(o, cust, db.customers);
@@ -193,7 +197,7 @@ export const registerAccountMoveGuards = (app, deps) => {
   // The fixed system account is accepted whatever Settings > Ledger accounts holds (it is not one of its names in the built-in list,
   // and the user cannot add or remove it there); only as that COST shape.
   const TAX_AUTHORITY_LABEL = 'Tax Authority / مصلحة الضرائب';
-  const isTaxCostShape = (e, isMoney) => String(e.type || '').toUpperCase() === 'COST' && isMoney(e.fromAccount) && canonName(e.toAccount) === canonName(TAX_AUTHORITY_LABEL);
+  const isTaxCostShape = (e, isMoney) => txt(e.type).toUpperCase() === 'COST' && isMoney(e.fromAccount) && canonName(e.toAccount) === canonName(TAX_AUTHORITY_LABEL);
   // R46 round 4 (N1b): the dialog's exact payment (that COST shape WITH category "Tax Settlement", no PO) is judged before the
   // customer / supplier name check: a customer or supplier named "Tax Authority" (or the whole label) must not block it. The row moves
   // a cash box or bank to the fixed tax account only; no party wallet, order or AR/AP figure reads it as that party's.
@@ -238,7 +242,7 @@ export const registerAccountMoveGuards = (app, deps) => {
   const ledgerRefusal = (req, body, isCorrect) => {
     const db = getDb(req);
     const e = isObj(body) ? body : {};
-    const typ = String(e.type || '').toUpperCase();
+    const typ = txt(e.type).toUpperCase(); // ERP-LEDGER-TYPE-TRIM: padded types are judged as the app stores them
     const customers = arr(db.customers), suppliers = arr(db.suppliers), orders = arr(db.orders);
     const list = moneyAccountsOf(db);
     const isMoney = (s) => typeof s === 'string' && Boolean(txt(s)) && (Boolean(findMoneyAccount(list, s)) || isGenericCashLabel(s));
@@ -314,6 +318,7 @@ export const registerAccountMoveGuards = (app, deps) => {
 
   app.post('/api/v1/ledger', (req, res, next) => {
     try {
+      normType(req.body); // ERP-LEDGER-TYPE-TRIM: the stored row gets the trimmed type as well
       if (gate(req, 'a ledger entry', PAYMENT_ROLES)) return next(); // the app's route answers the role refusal
       const r = ledgerRefusal(req, req.body, false);
       if (r) return refuse(res, r);
@@ -323,6 +328,7 @@ export const registerAccountMoveGuards = (app, deps) => {
   });
   app.post('/api/v1/ledger/:id/correct', (req, res, next) => {
     try {
+      normType(req.body); // ERP-LEDGER-TYPE-TRIM
       if (gate(req, 'a ledger correction', PAYMENT_ROLES)) return next();
       const db = getDb(req);
       const row = arr(db.ledger).find((x) => x && String(x.id) === String(req.params.id));
@@ -370,7 +376,7 @@ export const registerAccountMoveGuards = (app, deps) => {
     if (!cust || typeof cust.name !== 'string' || !txt(cust.name)) return refuse(res, T('Refused: customer not found.', 'مرفوض: العميل غير موجود.'), 404);
     if (!sup || !txt(sup.name)) return refuse(res, T('Refused: supplier not found.', 'مرفوض: المورد غير موجود.'), 404);
     const src = isObj(b.from) ? b.from : { type: 'SELF' };
-    const st = String(src.type || 'SELF').toUpperCase();
+    const st = txt(src.type || 'SELF').toUpperCase();
     const orders = arr(db.orders);
     const C = cust.name, S = txt(sup.name);
     const now = new Date().toISOString();

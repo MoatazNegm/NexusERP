@@ -146,7 +146,7 @@ export const registerCnpRoutes = (app, deps) => {
       const wrong = () => refuse(res, R('the payer and receiver do not match this action; use Finance > Ledger > Add entry.', 'الدافع والمستلم لا يطابقان هذا الإجراء؛ استخدم المالية > دفتر الأستاذ > إضافة قيد.'));
       if (route === 'ledger') {
         if (a !== 'ledgerCost' && a !== 'ledgerAddition') return refuse(res, R('a customer or supplier entry with CnP is booked through the party entry (Finance > Ledger > Add entry), which fills the picked orders.', 'قيد العميل أو المورد مع البنود يُسجَّل عبر إضافة قيد (المالية > دفتر الأستاذ)، التي تملأ الأوامر المختارة.'));
-        const typ = String(b.type || '').toUpperCase();
+        const typ = txt(b.type).toUpperCase(); // ERP-LEDGER-TYPE-TRIM
         const money = a === 'ledgerCost' ? c.payer : c.receiver, other = a === 'ledgerCost' ? c.receiver : c.payer;
         const otherSide = a === 'ledgerCost' ? b.toAccount : b.fromAccount;
         if (typ !== (a === 'ledgerCost' ? 'COST' : 'ADDITION') || txt(b.moneyAccount) !== money.id || canonName(otherSide) !== canonName(partyStoredLabel(other))) return wrong();
