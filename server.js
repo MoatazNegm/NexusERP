@@ -3519,6 +3519,9 @@ const oddLineEntryRefusal = (items) => {
 };
 // Orders saved by the generic PUT whose lines may keep an unchanged odd stored quantity (see lineQuantityRefusal).
 const ORDER_SAVE_KEEPS_ODD_QTY = new WeakSet();
+// v1.0001320 (ERP-TRADING-CAP-REMOVE, money): remove-component removes exactly the part it names. order -> Map(line -> Set of the parts
+// the line keeps); read (and cleared) by processedOrderInternal, where the TRADING single-mirror cap keeps those parts.
+const REMOVE_KEEPS_PARTS = new WeakMap();
 // v1.0001320 (ERP-ALLOC-RAISE-DRAIN, stock): a return to the stock part (remove-component, rollback-to-logged) gives back what was taken and
 // never more: the part (and its line when it follows the part) ends at no more than its base (originalQuantity) minus what is still
 // allocated, the base the allocation reconcile uses. Normal data is unchanged (there quantity + return is exactly that); older data that a
@@ -3532,6 +3535,17 @@ const stockReturnClamp = (sItem, sComp, lineFollows) => {
     const c1 = cap(sComp);
     if (c1 !== null && Number(sComp.quantity) > c1) sComp.quantity = c1;
     if (lineFollows) { const c2 = cap(sItem); if (c2 !== null && Number(sItem.quantity) > c2) sItem.quantity = c2; }
+};
+// v1.0001320 (ERP-TRADING-CAP-REMOVE): the keys (id|PO number) of the stored parts that hold an issued supplier PO (procurement part past
+// AWARDED, not CANCELLED, with a PO number). The TRADING single-mirror cap never drops such a part (a PO leaves only through Cancel PO).
+const CAP_PRE_PO = ['', 'NEW', 'PENDING_OFFER', 'RFP_SENT', 'AWARDED', 'CANCELLED'];
+const capPoKey = (c) => (c != null && typeof c === 'object' && !Array.isArray(c) && c.id !== undefined && c.id !== null && c.id !== '' &&
+    String(c.source || '').trim().toUpperCase() === 'PROCUREMENT' && c.poNumber && !CAP_PRE_PO.includes(String(c.status || '').trim().toUpperCase().replace(/[\s-]+/g, '_')))
+    ? String(c.id) + '|' + String(c.poNumber) : null;
+const capStoredPoKeys = (snap) => {
+    const s = new Set();
+    (snap && Array.isArray(snap.items) ? snap.items : []).forEach(it => (it && Array.isArray(it.components) ? it.components : []).forEach(c => { const k = capPoKey(c); if (k) s.add(k); }));
+    return s;
 };
 const partsRefusalBody = (lineNo, why) => ({
     error: `Refused: the parts of line ${lineNo} ${why.en}; the parts of a line must be a list of parts. Nothing was changed.`,
@@ -4298,6 +4312,9 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
     // oldOrder give that copy as keepSnapshot instead.
     const compKeepBase = keepSnapshot || (oldOrder && oldOrder !== order ? oldOrder : null);
     const allocLinkKeep = new Map(); // ERP-ALLOC-REM: per line, the keep test for the single-mirror cap
+    const removeKeeps = REMOVE_KEEPS_PARTS.get(order) || null; // v1.0001320 (ERP-TRADING-CAP-REMOVE): remove-component keeps every other part
+    REMOVE_KEEPS_PARTS.delete(order);
+    let capPoKeys = null; // v1.0001320 (ERP-TRADING-CAP-REMOVE): stored issued PO parts (built when the cap first runs)
     const keptOddQty = []; // v1.0001318 (ERP-PUT-QTY0): [line, stored odd quantity] put back at the end of this pass
     // v1.0001318 recheck: the same exact exemption as the refusal (computed before ids are given to new lines)
     const oddQtyExempt = ORDER_SAVE_KEEPS_ODD_QTY.has(order) && compKeepBase && Array.isArray(compKeepBase.items) && Array.isArray(order.items)
@@ -4495,7 +4512,12 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
                             const wasStored = storedCompCheck(compKeepBase, item, order) || allocLinkKeep.get(item) || null;
                             // every entry, the first too, is checked in order so each stored id / id-less slot is used once (G2)
                             const rbActed = wasStored ? null : storedRollbackActedCheck(compKeepBase, item, order); // ERP-COMPKEEP N1: parts Procurement acted on survive the save that ends a rollback
-                            item.components = wasStored ? item.components.filter((c, i) => { const s = wasStored(c); return i === 0 || c === comp || s; }) : (rbActed ? item.components.filter(c => { const s = rbActed(c); return c === comp || s; }) : [comp]); // ERP-NULL-PART round 2 (G1): comp is item.components[0] unless that is null
+                            // v1.0001320 (ERP-TRADING-CAP-REMOVE, money): a part holding an issued PO that the stored order held (same id and PO number) is never
+                            // dropped by the cap; remove-component keeps every part except the one it names (both checked before the rules above).
+                            if (!capPoKeys) capPoKeys = capStoredPoKeys(compKeepBase);
+                            const remKeepSet = removeKeeps && removeKeeps.get(item);
+                            const capKeepAlso = (c) => (remKeepSet ? remKeepSet.has(c) : (capPoKeys.size > 0 && capPoKeys.has(capPoKey(c))));
+                            item.components = wasStored ? item.components.filter((c, i) => { const s = wasStored(c); return i === 0 || c === comp || s || capKeepAlso(c); }) : (rbActed ? item.components.filter(c => { const s = rbActed(c); return c === comp || s || capKeepAlso(c); }) : item.components.filter(c => c === comp || capKeepAlso(c))); // ERP-NULL-PART round 2 (G1): comp is item.components[0] unless that is null
                         }
                     }
                 }
@@ -12075,6 +12097,15 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 }
 
                 rcItem.components = rcItem.components?.filter(c => c !== rcComp); // ERP-COMPKEEP: only the entry it found
+                // v1.0001320 (ERP-TRADING-CAP-REMOVE, money): the TRADING single-mirror cap keeps every other part of this line (before: a line that
+                // lost its last stock-linked part was capped to its first part, dropping e.g. an own PO part with no Cancel PO)
+                // 1319 rule kept: on the shape the old copy hole left ([XL linked, PL, XL on the stock order's PO without link]) removing the linked
+                // copy also takes out the unlinked copy of the same id that sits on the stock part's PO (it is the stock order's PO, not this order's)
+                { const rkSo = rcComp.allocatedFromStockOrderId ? (db.orders || []).find(o => o && o.id === rcComp.allocatedFromStockOrderId) : null;
+                  let rkPo = rcComp.poNumber ? String(rcComp.poNumber) : '';
+                  if (!rkPo && rkSo) (rkSo.items || []).forEach(it => (it && Array.isArray(it.components) ? it.components : []).forEach(sc => { if (!rkPo && isPartObject(sc) && sc.id === rcComp.allocatedFromStockCompId && sc.poNumber) rkPo = String(sc.poNumber); }));
+                  const rkGoes = (c) => Boolean(rcComp.allocatedFromStockOrderId) && rkPo !== '' && compHasId(c) && c.id === rcComp.id && !c.allocatedFromStockOrderId && String(c.poNumber || '') === rkPo;
+                  const rkMap = REMOVE_KEEPS_PARTS.get(order) || new Map(); rkMap.set(rcItem, new Set((rcItem.components || []).filter(c => !rkGoes(c)))); REMOVE_KEEPS_PARTS.set(order, rkMap); }
                 order.logs.push(createAuditLog(`Component removed: ${rcComp.description}`, order.status, user));
                 break;
             }
