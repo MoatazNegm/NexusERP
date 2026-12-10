@@ -74,8 +74,9 @@ export const CnpPositionsView: React.FC<{ refreshKey?: number; companyName?: str
     return () => { alive = false; };
   }, [applied, includeInactive, refreshKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // the open drill-down follows the applied range; it is closed when the range or the list changes
-  useEffect(() => { setOpen(null); setEntries(null); setEntriesError(null); }, [applied, includeInactive, refreshKey]);
+  // the open drill-down follows the applied range; it is closed when the range or the include-disabled choice changes.
+  // R47 integration: not on refreshKey - the Finance tab passes the app's 5-second poll key, which closed the drill-down every 5 s.
+  useEffect(() => { setOpen(null); setEntries(null); setEntriesError(null); }, [applied, includeInactive]);
   useEffect(() => {
     if (!open) return;
     let alive = true;
@@ -93,7 +94,10 @@ export const CnpPositionsView: React.FC<{ refreshKey?: number; companyName?: str
   const shownSum = useMemo(() => sumCnpRows(shown), [shown]);
   const un = data?.unallocated || { income: 0, expense: 0, net: 0, count: 0 };
   const tot = data?.totals || { income: 0, expense: 0, net: 0 };
-  const isEmpty = !!data && rows.length === 0 && !(Number(un.count) || 0);
+  // R47 integration: the server Total also counts disabled accounts the list hides (include disabled unticked), so the empty text
+  // shows only when the Total is zero too; otherwise the table keeps the Total line with the server figure.
+  const isEmpty = !!data && rows.length === 0 && !(Number(un.count) || 0)
+    && !(Math.abs(Number(tot.income) || 0) > 0.004 || Math.abs(Number(tot.expense) || 0) > 0.004);
   const unLabel = isAr ? 'غير مخصص' : 'Unallocated';
   const totalLabel = isAr ? 'الإجمالي' : 'Total';
   const shownLabel = isAr ? `مجموع الحسابات المعروضة (${shown.length})` : `Sum of the accounts shown (${shown.length})`;
