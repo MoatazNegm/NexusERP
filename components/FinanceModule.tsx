@@ -20,6 +20,11 @@ import { TreasuryBankView, MoneyAccountSelect, moneyAccountMissingText, useMoney
 import { paymentLinks, ledgerRowMoneyAccount, shownCashSides, moneyAccountLabel, findMoneyAccount, UNASSIGNED_MONEY_ACCOUNT } from '../shared/moneyAccounts'; // R39
 import { StatementModal } from './FinanceStatement';
 import { AccountMoveModal, AccountMovePicker } from './AccountMoveForm'; // R46
+import { cnpOfEntry, partyLabel, CNP_UNALLOCATED } from '../shared/cnp'; // R47 WP3: CnP columns, filter and Edit CnP on the Ledger
+import type { CnpAccount, CnpLine, CnpNature } from '../types'; // R47 WP3
+import { CnpEntryEditModal, cnpAccountName } from './CnpEntryEditModal'; // R47 WP3
+import { LedgerEntryModal } from './LedgerEntryModal'; // R47 WP2: the new Ledger > Add entry popup (payer, receiver, CnP lines)
+import { CnpPositionsView } from './CnpPositionsView'; // R47 WP4: Finance > CnP positions
 import { buildMoveAccounts, planMove, MoveAccount } from '../shared/accountMoves'; // R46
 import { printReport, exportReportExcel, ReportMeta, ReportTable, fileStamp, stampOf } from '../utils/reportExport';
 import { computeOperationsLog, filterOperations, opsDay, OPS_TYPES, OPS_TYPE_LABELS, OPS_DIRECTION_LABELS } from '../shared/operationsLog';
@@ -1143,6 +1148,7 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
           category: o.internalOrderNumber,
           user: plainText(p.user) || 'System',
           source: 'Customer',
+          cnpOrderIdR47: o.id, // R47 WP3: an older payment's CnP is derived from its order (design section 2, M0)
           // R39: a cash payment shows the cash box / bank it came into (a wallet transfer moves no cash)
           ...(isTransferP ? {} : { toAccount: shownCashSides(maList, { toAccount: 'Cash / Bank' }, ledgerRowMoneyAccount(maList, p, null), isArR39).toAccount, moneyAccountR39: ledgerRowMoneyAccount(maList, p, null) }),
           fromGroup: null,
@@ -1165,6 +1171,7 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
         category: sp.memo || 'Supplier Payment',
         user: sp.user || 'System',
         source: 'Supplier',
+        cnpOrderIdR47: (sp as any).orderId || undefined, cnpLedgerIdR47: `sp_ledg_${sp.id}`, // R47 WP3: its CnP lives on its ledger row
         // R39: the cash box / bank it was paid from, and the supplier it went to
         fromAccount: shownCashSides(maList, { fromAccount: 'Cash / Bank' }, ledgerRowMoneyAccount(maList, sp, null), isArR39).fromAccount,
         toAccount: `Supplier ${sp.supplierName || ''}`.trim(),
@@ -1201,6 +1208,93 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
     });
   }, [unifiedEntries, searchQuery]);
 
+  // R47 WP3 (design erp-cnp-design.md 3.2): Payer / Receiver / Nature / CnP of every row. CnP is analytics only (D3): nothing here
+  // changes a total, a balance or a booking. Rows written before R47 get their CnP when read (section 2, M0): the order number
+  // when the row has one, else empty; nothing is written. Only company money events (operations log direction in / out) carry CnP.
+  const [cnpAccountsR47, setCnpAccountsR47] = useState<CnpAccount[]>([]);
+  const [cnpReloadR47, setCnpReloadR47] = useState(0);
+  useEffect(() => {
+    let alive = true;
+    dataService.getCnpAccounts(true).then(r => { if (alive) setCnpAccountsR47(Array.isArray(r && r.accounts) ? r.accounts : []); }).catch(() => { if (alive) setCnpAccountsR47([]); });
+    return () => { alive = false; };
+  }, [cnpReloadR47, entries]);
+  const cnpAccById = useMemo(() => { const m = new Map<string, CnpAccount>(); cnpAccountsR47.forEach(a => { if (a && a.id) m.set(String(a.id), a); }); return m; }, [cnpAccountsR47]);
+  const ordersByIdR47 = useMemo(() => { const m = new Map<string, any>(); (orders || []).forEach((o: any) => { if (o && o.id) m.set(String(o.id), o); }); return m; }, [orders]);
+  const entriesByIdR47 = useMemo(() => { const m = new Map<string, any>(); (entries || []).forEach((e: any) => { if (e && e.id) m.set(String(e.id), e); }); return m; }, [entries]);
+  // operations-log direction of each db.ledger row (ops row id led_<ledger id>); move / opening / none carry no CnP
+  const opsOfLedgerR47 = useMemo(() => {
+    const m = new Map<string, { direction: string; type: string }>();
+    try {
+      computeOperationsLog({ orders, ledger: entries, supplierPayments, ...(maListR39 ? { moneyAccounts: maListR39 } : {}) } as any, {})
+        .forEach((r: any) => { const id = String((r && r.id) || ''); if (id.startsWith('led_')) m.set(id.slice(4), { direction: String(r.direction || ''), type: String(r.type || '') }); });
+    } catch { /* the Ledger still shows; rows without a known direction show no CnP */ }
+    return m;
+  }, [orders, entries, supplierPayments, maListR39]);
+  const cnpLineName = (l: CnpLine): string => {
+    const a = cnpAccById.get(String(l.cnpId));
+    if (a) return cnpAccountName(a, language === 'ar');
+    const id = String(l.cnpId || '');
+    if (id.startsWith('ORDER:')) { const o: any = ordersByIdR47.get(id.slice(6)); return `PO ${o ? (o.internalOrderNumber || o.customerReferenceNumber || o.id) : id.slice(6)}`; }
+    if (id.startsWith('PROJECT:')) { const parts = id.split(':'); try { return decodeURIComponent(parts.slice(2).join(':')); } catch { return parts.slice(2).join(':'); } }
+    return id;
+  };
+  const cnpOfRowR47 = useMemo(() => {
+    const out = new Map<string, { counted: boolean; nature: CnpNature | null; lines: CnpLine[]; derived: boolean; unallocated: number; editId: string | null; amount: number; payer: string; receiver: string }>();
+    const safeCnp = (row: any) => {
+      try { const r: any = cnpOfEntry(row, ordersByIdR47); if (r && Array.isArray(r.lines)) return r; } catch { /* WP1 rule unavailable: show the row without CnP */ }
+      return { nature: null, lines: [], derived: true };
+    };
+    const isAr = language === 'ar';
+    const label = (p: any, fallback: string) => { if (!p || typeof p !== 'object') return fallback; try { return partyLabel(p, isAr) || p.name || fallback; } catch { return p.name || fallback; } };
+    unifiedEntries.forEach((e: any) => {
+      const id = String(e.id || '');
+      let raw: any = null, counted = false, editId: string | null = null;
+      if (e.type === 'PAID_DIRECTLY') { /* D7: a direct payment moved no company money, no CnP */ }
+      else if (e.isLedgerEntry === true) {
+        raw = entriesByIdR47.get(id) || e;
+        const ops = opsOfLedgerR47.get(id);
+        counted = !!ops && (ops.direction === 'in' || ops.direction === 'out') && !e.accountStatusOnly;
+        // Edit CnP: a company money event that is not a void, a display-only row or part of a party entry (A1/A2: its lines chose
+        // where the money went, so they are not re-tagged afterwards); the server checks again (3.3)
+        if (counted && ops!.type !== 'PAYMENT_VOID' && !raw.cnpEntryId && String(raw.type || '').toUpperCase() !== 'OPENING') editId = id;
+      } else if (id.startsWith('cust_')) {
+        const o: any = ordersByIdR47.get(String(e.cnpOrderIdR47 || ''));
+        counted = e.type === 'ADDITION' && !(o && isInternalStockOrder(o));
+        raw = { id, type: 'ADDITION', amount: e.amount, orderId: e.cnpOrderIdR47 };
+      } else if (id.startsWith('supp_')) {
+        const led = entriesByIdR47.get(String(e.cnpLedgerIdR47 || ''));
+        counted = true;
+        raw = led || { id, type: 'COST', amount: e.amount, orderId: e.cnpOrderIdR47 };
+        if (led && !led.cnpEntryId) editId = String(led.id);
+      }
+      const amount = Math.abs(numOf(e.amount));
+      const c = counted && raw ? safeCnp(raw) : { nature: null, lines: [], derived: true };
+      const lines: CnpLine[] = Array.isArray(c.lines) ? c.lines : [];
+      const sum = lines.reduce((s, l) => s + (Number(l && l.amount) || 0), 0);
+      out.set(id, {
+        counted, nature: counted ? (c.nature || null) : null, lines, derived: !!c.derived,
+        unallocated: counted ? Math.round((amount - sum) * 100) / 100 : 0, editId, amount,
+        payer: label(raw && raw.payer, e.fromAccount || e.category || '-'), receiver: label(raw && raw.receiver, e.toAccount || '-'),
+      });
+    });
+    return out;
+  }, [unifiedEntries, entriesByIdR47, ordersByIdR47, opsOfLedgerR47, language]);
+  const cnpFilterOptionsR47 = useMemo(() => {
+    const ids = new Set<string>();
+    cnpOfRowR47.forEach(v => v.lines.forEach(l => { if (l && l.cnpId) ids.add(String(l.cnpId)); }));
+    return Array.from(ids).map(id => ({ id, name: cnpLineName({ cnpId: id, amount: 0, pct: 0 }) })).sort((a, b) => a.name.localeCompare(b.name));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cnpOfRowR47, cnpAccById, ordersByIdR47, language]);
+  const [cnpEditR47, setCnpEditR47] = useState<{ ledgerId: string; amount: number; description: string; nature: CnpNature | null; lines: CnpLine[]; derived: boolean } | null>(null);
+  const natureLabelR47 = (n: CnpNature | null) => n === 'EXPENSE' ? (language === 'ar' ? 'مصروف' : 'Expense') : n === 'INCOME' ? (language === 'ar' ? 'دخل' : 'Income') : '-';
+  const cnpTextR47 = (id: string): string => {
+    const c = cnpOfRowR47.get(id);
+    if (!c || !c.counted) return '-';
+    const parts = c.lines.map(l => `${cnpLineName(l)}: ${numOf(l.amount).toLocaleString()}${c.derived ? (language === 'ar' ? ' (من الأمر)' : ' (from order)') : ''}`);
+    if (c.unallocated > 0.004) parts.push(`${language === 'ar' ? 'غير مخصص' : 'Unallocated'}: ${c.unallocated.toLocaleString()}`);
+    return parts.join('; ') || '-';
+  };
+
   // R36 item B (finance user request 2026-11-28): date range and account filter on top of the search. A row is in the range when
   // its local day (a plain YYYY-MM-DD date stays as it is, the same rule as Account Status) is between From and To, both days
   // included; the account filter keeps the rows that name the account as From (or the shown From: category) or To. The totals
@@ -1208,6 +1302,7 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
   const [glFrom, setGlFrom] = useState('');
   const [glTo, setGlTo] = useState('');
   const [glAccount, setGlAccount] = useState('');
+  const [glCnp, setGlCnp] = useState(''); // R47 WP3: '' all, an account id, or CNP_UNALLOCATED
   const glDay = (d: any): string => {
     const s0 = String(d || '').trim();
     if (/^\d{4}-\d{2}-\d{2}$/.test(s0)) return s0;
@@ -1236,8 +1331,14 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
       const shownFrom = String(e.fromAccount || e.category || '').trim(), to = String(e.toAccount || '').trim();
       if (shownFrom !== glAccount && to !== glAccount) return false;
     }
+    if (glCnp) { // R47 WP3: rows with a line of that CnP account, or (Unallocated) money events with an untagged remainder
+      const c = cnpOfRowR47.get(String(e.id || ''));
+      if (!c || !c.counted) return false;
+      if (glCnp === CNP_UNALLOCATED) { if (!(c.unallocated > 0.004)) return false; }
+      else if (!c.lines.some(l => String(l.cnpId) === glCnp)) return false;
+    }
     return true;
-  }), [filteredEntries, glFrom, glTo, glAccount, glRangeError]);
+  }), [filteredEntries, glFrom, glTo, glAccount, glRangeError, glCnp, cnpOfRowR47]);
 
   const totals = useMemo(() => {
     return glFiltered.reduce((acc, curr) => {
@@ -1251,7 +1352,8 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
 
   const glSorted = glSort.sort('gl', glFiltered, {
     date: (e: any) => asDate(e.date), description: (e: any) => e.description,
-    from: (e: any) => e.fromAccount || e.category, to: (e: any) => e.toAccount,
+    from: (e: any) => cnpOfRowR47.get(String(e.id || ''))?.payer ?? (e.fromAccount || e.category), to: (e: any) => cnpOfRowR47.get(String(e.id || ''))?.receiver ?? e.toAccount,
+    nature: (e: any) => natureLabelR47(cnpOfRowR47.get(String(e.id || ''))?.nature ?? null), cnp: (e: any) => cnpTextR47(String(e.id || '')),
     source: (e: any) => e.source, type: (e: any) => e.type, amount: (e: any) => Number(e.amount), user: (e: any) => e.user,
   });
   // R36 item B: the printed / exported rows are the rows on the screen (filters, search and sort applied) and the totals cards.
@@ -1265,16 +1367,17 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
     if (searchQuery.trim()) lines.push(`${isAr ? 'البحث' : 'Search'}: ${searchQuery.trim()}`);
     const meta: ReportMeta = {
       company: config.settings.companyName || 'Nexus ERP', title: isAr ? 'دفتر الأستاذ' : 'General Ledger',
-      account: glAccount || (isAr ? 'كل الحسابات' : 'All accounts'),
+      account: (glAccount || (isAr ? 'كل الحسابات' : 'All accounts')) + (glCnp ? ` · CnP: ${glCnp === CNP_UNALLOCATED ? (isAr ? 'غير مخصص' : 'Unallocated') : cnpLineName({ cnpId: glCnp, amount: 0, pct: 0 })}` : ''),
       range: (glFrom || glTo) && !glRangeError ? `${glFrom || '…'} → ${glTo || '…'}` : (isAr ? 'كل التواريخ' : 'All dates'),
       printedBy: currentUser?.username || '', isAr, lines,
     };
-    const blank = (label: string, v: number) => ['', label, '', '', '', '', v, ''];
+    const blank = (label: string, v: number) => ['', label, '', '', '', '', '', '', v, '']; // R47 WP3: + Nature and CnP columns
     const table: ReportTable = {
       sheetName: isAr ? 'دفتر الأستاذ' : 'Ledger',
-      columns: [{ label: isAr ? 'التاريخ' : 'Date' }, { label: isAr ? 'البيان' : 'Description' }, { label: isAr ? 'من حساب' : 'From account' }, { label: isAr ? 'إلى حساب' : 'To account' },
-        { label: isAr ? 'المصدر' : 'Source' }, { label: isAr ? 'النوع' : 'Type' }, { label: isAr ? 'المبلغ' : 'Amount', align: 'end' }, { label: isAr ? 'المستخدم' : 'User' }],
-      rows: glSorted.map((e: any) => [glDay(e.date) || String(e.date || ''), e.description || '', e.fromAccount || e.category || '-', e.toAccount || '-', glSourceLabel(e.source), glTypeLabel(e.type) + (e.accountStatusOnly ? (isAr ? ' (عرض فقط)' : ' (display only)') : ''), Number(e.amount) || 0, e.user || '']),
+      columns: [{ label: isAr ? 'التاريخ' : 'Date' }, { label: isAr ? 'البيان' : 'Description' }, { label: isAr ? 'الدافع' : 'Payer' }, { label: isAr ? 'المستلم' : 'Receiver' },
+        { label: isAr ? 'المصدر' : 'Source' }, { label: isAr ? 'النوع' : 'Type' }, { label: isAr ? 'الطبيعة' : 'Nature' }, { label: isAr ? 'حسابات التكلفة والربح' : 'CnP' },
+        { label: isAr ? 'المبلغ' : 'Amount', align: 'end' }, { label: isAr ? 'المستخدم' : 'User' }],
+      rows: glSorted.map((e: any) => { const c = cnpOfRowR47.get(String(e.id || '')); return [glDay(e.date) || String(e.date || ''), e.description || '', c ? c.payer : (e.fromAccount || e.category || '-'), c ? c.receiver : (e.toAccount || '-'), glSourceLabel(e.source), glTypeLabel(e.type) + (e.accountStatusOnly ? (isAr ? ' (عرض فقط)' : ' (display only)') : ''), c && c.counted ? natureLabelR47(c.nature) + (c.derived && c.nature ? (isAr ? ' (مستنتج)' : ' (derived)') : '') : '-', cnpTextR47(String(e.id || '')), Number(e.amount) || 0, e.user || '']; }),
       footer: [blank(isAr ? 'إجمالي الإضافات' : 'Total additions', totals.additions), blank(isAr ? 'إجمالي التكاليف' : 'Total costs', totals.costs), blank(isAr ? 'الصافي' : 'Net balance', totals.additions - totals.costs)],
       emptyText: isAr ? 'لا توجد قيود' : 'No records',
     };
@@ -1699,7 +1802,13 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
               <option value="">{language === 'ar' ? 'كل الحسابات' : 'All accounts'}</option>
               {glAccountOptions.map(a => <option key={a} value={a}>{a}</option>)}
             </select></label>
-          <button data-testid="gl-clear" onClick={() => { setGlFrom(''); setGlTo(''); setGlAccount(''); }} className="px-5 py-3 min-h-[44px] bg-slate-100 text-slate-600 rounded-2xl text-[10px] font-black uppercase tracking-widest hover:bg-slate-200 inline-flex items-center justify-center gap-2">
+          <label className="flex flex-col gap-1 min-w-0 lg:w-64"><span className="text-[10px] font-black text-slate-500 uppercase tracking-widest">{t('finance.ledger.cnpFilter')}</span>
+            <select data-testid="gl-cnp" value={glCnp} onChange={e => setGlCnp(e.target.value)} className="px-4 py-3 min-h-[44px] bg-white border-2 border-slate-100 rounded-2xl outline-none focus:border-blue-500 font-bold text-sm">
+              <option value="">{t('finance.ledger.cnpAll')}</option>
+              <option value={CNP_UNALLOCATED}>{t('finance.ledger.cnpUnallocated')}</option>
+              {cnpFilterOptionsR47.map(o => <option key={o.id} value={o.id}>{o.name}</option>)}
+            </select></label>
+          <button data-testid="gl-clear" onClick={() => { setGlFrom(''); setGlTo(''); setGlAccount(''); setGlCnp(''); }} className="px-5 py-3 min-h-[44px] bg-slate-100 text-slate-600 rounded-2xl text-[10px] font-black uppercase tracking-widest hover:bg-slate-200 inline-flex items-center justify-center gap-2">
             <i className="fa-solid fa-eraser"></i> {language === 'ar' ? 'مسح الفلتر' : 'Clear'}</button>
           <span className="flex-1"></span>
           <button data-testid="gl-print" onClick={glPrint} className="px-5 py-3 min-h-[44px] bg-slate-900 text-white rounded-2xl text-[10px] font-black uppercase tracking-widest hover:bg-black inline-flex items-center justify-center gap-2">
@@ -1719,10 +1828,12 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
             <tr>
               <SortTh sorter={glSort} table="gl" col="date" className="px-8 py-5">{t('finance.ledger.date')}</SortTh>
               <SortTh sorter={glSort} table="gl" col="description" className="px-8 py-5">{t('finance.ledger.description')}</SortTh>
-              <SortTh sorter={glSort} table="gl" col="from" className="px-8 py-5">{t('finance.ledger.fromAccount')}</SortTh>
-              <SortTh sorter={glSort} table="gl" col="to" className="px-8 py-5">{t('finance.ledger.toAccount')}</SortTh>
+              <SortTh sorter={glSort} table="gl" col="from" className="px-8 py-5">{t('finance.ledger.payer')}</SortTh>
+              <SortTh sorter={glSort} table="gl" col="to" className="px-8 py-5">{t('finance.ledger.receiver')}</SortTh>
               <SortTh sorter={glSort} table="gl" col="source" className="px-8 py-5">{t('finance.ledger.source')}</SortTh>
               <SortTh sorter={glSort} table="gl" col="type" className="px-8 py-5">{t('finance.ledger.type')}</SortTh>
+              <SortTh sorter={glSort} table="gl" col="nature" className="px-6 py-5">{t('finance.ledger.nature')}</SortTh>
+              <SortTh sorter={glSort} table="gl" col="cnp" className="px-6 py-5">{t('finance.ledger.cnp')}</SortTh>
               <SortTh sorter={glSort} table="gl" col="amount" className="px-8 py-5 text-end">{t('finance.ledger.amount')}</SortTh>
               <SortTh sorter={glSort} table="gl" col="user" className="px-8 py-5">{t('finance.ledger.user')}</SortTh>
               <th className="px-4 py-5">{language === 'ar' ? 'إجراءات' : 'Actions'}</th>
@@ -1742,8 +1853,8 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
                   <div className="font-black text-slate-800 text-sm">{plainText(entry.description)}</div>
                 </td>
                 <td className="px-8 py-5">
-                  <div className="text-xs font-bold text-blue-600 uppercase">
-                    {entry.fromAccount || entry.category || '-'}
+                  <div className="text-xs font-bold text-blue-600 uppercase" data-testid="ledger-payer">
+                    {cnpOfRowR47.get(String(entry.id || ''))?.payer ?? (entry.fromAccount || entry.category || '-')}
                     {entry.fromGroup && Array.isArray(entry.fromGroup) && (
                       <div className="text-[9px] text-blue-500 font-medium mt-0.5">
                         {entry.fromGroup.slice(0, 2).join(', ')}
@@ -1753,8 +1864,8 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
                   </div>
                 </td>
                 <td className="px-8 py-5">
-                  <div className="text-xs font-bold text-emerald-600 uppercase">
-                    {entry.toAccount || '-'}
+                  <div className="text-xs font-bold text-emerald-600 uppercase" data-testid="ledger-receiver">
+                    {cnpOfRowR47.get(String(entry.id || ''))?.receiver ?? (entry.toAccount || '-')}
                     {entry.toGroup && Array.isArray(entry.toGroup) && (
                       <div className="text-[9px] text-emerald-500 font-medium mt-0.5">
                         {entry.toGroup.slice(0, 2).join(', ')}
@@ -1794,6 +1905,35 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
                     </span>
                   )}
                 </td>
+                {/* R47 WP3: Nature (Expense / Income; derived for older rows = muted) and CnP chips (derived ORDER chip in italics) */}
+                {(() => { const c = cnpOfRowR47.get(String(entry.id || '')); return (<>
+                <td className="px-6 py-5">
+                  {c && c.counted && c.nature ? (
+                    <span data-testid="ledger-nature-badge" data-nature={c.nature} data-derived={c.derived ? 'true' : 'false'} title={c.derived ? t('finance.ledger.natureDerived') : undefined}
+                      className={`px-2 py-0.5 rounded text-[8px] font-black uppercase border ${c.nature === 'EXPENSE' ? 'bg-rose-50 text-rose-600 border-rose-100' : 'bg-emerald-50 text-emerald-600 border-emerald-100'} ${c.derived ? 'opacity-60 border-dashed' : ''}`}>
+                      {natureLabelR47(c.nature)}
+                    </span>
+                  ) : <span className="text-xs text-slate-300">-</span>}
+                </td>
+                <td className="px-6 py-5" data-testid="ledger-cnp-cell">
+                  {c && c.counted && (c.lines.length > 0 || c.unallocated > 0.004) ? (
+                    <div className="flex flex-wrap gap-1 max-w-[16rem]">
+                      {c.lines.map(l => (
+                        <span key={String(l.cnpId)} data-testid="ledger-cnp-chip" data-cnp-id={String(l.cnpId)} data-derived={c.derived ? 'true' : 'false'}
+                          className={`inline-block whitespace-nowrap px-2 py-0.5 rounded text-[9px] font-bold border bg-indigo-50 text-indigo-700 border-indigo-100 ${c.derived ? 'italic opacity-70' : ''}`}>
+                          {cnpLineName(l)} {numOf(l.amount).toLocaleString()}{c.derived ? ` ${t('finance.ledger.cnpFromOrder')}` : ''}
+                        </span>
+                      ))}
+                      {c.unallocated > 0.004 && c.lines.length > 0 && (
+                        <span data-testid="ledger-cnp-unallocated" className="inline-block whitespace-nowrap px-2 py-0.5 rounded text-[9px] font-bold border border-dashed bg-white text-slate-400 border-slate-300">
+                          {t('finance.ledger.cnpUnallocated')} {c.unallocated.toLocaleString()}
+                        </span>
+                      )}
+                      {c.lines.length === 0 && <span data-testid="ledger-cnp-empty" className="text-xs text-slate-300">-</span>}
+                    </div>
+                  ) : <span data-testid="ledger-cnp-empty" className="text-xs text-slate-300">-</span>}
+                </td>
+                </>); })()}
                 <td className="px-8 py-5 text-end font-black text-slate-800 text-sm">
                   {numOf(entry.amount).toLocaleString()} {language === 'ar' ? 'ج.م' : 'L.E.'}{/* odd-tax fix: an object amount printed "[object Object]" */}
                 </td>
@@ -1814,12 +1954,19 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
                       <button data-testid={`ledger-correct-${entry.id}`} onClick={() => openFix(entry, 'correct')} className="px-2 py-1 rounded-lg text-[9px] font-black uppercase border bg-indigo-50 text-indigo-600 border-indigo-200 hover:bg-indigo-100">{language === 'ar' ? 'تصحيح' : 'Correct'}</button>
                     </div>
                   )}
+                  {/* R47 WP3 (3.2 / 3.3): Edit CnP on a company money event's ledger row, finance / management / admin */}
+                  {canFixLedger && (() => { const c = cnpOfRowR47.get(String(entry.id || '')); return c && c.editId ? (
+                    <div className="flex gap-1 mt-1">
+                      <button data-testid="ledger-cnp-edit" data-ledger-id={c.editId} onClick={() => setCnpEditR47({ ledgerId: c.editId!, amount: c.amount, description: plainText(entry.description) || '', nature: c.nature, lines: c.lines, derived: c.derived })}
+                        className="px-2 py-1 rounded-lg text-[9px] font-black uppercase border bg-violet-50 text-violet-700 border-violet-200 hover:bg-violet-100">{t('finance.ledger.editCnp')}</button>
+                    </div>
+                  ) : null; })()}
                 </td>
               </tr>
             ))}
             {glFiltered.length === 0 && (
               <tr>
-                <td colSpan={9} data-testid="gl-no-records" className="px-8 py-20 text-center text-slate-300 italic font-black uppercase tracking-widest text-xs">
+                <td colSpan={11} data-testid="gl-no-records" className="px-8 py-20 text-center text-slate-300 italic font-black uppercase tracking-widest text-xs">
                   {t("finance.ledger.noRecords")}
                 </td>
               </tr>
@@ -1864,9 +2011,16 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
       )}
       {/* R46 (user order 2026-12-05): Add entry lists ALL accounts (cash boxes and banks, customers with their general wallet,
           project wallets and POs, suppliers, other ledger accounts) and books each pair through its own action (shared/accountMoves.js). */}
+      {/* R47 (design 3.2, D4): Add entry opens the new popup (payer, receiver, Expense / Income, CnP lines); AccountMoveModal keeps
+          its transfer and wallet modes elsewhere */}
       {showAddModal && (
-        <AccountMoveModal mode="entry" customers={customers || []} orders={orders || []} suppliers={suppliers || []} ledgerAccounts={ledgerAccounts || []}
-          onClose={() => setShowAddModal(false)} onDone={() => onRefresh()} />
+        <LedgerEntryModal customers={customers || []} orders={orders || []} suppliers={suppliers || []} ledgerAccounts={ledgerAccounts || []}
+          onClose={() => setShowAddModal(false)} onDone={() => { setCnpReloadR47(x => x + 1); onRefresh(); }} />
+      )}
+      {cnpEditR47 && (
+        <CnpEntryEditModal ledgerId={cnpEditR47.ledgerId} amount={cnpEditR47.amount} description={cnpEditR47.description} nature={cnpEditR47.nature}
+          lines={cnpEditR47.lines} derived={cnpEditR47.derived} accounts={cnpAccountsR47}
+          onClose={() => setCnpEditR47(null)} onDone={() => onRefresh()} />
       )}
     </div>
   );
