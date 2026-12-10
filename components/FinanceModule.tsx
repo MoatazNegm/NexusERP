@@ -1201,7 +1201,8 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
         e.user || '',
         e.source || '',
         new Date(e.date).toLocaleDateString(),
-        e.receiptNumber || ''
+        e.receiptNumber || '',
+        String((e as any).id || '') // R48: Finance > CnP "Open in Ledger" finds the row by its id
       ].join(' ').toLowerCase();
 
       return searchableText.includes(q);
@@ -7289,7 +7290,8 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
       ) : activeTab === 'account_status' ? (
         <AccountStatusView refreshKey={refreshKey} companyName={config.settings.companyName} printedBy={currentUser?.username} />
       ) : activeTab === 'cnp' ? (
-        canSeeCnpR47 ? <CnpPositionsView refreshKey={refreshKey} companyName={config.settings.companyName} printedBy={currentUser?.username} /> : null
+        canSeeCnpR47 ? <CnpPositionsView refreshKey={refreshKey} companyName={config.settings.companyName} printedBy={currentUser?.username}
+          onOpenLedger={(ledgerId) => { setActiveTab('ledger'); setSearch(ledgerId.startsWith('sp_ledg_') ? `supp_${ledgerId.slice(8)}` : ledgerId); }} /> : null
       ) : activeTab === 'treasury_bank' ? (
         <TreasuryBankView onOtherMove={() => setMoveModal({ mode: 'transfer' })} refreshKey={refreshKey} companyName={config.settings.companyName} printedBy={currentUser?.username} roles={(currentUser?.roles || []) as string[]} />
       ) : activeTab !== 'ledger' && activeTab !== 'history' && activeTab !== 'contracts' && activeTab !== 'customer_wallets' && activeTab !== 'blanket_history' && activeTab !== 'stock_orders' ? (

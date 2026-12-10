@@ -1,5 +1,14 @@
 export const translations: Record<string, any> = {
   en: {
+    // R48 Finance > CnP positions: analysis kinds (design erp-cnp-r48-design.md 3.5); one label per kind, used by the CnP tab, print and Excel
+    cnpDims: {
+      kind: 'Analyse by', kinds: { CUSTOM: 'CnP accounts', CUSTOMER: 'Customers', SUPPLIER: 'Suppliers', ORDER: 'Orders (POs)', PROJECT: 'Projects', WALLET: 'Wallets',
+        MONEY: 'Cash boxes and banks', LEDGER: 'Ledger accounts', TAX: 'Tax', USER: 'Users' },
+      value: 'Value', unallocatedKind: 'Unallocated (this kind)', showZero: 'Show values with no movement', slice: 'Only entries tagged with', noSlice: 'No slice (all entries)',
+      sliceSearch: 'Find a value to slice by...', reconcile: 'Equals the operations log for the counted money of the range (in {{in}}, out {{out}})', yes: 'yes', no: 'no',
+      page: 'Page {{page}} of {{pages}} ({{rows}} values)', prev: 'Previous', next: 'Next', moneyAccount: 'Cash box / bank', counterAccount: 'Counter account', order: 'Order', project: 'Project',
+      tags: 'Tags', auto: 'from the document', manual: 'manual', derived: 'derived', openLedger: 'Open in Ledger', editCnp: 'Edit CnP', removed: 'removed', kindLine: 'Analysed by: {{kind}}', sliceLine: 'Only entries tagged with: {{slice}}',
+      noValues: 'No values of this kind in this range', locked: 'Locked: comes from the document' },
     common: {
       save: 'Save', cancel: 'Cancel', delete: 'Delete', edit: 'Edit', add: 'Add',
       search: 'Search', loading: 'Loading...', error: 'Error', success: 'Success',
@@ -628,6 +637,15 @@ export const translations: Record<string, any> = {
   },
 
   ar: {
+    // R48: أنواع التحليل في تبويب التكلفة والربح
+    cnpDims: {
+      kind: 'التحليل حسب', kinds: { CUSTOM: 'حسابات التكلفة والربح', CUSTOMER: 'العملاء', SUPPLIER: 'الموردون', ORDER: 'أوامر الشراء', PROJECT: 'المشاريع', WALLET: 'المحافظ',
+        MONEY: 'الخزائن والبنوك', LEDGER: 'حسابات الأستاذ', TAX: 'الضرائب', USER: 'المستخدمون' },
+      value: 'القيمة', unallocatedKind: 'غير مخصص (لهذا النوع)', showZero: 'إظهار القيم بدون حركة', slice: 'القيود المرتبطة فقط بـ', noSlice: 'بدون تصفية (كل القيود)',
+      sliceSearch: 'ابحث عن قيمة للتصفية...', reconcile: 'يساوي سجل العمليات للمال المحسوب في الفترة (داخل {{in}}، خارج {{out}})', yes: 'نعم', no: 'لا',
+      page: 'صفحة {{page}} من {{pages}} ({{rows}} قيمة)', prev: 'السابق', next: 'التالي', moneyAccount: 'الخزينة / البنك', counterAccount: 'الحساب المقابل', order: 'أمر الشراء', project: 'المشروع',
+      tags: 'الروابط', auto: 'من المستند', manual: 'يدوي', derived: 'مستنتج', openLedger: 'فتح في الأستاذ', editCnp: 'تعديل التكلفة والربح', removed: 'محذوف', kindLine: 'التحليل حسب: {{kind}}', sliceLine: 'القيود المرتبطة فقط بـ: {{slice}}',
+      noValues: 'لا توجد قيم من هذا النوع في هذه الفترة', locked: 'ثابت: يأتي من المستند' },
     common: {
       save: 'حفظ', cancel: 'إلغاء', delete: 'حذف', edit: 'تعديل', add: 'إضافة',
       search: 'بحث', loading: 'جارٍ التحميل...', error: 'خطأ', success: 'نجاح',

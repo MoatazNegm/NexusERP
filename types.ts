@@ -324,6 +324,7 @@ export interface CnpPositions {
   rows: CnpPositionRow[];
   unallocated: { income: number; expense: number; net: number; count: number };
   totals: { income: number; expense: number; net: number };
+  reconcile?: { totalIn: number; totalOut: number; net: number; equal: boolean };   // R48 A8 (additive)
 }
 export interface CnpEntryRow {
   eventId: string; ledgerId?: string; date: string; description: string;

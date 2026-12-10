@@ -461,7 +461,11 @@ export const registerCnpRoutes = (app, deps) => {
       if (slice && kindOfValueId(slice) === kind) return refuse(res, T('Refused: the slice must be a value of another kind than the one the table groups by. Pick a value of another kind, or no slice.', 'مرفوض: التصفية يجب أن تكون قيمة من نوع آخر غير نوع الجدول. اختر قيمة من نوع آخر أو بدون تصفية.'));
       return res.json(computeCnpDimension(db, { ...rg, kind, slice, includeZero: ['1', 'true'].includes(String(req.query.includeZero || '')), q: txt(req.query.q), page: req.query.page, includeInactive: incl, isAr: String(req.query.lang || '') === 'ar', asoLeftOut: asoLeftOutOf(db) }));
     }
-    return res.json(computeCnpPositions(db, { ...rg, asoLeftOut: asoLeftOutOf(db), includeInactive: incl }));
+    // R48 (A8): the R47 answer plus one additive field, the reconcile line against the operations log's counted money of the range
+    const aso = asoLeftOutOf(db);
+    const lp = computeCnpPositions(db, { ...rg, asoLeftOut: aso, includeInactive: incl });
+    const rc = computeCnpDimension(db, { ...rg, kind: 'CUSTOM', asoLeftOut: aso, includeInactive: true }).reconcile;
+    return res.json({ ...lp, reconcile: { ...rc, equal: Math.abs(Number(rc.net) - Number(lp.totals.net)) < 0.005 } });
   });
   app.get('/api/v1/finance/cnp/entries', (req, res) => {
     const g = finGate(req, 'CnP'); if (g) return refuse(res, g, 403);

@@ -22,6 +22,10 @@ import {
   FinanceParties,
   CnpPositions,
   CnpEntryRow,
+  CnpDimensionPositions,
+  CnpDimensionEntry,
+  CnpDimensionKind,
+  CnpDimensionValue,
   CnpNature,
   CnpLineInput,
   CnpPartyEntryBody,
@@ -552,6 +556,20 @@ class DataService {
   async getCnpEntries(from: string, to: string, cnpId: string): Promise<{ rows: CnpEntryRow[] }> {
     const qs = new URLSearchParams({ from, to, tz: String(new Date().getTimezoneOffset()), cnpId });
     return this.cnpGet(`/api/v1/finance/cnp/entries?${qs.toString()}`, 'the CnP entries');
+  }
+  // R48 (design erp-cnp-r48-design.md 3.5): analysis by one kind (customers, suppliers, orders, projects, wallets, cash boxes and banks,
+  // ledger accounts, tax, users, CnP accounts), with an optional slice (only entries tagged with a value of another kind) and all values
+  async getCnpDimension(from: string, to: string, o: { kind: string; slice?: string; includeZero?: boolean; q?: string; page?: number; includeInactive?: boolean; lang?: string }): Promise<CnpDimensionPositions> {
+    const qs = new URLSearchParams({ from, to, tz: String(new Date().getTimezoneOffset()), kind: o.kind, ...(o.slice ? { slice: o.slice } : {}), ...(o.includeZero ? { includeZero: '1' } : {}),
+      ...(o.q ? { q: o.q } : {}), ...(o.page && o.page > 1 ? { page: String(o.page) } : {}), ...(o.includeInactive ? { includeInactive: '1' } : {}), ...(o.lang ? { lang: o.lang } : {}) });
+    return this.cnpGet(`/api/v1/finance/cnp/positions?${qs.toString()}`, 'the CnP positions');
+  }
+  async getCnpDimensionEntries(from: string, to: string, kind: string, cnpId: string, slice?: string): Promise<{ rows: CnpDimensionEntry[] }> {
+    const qs = new URLSearchParams({ from, to, tz: String(new Date().getTimezoneOffset()), kind, cnpId, ...(slice ? { slice } : {}) });
+    return this.cnpGet(`/api/v1/finance/cnp/entries?${qs.toString()}`, 'the CnP entries');
+  }
+  async getCnpDimensionValues(includeInactive?: boolean): Promise<{ accounts: CnpAccount[]; kinds: { kind: CnpDimensionKind; label: { en: string; ar: string } }[]; values: CnpDimensionValue[] }> {
+    return this.cnpGet(`/api/v1/finance/cnp-accounts?kinds=all${includeInactive ? '&includeInactive=1' : ''}`, 'the CnP analysis values');
   }
   // A1 + A2: the server's preview of an entry (pair effect, normalized lines, and for a customer / supplier the order fill + wallet parts)
   async previewCnpEntry(body: { payer: any; receiver: any; amount: number; nature?: CnpNature; cnp?: CnpLineInput[] }): Promise<CnpPreview> {

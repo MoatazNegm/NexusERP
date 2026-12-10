@@ -23,6 +23,10 @@ export const baseDb = () => ({
 const main = () => {
   let db;
   if (name === '-' || name === 'cnp' || !name) db = baseDb();
+  else if (name === 'cnpmany') { // the CnP tab paging check: 210 more made-up customers with no movement (212 customers in all)
+    db = baseDb();
+    for (let i = 1; i <= 210; i++) db.customers.push({ id: `cum${i}`, name: `Made Up Customer ${String(i).padStart(3, '0')}`, walletBalances: {}, walletBalance: 0, logs: [] });
+  }
   else if (name.endsWith('.json')) db = JSON.parse(fs.readFileSync(name, 'utf8'));
   else throw new Error('unknown seed ' + name);
   const live = { ...db };
