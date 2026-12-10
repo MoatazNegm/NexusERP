@@ -47,7 +47,7 @@ import { registerAccountMoveGuards } from './shared/accountMovesRoutes.js'; // R
 import { registerCnpRoutes } from './shared/cnpRoutes.js'; // R47: CnP (Cost & Profit) accounts
 import { cnpOfEntry, cnpAccountList, normalizeCnpLines } from './shared/cnp.js'; // R47: reverse / correct carry the CnP
 import { poDueLE } from './shared/accountMoves.js'; // R47 A2: what a PO still owes (party entry order fill)
-import { ORDER_CANCEL_ROLES, ROLLBACK_TO_LOGGED_DENIED, rollbackToLoggedStateRefusal, rollbackToLoggedPoRefusal, poPartsDropRefusal, dupPartLinkRefusal, poPartTermsRefusal, allocPartClientRefusal, isRealStockAllocation } from './shared/orderPermissions.js';
+import { ORDER_CANCEL_ROLES, ROLLBACK_TO_LOGGED_DENIED, rollbackToLoggedStateRefusal, rollbackToLoggedPoRefusal, poPartsDropRefusal, dupPartLinkRefusal, poPartTermsRefusal, allocPartClientRefusal, isRealStockAllocation, allocPartActionRefusal, rfpAwardStateRefusal, issuedPoPartsOf } from './shared/orderPermissions.js';
 import { mergeBackgroundChanges } from './shared/backgroundMerge.js';
 import { AI_PROVIDERS, CLAUDE_MODELS, CLAUDE_MODEL_IDS, DEFAULT_CLAUDE_MODEL, AI_MODEL_NAME_RE, MAX_AI_MODELS, normalizeModelList, effectiveOpenAiModels, isOpenRouterUrl, modelListInputError } from './shared/aiModels.js';
 import { computeStockValue } from './shared/stockValue.js';
@@ -3542,6 +3542,42 @@ const CAP_PRE_PO = ['', 'NEW', 'PENDING_OFFER', 'RFP_SENT', 'AWARDED', 'CANCELLE
 const capPoKey = (c) => (c != null && typeof c === 'object' && !Array.isArray(c) && c.id !== undefined && c.id !== null && c.id !== '' &&
     String(c.source || '').trim().toUpperCase() === 'PROCUREMENT' && c.poNumber && !CAP_PRE_PO.includes(String(c.status || '').trim().toUpperCase().replace(/[\s-]+/g, '_')))
     ? String(c.id) + '|' + String(c.poNumber) : null;
+// v1.0001320 round 2 (validator, ERP-UPDATECOMP-COSTQTY (a), money): the TRADING mirror sync (processedOrderInternal: the first part of a
+// normal TRADING line takes the line quantity) may not change the quantity of a part that holds an issued supplier PO. Before: a line edit
+// PUT /orders/:id/items/:itemId {quantity: 5} (or an order save with line quantity 7, parts as read) answered 200 and the ORDERED part on
+// its PO went from 2 to 5 / 7. Now a write that CHANGES the line quantity of such a line is refused (400 EN/AR, nothing changed) when the
+// mirror would give the PO part another quantity. Same mirror conditions as the sync (not blanket, not a stock order, not rolled back,
+// no allocations, no PO extension split, the part not a stock part). A save that keeps the line quantity is not refused (older data whose
+// line and PO part differ still saves as before). Returns null or { error, errorAr }.
+const tradingMirrorPoRefusal = (storedOrder, newItems, orders) => {
+    if (!storedOrder || !Array.isArray(newItems) || storedOrder.rolledBackToLogged || storedOrder.blanketOrder || isStockOrder(storedOrder)) return null;
+    if (String(storedOrder.status || '').trim().toUpperCase() === 'REJECTED') return null;
+    const issued = new Map();
+    issuedPoPartsOf(storedOrder, orders).forEach(c => { if (c.id !== undefined && c.id !== null && c.id !== '') issued.set(String(c.id), c); });
+    if (!issued.size) return null;
+    const isObj = (c) => c != null && typeof c === 'object' && !Array.isArray(c);
+    const storedItems = Array.isArray(storedOrder.items) ? storedOrder.items : [];
+    const bad = [];
+    newItems.forEach((it, i) => {
+        if (!isObj(it) || !Array.isArray(it.components) || (it.productionType || 'TRADING') !== 'TRADING') return;
+        const comp = it.components.find(isObj);
+        if (!comp || comp.id === undefined || comp.id === null || !issued.has(String(comp.id))) return;
+        if ((Number(it.allocatedQty) || 0) > 0 || (Number(comp.allocatedQty) || 0) > 0) return;
+        if (it.components.some(c => c != null && (c.isExtension || c.splitFromExtensionPo))) return;
+        if (comp.allocatedFromStockOrderId || comp.source === 'STOCK' || comp.forStock) return;
+        const eff = getItemEffectiveQty(it);
+        if (comp.quantity === eff) return; // the mirror changes nothing
+        const st = storedItems.find(s => isObj(s) && s.id !== undefined && s.id === it.id);
+        if (st && getItemEffectiveQty(st) === eff) return; // line quantity kept: the write does not move the PO part
+        bad.push({ lineNo: i + 1, comp, from: issued.get(String(comp.id)).quantity, to: eff });
+    });
+    if (!bad.length) return null;
+    const num = storedOrder.internalOrderNumber || storedOrder.customerReferenceNumber || storedOrder.id;
+    return {
+        error: `Refused: in order ${num} the line quantity change would change the quantity of a part with an issued supplier PO: ${bad.slice(0, 3).map(b => `line ${b.lineNo}, ${b.comp.poNumber || 'PO'} (${b.comp.description || b.comp.id}: ${b.from} -> ${b.to})`).join('; ')}. On a trade line the part follows the line quantity, and the quantity of an issued PO changes only through the PO Extension & Amendment workflow (amend-po-extension), or by Cancel PO on that part and a new award. Other line fields (description, price, dates) can still be changed. Nothing was changed.`,
+        errorAr: `مرفوض: في الطلب ${num} تغيير كمية البند سيغيّر كمية مكوّن عليه أمر شراء مورد صادر (${bad.slice(0, 3).map(b => `البند ${b.lineNo}، ${b.comp.poNumber || ''}: ${b.from} -> ${b.to}`).join('؛ ')}). في بند التجارة يتبع المكوّن كمية البند، ولا تتغير كمية أمر شراء صادر إلا عبر مسار تمديد وتعديل أمر الشراء، أو بإلغاء أمر الشراء من المكوّن ثم ترسية جديدة. يمكن تعديل حقول البند الأخرى (الوصف والسعر والتواريخ). لم يتم تغيير أي شيء.`
+    };
+};
 const capStoredPoKeys = (snap) => {
     const s = new Set();
     (snap && Array.isArray(snap.items) ? snap.items : []).forEach(it => (it && Array.isArray(it.components) ? it.components : []).forEach(c => { const k = capPoKey(c); if (k) s.add(k); }));
@@ -6689,6 +6725,9 @@ const updateInCollection = (col) => (req, res) => {
         // v1.0001320 (ERP-ALLOC-PART-REAWARD, ERP-ALLOC-RAISE-DRAIN): a stock-allocation part keeps status / PO / source; a raise only by what the stock part holds
         const alS = allocPartClientRefusal(oldItem, Array.isArray(req.body.items) ? req.body.items : [], db.orders || []);
         if (alS) return res.status(400).json(alS);
+        // v1.0001320 round 2 (ERP-UPDATECOMP-COSTQTY (a)): a line quantity change may not move an issued PO part through the TRADING mirror
+        const miS = tradingMirrorPoRefusal(oldItem, Array.isArray(req.body.items) ? req.body.items : [], db.orders || []);
+        if (miS) return res.status(400).json(miS);
         const badQ = orderFraction(updated);
         if (badQ !== undefined) return res.status(400).json({ error: `Rejected: fraction ${badQ} is not allowed (whole units only).` });
         const pr = partsRequestRefusal(req.body.items, oldItem); // ERP-NULL-PART (G6)
@@ -8263,7 +8302,8 @@ app.put('/api/v1/orders/:id/items/:itemId', (req, res) => {
     { const nextItems = order.items.map((it, k) => (k === itemIdx ? { ...oldItem, ...req.body } : it)); const poL = poPartsDropRefusal(order, nextItems, db.orders || []); if (poL) return res.status(400).json(poL);
       const dupL = dupPartLinkRefusal(order, nextItems); if (dupL) return res.status(400).json(dupL); // v1.0001319 (validator 1319 round 2)
       const trL = poPartTermsRefusal(order, nextItems, db.orders || []); if (trL) return res.status(400).json(trL); // v1.0001320 (ERP-UPDATECOMP-COSTQTY)
-      const alL = allocPartClientRefusal(order, nextItems, db.orders || []); if (alL) return res.status(400).json(alL); } // v1.0001320 (ERP-ALLOC-RAISE-DRAIN, ERP-ALLOC-PART-REAWARD)
+      const alL = allocPartClientRefusal(order, nextItems, db.orders || []); if (alL) return res.status(400).json(alL); // v1.0001320 (ERP-ALLOC-RAISE-DRAIN, ERP-ALLOC-PART-REAWARD)
+      const miL = tradingMirrorPoRefusal(order, nextItems, db.orders || []); if (miL) return res.status(400).json(miL); } // v1.0001320 round 2 (ERP-UPDATECOMP-COSTQTY (a))
     const compKeepSnap = JSON.parse(JSON.stringify(order)); // ERP-COMPKEEP: the order before this request
     order.items[itemIdx] = { ...oldItem, ...req.body };
     ORDER_SAVE_KEEPS_ODD_QTY.add(order); // v1.0001319 (ERP-ITEMS-QTY-STORE1): a line's unchanged odd stored quantity stays as stored
@@ -12198,6 +12238,8 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 const item = order.items[ccItemIdx];
                 const ccComp = item.components?.find(c => c != null && c.id === payload.compId);
                 if (!ccComp) throw new Error("Component not found");
+                // v1.0001320 round 2 (ERP-ALLOC-PART-REAWARD): never on a real stock-allocation part (its PO is the stock order's)
+                { const r = allocPartActionRefusal(order, [ccComp], 'Cancel PO (cancel-component-po)', db.orders || []); if (r) { const e = new Error(r.error); e.errorAr = r.errorAr; throw e; } }
                 const cancelReason = (payload.reason || '').trim() || 'PO cancelled by user';
                 const isExtension = Boolean(payload.isExtension);
 
@@ -12219,6 +12261,11 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 // CX02: no RFP goes to a blacklisted supplier (blocked).
                 const blk = (db.suppliers || []).filter(s => rfpSupplierIds.includes(s.id) && s.isBlacklisted);
                 if (blk.length) throw new Error(`Cannot send RFP: supplier ${blk.map(s => s.name).join(', ')} is blacklisted`);
+                // v1.0001320 round 2 (ERP-ALLOC-PART-REAWARD, ERP-UPDATECOMP-COSTQTY (c)): no RFP on a real stock-allocation part or on a part
+                // past the offer stage (an issued PO): before, RFP_SENT on an ORDERED part let a rollback drop the PO
+                { const rfpParts = []; order.items.forEach(item => (item.components || []).forEach(comp => { if (comp != null && payload.components.includes(comp.id)) rfpParts.push(comp); }));
+                  const r1 = allocPartActionRefusal(order, rfpParts, 'Send RFP (send-rfp-batch)', db.orders || []); if (r1) { const e = new Error(r1.error); e.errorAr = r1.errorAr; throw e; }
+                  const r2 = rfpAwardStateRefusal(order, rfpParts, 'Send RFP (send-rfp-batch)'); if (r2) { const e = new Error(r2.error); e.errorAr = r2.errorAr; throw e; } }
 
                 let updatedCount = 0;
                 order.items.forEach(item => {
@@ -12240,6 +12287,11 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
             case 'award-tender-batch': {
                 const awardId = Math.random().toString(36).substring(2, 9);
                 if (!payload.components || !Array.isArray(payload.components)) throw new Error("components array required");
+                // v1.0001320 round 2 (ERP-ALLOC-PART-REAWARD, ERP-UPDATECOMP-COSTQTY (b)): no award on a real stock-allocation part or on a part past
+                // the offer stage: before, an ORDERED part got cost 999, supplier s2 and AWARDED, and a later issue-po-batch replaced its PO
+                { const awParts = []; order.items.forEach(item => (item.components || []).forEach(comp => { if (comp != null && payload.components.some(c => c && c.id === comp.id)) awParts.push(comp); }));
+                  const r1 = allocPartActionRefusal(order, awParts, 'Award tender (award-tender-batch)', db.orders || []); if (r1) { const e = new Error(r1.error); e.errorAr = r1.errorAr; throw e; }
+                  const r2 = rfpAwardStateRefusal(order, awParts, 'Award tender (award-tender-batch)'); if (r2) { const e = new Error(r2.error); e.errorAr = r2.errorAr; throw e; } }
 
                 let updatedCount = 0;
                 order.items.forEach(item => {
@@ -12349,6 +12401,10 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     });
                 });
 
+                // v1.0001320 round 2 (ERP-ALLOC-PART-REAWARD): a real stock-allocation part in the group is the stock order's PO, never cancelled here
+                { const linkedT = targets.filter(({ comp }) => comp.allocatedFromStockOrderId && isRealStockAllocation(order, comp, db.orders || []));
+                  if (linkedT.length && linkedT.length === targets.length) { const r = allocPartActionRefusal(order, linkedT.map(t => t.comp), 'Cancel PO batch (cancel-po-batch)', db.orders || []); { const e = new Error(r.error); e.errorAr = r.errorAr; throw e; } }
+                  if (linkedT.length) { const keepT = targets.filter(t => !linkedT.includes(t)); targets.length = 0; targets.push(...keepT); } }
                 if (targets.length === 0) throw new Error("No components found matching sendPoId");
 
                 // Check Case 1 vs Case 2: if any component has received items or payments
@@ -12402,6 +12458,11 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     if (item && comp) targets.push({ item, comp });
                 }
 
+                // v1.0001320 round 2 (ERP-ALLOC-PART-REAWARD): a real stock-allocation part is the stock order's PO: a named one is refused; in a
+                // PO group (sendPoId) it is left out and the order's own parts are amended (only allocation parts in the group: refused)
+                { const linkedT = targets.filter(({ comp }) => comp.allocatedFromStockOrderId && isRealStockAllocation(order, comp, db.orders || []));
+                  if (linkedT.length && (!payload.sendPoId || linkedT.length === targets.length)) { const r = allocPartActionRefusal(order, linkedT.map(t => t.comp), 'PO Extension & Amendment (amend-po-extension)', db.orders || []); { const e = new Error(r.error); e.errorAr = r.errorAr; throw e; } }
+                  if (linkedT.length) { const keepT = targets.filter(t => !linkedT.includes(t)); targets.length = 0; targets.push(...keepT); } }
                 if (targets.length === 0) {
                     throw new Error("No eligible components found for PO amendment extension");
                 }
@@ -12426,6 +12487,8 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 if (itemIdx === -1) throw new Error("Item not found");
                 const comp = order.items[itemIdx].components?.find(c => c != null && c.id === payload.componentId);
                 if (!comp) throw new Error("Component not found");
+                // v1.0001320 round 2 (ERP-ALLOC-PART-REAWARD): never on a real stock-allocation part (its PO is the stock order's)
+                { const r = allocPartActionRefusal(order, [comp], 'Revert PO to award (revert-po)', db.orders || []); if (r) { const e = new Error(r.error); e.errorAr = r.errorAr; throw e; } }
                 if (!['ORDERED', 'WAITING_CONTRACT_START', 'RUNNING_CONTRACT', 'RECEIVED', 'STOCKED', 'RESERVED'].includes(comp.status)) {
                     throw new Error("Component is not in a PO or received status");
                 }

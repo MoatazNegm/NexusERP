@@ -270,7 +270,8 @@ export const dupPartLinkRefusal = (storedOrder, newItems) => {
 // forward status) stay editable. Refused 400 in English and Arabic, nothing changed; the text names the way out: PO Extension & Amendment
 // (amend-po-extension) or Cancel PO on that part and a new award. Older data whose stored figures are odd passes when it sends them back
 // unchanged. Returns null or { error, errorAr }.
-const PO_TERM_FIELDS = [['quantity', 'quantity', 'الكمية'], ['unitCost', 'unit cost', 'سعر الوحدة'], ['taxPercent', 'tax percent', 'نسبة الضريبة'], ['supplierId', 'supplier', 'المورد']];
+// Round 2 (validator n3): the supplier name of an issued PO part is locked with the other terms (it is printed on the PO).
+const PO_TERM_FIELDS = [['quantity', 'quantity', 'الكمية'], ['unitCost', 'unit cost', 'سعر الوحدة'], ['taxPercent', 'tax percent', 'نسبة الضريبة'], ['supplierId', 'supplier', 'المورد'], ['supplierName', 'supplier name', 'اسم المورد']];
 const emptyV = (v) => v === undefined || v === null || v === '';
 const sameTerm = (a, b) => {
     if (emptyV(a) && emptyV(b)) return true;
@@ -306,7 +307,8 @@ export const poPartTermsRefusal = (storedOrder, newItems, orders) => {
 //      (200) and issue-po-batch then issued a new PO of this order on the linked part (200), a PO the rollback lock does not see;
 //  (b) its quantity may be raised by at most what the stock part still holds (the stock part's quantity now): before, a save raising it
 //      from 1 to 50 drained a stock part of 10 to 0 with 50 allocated, and a rollback then left the stock part at 50 / 0.
-// Lowering it stays allowed (the stock part gets the units back). Matching: the request part with the stored id (same line and place
+// Lowering it stays allowed (the stock part gets the units back). Round 2: a changed quantity must be a positive number (-5, 0, 'abc',
+// null refused), and the raises and lowerings of parts on one stock part in the same write are summed (net zero passes). Matching: the request part with the stored id (same line and place
 // first); a part held more than once is dupPartLinkRefusal's case. Older stored data passes when it sends the stored values back.
 // The text names the way out (Remove on that part gives its units back to the stock order; Allocate stock again takes what is left and
 // makes the rest a procurement part). Returns null or { error, errorAr }.
@@ -319,7 +321,7 @@ export const allocPartClientRefusal = (storedOrder, newItems, orders) => {
     const sentIdN = new Map();
     sent.forEach(c => { const k = partIdKey(c); if (k) sentIdN.set(k, (sentIdN.get(k) || 0) + 1); });
     const used = new Set();
-    const owned = [], raise = new Map(); // stock part key -> { so, sc, extra, parts }
+    const owned = [], raise = new Map(), badQty = []; // raise: stock part key -> { so, sc, extra, parts }
     storedPl.forEach((pl, s) => {
         const k = partIdKey(s);
         if (!k || !isRealStockAllocation(storedOrder, s, orders)) return;
@@ -331,8 +333,14 @@ export const allocPartClientRefusal = (storedOrder, newItems, orders) => {
         const c = sent[i];
         const ch = ALLOC_OWNED_FIELDS.filter(([f]) => (f === 'status' ? canonStatus(s[f]) !== canonStatus(c[f]) : String(s[f] ?? '') !== String(c[f] ?? '')));
         if (ch.length) owned.push({ s, ch: ch.map(([f, en]) => `${en} ${showV(s[f])} -> ${showV(c[f])}`) });
-        const oldQ = Number(s.quantity), newQ = Number(c.quantity);
-        if (Number.isFinite(newQ) && newQ > (Number.isFinite(oldQ) ? oldQ : 0)) {
+        if (sameTerm(s.quantity, c.quantity)) return; // quantity sent back as stored (older odd values pass unchanged)
+        // Round 2 (validator, ERP-ALLOC-RAISE-DRAIN): a changed quantity must be a positive number, as the line routes require. Before:
+        // -5, 0, 'abc' or null answered 200; the stock part then read 10 / 0 and another order could allocate the 10 again.
+        const newQ = (typeof c.quantity === 'number' || (typeof c.quantity === 'string' && c.quantity.trim() !== '')) ? Number(c.quantity) : NaN;
+        if (!(Number.isFinite(newQ) && newQ > 0)) { badQty.push({ s, v: c.quantity }); return; }
+        const oldQ = Number(s.quantity);
+        // Round 2 (validator n1): raises and lowerings on one stock part in the same save are summed (a net-zero move is accepted)
+        if (newQ !== (Number.isFinite(oldQ) ? oldQ : 0)) {
             const so = orders.find(o => o && o.id === s.allocatedFromStockOrderId);
             let sc = null;
             (so && Array.isArray(so.items) ? so.items : []).forEach(it => (it && Array.isArray(it.components) ? it.components : []).forEach(x => { if (!sc && isObjPart(x) && s.allocatedFromStockCompId && x.id === s.allocatedFromStockCompId) sc = x; }));
@@ -348,7 +356,7 @@ export const allocPartClientRefusal = (storedOrder, newItems, orders) => {
         r.free = free;
         return r.extra > free;
     });
-    if (!owned.length && !over.length) return null;
+    if (!owned.length && !over.length && !badQty.length) return null;
     const num = storedOrder.internalOrderNumber || storedOrder.customerReferenceNumber || storedOrder.id;
     const ref = (s) => s.allocatedFromStockOrderRef || s.allocatedFromStockOrderId;
     const en = [], ar = [];
@@ -357,11 +365,73 @@ export const allocPartClientRefusal = (storedOrder, newItems, orders) => {
         ar.push(`مكوّن مأخوذ من المخزون سيتغير فيه ما يملكه أمر المخزون (${owned.slice(0, 3).map(o => `${o.s.id} من أمر المخزون ${ref(o.s)}`).join('، ')}). حالة مكوّن التخصيص من المخزون ورقم أمر الشراء ومصدره تتبع أمر المخزون؛ لا يمكن لهذا الطلب ترسيته مرة أخرى أو إصدار أمر شراء خاص به عليه`);
     }
     if (over.length) {
-        en.push(`${over.map(r => `stock order ${ref(r.parts[0].s)} holds only ${r.free} more of ${r.parts[0].s.description || r.parts[0].s.id}, the change asks for ${r.extra} more (${r.parts.map(p => `${p.s.id}: ${showV(p.s.quantity)} -> ${showV(p.newQ)}`).join(', ')})`).join('; ')}. A stock-allocation part may be raised only by what its stock part still holds`);
-        ar.push(`${over.map(r => `أمر المخزون ${ref(r.parts[0].s)} لم يبق به إلا ${r.free} والتعديل يطلب ${r.extra} إضافية`).join('؛ ')}. لا تُزاد كمية مكوّن التخصيص من المخزون إلا بقدر ما بقي في مكوّن المخزون`);
+        // Round 2 (validator n2): the text says what is true when the free quantity cannot be read (a link that names no stock part, a
+        // rejected stock order)
+        const why = (r) => {
+            const s0 = r.parts[0].s, what = s0.description || s0.id, asks = `the change asks for ${r.extra} more (${r.parts.map(p => `${p.s.id}: ${showV(p.s.quantity)} -> ${showV(p.newQ)}`).join(', ')})`;
+            if (!r.so) return `the stock order ${ref(s0)} of ${what} is not found, so no free quantity can be read; ${asks}`;
+            if (canonStatus(r.so.status) === 'REJECTED') return `the stock order ${ref(s0)} of ${what} is rejected and gives nothing more; ${asks}`;
+            if (!r.sc) return `the stock link of ${what} names no stock part of stock order ${ref(s0)} (older data), so no free quantity can be read; ${asks}`;
+            return `stock order ${ref(s0)} holds only ${r.free} more of ${what}, ${asks}`;
+        };
+        const whyAr = (r) => {
+            const s0 = r.parts[0].s;
+            if (!r.so) return `أمر المخزون ${ref(s0)} غير موجود فلا يمكن معرفة الكمية المتاحة والتعديل يطلب ${r.extra} إضافية`;
+            if (canonStatus(r.so.status) === 'REJECTED') return `أمر المخزون ${ref(s0)} مرفوض ولا يعطي شيئاً والتعديل يطلب ${r.extra} إضافية`;
+            if (!r.sc) return `ربط المكوّن ${s0.id} لا يحدد مكوّن مخزون في أمر المخزون ${ref(s0)} (بيانات قديمة) فلا يمكن معرفة الكمية المتاحة والتعديل يطلب ${r.extra} إضافية`;
+            return `أمر المخزون ${ref(s0)} لم يبق به إلا ${r.free} والتعديل يطلب ${r.extra} إضافية`;
+        };
+        en.push(`${over.map(why).join('; ')}. A stock-allocation part may be raised only by what its stock part still holds`);
+        ar.push(`${over.map(whyAr).join('؛ ')}. لا تُزاد كمية مكوّن التخصيص من المخزون إلا بقدر ما بقي في مكوّن المخزون`);
+    }
+    if (badQty.length) {
+        en.push(`the quantity of ${badQty.length > 1 ? badQty.length + ' parts' : 'a part'} taken from stock must be a positive number: ${badQty.slice(0, 3).map(b => `${b.s.description || b.s.id} (from stock order ${ref(b.s)}: ${showV(b.s.quantity)} -> ${b.v === undefined ? 'missing' : JSON.stringify(b.v)})`).join('; ')}`);
+        ar.push(`كمية مكوّن مأخوذ من المخزون يجب أن تكون رقماً موجباً (${badQty.slice(0, 3).map(b => `${b.s.id}: ${b.v === undefined ? 'مفقودة' : JSON.stringify(b.v)}`).join('، ')})`);
     }
     return {
         error: `Refused: in order ${num} ${en.join('. Also ')}. Way out: Remove on that part (remove-component) gives its units back to the stock order; then Allocate stock again (it takes what the stock part still holds and makes the rest a procurement part to award and order), or lower the quantity. If your screen shows an older copy of this order, reload it and make your change again. Nothing was changed.`,
         errorAr: `مرفوض: في الطلب ${num} ${ar.join('. وأيضاً ')}. الحل: "حذف" على هذا المكوّن (remove-component) يعيد كمياته إلى أمر المخزون، ثم "تخصيص من المخزون" مرة أخرى (يأخذ ما بقي في مكوّن المخزون ويجعل الباقي مكوّن شراء للترسية والطلب)، أو خفّض الكمية. إذا كانت الشاشة تعرض نسخة أقدم من هذا الطلب، أعد تحميله ثم أعد التعديل. لم يتم تغيير أي شيء.`
+    };
+};
+
+// v1.0001320 round 2 (validator, ERP-ALLOC-PART-REAWARD, money): the Procurement actions that rewrite a part's PO (award-tender-batch,
+// send-rfp-batch, cancel-component-po, revert-po, amend-po-extension, cancel-po-batch) may not act on a part that holds a REAL stock
+// allocation (server-made link, isRealStockAllocation): its status, PO number and cost belong to the stock order's PO. Before: award set
+// cost 999 / supplier s2 / AWARDED, send-rfp set RFP_SENT, cancel and amend set PENDING_OFFER and cleared the PO number, revert-po set
+// AWARDED, all 200. Unlinked parts (no link, or a link that names nothing real) keep their flows. Returns null or { error, errorAr }.
+export const allocPartActionRefusal = (order, parts, actionLabel, orders) => {
+    const linked = (Array.isArray(parts) ? parts : []).filter(c => isObjPart(c) && c.allocatedFromStockOrderId && isRealStockAllocation(order, c, orders));
+    if (!linked.length) return null;
+    const ref = (c) => c.allocatedFromStockOrderRef || c.allocatedFromStockOrderId;
+    const many = linked.length > 1;
+    const list = linked.slice(0, 3).map(c => `${c.description || c.id} (id ${c.id}, from stock order ${ref(c)}${c.poNumber ? ', its PO ' + c.poNumber : ''})`).join(', ') + (linked.length > 3 ? ` and ${linked.length - 3} more` : '');
+    return {
+        error: `Refused: ${actionLabel} cannot act on ${list}: ${many ? 'these parts were' : 'this part was'} taken from a stock order, and ${many ? 'their' : 'its'} status, PO number and cost follow the stock order's PO. Way out: Remove on that part (remove-component) cancels the allocation and gives its units back to the stock order; then add a new part and run RFP / award / PO on it, or Allocate stock again. To change the PO itself, work on the stock order ${ref(linked[0])}. Nothing was changed.`,
+        errorAr: `مرفوض: لا يمكن تنفيذ ${actionLabel} على ${linked.slice(0, 3).map(c => `${c.id} من أمر المخزون ${ref(c)}`).join('، ')}: المكوّن مأخوذ من أمر مخزون، وحالته ورقم أمر الشراء وتكلفته تتبع أمر شراء أمر المخزون. الحل: "حذف" على هذا المكوّن (remove-component) يلغي التخصيص ويعيد كمياته إلى أمر المخزون، ثم أضف مكوّناً جديداً ونفّذ عليه طلب العروض أو الترسية أو أمر الشراء، أو خصّص من المخزون مرة أخرى. لتغيير أمر الشراء نفسه اعمل على أمر المخزون ${ref(linked[0])}. لم يتم تغيير أي شيء.`
+    };
+};
+
+// v1.0001320 round 2 (validator, ERP-UPDATECOMP-COSTQTY (b)/(c), money): send-rfp-batch and award-tender-batch act only on parts that
+// have no issued PO. Before: on an ORDERED part, award set cost 999, supplier s2 and AWARDED (a later issue-po-batch then put a new PO
+// number on it and the old PO left with no cancel record), send-rfp set RFP_SENT (a rollback then dropped the PO), both 200.
+// The screens send an RFP from PENDING_OFFER (or a running outsourcing contract without PO) and award from RFP_SENT; the server accepts
+// the pre-PO states NEW, PENDING_OFFER, RFP_SENT and AWARDED (re-award before a PO), a running outsourcing contract without PO number,
+// and an empty status. Every other state (ORDERED, received, stocked, reserved, depleted, cancelled, ...) is refused.
+// Returns null or { error, errorAr }.
+const RFP_AWARD_OK = ['', 'NEW', 'PENDING_OFFER', 'RFP_SENT', 'AWARDED'];
+export const rfpAwardStateRefusal = (order, parts, actionLabel) => {
+    const bad = (Array.isArray(parts) ? parts : []).filter(c => {
+        if (!isObjPart(c)) return false;
+        const st = canonStatus(c.status);
+        if (RFP_AWARD_OK.includes(st)) return false;
+        if (st === 'RUNNING_OUTSOURCING_CONTRACT' && !c.poNumber) return false;
+        return true;
+    });
+    if (!bad.length) return null;
+    const num = (order && (order.internalOrderNumber || order.customerReferenceNumber || order.id)) || '';
+    const list = bad.slice(0, 3).map(c => `${c.description || c.id} (id ${c.id}, ${c.status || 'no status'}${c.poNumber ? ', PO ' + c.poNumber : ''})`).join(', ') + (bad.length > 3 ? ` and ${bad.length - 3} more` : '');
+    return {
+        error: `Refused: ${actionLabel} on order ${num} cannot act on ${list}: ${bad.length > 1 ? 'these parts are' : 'this part is'} past the offer stage (a supplier PO is issued or the goods moved on). Quantity, unit cost, tax and supplier of an issued PO change only through the PO Extension & Amendment workflow (amend-po-extension); to buy from another supplier use Cancel PO on that part first (it goes back to Pending Offer), then send the RFP and award again. Nothing was changed.`,
+        errorAr: `مرفوض: لا يمكن تنفيذ ${actionLabel} في الطلب ${num} على ${bad.slice(0, 3).map(c => `${c.id} (${c.status || 'بدون حالة'}${c.poNumber ? '، ' + c.poNumber : ''})`).join('، ')}: المكوّن تجاوز مرحلة العروض (صدر له أمر شراء مورد أو تقدمت البضاعة). لا تتغير الكمية أو سعر الوحدة أو الضريبة أو المورد لأمر شراء صادر إلا عبر مسار تمديد وتعديل أمر الشراء؛ للشراء من مورد آخر ألغِ أمر الشراء على هذا المكوّن أولاً (يعود إلى انتظار العروض) ثم أرسل طلب العروض ورسِّ من جديد. لم يتم تغيير أي شيء.`
     };
 };
