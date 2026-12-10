@@ -12,7 +12,8 @@
 //  4. CnP accounts (list / create / edit / disable), payer and receiver lists, preview, CnP edit of a ledger row, positions and
 //     drill-down (analytics).
 import { cnpAccountList, cnpNameRefusal, normalizeCnpLines, planEntry, planPartyDestination, partySideOf, partyStoredLabel,
-  cnpOfEntry, computeCnpPositions, cnpEntriesOf, USER_LABEL_PREFIX } from './cnp.js';
+  cnpOfEntry, computeCnpPositions, cnpEntriesOf, USER_LABEL_PREFIX,
+  DIMENSION_KINDS, DIMENSION_LABELS, allDimensionValues, dimensionValues, kindOfValueId, isDimensionKind, computeCnpDimension, cnpDimensionEntries, lockedKindsOf } from './cnp.js';
 import { canonName, partyOfLedgerLabel } from './accountMoves.js';
 import { findMoneyAccount } from './moneyAccounts.js';
 import { computeOperationsLog } from './operationsLog.js';
@@ -198,7 +199,10 @@ export const registerCnpRoutes = (app, deps) => {
   app.get('/api/v1/finance/cnp-accounts', (req, res) => {
     const g = finGate(req, 'CnP'); if (g) return refuse(res, g, 403);
     const inc = ['1', 'true'].includes(String(req.query.includeInactive || ''));
-    return res.json({ accounts: accountsOf(getDb(req), inc) });
+    const db = getDb(req);
+    // R48: kinds=all adds every value of every analysis kind (3.1); without it the answer is exactly the R47 list
+    if (String(req.query.kinds || '') === 'all') return res.json({ accounts: accountsOf(db, inc), kinds: DIMENSION_KINDS.map((k) => ({ kind: k, label: DIMENSION_LABELS[k] })), values: allDimensionValues(db, { includeInactive: inc }) });
+    return res.json({ accounts: accountsOf(db, inc) });
   });
   app.post('/api/v1/finance/cnp-accounts', (req, res) => {
     const g = finGate(req, 'CnP'); if (g) return refuse(res, g, 403);
@@ -403,28 +407,29 @@ export const registerCnpRoutes = (app, deps) => {
     // lines chose where the money went); the screen offers no Edit CnP on it and the server now refuses it too
     if (row.cnpEntryId) return refuse(res, R('this row is part of a customer or supplier party entry; its CnP lines chose where the money went and cannot be changed afterwards.', 'هذا القيد جزء من قيد عميل أو مورد؛ بنوده حددت وجهة المال ولا تُغيَّر بعد ذلك.'));
     const old = cnpOfEntry(row, ordersById, ev);
-    let lines;
-    if (partyRow(row)) {
-      // the order / project / wallet lines of a customer or supplier row say where its money went: they stay as they are
-      const kindOf = (cid) => { const a = accounts.find((x) => x.id === cid); return a ? a.kind : (/^(ORDER|PROJECT|PARTY):/.test(cid) ? cid.split(':')[0] : 'CUSTOM'); };
-      const fixed = old.lines.filter((l) => kindOf(l.cnpId) !== 'CUSTOM');
-      const sent = arr(b.cnp);
-      const sentFixed = sent.filter((l) => isObj(l) && kindOf(String(l.cnpId)) !== 'CUSTOM').map((l) => String(l.cnpId)).sort();
-      if (JSON.stringify(sentFixed) !== JSON.stringify(fixed.map((l) => l.cnpId).sort())) return refuse(res, R('the order, project and wallet lines of a customer or supplier entry say where its money went; they cannot be added, removed or changed here.', 'بنود الأوامر والمشروعات والمحافظ في قيد العميل أو المورد تبيّن وجهة ماله؛ لا تُضاف أو تُحذف أو تُغيَّر هنا.'));
-      const fixedSum = r2(fixed.reduce((t, l) => t + l.amount, 0));
-      const room = r2(amount - fixedSum);
-      const customs = sent.filter((l) => isObj(l) && kindOf(String(l.cnpId)) === 'CUSTOM');
-      // fix1: disabled accounts stay in the list so a disabled one is refused by its name ("the CnP account Transport is disabled")
-      const nl = customs.length ? normalizeCnpLines(customs, room > 0 ? room : 0.01, accounts.filter((a) => a.kind === 'CUSTOM')) : { ok: true, lines: [] };
-      if (!nl.ok) return refuse(res, nl.refusal);
-      // pct of the CnP lines are of the whole entry amount
-      lines = [...fixed, ...nl.lines.map((l) => ({ cnpId: l.cnpId, amount: l.amount, pct: amount > 0 ? r2(l.amount / amount * 100) : 0 }))];
-      if (r2(lines.reduce((t, l) => t + l.amount, 0)) > amount + 0.004) return refuse(res, R(`the CnP lines add up to more than the entry amount ${amount.toFixed(2)} L.E.`, `مجموع البنود أكبر من مبلغ القيد ${amount.toFixed(2)} ج.م.`));
-    } else {
-      const nl = normalizeCnpLines(arr(b.cnp), amount, accounts); // fix1: a disabled account is refused by its name
-      if (!nl.ok) return refuse(res, nl.refusal);
-      lines = nl.lines;
+    // R48-D2: the kinds the entry's document fixes (customer who paid, order, project, wallet, cash box / bank, ledger account, tax,
+    // user) are locked: a line of a locked kind is accepted only as that same automatic value (passed through, unchanged); any other
+    // value of a locked kind is refused. Manual lines of the other kinds are checked per kind (R48-D1: each kind up to the amount).
+    const lk = lockedKindsOf(db, row, ev);
+    const sent = arr(b.cnp);
+    const manual = [];
+    for (const l of sent) {
+      if (!isObj(l)) { manual.push(l); continue; }
+      const k = kindOfValueId(txt(l.cnpId));
+      if (!lk.locked.has(k)) { manual.push(l); continue; }
+      if (lk.tags.some((x) => x.id === txt(l.cnpId) && x.source !== 'manual')) continue; // the entry's own automatic value: unchanged
+      const fact = lk.tags.filter((x) => x.kind === k && x.source !== 'manual').map((x) => x.name || x.id).join(', ');
+      const lb = DIMENSION_LABELS[k] || T(k, k);
+      return refuse(res, R(`the ${lb.en} of this entry comes from its document (${fact}) and is fixed in CnP. Correct it with the money action (void the payment, reverse or correct the entry), not here; you can still add lines of other kinds.`,
+        `${lb.ar} في هذا القيد يأتي من مستنده (${fact}) وهو ثابت في التكلفة والربح. صححه بإجراء المال (إلغاء الدفعة أو عكس القيد أو تصحيحه) وليس هنا؛ يمكنك إضافة بنود من أنواع أخرى.`));
     }
+    // R47 lines that said where the money of a customer / supplier row went (order / project / wallet) stay stored with the row
+    const fixedKinds = ['ORDER', 'PROJECT', 'WALLET'];
+    const fixed = partyRow(row) ? old.lines.filter((l) => fixedKinds.includes(kindOfValueId(l.cnpId)) && lk.locked.has(kindOfValueId(l.cnpId))) : [];
+    const valueAccounts = [...accounts, ...['CUSTOMER', 'SUPPLIER', 'MONEY', 'LEDGER', 'TAX', 'USER'].flatMap((k) => dimensionValues(db, k, { includeInactive: true }))];
+    const nl = normalizeCnpLines(manual, amount, valueAccounts); // fix1: a disabled account is refused by its name
+    if (!nl.ok) return refuse(res, nl.refusal);
+    const lines = [...fixed, ...nl.lines.filter((l) => !fixed.some((f) => f.cnpId === l.cnpId))];
     const fmtL = (ls) => (ls.length ? ls.map((l) => `${l.cnpId} ${Number(l.amount).toFixed(2)}`).join(', ') : 'none');
     const now = new Date().toISOString();
     const oldTxt = `${old.nature || '-'} [${fmtL(old.lines)}]${old.derived ? ' (derived)' : ''}`, newTxt = `${b.nature} [${fmtL(lines)}]`;
@@ -446,7 +451,17 @@ export const registerCnpRoutes = (app, deps) => {
     const db = getDb(req);
     const rg = rangeOf(req);
     if ((req.query.from && !rg.from) || (req.query.to && !rg.to)) return refuse(res, T('Refused: dates are YYYY-MM-DD.', 'مرفوض: التواريخ بصيغة YYYY-MM-DD.'));
-    return res.json(computeCnpPositions(db, { ...rg, asoLeftOut: asoLeftOutOf(db), includeInactive: ['1', 'true'].includes(String(req.query.includeInactive || '')) }));
+    const incl = ['1', 'true'].includes(String(req.query.includeInactive || ''));
+    // R48 (3.5): kind = one analysis kind (rows per value, its Unallocated, Total, reconcile line), slice = only entries tagged with a
+    // value of another kind, includeZero = every value of the kind (paged by 200, q = search). Without kind: the R47 answer, unchanged.
+    if (req.query.kind !== undefined) {
+      const kind = txt(req.query.kind).toUpperCase();
+      if (!isDimensionKind(kind)) return refuse(res, T(`Refused: the analysis kind "${txt(req.query.kind)}" is not one of ${DIMENSION_KINDS.join(', ')}. Pick one of the kinds in the list.`, `مرفوض: نوع التحليل "${txt(req.query.kind)}" ليس من الأنواع المعروفة. اختر نوعاً من القائمة.`));
+      const slice = txt(req.query.slice);
+      if (slice && kindOfValueId(slice) === kind) return refuse(res, T('Refused: the slice must be a value of another kind than the one the table groups by. Pick a value of another kind, or no slice.', 'مرفوض: التصفية يجب أن تكون قيمة من نوع آخر غير نوع الجدول. اختر قيمة من نوع آخر أو بدون تصفية.'));
+      return res.json(computeCnpDimension(db, { ...rg, kind, slice, includeZero: ['1', 'true'].includes(String(req.query.includeZero || '')), q: txt(req.query.q), page: req.query.page, includeInactive: incl, isAr: String(req.query.lang || '') === 'ar', asoLeftOut: asoLeftOutOf(db) }));
+    }
+    return res.json(computeCnpPositions(db, { ...rg, asoLeftOut: asoLeftOutOf(db), includeInactive: incl }));
   });
   app.get('/api/v1/finance/cnp/entries', (req, res) => {
     const g = finGate(req, 'CnP'); if (g) return refuse(res, g, 403);
@@ -454,6 +469,11 @@ export const registerCnpRoutes = (app, deps) => {
     const rg = rangeOf(req);
     const cnpId = txt(req.query.cnpId);
     if (!cnpId) return refuse(res, T('Refused: cnpId is required.', 'مرفوض: حساب التكلفة والربح مطلوب.'));
+    if (req.query.kind !== undefined) { // R48 drill-down of one value of a kind (money account, counter account, all tags)
+      const kind = txt(req.query.kind).toUpperCase();
+      if (!isDimensionKind(kind)) return refuse(res, T(`Refused: the analysis kind "${txt(req.query.kind)}" is not one of ${DIMENSION_KINDS.join(', ')}. Pick one of the kinds in the list.`, `مرفوض: نوع التحليل "${txt(req.query.kind)}" ليس من الأنواع المعروفة. اختر نوعاً من القائمة.`));
+      return res.json(cnpDimensionEntries(db, { ...rg, kind, cnpId, slice: txt(req.query.slice), asoLeftOut: asoLeftOutOf(db) }));
+    }
     return res.json({ rows: cnpEntriesOf(db, { ...rg, cnpId, asoLeftOut: asoLeftOutOf(db) }) });
   });
 };

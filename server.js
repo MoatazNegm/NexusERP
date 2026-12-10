@@ -45,7 +45,7 @@ import multer from 'multer';
 import { isMarginBreach } from './shared/margin.js';
 import { registerAccountMoveGuards } from './shared/accountMovesRoutes.js'; // R46: money moves between accounts
 import { registerCnpRoutes } from './shared/cnpRoutes.js'; // R47: CnP (Cost & Profit) accounts
-import { cnpOfEntry, cnpAccountList, normalizeCnpLines } from './shared/cnp.js'; // R47: reverse / correct carry the CnP
+import { cnpOfEntry, cnpAccountList, normalizeCnpLines, cnpAutoOfRow, cnpAutoOfSupplierRecord, cnpAutoCopyOf } from './shared/cnp.js'; // R47: reverse / correct carry the CnP; R48: automatic analysis tags
 import { poDueLE } from './shared/accountMoves.js'; // R47 A2: what a PO still owes (party entry order fill)
 import { ORDER_CANCEL_ROLES, ROLLBACK_TO_LOGGED_DENIED, rollbackToLoggedStateRefusal, rollbackToLoggedPoRefusal, poPartsDropRefusal, dupPartLinkRefusal, poPartTermsRefusal, allocPartClientRefusal, isRealStockAllocation, allocPartActionRefusal, rfpAwardStateRefusal, issuedPoPartsOf } from './shared/orderPermissions.js';
 import { mergeBackgroundChanges } from './shared/backgroundMerge.js';
@@ -6525,6 +6525,7 @@ const addToCollection = (col) => (req, res) => {
     // v1.0001238: the create path stores every sensitive field encrypted, like PUT and restore (it used to store Gemini/OpenAI/mail in plain).
     if (col === 'settings') newItem = encryptSettings(newItem);
     if (col === 'ledger' && req.cnpStamp) Object.assign(newItem, req.cnpStamp); // R47: CnP stamp (shared/cnpRoutes.js)
+    if (col === 'ledger') cnpAutoStamp(db, newItem); // R48: automatic analysis tags of the document (analysis only, no booking change)
     db[col].push(newItem);
     if (writeDb(db, getDbPath(req))) {
         if (col === 'users' || col === 'userGroups') {
@@ -7549,6 +7550,11 @@ app.post('/api/v1/customers/merge', (req, res) => {
 // transfer between accounts is logged in db.ledger (transfers are type TRANSFER and net zero in cash totals).
 const SELF_WALLET_KEY = '(General Advance / Future Orders)';
 const acctLabel = (customerName, kind, ref) => kind === 'ORDER' ? `Customer ${customerName} / PO ${ref}` : kind === 'PROJECT' ? `Customer ${customerName} / Project ${ref}` : `Customer ${customerName} / Self`;
+// R48 (design erp-cnp-r48-design.md 3.3): the automatic analysis tags of a money document (customer, supplier, order, project, wallet,
+// cash box / bank, ledger account, tax, user), stamped once when the row is written (cnpAuto); never changes a booking, and a failure
+// only leaves the row untagged (it is then derived when read).
+const cnpAutoStamp = (db, row, hint) => { try { const s = row ? cnpAutoOfRow(db, row, hint) : null; if (s) row.cnpAuto = s; } catch (e) { console.error('[CnP R48] tags not stamped:', e && e.message); } };
+const cnpAutoStampSp = (db, rec) => { try { const s = rec ? cnpAutoOfSupplierRecord(db, rec) : null; if (s) rec.cnpAuto = s; } catch (e) { console.error('[CnP R48] tags not stamped:', e && e.message); } };
 const ledgerPush = (db, e, user) => {
     if (!db.ledger) db.ledger = [];
     db.ledger.push({ id: `led_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`, date: new Date().toISOString(), user, ...e });
@@ -8013,6 +8019,7 @@ app.post('/api/v1/customers/:id/advance-payment', (req, res) => {
         });
         if (maAd) db.ledger[db.ledger.length - 1].moneyAccount = maAd.id; // R36 B3: received into this cash box / bank
         if (req.cnpStamp) Object.assign(db.ledger[db.ledger.length - 1], req.cnpStamp); // R47: CnP stamp (shared/cnpRoutes.js)
+        cnpAutoStamp(db, db.ledger[db.ledger.length - 1], 'customerAdvance'); // R48: automatic analysis tags
 
         writeDb(db, getDbPath(req));
         return res.json(computeCustomerWallet(customer, db.orders || [], db.supplierPayments || [], db));
@@ -8055,6 +8062,7 @@ app.post('/api/v1/customers/:id/refund', (req, res) => {
         ledgerPush(db, { type: 'REFUND', amount: amt, description: `Customer Refund: ${customer.name}${ord ? ` - PO ${ord.internalOrderNumber}` : ''} - ${memo || 'Refund of general wallet credit'}`, category: 'Customer Refunds', fromAccount: acctLabel(customer.name, 'SELF', 'Self'), toAccount: 'Bank Account', customerName: customer.name, orderId: ord ? ord.id : undefined, poNumber: ord ? ord.internalOrderNumber : undefined }, user);
         if (maCr && db.ledger && db.ledger.length) db.ledger[db.ledger.length - 1].moneyAccount = maCr.id; // R36 B3: paid out of this cash box / bank
         if (req.cnpStamp && db.ledger && db.ledger.length) Object.assign(db.ledger[db.ledger.length - 1], req.cnpStamp); // R47: CnP stamp
+        if (db.ledger && db.ledger.length) cnpAutoStamp(db, db.ledger[db.ledger.length - 1], 'customerRefund'); // R48: automatic analysis tags
         writeDb(db, getDbPath(req));
         return res.json(computeCustomerWallet(customer, db.orders || [], db.supplierPayments || [], db));
     } catch (err) {
@@ -8122,6 +8130,7 @@ app.post('/api/v1/supplierRefunds', (req, res) => {
             if (lrB2 && lrB2.category === 'Supplier Refund') { lrB2.correctionOfSupplierPayment = corrPayB2.id; lrB2.description = `Supplier correction ${supplier.name} - payment ${corrPayB2.memo || corrPayB2.id} - ${reasonB2}`; }
         }
         if (req.cnpStamp) { const lrC = (db.ledger || [])[(db.ledger || []).length - 1]; if (lrC && lrC.category === 'Supplier Refund') { Object.assign(lrC, req.cnpStamp); rec.cnpLedgerId = lrC.id; } } // R47: CnP stamp
+        cnpAutoStampSp(db, rec); // R48: automatic analysis tags (on the record the operations log reads)
         writeDb(db, getDbPath(req));
         return res.status(201).json(rec);
     } catch (err) {
@@ -8164,6 +8173,7 @@ const writeLedgerReversal = (db, orig, reason, user, nowIso) => {
     { const cR47 = cnpOfEntry(orig, new Map((db.orders || []).map(o => [o.id, o])));
       if (cR47.nature) { rev.nature = cR47.nature; rev.cnp = cR47.lines.map(l => ({ ...l })); rev.cnpVersion = 1; }
       if (orig.receiver) rev.payer = orig.receiver; if (orig.payer) rev.receiver = orig.payer; }
+    { const caR48 = cnpAutoCopyOf(db, orig); if (caR48) rev.cnpAuto = caR48; } // R48: the reversal carries the original's automatic tags (nets to zero)
     orig.reversedBy = rev.id; orig.reversedAt = nowIso; orig.reversedByUser = user; orig.reversalReason = reason;
     orig.logs = Array.isArray(orig.logs) ? orig.logs : [];
     orig.logs.push({ timestamp: nowIso, user, message: `Reversed by ledger row ${rev.id}. Reason: ${reason}` });
@@ -8228,6 +8238,7 @@ app.post('/api/v1/ledger/:id/correct', (req, res) => {
         if (maCorrR39) ne.moneyAccount = maCorrR39.id; else if (origMaR39 && origMaR39.active !== false) ne.moneyAccount = origMaR39.id;
         if (cnpR47) { ne.nature = cnpR47.nature; ne.cnp = cnpR47.cnp; ne.cnpVersion = 1; if (pc.orig.payer) ne.payer = pc.orig.payer; if (pc.orig.receiver) ne.receiver = pc.orig.receiver; }
         pc.orig.correctedBy = ne.id;
+        cnpAutoStamp(db, ne); // R48: the corrected entry's own automatic tags
         db.ledger.push(ne);
         if (!writeDb(db, getDbPath(req))) return res.status(503).json({ error: 'Refused: the database cannot be written now (read-only); nothing was corrected.' });
         return res.status(201).json({ original: pc.orig, reversal: rev, correction: ne });
@@ -13665,6 +13676,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     const walletLE = fromWalletAmt > 0 ? Math.round((walletUsedLE || fromWalletAmt * fxP) * 100) / 100 : 0;
                     const cashLE = fromWalletAmt > 0 ? Math.round((payAmt * fxP - walletLE) * 100) / 100 : Math.round(cashAmt * fxP * 100) / 100;
                     if (cashAmt > 0 && cashLE > 0.004) ledgerPush(db, { ...(maRp ? { moneyAccount: maRp.id } : {}), type: 'ADDITION', amount: cashLE, description: `Customer Payment: ${order.customerName} - PO ${order.internalOrderNumber} - ${payload.memo || 'Regular payment'}`, category: 'Customer Payment', fromAccount: poAcct, toAccount: 'Bank Account', customerName: order.customerName, orderId: order.id, poNumber: order.internalOrderNumber, receiptNumber, payId: paymentEntry.payId }, user);
+                    if (cashAmt > 0 && cashLE > 0.004) cnpAutoStamp(db, db.ledger[db.ledger.length - 1], 'customerPayment'); // R48: automatic analysis tags of the cash row
                     if (fromWalletAmt > 0) ledgerPush(db, { type: 'TRANSFER', amount: walletLE, description: `Wallet applied to PO ${order.internalOrderNumber}`, category: 'Account Transfer', fromAccount: acctLabel(order.customerName, 'SELF', 'Self'), toAccount: poAcct, customerName: order.customerName, orderId: order.id, poNumber: order.internalOrderNumber, receiptNumber, payId: paymentEntry.payId }, user);
                     // crit A: on an order in another currency a pay-from-wallet keeps the exact L.E. it booked (wallet TRANSFER + cash ADDITION)
                     // in amountLE (the exact-L.E. rule of shared/orderMoney.js), so Cash / Bank moves by the booked cash part only (3.25 USD at 30.7 moved it by -0.01).
@@ -16573,6 +16585,7 @@ app.post('/api/v1/supplierPayments', (req, res) => {
         };
         if (req.cnpStamp) Object.assign(ledgerEntry, req.cnpStamp); // R47: CnP stamp (shared/cnpRoutes.js)
         db.ledger.push(ledgerEntry);
+        cnpAutoStampSp(db, paymentRecord); // R48: automatic analysis tags (supplier, cash box / bank; orders follow the allocations when read)
 
         writeDb(db, getDbPath(req));
 

@@ -1,0 +1,272 @@
+[
+  {
+    "step_number": "1",
+    "description": "[FB3320 Receive Payment] Area: Finance > CnP API (GET /api/v1/finance/cnp/positions and /entries with kind, slice, includeZero, q; GET /api/v1/finance/cnp-accounts?kinds=all; PUT /api/v1/finance/cnp/entries/:ledgerId) and the money routes of other tabs (Orders > Receive Payment and Void, Customers > advance and refund, Suppliers > payment, allocate, refund, Ledger > new entry, Reverse, Correct, Tax Clearances > Record Tax Payment). Version: v1.0001322 or later (design agent-briefs/erp-cnp-r48-design.md 3.3-3.5, R48-D2, D4, D5). Analysis only: the money bookings, wallets, AR / AP and the operations log are unchanged. Common data: one private test server with made-up data only (scripts/cnp-r48/seed.mjs: Main Cash, Bank A, Settings ledger accounts Office Rent / Fuel / Utilities / Misc Income, customers Alpha Co and Beta Ltd, suppliers Supplier One and Supplier Two, users mu_fin (finance), mu_mgmt (management), mu_sales (sales), ali; orders PO-101 (Alpha Co, project Tower), PO-102 (Alpha Co), PO-201 (Beta Ltd, project Mall); custom CnP accounts Transport, Marketing), Turso off, no Dropbox, no mail, loopback only; requests as mu_fin unless the step names another user. The steps run in this order on the same data. Run the automated form with: NODE=<node> scripts/cnp-r48/run-private.sh 8610 (runs scripts/cnp-r48/wpb.mjs; expected TOTAL 30 PASS 30 FAIL 0; on v1.0001321 the same script passes only the 3 role / R47-shape checks: the gaps of design table 2.1). Orders > PO-101 > Receive Payment 1,000.00 into Bank A. Read the new cash ledger row.",
+    "success_symptom": "200; the row carries cnpAuto tags CUSTOMER:cu1, ORDER:o1, PROJECT:cu1:Tower, MONEY:ma_bank (the customer who paid, the order, its project, the bank). The order payment and the ledger booking are the same as on v1.0001321 apart from cnpAuto.",
+    "points": 1,
+    "record": [
+      "status"
+    ]
+  },
+  {
+    "step_number": "2",
+    "description": "[FB3320 Receive Payment] Area: Finance > CnP API (GET /api/v1/finance/cnp/positions and /entries with kind, slice, includeZero, q; GET /api/v1/finance/cnp-accounts?kinds=all; PUT /api/v1/finance/cnp/entries/:ledgerId) and the money routes of other tabs (Orders > Receive Payment and Void, Customers > advance and refund, Suppliers > payment, allocate, refund, Ledger > new entry, Reverse, Correct, Tax Clearances > Record Tax Payment). Version: v1.0001322 or later (design agent-briefs/erp-cnp-r48-design.md 3.3-3.5, R48-D2, D4, D5). Analysis only: the money bookings, wallets, AR / AP and the operations log are unchanged. Common data: one private test server with made-up data only (scripts/cnp-r48/seed.mjs: Main Cash, Bank A, Settings ledger accounts Office Rent / Fuel / Utilities / Misc Income, customers Alpha Co and Beta Ltd, suppliers Supplier One and Supplier Two, users mu_fin (finance), mu_mgmt (management), mu_sales (sales), ali; orders PO-101 (Alpha Co, project Tower), PO-102 (Alpha Co), PO-201 (Beta Ltd, project Mall); custom CnP accounts Transport, Marketing), Turso off, no Dropbox, no mail, loopback only; requests as mu_fin unless the step names another user. The steps run in this order on the same data. Run the automated form with: NODE=<node> scripts/cnp-r48/run-private.sh 8610 (runs scripts/cnp-r48/wpb.mjs; expected TOTAL 30 PASS 30 FAIL 0; on v1.0001321 the same script passes only the 3 role / R47-shape checks: the gaps of design table 2.1). Finance > CnP, kinds Customers, Orders (POs), Projects, Cash boxes and banks.",
+    "success_symptom": "Alpha Co 1,000.00, PO-101 1,000.00, Alpha Co / Project Tower 1,000.00, Bank A 1,000.00 income (v1.0001321: the payment showed only under its derived order).",
+    "points": 1,
+    "record": [
+      "status"
+    ]
+  },
+  {
+    "step_number": "3",
+    "description": "[FB3320 Receive Payment] Area: Finance > CnP API (GET /api/v1/finance/cnp/positions and /entries with kind, slice, includeZero, q; GET /api/v1/finance/cnp-accounts?kinds=all; PUT /api/v1/finance/cnp/entries/:ledgerId) and the money routes of other tabs (Orders > Receive Payment and Void, Customers > advance and refund, Suppliers > payment, allocate, refund, Ledger > new entry, Reverse, Correct, Tax Clearances > Record Tax Payment). Version: v1.0001322 or later (design agent-briefs/erp-cnp-r48-design.md 3.3-3.5, R48-D2, D4, D5). Analysis only: the money bookings, wallets, AR / AP and the operations log are unchanged. Common data: one private test server with made-up data only (scripts/cnp-r48/seed.mjs: Main Cash, Bank A, Settings ledger accounts Office Rent / Fuel / Utilities / Misc Income, customers Alpha Co and Beta Ltd, suppliers Supplier One and Supplier Two, users mu_fin (finance), mu_mgmt (management), mu_sales (sales), ali; orders PO-101 (Alpha Co, project Tower), PO-102 (Alpha Co), PO-201 (Beta Ltd, project Mall); custom CnP accounts Transport, Marketing), Turso off, no Dropbox, no mail, loopback only; requests as mu_fin unless the step names another user. The steps run in this order on the same data. Run the automated form with: NODE=<node> scripts/cnp-r48/run-private.sh 8610 (runs scripts/cnp-r48/wpb.mjs; expected TOTAL 30 PASS 30 FAIL 0; on v1.0001321 the same script passes only the 3 role / R47-shape checks: the gaps of design table 2.1). Open the drill-down of Bank A.",
+    "success_symptom": "One row: ledger id of the payment row, money account Bank A, counter account Alpha Co, order PO-101, project Tower, 4 automatic (locked) tags.",
+    "points": 1,
+    "record": [
+      "status"
+    ]
+  },
+  {
+    "step_number": "4",
+    "description": "[FB3320 Receive Payment] Area: Finance > CnP API (GET /api/v1/finance/cnp/positions and /entries with kind, slice, includeZero, q; GET /api/v1/finance/cnp-accounts?kinds=all; PUT /api/v1/finance/cnp/entries/:ledgerId) and the money routes of other tabs (Orders > Receive Payment and Void, Customers > advance and refund, Suppliers > payment, allocate, refund, Ledger > new entry, Reverse, Correct, Tax Clearances > Record Tax Payment). Version: v1.0001322 or later (design agent-briefs/erp-cnp-r48-design.md 3.3-3.5, R48-D2, D4, D5). Analysis only: the money bookings, wallets, AR / AP and the operations log are unchanged. Common data: one private test server with made-up data only (scripts/cnp-r48/seed.mjs: Main Cash, Bank A, Settings ledger accounts Office Rent / Fuel / Utilities / Misc Income, customers Alpha Co and Beta Ltd, suppliers Supplier One and Supplier Two, users mu_fin (finance), mu_mgmt (management), mu_sales (sales), ali; orders PO-101 (Alpha Co, project Tower), PO-102 (Alpha Co), PO-201 (Beta Ltd, project Mall); custom CnP accounts Transport, Marketing), Turso off, no Dropbox, no mail, loopback only; requests as mu_fin unless the step names another user. The steps run in this order on the same data. Run the automated form with: NODE=<node> scripts/cnp-r48/run-private.sh 8610 (runs scripts/cnp-r48/wpb.mjs; expected TOTAL 30 PASS 30 FAIL 0; on v1.0001321 the same script passes only the 3 role / R47-shape checks: the gaps of design table 2.1). Read the reconcile line of kind Customers.",
+    "success_symptom": "Total income 1,000.00 equals the operations log's counted money in; the line says equal.",
+    "points": 1,
+    "record": [
+      "status"
+    ]
+  },
+  {
+    "step_number": "5",
+    "description": "[FB3321 advances and refund] Area: Finance > CnP API (GET /api/v1/finance/cnp/positions and /entries with kind, slice, includeZero, q; GET /api/v1/finance/cnp-accounts?kinds=all; PUT /api/v1/finance/cnp/entries/:ledgerId) and the money routes of other tabs (Orders > Receive Payment and Void, Customers > advance and refund, Suppliers > payment, allocate, refund, Ledger > new entry, Reverse, Correct, Tax Clearances > Record Tax Payment). Version: v1.0001322 or later (design agent-briefs/erp-cnp-r48-design.md 3.3-3.5, R48-D2, D4, D5). Analysis only: the money bookings, wallets, AR / AP and the operations log are unchanged. Common data: one private test server with made-up data only (scripts/cnp-r48/seed.mjs: Main Cash, Bank A, Settings ledger accounts Office Rent / Fuel / Utilities / Misc Income, customers Alpha Co and Beta Ltd, suppliers Supplier One and Supplier Two, users mu_fin (finance), mu_mgmt (management), mu_sales (sales), ali; orders PO-101 (Alpha Co, project Tower), PO-102 (Alpha Co), PO-201 (Beta Ltd, project Mall); custom CnP accounts Transport, Marketing), Turso off, no Dropbox, no mail, loopback only; requests as mu_fin unless the step names another user. The steps run in this order on the same data. Run the automated form with: NODE=<node> scripts/cnp-r48/run-private.sh 8610 (runs scripts/cnp-r48/wpb.mjs; expected TOTAL 30 PASS 30 FAIL 0; on v1.0001321 the same script passes only the 3 role / R47-shape checks: the gaps of design table 2.1). Customers > Alpha Co > advance 500.00 to project Tower into Main Cash.",
+    "success_symptom": "Stamp CUSTOMER:cu1, PROJECT:cu1:Tower, MONEY:ma_cash.",
+    "points": 1,
+    "record": [
+      "status"
+    ]
+  },
+  {
+    "step_number": "6",
+    "description": "[FB3321 advances and refund] Area: Finance > CnP API (GET /api/v1/finance/cnp/positions and /entries with kind, slice, includeZero, q; GET /api/v1/finance/cnp-accounts?kinds=all; PUT /api/v1/finance/cnp/entries/:ledgerId) and the money routes of other tabs (Orders > Receive Payment and Void, Customers > advance and refund, Suppliers > payment, allocate, refund, Ledger > new entry, Reverse, Correct, Tax Clearances > Record Tax Payment). Version: v1.0001322 or later (design agent-briefs/erp-cnp-r48-design.md 3.3-3.5, R48-D2, D4, D5). Analysis only: the money bookings, wallets, AR / AP and the operations log are unchanged. Common data: one private test server with made-up data only (scripts/cnp-r48/seed.mjs: Main Cash, Bank A, Settings ledger accounts Office Rent / Fuel / Utilities / Misc Income, customers Alpha Co and Beta Ltd, suppliers Supplier One and Supplier Two, users mu_fin (finance), mu_mgmt (management), mu_sales (sales), ali; orders PO-101 (Alpha Co, project Tower), PO-102 (Alpha Co), PO-201 (Beta Ltd, project Mall); custom CnP accounts Transport, Marketing), Turso off, no Dropbox, no mail, loopback only; requests as mu_fin unless the step names another user. The steps run in this order on the same data. Run the automated form with: NODE=<node> scripts/cnp-r48/run-private.sh 8610 (runs scripts/cnp-r48/wpb.mjs; expected TOTAL 30 PASS 30 FAIL 0; on v1.0001321 the same script passes only the 3 role / R47-shape checks: the gaps of design table 2.1). Customers > Beta Ltd > advance 250.00 with no project into Main Cash.",
+    "success_symptom": "Stamp CUSTOMER:cu2, PARTY:customer:cu2 (Beta Ltd general wallet), MONEY:ma_cash.",
+    "points": 1,
+    "record": [
+      "status"
+    ]
+  },
+  {
+    "step_number": "7",
+    "description": "[FB3321 advances and refund] Area: Finance > CnP API (GET /api/v1/finance/cnp/positions and /entries with kind, slice, includeZero, q; GET /api/v1/finance/cnp-accounts?kinds=all; PUT /api/v1/finance/cnp/entries/:ledgerId) and the money routes of other tabs (Orders > Receive Payment and Void, Customers > advance and refund, Suppliers > payment, allocate, refund, Ledger > new entry, Reverse, Correct, Tax Clearances > Record Tax Payment). Version: v1.0001322 or later (design agent-briefs/erp-cnp-r48-design.md 3.3-3.5, R48-D2, D4, D5). Analysis only: the money bookings, wallets, AR / AP and the operations log are unchanged. Common data: one private test server with made-up data only (scripts/cnp-r48/seed.mjs: Main Cash, Bank A, Settings ledger accounts Office Rent / Fuel / Utilities / Misc Income, customers Alpha Co and Beta Ltd, suppliers Supplier One and Supplier Two, users mu_fin (finance), mu_mgmt (management), mu_sales (sales), ali; orders PO-101 (Alpha Co, project Tower), PO-102 (Alpha Co), PO-201 (Beta Ltd, project Mall); custom CnP accounts Transport, Marketing), Turso off, no Dropbox, no mail, loopback only; requests as mu_fin unless the step names another user. The steps run in this order on the same data. Run the automated form with: NODE=<node> scripts/cnp-r48/run-private.sh 8610 (runs scripts/cnp-r48/wpb.mjs; expected TOTAL 30 PASS 30 FAIL 0; on v1.0001321 the same script passes only the 3 role / R47-shape checks: the gaps of design table 2.1). Customers > Beta Ltd > refund 100.00 from Bank A; then CnP kind Wallets.",
+    "success_symptom": "Stamp CUSTOMER:cu2, PARTY:customer:cu2, MONEY:ma_bank; Beta Ltd general wallet income 150.00 (250.00 - 100.00). Wallets are rows of the CnP Wallets kind only; the Ledger view is not changed.",
+    "points": 1,
+    "record": [
+      "status"
+    ]
+  },
+  {
+    "step_number": "8",
+    "description": "[FB3321 advances and refund] Area: Finance > CnP API (GET /api/v1/finance/cnp/positions and /entries with kind, slice, includeZero, q; GET /api/v1/finance/cnp-accounts?kinds=all; PUT /api/v1/finance/cnp/entries/:ledgerId) and the money routes of other tabs (Orders > Receive Payment and Void, Customers > advance and refund, Suppliers > payment, allocate, refund, Ledger > new entry, Reverse, Correct, Tax Clearances > Record Tax Payment). Version: v1.0001322 or later (design agent-briefs/erp-cnp-r48-design.md 3.3-3.5, R48-D2, D4, D5). Analysis only: the money bookings, wallets, AR / AP and the operations log are unchanged. Common data: one private test server with made-up data only (scripts/cnp-r48/seed.mjs: Main Cash, Bank A, Settings ledger accounts Office Rent / Fuel / Utilities / Misc Income, customers Alpha Co and Beta Ltd, suppliers Supplier One and Supplier Two, users mu_fin (finance), mu_mgmt (management), mu_sales (sales), ali; orders PO-101 (Alpha Co, project Tower), PO-102 (Alpha Co), PO-201 (Beta Ltd, project Mall); custom CnP accounts Transport, Marketing), Turso off, no Dropbox, no mail, loopback only; requests as mu_fin unless the step names another user. The steps run in this order on the same data. Run the automated form with: NODE=<node> scripts/cnp-r48/run-private.sh 8610 (runs scripts/cnp-r48/wpb.mjs; expected TOTAL 30 PASS 30 FAIL 0; on v1.0001321 the same script passes only the 3 role / R47-shape checks: the gaps of design table 2.1). CnP kind Wallets with slice Main Cash.",
+    "success_symptom": "Beta Ltd general wallet 250.00; Unallocated (this kind) 500.00 = the Tower advance; the refund from Bank A is left out of the slice.",
+    "points": 1,
+    "record": [
+      "status"
+    ]
+  },
+  {
+    "step_number": "9",
+    "description": "[FB3322 void] Area: Finance > CnP API (GET /api/v1/finance/cnp/positions and /entries with kind, slice, includeZero, q; GET /api/v1/finance/cnp-accounts?kinds=all; PUT /api/v1/finance/cnp/entries/:ledgerId) and the money routes of other tabs (Orders > Receive Payment and Void, Customers > advance and refund, Suppliers > payment, allocate, refund, Ledger > new entry, Reverse, Correct, Tax Clearances > Record Tax Payment). Version: v1.0001322 or later (design agent-briefs/erp-cnp-r48-design.md 3.3-3.5, R48-D2, D4, D5). Analysis only: the money bookings, wallets, AR / AP and the operations log are unchanged. Common data: one private test server with made-up data only (scripts/cnp-r48/seed.mjs: Main Cash, Bank A, Settings ledger accounts Office Rent / Fuel / Utilities / Misc Income, customers Alpha Co and Beta Ltd, suppliers Supplier One and Supplier Two, users mu_fin (finance), mu_mgmt (management), mu_sales (sales), ali; orders PO-101 (Alpha Co, project Tower), PO-102 (Alpha Co), PO-201 (Beta Ltd, project Mall); custom CnP accounts Transport, Marketing), Turso off, no Dropbox, no mail, loopback only; requests as mu_fin unless the step names another user. The steps run in this order on the same data. Run the automated form with: NODE=<node> scripts/cnp-r48/run-private.sh 8610 (runs scripts/cnp-r48/wpb.mjs; expected TOTAL 30 PASS 30 FAIL 0; on v1.0001321 the same script passes only the 3 role / R47-shape checks: the gaps of design table 2.1). Edit CnP on the PO-101 payment row: nature Income, reason 'made-up campaign', custom Marketing 30 %.",
+    "success_symptom": "200: Marketing income 300.00; PO-101 still 1,000.00 (the automatic tags stay; v1.0001321 refused: 'not a money event', the Receive Payment had no ledger link).",
+    "points": 1,
+    "record": [
+      "status"
+    ]
+  },
+  {
+    "step_number": "10",
+    "description": "[FB3322 void] Area: Finance > CnP API (GET /api/v1/finance/cnp/positions and /entries with kind, slice, includeZero, q; GET /api/v1/finance/cnp-accounts?kinds=all; PUT /api/v1/finance/cnp/entries/:ledgerId) and the money routes of other tabs (Orders > Receive Payment and Void, Customers > advance and refund, Suppliers > payment, allocate, refund, Ledger > new entry, Reverse, Correct, Tax Clearances > Record Tax Payment). Version: v1.0001322 or later (design agent-briefs/erp-cnp-r48-design.md 3.3-3.5, R48-D2, D4, D5). Analysis only: the money bookings, wallets, AR / AP and the operations log are unchanged. Common data: one private test server with made-up data only (scripts/cnp-r48/seed.mjs: Main Cash, Bank A, Settings ledger accounts Office Rent / Fuel / Utilities / Misc Income, customers Alpha Co and Beta Ltd, suppliers Supplier One and Supplier Two, users mu_fin (finance), mu_mgmt (management), mu_sales (sales), ali; orders PO-101 (Alpha Co, project Tower), PO-102 (Alpha Co), PO-201 (Beta Ltd, project Mall); custom CnP accounts Transport, Marketing), Turso off, no Dropbox, no mail, loopback only; requests as mu_fin unless the step names another user. The steps run in this order on the same data. Run the automated form with: NODE=<node> scripts/cnp-r48/run-private.sh 8610 (runs scripts/cnp-r48/wpb.mjs; expected TOTAL 30 PASS 30 FAIL 0; on v1.0001321 the same script passes only the 3 role / R47-shape checks: the gaps of design table 2.1). Orders > PO-101 > Void the payment (index 0, reason 'made-up void'); CnP kinds Custom, Customers, Orders, Cash boxes and banks.",
+    "success_symptom": "Marketing 0.00, PO-101 0.00, Alpha Co 500.00 (its advance only), Bank A -100.00 (the refund only): the void mirrors every tag of the payment, including the manual one.",
+    "points": 1,
+    "record": [
+      "status"
+    ]
+  },
+  {
+    "step_number": "11",
+    "description": "[FB3322 void] Area: Finance > CnP API (GET /api/v1/finance/cnp/positions and /entries with kind, slice, includeZero, q; GET /api/v1/finance/cnp-accounts?kinds=all; PUT /api/v1/finance/cnp/entries/:ledgerId) and the money routes of other tabs (Orders > Receive Payment and Void, Customers > advance and refund, Suppliers > payment, allocate, refund, Ledger > new entry, Reverse, Correct, Tax Clearances > Record Tax Payment). Version: v1.0001322 or later (design agent-briefs/erp-cnp-r48-design.md 3.3-3.5, R48-D2, D4, D5). Analysis only: the money bookings, wallets, AR / AP and the operations log are unchanged. Common data: one private test server with made-up data only (scripts/cnp-r48/seed.mjs: Main Cash, Bank A, Settings ledger accounts Office Rent / Fuel / Utilities / Misc Income, customers Alpha Co and Beta Ltd, suppliers Supplier One and Supplier Two, users mu_fin (finance), mu_mgmt (management), mu_sales (sales), ali; orders PO-101 (Alpha Co, project Tower), PO-102 (Alpha Co), PO-201 (Beta Ltd, project Mall); custom CnP accounts Transport, Marketing), Turso off, no Dropbox, no mail, loopback only; requests as mu_fin unless the step names another user. The steps run in this order on the same data. Run the automated form with: NODE=<node> scripts/cnp-r48/run-private.sh 8610 (runs scripts/cnp-r48/wpb.mjs; expected TOTAL 30 PASS 30 FAIL 0; on v1.0001321 the same script passes only the 3 role / R47-shape checks: the gaps of design table 2.1). Reconcile lines of the five kinds after the void.",
+    "success_symptom": "All equal.",
+    "points": 1,
+    "record": [
+      "status"
+    ]
+  },
+  {
+    "step_number": "12",
+    "description": "[FB3323 supplier payment] Area: Finance > CnP API (GET /api/v1/finance/cnp/positions and /entries with kind, slice, includeZero, q; GET /api/v1/finance/cnp-accounts?kinds=all; PUT /api/v1/finance/cnp/entries/:ledgerId) and the money routes of other tabs (Orders > Receive Payment and Void, Customers > advance and refund, Suppliers > payment, allocate, refund, Ledger > new entry, Reverse, Correct, Tax Clearances > Record Tax Payment). Version: v1.0001322 or later (design agent-briefs/erp-cnp-r48-design.md 3.3-3.5, R48-D2, D4, D5). Analysis only: the money bookings, wallets, AR / AP and the operations log are unchanged. Common data: one private test server with made-up data only (scripts/cnp-r48/seed.mjs: Main Cash, Bank A, Settings ledger accounts Office Rent / Fuel / Utilities / Misc Income, customers Alpha Co and Beta Ltd, suppliers Supplier One and Supplier Two, users mu_fin (finance), mu_mgmt (management), mu_sales (sales), ali; orders PO-101 (Alpha Co, project Tower), PO-102 (Alpha Co), PO-201 (Beta Ltd, project Mall); custom CnP accounts Transport, Marketing), Turso off, no Dropbox, no mail, loopback only; requests as mu_fin unless the step names another user. The steps run in this order on the same data. Run the automated form with: NODE=<node> scripts/cnp-r48/run-private.sh 8610 (runs scripts/cnp-r48/wpb.mjs; expected TOTAL 30 PASS 30 FAIL 0; on v1.0001321 the same script passes only the 3 role / R47-shape checks: the gaps of design table 2.1). Suppliers > Supplier One > payment 800.00 from Bank A with no PO; CnP kind Wallets.",
+    "success_symptom": "The supplier payment record carries SUPPLIER:su1 and MONEY:ma_bank; Supplier One wallet expense 800.00.",
+    "points": 1,
+    "record": [
+      "status"
+    ]
+  },
+  {
+    "step_number": "13",
+    "description": "[FB3323 supplier payment] Area: Finance > CnP API (GET /api/v1/finance/cnp/positions and /entries with kind, slice, includeZero, q; GET /api/v1/finance/cnp-accounts?kinds=all; PUT /api/v1/finance/cnp/entries/:ledgerId) and the money routes of other tabs (Orders > Receive Payment and Void, Customers > advance and refund, Suppliers > payment, allocate, refund, Ledger > new entry, Reverse, Correct, Tax Clearances > Record Tax Payment). Version: v1.0001322 or later (design agent-briefs/erp-cnp-r48-design.md 3.3-3.5, R48-D2, D4, D5). Analysis only: the money bookings, wallets, AR / AP and the operations log are unchanged. Common data: one private test server with made-up data only (scripts/cnp-r48/seed.mjs: Main Cash, Bank A, Settings ledger accounts Office Rent / Fuel / Utilities / Misc Income, customers Alpha Co and Beta Ltd, suppliers Supplier One and Supplier Two, users mu_fin (finance), mu_mgmt (management), mu_sales (sales), ali; orders PO-101 (Alpha Co, project Tower), PO-102 (Alpha Co), PO-201 (Beta Ltd, project Mall); custom CnP accounts Transport, Marketing), Turso off, no Dropbox, no mail, loopback only; requests as mu_fin unless the step names another user. The steps run in this order on the same data. Run the automated form with: NODE=<node> scripts/cnp-r48/run-private.sh 8610 (runs scripts/cnp-r48/wpb.mjs; expected TOTAL 30 PASS 30 FAIL 0; on v1.0001321 the same script passes only the 3 role / R47-shape checks: the gaps of design table 2.1). Allocate 300.00 of that payment to PO-101; CnP kinds Orders and Wallets.",
+    "success_symptom": "PO-101 expense 300.00 and Supplier One wallet 500.00 (orders follow the current allocations, R48-D4); the stored stamp is unchanged.",
+    "points": 1,
+    "record": [
+      "status"
+    ]
+  },
+  {
+    "step_number": "14",
+    "description": "[FB3323 supplier payment] Area: Finance > CnP API (GET /api/v1/finance/cnp/positions and /entries with kind, slice, includeZero, q; GET /api/v1/finance/cnp-accounts?kinds=all; PUT /api/v1/finance/cnp/entries/:ledgerId) and the money routes of other tabs (Orders > Receive Payment and Void, Customers > advance and refund, Suppliers > payment, allocate, refund, Ledger > new entry, Reverse, Correct, Tax Clearances > Record Tax Payment). Version: v1.0001322 or later (design agent-briefs/erp-cnp-r48-design.md 3.3-3.5, R48-D2, D4, D5). Analysis only: the money bookings, wallets, AR / AP and the operations log are unchanged. Common data: one private test server with made-up data only (scripts/cnp-r48/seed.mjs: Main Cash, Bank A, Settings ledger accounts Office Rent / Fuel / Utilities / Misc Income, customers Alpha Co and Beta Ltd, suppliers Supplier One and Supplier Two, users mu_fin (finance), mu_mgmt (management), mu_sales (sales), ali; orders PO-101 (Alpha Co, project Tower), PO-102 (Alpha Co), PO-201 (Beta Ltd, project Mall); custom CnP accounts Transport, Marketing), Turso off, no Dropbox, no mail, loopback only; requests as mu_fin unless the step names another user. The steps run in this order on the same data. Run the automated form with: NODE=<node> scripts/cnp-r48/run-private.sh 8610 (runs scripts/cnp-r48/wpb.mjs; expected TOTAL 30 PASS 30 FAIL 0; on v1.0001321 the same script passes only the 3 role / R47-shape checks: the gaps of design table 2.1). Suppliers > Supplier One > refund 50.00 into Main Cash; CnP kinds Suppliers and Wallets.",
+    "success_symptom": "Stamp SUPPLIER:su1, PARTY:supplier:su1, MONEY:ma_cash; Supplier One expense 750.00, wallet 450.00.",
+    "points": 1,
+    "record": [
+      "status"
+    ]
+  },
+  {
+    "step_number": "15",
+    "description": "[FB3324 tax and costs] Area: Finance > CnP API (GET /api/v1/finance/cnp/positions and /entries with kind, slice, includeZero, q; GET /api/v1/finance/cnp-accounts?kinds=all; PUT /api/v1/finance/cnp/entries/:ledgerId) and the money routes of other tabs (Orders > Receive Payment and Void, Customers > advance and refund, Suppliers > payment, allocate, refund, Ledger > new entry, Reverse, Correct, Tax Clearances > Record Tax Payment). Version: v1.0001322 or later (design agent-briefs/erp-cnp-r48-design.md 3.3-3.5, R48-D2, D4, D5). Analysis only: the money bookings, wallets, AR / AP and the operations log are unchanged. Common data: one private test server with made-up data only (scripts/cnp-r48/seed.mjs: Main Cash, Bank A, Settings ledger accounts Office Rent / Fuel / Utilities / Misc Income, customers Alpha Co and Beta Ltd, suppliers Supplier One and Supplier Two, users mu_fin (finance), mu_mgmt (management), mu_sales (sales), ali; orders PO-101 (Alpha Co, project Tower), PO-102 (Alpha Co), PO-201 (Beta Ltd, project Mall); custom CnP accounts Transport, Marketing), Turso off, no Dropbox, no mail, loopback only; requests as mu_fin unless the step names another user. The steps run in this order on the same data. Run the automated form with: NODE=<node> scripts/cnp-r48/run-private.sh 8610 (runs scripts/cnp-r48/wpb.mjs; expected TOTAL 30 PASS 30 FAIL 0; on v1.0001321 the same script passes only the 3 role / R47-shape checks: the gaps of design table 2.1). Tax Clearances > Record Tax Payment 300.00 from Bank A.",
+    "success_symptom": "Stamp TAX:SETTLEMENT + MONEY:ma_bank; kind Tax: Tax authority expense 300.00.",
+    "points": 1,
+    "record": [
+      "status"
+    ]
+  },
+  {
+    "step_number": "16",
+    "description": "[FB3324 tax and costs] Area: Finance > CnP API (GET /api/v1/finance/cnp/positions and /entries with kind, slice, includeZero, q; GET /api/v1/finance/cnp-accounts?kinds=all; PUT /api/v1/finance/cnp/entries/:ledgerId) and the money routes of other tabs (Orders > Receive Payment and Void, Customers > advance and refund, Suppliers > payment, allocate, refund, Ledger > new entry, Reverse, Correct, Tax Clearances > Record Tax Payment). Version: v1.0001322 or later (design agent-briefs/erp-cnp-r48-design.md 3.3-3.5, R48-D2, D4, D5). Analysis only: the money bookings, wallets, AR / AP and the operations log are unchanged. Common data: one private test server with made-up data only (scripts/cnp-r48/seed.mjs: Main Cash, Bank A, Settings ledger accounts Office Rent / Fuel / Utilities / Misc Income, customers Alpha Co and Beta Ltd, suppliers Supplier One and Supplier Two, users mu_fin (finance), mu_mgmt (management), mu_sales (sales), ali; orders PO-101 (Alpha Co, project Tower), PO-102 (Alpha Co), PO-201 (Beta Ltd, project Mall); custom CnP accounts Transport, Marketing), Turso off, no Dropbox, no mail, loopback only; requests as mu_fin unless the step names another user. The steps run in this order on the same data. Run the automated form with: NODE=<node> scripts/cnp-r48/run-private.sh 8610 (runs scripts/cnp-r48/wpb.mjs; expected TOTAL 30 PASS 30 FAIL 0; on v1.0001321 the same script passes only the 3 role / R47-shape checks: the gaps of design table 2.1). Ledger > new COST 200.00 Main Cash -> Fuel.",
+    "success_symptom": "Stamp LEDGER:fuel + MONEY:ma_cash; kind Ledger accounts: Fuel 200.00.",
+    "points": 1,
+    "record": [
+      "status"
+    ]
+  },
+  {
+    "step_number": "17",
+    "description": "[FB3324 tax and costs] Area: Finance > CnP API (GET /api/v1/finance/cnp/positions and /entries with kind, slice, includeZero, q; GET /api/v1/finance/cnp-accounts?kinds=all; PUT /api/v1/finance/cnp/entries/:ledgerId) and the money routes of other tabs (Orders > Receive Payment and Void, Customers > advance and refund, Suppliers > payment, allocate, refund, Ledger > new entry, Reverse, Correct, Tax Clearances > Record Tax Payment). Version: v1.0001322 or later (design agent-briefs/erp-cnp-r48-design.md 3.3-3.5, R48-D2, D4, D5). Analysis only: the money bookings, wallets, AR / AP and the operations log are unchanged. Common data: one private test server with made-up data only (scripts/cnp-r48/seed.mjs: Main Cash, Bank A, Settings ledger accounts Office Rent / Fuel / Utilities / Misc Income, customers Alpha Co and Beta Ltd, suppliers Supplier One and Supplier Two, users mu_fin (finance), mu_mgmt (management), mu_sales (sales), ali; orders PO-101 (Alpha Co, project Tower), PO-102 (Alpha Co), PO-201 (Beta Ltd, project Mall); custom CnP accounts Transport, Marketing), Turso off, no Dropbox, no mail, loopback only; requests as mu_fin unless the step names another user. The steps run in this order on the same data. Run the automated form with: NODE=<node> scripts/cnp-r48/run-private.sh 8610 (runs scripts/cnp-r48/wpb.mjs; expected TOTAL 30 PASS 30 FAIL 0; on v1.0001321 the same script passes only the 3 role / R47-shape checks: the gaps of design table 2.1). Ledger > new COST 150.00 Main Cash -> 'User ali'.",
+    "success_symptom": "Stamp USER:ali + MONEY:ma_cash; kind Users: ali 150.00 (users come only from 'User <name>' parties, R48-D5).",
+    "points": 1,
+    "record": [
+      "status"
+    ]
+  },
+  {
+    "step_number": "18",
+    "description": "[FB3325 reverse and correct] Area: Finance > CnP API (GET /api/v1/finance/cnp/positions and /entries with kind, slice, includeZero, q; GET /api/v1/finance/cnp-accounts?kinds=all; PUT /api/v1/finance/cnp/entries/:ledgerId) and the money routes of other tabs (Orders > Receive Payment and Void, Customers > advance and refund, Suppliers > payment, allocate, refund, Ledger > new entry, Reverse, Correct, Tax Clearances > Record Tax Payment). Version: v1.0001322 or later (design agent-briefs/erp-cnp-r48-design.md 3.3-3.5, R48-D2, D4, D5). Analysis only: the money bookings, wallets, AR / AP and the operations log are unchanged. Common data: one private test server with made-up data only (scripts/cnp-r48/seed.mjs: Main Cash, Bank A, Settings ledger accounts Office Rent / Fuel / Utilities / Misc Income, customers Alpha Co and Beta Ltd, suppliers Supplier One and Supplier Two, users mu_fin (finance), mu_mgmt (management), mu_sales (sales), ali; orders PO-101 (Alpha Co, project Tower), PO-102 (Alpha Co), PO-201 (Beta Ltd, project Mall); custom CnP accounts Transport, Marketing), Turso off, no Dropbox, no mail, loopback only; requests as mu_fin unless the step names another user. The steps run in this order on the same data. Run the automated form with: NODE=<node> scripts/cnp-r48/run-private.sh 8610 (runs scripts/cnp-r48/wpb.mjs; expected TOTAL 30 PASS 30 FAIL 0; on v1.0001321 the same script passes only the 3 role / R47-shape checks: the gaps of design table 2.1). Ledger > Reverse the Fuel cost (reason 'made-up mistake').",
+    "success_symptom": "The reversal row copies the tags Fuel + Main Cash; Fuel nets to 0.00.",
+    "points": 1,
+    "record": [
+      "status"
+    ]
+  },
+  {
+    "step_number": "19",
+    "description": "[FB3325 reverse and correct] Area: Finance > CnP API (GET /api/v1/finance/cnp/positions and /entries with kind, slice, includeZero, q; GET /api/v1/finance/cnp-accounts?kinds=all; PUT /api/v1/finance/cnp/entries/:ledgerId) and the money routes of other tabs (Orders > Receive Payment and Void, Customers > advance and refund, Suppliers > payment, allocate, refund, Ledger > new entry, Reverse, Correct, Tax Clearances > Record Tax Payment). Version: v1.0001322 or later (design agent-briefs/erp-cnp-r48-design.md 3.3-3.5, R48-D2, D4, D5). Analysis only: the money bookings, wallets, AR / AP and the operations log are unchanged. Common data: one private test server with made-up data only (scripts/cnp-r48/seed.mjs: Main Cash, Bank A, Settings ledger accounts Office Rent / Fuel / Utilities / Misc Income, customers Alpha Co and Beta Ltd, suppliers Supplier One and Supplier Two, users mu_fin (finance), mu_mgmt (management), mu_sales (sales), ali; orders PO-101 (Alpha Co, project Tower), PO-102 (Alpha Co), PO-201 (Beta Ltd, project Mall); custom CnP accounts Transport, Marketing), Turso off, no Dropbox, no mail, loopback only; requests as mu_fin unless the step names another user. The steps run in this order on the same data. Run the automated form with: NODE=<node> scripts/cnp-r48/run-private.sh 8610 (runs scripts/cnp-r48/wpb.mjs; expected TOTAL 30 PASS 30 FAIL 0; on v1.0001321 the same script passes only the 3 role / R47-shape checks: the gaps of design table 2.1). Ledger > Correct the 'User ali' cost to Utilities 120.00.",
+    "success_symptom": "ali nets to 0.00; Utilities expense 120.00 (the correction is stamped from its own fields).",
+    "points": 1,
+    "record": [
+      "status"
+    ]
+  },
+  {
+    "step_number": "20",
+    "description": "[FB3325 reverse and correct] Area: Finance > CnP API (GET /api/v1/finance/cnp/positions and /entries with kind, slice, includeZero, q; GET /api/v1/finance/cnp-accounts?kinds=all; PUT /api/v1/finance/cnp/entries/:ledgerId) and the money routes of other tabs (Orders > Receive Payment and Void, Customers > advance and refund, Suppliers > payment, allocate, refund, Ledger > new entry, Reverse, Correct, Tax Clearances > Record Tax Payment). Version: v1.0001322 or later (design agent-briefs/erp-cnp-r48-design.md 3.3-3.5, R48-D2, D4, D5). Analysis only: the money bookings, wallets, AR / AP and the operations log are unchanged. Common data: one private test server with made-up data only (scripts/cnp-r48/seed.mjs: Main Cash, Bank A, Settings ledger accounts Office Rent / Fuel / Utilities / Misc Income, customers Alpha Co and Beta Ltd, suppliers Supplier One and Supplier Two, users mu_fin (finance), mu_mgmt (management), mu_sales (sales), ali; orders PO-101 (Alpha Co, project Tower), PO-102 (Alpha Co), PO-201 (Beta Ltd, project Mall); custom CnP accounts Transport, Marketing), Turso off, no Dropbox, no mail, loopback only; requests as mu_fin unless the step names another user. The steps run in this order on the same data. Run the automated form with: NODE=<node> scripts/cnp-r48/run-private.sh 8610 (runs scripts/cnp-r48/wpb.mjs; expected TOTAL 30 PASS 30 FAIL 0; on v1.0001321 the same script passes only the 3 role / R47-shape checks: the gaps of design table 2.1). All 10 kinds.",
+    "success_symptom": "One Total for all kinds; every reconcile line equal.",
+    "points": 1,
+    "record": [
+      "status"
+    ]
+  },
+  {
+    "step_number": "21",
+    "description": "[FB3326 Edit CnP and locked kinds] Area: Finance > CnP API (GET /api/v1/finance/cnp/positions and /entries with kind, slice, includeZero, q; GET /api/v1/finance/cnp-accounts?kinds=all; PUT /api/v1/finance/cnp/entries/:ledgerId) and the money routes of other tabs (Orders > Receive Payment and Void, Customers > advance and refund, Suppliers > payment, allocate, refund, Ledger > new entry, Reverse, Correct, Tax Clearances > Record Tax Payment). Version: v1.0001322 or later (design agent-briefs/erp-cnp-r48-design.md 3.3-3.5, R48-D2, D4, D5). Analysis only: the money bookings, wallets, AR / AP and the operations log are unchanged. Common data: one private test server with made-up data only (scripts/cnp-r48/seed.mjs: Main Cash, Bank A, Settings ledger accounts Office Rent / Fuel / Utilities / Misc Income, customers Alpha Co and Beta Ltd, suppliers Supplier One and Supplier Two, users mu_fin (finance), mu_mgmt (management), mu_sales (sales), ali; orders PO-101 (Alpha Co, project Tower), PO-102 (Alpha Co), PO-201 (Beta Ltd, project Mall); custom CnP accounts Transport, Marketing), Turso off, no Dropbox, no mail, loopback only; requests as mu_fin unless the step names another user. The steps run in this order on the same data. Run the automated form with: NODE=<node> scripts/cnp-r48/run-private.sh 8610 (runs scripts/cnp-r48/wpb.mjs; expected TOTAL 30 PASS 30 FAIL 0; on v1.0001321 the same script passes only the 3 role / R47-shape checks: the gaps of design table 2.1). Receive Payment 400.00 on PO-102 into Main Cash; Edit CnP sending only order PO-101 100 %.",
+    "success_symptom": "400: 'the Orders (POs) of this entry comes from its document (PO-102) and is fixed in CnP. Correct it with the money action (void the payment, reverse or correct the entry), not here; ...' and the Arabic text; nothing changes.",
+    "points": 1,
+    "record": [
+      "status"
+    ]
+  },
+  {
+    "step_number": "22",
+    "description": "[FB3326 Edit CnP and locked kinds] Area: Finance > CnP API (GET /api/v1/finance/cnp/positions and /entries with kind, slice, includeZero, q; GET /api/v1/finance/cnp-accounts?kinds=all; PUT /api/v1/finance/cnp/entries/:ledgerId) and the money routes of other tabs (Orders > Receive Payment and Void, Customers > advance and refund, Suppliers > payment, allocate, refund, Ledger > new entry, Reverse, Correct, Tax Clearances > Record Tax Payment). Version: v1.0001322 or later (design agent-briefs/erp-cnp-r48-design.md 3.3-3.5, R48-D2, D4, D5). Analysis only: the money bookings, wallets, AR / AP and the operations log are unchanged. Common data: one private test server with made-up data only (scripts/cnp-r48/seed.mjs: Main Cash, Bank A, Settings ledger accounts Office Rent / Fuel / Utilities / Misc Income, customers Alpha Co and Beta Ltd, suppliers Supplier One and Supplier Two, users mu_fin (finance), mu_mgmt (management), mu_sales (sales), ali; orders PO-101 (Alpha Co, project Tower), PO-102 (Alpha Co), PO-201 (Beta Ltd, project Mall); custom CnP accounts Transport, Marketing), Turso off, no Dropbox, no mail, loopback only; requests as mu_fin unless the step names another user. The steps run in this order on the same data. Run the automated form with: NODE=<node> scripts/cnp-r48/run-private.sh 8610 (runs scripts/cnp-r48/wpb.mjs; expected TOTAL 30 PASS 30 FAIL 0; on v1.0001321 the same script passes only the 3 role / R47-shape checks: the gaps of design table 2.1). Edit CnP sending its own order PO-102 100 % and custom Transport 100 %.",
+    "success_symptom": "200: Transport income 400.00; PO-102 400.00 (counted once).",
+    "points": 1,
+    "record": [
+      "status"
+    ]
+  },
+  {
+    "step_number": "23",
+    "description": "[FB3326 Edit CnP and locked kinds] Area: Finance > CnP API (GET /api/v1/finance/cnp/positions and /entries with kind, slice, includeZero, q; GET /api/v1/finance/cnp-accounts?kinds=all; PUT /api/v1/finance/cnp/entries/:ledgerId) and the money routes of other tabs (Orders > Receive Payment and Void, Customers > advance and refund, Suppliers > payment, allocate, refund, Ledger > new entry, Reverse, Correct, Tax Clearances > Record Tax Payment). Version: v1.0001322 or later (design agent-briefs/erp-cnp-r48-design.md 3.3-3.5, R48-D2, D4, D5). Analysis only: the money bookings, wallets, AR / AP and the operations log are unchanged. Common data: one private test server with made-up data only (scripts/cnp-r48/seed.mjs: Main Cash, Bank A, Settings ledger accounts Office Rent / Fuel / Utilities / Misc Income, customers Alpha Co and Beta Ltd, suppliers Supplier One and Supplier Two, users mu_fin (finance), mu_mgmt (management), mu_sales (sales), ali; orders PO-101 (Alpha Co, project Tower), PO-102 (Alpha Co), PO-201 (Beta Ltd, project Mall); custom CnP accounts Transport, Marketing), Turso off, no Dropbox, no mail, loopback only; requests as mu_fin unless the step names another user. The steps run in this order on the same data. Run the automated form with: NODE=<node> scripts/cnp-r48/run-private.sh 8610 (runs scripts/cnp-r48/wpb.mjs; expected TOTAL 30 PASS 30 FAIL 0; on v1.0001321 the same script passes only the 3 role / R47-shape checks: the gaps of design table 2.1). Edit CnP sending custom Transport 70 % and Marketing 40 %.",
+    "success_symptom": "400 naming the kind 'Custom CnP accounts' over the amount; Transport stays 400.00.",
+    "points": 1,
+    "record": [
+      "status"
+    ]
+  },
+  {
+    "step_number": "24",
+    "description": "[FB3326 Edit CnP and locked kinds] Area: Finance > CnP API (GET /api/v1/finance/cnp/positions and /entries with kind, slice, includeZero, q; GET /api/v1/finance/cnp-accounts?kinds=all; PUT /api/v1/finance/cnp/entries/:ledgerId) and the money routes of other tabs (Orders > Receive Payment and Void, Customers > advance and refund, Suppliers > payment, allocate, refund, Ledger > new entry, Reverse, Correct, Tax Clearances > Record Tax Payment). Version: v1.0001322 or later (design agent-briefs/erp-cnp-r48-design.md 3.3-3.5, R48-D2, D4, D5). Analysis only: the money bookings, wallets, AR / AP and the operations log are unchanged. Common data: one private test server with made-up data only (scripts/cnp-r48/seed.mjs: Main Cash, Bank A, Settings ledger accounts Office Rent / Fuel / Utilities / Misc Income, customers Alpha Co and Beta Ltd, suppliers Supplier One and Supplier Two, users mu_fin (finance), mu_mgmt (management), mu_sales (sales), ali; orders PO-101 (Alpha Co, project Tower), PO-102 (Alpha Co), PO-201 (Beta Ltd, project Mall); custom CnP accounts Transport, Marketing), Turso off, no Dropbox, no mail, loopback only; requests as mu_fin unless the step names another user. The steps run in this order on the same data. Run the automated form with: NODE=<node> scripts/cnp-r48/run-private.sh 8610 (runs scripts/cnp-r48/wpb.mjs; expected TOTAL 30 PASS 30 FAIL 0; on v1.0001321 the same script passes only the 3 role / R47-shape checks: the gaps of design table 2.1). Read the stored PO-102 payment row.",
+    "success_symptom": "cnpAuto unchanged (CUSTOMER:cu1, ORDER:o2, MONEY:ma_cash); the row log names 'CnP changed from ... to ...'.",
+    "points": 1,
+    "record": [
+      "status"
+    ]
+  },
+  {
+    "step_number": "25",
+    "description": "[FB3327 API rules and roles] Area: Finance > CnP API (GET /api/v1/finance/cnp/positions and /entries with kind, slice, includeZero, q; GET /api/v1/finance/cnp-accounts?kinds=all; PUT /api/v1/finance/cnp/entries/:ledgerId) and the money routes of other tabs (Orders > Receive Payment and Void, Customers > advance and refund, Suppliers > payment, allocate, refund, Ledger > new entry, Reverse, Correct, Tax Clearances > Record Tax Payment). Version: v1.0001322 or later (design agent-briefs/erp-cnp-r48-design.md 3.3-3.5, R48-D2, D4, D5). Analysis only: the money bookings, wallets, AR / AP and the operations log are unchanged. Common data: one private test server with made-up data only (scripts/cnp-r48/seed.mjs: Main Cash, Bank A, Settings ledger accounts Office Rent / Fuel / Utilities / Misc Income, customers Alpha Co and Beta Ltd, suppliers Supplier One and Supplier Two, users mu_fin (finance), mu_mgmt (management), mu_sales (sales), ali; orders PO-101 (Alpha Co, project Tower), PO-102 (Alpha Co), PO-201 (Beta Ltd, project Mall); custom CnP accounts Transport, Marketing), Turso off, no Dropbox, no mail, loopback only; requests as mu_fin unless the step names another user. The steps run in this order on the same data. Run the automated form with: NODE=<node> scripts/cnp-r48/run-private.sh 8610 (runs scripts/cnp-r48/wpb.mjs; expected TOTAL 30 PASS 30 FAIL 0; on v1.0001321 the same script passes only the 3 role / R47-shape checks: the gaps of design table 2.1). GET cnp-accounts?kinds=all.",
+    "success_symptom": "10 kinds with English and Arabic labels; values include Alpha Co, Supplier One, PO-101, Bank A, Fuel, Tax authority, ali, Transport. Without kinds=all the answer is the R47 list unchanged.",
+    "points": 1,
+    "record": [
+      "status"
+    ]
+  },
+  {
+    "step_number": "26",
+    "description": "[FB3327 API rules and roles] Area: Finance > CnP API (GET /api/v1/finance/cnp/positions and /entries with kind, slice, includeZero, q; GET /api/v1/finance/cnp-accounts?kinds=all; PUT /api/v1/finance/cnp/entries/:ledgerId) and the money routes of other tabs (Orders > Receive Payment and Void, Customers > advance and refund, Suppliers > payment, allocate, refund, Ledger > new entry, Reverse, Correct, Tax Clearances > Record Tax Payment). Version: v1.0001322 or later (design agent-briefs/erp-cnp-r48-design.md 3.3-3.5, R48-D2, D4, D5). Analysis only: the money bookings, wallets, AR / AP and the operations log are unchanged. Common data: one private test server with made-up data only (scripts/cnp-r48/seed.mjs: Main Cash, Bank A, Settings ledger accounts Office Rent / Fuel / Utilities / Misc Income, customers Alpha Co and Beta Ltd, suppliers Supplier One and Supplier Two, users mu_fin (finance), mu_mgmt (management), mu_sales (sales), ali; orders PO-101 (Alpha Co, project Tower), PO-102 (Alpha Co), PO-201 (Beta Ltd, project Mall); custom CnP accounts Transport, Marketing), Turso off, no Dropbox, no mail, loopback only; requests as mu_fin unless the step names another user. The steps run in this order on the same data. Run the automated form with: NODE=<node> scripts/cnp-r48/run-private.sh 8610 (runs scripts/cnp-r48/wpb.mjs; expected TOTAL 30 PASS 30 FAIL 0; on v1.0001321 the same script passes only the 3 role / R47-shape checks: the gaps of design table 2.1). GET positions?kind=PLANET and positions?kind=CUSTOMER&slice=CUSTOMER:cu1.",
+    "success_symptom": "Both 400 in English and Arabic: 'Pick one of the kinds in the list.' / 'Pick a value of another kind, or no slice.'",
+    "points": 1,
+    "record": [
+      "status"
+    ]
+  },
+  {
+    "step_number": "27",
+    "description": "[FB3327 API rules and roles] Area: Finance > CnP API (GET /api/v1/finance/cnp/positions and /entries with kind, slice, includeZero, q; GET /api/v1/finance/cnp-accounts?kinds=all; PUT /api/v1/finance/cnp/entries/:ledgerId) and the money routes of other tabs (Orders > Receive Payment and Void, Customers > advance and refund, Suppliers > payment, allocate, refund, Ledger > new entry, Reverse, Correct, Tax Clearances > Record Tax Payment). Version: v1.0001322 or later (design agent-briefs/erp-cnp-r48-design.md 3.3-3.5, R48-D2, D4, D5). Analysis only: the money bookings, wallets, AR / AP and the operations log are unchanged. Common data: one private test server with made-up data only (scripts/cnp-r48/seed.mjs: Main Cash, Bank A, Settings ledger accounts Office Rent / Fuel / Utilities / Misc Income, customers Alpha Co and Beta Ltd, suppliers Supplier One and Supplier Two, users mu_fin (finance), mu_mgmt (management), mu_sales (sales), ali; orders PO-101 (Alpha Co, project Tower), PO-102 (Alpha Co), PO-201 (Beta Ltd, project Mall); custom CnP accounts Transport, Marketing), Turso off, no Dropbox, no mail, loopback only; requests as mu_fin unless the step names another user. The steps run in this order on the same data. Run the automated form with: NODE=<node> scripts/cnp-r48/run-private.sh 8610 (runs scripts/cnp-r48/wpb.mjs; expected TOTAL 30 PASS 30 FAIL 0; on v1.0001321 the same script passes only the 3 role / R47-shape checks: the gaps of design table 2.1). As mu_sales: GET positions?kind=CUSTOMER and PUT Edit CnP; as mu_mgmt: GET positions?kind=CUSTOMER.",
+    "success_symptom": "Sales 403 for both; management 200 (roles unchanged).",
+    "points": 1,
+    "record": [
+      "status"
+    ]
+  },
+  {
+    "step_number": "28",
+    "description": "[FB3327 API rules and roles] Area: Finance > CnP API (GET /api/v1/finance/cnp/positions and /entries with kind, slice, includeZero, q; GET /api/v1/finance/cnp-accounts?kinds=all; PUT /api/v1/finance/cnp/entries/:ledgerId) and the money routes of other tabs (Orders > Receive Payment and Void, Customers > advance and refund, Suppliers > payment, allocate, refund, Ledger > new entry, Reverse, Correct, Tax Clearances > Record Tax Payment). Version: v1.0001322 or later (design agent-briefs/erp-cnp-r48-design.md 3.3-3.5, R48-D2, D4, D5). Analysis only: the money bookings, wallets, AR / AP and the operations log are unchanged. Common data: one private test server with made-up data only (scripts/cnp-r48/seed.mjs: Main Cash, Bank A, Settings ledger accounts Office Rent / Fuel / Utilities / Misc Income, customers Alpha Co and Beta Ltd, suppliers Supplier One and Supplier Two, users mu_fin (finance), mu_mgmt (management), mu_sales (sales), ali; orders PO-101 (Alpha Co, project Tower), PO-102 (Alpha Co), PO-201 (Beta Ltd, project Mall); custom CnP accounts Transport, Marketing), Turso off, no Dropbox, no mail, loopback only; requests as mu_fin unless the step names another user. The steps run in this order on the same data. Run the automated form with: NODE=<node> scripts/cnp-r48/run-private.sh 8610 (runs scripts/cnp-r48/wpb.mjs; expected TOTAL 30 PASS 30 FAIL 0; on v1.0001321 the same script passes only the 3 role / R47-shape checks: the gaps of design table 2.1). GET positions?kind=LEDGER&includeZero=1&q=off.",
+    "success_symptom": "One row Office Rent 0.00; pageSize 200, pages 1.",
+    "points": 1,
+    "record": [
+      "status"
+    ]
+  },
+  {
+    "step_number": "29",
+    "description": "[FB3328 R47 answer] Area: Finance > CnP API (GET /api/v1/finance/cnp/positions and /entries with kind, slice, includeZero, q; GET /api/v1/finance/cnp-accounts?kinds=all; PUT /api/v1/finance/cnp/entries/:ledgerId) and the money routes of other tabs (Orders > Receive Payment and Void, Customers > advance and refund, Suppliers > payment, allocate, refund, Ledger > new entry, Reverse, Correct, Tax Clearances > Record Tax Payment). Version: v1.0001322 or later (design agent-briefs/erp-cnp-r48-design.md 3.3-3.5, R48-D2, D4, D5). Analysis only: the money bookings, wallets, AR / AP and the operations log are unchanged. Common data: one private test server with made-up data only (scripts/cnp-r48/seed.mjs: Main Cash, Bank A, Settings ledger accounts Office Rent / Fuel / Utilities / Misc Income, customers Alpha Co and Beta Ltd, suppliers Supplier One and Supplier Two, users mu_fin (finance), mu_mgmt (management), mu_sales (sales), ali; orders PO-101 (Alpha Co, project Tower), PO-102 (Alpha Co), PO-201 (Beta Ltd, project Mall); custom CnP accounts Transport, Marketing), Turso off, no Dropbox, no mail, loopback only; requests as mu_fin unless the step names another user. The steps run in this order on the same data. Run the automated form with: NODE=<node> scripts/cnp-r48/run-private.sh 8610 (runs scripts/cnp-r48/wpb.mjs; expected TOTAL 30 PASS 30 FAIL 0; on v1.0001321 the same script passes only the 3 role / R47-shape checks: the gaps of design table 2.1). GET positions with no kind and entries?cnpId=ORDER:o2 with no kind.",
+    "success_symptom": "R47 shape (rows, unallocated, totals; no kind field). Compared with v1.0001321 on the same steps: identical apart from the Transport row that only the now-allowed Edit CnP of step 22 adds.",
+    "points": 1,
+    "record": [
+      "status"
+    ]
+  },
+  {
+    "step_number": "30",
+    "description": "[FB3328 R47 answer] Area: Finance > CnP API (GET /api/v1/finance/cnp/positions and /entries with kind, slice, includeZero, q; GET /api/v1/finance/cnp-accounts?kinds=all; PUT /api/v1/finance/cnp/entries/:ledgerId) and the money routes of other tabs (Orders > Receive Payment and Void, Customers > advance and refund, Suppliers > payment, allocate, refund, Ledger > new entry, Reverse, Correct, Tax Clearances > Record Tax Payment). Version: v1.0001322 or later (design agent-briefs/erp-cnp-r48-design.md 3.3-3.5, R48-D2, D4, D5). Analysis only: the money bookings, wallets, AR / AP and the operations log are unchanged. Common data: one private test server with made-up data only (scripts/cnp-r48/seed.mjs: Main Cash, Bank A, Settings ledger accounts Office Rent / Fuel / Utilities / Misc Income, customers Alpha Co and Beta Ltd, suppliers Supplier One and Supplier Two, users mu_fin (finance), mu_mgmt (management), mu_sales (sales), ali; orders PO-101 (Alpha Co, project Tower), PO-102 (Alpha Co), PO-201 (Beta Ltd, project Mall); custom CnP accounts Transport, Marketing), Turso off, no Dropbox, no mail, loopback only; requests as mu_fin unless the step names another user. The steps run in this order on the same data. Run the automated form with: NODE=<node> scripts/cnp-r48/run-private.sh 8610 (runs scripts/cnp-r48/wpb.mjs; expected TOTAL 30 PASS 30 FAIL 0; on v1.0001321 the same script passes only the 3 role / R47-shape checks: the gaps of design table 2.1). GET the operations log.",
+    "success_symptom": "Same events (type, direction, amount, money account) as v1.0001321; pay_ events now also carry ledgerId.",
+    "points": 1,
+    "record": [
+      "status"
+    ]
+  }
+]

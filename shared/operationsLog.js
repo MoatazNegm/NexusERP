@@ -193,7 +193,10 @@ export const computeOperationsLog = (db, opts = {}) => {
             if (wp > 0.004) push({ id: cash > 0.004 ? `payw_${o.id}_${idx}` : `pay_${o.id}_${idx}`, date: p.date || '', type: 'WALLET_TRANSFER', direction: 'move', amount: wp, ...oBase(o), ...(payerL ? { customerName: payerL } : {}),
                 fromAccount: `Customer ${payerL || o.customerName || ''} / wallet`, toAccount: poLabel(o), user: p.user || '', reference: p.receiptNumber || '',
                 description: `${p.memo || 'Payment'}${cur} - ${wp.toFixed(2)} L.E. paid from the customer wallet (no new money)`, paymentIndex: idx });
-            if (cash > 0.004 || wp <= 0.004) pushO(o, { id: `pay_${o.id}_${idx}`, ...(p.ledgerEntryId ? { ledgerId: String(p.ledgerEntryId) } : {}), date: p.date || '', type: 'CUSTOMER_PAYMENT', direction: 'in', amount: cash, ...oBase(o), ...(payerL ? { customerName: payerL } : {}),
+            // R48 (additive): a Receive Payment row names its cash ADDITION row (the single one of the same payment id), so CnP finds
+            // the ledger row of the event (Edit CnP, drill-down 'open in Ledger'); nothing else of the row changes
+            const addOfPay = !p.ledgerEntryId && p.payId ? (payRowsById.get(String(p.payId)) || []).filter(e => e.orderId === o.id && String(e.type || '').toUpperCase() === 'ADDITION') : [];
+            if (cash > 0.004 || wp <= 0.004) pushO(o, { id: `pay_${o.id}_${idx}`, ...(p.ledgerEntryId ? { ledgerId: String(p.ledgerEntryId) } : (addOfPay.length === 1 && addOfPay[0].id ? { ledgerId: String(addOfPay[0].id) } : {})), date: p.date || '', type: 'CUSTOMER_PAYMENT', direction: 'in', amount: cash, ...oBase(o), ...(payerL ? { customerName: payerL } : {}),
                 fromAccount: `Customer ${payerL || o.customerName || ''}`, toAccount: poLabel(o), user: p.user || '', reference: p.receiptNumber || '',
                 description: (p.memo || 'Payment') + cur + (wp > 0.004 ? ` - payment ${le.toFixed(2)} L.E., of which ${wp.toFixed(2)} L.E. from the customer wallet (listed as a move); cash ${cash.toFixed(2)} L.E.` : ''), paymentIndex: idx });
         });
