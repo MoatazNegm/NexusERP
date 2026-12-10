@@ -21,6 +21,7 @@ ORDERS=[
  {"id":"o1","internalOrderNumber":"MU-001","customerName":"Made Up Co","status":"LOGGED","currency":"L.E.","items":[item(3,1000,[comp(3,200)])],"orderDate":"2026-12-01"},
  {"id":"o2","internalOrderNumber":"MU-002","customerName":"Made Up Co","status":"DELIVERED","currency":"L.E.","invoiceNumber":"INV-2","items":[item(2,2500.5,[comp(2,900.25)])],"orderDate":"2026-11-20"},
  {"id":"o3","internalOrderNumber":"MU-003","customerName":"Other Made Up","status":"FULFILLED","currency":"EUR","conversionRate":50,"items":[item(1,400,[comp(1,150,"NEW")])],"orderDate":"2026-12-03"},
+ {"id":"o5","internalOrderNumber":"MU-005","customerName":"Other Made Up","status":"LOGGED","currency":"L.E.","items":[item(3,333.1,[comp(3,0.7)])],"orderDate":"2026-12-06"},
  {"id":"o4","internalOrderNumber":"MU-004","customerName":"Other Made Up","status":"LOGGED","currency":"L.E.","items":[item(5,10,[comp(5,3,"RECEIVED")])],"orderDate":"2026-12-05"},
 ]
 CUSTOMERS=[{"id":"c1","name":"Made Up Co"},{"id":"c2","name":"Other Made Up"}]

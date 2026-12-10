@@ -30,6 +30,9 @@ def route(r):
     if '/api/v1/supplier-ledger/' in p: return j(D.SUPLEDGER)
     if p.startswith('/api/'): return j({})
     return r.continue_()
+def two_dec(x):
+    bad = [(n, v) for n, rows in x['data'].items() for r in rows for v in r if isinstance(v, float) and abs(round(v, 2) - v) > 1e-9]
+    return not bad, bad[:3]
 def download(page, selector, tag):
     with page.expect_download(timeout=15000) as dl:
         page.click(selector)
@@ -43,6 +46,10 @@ with sync_playwright() as pw:
         ctx, page = new_page(b, lang)
         page.goto('http://127.0.0.1:%d/page.html?v=treasury' % PORT); page.wait_for_selector('[data-testid=tb-row-cash1]')
         isAr = lang == 'ar'
+        # money cells: numeric, rounded to 2 decimals (floating-point noise removed); money:false columns and text stay as they are
+        aoa = page.evaluate("() => window.__reportAoa({company:'C',title:'T',printedBy:'u',isAr:false,printedAt:new Date(2026,11,1)}, {columns:[{label:'A'},{label:'Amt',align:'end'},{label:'Qty',money:false}],rows:[['x',3*333.1,0.1+0.2],['y',2.675,1.005]],footer:[['t',11617.879500000001,7]]})")
+        body = [r for r in aoa if r and r[0] in ('x', 'y', 't')]
+        check('export helper[%s] money cells are numbers rounded to 2 decimals, money:false column untouched' % lang, [r[1] for r in body] == [999.3, 2.68, 11617.88] and all(isinstance(r[1], (int, float)) for r in body) and body[0][2] == 0.1 + 0.2, body)
         # per-account Excel exists next to every per-account Print
         prints = page.locator('[data-testid^=tb-print-]').count(); excels = page.locator('[data-testid^=tb-excel-]').count()
         check('treasury[%s] one Excel button per account row (same count as Print)' % lang, prints == 3 and excels == 3 + 0, (prints, excels))
@@ -93,7 +100,8 @@ with sync_playwright() as pw:
         fn, path = download(page, '[data-testid=prof-excel]', 'prof_audit')
         check('reporting audit: file name financial-audit_<date>.xlsx', re.match(r'financial-audit_\d{4}-\d{2}-\d{2}\.xlsx$', fn), fn)
         x = readx(path); check('reporting audit: two sheets (Active Pipeline, Realized Performance)', x['sheets'] == ['Active Pipeline', 'Realized Performance'], x['sheets'])
-        for sheet, ids in (('Active Pipeline', ['o1', 'o4']), ('Realized Performance', ['o2', 'o3'])):
+        ok2, bad2 = two_dec(x); check('reporting audit: every number cell has at most 2 decimals (money rounded like the screen)', ok2, bad2)
+        for sheet, ids in (('Active Pipeline', ['o1', 'o5', 'o4']), ('Realized Performance', ['o2', 'o3'])):
             sh = x['data'][sheet]; hi = next(i for i, r in enumerate(sh) if r and r[0] == 'PO Identifier'); rows = sh[hi + 1:hi + 1 + len(ids)]
             check('reporting audit[%s]: row count == displayed rows (%d)' % (sheet, len(ids)), len(rows) == len(ids) and sh[hi + 1 + len(ids)][0].startswith('Section Totals'), rows)
             ok = True
@@ -121,7 +129,7 @@ with sync_playwright() as pw:
         page.select_option('select >> nth=0', 'c2'); page.wait_for_timeout(300)
         fn, path = download(page, '[data-testid=prof-excel]', 'prof_analysis_c2')
         x = readx(path); sh = list(x['data'].values())[0]; rows = [r for r in sh if r and str(r[0]).startswith('MU-')]
-        check('reporting analysis: customer filter respected (only Other Made Up rows)', len(rows) == 2 and all(r[1] == 'Other Made Up' for r in rows) and 'Other_Made_Up' in fn, (fn, rows))
+        check('reporting analysis: customer filter respected (only Other Made Up rows)', len(rows) == 3 and all(r[1] == 'Other Made Up' for r in rows) and 'Other_Made_Up' in fn, (fn, rows))
         # supplier tab
         page.click('text=Supplier Performance'); page.wait_for_selector('text=Payment History')
         fn, path = download(page, '[data-testid=prof-excel]', 'prof_supplier')
@@ -130,6 +138,8 @@ with sync_playwright() as pw:
         pay_dom = page.eval_on_selector_all('text=/^\\s*first\\s*$/', 'e=>e.length')
         ph = x['data']['Payment History']; hi = next(i for i, r in enumerate(ph) if r and r[0] == 'Date')
         check('reporting supplier: payments == displayed payments (2) with amounts as numbers', [r[1] for r in ph[hi + 1:hi + 3]] == [700.5, 3299.75] and x['types']['Payment History'][hi + 1][1] == 'n', ph)
+        check('reporting supplier: payment dates are ISO text YYYY-MM-DD (like Treasury/Ledger), not locale strings', [r[0] for r in ph[hi + 1:hi + 3]] == ['2026-12-02', '2026-12-04'], ph[hi + 1:hi + 3])
+        ok2, bad2 = two_dec(x); check('reporting supplier: every number cell has at most 2 decimals', ok2, bad2)
         cs = x['data']['Component Orders']; hi = next(i for i, r in enumerate(cs) if r and r[0] == 'Order#')
         dom = page.eval_on_selector_all('table:has(th:text("Paid/Allocated")) tbody tr', 'rs=>rs.map(r=>[...r.children].map(c=>c.innerText.trim()))')
         okc = len(dom) == 2 and all(abs(num(d[5]) - e[5]) < 0.01 and abs(num(d[8]) - e[8]) < 0.01 and d[9].upper() == str(e[9]).upper() for d, e in zip(dom, cs[hi + 1:hi + 3]))

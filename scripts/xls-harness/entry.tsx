@@ -1,8 +1,11 @@
 import React from 'react';
 import { createRoot } from 'react-dom/client';
-import { TreasuryBankView } from '/home/erp/wt-xls-1321/components/TreasuryBankView';
-import { ProfitabilityReport } from '/home/erp/wt-xls-1321/components/ProfitabilityReport';
-import { INITIAL_CONFIG } from '/home/erp/wt-xls-1321/constants';
+import { TreasuryBankView } from '../../components/TreasuryBankView';
+import { ProfitabilityReport } from '../../components/ProfitabilityReport';
+import { INITIAL_CONFIG } from '../../constants';
+
+import { reportAoa } from '../../utils/reportExport';
+(window as any).__reportAoa = reportAoa;
 
 const q = new URLSearchParams(location.search);
 const which = q.get('v') || 'treasury';

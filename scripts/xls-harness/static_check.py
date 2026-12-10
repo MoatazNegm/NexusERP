@@ -1,6 +1,7 @@
-import re,glob,sys
+import re,glob,sys,os
+ROOT=os.path.join(os.path.dirname(os.path.abspath(__file__)),'..','..')
 bad=[];rows=[]
-for f in sorted(glob.glob('/home/erp/wt-xls-1321/components/*.tsx')):
+for f in sorted(glob.glob(os.path.join(ROOT,'components','*.tsx'))):
     s=open(f).read()
     ids=re.findall(r'data-testid=[{`"\']+([A-Za-z0-9_${}\-\.]*(?:print|excel)[A-Za-z0-9_${}\-\.]*)',s)
     prints=[i for i in ids if 'print' in i and 'preview' not in i]

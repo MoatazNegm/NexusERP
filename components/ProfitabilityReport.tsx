@@ -289,9 +289,9 @@ export const ProfitabilityReport: React.FC<ProfitabilityReportProps> = ({ orders
     const sum: ReportTable = { heading: 'Summary', sheetName: 'Summary', columns: [{ label: 'Figure' }, { label: `Value (${DEFAULT_CURRENCY})`, align: 'end' }],
       rows: [['Total Ordered', l.totalCommitted || 0], ['Total Received Value', l.totalDelivered || 0], ['Paid to Supplier', l.totalPaid || 0], ['Received Balance', (l.totalPaid || 0) - (l.totalDelivered || 0)], ['Future Expected', l.pendingObligations || 0], ['Overall Balance', (l.totalCommitted || 0) - (l.totalPaid || 0)]] };
     const pays: ReportTable = { heading: 'Payment History', sheetName: 'Payment History', columns: [{ label: 'Date' }, { label: 'Amount', align: 'end' }, { label: 'Memo' }, { label: 'Recorded By' }],
-      rows: (l.payments || []).map((p: any) => [new Date(p.date).toLocaleDateString(), p.amount, plainText(p.memo) || '-', plainText(p.user) || '-'] as Cell[]), emptyText: 'No payments' };
+      rows: (l.payments || []).map((p: any) => [String(p.date || '').slice(0, 10), p.amount, plainText(p.memo) || '-', plainText(p.user) || '-'] as Cell[]), emptyText: 'No payments' };
     const allocs: ReportTable = { heading: 'FIFO Allocation Breakdown', sheetName: 'FIFO Allocations', columns: [{ label: 'Payment date' }, { label: 'Order#' }, { label: 'Item' }, { label: `Allocated (${DEFAULT_CURRENCY})`, align: 'end' }],
-      rows: (l.payments || []).flatMap((p: any) => (p.allocations || []).map((a: any) => [new Date(p.date).toLocaleDateString(), plainText(a.orderNumber) || plainText(a.componentNumber) || '-', plainText(a.description) || '-', a.allocatedAmount || 0] as Cell[])), emptyText: 'No allocations' };
+      rows: (l.payments || []).flatMap((p: any) => (p.allocations || []).map((a: any) => [String(p.date || '').slice(0, 10), plainText(a.orderNumber) || plainText(a.componentNumber) || '-', plainText(a.description) || '-', a.allocatedAmount || 0] as Cell[])), emptyText: 'No allocations' };
     const comps: ReportTable = { heading: 'Component Orders (FIFO)', sheetName: 'Component Orders', columns: [{ label: 'Order#' }, { label: 'PO#' }, { label: 'Items Desc.' }, { label: 'Qty', align: 'end', money: false }, { label: 'Price', align: 'end' }, { label: 'Total Price', align: 'end' }, { label: 'Received Qty', align: 'end', money: false }, { label: 'Received Val', align: 'end' }, { label: 'Paid/Allocated', align: 'end' }, { label: 'Status' }],
       rows: (l.components || []).map((c: any) => [plainText(c.orderNumber) || '-', plainText(c.poNumber) || '-', plainText(c.description), Number(c.quantity) || 0, c.unitCost || 0, c.totalCost || 0, Number(c.receivedQty) || 0, c.deliveredValue || 0, c.allocatedPayments || 0, plainText(c.status)] as Cell[]), emptyText: 'No component orders' };
     return [sum, pays, allocs, comps];
@@ -709,7 +709,7 @@ export const ProfitabilityReport: React.FC<ProfitabilityReportProps> = ({ orders
                         {supplierLedger.payments.map((p: any) => (
                           <React.Fragment key={p.id}>
                             <tr className="hover:bg-slate-50/50 transition-colors cursor-pointer" onClick={() => setExpandedPaymentId(expandedPaymentId === p.id ? null : p.id)}>
-                              <td className="px-8 py-4 text-xs font-bold text-slate-600">{new Date(p.date).toLocaleDateString()}</td>
+                              <td className="px-8 py-4 text-xs font-bold text-slate-600">{String(p.date || '').slice(0, 10)}</td>
                               <td className="px-8 py-4 text-right font-black text-slate-800">{p.amount.toLocaleString(undefined, {minimumFractionDigits:2})}</td>
                               <td className="px-8 py-4 text-xs font-medium text-slate-500">{plainText(p.memo) || '-'}</td>
                               <td className="px-8 py-4 text-xs font-bold text-slate-500">{plainText(p.user) || '-'}</td>
