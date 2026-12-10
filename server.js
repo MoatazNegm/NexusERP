@@ -47,7 +47,7 @@ import { registerAccountMoveGuards } from './shared/accountMovesRoutes.js'; // R
 import { registerCnpRoutes } from './shared/cnpRoutes.js'; // R47: CnP (Cost & Profit) accounts
 import { cnpOfEntry, cnpAccountList, normalizeCnpLines } from './shared/cnp.js'; // R47: reverse / correct carry the CnP
 import { poDueLE } from './shared/accountMoves.js'; // R47 A2: what a PO still owes (party entry order fill)
-import { ORDER_CANCEL_ROLES, ROLLBACK_TO_LOGGED_DENIED, rollbackToLoggedStateRefusal, rollbackToLoggedPoRefusal, poPartsDropRefusal } from './shared/orderPermissions.js';
+import { ORDER_CANCEL_ROLES, ROLLBACK_TO_LOGGED_DENIED, rollbackToLoggedStateRefusal, rollbackToLoggedPoRefusal, poPartsDropRefusal, dupPartLinkRefusal } from './shared/orderPermissions.js';
 import { mergeBackgroundChanges } from './shared/backgroundMerge.js';
 import { AI_PROVIDERS, CLAUDE_MODELS, CLAUDE_MODEL_IDS, DEFAULT_CLAUDE_MODEL, AI_MODEL_NAME_RE, MAX_AI_MODELS, normalizeModelList, effectiveOpenAiModels, isOpenRouterUrl, modelListInputError } from './shared/aiModels.js';
 import { computeStockValue } from './shared/stockValue.js';
@@ -4025,10 +4025,14 @@ const allocStoredLine = (snapshot, order, item) => {
 // rollback through and the paid PO left the order. On every write that runs processedOrderInternal (generic order save, new order, line
 // add/edit/delete, every dispatch action incl. add-component / update-component) the whole order is checked once, before the lines:
 //  - an entry the server made in this same request (allocLinkFresh, set by allocate-stock-component only) keeps what the server wrote;
-//  - an entry with the id of a stored entry of this order (first entry with that id in the order only) gets exactly the stored link
-//    fields back (a changed, added or removed link is ignored, so a stale copy echoing the stored link keeps it);
-//  - an entry with a new id (or a second copy of a stored id, or an id of another order's part) loses every link field, even when the
-//    order already holds a real allocation from the same stock order and stock part (validator 1319: that copy was the hole);
+//  - an entry with the id of a stored entry of this order (the id held once in the request and once in the stored order) gets exactly
+//    the stored link fields back (a changed, added or removed link is ignored, so a stale copy echoing the stored link keeps it);
+//  - an id held more than once (request or stored order; round 2 must-fix): each stored copy gives its link fields only to the entry
+//    on its stored line with its stored status, PO number and source (its stored place first); every other copy loses the link
+//    fields, whatever the order of the request (a copy put before the real allocation part took the link over; the routes refuse
+//    such a write first: dupPartLinkRefusal in shared/orderPermissions.js);
+//  - an entry with a new id (or an id of another order's part) loses every link field, even when the order already holds a real
+//    allocation from the same stock order and stock part (validator 1319: that copy was the hole);
 //  - an entry without an id (legacy data only) keeps a link only when the stored same line holds an entry without an id at the same
 //    place with the very same link fields; otherwise it loses them.
 // Paths that never run processedOrderInternal (backup restore, full restore) keep the stored links as they are.
@@ -4037,25 +4041,57 @@ const allocSrcHas = (c, f) => Object.prototype.hasOwnProperty.call(c, f);
 const allocSrcAny = (c) => ALLOC_SRC_F.some(f => allocSrcHas(c, f));
 const allocSrcSame = (a, b) => ALLOC_SRC_F.every(f => allocSrcHas(a, f) === allocSrcHas(b, f) && (!allocSrcHas(a, f) || a[f] === b[f]));
 const allocSrcStrip = (c) => ALLOC_SRC_F.forEach(f => { delete c[f]; });
+const allocSrcSameContent = (a, b) => String(a.status ?? '') === String(b.status ?? '') && String(a.poNumber ?? '') === String(b.poNumber ?? '') &&
+    String(a.source ?? '') === String(b.source ?? '');
+const allocLineKey = (it, li) => (it.id !== undefined && it.id !== null && it.id !== '') ? 'line:' + String(it.id) : 'pos:' + li;
 const allocSourceSanitizeOrder = (snapshot, order) => {
     if (!order || typeof order !== 'object' || !Array.isArray(order.items)) return;
-    const storedById = new Map(); const storedLineComps = new Map();
-    (snapshot && Array.isArray(snapshot.items) ? snapshot.items : []).forEach(si => {
+    const storedById = new Map(); const storedLineComps = new Map(); const storedPlaces = new Map();
+    (snapshot && Array.isArray(snapshot.items) ? snapshot.items : []).forEach((si, li) => {
         if (!si || typeof si !== 'object') return;
         const comps = Array.isArray(si.components) ? si.components : [];
         if (si.id !== undefined && si.id !== null && si.id !== '' && !storedLineComps.has(String(si.id))) storedLineComps.set(String(si.id), comps);
-        comps.forEach(sc => { if (compHasId(sc) && !storedById.has(String(sc.id))) storedById.set(String(sc.id), sc); });
+        comps.forEach((sc, ci) => {
+            if (!compHasId(sc)) return;
+            const k = String(sc.id);
+            if (!storedById.has(k)) storedById.set(k, sc);
+            if (!storedPlaces.has(k)) storedPlaces.set(k, []);
+            storedPlaces.get(k).push({ lk: allocLineKey(si, li), ci, sc });
+        });
     });
-    const seen = new Set();
+    // validator 1319 round 2 (must-fix): an id held more than once (in the request or in the stored order) is matched by its stored line,
+    // its place in that line and its stored content (status, PO number, source), never by the order of the request: a copy put before
+    // the real allocation part no longer takes the link over (the routes also refuse such a write: dupPartLinkRefusal).
+    const reqPlaces = new Map();
+    order.items.forEach((item, li) => {
+        if (!item || typeof item !== 'object' || !Array.isArray(item.components)) return;
+        item.components.forEach((c, ci) => {
+            if (!compIsObj(c) || !compHasId(c) || allocLinkFresh.has(c)) return;
+            const k = String(c.id);
+            if (!reqPlaces.has(k)) reqPlaces.set(k, []);
+            reqPlaces.get(k).push({ lk: allocLineKey(item, li), ci, c });
+        });
+    });
+    const dupIds = new Set(); const assigned = new Map();
+    reqPlaces.forEach((rp, k) => {
+        const sp = storedPlaces.get(k) || [];
+        if (rp.length < 2 && sp.length < 2) return;
+        dupIds.add(k);
+        const used = new Set();
+        sp.forEach(p => {
+            const cands = rp.filter(r => !used.has(r.c) && r.lk === p.lk && allocSrcSameContent(p.sc, r.c));
+            const pick = cands.find(r => r.ci === p.ci) || (cands.length === 1 ? cands[0] : null);
+            if (pick) { used.add(pick.c); assigned.set(pick.c, p.sc); }
+        });
+    });
     order.items.forEach(item => {
         if (!item || typeof item !== 'object' || !Array.isArray(item.components)) return;
         item.components.forEach((c, ci) => {
             if (!compIsObj(c)) return;
-            const k = compHasId(c) ? String(c.id) : null;
-            if (allocLinkFresh.has(c)) { if (k !== null) seen.add(k); return; }
-            if (k !== null) {
-                const s = seen.has(k) ? undefined : storedById.get(k);
-                seen.add(k);
+            if (allocLinkFresh.has(c)) return;
+            if (compHasId(c)) {
+                const k = String(c.id);
+                const s = dupIds.has(k) ? assigned.get(c) : storedById.get(k);
                 if (s) {
                     if (s !== c) ALLOC_SRC_F.forEach(f => { if (allocSrcHas(s, f)) c[f] = s[f]; else if (allocSrcHas(c, f)) delete c[f]; });
                     return;
@@ -6608,6 +6644,9 @@ const updateInCollection = (col) => (req, res) => {
         // v1.0001319 (ERP-ITEMS-PUT-NOLOCK, money): the save may not drop or replace a part holding an issued supplier PO (Cancel PO first)
         const poS = poPartsDropRefusal(oldItem, Array.isArray(req.body.items) ? req.body.items : [], db.orders || []);
         if (poS) return res.status(400).json(poS);
+        // v1.0001319 (validator 1319 round 2): one part id may not appear twice where a copy could take a stock-allocation link over
+        const dupS = dupPartLinkRefusal(oldItem, Array.isArray(req.body.items) ? req.body.items : []);
+        if (dupS) return res.status(400).json(dupS);
         const badQ = orderFraction(updated);
         if (badQ !== undefined) return res.status(400).json({ error: `Rejected: fraction ${badQ} is not allowed (whole units only).` });
         const pr = partsRequestRefusal(req.body.items, oldItem); // ERP-NULL-PART (G6)
@@ -8136,6 +8175,7 @@ app.post('/api/v1/orders/:id/items', (req, res) => {
         isAccepted: item.isAccepted !== undefined ? item.isAccepted : false
     };
 
+    { const dupA = dupPartLinkRefusal(order, [...(order.items || []), newItem]); if (dupA) return res.status(400).json(dupA); } // v1.0001319 (validator 1319 round 2)
     const compKeepSnap = JSON.parse(JSON.stringify(order)); // ERP-COMPKEEP: the order before this request
     order.items = order.items || [];
     order.items.push(newItem);
@@ -8178,7 +8218,8 @@ app.put('/api/v1/orders/:id/items/:itemId', (req, res) => {
         }
     }
     // v1.0001319 (ERP-ITEMS-PUT-NOLOCK, money): the line edit may not drop or replace a part holding an issued supplier PO (Cancel PO first).
-    { const nextItems = order.items.map((it, k) => (k === itemIdx ? { ...oldItem, ...req.body } : it)); const poL = poPartsDropRefusal(order, nextItems, db.orders || []); if (poL) return res.status(400).json(poL); }
+    { const nextItems = order.items.map((it, k) => (k === itemIdx ? { ...oldItem, ...req.body } : it)); const poL = poPartsDropRefusal(order, nextItems, db.orders || []); if (poL) return res.status(400).json(poL);
+      const dupL = dupPartLinkRefusal(order, nextItems); if (dupL) return res.status(400).json(dupL); } // v1.0001319 (validator 1319 round 2)
     const compKeepSnap = JSON.parse(JSON.stringify(order)); // ERP-COMPKEEP: the order before this request
     order.items[itemIdx] = { ...oldItem, ...req.body };
     ORDER_SAVE_KEEPS_ODD_QTY.add(order); // v1.0001319 (ERP-ITEMS-QTY-STORE1): a line's unchanged odd stored quantity stays as stored
@@ -14220,6 +14261,8 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
         // Run through status processor (handles margin evaluation etc)
         // Skip status eval for rollback-to-logged to prevent auto-advancement
         const skipStatusEval = action === 'rollback-to-logged';
+        // v1.0001319 (validator 1319 round 2): e.g. update-component setting a part's id to the id of the stock-allocation part
+        { const dupD = dupPartLinkRefusal(oldOrder, order.items); if (dupD) { const e = new Error(dupD.error); e.errorAr = dupD.errorAr; throw e; } }
         order = processedOrderInternal(order, db, user, false, oldOrder, skipStatusEval);
         reconcileInventory(oldOrder, order, db);
 
@@ -14232,7 +14275,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
             res.status(500).json({ error: "Failed to save data" });
         }
     } catch (e) {
-        res.status(e.httpStatus || 400).json({ error: e.message, ...(e.code ? { code: e.code } : {}) });
+        res.status(e.httpStatus || 400).json({ error: e.message, ...(e.code ? { code: e.code } : {}), ...(e.errorAr ? { errorAr: e.errorAr } : {}) });
     }
 });
 

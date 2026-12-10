@@ -143,3 +143,61 @@ export const poPartsDropRefusal = (storedOrder, newItems, orders) => {
         errorAr: `مرفوض: الطلب ${num} به مكونات عليها أوامر شراء موردين سارية سيحذفها هذا التعديل أو يستبدلها: ${listAr}. لا يخرج مكوّن عليه أمر شراء صادر من الطلب إلا بإلغاء أمر الشراء من المكوّن نفسه (أمر عليه كميات مستلمة أو مبالغ مدفوعة: استخدم مسار تمديد وتعديل أمر الشراء)، أو بإلغاء الطلب.${reloadAr} لم يتم تغيير أي شيء.`
     };
 };
+
+// v1.0001319 (validator 1319 round 2 must-fix, ERP-ITEMS-PUT-NOLOCK): a part id may hold a stock-allocation source link only once.
+// Before: a save that put a COPY of the real allocation part (same id) before the real one made the copy keep the link and the real
+// part lose it while it kept ORDERED and the stock order's PO, so it turned into a fake own PO part (rollback then refused), and a copy
+// at quantity 50 drained the stock part. Now a write whose parts hold one id more than once is refused 400 (English and Arabic, reload
+// text, nothing changed) when more than one of those copies carries an allocatedFromStock* field, or when the stored order holds that id
+// with such a link (the extra copy would take the link over). Not refused: copies without any link of an id the stored order holds
+// without a link (legacy data with two parts of one id), and an unchanged echo of the stored copies (each line holds the same number of
+// copies as stored, in the stored order, with the same link fields, status and PO number). newItems: the order lines as the write would
+// store them. Returns null or { error, errorAr }.
+const ALLOC_SRC_FIELDS = ['allocatedFromStockOrderId', 'allocatedFromStockOrderRef', 'allocatedFromStockCompId', 'allocatedFromStockItemId'];
+const ownF = (c, f) => Object.prototype.hasOwnProperty.call(c, f);
+const hasAllocSrc = (c) => ALLOC_SRC_FIELDS.some(f => ownF(c, f));
+const sameAllocSrc = (a, b) => ALLOC_SRC_FIELDS.every(f => ownF(a, f) === ownF(b, f) && (!ownF(a, f) || a[f] === b[f]));
+const partsByIdAndLine = (items) => {
+    const m = new Map(); // part id key -> Map(line key -> [parts in line order])
+    (Array.isArray(items) ? items : []).forEach((it, li) => {
+        if (!it || typeof it !== 'object' || !Array.isArray(it.components)) return;
+        const lk = (it.id !== undefined && it.id !== null && it.id !== '') ? 'line:' + String(it.id) : 'pos:' + li;
+        it.components.forEach(c => {
+            const k = isObjPart(c) ? partIdKey(c) : null;
+            if (!k) return;
+            if (!m.has(k)) m.set(k, new Map());
+            const byLine = m.get(k);
+            if (!byLine.has(lk)) byLine.set(lk, []);
+            byLine.get(lk).push(c);
+        });
+    });
+    return m;
+};
+export const dupPartLinkRefusal = (storedOrder, newItems) => {
+    const sent = partsByIdAndLine(newItems);
+    const stored = partsByIdAndLine(storedOrder && Array.isArray(storedOrder.items) ? storedOrder.items : []);
+    const bad = [];
+    sent.forEach((byLine, k) => {
+        const all = [].concat(...byLine.values());
+        if (all.length < 2) return;
+        const st = stored.get(k) || new Map();
+        const nLinked = all.filter(hasAllocSrc).length;
+        const storedLinked = [].concat(...st.values()).some(hasAllocSrc);
+        if (nLinked === 0 && !storedLinked) return; // legacy duplicate id without any link
+        const echo = [...byLine.entries()].every(([lk, list]) => {
+            const sl = st.get(lk) || [];
+            return sl.length === list.length && list.every((c, i) => sameAllocSrc(sl[i], c) &&
+                canonStatus(sl[i].status) === canonStatus(c.status) && String(sl[i].poNumber ?? '') === String(c.poNumber ?? ''));
+        });
+        if (echo) return;
+        bad.push({ c: all.find(hasAllocSrc) || all[0], n: all.length });
+    });
+    if (!bad.length) return null;
+    const num = storedOrder ? (storedOrder.internalOrderNumber || storedOrder.customerReferenceNumber || storedOrder.id) : null;
+    const list = bad.slice(0, 3).map(b => `${b.c.description || 'part'} (id ${b.c.id}, ${b.n} copies)`).join(', ') + (bad.length > 3 ? ` and ${bad.length - 3} more` : '');
+    const listAr = bad.slice(0, 3).map(b => `${b.c.id} (${b.n} نسخ)`).join('، ') + (bad.length > 3 ? ` و${bad.length - 3} أخرى` : '');
+    return {
+        error: `Refused: ${num ? 'order ' + num : 'this order'} would hold the same part more than once: ${list}. A part linked to a stock allocation may appear only once in the order (only the stock allocation itself writes that link). Reload the order and make your change again without copying that part. Nothing was changed.`,
+        errorAr: `مرفوض: ${num ? 'الطلب ' + num : 'هذا الطلب'} سيحتوي على المكوّن نفسه أكثر من مرة: ${listAr}. المكوّن المرتبط بتخصيص من المخزون لا يظهر إلا مرة واحدة في الطلب (التخصيص من المخزون وحده يكتب هذا الربط). أعد تحميل الطلب ثم أعد التعديل دون نسخ هذا المكوّن. لم يتم تغيير أي شيء.`
+    };
+};
