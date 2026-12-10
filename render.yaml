@@ -39,9 +39,13 @@ services:
       - key: TURSO_AUTH_TOKEN
         sync: false
       # Dropbox (uploaded files only; the database itself lives in Turso / on the disk).
+      # DROPBOX-ENV-FIRST: a non-empty value here WINS over the saved Settings values; the code holds no
+      # Dropbox credential, so without these (and without saved values) strict mode is read-only.
       - key: DROPBOX_APP_KEY
         sync: false
       - key: DROPBOX_APP_SECRET
         sync: false
       - key: DROPBOX_REFRESH_TOKEN
+        sync: false
+      - key: DROPBOX_FOLDER_PATH
         sync: false

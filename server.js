@@ -2218,15 +2218,48 @@ const effectiveAiProvider = (req, ownProvider) => {
     return isSandbox(req) ? getLiveAiSettings().aiProvider : ownProvider;
 };
 
+// DROPBOX-ENV-FIRST (R47): the Dropbox app key, app secret, refresh token and folder come from the server environment
+// (Render: DROPBOX_APP_KEY, DROPBOX_APP_SECRET, DROPBOX_REFRESH_TOKEN, DROPBOX_FOLDER_PATH). A non-empty env value WINS over
+// the saved settings and over every default, field by field; the code carries no Dropbox credential. The env values are
+// read when needed (never copied into the saved settings, never sent to the browser, never logged).
+const dropboxEnvValues = () => {
+    const v = (n) => String(process.env[n] || '').trim();
+    return {
+        appKey: v('DROPBOX_APP_KEY'),
+        appSecret: v('DROPBOX_APP_SECRET'),
+        refreshToken: v('DROPBOX_REFRESH_TOKEN'),
+        folderPath: v('DROPBOX_FOLDER_PATH').replace(/\/$/, '')
+    };
+};
+// Which fields the environment supplies (booleans only, safe to send to the browser).
+const dropboxEnvManaged = () => {
+    const e = dropboxEnvValues();
+    return { appKey: !!e.appKey, appSecret: !!e.appSecret, refreshToken: !!e.refreshToken, folderPath: !!e.folderPath };
+};
+// A settings reply: the saved app key is not echoed when the environment supplies it (the secrets are redacted anyway).
+const dropboxConfigForReply = (c) => {
+    if (!c || typeof c !== 'object') return c;
+    return dropboxEnvValues().appKey ? { ...c, appKey: '' } : c;
+};
+// Before a Dropbox config is saved: a field the environment supplies is not stored from it (the saved value stays as it was).
+const withoutEnvDropboxCreds = (next, prevSaved) => {
+    const env = dropboxEnvValues();
+    const out = { ...(next || {}) };
+    for (const k of ['appKey', 'appSecret', 'refreshToken']) {
+        if (env[k]) out[k] = (prevSaved && prevSaved[k]) || '';
+    }
+    return out;
+};
+
 const DEFAULT_DROPBOX_CONFIG = {
     enabled: true,
     autoUploadExternalSubmissions: true,
-    appKey: process.env.DROPBOX_APP_KEY || '',
-    appSecret: process.env.DROPBOX_APP_SECRET || '',
-    refreshToken: process.env.DROPBOX_REFRESH_TOKEN || '',
-    folderPath: process.env.DROPBOX_FOLDER_PATH || '/NexusERP_Uploads',
-    connectedAccount: 'Moataz Allam',
-    connectedAt: '2026-10-18T10:00:00.000Z'
+    appKey: '',
+    appSecret: '',
+    refreshToken: '',
+    folderPath: '/NexusERP_Uploads',
+    connectedAccount: '',
+    connectedAt: ''
 };
 
 const resolveSettings = (db, isSandboxReq = false) => {
@@ -2236,7 +2269,8 @@ const resolveSettings = (db, isSandboxReq = false) => {
     const dbSettings = decryptSettings(rawDbSettings);
 
     const rawDropbox = dbSettings.dropboxConfig || {};
-    const hasCustomCredentials = !!(rawDropbox.refreshToken && String(rawDropbox.refreshToken).trim());
+    // DROPBOX-ENV-FIRST: a refresh token from the environment counts like a saved one (the saved Enable switch then applies).
+    const hasCustomCredentials = !!((rawDropbox.refreshToken && String(rawDropbox.refreshToken).trim()) || dropboxEnvValues().refreshToken);
     const effectiveDropbox = {
         enabled: (rawDropbox.enabled !== undefined && hasCustomCredentials) ? !!rawDropbox.enabled : false,
         autoUploadExternalSubmissions: rawDropbox.autoUploadExternalSubmissions !== undefined ? !!rawDropbox.autoUploadExternalSubmissions : false,
@@ -2409,16 +2443,18 @@ const uploadBufferToLocalStorage = async ({ buffer, mimeType, fileName, bucketNa
 
 const getDropboxConfig = (settings) => {
     const raw = settings?.dropboxConfig || {};
-    const appKey = String((raw.appKey && String(raw.appKey).trim()) || DEFAULT_DROPBOX_CONFIG.appKey || process.env.DROPBOX_APP_KEY || '').trim();
-    const appSecret = String((raw.appSecret && String(raw.appSecret).trim()) || DEFAULT_DROPBOX_CONFIG.appSecret || process.env.DROPBOX_APP_SECRET || '').trim();
-    const refreshToken = String((raw.refreshToken && String(raw.refreshToken).trim()) || DEFAULT_DROPBOX_CONFIG.refreshToken || process.env.DROPBOX_REFRESH_TOKEN || '').trim();
-    const folderPath = String((raw.folderPath && String(raw.folderPath).trim()) || DEFAULT_DROPBOX_CONFIG.folderPath || process.env.DROPBOX_FOLDER_PATH || '/NexusERP_Uploads').trim().replace(/\/$/, '') || '/NexusERP_Uploads';
-    let enabled = (raw.enabled !== undefined && (raw.refreshToken && String(raw.refreshToken).trim())) ? !!raw.enabled : true;
+    // DROPBOX-ENV-FIRST: env (non-empty) > saved settings > defaults, per field.
+    const env = dropboxEnvValues();
+    const appKey = String(env.appKey || (raw.appKey && String(raw.appKey).trim()) || DEFAULT_DROPBOX_CONFIG.appKey || '').trim();
+    const appSecret = String(env.appSecret || (raw.appSecret && String(raw.appSecret).trim()) || DEFAULT_DROPBOX_CONFIG.appSecret || '').trim();
+    const refreshToken = String(env.refreshToken || (raw.refreshToken && String(raw.refreshToken).trim()) || DEFAULT_DROPBOX_CONFIG.refreshToken || '').trim();
+    const folderPath = String(env.folderPath || (raw.folderPath && String(raw.folderPath).trim()) || DEFAULT_DROPBOX_CONFIG.folderPath || '/NexusERP_Uploads').trim().replace(/\/$/, '') || '/NexusERP_Uploads';
+    let enabled = (raw.enabled !== undefined && ((raw.refreshToken && String(raw.refreshToken).trim()) || env.refreshToken)) ? !!raw.enabled : true;
     if (STRICT_REMOTE.on) {
         // Strict: Dropbox is the file store and always on; missing creds fall back to the INITIAL_CONFIG defaults.
         const d = INITIAL_REMOTE_DEFAULTS.dropbox;
         const sk = appKey || d.appKey, ss = appSecret || d.appSecret, sr = refreshToken || d.refreshToken;
-        const sf = (String(raw.folderPath || '').trim() || DEFAULT_DROPBOX_CONFIG.folderPath || d.folderPath || '/NexusERP_Uploads').replace(/\/$/, '') || '/NexusERP_Uploads';
+        const sf = (env.folderPath || String(raw.folderPath || '').trim() || DEFAULT_DROPBOX_CONFIG.folderPath || d.folderPath || '/NexusERP_Uploads').replace(/\/$/, '') || '/NexusERP_Uploads';
         return {
             enabled: true, strict: true,
             autoUploadExternalSubmissions: raw.autoUploadExternalSubmissions !== undefined ? !!raw.autoUploadExternalSubmissions : true,
@@ -2427,8 +2463,8 @@ const getDropboxConfig = (settings) => {
             configured: !!sk && !!ss && !!sr
         };
     }
-    const connectedAccount = String((raw.connectedAccount && String(raw.connectedAccount).trim()) || (refreshToken === DEFAULT_DROPBOX_CONFIG.refreshToken ? DEFAULT_DROPBOX_CONFIG.connectedAccount : '')).trim();
-    const connectedAt = String(raw.connectedAt || (refreshToken === DEFAULT_DROPBOX_CONFIG.refreshToken ? DEFAULT_DROPBOX_CONFIG.connectedAt : '')).trim();
+    const connectedAccount = String((raw.connectedAccount && String(raw.connectedAccount).trim()) || '').trim();
+    const connectedAt = String(raw.connectedAt || '').trim();
 
     return {
         enabled,
@@ -5782,7 +5818,7 @@ const getCollection = (col) => (req, res) => {
                 openaiConfig: maskOpenAiConfig(liveAi ? liveAi.openaiConfig : withOpenAiModels(dec.openaiConfig || resolved.openaiConfig)),
                 claudeConfig: maskClaudeConfig(getEffectiveClaudeConfig(req)),
                 storageBackend: resolved.storageBackend,
-                dropboxConfig: resolved.dropboxConfig
+                dropboxConfig: dropboxConfigForReply(resolved.dropboxConfig)
             }, ck);
         }));
     }
@@ -5820,7 +5856,7 @@ const getItemFromCollection = (col) => (req, res) => {
             openaiConfig: maskOpenAiConfig(liveAi ? liveAi.openaiConfig : withOpenAiModels(dec.openaiConfig || resolved.openaiConfig)),
             claudeConfig: maskClaudeConfig(getEffectiveClaudeConfig(req)),
             storageBackend: resolved.storageBackend,
-            dropboxConfig: resolved.dropboxConfig
+            dropboxConfig: dropboxConfigForReply(resolved.dropboxConfig)
         }, claudeKeysFor(req)));
     }
     res.json(item);
@@ -15447,6 +15483,7 @@ app.get('/api/v1/integrations/dropbox/status', (req, res) => {
         const db = getDb(req);
         const settings = resolveSettings(db);
         const cfg = getDropboxConfig(settings);
+        const envManaged = dropboxEnvManaged();
         const baseUrl = getBaseUrlFromRequest(req);
         const callbackUrl = `${baseUrl}/api/v1/integrations/dropbox/callback`;
         return res.json({
@@ -15457,7 +15494,8 @@ app.get('/api/v1/integrations/dropbox/status', (req, res) => {
             configured: !!cfg.configured,
             connected: !!cfg.refreshToken,
             folderPath: cfg.folderPath || '/NexusERP_Uploads',
-            appKey: cfg.appKey || '',
+            appKey: envManaged.appKey ? '' : (cfg.appKey || ''), // DROPBOX-ENV-FIRST: an env value is never echoed
+            envManaged,
             appSecretConfigured: !!cfg.appSecret,
             refreshTokenConfigured: !!cfg.refreshToken,
             connectedAccount: cfg.connectedAccount || '',
@@ -15478,9 +15516,11 @@ app.post('/api/v1/integrations/dropbox/test', requireAdminFor(STORAGE_ADMIN_ERRO
         if (isCipherText(req.body.appSecret) || isCipherText(req.body.refreshToken)) {
             return res.status(400).json({ error: 'Paste the plain Dropbox secret or token, not an encrypted (ENC:) value.' });
         }
-        const appKey = (req.body.appKey && req.body.appKey.trim()) || currentCfg.appKey;
-        const appSecret = (req.body.appSecret && req.body.appSecret.trim()) || currentCfg.appSecret;
-        const refreshToken = (req.body.refreshToken && req.body.refreshToken.trim()) || currentCfg.refreshToken;
+        // DROPBOX-ENV-FIRST: a value the environment supplies wins over the typed one.
+        const envDbx = dropboxEnvValues();
+        const appKey = envDbx.appKey || (req.body.appKey && req.body.appKey.trim()) || currentCfg.appKey;
+        const appSecret = envDbx.appSecret || (req.body.appSecret && req.body.appSecret.trim()) || currentCfg.appSecret;
+        const refreshToken = envDbx.refreshToken || (req.body.refreshToken && req.body.refreshToken.trim()) || currentCfg.refreshToken;
 
         if (!appKey || !appSecret || !refreshToken) {
             return res.status(400).json({ error: 'App Key, App Secret, and Refresh Token are required to test Dropbox connection.' });
@@ -15495,7 +15535,7 @@ app.post('/api/v1/integrations/dropbox/test', requireAdminFor(STORAGE_ADMIN_ERRO
             db.settings = [{}];
         }
         const prev = settings.dropboxConfig || {};
-        settings.dropboxConfig = {
+        settings.dropboxConfig = withoutEnvDropboxCreds({
             ...prev,
             enabled: prev.enabled !== false,
             appKey,
@@ -15503,7 +15543,7 @@ app.post('/api/v1/integrations/dropbox/test', requireAdminFor(STORAGE_ADMIN_ERRO
             refreshToken,
             connectedAccount: accountName,
             connectedAt: new Date().toISOString()
-        };
+        }, prev); // DROPBOX-ENV-FIRST: env-supplied values are never copied into the saved settings
         db.settings[0] = encryptSettings(settings);
         writeDb(db, getDbPath(req));
 
@@ -15523,7 +15563,7 @@ app.post('/api/v1/integrations/dropbox/auth-url', requireAdminFor(STORAGE_ADMIN_
         const db = getDb(req);
         const settings = resolveSettings(db);
         const cfg = getDropboxConfig(settings);
-        const appKey = (req.body.appKey && req.body.appKey.trim()) || cfg.appKey;
+        const appKey = dropboxEnvValues().appKey || (req.body.appKey && req.body.appKey.trim()) || cfg.appKey; // DROPBOX-ENV-FIRST
         if (!appKey) {
             return res.status(400).json({ error: 'Dropbox App Key must be configured first.' });
         }

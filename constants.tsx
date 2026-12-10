@@ -46,9 +46,9 @@ export const INITIAL_CONFIG: AppConfig = {
     dropboxConfig: {
       enabled: true,
       autoUploadExternalSubmissions: true,
-      appKey: 'lw5j90qgwy8sfg6',
-      appSecret: 'jmc0lnxik1p7wzp',
-      refreshToken: '12vnbWIMpGEAAAAAAAAAAdNDWYsRivoujs86a6cibIImzCRGbzxisjNC--98UmnF',
+      appKey: '',
+      appSecret: '',
+      refreshToken: '',
       folderPath: '/NexusERP_Uploads',
       connectedAccount: 'Moataz Allam'
     },
