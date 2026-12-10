@@ -6963,8 +6963,32 @@ registerCnpRoutes(app, { getDb: (req) => getDb(req), saveDb: (req, db) => writeD
   supplierOrderDueLE: (db, supplierId, orderId) => allocateToEntries(db, supplierId, poComponentEntries(db, supplierId, { orderId }), 1e12).allocations.reduce((t, a) => t + (Number(a.amount) || 0), 0),
   asoLeftOutOf: (db) => computeAccountMovements(db).asoLeftOut || new Set(),
   tx: (req, fn) => cnpTransaction(req, fn) });
+// ERP-GROUPADMIN-GUARD (v1.0001317): a guard hands a request on WITHOUT its checks only when the app's own route of that path refuses
+// the caller by role. It asks that route's own role gate here, with the same role reading (stored roles; admin also through a live user
+// group, isAdminUser), so every caller the app accepts - an admin through a group, crm booking a PO payment, any caller of a route that
+// has no role gate - passes the guard's checks first. No caller gets more rights: a caller refused here still gets the app's refusal.
+const accountMoveRoleRefused = (req, kind, body) => {
+    const b = body && typeof body === 'object' && !Array.isArray(body) ? body : {};
+    switch (kind) {
+        case 'wallet-transfer': return Boolean(customerMoneyGate(req, 'a customer wallet transfer')); // app: POST /customers/:id/wallet-transfer
+        case 'ledger': return Boolean(genericMoneyWriteGate(req, 'ledger', null, b) || ledgerRoleRefusal(req, getDb(req), null, b)); // app: addToCollection('ledger')
+        case 'ledger-correct': return Boolean(ledgerFixGate(req)); // app: POST /ledger/:id/correct
+        case 'record-payment': case 'cancel-payment': { // app: POST /orders/:id/dispatch-action
+            const pl = b.payload && typeof b.payload === 'object' ? b.payload : {};
+            if (kind === 'record-payment' && pl.fromWallet && customerMoneyGate(req, 'paying from the customer wallet', PAYMENT_MONEY_ROLES)) return true;
+            return Boolean(actionRoleDenied(req, kind));
+        }
+        case 'supplier-refund': { // app: POST /supplierRefunds gates only a correction (correctionOf); a plain refund has no role gate
+            const c = b.correctionOf;
+            if (c === undefined || c === null || c === '') return false;
+            return !(finRolesOf(req).some(x => ['finance', 'management', 'admin'].includes(x)) || isAdminUser(req));
+        }
+        default: return false;
+    }
+};
 // R46 (user order 2026-12-05): checks of money moves between accounts run before the app's own routes (shared/accountMovesRoutes.js)
-registerAccountMoveGuards(app, { getDb: (req) => getDb(req), gate: (req, what, roles) => customerMoneyGate(req, what, roles), moneyAccountsOf: (db) => moneyAccountsOf(db), saveDb: (req, db) => writeDb(db, getDbPath(req)),
+registerAccountMoveGuards(app, { getDb: (req) => getDb(req), gate: (req, what, roles) => customerMoneyGate(req, what, roles),
+  roleRefused: (req, kind, body) => accountMoveRoleRefused(req, kind, body), moneyAccountsOf: (db) => moneyAccountsOf(db), saveDb: (req, db) => writeDb(db, getDbPath(req)),
   arap: { orderReceivableLE: (o, os) => orderReceivableLE(o, os), orderPaidInLE: (o) => orderPaidInLE(o), orderCommitmentGrossAP: (o) => orderCommitmentGrossAP(o) } });
 
 app.get('/api/v1/order-wallets', (req, res) => {

@@ -31,7 +31,6 @@ const txt = (s) => String(s === undefined || s === null ? '' : s).trim();
 const T = (en, ar) => ({ en, ar });
 const refuse = (res, t, code = 400) => res.status(code).json({ error: t.en, errorAr: t.ar });
 const userOf = (req) => String((req.headers && req.headers['x-user']) || '').trim() || 'System';
-const PAYMENT_ROLES = ['admin', 'management', 'finance'];
 const isObj = (x) => Boolean(x) && typeof x === 'object' && !Array.isArray(x);
 const arr = (x) => (Array.isArray(x) ? x : []);
 const poOf = (o) => txt(o.internalOrderNumber || o.customerReferenceNumber || o.id);
@@ -82,13 +81,16 @@ const newId = (p) => `${p}${Date.now()}_${Math.random().toString(36).slice(2, 6)
 
 export const registerAccountMoveGuards = (app, deps) => {
   // deps are functions so that server.js bindings declared later in the file are read at request time
-  const { getDb, gate, arap, moneyAccountsOf, saveDb } = deps;
+  const { getDb, gate, arap, moneyAccountsOf, saveDb, roleRefused } = deps;
+  // ERP-GROUPADMIN-GUARD: hand on untouched only when the app's own route refuses this caller by role (server.js accountMoveRoleRefused,
+  // the same role reading as that route: an admin through a user group is an admin). The guard no longer judges "who" with its own list.
+  const handOn = (req, kind, body) => roleRefused(req, kind, body);
 
   app.post('/api/v1/customers/:id/wallet-transfer', (req, res, next) => {
     try {
       const b = req.body || {};
       normType(b.from); normType(b.to); // ERP-LEDGER-TYPE-TRIM: ' order ' is the ORDER side for this check and for the app's route
-      if (gate(req, 'a customer wallet transfer')) return next(); // the app's route answers the role refusal
+      if (handOn(req, 'wallet-transfer', b)) return next(); // the app's route answers the role refusal
       const db = getDb(req);
       const cust = arr(db.customers).find((c) => c && String(c.id) === String(req.params.id));
       if (!cust) return next();
@@ -135,7 +137,7 @@ export const registerAccountMoveGuards = (app, deps) => {
       if (!o) return next();
       const pl = isObj(b.payload) ? b.payload : {};
       if (action === 'cancel-payment') {
-        if (gate(req, 'a payment void', PAYMENT_ROLES)) return next();
+        if (handOn(req, 'cancel-payment', b)) return next();
         const p = arr(o.payments)[Number(pl.index)];
         if (isObj(p) && p.directPayment) {
           return refuse(res, T(`Refused: this payment on PO ${poOf(o)} is the customer's direct payment to supplier ${txt(p.supplierName)}; it is undone with Reverse on its Ledger row (Finance > Ledger, row "Paid directly"), which undoes both sides once. Nothing was changed.`,
@@ -143,7 +145,7 @@ export const registerAccountMoveGuards = (app, deps) => {
         }
         return next();
       }
-      if (gate(req, 'a payment', PAYMENT_ROLES)) return next();
+      if (handOn(req, 'record-payment', b)) return next();
       const amount = Number(pl.amount);
       if (!Number.isFinite(amount) || amount <= 0) return next();
       const root = contractRootOf(o, orders);
@@ -159,8 +161,8 @@ export const registerAccountMoveGuards = (app, deps) => {
 
   app.post('/api/v1/supplierRefunds', (req, res, next) => {
     try {
-      if (gate(req, 'a supplier refund')) return next();
       const b = req.body || {};
+      if (handOn(req, 'supplier-refund', b)) return next();
       const db = getDb(req);
       if (b.correctionOf !== undefined && b.correctionOf !== null && b.correctionOf !== '') {
         const sp = arr(db.supplierPayments).find((p) => p && String(p.id) === String(b.correctionOf));
@@ -319,7 +321,7 @@ export const registerAccountMoveGuards = (app, deps) => {
   app.post('/api/v1/ledger', (req, res, next) => {
     try {
       normType(req.body); // ERP-LEDGER-TYPE-TRIM: the stored row gets the trimmed type as well
-      if (gate(req, 'a ledger entry', PAYMENT_ROLES)) return next(); // the app's route answers the role refusal
+      if (handOn(req, 'ledger', req.body)) return next(); // the app's route answers the role refusal
       const r = ledgerRefusal(req, req.body, false);
       if (r) return refuse(res, r);
       if (isObj(req.body)) dropUnknown(req.body, false); // N2: only the fields a screen sends reach the stored row
@@ -329,7 +331,7 @@ export const registerAccountMoveGuards = (app, deps) => {
   app.post('/api/v1/ledger/:id/correct', (req, res, next) => {
     try {
       normType(req.body); // ERP-LEDGER-TYPE-TRIM
-      if (gate(req, 'a ledger correction', PAYMENT_ROLES)) return next();
+      if (handOn(req, 'ledger-correct', req.body)) return next();
       const db = getDb(req);
       const row = arr(db.ledger).find((x) => x && String(x.id) === String(req.params.id));
       if (isDirectRecord(row, directPaymentIds(db.supplierPayments))) return refuse(res, directNoEdit());
