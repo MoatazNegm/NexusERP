@@ -79,7 +79,7 @@ export declare const partySideOf: (payer: PartyRef | null | undefined, receiver:
 
 // ---- R48 analysis dimensions (design erp-cnp-r48-design.md) ----
 export type CnpDimensionKind = 'CUSTOM' | 'CUSTOMER' | 'SUPPLIER' | 'ORDER' | 'PROJECT' | 'WALLET' | 'MONEY' | 'LEDGER' | 'TAX' | 'USER';
-export interface CnpAutoTag { kind: CnpDimensionKind; id: string; name: string; amount: number; }
+export interface CnpAutoTag { kind: CnpDimensionKind; id: string; name: string; amount: number; ofOrder?: boolean; }
 export interface CnpTag extends CnpAutoTag { nameAr?: string; source: 'auto' | 'manual' | 'derived'; byAllocation?: boolean; }
 export interface CnpDimensionValue { id: string; kind: CnpDimensionKind; name: string; nameAr: string; active: boolean; }
 export declare const DIMENSION_KINDS: CnpDimensionKind[];

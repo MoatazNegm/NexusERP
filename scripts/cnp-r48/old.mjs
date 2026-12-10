@@ -50,8 +50,8 @@ const r47 = await P(''), ord = await P('ORDER'), cus = await P('CUSTOMER'), prj 
 const o1 = await E('ORDER', 'ORDER:o1');
 ck('FB3365 a: kind Orders: PO-101 income 200.00, expense 70.00 (Transportation 45.00 + commission 25.00 of old rows), net 130.00; the same as the R47 list',
   same(fig(row(ord, 'ORDER:o1')), [200, 70, 130]) && same(fig(row(r47, 'ORDER:o1')), [200, 70, 130]), { ord: fig(row(ord, 'ORDER:o1')), r47: fig(row(r47, 'ORDER:o1')) });
-ck('FB3365 b: the PO-101 drill-down lists the old Transportation 45.00 row with order PO-101 (derived) and its cash box Main Cash',
-  ev(o1, 'led_legacy_tr').length === 1 && ev(o1, 'led_legacy_tr')[0].tags.some((t) => t.id === 'ORDER:o1' && t.source === 'derived') && ev(o1, 'led_legacy_tr')[0].moneyAccount.name === 'Main Cash', ev(o1, 'led_legacy_tr'));
+ck('FB3365 b: the PO-101 drill-down lists the old Transportation 45.00 row with order PO-101 (derived), its cash box Main Cash and its counter account Transportation (not the order\'s customer); the commission row\'s counter account is Beta Ltd',
+  ev(o1, 'led_legacy_tr').length === 1 && ev(o1, 'led_legacy_tr')[0].tags.some((t) => t.id === 'ORDER:o1' && t.source === 'derived') && ev(o1, 'led_legacy_tr')[0].moneyAccount.name === 'Main Cash' && ev(o1, 'led_legacy_tr')[0].counterAccount.name === 'Transportation' && ev(o1, 'led_legacy_cb').length === 1 && ev(o1, 'led_legacy_cb')[0].counterAccount.name === 'Beta Ltd', ev(o1, 'led_legacy_tr').concat(ev(o1, 'led_legacy_cb')).map((r) => [r.eventId, r.counterAccount, r.moneyAccount]));
 ck('FB3366 a: kind Customers: Alpha Co expense 45.00 (its PO-101 Transportation); Beta Ltd expense 55.00 (commission 25.00 paid to Beta Ltd on PO-101: the counter account wins, + customs 30.00 on its PO-201)',
   near(row(cus, 'CUSTOMER:cu1').expense, 45) && near(row(cus, 'CUSTOMER:cu2').expense, 55), { a: fig(row(cus, 'CUSTOMER:cu1')), b: fig(row(cus, 'CUSTOMER:cu2')) });
 ck('FB3366 b: kind Projects: Alpha Co / Project Tower expense 70.00, Beta Ltd / Project Mall expense 30.00 (the projects of the orders)',

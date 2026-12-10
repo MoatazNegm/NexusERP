@@ -257,7 +257,7 @@ export interface LedgerEntry {
 // R48 (design erp-cnp-r48-design.md): analysis DIMENSIONS. Every master record is a value of its kind; one entry carries many tags,
 // each kind up to 100 % of the entry (R48-D1); automatic tags are facts of the document (locked, R48-D2). Analysis only (D3).
 export type CnpDimensionKind = 'CUSTOM' | 'CUSTOMER' | 'SUPPLIER' | 'ORDER' | 'PROJECT' | 'WALLET' | 'MONEY' | 'LEDGER' | 'TAX' | 'USER';
-export interface CnpAutoTag { kind: CnpDimensionKind; id: string; name: string; amount: number; }
+export interface CnpAutoTag { kind: CnpDimensionKind; id: string; name: string; amount: number; ofOrder?: boolean; }
 export interface CnpAutoStamp { v: 2; tags: CnpAutoTag[]; }
 export interface CnpTag extends CnpAutoTag { nameAr?: string; source: 'auto' | 'manual' | 'derived'; byAllocation?: boolean; }
 export interface CnpDimensionValue { id: string; kind: CnpDimensionKind; name: string; nameAr: string; active: boolean; }

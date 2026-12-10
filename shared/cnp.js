@@ -633,7 +633,7 @@ export const autoTagsOfMovement = (mv, ctx) => {
       if (o) {
         // the order's customer (unless the counter account already is a customer), the order and its project (R47 M0 ORDER)
         const oc = findCustomer(ctx, o.customerName);
-        if (oc && !ct.some((x) => x.kind === 'CUSTOMER')) tags.push(customerTag(ctx, oc, amount));
+        if (oc && !ct.some((x) => x.kind === 'CUSTOMER')) tags.push({ ...customerTag(ctx, oc, amount), ofOrder: true }); // not the counter account
         tags.push(orderTag(o, amount));
         if (oc && proj) tags.push(projectTag(oc, proj, amount));
       }
@@ -683,7 +683,7 @@ export const cnpAutoOfRow = (db, row, kindHint, ctxIn) => {
   const ctx = ctxIn || dimContext(db);
   const mv = movementOfLedgerRow(row, ctx, kindHint);
   if (!mv) return null;
-  const tags = autoTagsOfMovement(mv, ctx).map(({ kind, id, name, amount }) => ({ kind, id, name, amount }));
+  const tags = autoTagsOfMovement(mv, ctx).map(({ kind, id, name, amount, ofOrder }) => ({ kind, id, name, amount, ...(ofOrder ? { ofOrder: true } : {}) }));
   return tags.length ? { v: 2, tags } : null;
 };
 // write-time stamp of a supplier payment / refund record (the operations log reads these events from db.supplierPayments): SUPPLIER
@@ -837,7 +837,7 @@ export const tagsOfEvent = (ev, rowIn, ctx) => {
   if (stamp) {
     const base = r2(Math.abs(Number(stamp.src.amount) || 0));
     const g = base > 0 ? amount / base : 1;
-    auto = stamp.tags.filter(isObj).map((x) => ({ kind: String(x.kind), id: String(x.id), name: txt(x.name), amount: r2(Number(x.amount) * g), source: 'auto' }));
+    auto = stamp.tags.filter(isObj).map((x) => ({ kind: String(x.kind), id: String(x.id), name: txt(x.name), amount: r2(Number(x.amount) * g), source: 'auto', ...(x.ofOrder ? { ofOrder: true } : {}) }));
   } else {
     let mv = eventMovement(ev, vr ? null : row, ctx);
     if (mv && vr && t === 'PAYMENT_VOID') {
@@ -977,7 +977,8 @@ export const cnpDimensionEntries = (db, opts = {}) => {
     const first = (k) => tags.find((x) => x.kind === k) || null;
     const nm = (x) => (x ? { id: x.id, name: valueNameOf(ctx, x.id, x.name, false), nameAr: valueNameOf(ctx, x.id, x.name, true) } : null);
     const money = first('MONEY');
-    const counter = ['CUSTOMER', 'SUPPLIER', 'LEDGER', 'TAX', 'USER'].map(first).find(Boolean) || null;
+    // the order's customer on a manual cost / addition (ofOrder) is not its counter account
+    const counter = ['CUSTOMER', 'SUPPLIER', 'LEDGER', 'TAX', 'USER'].map((k) => tags.find((x) => x.kind === k && !x.ofOrder) || null).find(Boolean) || null;
     const counterLabel = counter ? nm(counter) : (() => { const l = ev.direction === 'out' ? ev.toAccount : ev.fromAccount; return { id: '', name: txt(l), nameAr: txt(l) }; })();
     const ords = tags.filter((x) => x.kind === 'ORDER'), prjs = tags.filter((x) => x.kind === 'PROJECT');
     rows.push({ eventId: String(ev.id || ''), ...(row && row.id ? { ledgerId: String(row.id) } : {}), date: ev.date || '', description: ev.description || '', type: ev.type || '',
