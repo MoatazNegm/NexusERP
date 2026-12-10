@@ -300,3 +300,61 @@ export const poPartTermsRefusal = (storedOrder, newItems, orders) => {
     };
 };
 
+// v1.0001320 (ERP-ALLOC-RAISE-DRAIN and ERP-ALLOC-PART-REAWARD, money / stock): a part that holds a REAL stock allocation (server-made
+// link, isRealStockAllocation) is owned by its stock order. On the client write routes (generic order save, line edit, update-component):
+//  (a) its status, PO number, PO group (sendPoId) and source stay as stored: before, a save put it back to AWARDED without its PO number
+//      (200) and issue-po-batch then issued a new PO of this order on the linked part (200), a PO the rollback lock does not see;
+//  (b) its quantity may be raised by at most what the stock part still holds (the stock part's quantity now): before, a save raising it
+//      from 1 to 50 drained a stock part of 10 to 0 with 50 allocated, and a rollback then left the stock part at 50 / 0.
+// Lowering it stays allowed (the stock part gets the units back). Matching: the request part with the stored id (same line and place
+// first); a part held more than once is dupPartLinkRefusal's case. Older stored data passes when it sends the stored values back.
+// The text names the way out (Remove on that part gives its units back to the stock order; Allocate stock again takes what is left and
+// makes the rest a procurement part). Returns null or { error, errorAr }.
+export const allocPartClientRefusal = (storedOrder, newItems, orders) => {
+    if (!storedOrder || canonStatus(storedOrder.status) === 'REJECTED' || !Array.isArray(orders)) return null;
+    const storedPl = partPlaces(storedOrder.items), sentPl = partPlaces(newItems);
+    const sent = [];
+    (Array.isArray(newItems) ? newItems : []).forEach(it => { if (it && typeof it === 'object' && Array.isArray(it.components)) it.components.forEach(c => { if (isObjPart(c)) sent.push(c); }); });
+    const sentIdN = new Map();
+    sent.forEach(c => { const k = partIdKey(c); if (k) sentIdN.set(k, (sentIdN.get(k) || 0) + 1); });
+    const used = new Set();
+    const raise = new Map(); // stock part key -> { so, sc, extra, parts }
+    storedPl.forEach((pl, s) => {
+        const k = partIdKey(s);
+        if (!k || !isRealStockAllocation(storedOrder, s, orders)) return;
+        if ((sentIdN.get(k) || 0) > 1) return; // an id sent more than once: dupPartLinkRefusal's case (and its text)
+        let i = sent.findIndex((c, j) => !used.has(j) && partIdKey(c) === k && (sentPl.get(c) || {}).lk === pl.lk && (sentPl.get(c) || {}).n === pl.n);
+        if (i < 0) i = sent.findIndex((c, j) => !used.has(j) && partIdKey(c) === k);
+        if (i < 0) return; // removed: the removal gives its units back
+        used.add(i);
+        const c = sent[i];
+        const oldQ = Number(s.quantity), newQ = Number(c.quantity);
+        if (Number.isFinite(newQ) && newQ > (Number.isFinite(oldQ) ? oldQ : 0)) {
+            const so = orders.find(o => o && o.id === s.allocatedFromStockOrderId);
+            let sc = null;
+            (so && Array.isArray(so.items) ? so.items : []).forEach(it => (it && Array.isArray(it.components) ? it.components : []).forEach(x => { if (!sc && isObjPart(x) && s.allocatedFromStockCompId && x.id === s.allocatedFromStockCompId) sc = x; }));
+            const key = String(s.allocatedFromStockOrderId) + '|' + String(s.allocatedFromStockCompId ?? '');
+            if (!raise.has(key)) raise.set(key, { so, sc, extra: 0, parts: [] });
+            const r = raise.get(key);
+            r.extra += newQ - (Number.isFinite(oldQ) ? oldQ : 0);
+            r.parts.push({ s, oldQ, newQ });
+        }
+    });
+    const over = [...raise.values()].filter(r => {
+        const free = (r.sc && r.so && canonStatus(r.so.status) !== 'REJECTED') ? Math.max(0, Number(r.sc.quantity) || 0) : 0;
+        r.free = free;
+        return r.extra > free;
+    });
+    if (!over.length) return null;
+    const num = storedOrder.internalOrderNumber || storedOrder.customerReferenceNumber || storedOrder.id;
+    const ref = (s) => s.allocatedFromStockOrderRef || s.allocatedFromStockOrderId;
+    const en = [], ar = [];
+    if (over.length) {
+        en.push(`${over.map(r => `stock order ${ref(r.parts[0].s)} holds only ${r.free} more of ${r.parts[0].s.description || r.parts[0].s.id}, the change asks for ${r.extra} more (${r.parts.map(p => `${p.s.id}: ${showV(p.s.quantity)} -> ${showV(p.newQ)}`).join(', ')})`).join('; ')}. A stock-allocation part may be raised only by what its stock part still holds`);
+        ar.push(`${over.map(r => `أمر المخزون ${ref(r.parts[0].s)} لم يبق به إلا ${r.free} والتعديل يطلب ${r.extra} إضافية`).join('؛ ')}. لا تُزاد كمية مكوّن التخصيص من المخزون إلا بقدر ما بقي في مكوّن المخزون`);
+    }
+    return {
+        error: `Refused: in order ${num} ${en.join('. Also ')}. Way out: Remove on that part (remove-component) gives its units back to the stock order; then Allocate stock again (it takes what the stock part still holds and makes the rest a procurement part to award and order), or lower the quantity. If your screen shows an older copy of this order, reload it and make your change again. Nothing was changed.`,
+        errorAr: `مرفوض: في الطلب ${num} ${ar.join('. وأيضاً ')}. الحل: "حذف" على هذا المكوّن (remove-component) يعيد كمياته إلى أمر المخزون، ثم "تخصيص من المخزون" مرة أخرى (يأخذ ما بقي في مكوّن المخزون ويجعل الباقي مكوّن شراء للترسية والطلب)، أو خفّض الكمية. إذا كانت الشاشة تعرض نسخة أقدم من هذا الطلب، أعد تحميله ثم أعد التعديل. لم يتم تغيير أي شيء.`
+    };
+};

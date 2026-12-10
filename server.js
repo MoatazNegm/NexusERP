@@ -47,7 +47,7 @@ import { registerAccountMoveGuards } from './shared/accountMovesRoutes.js'; // R
 import { registerCnpRoutes } from './shared/cnpRoutes.js'; // R47: CnP (Cost & Profit) accounts
 import { cnpOfEntry, cnpAccountList, normalizeCnpLines } from './shared/cnp.js'; // R47: reverse / correct carry the CnP
 import { poDueLE } from './shared/accountMoves.js'; // R47 A2: what a PO still owes (party entry order fill)
-import { ORDER_CANCEL_ROLES, ROLLBACK_TO_LOGGED_DENIED, rollbackToLoggedStateRefusal, rollbackToLoggedPoRefusal, poPartsDropRefusal, dupPartLinkRefusal, poPartTermsRefusal } from './shared/orderPermissions.js';
+import { ORDER_CANCEL_ROLES, ROLLBACK_TO_LOGGED_DENIED, rollbackToLoggedStateRefusal, rollbackToLoggedPoRefusal, poPartsDropRefusal, dupPartLinkRefusal, poPartTermsRefusal, allocPartClientRefusal } from './shared/orderPermissions.js';
 import { mergeBackgroundChanges } from './shared/backgroundMerge.js';
 import { AI_PROVIDERS, CLAUDE_MODELS, CLAUDE_MODEL_IDS, DEFAULT_CLAUDE_MODEL, AI_MODEL_NAME_RE, MAX_AI_MODELS, normalizeModelList, effectiveOpenAiModels, isOpenRouterUrl, modelListInputError } from './shared/aiModels.js';
 import { computeStockValue } from './shared/stockValue.js';
@@ -3519,6 +3519,20 @@ const oddLineEntryRefusal = (items) => {
 };
 // Orders saved by the generic PUT whose lines may keep an unchanged odd stored quantity (see lineQuantityRefusal).
 const ORDER_SAVE_KEEPS_ODD_QTY = new WeakSet();
+// v1.0001320 (ERP-ALLOC-RAISE-DRAIN, stock): a return to the stock part (remove-component, rollback-to-logged) gives back what was taken and
+// never more: the part (and its line when it follows the part) ends at no more than its base (originalQuantity) minus what is still
+// allocated, the base the allocation reconcile uses. Normal data is unchanged (there quantity + return is exactly that); older data that a
+// raise above the stock part drained (e.g. 50 allocated of a base of 10) went back to 50 / 0 on a rollback, now 10 / 0.
+const stockReturnClamp = (sItem, sComp, lineFollows) => {
+    const cap = (o) => {
+        if (!o || typeof o !== 'object' || o.originalQuantity === undefined || o.originalQuantity === null || o.originalQuantity === '') return null;
+        const b = Number(o.originalQuantity);
+        return Number.isFinite(b) ? Math.max(0, Number((b - (Number(o.allocatedQty) || 0)).toFixed(3))) : null;
+    };
+    const c1 = cap(sComp);
+    if (c1 !== null && Number(sComp.quantity) > c1) sComp.quantity = c1;
+    if (lineFollows) { const c2 = cap(sItem); if (c2 !== null && Number(sItem.quantity) > c2) sItem.quantity = c2; }
+};
 const partsRefusalBody = (lineNo, why) => ({
     error: `Refused: the parts of line ${lineNo} ${why.en}; the parts of a line must be a list of parts. Nothing was changed.`,
     errorAr: `مرفوض: مكونات البند ${lineNo} ${why.ar}؛ يجب أن تكون مكونات البند قائمة من المكونات. لم يتم تغيير أي شيء.`
@@ -6650,6 +6664,9 @@ const updateInCollection = (col) => (req, res) => {
         // v1.0001320 (ERP-UPDATECOMP-COSTQTY): quantity, unit cost, tax and supplier of an issued PO part stay as issued
         const trS = poPartTermsRefusal(oldItem, Array.isArray(req.body.items) ? req.body.items : [], db.orders || []);
         if (trS) return res.status(400).json(trS);
+        // v1.0001320 (ERP-ALLOC-PART-REAWARD, ERP-ALLOC-RAISE-DRAIN): a stock-allocation part keeps status / PO / source; a raise only by what the stock part holds
+        const alS = allocPartClientRefusal(oldItem, Array.isArray(req.body.items) ? req.body.items : [], db.orders || []);
+        if (alS) return res.status(400).json(alS);
         const badQ = orderFraction(updated);
         if (badQ !== undefined) return res.status(400).json({ error: `Rejected: fraction ${badQ} is not allowed (whole units only).` });
         const pr = partsRequestRefusal(req.body.items, oldItem); // ERP-NULL-PART (G6)
@@ -8223,7 +8240,8 @@ app.put('/api/v1/orders/:id/items/:itemId', (req, res) => {
     // v1.0001319 (ERP-ITEMS-PUT-NOLOCK, money): the line edit may not drop or replace a part holding an issued supplier PO (Cancel PO first).
     { const nextItems = order.items.map((it, k) => (k === itemIdx ? { ...oldItem, ...req.body } : it)); const poL = poPartsDropRefusal(order, nextItems, db.orders || []); if (poL) return res.status(400).json(poL);
       const dupL = dupPartLinkRefusal(order, nextItems); if (dupL) return res.status(400).json(dupL); // v1.0001319 (validator 1319 round 2)
-      const trL = poPartTermsRefusal(order, nextItems, db.orders || []); if (trL) return res.status(400).json(trL); } // v1.0001320 (ERP-UPDATECOMP-COSTQTY)
+      const trL = poPartTermsRefusal(order, nextItems, db.orders || []); if (trL) return res.status(400).json(trL); // v1.0001320 (ERP-UPDATECOMP-COSTQTY)
+      const alL = allocPartClientRefusal(order, nextItems, db.orders || []); if (alL) return res.status(400).json(alL); } // v1.0001320 (ERP-ALLOC-RAISE-DRAIN, ERP-ALLOC-PART-REAWARD)
     const compKeepSnap = JSON.parse(JSON.stringify(order)); // ERP-COMPKEEP: the order before this request
     order.items[itemIdx] = { ...oldItem, ...req.body };
     ORDER_SAVE_KEEPS_ODD_QTY.add(order); // v1.0001319 (ERP-ITEMS-QTY-STORE1): a line's unchanged odd stored quantity stays as stored
@@ -11197,6 +11215,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                                     if (lineFollowsRet) stockItem.allocatedQty = Math.max(0, (stockItem.allocatedQty || 0) - returnQty);
                                     stockComponent.quantity = Number(((stockComponent.quantity || 0) + returnQty).toFixed(3));
                                     if (lineFollowsRet) stockItem.quantity = Number(((stockItem.quantity || 0) + returnQty).toFixed(3));
+                                    stockReturnClamp(stockItem, stockComponent, lineFollowsRet); // v1.0001320 (ERP-ALLOC-RAISE-DRAIN): never more than was taken
                                     if (stockComponent.status === 'DEPLETED' && !drainRestore(stockComponent, true, stockOrder)) { // ERP-ALLOC-LEFT (c): kept status first (round 2: older drains)
                                         stockComponent.status = stockComponent.source === 'STOCK' ? 'AVAILABLE' : 'PENDING_OFFER';
                                     }
@@ -12036,6 +12055,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                             if (lineFollowsRet) stockItem.allocatedQty = Math.max(0, (stockItem.allocatedQty || 0) - returnQty);
                             stockComponent.quantity = Number(((stockComponent.quantity || 0) + returnQty).toFixed(3));
                             if (lineFollowsRet) stockItem.quantity = Number(((stockItem.quantity || 0) + returnQty).toFixed(3));
+                            stockReturnClamp(stockItem, stockComponent, lineFollowsRet); // v1.0001320 (ERP-ALLOC-RAISE-DRAIN): never more than was taken
                             if (stockComponent.status === 'DEPLETED' && !drainRestore(stockComponent, true, stockOrder)) { // ERP-ALLOC-LEFT (c): kept status first (round 2: older drains)
                                 stockComponent.status = stockComponent.source === 'STOCK' ? 'AVAILABLE' : 'PENDING_OFFER';
                             }
@@ -12079,7 +12099,9 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 if (payload.updates && typeof payload.updates === 'object') { const ucNext = { ...ucComp, ...payload.updates }; const poU = poPartsDropRefusal(order, order.items.map(it => (it && Array.isArray(it.components) && it.components.includes(ucComp) ? { ...it, components: it.components.map(c => (c === ucComp ? ucNext : c)) } : it)), db.orders || []); if (poU) return res.status(400).json(poU);
                     // v1.0001320 (ERP-UPDATECOMP-COSTQTY, money): quantity, unit cost, tax and supplier of an issued PO part stay as issued (PO Extension & Amendment)
                     const ucItems = order.items.map(it => (it && Array.isArray(it.components) && it.components.includes(ucComp) ? { ...it, components: it.components.map(c => (c === ucComp ? ucNext : c)) } : it));
-                    const trU = poPartTermsRefusal(order, ucItems, db.orders || []); if (trU) return res.status(400).json(trU); }
+                    const trU = poPartTermsRefusal(order, ucItems, db.orders || []); if (trU) return res.status(400).json(trU);
+                    // v1.0001320 (ERP-ALLOC-RAISE-DRAIN, ERP-ALLOC-PART-REAWARD): a stock-allocation part keeps status / PO / source; a raise only by what the stock part holds
+                    const alU = allocPartClientRefusal(order, ucItems, db.orders || []); if (alU) return res.status(400).json(alU); }
                 Object.assign(ucComp, payload.updates);
                 if (ucComp.source === 'STOCK' && ['NEW', 'PENDING_OFFER', 'RUNNING_OUTSOURCING_CONTRACT'].includes(ucComp.status)) ucComp.status = 'RESERVED'; // R30: a part taken from stock is RESERVED
                 // X the order on the supplier path: WAITING_SUPPLIERS until the last item is delivered.
