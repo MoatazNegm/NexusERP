@@ -251,6 +251,31 @@ export interface LedgerEntry {
   cnp?: CnpLine[];
   cnpVersion?: 1;
   cnpEntryId?: string;   // A1: rows booked together by one customer entry share this id
+  cnpAuto?: CnpAutoStamp; // R48: automatic analysis tags of the document, stamped when the row is written (absent before R48)
+}
+
+// R48 (design erp-cnp-r48-design.md): analysis DIMENSIONS. Every master record is a value of its kind; one entry carries many tags,
+// each kind up to 100 % of the entry (R48-D1); automatic tags are facts of the document (locked, R48-D2). Analysis only (D3).
+export type CnpDimensionKind = 'CUSTOM' | 'CUSTOMER' | 'SUPPLIER' | 'ORDER' | 'PROJECT' | 'WALLET' | 'MONEY' | 'LEDGER' | 'TAX' | 'USER';
+export interface CnpAutoTag { kind: CnpDimensionKind; id: string; name: string; amount: number; }
+export interface CnpAutoStamp { v: 2; tags: CnpAutoTag[]; }
+export interface CnpTag extends CnpAutoTag { nameAr?: string; source: 'auto' | 'manual' | 'derived'; byAllocation?: boolean; }
+export interface CnpDimensionValue { id: string; kind: CnpDimensionKind; name: string; nameAr: string; active: boolean; }
+export interface CnpNamed { id: string; name: string; nameAr: string; }
+export interface CnpDimensionRow { cnpId: string; kind: CnpDimensionKind; name: string; nameAr: string; active: boolean; income: number; expense: number; net: number; count: number; }
+export interface CnpDimensionPositions {
+  from: string; to: string; kind: CnpDimensionKind; slice: (CnpNamed & { kind: CnpDimensionKind }) | null; includeZero: boolean; q: string;
+  page: number; pages: number; pageSize: number; totalRows: number;
+  rows: CnpDimensionRow[];
+  unallocated: { income: number; expense: number; net: number; count: number };
+  totals: { income: number; expense: number; net: number };
+  reconcile: { totalIn: number; totalOut: number; net: number; equal: boolean };   // A8: the operations log's counted money of the range
+}
+export interface CnpDimensionEntry {
+  eventId: string; ledgerId?: string; date: string; description: string; type: string;
+  moneyAccount: CnpNamed; counterAccount: CnpNamed; order: CnpNamed | null; project: CnpNamed | null;
+  payerLabel: string; receiverLabel: string; nature: CnpNature; direction: 'in' | 'out';
+  amount: number; lineAmount: number; signed: number; derived: boolean; tags: CnpTag[];
 }
 
 // R47: CnP (Cost & Profit) accounts. Analytics only; a CnP line never moves money (design D3).

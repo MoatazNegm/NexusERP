@@ -76,3 +76,36 @@ export declare const partyCnpId: (kind: 'customer' | 'supplier', id: string) => 
 export declare const cnpNameRefusal: (name: any, nameAr: any, others: CnpAccount[]) => Refusal | null;
 export declare const partyStoredLabel: (p: PartyRef | null | undefined) => string;
 export declare const partySideOf: (payer: PartyRef | null | undefined, receiver: PartyRef | null | undefined) => { party: 'customer' | 'supplier'; dir: 'in' | 'out'; ref: PartyRef; money: PartyRef } | null;
+
+// ---- R48 analysis dimensions (design erp-cnp-r48-design.md) ----
+export type CnpDimensionKind = 'CUSTOM' | 'CUSTOMER' | 'SUPPLIER' | 'ORDER' | 'PROJECT' | 'WALLET' | 'MONEY' | 'LEDGER' | 'TAX' | 'USER';
+export interface CnpAutoTag { kind: CnpDimensionKind; id: string; name: string; amount: number; }
+export interface CnpTag extends CnpAutoTag { nameAr?: string; source: 'auto' | 'manual' | 'derived'; byAllocation?: boolean; }
+export interface CnpDimensionValue { id: string; kind: CnpDimensionKind; name: string; nameAr: string; active: boolean; }
+export declare const DIMENSION_KINDS: CnpDimensionKind[];
+export declare const DIMENSION_LABELS: Record<CnpDimensionKind, Refusal>;
+export declare const CNP_TAX_SETTLEMENT: 'TAX:SETTLEMENT';
+export declare const CNP_MONEY_UNASSIGNED: 'MONEY:UNASSIGNED';
+export declare const CNP_PAGE_SIZE: 200;
+export declare const customerCnpId: (id: string) => string;
+export declare const supplierCnpId: (id: string) => string;
+export declare const moneyCnpId: (id: string) => string;
+export declare const ledgerCnpId: (name: string) => string;
+export declare const userCnpId: (username: string) => string;
+export declare const kindOfValueId: (id: string) => CnpDimensionKind;
+export declare const isDimensionKind: (k: any) => boolean;
+export declare const isPartyRow: (row: any) => boolean;
+export declare const dimContext: (db: any) => any;
+export declare const dimensionValues: (db: any, kind: CnpDimensionKind, opts?: { includeInactive?: boolean }) => CnpDimensionValue[];
+export declare const allDimensionValues: (db: any, opts?: { includeInactive?: boolean }) => CnpDimensionValue[];
+export declare const autoTagsOfMovement: (mv: any, ctx: any) => CnpAutoTag[];
+export declare const movementOfLedgerRow: (row: any, ctx: any, kindHint?: string) => any;
+export declare const cnpAutoOfRow: (db: any, row: any, kindHint?: string, ctx?: any) => { v: 2; tags: CnpAutoTag[] } | null;
+export declare const cnpAutoOfSupplierRecord: (db: any, sp: any, ctx?: any) => { v: 2; tags: CnpAutoTag[] } | null;
+export declare const cnpAutoCopyOf: (db: any, orig: any) => { v: 2; tags: CnpAutoTag[] } | null;
+export declare const tagsOfEvent: (ev: any, row: any, ctx: any) => { nature: CnpNature; tags: CnpTag[] };
+export declare const valueNameOf: (ctx: any, id: string, storedName?: string, isAr?: boolean) => string;
+export declare const computeCnpDimension: (db: any, opts: { kind: CnpDimensionKind; slice?: string; includeZero?: boolean; q?: string; page?: number | string; from?: string; to?: string; tzMin?: number; asoLeftOut?: string[] | Set<string>; includeInactive?: boolean; isAr?: boolean }) => any;
+export declare const cnpDimensionEntries: (db: any, opts: { kind: CnpDimensionKind; cnpId: string; slice?: string; from?: string; to?: string; tzMin?: number; asoLeftOut?: string[] | Set<string> }) => any;
+export declare const lockedKindsOf: (db: any, row: any, ev?: any) => { ctx: any; locked: Set<CnpDimensionKind>; tags: CnpTag[] };
+export declare const cnpDimensionCounts: (db: any) => { countedEvents: number; stampedRows: number; perKind: Record<CnpDimensionKind, { events: number; auto: number; manual: number; derived: number }>; totalsEqualForAllKinds: boolean; totalNet: number };

@@ -5,7 +5,8 @@
 // picks also say WHERE the money goes: the picked orders of that party are filled oldest first, then the picked project wallet,
 // else the party's general wallet (planPartyDestination; the server recomputes it and books all parts or nothing).
 // Pure functions, no I/O: imported by the server (shared/cnpRoutes.js) and by the screens.
-import { planMove, canonName } from './accountMoves.js';
+import { planMove, canonName, partyOfLedgerLabel } from './accountMoves.js';
+import { moneyAccountsOf, findMoneyAccount, UNASSIGNED_MONEY_ACCOUNT } from './moneyAccounts.js';
 import { blanketRootOf, isRejectedStatus } from './orderMoney.js';
 import { computeOperationsLog, filterOperations } from './operationsLog.js';
 
@@ -150,11 +151,20 @@ export const normalizeCnpLines = (lines, amount, accounts) => {
     if (acc.kind === 'PARTY') return { ok: false, refusal: refusal(`${accountName(acc)} is a customer or supplier wallet; it is picked only on an entry with that customer or supplier as payer or receiver.`, `${accountName(acc)} محفظة عميل أو مورد؛ تُختار فقط في قيد يكون فيه ذلك العميل أو المورد دافعاً أو مستلماً.`) };
     const v = valueOf(l, amt, accountName(acc));
     if (v.r) return { ok: false, refusal: v.r };
-    out.push({ cnpId: l.cnpId, amount: v.amount, pct: v.pct, byPct: v.byPct });
+    out.push({ cnpId: l.cnpId, amount: v.amount, pct: v.pct, byPct: v.byPct, kind: kindOfValueId(l.cnpId) });
   }
-  remainderRule(out, amt);
-  const sum = r2(out.reduce((t, x) => t + x.amount, 0));
-  if (sum > amt + 0.004) return { ok: false, refusal: refusal(`the CnP lines add up to ${fmt(sum)} L.E., more than the entry amount ${fmt(amt)} L.E.`, `مجموع البنود ${fmt(sum)} ج.م أكبر من مبلغ القيد ${fmt(amt)} ج.م.`) };
+  // R48-D1 (Odoo multi-plan rule): the limit is per dimension kind; each kind may carry up to the entry amount (its own remainder
+  // rule), different kinds never share a limit. Every R47 entry (one shared limit) stays valid under this rule.
+  for (const k of DIMENSION_KINDS) {
+    const g = out.filter((x) => x.kind === k);
+    if (!g.length) continue;
+    remainderRule(g, amt);
+    const sum = r2(g.reduce((t, x) => t + x.amount, 0));
+    if (sum > amt + 0.004) {
+      const lb = DIMENSION_LABELS[k] || T(k, k);
+      return { ok: false, refusal: refusal(`the CnP lines of the kind "${lb.en}" add up to ${fmt(sum)} L.E., more than the entry amount ${fmt(amt)} L.E. Each kind may carry at most the entry amount (100 %); lower a line or move it to another kind.`, `مجموع بنود النوع "${lb.ar}" ${fmt(sum)} ج.م أكبر من مبلغ القيد ${fmt(amt)} ج.م. كل نوع يحمل مبلغ القيد على الأكثر (100 %)؛ اخفض بنداً أو انقله إلى نوع آخر.`) };
+    }
+  }
   return { ok: true, lines: out.map(({ cnpId, amount: a, pct }) => ({ cnpId, amount: a, pct })) };
 };
 
@@ -407,10 +417,12 @@ export const computeCnpPositions = (db, opts = {}) => {
       if (!pos.has(l.cnpId)) pos.set(l.cnpId, { cnpId: l.cnpId, kind: acc ? acc.kind : kindOfId(l.cnpId), name: acc ? acc.name : l.cnpId, nameAr: acc ? (acc.nameAr || acc.name) : l.cnpId, active: acc ? acc.active !== false : false, income: 0, expense: 0, net: 0, count: 0 });
       const b = pos.get(l.cnpId);
       addTo(b, nature, sign * l.amount); b.count += 1; used = r2(used + l.amount);
-      addTo(tot, nature, sign * l.amount);
     });
     const rest = r2(amount - used);
-    if (rest > 0.004) { addTo(un, nature, sign * rest); un.count += 1; addTo(tot, nature, sign * rest); }
+    if (rest > 0.004) { addTo(un, nature, sign * rest); un.count += 1; }
+    // R48: the Total is the counted money itself (lines + rest of each event): identical to before for every R47 entry (lines <=
+    // amount), and no double count for an entry whose lines of several kinds each reach 100 % (R48-D1)
+    addTo(tot, nature, sign * amount);
   });
   let rows = Array.from(pos.values()).map((b) => ({ ...b, net: r2(b.income - b.expense) }));
   if (!o.includeInactive) rows = rows.filter((b) => b.active !== false);
@@ -434,4 +446,533 @@ export const cnpEntriesOf = (db, opts = {}) => {
       nature, direction: ev.direction, amount, lineAmount, signed: r2(sign * lineAmount), derived });
   });
   return out.sort((a, b) => String(b.date).localeCompare(String(a.date)));
+};
+
+// =====================================================================================================================================
+// R48 (user request 2026-12-11, design agent-briefs/erp-cnp-r48-design.md): analysis DIMENSIONS, best practice as Odoo analytic plans /
+// SAP CO objects / Oracle segments. A fixed set of kinds; every master record is automatically a value of its kind (only CUSTOM values
+// are made by hand); one entry carries many tags, each kind distributed on its own up to 100 % (R48-D1); tags of the document are
+// derived when the entry is written (cnpAuto, stamped by the server) and, for rows written before R48, when read (D5: nothing stored
+// is ever rewritten). Analysis only (D3): nothing here books, moves or changes money.
+// =====================================================================================================================================
+export const DIMENSION_KINDS = ['CUSTOM', 'CUSTOMER', 'SUPPLIER', 'ORDER', 'PROJECT', 'WALLET', 'MONEY', 'LEDGER', 'TAX', 'USER'];
+export const DIMENSION_LABELS = {
+  CUSTOM: T('Custom CnP accounts', 'حسابات التكلفة والربح المخصصة'),
+  CUSTOMER: T('Customers', 'العملاء'),
+  SUPPLIER: T('Suppliers', 'الموردون'),
+  ORDER: T('Orders (POs)', 'أوامر الشراء'),
+  PROJECT: T('Projects', 'المشاريع'),
+  WALLET: T('Wallets', 'المحافظ'),
+  MONEY: T('Cash boxes and banks', 'الخزائن والبنوك'),
+  LEDGER: T('Ledger accounts', 'حسابات دفتر الأستاذ'),
+  TAX: T('Tax accounts', 'حسابات الضرائب'),
+  USER: T('System users', 'مستخدمو النظام'),
+};
+export const CNP_TAX_SETTLEMENT = 'TAX:SETTLEMENT';
+export const CNP_MONEY_UNASSIGNED = `MONEY:${UNASSIGNED_MONEY_ACCOUNT}`;
+const TAX_NAME = T('Tax authority (VAT / tax settlement)', 'مصلحة الضرائب (ضريبة القيمة المضافة / تسوية الضريبة)');
+const UNASSIGNED_MONEY_NAME = T('Unassigned (older rows)', 'غير محدد (قيود قديمة)');
+export const customerCnpId = (id) => `CUSTOMER:${id}`;
+export const supplierCnpId = (id) => `SUPPLIER:${id}`;
+export const moneyCnpId = (id) => `MONEY:${id}`;
+export const ledgerCnpId = (name) => `LEDGER:${canonName(name)}`;
+export const userCnpId = (username) => `USER:${txt(username)}`;
+// the kind of a value id (R47 ids kept: ORDER:, PROJECT:, PARTY: = WALLET; anything else is a CUSTOM account id)
+export const kindOfValueId = (id) => {
+  const s = String(id || '');
+  if (s.startsWith(CNP_ORDER_PREFIX)) return 'ORDER';
+  if (s.startsWith(CNP_PROJECT_PREFIX)) return 'PROJECT';
+  if (s.startsWith(CNP_PARTY_PREFIX)) return 'WALLET';
+  const m = s.match(/^(CUSTOMER|SUPPLIER|MONEY|LEDGER|TAX|USER):/);
+  return m ? m[1] : 'CUSTOM';
+};
+export const isDimensionKind = (k) => DIMENSION_KINDS.includes(String(k || ''));
+const AUTO_KINDS_OF_PARTY_ROW = ['ORDER', 'PROJECT', 'WALLET'];
+
+// Settings ledger accounts that are not a cash box / bank and do not name a customer or supplier (the same filter as the payer /
+// receiver list GET /finance/parties): { canon -> display name }
+const ledgerAccountMap = (d) => {
+  const st = arr(d.settings)[0];
+  const maNames = new Set();
+  arr(moneyAccountsOf(d)).forEach((m) => { if (isObj(m)) { maNames.add(canonName(m.name)); if (m.nameAr) maNames.add(canonName(m.nameAr)); arr(m.earlierNames).forEach((x) => maNames.add(canonName(x))); arr(m.aliases).forEach((x) => maNames.add(canonName(x))); } });
+  const out = new Map();
+  (st && Array.isArray(st.ledgerAccounts) ? st.ledgerAccounts : []).map(txt).forEach((n) => {
+    if (!n || maNames.has(canonName(n)) || partyOfLedgerLabel(n, arr(d.customers), arr(d.suppliers))) return;
+    if (!out.has(canonName(n))) out.set(canonName(n), n);
+  });
+  return out;
+};
+
+// Lookup context of one database (built once per request / write)
+export const dimContext = (db) => {
+  const d = isObj(db) ? db : {};
+  const customers = arr(d.customers).filter((c) => isObj(c) && c.id && c.name);
+  const suppliers = arr(d.suppliers).filter((s) => isObj(s) && s.id);
+  const orders = arr(d.orders).filter((o) => isObj(o) && o.id);
+  const ctx = {
+    d, orders,
+    custById: new Map(customers.map((c) => [String(c.id), c])),
+    custByName: new Map(), custByCanon: new Map(),
+    supById: new Map(suppliers.map((s) => [String(s.id), s])),
+    supByName: new Map(), supByCanon: new Map(),
+    ordersById: new Map(orders.map((o) => [String(o.id), o])),
+    moneyList: arr(moneyAccountsOf(d)),
+    ledgerAccounts: ledgerAccountMap(d),
+    usersByName: new Map(arr(d.users).filter((u) => isObj(u) && txt(u.username)).map((u) => [txt(u.username), u])),
+    ledgerById: new Map(arr(d.ledger).filter((e) => isObj(e) && e.id).map((e) => [String(e.id), e])),
+    spById: new Map(arr(d.supplierPayments).filter((p) => isObj(p) && p.id).map((p) => [String(p.id), p])),
+    payRowByPayId: new Map(),
+    cnpById: new Map(arr(d.cnpAccounts).filter((a) => isObj(a) && a.id).map((a) => [String(a.id), a])),
+  };
+  customers.forEach((c) => { if (!ctx.custByName.has(c.name)) ctx.custByName.set(c.name, c); const k = canonName(c.name); if (!ctx.custByCanon.has(k)) ctx.custByCanon.set(k, c); });
+  suppliers.forEach((s) => { if (!s.name) return; if (!ctx.supByName.has(s.name)) ctx.supByName.set(s.name, s); const k = canonName(s.name); if (!ctx.supByCanon.has(k)) ctx.supByCanon.set(k, s); });
+  // the cash ADDITION row of a customer payment, by its payment id (the row Receive Payment writes; R48 links pay_ events to it)
+  arr(d.ledger).forEach((e) => {
+    if (!isObj(e) || !e.payId || e.accountStatusOnly || e.walletTransfer || e.voidOfPayment || String(e.type || '').toUpperCase() !== 'ADDITION' || !e.orderId) return;
+    const k = `${e.orderId}|${e.payId}`;
+    ctx.payRowByPayId.set(k, ctx.payRowByPayId.has(k) ? null : e); // two rows with one id: no single row (left out)
+  });
+  return ctx;
+};
+const findCustomer = (ctx, name) => { const n = txt(name); if (!n || isInternalCustomerName(n)) return null; return ctx.custByName.get(n) || ctx.custByCanon.get(canonName(n)) || null; };
+const findSupplier = (ctx, id, name) => (id && ctx.supById.get(String(id))) || (txt(name) && (ctx.supByName.get(txt(name)) || ctx.supByCanon.get(canonName(name)))) || null;
+const orderLabel = (o) => { const po = poOf(o); return /^po[\s-]/i.test(po) ? po : `PO ${po}`; };
+
+// The values of one kind ("show all"): [{ id, kind, name, nameAr, active }]
+export const dimensionValues = (db, kind, opts = {}) => {
+  const d = isObj(db) ? db : {};
+  const k = String(kind || '');
+  const inc = Boolean(opts && opts.includeInactive);
+  const mk = (id, name, nameAr, extra = {}) => ({ id, kind: k, name: txt(name) || id, nameAr: txt(nameAr) || txt(name) || id, active: true, ...extra });
+  switch (k) {
+    case 'CUSTOM': return arr(d.cnpAccounts).filter((a) => isObj(a) && a.id && (inc || a.active !== false)).map((a) => ({ id: String(a.id), kind: k, name: txt(a.name) || a.id, nameAr: txt(a.nameAr) || txt(a.name) || a.id, active: a.active !== false }));
+    case 'CUSTOMER': return arr(d.customers).filter((c) => isObj(c) && c.id && c.name && !isInternalCustomerName(c.name)).map((c) => mk(customerCnpId(c.id), c.name, c.nameAr || c.name));
+    case 'SUPPLIER': return arr(d.suppliers).filter((s) => isObj(s) && s.id).map((s) => mk(supplierCnpId(s.id), s.name || s.id, s.nameAr || s.name));
+    case 'ORDER': case 'PROJECT': return cnpAccountList(d, {}).filter((a) => a.kind === k).map((a) => mk(a.id, a.name, a.nameAr, a.customerName ? { customerName: a.customerName } : {}));
+    case 'WALLET': return cnpAccountList(d, {}).filter((a) => a.kind === 'PARTY').map((a) => mk(a.id, a.name, a.nameAr));
+    case 'MONEY': return [...arr(moneyAccountsOf(d)).filter((m) => isObj(m) && m.id).map((m) => ({ ...mk(moneyCnpId(m.id), m.name, m.nameAr), active: m.active !== false })),
+      mk(CNP_MONEY_UNASSIGNED, UNASSIGNED_MONEY_NAME.en, UNASSIGNED_MONEY_NAME.ar)];
+    case 'LEDGER': return Array.from(ledgerAccountMap(d).entries()).map(([c, n]) => mk(`LEDGER:${c}`, n, n));
+    case 'TAX': return [mk(CNP_TAX_SETTLEMENT, TAX_NAME.en, TAX_NAME.ar)];
+    case 'USER': return arr(d.users).filter((u) => isObj(u) && txt(u.username)).map((u) => mk(userCnpId(u.username), `${txt(u.name) || txt(u.username)} (${txt(u.username)})`, `${txt(u.name) || txt(u.username)} (${txt(u.username)})`));
+    default: return [];
+  }
+};
+// every value of every kind (GET /finance/cnp-accounts?kinds=all)
+export const allDimensionValues = (db, opts = {}) => DIMENSION_KINDS.flatMap((k) => dimensionValues(db, k, opts));
+
+// --- automatic tags of a movement (3.3) ---
+// mv: { kind: 'customerPayment' | 'customerAdvance' | 'customerRefund' | 'supplierPayment' | 'supplierRefund' | 'taxSettlement' |
+//       'manual', amount, customerName, supplierId, supplierName, orderId, projectName, walletGeneral, walletSupplier, moneyAccount,
+//       counterLabel, counterParty }. Every tag carries the whole amount (100 %) of its kind.
+const customerTag = (ctx, c, amount) => ({ kind: 'CUSTOMER', id: customerCnpId(c.id), name: txt(c.name), amount });
+const supplierTag = (ctx, s, amount) => ({ kind: 'SUPPLIER', id: supplierCnpId(s.id), name: txt(s.name) || String(s.id), amount });
+const orderTag = (o, amount) => ({ kind: 'ORDER', id: orderCnpId(o.id), name: orderLabel(o), amount });
+const projectTag = (c, p, amount) => ({ kind: 'PROJECT', id: projectCnpId(c.id, p), name: `${c.name} / Project ${p}`, amount });
+const customerWalletTag = (c, amount) => ({ kind: 'WALLET', id: partyCnpId('customer', c.id), name: `${c.name} (general wallet)`, amount });
+const supplierWalletTag = (s, amount) => ({ kind: 'WALLET', id: partyCnpId('supplier', s.id), name: `${txt(s.name) || s.id} (supplier wallet)`, amount });
+const moneyTag = (ctx, ma, amount) => {
+  const m = ma && String(ma) !== UNASSIGNED_MONEY_ACCOUNT ? findMoneyAccount(ctx.moneyList, ma) : null;
+  return m ? { kind: 'MONEY', id: moneyCnpId(m.id), name: txt(m.name) || String(m.id), amount } : { kind: 'MONEY', id: CNP_MONEY_UNASSIGNED, name: UNASSIGNED_MONEY_NAME.en, amount };
+};
+// the counter account of a manual entry: a Settings ledger account, a system user ("User <username>"), or a customer / supplier the
+// label names (partyOfLedgerLabel)
+const counterTags = (ctx, mv, amount) => {
+  const p = isObj(mv.counterParty) ? mv.counterParty : null;
+  if (p && p.kind === 'user' && ctx.usersByName.has(txt(p.id))) return [{ kind: 'USER', id: userCnpId(p.id), name: txt(p.id), amount }];
+  if (p && p.kind === 'customer') { const c = ctx.custById.get(String(p.id)); if (c) return [customerTag(ctx, c, amount)]; }
+  if (p && p.kind === 'supplier') { const s = ctx.supById.get(String(p.id)); if (s) return [supplierTag(ctx, s, amount)]; }
+  const label = txt(p && p.kind === 'ledger' ? p.id : mv.counterLabel);
+  if (!label) return [];
+  if (label.startsWith(USER_LABEL_PREFIX)) { const u = label.slice(USER_LABEL_PREFIX.length).trim(); if (ctx.usersByName.has(u)) return [{ kind: 'USER', id: userCnpId(u), name: u, amount }]; }
+  if (ctx.ledgerAccounts.has(canonName(label))) return [{ kind: 'LEDGER', id: ledgerCnpId(label), name: ctx.ledgerAccounts.get(canonName(label)), amount }];
+  const party = partyOfLedgerLabel(label, Array.from(ctx.custById.values()), Array.from(ctx.supById.values()));
+  if (party && party.kind === 'customer') { const c = findCustomer(ctx, party.name); if (c) return [customerTag(ctx, c, amount)]; }
+  if (party && party.kind === 'supplier') { const s = findSupplier(ctx, null, party.name); if (s) return [supplierTag(ctx, s, amount)]; }
+  return [];
+};
+export const autoTagsOfMovement = (mv, ctx) => {
+  if (!isObj(mv) || !ctx) return [];
+  const amount = r2(Math.abs(Number(mv.amount) || 0));
+  if (!(amount > 0)) return [];
+  const tags = [];
+  const o = mv.orderId ? ctx.ordersById.get(String(mv.orderId)) : null;
+  const c = findCustomer(ctx, mv.customerName) || (o ? findCustomer(ctx, o.customerName) : null);
+  const s = findSupplier(ctx, mv.supplierId, mv.supplierName);
+  const proj = txt(mv.projectName) || (o ? projectOfOrder(o, ctx.orders) : '');
+  switch (mv.kind) {
+    case 'customerPayment':
+      if (c) tags.push(customerTag(ctx, c, amount));
+      if (o) tags.push(orderTag(o, amount));
+      if (o && proj) { const oc = findCustomer(ctx, o.customerName) || c; if (oc) tags.push(projectTag(oc, proj, amount)); }
+      break;
+    case 'customerAdvance':
+      if (c) { tags.push(customerTag(ctx, c, amount)); tags.push(proj ? projectTag(c, proj, amount) : customerWalletTag(c, amount)); }
+      break;
+    case 'customerRefund':
+      if (c) tags.push(customerTag(ctx, c, amount));
+      if (o) tags.push(orderTag(o, amount));
+      if (c && proj) tags.push(projectTag(o ? (findCustomer(ctx, o.customerName) || c) : c, proj, amount));
+      if (c && mv.walletGeneral) tags.push(customerWalletTag(c, amount));
+      break;
+    case 'supplierPayment':
+      if (s) tags.push(supplierTag(ctx, s, amount));
+      break;
+    case 'supplierRefund':
+      if (s) tags.push(supplierTag(ctx, s, amount));
+      if (o) tags.push(orderTag(o, amount));
+      else if (s) tags.push(supplierWalletTag(s, amount));
+      break;
+    case 'taxSettlement':
+      tags.push({ kind: 'TAX', id: CNP_TAX_SETTLEMENT, name: TAX_NAME.en, amount });
+      break;
+    case 'manual':
+      tags.push(...counterTags(ctx, mv, amount));
+      break;
+    default: return [];
+  }
+  tags.push(moneyTag(ctx, mv.moneyAccount, amount));
+  return tags;
+};
+
+const SELF_LABEL_RE = /^Customer (.+) \/ Self$/;
+const PROJECT_LABEL_RE = /^Customer (.+) \/ Project (.+)$/;
+// The movement of a ledger row as written (server stamp, write time). kindHint names it when the route knows it.
+export const movementOfLedgerRow = (row, ctx, kindHint) => {
+  if (!isObj(row)) return null;
+  const typ = String(row.type || '').toUpperCase(), cat = String(row.category || ''), id = String(row.id || '');
+  if (row.accountStatusOnly || row.walletTransfer || row.directPayment || row.voidOfPayment || row.voidRecorded || row.isOpening || typ === 'OPENING' || typ === 'TRANSFER') return null;
+  const amount = row.amount;
+  const base = { amount, moneyAccount: row.moneyAccount || '' };
+  const k = kindHint || (cat === 'Customer Advance' || id.startsWith('adv_cust_') ? 'customerAdvance'
+    : typ === 'REFUND' ? 'customerRefund'
+      : typ === 'COST' && cat === 'Tax Settlement' ? 'taxSettlement'
+        : id.startsWith('sp_ledg_') || cat === 'Supplier Payment' ? 'supplierPayment'
+          : cat === 'Supplier Refund' ? 'supplierRefund'
+            : typ === 'ADDITION' && row.orderId && ctx.ordersById.has(String(row.orderId)) && !row.orderNotFound ? 'customerPayment'
+              : typ === 'ADDITION' || typ === 'COST' || typ === 'DEDUCTION' ? 'manual' : null);
+  if (!k) return null;
+  if (k === 'customerAdvance') {
+    const pm = txt(row.account).match(PROJECT_LABEL_RE);
+    return { ...base, kind: k, customerName: row.customerName || (pm ? pm[1] : ''), projectName: pm ? pm[2] : '' };
+  }
+  if (k === 'customerRefund') return { ...base, kind: k, customerName: row.customerName, orderId: row.orderId || '', walletGeneral: SELF_LABEL_RE.test(txt(row.fromAccount)) };
+  if (k === 'customerPayment') return { ...base, kind: k, customerName: row.customerName, orderId: row.orderId };
+  if (k === 'supplierPayment' || k === 'supplierRefund') return { ...base, kind: k, supplierId: row.supplierId, supplierName: row.supplierName, orderId: k === 'supplierRefund' ? (row.orderId || '') : '' };
+  if (k === 'taxSettlement') return { ...base, kind: k };
+  // manual: money on one side, the counter account on the other (R47 parties when the row has them)
+  const out = typ === 'COST' || typ === 'DEDUCTION';
+  const pr = [row.payer, row.receiver].find((p) => isObj(p) && p.kind !== 'money') || null;
+  return { ...base, kind: 'manual', counterParty: pr, counterLabel: out ? row.toAccount : row.fromAccount };
+};
+// write-time stamp of a ledger row: { v: 2, tags } | null (server.js: Object.assign(row, { cnpAuto }) after the existing write)
+export const cnpAutoOfRow = (db, row, kindHint, ctxIn) => {
+  const ctx = ctxIn || dimContext(db);
+  const mv = movementOfLedgerRow(row, ctx, kindHint);
+  if (!mv) return null;
+  const tags = autoTagsOfMovement(mv, ctx).map(({ kind, id, name, amount }) => ({ kind, id, name, amount }));
+  return tags.length ? { v: 2, tags } : null;
+};
+// write-time stamp of a supplier payment / refund record (the operations log reads these events from db.supplierPayments): SUPPLIER
+// and MONEY (and for a refund ORDER when named, else the supplier wallet). A payment's ORDER / PROJECT / WALLET follow its CURRENT
+// allocations and are derived when read (R48-D4).
+export const cnpAutoOfSupplierRecord = (db, sp, ctxIn) => {
+  if (!isObj(sp)) return null;
+  const ctx = ctxIn || dimContext(db);
+  const refund = Boolean(sp.isRefund) || Number(sp.amount) < 0;
+  const tags = autoTagsOfMovement({ kind: refund ? 'supplierRefund' : 'supplierPayment', amount: sp.amount, supplierId: sp.supplierId, supplierName: sp.supplierName,
+    orderId: refund ? (sp.orderId || '') : '', moneyAccount: sp.moneyAccount || '' }, ctx).map(({ kind, id, name, amount }) => ({ kind, id, name, amount }));
+  return tags.length ? { v: 2, tags } : null;
+};
+// a reversal carries the original's automatic tags (stored, else derived now from the original) so the two net to zero
+export const cnpAutoCopyOf = (db, orig) => {
+  if (!isObj(orig)) return null;
+  if (isObj(orig.cnpAuto) && Array.isArray(orig.cnpAuto.tags)) return { v: 2, tags: orig.cnpAuto.tags.map((t) => ({ ...t })) };
+  return cnpAutoOfRow(db, orig);
+};
+
+// --- read time: the tags of one counted event ---
+// The movement of an operations-log event (read time; also for rows written before R48)
+const SP_PREFIX = 'sp_';
+const eventMovement = (ev, row, ctx) => {
+  const t = String(ev.type || '').toUpperCase();
+  const amount = ev.amount;
+  const ma = ev.moneyAccount || (row && row.moneyAccount) || '';
+  if (t === 'CUSTOMER_PAYMENT' || t === 'PAYMENT_VOID') return { kind: 'customerPayment', amount, customerName: ev.customerName, orderId: ev.orderId, moneyAccount: ma };
+  if (t === 'CUSTOMER_ADVANCE') { const m = row ? movementOfLedgerRow(row, ctx, 'customerAdvance') : null; return { ...(m || { kind: 'customerAdvance', customerName: ev.customerName }), amount, moneyAccount: ma }; }
+  if (t === 'CUSTOMER_REFUND') { const m = row ? movementOfLedgerRow(row, ctx, 'customerRefund') : null; return { ...(m || { kind: 'customerRefund', customerName: ev.customerName, orderId: ev.orderId }), amount, moneyAccount: ma }; }
+  if (t === 'SUPPLIER_PAYMENT' || t === 'SUPPLIER_REFUND') {
+    const sp = ctx.spById.get(String(ev.id || '').slice(SP_PREFIX.length)) || null;
+    return { kind: t === 'SUPPLIER_PAYMENT' ? 'supplierPayment' : 'supplierRefund', amount, supplierId: sp ? sp.supplierId : '', supplierName: (sp && sp.supplierName) || ev.supplierName, orderId: t === 'SUPPLIER_REFUND' && sp ? (sp.orderId || '') : '', moneyAccount: ma };
+  }
+  if (t === 'TAX_SETTLEMENT') return { kind: 'taxSettlement', amount, moneyAccount: ma };
+  if (t === 'MANUAL_ENTRY') {
+    if (row) { const m = movementOfLedgerRow(row, ctx, 'manual'); if (m) return { ...m, amount, moneyAccount: ma }; }
+    return { kind: 'manual', amount, moneyAccount: ma, counterLabel: ev.direction === 'out' ? ev.toAccount : ev.fromAccount };
+  }
+  return null;
+};
+// a supplier payment's ORDER / PROJECT / WALLET by its CURRENT allocations (R48-D4), scaled to the event amount
+const allocationTags = (ctx, sp, amount) => {
+  const total = r2(Math.abs(Number(sp.amount) || 0));
+  if (!(total > 0)) return [];
+  const byOrder = new Map();
+  arr(sp.allocations).forEach((a) => { if (!isObj(a) || !a.orderId) return; const v = Number(a.amount) || 0; byOrder.set(String(a.orderId), r2((byOrder.get(String(a.orderId)) || 0) + v)); });
+  const tags = [];
+  let used = 0;
+  const f = amount / total;
+  const projAmt = new Map();
+  byOrder.forEach((v, oid) => {
+    if (!(v > 0.004)) return;
+    const a = r2(Math.min(v, r2(total - used)) * f);
+    if (!(a > 0.004)) return;
+    used = r2(used + v);
+    const o = ctx.ordersById.get(oid);
+    tags.push(o ? { ...orderTag(o, a), source: 'auto', byAllocation: true } : { kind: 'ORDER', id: orderCnpId(oid), name: `PO ${oid}`, amount: a, source: 'auto', byAllocation: true });
+    const p = o ? projectOfOrder(o, ctx.orders) : '';
+    const oc = o ? findCustomer(ctx, o.customerName) : null;
+    if (p && oc) { const pid = projectCnpId(oc.id, p); const prev = projAmt.get(pid); projAmt.set(pid, prev ? { ...prev, amount: r2(prev.amount + a) } : { ...projectTag(oc, p, a), source: 'auto', byAllocation: true }); }
+  });
+  tags.push(...projAmt.values());
+  const s = findSupplier(ctx, sp.supplierId, sp.supplierName);
+  const rest = r2(amount - r2(Math.min(used, total) * f));
+  if (s && rest > 0.004) tags.push({ ...supplierWalletTag(s, rest), source: 'auto', byAllocation: true });
+  return tags;
+};
+// party rows (customer / supplier entries): their stored ORDER / PROJECT / WALLET lines chose where the money went (A1 / A2): facts
+export const isPartyRow = (row) => {
+  if (!isObj(row)) return false;
+  if (isObj(row.payer) && ['customer', 'supplier'].includes(row.payer.kind)) return true;
+  if (isObj(row.receiver) && ['customer', 'supplier'].includes(row.receiver.kind)) return true;
+  const cat = String(row.category || '').toLowerCase(), typ = String(row.type || '').toUpperCase(), id = String(row.id || '');
+  return cat === 'customer advance' || cat === 'customer refunds' || cat === 'supplier payment' || cat === 'supplier refund' || id.startsWith('adv_cust_') || id.startsWith('sp_ledg_') || typ === 'REFUND' || (typ === 'ADDITION' && Boolean(row.orderId));
+};
+const scaleTags = (tags, f) => (Math.abs(f - 1) > 1e-9 ? tags.map((t) => ({ ...t, amount: r2(t.amount * f) })) : tags);
+// The ledger row of an event for the dimension view: as R47 (ledgerId, led_<id>, sp_ -> sp_ledg_), and the cash row of a voided
+// payment (vpay_ / void_ / voidg_: the payment's own ADDITION by its payment id).
+const voidRecordOf = (ev, ctx) => {
+  const id = String(ev.id || ''), oid = String(ev.orderId || '');
+  const m = id.match(/^(vpay|void|voidg)_/);
+  if (!m || !oid) return null;
+  const rest = id.slice(m[0].length);
+  if (!rest.startsWith(`${oid}_`)) return null;
+  const idx = parseInt(rest.slice(oid.length + 1), 10);
+  const o = ctx.ordersById.get(oid);
+  const v = o && Array.isArray(o.voidedPayments) ? o.voidedPayments[idx] : null;
+  return isObj(v) ? { o, v, kind: m[1] } : null;
+};
+const rowOfEvent = (ev, ctx) => {
+  const id = String(ev.id || '');
+  if (ev.ledgerId && ctx.ledgerById.has(String(ev.ledgerId)) && !id.startsWith('voidg_')) return ctx.ledgerById.get(String(ev.ledgerId));
+  if (id.startsWith('led_') && ctx.ledgerById.has(id.slice(4))) return ctx.ledgerById.get(id.slice(4));
+  if (id.startsWith(SP_PREFIX) && ctx.ledgerById.has(`sp_ledg_${id.slice(3)}`)) return ctx.ledgerById.get(`sp_ledg_${id.slice(3)}`);
+  const vr = voidRecordOf(ev, ctx);
+  if (vr && vr.v.payId) return ctx.payRowByPayId.get(`${vr.o.id}|${vr.v.payId}`) || null;
+  return null;
+};
+// tagsOfEvent: { nature, tags: [{ kind, id, name, amount, source: 'auto' | 'manual' | 'derived', byAllocation? }] }, amounts of the
+// event (stored amounts re-scaled to the event amount). Per kind: the entry's stored lines of that kind win (manual tags, and the
+// A1 / A2 lines of a party row), else its stamped automatic tags, else the read-time derivation.
+export const tagsOfEvent = (ev, rowIn, ctx) => {
+  const amount = r2(Math.abs(Number(ev && ev.amount) || 0));
+  const row = rowIn === undefined ? rowOfEvent(ev, ctx) : rowIn;
+  const rowAmt = row ? r2(Math.abs(Number(row.amount) || 0)) : 0;
+  const f = rowAmt > 0 ? amount / rowAmt : 1;
+  const t = String(ev.type || '').toUpperCase();
+  const vr = t === 'PAYMENT_VOID' || t === 'CUSTOMER_PAYMENT' ? voidRecordOf(ev, ctx) : null;
+  // stored lines (R47)
+  let nature = null;
+  const stored = [];
+  if (row && row.cnpVersion === 1) {
+    nature = row.nature === 'EXPENSE' || row.nature === 'INCOME' ? row.nature : null;
+    const party = isPartyRow(row);
+    arr(row.cnp).filter(isObj).forEach((l) => {
+      const k = kindOfValueId(l.cnpId);
+      stored.push({ kind: k, id: String(l.cnpId), amount: r2(Number(l.amount) * f), source: party && AUTO_KINDS_OF_PARTY_ROW.includes(k) ? 'auto' : 'manual' });
+    });
+  }
+  if (!nature) nature = defaultNatureOfEvent(ev);
+  // automatic tags: stamped on the supplier record / ledger row, else derived now
+  const sp = t === 'SUPPLIER_PAYMENT' || t === 'SUPPLIER_REFUND' ? ctx.spById.get(String(ev.id || '').slice(SP_PREFIX.length)) : null;
+  const stamp = (sp && isObj(sp.cnpAuto) && Array.isArray(sp.cnpAuto.tags) ? { src: sp, tags: sp.cnpAuto.tags } : null)
+    || (row && isObj(row.cnpAuto) && Array.isArray(row.cnpAuto.tags) ? { src: row, tags: row.cnpAuto.tags } : null);
+  let auto;
+  if (stamp) {
+    const base = r2(Math.abs(Number(stamp.src.amount) || 0));
+    const g = base > 0 ? amount / base : 1;
+    auto = stamp.tags.filter(isObj).map((x) => ({ kind: String(x.kind), id: String(x.id), name: txt(x.name), amount: r2(Number(x.amount) * g), source: 'auto' }));
+  } else {
+    let mv = eventMovement(ev, vr ? null : row, ctx);
+    if (mv && vr && t === 'PAYMENT_VOID') {
+      // a void mirrors the voided payment (its payer, order, project and cash box); voidg_: the part refunded out of the holder's
+      // general wallet also carries that wallet
+      const payer = (String(ev.toAccount || '').match(/^Customer (.+)$/) || [])[1];
+      mv = { ...mv, customerName: txt(payer) || ev.customerName };
+    }
+    auto = mv ? autoTagsOfMovement(mv, ctx).map((x) => ({ ...x, source: 'derived' })) : [];
+  }
+  if (vr && t === 'PAYMENT_VOID' && vr.kind === 'voidg') {
+    const holder = findCustomer(ctx, ev.customerName);
+    if (holder && !auto.some((x) => x.kind === 'WALLET')) auto.push({ ...customerWalletTag(holder, amount), source: 'derived' });
+  }
+  if (sp && !(sp.isRefund || Number(sp.amount) < 0)) auto = [...auto.filter((x) => !AUTO_KINDS_OF_PARTY_ROW.includes(x.kind)), ...allocationTags(ctx, sp, amount)];
+  const storedKinds = new Set(stored.map((x) => x.kind));
+  const tags = [...stored, ...auto.filter((x) => !storedKinds.has(x.kind))];
+  // one value at most once per entry (the first wins)
+  const seen = new Set();
+  return { nature, tags: tags.filter((x) => (seen.has(x.id) ? false : (seen.add(x.id), true))) };
+};
+
+// display name of a value id (current master name; the stored name with "(removed)" when the record is gone)
+export const valueNameOf = (ctx, id, storedName, isAr = false) => {
+  const s = String(id || '');
+  const k = kindOfValueId(s);
+  const rem = (n) => `${n || s}${isAr ? ' (محذوف)' : ' (removed)'}`;
+  const after = (p) => s.slice(p.length);
+  switch (k) {
+    case 'CUSTOMER': { const c = ctx.custById.get(after('CUSTOMER:')); return c ? txt(c.name) : rem(storedName); }
+    case 'SUPPLIER': { const x = ctx.supById.get(after('SUPPLIER:')); return x ? (txt(x.name) || x.id) : rem(storedName); }
+    case 'ORDER': { const o = ctx.ordersById.get(after(CNP_ORDER_PREFIX)); return o ? (isAr ? `أمر شراء ${poOf(o)}` : orderLabel(o)) : rem(storedName); }
+    case 'PROJECT': { const m = s.match(/^PROJECT:([^:]*):(.*)$/); const c = m ? ctx.custById.get(m[1]) : null; const p = m ? decodeURIComponent(m[2]) : ''; return c ? (isAr ? `${c.name} / مشروع ${p}` : `${c.name} / Project ${p}`) : rem(storedName); }
+    case 'WALLET': { const m = s.match(/^PARTY:(customer|supplier):(.*)$/); if (m && m[1] === 'customer') { const c = ctx.custById.get(m[2]); return c ? (isAr ? `${c.name} (المحفظة العامة)` : `${c.name} (general wallet)`) : rem(storedName); } const x = m ? ctx.supById.get(m[2]) : null; return x ? (isAr ? `${x.name} (محفظة المورد)` : `${x.name} (supplier wallet)`) : rem(storedName); }
+    case 'MONEY': { if (s === CNP_MONEY_UNASSIGNED) return isAr ? UNASSIGNED_MONEY_NAME.ar : UNASSIGNED_MONEY_NAME.en; const m = findMoneyAccount(ctx.moneyList, after('MONEY:')); return m && String(m.id) === after('MONEY:') ? (isAr ? (txt(m.nameAr) || txt(m.name)) : txt(m.name)) : rem(storedName); }
+    case 'LEDGER': { const n = ctx.ledgerAccounts.get(after('LEDGER:')); return n || (storedName ? txt(storedName) : after('LEDGER:')); }
+    case 'TAX': return isAr ? TAX_NAME.ar : TAX_NAME.en;
+    case 'USER': { const u = ctx.usersByName.get(after('USER:')); return u ? `${txt(u.name) || txt(u.username)} (${txt(u.username)})` : rem(storedName || after('USER:')); }
+    default: { const a = ctx.cnpById.get(s); return a ? (isAr ? (txt(a.nameAr) || txt(a.name)) : txt(a.name)) : rem(storedName); }
+  }
+};
+
+// counted events with their R48 tags (one pass over the operations log): [{ ev, row, nature, sign, amount, tags }]
+const countedEventsR48 = (db, o = {}) => {
+  const d = isObj(db) ? db : {};
+  const ctx = o.ctx || dimContext(d);
+  const aso = o.asoLeftOut instanceof Set ? o.asoLeftOut : new Set(arr(o.asoLeftOut).map(String));
+  const all = computeOperationsLog(d, { asoLeftOut: aso });
+  const tz = o.tzMin !== undefined && o.tzMin !== null && o.tzMin !== '' && Number.isFinite(Number(o.tzMin)) ? Number(o.tzMin) : null;
+  const out = [];
+  filterOperations(all, { from: o.from || '', to: o.to || '', tzMin: tz }).forEach((ev) => {
+    if (!ev || !COUNTED_DIRS.includes(ev.direction) || NOT_COUNTED_TYPES.includes(String(ev.type || '').toUpperCase())) return;
+    const amount = r2(Math.abs(Number(ev.amount) || 0));
+    if (!(amount > 0)) return;
+    const row = rowOfEvent(ev, ctx);
+    const { nature, tags } = tagsOfEvent(ev, row, ctx);
+    const sign = (nature === 'EXPENSE' && ev.direction === 'out') || (nature === 'INCOME' && ev.direction === 'in') ? 1 : -1;
+    out.push({ ev, row, nature, sign, amount, tags });
+  });
+  return { ctx, events: out };
+};
+const matchesQ = (v, q) => { const s = canonName(q); if (!s) return true; return canonName(v.name).includes(s) || canonName(v.nameAr).includes(s) || canonName(v.id).includes(s); };
+export const CNP_PAGE_SIZE = 200;
+
+// Positions of ONE kind (3.5): rows per value of the kind, the kind's Unallocated, the Total (the same for every kind) and the
+// reconcile line against the operations log (A8). slice = a value id of another kind: only entries tagged with it, amounts scaled by
+// that tag's share (Odoo pivot rule). includeZero lists every value of the kind (paged by 200, q = search in English / Arabic).
+export const computeCnpDimension = (db, opts = {}) => {
+  const o = opts || {};
+  const kind = String(o.kind || 'CUSTOM');
+  if (!isDimensionKind(kind)) return { refusal: T(`Refused: the kind "${txt(o.kind)}" is not one of ${DIMENSION_KINDS.join(', ')}.`, `مرفوض: النوع "${txt(o.kind)}" ليس من الأنواع المعروفة.`) };
+  const slice = txt(o.slice);
+  const isAr = Boolean(o.isAr);
+  const { ctx, events } = countedEventsR48(db, o);
+  const pos = new Map();
+  const un = { income: 0, expense: 0, net: 0, count: 0 };
+  const tot = { income: 0, expense: 0 };
+  const ops = { in: 0, out: 0 };
+  const addTo = (b, nature, signed) => { if (nature === 'INCOME') b.income = r2(b.income + signed); else b.expense = r2(b.expense + signed); };
+  events.forEach(({ ev, nature, sign, amount, tags }) => {
+    let w = 1, weight = amount;
+    if (slice) {
+      const st = tags.find((x) => x.id === slice);
+      if (!st) return;
+      w = amount > 0 ? st.amount / amount : 0; weight = st.amount;
+    }
+    let used = 0;
+    tags.filter((x) => x.kind === kind).forEach((x) => {
+      const a = r2(x.amount * w);
+      if (!pos.has(x.id)) pos.set(x.id, { cnpId: x.id, kind, name: valueNameOf(ctx, x.id, x.name, false), nameAr: valueNameOf(ctx, x.id, x.name, true), active: true, income: 0, expense: 0, net: 0, count: 0 });
+      const b = pos.get(x.id); addTo(b, nature, sign * a); b.count += 1; used = r2(used + a);
+    });
+    const rest = r2(weight - used);
+    if (rest > 0.004) { addTo(un, nature, sign * rest); un.count += 1; }
+    addTo(tot, nature, sign * weight);
+    if (ev.direction === 'in') ops.in = r2(ops.in + weight); else ops.out = r2(ops.out + weight);
+  });
+  const values = new Map(dimensionValues(ctx.d, kind, { includeInactive: true }).map((v) => [v.id, v]));
+  pos.forEach((b) => { const v = values.get(b.cnpId); if (v) b.active = v.active !== false; });
+  let rows = Array.from(pos.values()).map((b) => ({ ...b, net: r2(b.income - b.expense) }));
+  if (o.includeZero) values.forEach((v) => { if (!pos.has(v.id) && (v.active !== false || o.includeInactive)) rows.push({ cnpId: v.id, kind, name: v.name, nameAr: v.nameAr, active: v.active !== false, income: 0, expense: 0, net: 0, count: 0 }); });
+  // a disabled CUSTOM account is hidden unless includeInactive (the R47 rule of the tab); a closed cash box / bank with movement stays
+  if (!o.includeInactive) rows = rows.filter((b) => b.active !== false || (kind !== 'CUSTOM' && b.count > 0));
+  if (o.q) rows = rows.filter((b) => matchesQ(b, o.q));
+  rows.sort((a, b) => String(isAr ? a.nameAr : a.name).localeCompare(String(isAr ? b.nameAr : b.name)));
+  const totalRows = rows.length;
+  const pageSize = o.includeZero ? CNP_PAGE_SIZE : Math.max(totalRows, 1);
+  const pages = Math.max(1, Math.ceil(totalRows / pageSize));
+  const page = Math.min(Math.max(1, parseInt(o.page, 10) || 1), pages);
+  if (o.includeZero) rows = rows.slice((page - 1) * pageSize, page * pageSize);
+  un.net = r2(un.income - un.expense);
+  const totals = { income: r2(tot.income), expense: r2(tot.expense), net: r2(tot.income - tot.expense) };
+  const opsNet = r2(ops.in - ops.out);
+  const sv = slice ? { id: slice, kind: kindOfValueId(slice), name: valueNameOf(ctx, slice, '', false), nameAr: valueNameOf(ctx, slice, '', true) } : null;
+  return { from: o.from || '', to: o.to || '', kind, slice: sv, includeZero: Boolean(o.includeZero), q: txt(o.q), page, pages, pageSize, totalRows,
+    rows, unallocated: un, totals, reconcile: { totalIn: r2(ops.in), totalOut: r2(ops.out), net: opsNet, equal: Math.abs(opsNet - totals.net) < 0.005 } };
+};
+
+// drill-down of one value of a kind (or UNALLOCATED of that kind): every entry with its money account, counter account, order,
+// project, nature, entry amount, counted amount and all its tags (auto / manual / derived)
+export const cnpDimensionEntries = (db, opts = {}) => {
+  const o = opts || {};
+  const kind = String(o.kind || 'CUSTOM');
+  if (!isDimensionKind(kind)) return { refusal: T(`Refused: the kind "${txt(o.kind)}" is not one of ${DIMENSION_KINDS.join(', ')}.`, `مرفوض: النوع "${txt(o.kind)}" ليس من الأنواع المعروفة.`) };
+  const cnpId = String(o.cnpId || '');
+  const slice = txt(o.slice);
+  const { ctx, events } = countedEventsR48(db, o);
+  const rows = [];
+  events.forEach(({ ev, row, nature, sign, amount, tags }) => {
+    let w = 1;
+    if (slice) { const st = tags.find((x) => x.id === slice); if (!st) return; w = amount > 0 ? st.amount / amount : 0; }
+    const mine = tags.filter((x) => x.kind === kind);
+    let lineAmount;
+    if (cnpId === CNP_UNALLOCATED) lineAmount = r2((amount - mine.reduce((t, x) => t + x.amount, 0)) * w);
+    else { const x = mine.find((y) => y.id === cnpId); lineAmount = x ? r2(x.amount * w) : 0; }
+    if (!(lineAmount > 0.004)) return;
+    const first = (k) => tags.find((x) => x.kind === k) || null;
+    const nm = (x) => (x ? { id: x.id, name: valueNameOf(ctx, x.id, x.name, false), nameAr: valueNameOf(ctx, x.id, x.name, true) } : null);
+    const money = first('MONEY');
+    const counter = ['CUSTOMER', 'SUPPLIER', 'LEDGER', 'TAX', 'USER'].map(first).find(Boolean) || null;
+    const counterLabel = counter ? nm(counter) : (() => { const l = ev.direction === 'out' ? ev.toAccount : ev.fromAccount; return { id: '', name: txt(l), nameAr: txt(l) }; })();
+    const ords = tags.filter((x) => x.kind === 'ORDER'), prjs = tags.filter((x) => x.kind === 'PROJECT');
+    rows.push({ eventId: String(ev.id || ''), ...(row && row.id ? { ledgerId: String(row.id) } : {}), date: ev.date || '', description: ev.description || '', type: ev.type || '',
+      moneyAccount: money ? nm(money) : { id: CNP_MONEY_UNASSIGNED, name: UNASSIGNED_MONEY_NAME.en, nameAr: UNASSIGNED_MONEY_NAME.ar },
+      counterAccount: counterLabel,
+      order: ords.length ? { id: ords.map((x) => x.id).join(','), name: ords.map((x) => valueNameOf(ctx, x.id, x.name, false)).join(', '), nameAr: ords.map((x) => valueNameOf(ctx, x.id, x.name, true)).join('، ') } : null,
+      project: prjs.length ? { id: prjs.map((x) => x.id).join(','), name: prjs.map((x) => valueNameOf(ctx, x.id, x.name, false)).join(', '), nameAr: prjs.map((x) => valueNameOf(ctx, x.id, x.name, true)).join('، ') } : null,
+      payerLabel: row && isObj(row.payer) ? partyLabel(row.payer) : (ev.fromAccount || ''), receiverLabel: row && isObj(row.receiver) ? partyLabel(row.receiver) : (ev.toAccount || ''),
+      nature, direction: ev.direction, amount, lineAmount, signed: r2(sign * lineAmount),
+      derived: tags.some((x) => x.source === 'derived'),
+      tags: tags.map((x) => ({ kind: x.kind, id: x.id, name: valueNameOf(ctx, x.id, x.name, false), nameAr: valueNameOf(ctx, x.id, x.name, true), amount: x.amount, source: x.source, ...(x.byAllocation ? { byAllocation: true } : {}) })) });
+  });
+  return { kind, cnpId, slice: slice || null, rows: rows.sort((a, b) => String(b.date).localeCompare(String(a.date))) };
+};
+
+// Edit CnP (R48): the kinds an entry's document fixes (auto tags; R48-D2: locked) and the entry's manual tags
+export const lockedKindsOf = (db, row, ev) => {
+  const ctx = dimContext(db);
+  const r = tagsOfEvent(ev || { amount: row && row.amount, type: '', direction: '' }, row, ctx);
+  return { ctx, locked: new Set(r.tags.filter((x) => x.source !== 'manual').map((x) => x.kind)), tags: r.tags };
+};
+
+// Dry-run counts (scripts/cnp_dryrun.cjs): events per source and tags per kind, no names, no amounts per value
+export const cnpDimensionCounts = (db) => {
+  const { events } = countedEventsR48(db, {});
+  const perKind = Object.fromEntries(DIMENSION_KINDS.map((k) => [k, { events: 0, auto: 0, manual: 0, derived: 0 }]));
+  let stamped = 0;
+  events.forEach(({ row, tags }) => {
+    if (row && isObj(row.cnpAuto)) stamped += 1;
+    const seen = new Set();
+    tags.forEach((x) => { const p = perKind[x.kind]; if (!p) return; p[x.source] = (p[x.source] || 0) + 1; if (!seen.has(x.kind)) { p.events += 1; seen.add(x.kind); } });
+  });
+  const totals = DIMENSION_KINDS.map((k) => computeCnpDimension(db, { kind: k }).totals.net);
+  return { countedEvents: events.length, stampedRows: stamped, perKind, totalsEqualForAllKinds: totals.every((t) => Math.abs(t - totals[0]) < 0.005), totalNet: totals[0] };
 };

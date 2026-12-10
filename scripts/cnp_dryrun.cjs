@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // R47 M1 (design erp-cnp-design.md section 2): dry run of the CnP read-time derivation on a COPY of a database file.
+// R48: also the analysis tags per kind (design erp-cnp-r48-design.md 3.3).
 // Usage: node scripts/cnp_dryrun.cjs <path-to-a-copy-of-db.json>
 // Reads the file only, never writes. Refuses the database path the server uses (DB_PATH, default <repo>/db.json) and any file not
 // ending in .json. Prints counts only (no names, no amounts per party) and the CnP position totals over all time.
@@ -36,7 +37,11 @@ const main = async () => {
   const events = ops.computeOperationsLog(db, { asoLeftOut: new Set() });
   const counted = events.filter((r) => r && (r.direction === 'in' || r.direction === 'out')).length;
   const pos = cnp.computeCnpPositions(db, { includeInactive: true });
+  // R48: tags per analysis kind (auto = stamped when written, derived = computed now for older rows, manual), and whether the Total
+  // is the same for all 10 kinds (counts only, no names, no amounts per value)
+  const dims = cnp.cnpDimensionCounts(db);
   console.log(JSON.stringify({ file: path.basename(file), ...counts, ordersReferenced: referenced.size, operationsEvents: events.length, countedEvents: counted,
-    positionsRows: pos.rows.length, unallocatedCount: pos.unallocated.count, totals: pos.totals, written: false }, null, 2));
+    positionsRows: pos.rows.length, unallocatedCount: pos.unallocated.count, totals: pos.totals,
+    r48: { stampedRows: dims.stampedRows, perKind: dims.perKind, totalsEqualForAllKinds: dims.totalsEqualForAllKinds, totalNet: dims.totalNet }, written: false }, null, 2));
 };
 main().catch((e) => { console.error(`Failed: ${e && e.message ? e.message : e}`); process.exit(1); });
