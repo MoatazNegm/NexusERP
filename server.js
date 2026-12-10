@@ -47,7 +47,7 @@ import { registerAccountMoveGuards } from './shared/accountMovesRoutes.js'; // R
 import { registerCnpRoutes } from './shared/cnpRoutes.js'; // R47: CnP (Cost & Profit) accounts
 import { cnpOfEntry, cnpAccountList, normalizeCnpLines } from './shared/cnp.js'; // R47: reverse / correct carry the CnP
 import { poDueLE } from './shared/accountMoves.js'; // R47 A2: what a PO still owes (party entry order fill)
-import { ORDER_CANCEL_ROLES, ROLLBACK_TO_LOGGED_DENIED, rollbackToLoggedStateRefusal, rollbackToLoggedPoRefusal, poPartsDropRefusal, dupPartLinkRefusal } from './shared/orderPermissions.js';
+import { ORDER_CANCEL_ROLES, ROLLBACK_TO_LOGGED_DENIED, rollbackToLoggedStateRefusal, rollbackToLoggedPoRefusal, poPartsDropRefusal, dupPartLinkRefusal, poPartTermsRefusal } from './shared/orderPermissions.js';
 import { mergeBackgroundChanges } from './shared/backgroundMerge.js';
 import { AI_PROVIDERS, CLAUDE_MODELS, CLAUDE_MODEL_IDS, DEFAULT_CLAUDE_MODEL, AI_MODEL_NAME_RE, MAX_AI_MODELS, normalizeModelList, effectiveOpenAiModels, isOpenRouterUrl, modelListInputError } from './shared/aiModels.js';
 import { computeStockValue } from './shared/stockValue.js';
@@ -6647,6 +6647,9 @@ const updateInCollection = (col) => (req, res) => {
         // v1.0001319 (validator 1319 round 2): one part id may not appear twice where a copy could take a stock-allocation link over
         const dupS = dupPartLinkRefusal(oldItem, Array.isArray(req.body.items) ? req.body.items : []);
         if (dupS) return res.status(400).json(dupS);
+        // v1.0001320 (ERP-UPDATECOMP-COSTQTY): quantity, unit cost, tax and supplier of an issued PO part stay as issued
+        const trS = poPartTermsRefusal(oldItem, Array.isArray(req.body.items) ? req.body.items : [], db.orders || []);
+        if (trS) return res.status(400).json(trS);
         const badQ = orderFraction(updated);
         if (badQ !== undefined) return res.status(400).json({ error: `Rejected: fraction ${badQ} is not allowed (whole units only).` });
         const pr = partsRequestRefusal(req.body.items, oldItem); // ERP-NULL-PART (G6)
@@ -8219,7 +8222,8 @@ app.put('/api/v1/orders/:id/items/:itemId', (req, res) => {
     }
     // v1.0001319 (ERP-ITEMS-PUT-NOLOCK, money): the line edit may not drop or replace a part holding an issued supplier PO (Cancel PO first).
     { const nextItems = order.items.map((it, k) => (k === itemIdx ? { ...oldItem, ...req.body } : it)); const poL = poPartsDropRefusal(order, nextItems, db.orders || []); if (poL) return res.status(400).json(poL);
-      const dupL = dupPartLinkRefusal(order, nextItems); if (dupL) return res.status(400).json(dupL); } // v1.0001319 (validator 1319 round 2)
+      const dupL = dupPartLinkRefusal(order, nextItems); if (dupL) return res.status(400).json(dupL); // v1.0001319 (validator 1319 round 2)
+      const trL = poPartTermsRefusal(order, nextItems, db.orders || []); if (trL) return res.status(400).json(trL); } // v1.0001320 (ERP-UPDATECOMP-COSTQTY)
     const compKeepSnap = JSON.parse(JSON.stringify(order)); // ERP-COMPKEEP: the order before this request
     order.items[itemIdx] = { ...oldItem, ...req.body };
     ORDER_SAVE_KEEPS_ODD_QTY.add(order); // v1.0001319 (ERP-ITEMS-QTY-STORE1): a line's unchanged odd stored quantity stays as stored
@@ -12072,7 +12076,10 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 }
                 // v1.0001319 (ERP-ITEMS-PUT-NOLOCK, money): an update may not take an issued PO part off its PO (PO number, source, status back
                 // to before the PO or CANCELLED without Cancel PO, a stock-allocation link)
-                if (payload.updates && typeof payload.updates === 'object') { const ucNext = { ...ucComp, ...payload.updates }; const poU = poPartsDropRefusal(order, order.items.map(it => (it && Array.isArray(it.components) && it.components.includes(ucComp) ? { ...it, components: it.components.map(c => (c === ucComp ? ucNext : c)) } : it)), db.orders || []); if (poU) return res.status(400).json(poU); }
+                if (payload.updates && typeof payload.updates === 'object') { const ucNext = { ...ucComp, ...payload.updates }; const poU = poPartsDropRefusal(order, order.items.map(it => (it && Array.isArray(it.components) && it.components.includes(ucComp) ? { ...it, components: it.components.map(c => (c === ucComp ? ucNext : c)) } : it)), db.orders || []); if (poU) return res.status(400).json(poU);
+                    // v1.0001320 (ERP-UPDATECOMP-COSTQTY, money): quantity, unit cost, tax and supplier of an issued PO part stay as issued (PO Extension & Amendment)
+                    const ucItems = order.items.map(it => (it && Array.isArray(it.components) && it.components.includes(ucComp) ? { ...it, components: it.components.map(c => (c === ucComp ? ucNext : c)) } : it));
+                    const trU = poPartTermsRefusal(order, ucItems, db.orders || []); if (trU) return res.status(400).json(trU); }
                 Object.assign(ucComp, payload.updates);
                 if (ucComp.source === 'STOCK' && ['NEW', 'PENDING_OFFER', 'RUNNING_OUTSOURCING_CONTRACT'].includes(ucComp.status)) ucComp.status = 'RESERVED'; // R30: a part taken from stock is RESERVED
                 // X the order on the supplier path: WAITING_SUPPLIERS until the last item is delivered.

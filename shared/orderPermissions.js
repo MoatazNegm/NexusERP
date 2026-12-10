@@ -132,7 +132,8 @@ const partPlaces = (items) => { // part object -> { lk: line key, n: n-th copy o
     });
     return m;
 };
-export const poPartsDropRefusal = (storedOrder, newItems, orders) => {
+// v1.0001320 (ERP-UPDATECOMP-COSTQTY): the matching below is shared by poPartsDropRefusal and poPartTermsRefusal (one pairing rule).
+const matchIssuedPoParts = (storedOrder, newItems, orders) => {
     if (!storedOrder || canonStatus(storedOrder.status) === 'REJECTED') return null;
     const issued = issuedPoPartsOf(storedOrder, orders);
     if (!issued.length) return null;
@@ -163,6 +164,12 @@ export const poPartsDropRefusal = (storedOrder, newItems, orders) => {
     pass((p, c) => { const a = sentPl.get(c), b = storedPl.get(p); return sameId(p, c) && !!a && !!b && a.lk === b.lk && a.n === b.n; });
     pass((p, c) => sameId(p, c) && String(c.poNumber ?? '') !== '');
     pass((p, c) => sameId(p, c));
+    return { issued, sent, match, storedIdCount, sentIdCount, hasPo };
+};
+export const poPartsDropRefusal = (storedOrder, newItems, orders) => {
+    const m = matchIssuedPoParts(storedOrder, newItems, orders);
+    if (!m) return null;
+    const { issued, sent, match, storedIdCount, sentIdCount, hasPo } = m;
     const bad = [];
     issued.forEach(p => {
         const removed = { en: 'it would be removed', ar: 'سيُحذف' };
@@ -253,3 +260,43 @@ export const dupPartLinkRefusal = (storedOrder, newItems) => {
         errorAr: `مرفوض: ${num ? 'الطلب ' + num : 'هذا الطلب'} سيحتوي على المكوّن نفسه أكثر من مرة: ${listAr}. المكوّن المرتبط بتخصيص من المخزون لا يظهر إلا مرة واحدة في الطلب (التخصيص من المخزون وحده يكتب هذا الربط). أعد تحميل الطلب ثم أعد التعديل دون نسخ هذا المكوّن. لم يتم تغيير أي شيء.`
     };
 };
+
+// v1.0001320 (ERP-UPDATECOMP-COSTQTY, money): the terms of an issued supplier PO stay as issued. Before: update-component (and the
+// generic order save / line edit) changed unitCost, quantity, taxPercent or the supplier of a part that holds an issued PO (ORDERED and
+// later; cost 100 -> 999 answered 200), so the order's PO value drifted from the PO the supplier holds. Now every issued PO part of the
+// STORED order (issuedPoPartsOf: real stock allocations excepted, a REJECTED order not locked), paired with the request part by the same
+// rule as poPartsDropRefusal, must keep quantity, unitCost, taxPercent and supplierId as stored (numbers compared as numbers, so 100 and
+// "100" are the same; empty, null and missing are the same). Other fields (notes, description, dates, contract fields, noRfpNeeded, a
+// forward status) stay editable. Refused 400 in English and Arabic, nothing changed; the text names the way out: PO Extension & Amendment
+// (amend-po-extension) or Cancel PO on that part and a new award. Older data whose stored figures are odd passes when it sends them back
+// unchanged. Returns null or { error, errorAr }.
+const PO_TERM_FIELDS = [['quantity', 'quantity', 'الكمية'], ['unitCost', 'unit cost', 'سعر الوحدة'], ['taxPercent', 'tax percent', 'نسبة الضريبة'], ['supplierId', 'supplier', 'المورد']];
+const emptyV = (v) => v === undefined || v === null || v === '';
+const sameTerm = (a, b) => {
+    if (emptyV(a) && emptyV(b)) return true;
+    if (emptyV(a) || emptyV(b)) return false;
+    const na = Number(a), nb = Number(b);
+    if (typeof a !== 'object' && typeof b !== 'object' && Number.isFinite(na) && Number.isFinite(nb) && String(a).trim() !== '' && String(b).trim() !== '') return na === nb;
+    return JSON.stringify(a) === JSON.stringify(b);
+};
+const showV = (v) => (emptyV(v) ? 'empty' : (typeof v === 'object' ? JSON.stringify(v) : String(v))).slice(0, 40);
+export const poPartTermsRefusal = (storedOrder, newItems, orders) => {
+    const m = matchIssuedPoParts(storedOrder, newItems, orders);
+    if (!m) return null;
+    const bad = [];
+    m.issued.forEach(p => {
+        if (!m.match.has(p)) return; // a dropped part is poPartsDropRefusal's case
+        const c = m.sent[m.match.get(p)];
+        const ch = PO_TERM_FIELDS.filter(([f]) => !sameTerm(p[f], c[f]));
+        if (ch.length) bad.push({ p, ch: ch.map(([f, en, ar]) => ({ en: `${en} ${showV(p[f])} -> ${showV(c[f])}`, ar })) });
+    });
+    if (!bad.length) return null;
+    const num = storedOrder.internalOrderNumber || storedOrder.customerReferenceNumber || storedOrder.id;
+    const list = bad.slice(0, 3).map(b => `${b.p.poNumber || 'PO without number'} (${b.p.description || b.p.id || 'part'}, ${b.p.status}: ${b.ch.map(x => x.en).join(', ')})`).join('; ') + (bad.length > 3 ? ` and ${bad.length - 3} more` : '');
+    const listAr = bad.slice(0, 3).map(b => `${b.p.poNumber || 'بدون رقم'} (${b.ch.map(x => x.ar).join('، ')})`).join('؛ ') + (bad.length > 3 ? ` و${bad.length - 3} أخرى` : '');
+    return {
+        error: `Refused: order ${num} has ${bad.length > 1 ? bad.length + ' parts' : 'a part'} with an issued supplier PO whose terms this change would alter: ${list}. Quantity, unit cost, tax percent and supplier of an issued PO change only through the PO Extension & Amendment workflow (amend-po-extension), or by Cancel PO on that part and a new award. Other fields (notes, description, dates) can still be changed. Nothing was changed.`,
+        errorAr: `مرفوض: الطلب ${num} به مكونات عليها أوامر شراء موردين صادرة وهذا التعديل يغيّر شروطها: ${listAr}. لا تتغير الكمية أو سعر الوحدة أو نسبة الضريبة أو المورد لأمر شراء صادر إلا عبر مسار تمديد وتعديل أمر الشراء، أو بإلغاء أمر الشراء من المكوّن ثم ترسية جديدة. يمكن تعديل الحقول الأخرى (الملاحظات والوصف والتواريخ). لم يتم تغيير أي شيء.`
+    };
+};
+
