@@ -7858,7 +7858,8 @@ app.post('/api/v1/ledger/:id/correct', (req, res) => {
             const newAmt = Math.round(Number(n.amount) * 100) / 100;
             const accts = cnpAccountList(db, { includeInactive: true, supplierIdsOf: (o) => cnpSupplierIdsOf(db, o) });
             const raw = req.cnpCorrect && req.cnpCorrect.cnp !== undefined ? req.cnpCorrect.cnp : origC.lines.map(l => ({ cnpId: l.cnpId, pct: Math.round(Number(l.pct) * 100) / 100 })).filter(l => l.pct > 0);
-            const nl = normalizeCnpLines(raw, newAmt, req.cnpCorrect && req.cnpCorrect.cnp !== undefined ? accts.filter(a => a.active !== false) : accts);
+            // fix1: disabled accounts stay in the list, so a disabled account sent with the correction is refused by its name
+            const nl = normalizeCnpLines(raw, newAmt, accts);
             if (!nl.ok) return { refusal: nl.refusal };
             return { nature: (req.cnpCorrect && req.cnpCorrect.nature) || origC.nature, cnp: nl.lines };
         })();

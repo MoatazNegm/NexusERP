@@ -399,6 +399,9 @@ export const registerCnpRoutes = (app, deps) => {
     const amount = r2(Math.abs(Number(row.amount) || 0));
     const accounts = accountsOf(db, true);
     const ordersById = new Map(arr(db.orders).filter(isObj).map((o) => [o.id, o]));
+    // fix1: a row booked by a customer / supplier party entry (cnpEntryId) is never re-tagged, the same rule as the screen (its
+    // lines chose where the money went); the screen offers no Edit CnP on it and the server now refuses it too
+    if (row.cnpEntryId) return refuse(res, R('this row is part of a customer or supplier party entry; its CnP lines chose where the money went and cannot be changed afterwards.', 'هذا القيد جزء من قيد عميل أو مورد؛ بنوده حددت وجهة المال ولا تُغيَّر بعد ذلك.'));
     const old = cnpOfEntry(row, ordersById, ev);
     let lines;
     if (partyRow(row)) {
@@ -411,13 +414,14 @@ export const registerCnpRoutes = (app, deps) => {
       const fixedSum = r2(fixed.reduce((t, l) => t + l.amount, 0));
       const room = r2(amount - fixedSum);
       const customs = sent.filter((l) => isObj(l) && kindOf(String(l.cnpId)) === 'CUSTOM');
-      const nl = customs.length ? normalizeCnpLines(customs, room > 0 ? room : 0.01, accounts.filter((a) => a.kind === 'CUSTOM' && a.active !== false)) : { ok: true, lines: [] };
+      // fix1: disabled accounts stay in the list so a disabled one is refused by its name ("the CnP account Transport is disabled")
+      const nl = customs.length ? normalizeCnpLines(customs, room > 0 ? room : 0.01, accounts.filter((a) => a.kind === 'CUSTOM')) : { ok: true, lines: [] };
       if (!nl.ok) return refuse(res, nl.refusal);
       // pct of the CnP lines are of the whole entry amount
       lines = [...fixed, ...nl.lines.map((l) => ({ cnpId: l.cnpId, amount: l.amount, pct: amount > 0 ? r2(l.amount / amount * 100) : 0 }))];
       if (r2(lines.reduce((t, l) => t + l.amount, 0)) > amount + 0.004) return refuse(res, R(`the CnP lines add up to more than the entry amount ${amount.toFixed(2)} L.E.`, `مجموع البنود أكبر من مبلغ القيد ${amount.toFixed(2)} ج.م.`));
     } else {
-      const nl = normalizeCnpLines(arr(b.cnp), amount, accounts.filter((a) => a.active !== false));
+      const nl = normalizeCnpLines(arr(b.cnp), amount, accounts); // fix1: a disabled account is refused by its name
       if (!nl.ok) return refuse(res, nl.refusal);
       lines = nl.lines;
     }
