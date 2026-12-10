@@ -197,8 +197,7 @@ export const LedgerEntryModal: React.FC<LedgerEntryModalProps> = ({ onClose, onD
       if (normalized && !normalized.ok) { setErr(isAr ? normalized.refusal.ar : normalized.refusal.en); return; }
       if (partyEntry && preview.status === 'refused') { setErr(preview.refusal || (isAr ? 'مرفوض' : 'Refused')); return; }
       if (partyEntry && preview.status !== 'ok') { setErr(isAr ? 'انتظر معاينة أين تذهب الأموال.' : 'Wait for the preview of where the money goes.'); return; }
-      if (lines.length) stamp = { payer, receiver, nature, cnp: cnpDraftToInput(lines) };
-      else stamp = { payer, receiver, nature, cnp: [] };
+      stamp = { payer, receiver, nature, cnp: cnpDraftToInput(lines) };
     }
     setBusy(true);
     try {
@@ -273,6 +272,7 @@ export const LedgerEntryModal: React.FC<LedgerEntryModalProps> = ({ onClose, onD
           <CnpLinesEditor lines={lines} onChange={setLines} accounts={pickable} allAccounts={accounts || []} amount={amtOk ? amt : 0} nature={nature}
             partyEntry={partyEntry} autoSummary={autoSummary} note={cnpNote} />
         )}
+        {cnpOn && draftRefusal && <div data-testid="cnp-lines-refusal" role="alert" className="mt-2 p-2 rounded-lg bg-rose-50 border border-rose-100 text-rose-700 text-[11px] font-bold">{isAr ? draftRefusal.ar : draftRefusal.en}</div>}
         {partyEntry && amtOk && (
           <div data-testid="cnp-destination" data-status={preview.status} className="mt-3 p-3 rounded-xl border border-indigo-100 bg-indigo-50/60 text-[11px] font-bold text-indigo-900 space-y-1" aria-live="polite">
             <div className="text-[10px] font-black uppercase tracking-widest text-indigo-500">{isAr ? 'أين تذهب الأموال' : 'Where the money goes'}</div>
@@ -300,7 +300,7 @@ export const LedgerEntryModal: React.FC<LedgerEntryModalProps> = ({ onClose, onD
             {dest && dest.warning && <div data-testid="cnp-destination-warning" role="status" className="p-2 rounded-lg bg-amber-50 border border-amber-200 text-amber-800">{isAr ? dest.warning.ar : dest.warning.en}</div>}
             {preview.status === 'refused' && <div data-testid="cnp-destination-refusal" className="text-rose-700">{preview.refusal}</div>}
             {preview.status === 'loading' && <div data-testid="cnp-destination-loading" className="text-indigo-500">{isAr ? 'جارٍ حساب المعاينة...' : 'Working out the preview...'}</div>}
-            {preview.status === 'idle' && <div data-testid="cnp-destination-pending" className="text-indigo-500">{draftRefusal ? (isAr ? draftRefusal.ar : draftRefusal.en) : (isAr ? 'أكمل المبلغ والسطور لعرض المعاينة.' : 'Complete the amount and the lines to see the preview.')}</div>}
+            {preview.status === 'idle' && <div data-testid="cnp-destination-pending" className="text-indigo-500">{draftRefusal ? (isAr ? 'صحح السطور لعرض المعاينة.' : 'Correct the lines to see the preview.') : (isAr ? 'أكمل المبلغ والسطور لعرض المعاينة.' : 'Complete the amount and the lines to see the preview.')}</div>}
           </div>
         )}
         <div className="mt-6 flex gap-3">
