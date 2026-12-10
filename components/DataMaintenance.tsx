@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import { dataService } from '../services/dataService';
 import { MoneyAccountsEditor, moneyErrorText, useMoneyAccounts, ledgerAccountLabel } from './TreasuryBankView'; // R36 B3: money accounts (cash boxes and banks) in Settings
 import { useLanguage } from '../contexts/LanguageContext';
+import { CnpAccountsEditor } from './CnpAccountsEditor'; // R47 WP4: Settings > CnP accounts
 import { CLAUDE_MODELS, DEFAULT_CLAUDE_MODEL, OPENROUTER_DEFAULT_MODELS, MAX_AI_MODELS, AI_MODEL_NAME_RE, isOpenRouterUrl, normalizeModelList } from '../shared/aiModels';
 import { AppConfig, UserGroup, UserRole, User, OpenAIConfig, EmailConfig, HelpLink, GoogleDriveConfig, LocalStorageConfig, StorageBackend, ApiKey, SandboxMember, DropboxConfig } from '../types';
 
@@ -28,7 +29,7 @@ interface DataMaintenanceProps {
   isAdmin: boolean;
 }
 
-type SettingsTab = 'modules' | 'thresholds' | 'groups' | 'users' | 'intelligence' | 'integrations' | 'email' | 'ledger' | 'data' | 'help' | 'apikeys';
+type SettingsTab = 'modules' | 'thresholds' | 'groups' | 'users' | 'intelligence' | 'integrations' | 'email' | 'ledger' | 'cnp' | 'data' | 'help' | 'apikeys';
 
 // R37 (v1.0001249): the relay (mail) settings shown by the Relay Node tab, without any password (the server never sends it).
 type RelayDraft = { smtpServer: string; smtpPort: number; username: string; senderName: string; senderEmail: string; useSsl: boolean };
@@ -1381,9 +1382,9 @@ export const DataMaintenance: React.FC<DataMaintenanceProps> = ({ config, onConf
 
       <div className="bg-white rounded-[2.5rem] border border-slate-200 shadow-sm overflow-hidden">
         <div className="flex border-b border-slate-100 bg-slate-50/50 overflow-x-auto custom-scrollbar">
-          {(['modules', 'thresholds', 'ledger', 'groups', 'users', 'intelligence', 'integrations', 'email', 'apikeys', 'data', 'help'] as const).map(tab => (
-            <button key={tab} onClick={() => setActiveTab(tab)} className={`px-10 py-5 text-[10px] font-black uppercase tracking-[0.2em] transition-all relative whitespace-nowrap ${activeTab === tab ? 'text-blue-600 bg-white' : 'text-slate-400 hover:text-slate-600'}`}>
-              {tab === 'email' ? 'Relay Node' : tab === 'intelligence' ? 'AI Engine' : tab === 'integrations' ? 'Integrations' : tab === 'apikeys' ? 'API Keys' : tab === 'help' ? 'Help' : tab}
+          {(['modules', 'thresholds', 'ledger', 'cnp', 'groups', 'users', 'intelligence', 'integrations', 'email', 'apikeys', 'data', 'help'] as const).map(tab => (
+            <button key={tab} onClick={() => setActiveTab(tab)} data-testid={`settings-tab-${tab}`} className={`px-10 py-5 text-[10px] font-black uppercase tracking-[0.2em] transition-all relative whitespace-nowrap ${activeTab === tab ? 'text-blue-600 bg-white' : 'text-slate-400 hover:text-slate-600'}`}>
+              {tab === 'email' ? 'Relay Node' : tab === 'intelligence' ? 'AI Engine' : tab === 'integrations' ? 'Integrations' : tab === 'apikeys' ? 'API Keys' : tab === 'help' ? 'Help' : tab === 'cnp' ? 'CnP accounts' : tab}
               {activeTab === tab && <div className="absolute bottom-0 left-0 right-0 h-1 bg-blue-600"></div>}
             </button>
           ))}
@@ -3525,6 +3526,12 @@ export const DataMaintenance: React.FC<DataMaintenanceProps> = ({ config, onConf
                   Groups help organize accounts for better financial reporting and management.
                 </div>
               </div>
+            </div>
+          )}
+
+          {activeTab === 'cnp' && (
+            <div className="space-y-8">
+              <CnpAccountsEditor roles={currentUser?.roles || []} />
             </div>
           )}
 
