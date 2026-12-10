@@ -2438,12 +2438,14 @@ view (only as the CnP "Wallets" kind).
   (the existing modal; the server refuses locked kinds). Print and Excel through `utils/reportExport.ts` with header lines
   "Analysed by", "Only entries tagged with" and the reconcile line; Arabic labels when the UI is Arabic.
 - **Checks (made-up data only, private server, loopback only, Turso off, no Dropbox, no mail).**
-  `node scripts/cnp-r48/wpa.mjs` (FB3300, pure, 27 checks); `NODE=<node> scripts/cnp-r48/run-private.sh 8610` (FB3320, API, 30
+  `node scripts/cnp-r48/wpa.mjs` (FB3300, pure, 27 checks); `TMPDIR=<folder under /home> NODE=<node> scripts/cnp-r48/run-private.sh 8610` (FB3320, API, 30
   checks; copies the tree to a throwaway folder where the identity gate line is commented out, seeds `scripts/cnp-r48/seed.mjs`);
   CnP tab: bundle `scripts/cnp-harness/entry.tsx` from that folder with `esbuild entry.tsx --bundle --outfile=bundle.js
   --loader:.tsx=tsx --define:import.meta.env='{"VITE_BACKEND_URL":""}' --define:process.env.NODE_ENV='"production"'`, then
   `SEED=cnpmany PY=<python with playwright> NODE=<node> scripts/cnp-r48/run-private.sh 8620 scripts/cnp-harness/run.py` (FB3345,
-  31 checks; headless Chromium, every /api call passed to the private server; `bundle.js` and `downloads/` are not committed).
+  35 checks with FB3355; headless Chromium, every /api call passed to the private server; `bundle.js`, `app.css` and `downloads/` are
+  not committed; the phone-width check FB3355 b needs the app's own CSS: `vite build --outDir <folder>`, copy its `assets/index-*.css`
+  to `scripts/cnp-harness/app.css`).
   On v1.0001321 the same runners fail 21 of 27, 27 of 30, and stop at the first tab step (no "Analyse by").
 - **R47 sheets.** FB2300-FB2699 keep their meaning (no-kind API and the default tab unchanged). Behaviour changes the R47 steps may
   meet: an Edit CnP on a Receive Payment row is now accepted (R47 refused it as "not a money event"); Edit CnP may omit the fixed
@@ -2452,3 +2454,29 @@ view (only as the CnP "Wallets" kind).
   Proof on v1.0001322: the R47 runners give the same results as on v1.0001321 (API 100/100, pure 48/48, popup 66/66, Ledger
   63/63, CnP tab 58/58), so no FB2300-FB2699 step text was changed. Regression equal to v1.0001321: FB2900 / FB2910 / FB2920 (live
   and sandbox), FB2800 + FB2810, FB138 / FB1520 / FB1529 / FB1252 (reg1318), FB3000 / FB3010 / FB3020, FB3100-FB3160, FB3200 (70/70).
+
+### R48 round 2 (v1.0001322, validator findings on old data)
+
+- **Cash box / bank of old rows = Treasury (`shared/cnp.js` `treasuryMoneyOfEvent`).** A payment booked from the Ledger or an R47
+  party entry before R48 holds only `ledgerEntryId`; the operations log gives its event `'UNASSIGNED'`, which the MONEY kind took as
+  filled. The MONEY tag of an event without a stamp now comes from the same record and rule Treasury uses (`cashBankMovements` tagOf
+  -> `moneyAccountOfRecord`): payment -> own account, else its ledger row (own, else the To / From text); voided payment (`vpay_`,
+  `void_`, `voidg_`) -> the void record's own account (a void of a ledger-booked payment stays Unassigned, as in Treasury); ledger
+  row -> own, else To (in) / From (out) text (an old void refund row: own only); supplier record -> own. Per cash box the CnP net
+  equals Treasury entered - paid on old data. `isVoidRefund` is now exported from `shared/cashBank.js` (no other change there).
+- **Orders of old rows = R47 M0.** A manual COST / ADDITION / DEDUCTION row without R47 lines (`cnpVersion` not 1) that names an
+  existing order gets ORDER, the order's project and the order's customer (marked `ofOrder`: a tag, never the counter account;
+  a counter account that is a customer wins) at read, as R47 counted it. R47 rows (`cnpVersion` 1) keep their stored lines only;
+  a deleted order gives no tag. Edit CnP on such an old row stores its derived tags as its `cnpAuto` stamp on the first edit (the
+  derivation stops at `cnpVersion` 1), so a CUSTOM edit never drops the order.
+- **CnP tab.** Kind views show a help line (`cnpDims.walletHelp`, English / Arabic): using wallet money is not a money event and
+  shows no CnP figure; Wallet values are not wallet balances (R48-D3, risk 8); the default R47 view is unchanged. The drill-down row
+  is kept to the visible width of the positions table (ResizeObserver) and scrolls inside itself, so a phone page does not widen.
+- **Sheets and runners.** `test-sheets/FB3360.md/.json` (FB3360-FB3369, 19 steps; FB3360-FB3364 cash box / bank, FB3365-FB3369
+  orders) on `scripts/cnp-r48/old-4872b1c.json`, a made-up file written by v1.0001321 (`oldmk.mjs` old row shapes, then
+  `oldA.mjs` through that version's API): `SEED=scripts/cnp-r48/old-4872b1c.json TMPDIR=<folder under /home> NODE=<node>
+  scripts/cnp-r48/run-private.sh 8770 scripts/cnp-r48/old.mjs` (21 checks; 14 fail on a2bcd03). FB3345 steps 31-34 (FB3355 help
+  line and phone width). FB2300 step FB2302.1 names the new over-amount text ("of the kind ..."). The launcher now stops when TMPDIR
+  is unset or on the root disk and, as root, hides `/root/.erp-keys` and `/home/erp/secrets` from the server (`unshare -m -n`).
+- **Open item (not done).** A supplier refund recorded without a ledger row (no `ledgerId`) is listed in the drill-down but cannot
+  be opened with "Open in Ledger" (there is no ledger row to open); a later item may link it to Suppliers > payments instead.
