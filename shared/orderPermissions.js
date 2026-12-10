@@ -35,3 +35,40 @@ export const rollbackToLoggedStateRefusal = (order, orders = []) => {
     return '';
 };
 export const canRollbackToLoggedState = (order, orders = []) => !rollbackToLoggedStateRefusal(order, orders);
+
+// v1.0001318 (ERP-ROLLBACK-PO-LOCK-API, money): the PO lock of Rollback to Logged on the server. The Procurement screen locks the rollback
+// ("POs Active - Rollback Locked", "Cancel all POs first") while a procurement part of the order has an issued PO (past AWARDED), but the
+// API action and the generic edit to LOGGED still rolled the order back: the issued PO left the order lines with no cancel record and
+// its supplier payment silently became supplier general wallet money. An issued PO part is a procurement part (an object part, source
+// PROCUREMENT) whose status is past the pre-PO statuses: not empty, NEW, PENDING_OFFER, RFP_SENT, AWARDED or CANCELLED (a cancelled PO
+// is ended with its own record), and not RUNNING_OUTSOURCING_CONTRACT without a PO number (the screen's pre-PO outsourcing status).
+// A cancelled (REJECTED) order is not locked: its cancel already ended every PO (cancelled with a record, or kept as delivered and moved
+// to keptSupplierPos by the reopen). Returns null when allowed, otherwise { error, errorAr } (answered 400, nothing changed).
+const PRE_PO_STATUSES = ['', 'NEW', 'PENDING_OFFER', 'RFP_SENT', 'AWARDED', 'CANCELLED'];
+export const issuedPoPartsOf = (order) => {
+    const out = [];
+    (order && Array.isArray(order.items) ? order.items : []).forEach(it => {
+        (it && Array.isArray(it.components) ? it.components : []).forEach(c => {
+            if (c == null || typeof c !== 'object' || Array.isArray(c)) return; // plain-value / list / null parts hold no PO
+            if (String(c.source || '').trim().toUpperCase() !== 'PROCUREMENT') return;
+            const st = canonStatus(c.status);
+            if (PRE_PO_STATUSES.includes(st)) return;
+            if (st === 'RUNNING_OUTSOURCING_CONTRACT' && !c.poNumber) return;
+            out.push(c);
+        });
+    });
+    return out;
+};
+export const rollbackToLoggedPoRefusal = (order) => {
+    if (!order || canonStatus(order.status) === 'REJECTED') return null;
+    const parts = issuedPoPartsOf(order);
+    if (!parts.length) return null;
+    const num = order.internalOrderNumber || order.customerReferenceNumber || order.id;
+    const n = parts.length, many = n > 1;
+    const list = parts.slice(0, 3).map(c => `${c.poNumber || 'PO without number'} (${c.description || c.id || 'part'}, ${c.status})`).join(', ') + (n > 3 ? ` and ${n - 3} more` : '');
+    const listAr = parts.slice(0, 3).map(c => `${c.poNumber || 'بدون رقم'}`).join('، ') + (n > 3 ? ` و${n - 3} أخرى` : '');
+    return {
+        error: `Refused: order ${num} has ${n} active supplier PO${many ? 's' : ''}: ${list}. A rollback to Logged would drop ${many ? 'them' : 'it'} from the order without cancelling ${many ? 'them' : 'it'} and release ${many ? 'their' : 'its'} supplier payments. Cancel each PO first with Cancel PO on its part (a PO with units received or money paid: use the PO Extension & Amendment workflow), or cancel the order, which cancels or keeps its POs. Nothing was changed.`,
+        errorAr: `مرفوض: الطلب ${num} عليه أوامر شراء موردين سارية (${listAr}). الرجوع إلى حالة "مسجل" كان سيحذفها من الطلب دون إلغائها ويحرر مدفوعات المورد عليها. ألغِ كل أمر شراء أولاً (أمر عليه كميات مستلمة أو مبالغ مدفوعة: استخدم مسار تمديد وتعديل أمر الشراء)، أو ألغِ الطلب. لم يتم تغيير أي شيء.`
+    };
+};

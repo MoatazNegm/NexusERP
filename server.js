@@ -47,7 +47,7 @@ import { registerAccountMoveGuards } from './shared/accountMovesRoutes.js'; // R
 import { registerCnpRoutes } from './shared/cnpRoutes.js'; // R47: CnP (Cost & Profit) accounts
 import { cnpOfEntry, cnpAccountList, normalizeCnpLines } from './shared/cnp.js'; // R47: reverse / correct carry the CnP
 import { poDueLE } from './shared/accountMoves.js'; // R47 A2: what a PO still owes (party entry order fill)
-import { ORDER_CANCEL_ROLES, ROLLBACK_TO_LOGGED_DENIED, rollbackToLoggedStateRefusal } from './shared/orderPermissions.js';
+import { ORDER_CANCEL_ROLES, ROLLBACK_TO_LOGGED_DENIED, rollbackToLoggedStateRefusal, rollbackToLoggedPoRefusal } from './shared/orderPermissions.js';
 import { mergeBackgroundChanges } from './shared/backgroundMerge.js';
 import { AI_PROVIDERS, CLAUDE_MODELS, CLAUDE_MODEL_IDS, DEFAULT_CLAUDE_MODEL, AI_MODEL_NAME_RE, MAX_AI_MODELS, normalizeModelList, effectiveOpenAiModels, isOpenRouterUrl, modelListInputError } from './shared/aiModels.js';
 import { computeStockValue } from './shared/stockValue.js';
@@ -6751,6 +6751,8 @@ const updateInCollection = (col) => (req, res) => {
             // v1.0001233: the generic edit to status LOGGED is a rollback to Logged: same state guard as the action (FULFILLED, call-off of a
             // closed contract, rolled back and waiting for Order Management; an unchanged LOGGED echo is no status change and passes).
             if (stChanged && updated.status === OrderStatus.LOGGED) { const stRefL = rollbackToLoggedStateRefusal(oldItem, db.orders || []); if (stRefL) return res.status(400).json({ error: stRefL }); }
+            // v1.0001318 (ERP-ROLLBACK-PO-LOCK-API): the same PO lock as the rollback-to-logged action.
+            if (stChanged && updated.status === OrderStatus.LOGGED) { const poRefL = rollbackToLoggedPoRefusal(oldItem); if (poRefL) return res.status(400).json(poRefL); }
         }
         if (req.body.blanketContractId !== undefined && req.body.blanketContractId !== null && String(req.body.blanketContractId).trim() !== '' && String(req.body.blanketContractId).trim() !== String(oldItem.blanketContractId || '').trim()) {
             const blanketRefU = String(req.body.blanketContractId).trim();
@@ -10916,6 +10918,9 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 // update, a closed blanket contract or a call-off of one, or FULFILLED. The role gate (403) above still answers first; a cancelled
                 // (REJECTED) order is reopened as before.
                 { const stRef = rollbackToLoggedStateRefusal(order, db.orders || []); if (stRef) throw new Error(stRef); }
+                // v1.0001318 (ERP-ROLLBACK-PO-LOCK-API): refused (400, English and Arabic, nothing changed) while a procurement part has an
+                // issued PO, as the Procurement screen locks it (shared/orderPermissions.js rollbackToLoggedPoRefusal); a cancelled order reopens as before.
+                { const poRef = rollbackToLoggedPoRefusal(order); if (poRef) return res.status(400).json(poRef); }
                 // v1.0001218: what is released here is put back onto the delivered POs a cancelled order kept (reattachKeptSupplierAllocations below).
                 const rbReleased = releaseSupplierAllocationsOfOrder(db, order);
                 const rollbackOld = JSON.parse(JSON.stringify(order));
