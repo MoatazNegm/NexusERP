@@ -109,6 +109,29 @@ const poPartChangeWhy = (p, c) => {
     if (!p.allocatedFromStockOrderId && c.allocatedFromStockOrderId) return { en: 'it was marked as a stock allocation', ar: 'عُلّم كتخصيص من المخزون' };
     return null;
 };
+// validator 1319 round 3 (must-fix): older order data can hold one part id twice in a line, e.g. [P AWARDED, Q, P ORDERED on SPO-PD]
+// (no stock link) or the shape the old copy hole left [XL AWARDED linked, PL, XL ORDERED on the stock PO]. Matching each issued PO part to
+// the FIRST request part of its id paired the PO part with the copy without a PO, so an unchanged save, a line rename or update-component
+// on another part answered 400 "its PO number changed" (1318 answered 200). Now each issued PO part is matched to the request parts in
+// this order: (1) same id and the same (non-empty) PO number, same line first; (2) same id at the same place (same line, same n-th copy
+// of that id in the line); (3) any other part of that id (a part holding a PO number first). A part without an id: same PO number and
+// description. An unchanged save of such data passes; a write that drops the PO copy or changes its PO number is still refused. When the
+// refused part's id is held more than once in the stored order, the text also names the way out (remove-component on that part).
+const partPlaces = (items) => { // part object -> { lk: line key, n: n-th copy of its id in that line }
+    const m = new Map();
+    (Array.isArray(items) ? items : []).forEach((it, li) => {
+        if (!it || typeof it !== 'object' || !Array.isArray(it.components)) return;
+        const lk = (it.id !== undefined && it.id !== null && it.id !== '') ? 'line:' + String(it.id) : 'pos:' + li;
+        const cnt = new Map();
+        it.components.forEach(c => {
+            if (!isObjPart(c)) return;
+            const k = partIdKey(c) || '';
+            const n = cnt.get(k) || 0; cnt.set(k, n + 1);
+            m.set(c, { lk, n });
+        });
+    });
+    return m;
+};
 export const poPartsDropRefusal = (storedOrder, newItems, orders) => {
     if (!storedOrder || canonStatus(storedOrder.status) === 'REJECTED') return null;
     const issued = issuedPoPartsOf(storedOrder, orders);
@@ -117,16 +140,41 @@ export const poPartsDropRefusal = (storedOrder, newItems, orders) => {
     (Array.isArray(newItems) ? newItems : []).forEach(it => {
         if (it && typeof it === 'object' && Array.isArray(it.components)) it.components.forEach(c => { if (isObjPart(c)) sent.push(c); });
     });
+    const storedPl = partPlaces(storedOrder.items), sentPl = partPlaces(newItems);
+    const storedIdCount = new Map();
+    storedPl.forEach((_, c) => { const k = partIdKey(c); if (k) storedIdCount.set(k, (storedIdCount.get(k) || 0) + 1); });
+    const sentIdCount = new Map();
+    sent.forEach(c => { const k = partIdKey(c); if (k) sentIdCount.set(k, (sentIdCount.get(k) || 0) + 1); });
+    const samePo = (p, c) => String(c.poNumber ?? '') === String(p.poNumber ?? '');
     const used = new Set();
+    const match = new Map(); // issued part -> index in sent
+    const pass = (test) => issued.forEach(p => {
+        if (match.has(p)) return;
+        const k = sent.findIndex((c, i) => !used.has(i) && test(p, c));
+        if (k >= 0) { used.add(k); match.set(p, k); }
+    });
+    const sameId = (p, c) => { const pk = partIdKey(p); return !!pk && partIdKey(c) === pk; };
+    const hasPo = (p) => String(p.poNumber ?? '') !== '';
+    // (1) same id and same PO number: same line first, then any line; a part without an id: same PO number and description
+    pass((p, c) => sameId(p, c) && hasPo(p) && samePo(p, c) && (sentPl.get(c) || {}).lk === (storedPl.get(p) || {}).lk);
+    pass((p, c) => sameId(p, c) && hasPo(p) && samePo(p, c));
+    pass((p, c) => !partIdKey(p) && !partIdKey(c) && samePo(p, c) && String(c.description ?? '') === String(p.description ?? ''));
+    // (2) same id at the same place; (3) any other part of that id, a part holding a PO number first
+    pass((p, c) => { const a = sentPl.get(c), b = storedPl.get(p); return sameId(p, c) && !!a && !!b && a.lk === b.lk && a.n === b.n; });
+    pass((p, c) => sameId(p, c) && String(c.poNumber ?? '') !== '');
+    pass((p, c) => sameId(p, c));
     const bad = [];
     issued.forEach(p => {
+        const removed = { en: 'it would be removed', ar: 'سيُحذف' };
+        if (!match.has(p)) { bad.push({ p, why: removed }); return; }
+        const c = sent[match.get(p)];
+        const why = poPartChangeWhy(p, c);
+        if (!why) return;
+        // a copy of the id without a PO number took the place of the PO copy while the request holds fewer copies of the id than stored:
+        // the PO copy was left out
         const pk = partIdKey(p);
-        const k = sent.findIndex((c, i) => !used.has(i) && (pk ? partIdKey(c) === pk
-            : (!partIdKey(c) && String(c.poNumber ?? '') === String(p.poNumber ?? '') && String(c.description ?? '') === String(p.description ?? ''))));
-        if (k < 0) { bad.push({ p, why: { en: 'it would be removed', ar: 'سيُحذف' } }); return; }
-        used.add(k);
-        const why = poPartChangeWhy(p, sent[k]);
-        if (why) bad.push({ p, why });
+        if (pk && hasPo(p) && !hasPo(c) && (sentIdCount.get(pk) || 0) < (storedIdCount.get(pk) || 0)) { bad.push({ p, why: removed }); return; }
+        bad.push({ p, why });
     });
     if (!bad.length) return null;
     const num = storedOrder.internalOrderNumber || storedOrder.customerReferenceNumber || storedOrder.id;
@@ -138,9 +186,13 @@ export const poPartsDropRefusal = (storedOrder, newItems, orders) => {
     const stale = bad.some(b => b.why && b.why.stale);
     const reloadEn = stale ? ' If your screen shows an older copy of this order (the PO was issued after you opened it), reload the order and make your change again.' : '';
     const reloadAr = stale ? ' إذا كانت الشاشة تعرض نسخة أقدم من هذا الطلب (صدر أمر الشراء بعد فتحها)، أعد تحميل الطلب ثم أعد التعديل.' : '';
+    // validator 1319 round 3: older data holding the id twice: name the way out that works (remove-component on that part)
+    const dupIds = [...new Set(bad.map(b => partIdKey(b.p)).filter(k => k && (storedIdCount.get(k) || 0) > 1).map(k => k.slice(3)))];
+    const dupEn = dupIds.length ? ` This order holds part ${dupIds.slice(0, 3).join(', ')} more than once (older data). To take out the extra copy, use Remove on that part (remove-component with its id): it removes the copy that holds no issued PO of this order, gives back any stock that copy took and keeps this order's PO part.` : '';
+    const dupAr = dupIds.length ? ` يحتوي هذا الطلب على المكوّن ${dupIds.slice(0, 3).join('، ')} أكثر من مرة (بيانات قديمة). لإخراج النسخة الزائدة استخدم "حذف" على هذا المكوّن (remove-component برقمه): فهو يحذف النسخة التي لا تحمل أمر شراء صادراً لهذا الطلب ويعيد أي مخزون أخذته ويُبقي مكوّن أمر الشراء الخاص بهذا الطلب.` : '';
     return {
-        error: `Refused: order ${num} has ${n > 1 ? n + ' parts' : 'a part'} with an active supplier PO that this change would drop or replace: ${list}. A part with an issued PO leaves the order only through Cancel PO on that part (a PO with units received or money paid: use the PO Extension & Amendment workflow), or by cancelling the order.${reloadEn} Nothing was changed.`,
-        errorAr: `مرفوض: الطلب ${num} به مكونات عليها أوامر شراء موردين سارية سيحذفها هذا التعديل أو يستبدلها: ${listAr}. لا يخرج مكوّن عليه أمر شراء صادر من الطلب إلا بإلغاء أمر الشراء من المكوّن نفسه (أمر عليه كميات مستلمة أو مبالغ مدفوعة: استخدم مسار تمديد وتعديل أمر الشراء)، أو بإلغاء الطلب.${reloadAr} لم يتم تغيير أي شيء.`
+        error: `Refused: order ${num} has ${n > 1 ? n + ' parts' : 'a part'} with an active supplier PO that this change would drop or replace: ${list}. A part with an issued PO leaves the order only through Cancel PO on that part (a PO with units received or money paid: use the PO Extension & Amendment workflow), or by cancelling the order.${dupEn}${reloadEn} Nothing was changed.`,
+        errorAr: `مرفوض: الطلب ${num} به مكونات عليها أوامر شراء موردين سارية سيحذفها هذا التعديل أو يستبدلها: ${listAr}. لا يخرج مكوّن عليه أمر شراء صادر من الطلب إلا بإلغاء أمر الشراء من المكوّن نفسه (أمر عليه كميات مستلمة أو مبالغ مدفوعة: استخدم مسار تمديد وتعديل أمر الشراء)، أو بإلغاء الطلب.${dupAr}${reloadAr} لم يتم تغيير أي شيء.`
     };
 };
 

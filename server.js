@@ -11981,7 +11981,11 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 const rcItemIdx = order.items.findIndex(i => i.id === payload.itemId);
                 if (rcItemIdx === -1) throw new Error("Item not found");
                 const rcItem = order.items[rcItemIdx];
-                const rcComp = rcItem.components?.find(c => compHasId(c) && c.id === payload.compId); // ERP-COMPKEEP: a real component with that id
+                // v1.0001319 (validator 1319 round 3): older data can hold the id twice in the line (one copy on an issued PO, one without):
+                // remove the first copy whose removal keeps every issued PO part (the PO lock below), so remove-component is the way out the
+                // PO-lock refusal names for such data; one copy of the id: unchanged (the first match).
+                const rcCands = (rcItem.components || []).filter(c => compHasId(c) && c.id === payload.compId); // ERP-COMPKEEP: a real component with that id
+                const rcComp = (rcCands.length > 1 && rcCands.find(cand => !poPartsDropRefusal(order, order.items.map(it => (it === rcItem ? { ...it, components: rcItem.components.filter(c => c !== cand) } : it)), db.orders || []))) || rcCands[0];
                 if (!rcComp) throw new Error("Component not found");
                 // v1.0001319 (ERP-ITEMS-PUT-NOLOCK, money): a part holding an issued supplier PO is not removed here (Cancel PO first)
                 { const poR = poPartsDropRefusal(order, order.items.map(it => (it === rcItem ? { ...it, components: rcItem.components.filter(c => c !== rcComp) } : it)), db.orders || []); if (poR) return res.status(400).json(poR); }
