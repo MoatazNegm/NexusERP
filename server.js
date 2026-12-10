@@ -4563,7 +4563,12 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
                                 comp.status = isOrderApproved ? 'PENDING_OFFER' : 'NEW';
                             }
                         }
-                        if (keepPoPart) { Object.keys(comp).forEach(k => { if (!Object.prototype.hasOwnProperty.call(keepPoPart, k)) delete comp[k]; }); Object.assign(comp, keepPoPart); }
+                        if (keepPoPart) {
+                            Object.keys(comp).forEach(k => { if (!Object.prototype.hasOwnProperty.call(keepPoPart, k)) delete comp[k]; }); Object.assign(comp, keepPoPart);
+                            // the PO quantity held as text ("2", sent or stored) is kept as its number (the sync used to write the number)
+                            const sPo = storedIssuedPo.get(String(comp.id));
+                            if (sPo && typeof comp.quantity === 'string' && comp.quantity.trim() !== '' && Number(comp.quantity) === Number(sPo.quantity) && Number.isFinite(Number(comp.quantity))) comp.quantity = Number(comp.quantity);
+                        }
 
                         if (!isOrderApproved && comp.status === 'PENDING_OFFER' && !comp.poNumber && !comp.rfpId && !comp.awardId && !comp.procurementStartedAt) {
                             comp.status = 'NEW';
