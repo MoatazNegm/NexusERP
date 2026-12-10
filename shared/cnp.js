@@ -6,7 +6,8 @@
 // else the party's general wallet (planPartyDestination; the server recomputes it and books all parts or nothing).
 // Pure functions, no I/O: imported by the server (shared/cnpRoutes.js) and by the screens.
 import { planMove, canonName, partyOfLedgerLabel } from './accountMoves.js';
-import { moneyAccountsOf, findMoneyAccount, UNASSIGNED_MONEY_ACCOUNT } from './moneyAccounts.js';
+import { moneyAccountsOf, findMoneyAccount, moneyAccountOfRecord, UNASSIGNED_MONEY_ACCOUNT } from './moneyAccounts.js';
+import { isVoidRefund } from './cashBank.js';
 import { blanketRootOf, isRejectedStatus } from './orderMoney.js';
 import { computeOperationsLog, filterOperations } from './operationsLog.js';
 
@@ -694,10 +695,32 @@ export const cnpAutoCopyOf = (db, orig) => {
 // --- read time: the tags of one counted event ---
 // The movement of an operations-log event (read time; also for rows written before R48)
 const SP_PREFIX = 'sp_';
+// R48 round 2 (validator GAP1): the cash box / bank of an event = Treasury's attribution of the same record (cashBankMovements tagOf
+// -> moneyAccountOfRecord): a payment its own account, else its ledger row (ledgerEntryId: party entry / Ledger booked payments);
+// a voided payment (vpay_ / void_ / voidg_) the void record's own account; a ledger row its own account, else the money account its
+// To (in) / From (out) text names (an old void refund row: its own only); a supplier record its own. null when the event names no
+// record (the caller then uses the event / row fields). 'UNASSIGNED' is the Treasury answer "none" and stays Unassigned.
+const treasuryMoneyOfEvent = (ev, ctx) => {
+  const id = String(ev.id || ''), oid = String(ev.orderId || '');
+  const list = ctx.moneyList;
+  const vr = voidRecordOf(ev, ctx);
+  if (vr) return moneyAccountOfRecord(list, 'void', vr.v, null);
+  if (oid && id.startsWith(`pay_${oid}_`)) {
+    const o = ctx.ordersById.get(oid);
+    const p = o && Array.isArray(o.payments) ? o.payments[parseInt(id.slice(`pay_${oid}_`.length), 10)] : null;
+    return isObj(p) ? moneyAccountOfRecord(list, 'payment', p, ctx.ledgerById) : null;
+  }
+  if (id.startsWith(SP_PREFIX) && ctx.spById.has(id.slice(SP_PREFIX.length))) return moneyAccountOfRecord(list, 'supplier', ctx.spById.get(id.slice(SP_PREFIX.length)), null);
+  const e = id.startsWith('led_') ? ctx.ledgerById.get(id.slice(4)) : null;
+  if (isObj(e)) return moneyAccountOfRecord(list, isVoidRefund(e) && !e.voidRecorded ? 'legacyVoid' : 'ledger', e, null);
+  return null;
+};
 const eventMovement = (ev, row, ctx) => {
   const t = String(ev.type || '').toUpperCase();
   const amount = ev.amount;
-  const ma = ev.moneyAccount || (row && row.moneyAccount) || '';
+  const tma = treasuryMoneyOfEvent(ev, ctx);
+  const evMa = ev.moneyAccount && String(ev.moneyAccount) !== UNASSIGNED_MONEY_ACCOUNT ? ev.moneyAccount : '';
+  const ma = tma !== null ? tma : (evMa || (row && row.moneyAccount) || '');
   if (t === 'CUSTOMER_PAYMENT' || t === 'PAYMENT_VOID') return { kind: 'customerPayment', amount, customerName: ev.customerName, orderId: ev.orderId, moneyAccount: ma };
   if (t === 'CUSTOMER_ADVANCE') { const m = row ? movementOfLedgerRow(row, ctx, 'customerAdvance') : null; return { ...(m || { kind: 'customerAdvance', customerName: ev.customerName }), amount, moneyAccount: ma }; }
   if (t === 'CUSTOMER_REFUND') { const m = row ? movementOfLedgerRow(row, ctx, 'customerRefund') : null; return { ...(m || { kind: 'customerRefund', customerName: ev.customerName, orderId: ev.orderId }), amount, moneyAccount: ma }; }

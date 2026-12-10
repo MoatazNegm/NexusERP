@@ -22,7 +22,7 @@ const r2 = (x) => Math.round((Number(x) + Number.EPSILON) * 100) / 100;
 // R36 round 2 (G2): a void's ledger rows carry voidOfPayment; rows written before that flag existed are read by the words 'Payment VOIDED'
 // at the start of the description. The generic ledger POST / PUT can neither write nor add / remove those words (server.js
 // ledgerCreateRefusal / ledgerLockRefusal), so an edit of the description never moves Cash / Bank.
-const isVoidRefund = (e) => Boolean(e.voidOfPayment) || (['REFUND', 'DEDUCTION'].includes(String(e.type || '').toUpperCase()) && String(e.description || '').startsWith('Payment VOIDED'));
+export const isVoidRefund = (e) => Boolean(e.voidOfPayment) || (['REFUND', 'DEDUCTION'].includes(String(e.type || '').toUpperCase()) && String(e.description || '').startsWith('Payment VOIDED'));
 
 // R36 round 3f (validation 7 V7-G1 / V7-G2, calculation check 8 CALC8-G1): ONE matching rule for the ledger rows of payments and of
 // voids recorded before order.voidedPayments existed (before f9df83f, v1.0001231). Cash / Bank, Account Status, the operations log
