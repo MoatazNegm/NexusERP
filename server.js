@@ -3546,9 +3546,15 @@ const capPoKey = (c) => (c != null && typeof c === 'object' && !Array.isArray(c)
 // normal TRADING line takes the line quantity) may not change the quantity of a part that holds an issued supplier PO. Before: a line edit
 // PUT /orders/:id/items/:itemId {quantity: 5} (or an order save with line quantity 7, parts as read) answered 200 and the ORDERED part on
 // its PO went from 2 to 5 / 7. Now a write that CHANGES the line quantity of such a line is refused (400 EN/AR, nothing changed) when the
-// mirror would give the PO part another quantity. Same mirror conditions as the sync (not blanket, not a stock order, not rolled back,
-// no allocations, no PO extension split, the part not a stock part). A save that keeps the line quantity is not refused (older data whose
-// line and PO part differ still saves as before). Returns null or { error, errorAr }.
+// mirror would give the PO part another quantity.
+// v1.0001320 round 3 (validator 1320 round 2, ways (a) and (b)): every test here reads the STORED order only (the issued part, its
+// quantity, and the stored mirror exemptions: line / part allocatedQty, PO extension split, stock part, for-stock part, stock-allocation
+// link), never fields the request sends. Before: {quantity: 5, allocatedQty: 1} (or a part allocatedQty, a made-up isExtension part, a
+// part forStock) passed and moved the PO part 2 -> 5. A switch of the line back to TRADING (line edit or save; set-production-type wipes
+// the parts and has its own refusal) counts as a change when the line was not TRADING before: MANUFACTURING with quantity 5, then TRADING,
+// moved the PO part 2 -> 5. An unchanged write (same line quantity, line already TRADING) is never refused here: older data whose line and
+// PO part differ still saves, and the sync keeps the PO part as stored (keepIssuedPoQty in processedOrderInternal). A change to the
+// quantity the PO part already holds is allowed. Returns null or { error, errorAr }.
 const tradingMirrorPoRefusal = (storedOrder, newItems, orders) => {
     if (!storedOrder || !Array.isArray(newItems) || storedOrder.rolledBackToLogged || storedOrder.blanketOrder || isStockOrder(storedOrder)) return null;
     if (String(storedOrder.status || '').trim().toUpperCase() === 'REJECTED') return null;
@@ -3557,25 +3563,31 @@ const tradingMirrorPoRefusal = (storedOrder, newItems, orders) => {
     if (!issued.size) return null;
     const isObj = (c) => c != null && typeof c === 'object' && !Array.isArray(c);
     const storedItems = Array.isArray(storedOrder.items) ? storedOrder.items : [];
+    const sameQty = (a, b) => Number(a) === Number(b) && Number.isFinite(Number(a));
     const bad = [];
     newItems.forEach((it, i) => {
         if (!isObj(it) || !Array.isArray(it.components) || (it.productionType || 'TRADING') !== 'TRADING') return;
         const comp = it.components.find(isObj);
         if (!comp || comp.id === undefined || comp.id === null || !issued.has(String(comp.id))) return;
-        if ((Number(it.allocatedQty) || 0) > 0 || (Number(comp.allocatedQty) || 0) > 0) return;
-        if (it.components.some(c => c != null && (c.isExtension || c.splitFromExtensionPo))) return;
-        if (comp.allocatedFromStockOrderId || comp.source === 'STOCK' || comp.forStock) return;
+        const sPart = issued.get(String(comp.id));
+        // the stored line that holds the issued part, and its stored mirror exemptions (the sync never mirrored such a part)
+        const sLine = storedItems.find(s => isObj(s) && Array.isArray(s.components) && s.components.includes(sPart));
+        if (!sLine) return;
+        if ((Number(sLine.allocatedQty) || 0) > 0 || (Number(sPart.allocatedQty) || 0) > 0) return;
+        if (sLine.components.some(c => isObj(c) && (c.isExtension || c.splitFromExtensionPo))) return;
+        if (sPart.allocatedFromStockOrderId || sPart.source === 'STOCK' || sPart.forStock) return;
         const eff = getItemEffectiveQty(it);
-        if (comp.quantity === eff) return; // the mirror changes nothing
-        const st = storedItems.find(s => isObj(s) && s.id !== undefined && s.id === it.id);
-        if (st && getItemEffectiveQty(st) === eff) return; // line quantity kept: the write does not move the PO part
-        bad.push({ lineNo: i + 1, comp, from: issued.get(String(comp.id)).quantity, to: eff });
+        if (sameQty(sPart.quantity, eff)) return; // the mirror changes nothing
+        const kept = it.id !== undefined && it.id === sLine.id && (sLine.productionType || 'TRADING') === 'TRADING' &&
+            (sameQty(getItemEffectiveQty(sLine), eff) || getItemEffectiveQty(sLine) === eff);
+        if (kept) return; // line quantity and type kept: the sync keeps the PO part as stored
+        bad.push({ lineNo: i + 1, comp: sPart, from: sPart.quantity, to: eff });
     });
     if (!bad.length) return null;
     const num = storedOrder.internalOrderNumber || storedOrder.customerReferenceNumber || storedOrder.id;
     return {
-        error: `Refused: in order ${num} the line quantity change would change the quantity of a part with an issued supplier PO: ${bad.slice(0, 3).map(b => `line ${b.lineNo}, ${b.comp.poNumber || 'PO'} (${b.comp.description || b.comp.id}: ${b.from} -> ${b.to})`).join('; ')}. On a trade line the part follows the line quantity, and the quantity of an issued PO changes only through the PO Extension & Amendment workflow (amend-po-extension), or by Cancel PO on that part and a new award. Other line fields (description, price, dates) can still be changed. Nothing was changed.`,
-        errorAr: `مرفوض: في الطلب ${num} تغيير كمية البند سيغيّر كمية مكوّن عليه أمر شراء مورد صادر (${bad.slice(0, 3).map(b => `البند ${b.lineNo}، ${b.comp.poNumber || ''}: ${b.from} -> ${b.to}`).join('؛ ')}). في بند التجارة يتبع المكوّن كمية البند، ولا تتغير كمية أمر شراء صادر إلا عبر مسار تمديد وتعديل أمر الشراء، أو بإلغاء أمر الشراء من المكوّن ثم ترسية جديدة. يمكن تعديل حقول البند الأخرى (الوصف والسعر والتواريخ). لم يتم تغيير أي شيء.`
+        error: `Refused: in order ${num} the line quantity change would change the quantity of a part with an issued supplier PO: ${bad.slice(0, 3).map(b => `line ${b.lineNo}, ${b.comp.poNumber || 'PO'} (${b.comp.description || b.comp.id}: ${b.from} -> ${b.to})`).join('; ')}. On a trade line the part follows the line quantity (also when a line is set back to TRADING), and the quantity of an issued PO changes only through the PO Extension & Amendment workflow (amend-po-extension), or by Cancel PO on that part and a new award. Other line fields (description, price, dates) can still be changed, and a line may be set to the quantity its PO part holds. Nothing was changed.`,
+        errorAr: `مرفوض: في الطلب ${num} تغيير كمية البند سيغيّر كمية مكوّن عليه أمر شراء مورد صادر (${bad.slice(0, 3).map(b => `البند ${b.lineNo}، ${b.comp.poNumber || ''}: ${b.from} -> ${b.to}`).join('؛ ')}). في بند التجارة يتبع المكوّن كمية البند (وكذلك عند إرجاع البند إلى التجارة)، ولا تتغير كمية أمر شراء صادر إلا عبر مسار تمديد وتعديل أمر الشراء، أو بإلغاء أمر الشراء من المكوّن ثم ترسية جديدة. يمكن تعديل حقول البند الأخرى (الوصف والسعر والتواريخ)، ويمكن ضبط البند على الكمية التي يحملها مكوّن أمر الشراء. لم يتم تغيير أي شيء.`
     };
 };
 const capStoredPoKeys = (snap) => {
@@ -4351,6 +4363,17 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
     const removeKeeps = REMOVE_KEEPS_PARTS.get(order) || null; // v1.0001320 (ERP-TRADING-CAP-REMOVE): remove-component keeps every other part
     REMOVE_KEEPS_PARTS.delete(order);
     let capPoKeys = null; // v1.0001320 (ERP-TRADING-CAP-REMOVE): stored issued PO parts (built when the cap first runs)
+    // v1.0001320 round 3 (validator 1320 round 2, ways (a)-(c), money): the TRADING mirror sync never changes the quantity (or the drain
+    // status) of a part that held an issued supplier PO in the STORED order (issuedPoPartsOf of the order before this request, real stock
+    // allocations excepted) and still holds it now, on any route that runs this pass (order save, line edit / add / delete, every
+    // dispatch action). The PO quantity changes only through its own workflows (PO Extension & Amendment, alter-line-item-qty, Cancel PO
+    // and a new award), which set the part themselves. Before: older data with line 3 and PO part 2 moved the part to 3 on a save without
+    // changes, update-component {notes}, toggle-hold or record-payment; a request-supplied allocatedQty re-derived it. Stock orders keep
+    // their allocation drain (their parts are the stock the allocations take from).
+    const storedIssuedPo = (compKeepBase && !isStockOrder(order)) ? new Map(issuedPoPartsOf(compKeepBase, db.orders || [])
+        .filter(c => c.id !== undefined && c.id !== null && c.id !== '').map(c => [String(c.id), c])) : null;
+    const keepIssuedPoQty = (comp) => Boolean(storedIssuedPo && storedIssuedPo.size && compIsObj(comp) && comp.id !== undefined && comp.id !== null &&
+        storedIssuedPo.has(String(comp.id)) && issuedPoPartsOf({ items: [{ components: [comp] }] }).length > 0);
     const keptOddQty = []; // v1.0001318 (ERP-PUT-QTY0): [line, stored odd quantity] put back at the end of this pass
     // v1.0001318 recheck: the same exact exemption as the refusal (computed before ids are given to new lines)
     const oddQtyExempt = ORDER_SAVE_KEEPS_ODD_QTY.has(order) && compKeepBase && Array.isArray(compKeepBase.items) && Array.isArray(order.items)
@@ -4502,8 +4525,12 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
                         // Only sync comp.quantity directly from item.quantity for non-stock orders without allocations
                         // A PO amended by extension keeps its amended quantity; the leftover is a separate component.
                         const hasExtensionSplit = item.components.some(c => c != null && (c.isExtension || c.splitFromExtensionPo));
+                        // v1.0001320 round 3: an issued PO part keeps its quantity and status in every branch below (the line figures are
+                        // derived as before); its fields are put back as they were after the branches
+                        const keepPoQty = keepIssuedPoQty(comp);
+                        const keepPoPart = keepPoQty ? { ...comp } : null;
                         if (!isStock && !hasAllocations && !hasExtensionSplit) {
-                            if (!comp.allocatedFromStockOrderId && comp.source !== 'STOCK' && !comp.forStock && comp.quantity !== getItemEffectiveQty(item)) {
+                            if (!keepPoQty && !comp.allocatedFromStockOrderId && comp.source !== 'STOCK' && !comp.forStock && comp.quantity !== getItemEffectiveQty(item)) {
                                 comp.quantity = getItemEffectiveQty(item);
                             }
                         } else if (hasAllocations && !stockLineFollows(item, comp)) {
@@ -4536,6 +4563,7 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
                                 comp.status = isOrderApproved ? 'PENDING_OFFER' : 'NEW';
                             }
                         }
+                        if (keepPoPart) { Object.keys(comp).forEach(k => { if (!Object.prototype.hasOwnProperty.call(keepPoPart, k)) delete comp[k]; }); Object.assign(comp, keepPoPart); }
 
                         if (!isOrderApproved && comp.status === 'PENDING_OFFER' && !comp.poNumber && !comp.rfpId && !comp.awardId && !comp.procurementStartedAt) {
                             comp.status = 'NEW';
@@ -11671,6 +11699,20 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     throw new Error(`Refused: set-production-type needs payload.type = MANUFACTURING, TRADING or OUTSOURCING (received ${payload.type === undefined ? (payload.productionType !== undefined ? `productionType "${String(payload.productionType)}"; the field name is type` : 'no type') : `"${String(payload.type)}"`}).`);
                 }
                 const oldType = sptItem.productionType || 'TRADING';
+                // v1.0001320 round 3 (validator 1320 round 2, way (d), money): on a normal (not blanket) order the switch to TRADING, or out of
+                // TRADING, clears the line's parts. A part holding an issued supplier PO (issuedPoPartsOf, real stock allocations excepted) may
+                // not leave the order that way: before, any role (sales too) on WAITING_SUPPLIERS dropped the ORDERED part with no Cancel PO
+                // record and a rollback to Logged was then allowed. Refused (400 EN/AR, nothing changed); way out: Cancel PO on the part first.
+                if (!order.blanketOrder && (newType === 'TRADING' || oldType === 'TRADING')) {
+                    const sptHeld = issuedPoPartsOf({ ...order, items: [sptItem] }, db.orders || []);
+                    if (sptHeld.length) {
+                        const num = order.internalOrderNumber || order.customerReferenceNumber || order.id;
+                        const list = sptHeld.slice(0, 3).map(c => `${c.poNumber || 'PO without number'} (${c.description || c.id}, ${c.status})`).join(', ');
+                        const e = new Error(`Refused: setting line ${sptItemIdx + 1} of order ${num} to ${newType} would remove its parts, and ${sptHeld.length > 1 ? 'these parts hold' : 'this part holds'} an issued supplier PO: ${list}. Cancel PO on ${sptHeld.length > 1 ? 'each part' : 'the part'} first (a PO with units received or money paid: use the PO Extension & Amendment workflow), then change the type. Nothing was changed.`);
+                        e.errorAr = `مرفوض: تغيير نوع البند ${sptItemIdx + 1} في الطلب ${num} إلى ${newType} سيحذف مكوناته، وعليها أمر شراء مورد صادر (${sptHeld.slice(0, 3).map(c => c.poNumber || 'بدون رقم').join('، ')}). ألغِ أمر الشراء من المكوّن أولاً (أمر عليه كميات مستلمة أو مبالغ مدفوعة: استخدم مسار تمديد وتعديل أمر الشراء)، ثم غيّر النوع. لم يتم تغيير أي شيء.`;
+                        throw e;
+                    }
+                }
                 
                 sptItem.productionType = newType;
                 sptItem.techTouched = true;
