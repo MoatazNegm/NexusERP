@@ -11097,8 +11097,10 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
 
                 // Restore any stock-allocated components back to their source stock orders
                 (rollbackOld.items || []).forEach(oldIt => {
-                    (oldIt.components || []).forEach(oldComp => {
-                        if (oldComp.allocatedFromStockOrderId) {
+                    if (!oldIt || typeof oldIt !== 'object') return; // v1.0001319 (ERP-ROLLBACK-NULLPART)
+                    (Array.isArray(oldIt.components) ? oldIt.components : []).forEach(oldComp => {
+                        // v1.0001319 (ERP-ROLLBACK-NULLPART): a null, plain-value or list part holds no stock allocation; skipped (was a 400 TypeError)
+                        if (isPartObject(oldComp) && oldComp.allocatedFromStockOrderId) {
                             const stockOrderIdx = (db.orders || []).findIndex(o => o.id === oldComp.allocatedFromStockOrderId);
                             if (stockOrderIdx !== -1) {
                                 let stockOrder = db.orders[stockOrderIdx];
