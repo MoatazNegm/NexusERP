@@ -3460,16 +3460,39 @@ const partsRequestRefusal = (items, storedOrder) => {
 // nothing written. It used to answer 200 and store 1 (processedOrderInternal normalises a quantity not above 0 to 1), so an explicit 0
 // or -3 silently became 1. A line may send back unchanged (same JSON value, sameJsonValue, same line id) the odd quantity the stored
 // line already holds, so an older record stays savable; that save keeps the stored value (ORDER_SAVE_KEEPS_ODD_QTY below).
+// v1.0001318 recheck (ERP-PUT-QTY0 exact match): the "unchanged odd value" exemption is exact. A sent line is exempt only when its id
+// occurs ONCE among the sent lines, a stored line with that id exists and is matched only this once (each stored line is used at most
+// once), and the sent quantity is the same JSON value as that stored line's. A duplicate id (e.g. a new line reusing the id of the
+// stored odd line) or a line without a stored match is never exempt. Returns the Set of exempt sent-line indices; the refusal below and
+// the keep in processedOrderInternal both use it, so they cannot disagree.
+const oddQtyExemptLines = (items, storedItems) => {
+    const out = new Set();
+    if (!Array.isArray(items) || !Array.isArray(storedItems)) return out;
+    const sentCount = new Map();
+    items.forEach(it => { if (it != null && typeof it === 'object' && it.id !== undefined && it.id !== null) sentCount.set(it.id, (sentCount.get(it.id) || 0) + 1); });
+    const usedStored = new Set();
+    items.forEach((it, i) => {
+        if (it == null || typeof it !== 'object' || it.id === undefined || it.id === null) return;
+        if (sentCount.get(it.id) !== 1) return;
+        const si = storedItems.findIndex((s, k) => !usedStored.has(k) && s != null && typeof s === 'object' && s.id === it.id);
+        if (si < 0) return;
+        usedStored.add(si);
+        const q = Number(it.quantity);
+        if (Number.isFinite(q) && q > 0) return;
+        if (sameJsonValue(storedItems[si].quantity, it.quantity)) out.add(i);
+    });
+    return out;
+};
 const lineQuantityRefusal = (items, storedOrder) => {
     if (!Array.isArray(items)) return null;
     const storedItems = storedOrder && Array.isArray(storedOrder.items) ? storedOrder.items : [];
+    const exempt = oddQtyExemptLines(items, storedItems);
     for (let i = 0; i < items.length; i++) {
         const it = items[i];
         if (it == null || typeof it !== 'object') continue;
         const q = Number(it.quantity);
         if (Number.isFinite(q) && q > 0) continue;
-        const old = it.id !== undefined ? storedItems.find(s => s != null && s.id === it.id) : undefined;
-        if (old && sameJsonValue(old.quantity, it.quantity)) continue;
+        if (exempt.has(i)) continue;
         const shown = it.quantity === undefined ? 'missing' : JSON.stringify(it.quantity);
         return {
             error: `Refused: item ${i + 1} quantity must be a positive number (sent ${shown}). Nothing was changed.`,
@@ -4158,6 +4181,9 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
     const compKeepBase = keepSnapshot || (oldOrder && oldOrder !== order ? oldOrder : null);
     const allocLinkKeep = new Map(); // ERP-ALLOC-REM: per line, the keep test for the single-mirror cap
     const keptOddQty = []; // v1.0001318 (ERP-PUT-QTY0): [line, stored odd quantity] put back at the end of this pass
+    // v1.0001318 recheck: the same exact exemption as the refusal (computed before ids are given to new lines)
+    const oddQtyExempt = ORDER_SAVE_KEEPS_ODD_QTY.has(order) && compKeepBase && Array.isArray(compKeepBase.items) && Array.isArray(order.items)
+        ? oddQtyExemptLines(order.items, compKeepBase.items) : new Set();
     // 1. Ensure basic structures
     if (!order.logs) order.logs = [];
     if (!order.items) order.items = [];
@@ -4201,8 +4227,7 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
             // v1.0001318 (ERP-PUT-QTY0): on the generic order save a line that sent back unchanged the odd quantity its stored line holds
             // keeps that stored value (no silent 0 -> 1); the parts of this pass are still derived from 1 as before and the stored value
             // is put back on the line before the order is returned.
-            const oldLineQ = ORDER_SAVE_KEEPS_ODD_QTY.has(order) && compKeepBase && Array.isArray(compKeepBase.items) ? compKeepBase.items.find(s => s != null && s.id === item.id) : null;
-            if (oldLineQ && sameJsonValue(oldLineQ.quantity, item.quantity)) keptOddQty.push([item, item.quantity]);
+            if (oddQtyExempt.has(idx)) keptOddQty.push([item, item.quantity]);
             item.quantity = 1;
         }
 
