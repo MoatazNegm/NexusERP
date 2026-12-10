@@ -45,7 +45,20 @@ export const canRollbackToLoggedState = (order, orders = []) => !rollbackToLogge
 // A cancelled (REJECTED) order is not locked: its cancel already ended every PO (cancelled with a record, or kept as delivered and moved
 // to keptSupplierPos by the reopen). Returns null when allowed, otherwise { error, errorAr } (answered 400, nothing changed).
 const PRE_PO_STATUSES = ['', 'NEW', 'PENDING_OFFER', 'RFP_SENT', 'AWARDED', 'CANCELLED'];
-export const issuedPoPartsOf = (order) => {
+// v1.0001319 (ERP-ITEMS-PUT-NOLOCK, round-2 note): the stock-allocation exemption below trusts allocatedFromStockOrderId only when it
+// names a real stock allocation: given the order list, the named stock order exists, is not this order, and (when the entry names
+// the stock part it came from) still holds that part. An entry whose link names nothing real counts as this order's own PO part.
+// The link is also server-owned on every write route (server.js allocSourceSanitize), so a client cannot write it any more.
+const isObjPart = (c) => c != null && typeof c === 'object' && !Array.isArray(c);
+export const isRealStockAllocation = (order, c, orders) => {
+    if (!isObjPart(c) || !c.allocatedFromStockOrderId) return false;
+    if (!Array.isArray(orders)) return true; // no order list given: the link as stored (as on 1318)
+    const so = orders.find(o => o && o.id === c.allocatedFromStockOrderId);
+    if (!so || (order && so.id === order.id)) return false;
+    if (c.allocatedFromStockCompId === undefined || c.allocatedFromStockCompId === null || c.allocatedFromStockCompId === '') return true;
+    return (Array.isArray(so.items) ? so.items : []).some(it => it && Array.isArray(it.components) && it.components.some(sc => isObjPart(sc) && sc.id === c.allocatedFromStockCompId));
+};
+export const issuedPoPartsOf = (order, orders) => {
     const out = [];
     (order && Array.isArray(order.items) ? order.items : []).forEach(it => {
         (it && Array.isArray(it.components) ? it.components : []).forEach(c => {
@@ -54,7 +67,7 @@ export const issuedPoPartsOf = (order) => {
             // v1.0001318 recheck: an in-transit stock allocation (a part taken from a stock order, which holds the PO) is not this order's
             // PO: the rollback gives it back to its stock order (as on 1317), so it does not lock the rollback. The Procurement screen
             // still locks it (documented in DEVELOPMENT.md; screens unchanged in this round).
-            if (c.allocatedFromStockOrderId) return;
+            if (c.allocatedFromStockOrderId && isRealStockAllocation(order, c, orders)) return;
             const st = canonStatus(c.status);
             if (PRE_PO_STATUSES.includes(st)) return;
             if (st === 'RUNNING_OUTSOURCING_CONTRACT' && !c.poNumber) return;
@@ -63,9 +76,9 @@ export const issuedPoPartsOf = (order) => {
     });
     return out;
 };
-export const rollbackToLoggedPoRefusal = (order) => {
+export const rollbackToLoggedPoRefusal = (order, orders) => {
     if (!order || canonStatus(order.status) === 'REJECTED') return null;
-    const parts = issuedPoPartsOf(order);
+    const parts = issuedPoPartsOf(order, orders);
     if (!parts.length) return null;
     const num = order.internalOrderNumber || order.customerReferenceNumber || order.id;
     const n = parts.length, many = n > 1;
@@ -74,5 +87,54 @@ export const rollbackToLoggedPoRefusal = (order) => {
     return {
         error: `Refused: order ${num} has ${n} active supplier PO${many ? 's' : ''}: ${list}. A rollback to Logged would drop ${many ? 'them' : 'it'} from the order without cancelling ${many ? 'them' : 'it'} and release ${many ? 'their' : 'its'} supplier payments. Cancel each PO first with Cancel PO on its part (a PO with units received or money paid: use the PO Extension & Amendment workflow), or cancel the order, which cancels or keeps its POs. Nothing was changed.`,
         errorAr: `مرفوض: الطلب ${num} عليه أوامر شراء موردين سارية (${listAr}). الرجوع إلى حالة "مسجل" كان سيحذفها من الطلب دون إلغائها ويحرر مدفوعات المورد عليها. ألغِ كل أمر شراء أولاً (أمر عليه كميات مستلمة أو مبالغ مدفوعة: استخدم مسار تمديد وتعديل أمر الشراء)، أو ألغِ الطلب. لم يتم تغيير أي شيء.`
+    };
+};
+
+// v1.0001319 (ERP-ITEMS-PUT-NOLOCK, money): the same PO lock on every route that writes an order's parts (line edit PUT
+// /orders/:id/items/:itemId, line delete, the generic order save PUT /orders/:id, the remove-component and update-component actions).
+// Before: a save that left out a part holding an issued supplier PO (e.g. {components: []} on a WAITING_SUPPLIERS order) answered 200,
+// the PO left the order with no cancel record and the supplier payment allocated to it pointed at nothing; a rollback then answered 200
+// (a two-step way round the 1318 rollback lock). Now every issued PO part of the STORED order (issuedPoPartsOf, real stock allocations
+// excepted) must still be in the parts the write would store: same part id (a part without id: same PO number and description), still
+// a procurement part, its PO number unchanged, its status not set back to a pre-PO status or to CANCELLED (Cancel PO does that with its
+// record), and not turned into a stock allocation. Otherwise 400 in English and Arabic, nothing changed. Saves that keep the PO parts
+// (other fields, added parts, removed parts without PO, a PO part removed after Cancel PO) pass. A cancelled (REJECTED) order is not
+// locked (its cancel ended every PO). newItems: the order lines as the write would store them. Returns null or { error, errorAr }.
+const partIdKey = (c) => (c.id !== undefined && c.id !== null && c.id !== '') ? 'id:' + String(c.id) : null;
+const poPartChangeWhy = (p, c) => {
+    if (String(c.source || '').trim().toUpperCase() !== 'PROCUREMENT') return { en: 'its source changed', ar: 'تغيّر مصدره' };
+    if (p.poNumber && String(c.poNumber ?? '') !== String(p.poNumber)) return { en: 'its PO number changed', ar: 'تغيّر رقم أمر الشراء' };
+    const st = canonStatus(c.status);
+    if (PRE_PO_STATUSES.includes(st)) return { en: `its status set back to ${st || 'empty'}`, ar: 'أُعيدت حالته إلى ما قبل أمر الشراء' };
+    if (!p.allocatedFromStockOrderId && c.allocatedFromStockOrderId) return { en: 'it was marked as a stock allocation', ar: 'عُلّم كتخصيص من المخزون' };
+    return null;
+};
+export const poPartsDropRefusal = (storedOrder, newItems, orders) => {
+    if (!storedOrder || canonStatus(storedOrder.status) === 'REJECTED') return null;
+    const issued = issuedPoPartsOf(storedOrder, orders);
+    if (!issued.length) return null;
+    const sent = [];
+    (Array.isArray(newItems) ? newItems : []).forEach(it => {
+        if (it && typeof it === 'object' && Array.isArray(it.components)) it.components.forEach(c => { if (isObjPart(c)) sent.push(c); });
+    });
+    const used = new Set();
+    const bad = [];
+    issued.forEach(p => {
+        const pk = partIdKey(p);
+        const k = sent.findIndex((c, i) => !used.has(i) && (pk ? partIdKey(c) === pk
+            : (!partIdKey(c) && String(c.poNumber ?? '') === String(p.poNumber ?? '') && String(c.description ?? '') === String(p.description ?? ''))));
+        if (k < 0) { bad.push({ p, why: { en: 'it would be removed', ar: 'سيُحذف' } }); return; }
+        used.add(k);
+        const why = poPartChangeWhy(p, sent[k]);
+        if (why) bad.push({ p, why });
+    });
+    if (!bad.length) return null;
+    const num = storedOrder.internalOrderNumber || storedOrder.customerReferenceNumber || storedOrder.id;
+    const n = bad.length;
+    const list = bad.slice(0, 3).map(b => `${b.p.poNumber || 'PO without number'} (${b.p.description || b.p.id || 'part'}, ${b.p.status}: ${b.why.en})`).join(', ') + (n > 3 ? ` and ${n - 3} more` : '');
+    const listAr = bad.slice(0, 3).map(b => `${b.p.poNumber || 'بدون رقم'} (${b.why.ar})`).join('، ') + (n > 3 ? ` و${n - 3} أخرى` : '');
+    return {
+        error: `Refused: order ${num} has ${n > 1 ? n + ' parts' : 'a part'} with an active supplier PO that this change would drop or replace: ${list}. A part with an issued PO leaves the order only through Cancel PO on that part (a PO with units received or money paid: use the PO Extension & Amendment workflow), or by cancelling the order. Nothing was changed.`,
+        errorAr: `مرفوض: الطلب ${num} به مكونات عليها أوامر شراء موردين سارية سيحذفها هذا التعديل أو يستبدلها: ${listAr}. لا يخرج مكوّن عليه أمر شراء صادر من الطلب إلا بإلغاء أمر الشراء من المكوّن نفسه (أمر عليه كميات مستلمة أو مبالغ مدفوعة: استخدم مسار تمديد وتعديل أمر الشراء)، أو بإلغاء الطلب. لم يتم تغيير أي شيء.`
     };
 };

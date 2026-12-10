@@ -47,7 +47,7 @@ import { registerAccountMoveGuards } from './shared/accountMovesRoutes.js'; // R
 import { registerCnpRoutes } from './shared/cnpRoutes.js'; // R47: CnP (Cost & Profit) accounts
 import { cnpOfEntry, cnpAccountList, normalizeCnpLines } from './shared/cnp.js'; // R47: reverse / correct carry the CnP
 import { poDueLE } from './shared/accountMoves.js'; // R47 A2: what a PO still owes (party entry order fill)
-import { ORDER_CANCEL_ROLES, ROLLBACK_TO_LOGGED_DENIED, rollbackToLoggedStateRefusal, rollbackToLoggedPoRefusal } from './shared/orderPermissions.js';
+import { ORDER_CANCEL_ROLES, ROLLBACK_TO_LOGGED_DENIED, rollbackToLoggedStateRefusal, rollbackToLoggedPoRefusal, poPartsDropRefusal } from './shared/orderPermissions.js';
 import { mergeBackgroundChanges } from './shared/backgroundMerge.js';
 import { AI_PROVIDERS, CLAUDE_MODELS, CLAUDE_MODEL_IDS, DEFAULT_CLAUDE_MODEL, AI_MODEL_NAME_RE, MAX_AI_MODELS, normalizeModelList, effectiveOpenAiModels, isOpenRouterUrl, modelListInputError } from './shared/aiModels.js';
 import { computeStockValue } from './shared/stockValue.js';
@@ -4003,6 +4003,38 @@ const allocStoredLine = (snapshot, order, item) => {
     if (!order || !Array.isArray(order.items) || order.items.filter(sameId).length !== 1) return null;
     return sl[0];
 };
+// v1.0001319 (ERP-ITEMS-PUT-NOLOCK, round-2 note): the stock-allocation source link (allocatedFromStockOrderId and the three fields that
+// go with it) is server-owned like the marks above: only allocate-stock-component writes it. A client that set it on the order's own
+// PO part (generic save or line edit) turned that part into a "stock allocation", so the PO lock of the rollback let the rollback through
+// and the paid PO left the order. On every write that runs processedOrderInternal, an entry keeps the link as the stored entry with the
+// same id held it (or loses it when that entry had none); an entry with a new id keeps it only when the stored order already held an
+// allocation from the same stock order and stock part (a server split or copy of a real allocation), or when allocate-stock-component
+// made it in this same request; any other link sent by a client is removed. Runs before allocLinkSanitize (which uses up the fresh marks).
+const ALLOC_SRC_F = ['allocatedFromStockOrderId', 'allocatedFromStockOrderRef', 'allocatedFromStockCompId', 'allocatedFromStockItemId'];
+const allocSrcKey = (c) => `${String(c.allocatedFromStockOrderId)}::${String(c.allocatedFromStockCompId ?? '')}`;
+const allocSourceSanitize = (snapshot, order, item) => {
+    if (!item || typeof item !== 'object' || !Array.isArray(item.components)) return;
+    const storedById = new Map(); const storedKeys = new Set();
+    (snapshot && Array.isArray(snapshot.items) ? snapshot.items : []).forEach(si => {
+        (si && Array.isArray(si.components) ? si.components : []).forEach(sc => {
+            if (!compIsObj(sc)) return;
+            if (compHasId(sc) && !storedById.has(String(sc.id))) storedById.set(String(sc.id), sc);
+            if (sc.allocatedFromStockOrderId) storedKeys.add(allocSrcKey(sc));
+        });
+    });
+    item.components.forEach(c => {
+        if (!compIsObj(c) || allocLinkFresh.has(c)) return;
+        const s = compHasId(c) ? storedById.get(String(c.id)) : undefined;
+        if (s) {
+            if (s === c) return;
+            ALLOC_SRC_F.forEach(f => { if (Object.prototype.hasOwnProperty.call(s, f)) c[f] = s[f]; else if (Object.prototype.hasOwnProperty.call(c, f)) delete c[f]; });
+            return;
+        }
+        if (!ALLOC_SRC_F.some(f => Object.prototype.hasOwnProperty.call(c, f))) return;
+        if (c.allocatedFromStockOrderId && storedKeys.has(allocSrcKey(c))) return;
+        ALLOC_SRC_F.forEach(f => { delete c[f]; });
+    });
+};
 const allocLinkSanitize = (snapshot, order, item) => {
     if (!item || typeof item !== 'object' || !Array.isArray(item.components)) return;
     const sIt = allocStoredLine(snapshot, order, item);
@@ -4216,6 +4248,7 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
         if (!item.orderNumber && order.internalOrderNumber) item.orderNumber = `${order.internalOrderNumber}-${idx + 1}`;
         if (!item.logs) item.logs = [];
         if (!item.components) item.components = [];
+        allocSourceSanitize(compKeepBase, order, item); // v1.0001319: the stock-allocation source link only as the server wrote it
         // ERP-ALLOC-REM: link fields only as the server wrote them; a plain remainder leaves with its allocation.
         allocLinkSanitize(compKeepBase, order, item);
         drainStatusSanitize(compKeepBase, order, item); // ERP-ALLOC-LEFT (c): kept drain status only as the server wrote it
@@ -6532,6 +6565,9 @@ const updateInCollection = (col) => (req, res) => {
     }
 
     if (col === 'orders' && req.body.items !== undefined) {
+        // v1.0001319 (ERP-ITEMS-PUT-NOLOCK, money): the save may not drop or replace a part holding an issued supplier PO (Cancel PO first)
+        const poS = poPartsDropRefusal(oldItem, Array.isArray(req.body.items) ? req.body.items : [], db.orders || []);
+        if (poS) return res.status(400).json(poS);
         const badQ = orderFraction(updated);
         if (badQ !== undefined) return res.status(400).json({ error: `Rejected: fraction ${badQ} is not allowed (whole units only).` });
         const pr = partsRequestRefusal(req.body.items, oldItem); // ERP-NULL-PART (G6)
@@ -6814,7 +6850,7 @@ const updateInCollection = (col) => (req, res) => {
             // closed contract, rolled back and waiting for Order Management; an unchanged LOGGED echo is no status change and passes).
             if (stChanged && updated.status === OrderStatus.LOGGED) { const stRefL = rollbackToLoggedStateRefusal(oldItem, db.orders || []); if (stRefL) return res.status(400).json({ error: stRefL }); }
             // v1.0001318 (ERP-ROLLBACK-PO-LOCK-API): the same PO lock as the rollback-to-logged action.
-            if (stChanged && updated.status === OrderStatus.LOGGED) { const poRefL = rollbackToLoggedPoRefusal(oldItem); if (poRefL) return res.status(400).json(poRefL); }
+            if (stChanged && updated.status === OrderStatus.LOGGED) { const poRefL = rollbackToLoggedPoRefusal(oldItem, db.orders || []); if (poRefL) return res.status(400).json(poRefL); }
         }
         if (req.body.blanketContractId !== undefined && req.body.blanketContractId !== null && String(req.body.blanketContractId).trim() !== '' && String(req.body.blanketContractId).trim() !== String(oldItem.blanketContractId || '').trim()) {
             const blanketRefU = String(req.body.blanketContractId).trim();
@@ -8093,6 +8129,8 @@ app.put('/api/v1/orders/:id/items/:itemId', (req, res) => {
         const q_ = Number(req.body.quantity);
         if (Number.isFinite(q_) && Math.abs(q_ - Math.round(q_)) > 1e-9) return res.status(400).json({ error: `Rejected: fraction ${q_} is not allowed on a normal order (whole units only).` });
     }
+    // v1.0001319 (ERP-ITEMS-PUT-NOLOCK, money): the line edit may not drop or replace a part holding an issued supplier PO (Cancel PO first).
+    { const nextItems = order.items.map((it, k) => (k === itemIdx ? { ...oldItem, ...req.body } : it)); const poL = poPartsDropRefusal(order, nextItems, db.orders || []); if (poL) return res.status(400).json(poL); }
     const compKeepSnap = JSON.parse(JSON.stringify(order)); // ERP-COMPKEEP: the order before this request
     order.items[itemIdx] = { ...oldItem, ...req.body };
     lineChangeLogs({ items: [oldItem] }, { items: [order.items[itemIdx]], status: order.status }, user); // R38 B11 (row 41): the line's own log (Line Item Activity)
@@ -8124,6 +8162,8 @@ app.delete('/api/v1/orders/:id/items/:itemId', (req, res) => {
     // R34 round 11 (validator 10, defect 3): the lines of a call-off of a closed blanket contract are final on every path.
     { const rootD = closedRootOfCallOff(order, db.orders || []); if (rootD) return res.status(400).json({ error: `Refused: order ${order.internalOrderNumber} is a call-off of the closed blanket contract ${rootD.internalOrderNumber}; the closed settlement is final - no line can be removed.` }); }
 
+    // v1.0001319 (ERP-ITEMS-PUT-NOLOCK, money): a line holding a part with an issued supplier PO cannot be removed (Cancel PO first).
+    { const poD = poPartsDropRefusal(order, order.items.filter((_, k) => k !== itemIdx), db.orders || []); if (poD) return res.status(400).json(poD); }
     const compKeepSnap = JSON.parse(JSON.stringify(order)); // ERP-COMPKEEP: the order before this request
     const removed = order.items.splice(itemIdx, 1)[0];
     order.logs = order.logs || [];
@@ -10983,7 +11023,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 { const stRef = rollbackToLoggedStateRefusal(order, db.orders || []); if (stRef) throw new Error(stRef); }
                 // v1.0001318 (ERP-ROLLBACK-PO-LOCK-API): refused (400, English and Arabic, nothing changed) while a procurement part has an
                 // issued PO, as the Procurement screen locks it (shared/orderPermissions.js rollbackToLoggedPoRefusal); a cancelled order reopens as before.
-                { const poRef = rollbackToLoggedPoRefusal(order); if (poRef) return res.status(400).json(poRef); }
+                { const poRef = rollbackToLoggedPoRefusal(order, db.orders || []); if (poRef) return res.status(400).json(poRef); }
                 // v1.0001218: what is released here is put back onto the delivered POs a cancelled order kept (reattachKeptSupplierAllocations below).
                 const rbReleased = releaseSupplierAllocationsOfOrder(db, order);
                 const rollbackOld = JSON.parse(JSON.stringify(order));
@@ -11851,6 +11891,8 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 const rcItem = order.items[rcItemIdx];
                 const rcComp = rcItem.components?.find(c => compHasId(c) && c.id === payload.compId); // ERP-COMPKEEP: a real component with that id
                 if (!rcComp) throw new Error("Component not found");
+                // v1.0001319 (ERP-ITEMS-PUT-NOLOCK, money): a part holding an issued supplier PO is not removed here (Cancel PO first)
+                { const poR = poPartsDropRefusal(order, order.items.map(it => (it === rcItem ? { ...it, components: rcItem.components.filter(c => c !== rcComp) } : it)), db.orders || []); if (poR) return res.status(400).json(poR); }
 
                 // Release reservation if STOCK component
                 if (rcComp.source === 'STOCK' && rcComp.inventoryItemId && ['RESERVED', 'AVAILABLE'].includes(rcComp.status)) {
@@ -11932,6 +11974,9 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                         if (ucExtra > ucFree) throw new Error(`Rejected: insufficient free stock: only ${ucFree} free (${ucInv.quantityInStock} in stock, ${ucInv.quantityReserved || 0} reserved), ${ucExtra} more needed`);
                     }
                 }
+                // v1.0001319 (ERP-ITEMS-PUT-NOLOCK, money): an update may not take an issued PO part off its PO (PO number, source, status back
+                // to before the PO or CANCELLED without Cancel PO, a stock-allocation link)
+                if (payload.updates && typeof payload.updates === 'object') { const ucNext = { ...ucComp, ...payload.updates }; const poU = poPartsDropRefusal(order, order.items.map(it => (it && Array.isArray(it.components) && it.components.includes(ucComp) ? { ...it, components: it.components.map(c => (c === ucComp ? ucNext : c)) } : it)), db.orders || []); if (poU) return res.status(400).json(poU); }
                 Object.assign(ucComp, payload.updates);
                 if (ucComp.source === 'STOCK' && ['NEW', 'PENDING_OFFER', 'RUNNING_OUTSOURCING_CONTRACT'].includes(ucComp.status)) ucComp.status = 'RESERVED'; // R30: a part taken from stock is RESERVED
                 // X the order on the supplier path: WAITING_SUPPLIERS until the last item is delivered.
