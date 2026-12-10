@@ -17,6 +17,14 @@ import {
   CompStatus,
   SupplierPayment,
   LedgerEntry,
+  CnpStamp,
+  CnpAccount,
+  FinanceParties,
+  CnpPositions,
+  CnpEntryRow,
+  CnpNature,
+  CnpLineInput,
+  CnpCustomerEntryBody,
   AuthEnvironment,
   AdminSandboxInfo,
   ApiKey,
@@ -494,24 +502,62 @@ class DataService {
   async walletTransfer(customerId: string, body: { amount: number; from: { type: string; ref?: string }; to: { type: string; ref?: string }; memo?: string }) {
     return this.moneyMovePost(`/api/v1/customers/${encodeURIComponent(customerId)}/wallet-transfer`, body);
   }
-  async customerRefund(customerId: string, amount: number, memo: string, moneyAccount?: string) {
-    return this.moneyMovePost(`/api/v1/customers/${encodeURIComponent(customerId)}/refund`, { amount, memo, ...(moneyAccount ? { moneyAccount } : {}) });
+  async customerRefund(customerId: string, amount: number, memo: string, moneyAccount?: string, cnp?: CnpStamp) {
+    return this.moneyMovePost(`/api/v1/customers/${encodeURIComponent(customerId)}/refund`, { amount, memo, ...(moneyAccount ? { moneyAccount } : {}), ...(cnp || {}) });
   }
-  async customerAdvance(customerId: string, amount: number, memo: string, projectName?: string, moneyAccount?: string) {
-    return this.moneyMovePost(`/api/v1/customers/${encodeURIComponent(customerId)}/advance-payment`, { amount, memo, ...(projectName ? { projectName } : {}), ...(moneyAccount ? { moneyAccount } : {}) });
+  async customerAdvance(customerId: string, amount: number, memo: string, projectName?: string, moneyAccount?: string, cnp?: CnpStamp) {
+    return this.moneyMovePost(`/api/v1/customers/${encodeURIComponent(customerId)}/advance-payment`, { amount, memo, ...(projectName ? { projectName } : {}), ...(moneyAccount ? { moneyAccount } : {}), ...(cnp || {}) });
   }
-  async supplierPaymentMove(supplierId: string, amount: number, memo: string, moneyAccount?: string) {
-    return this.moneyMovePost(`/api/v1/supplierPayments`, { supplierId, amount, memo, ...(moneyAccount ? { moneyAccount } : {}) });
+  async supplierPaymentMove(supplierId: string, amount: number, memo: string, moneyAccount?: string, cnp?: CnpStamp) {
+    return this.moneyMovePost(`/api/v1/supplierPayments`, { supplierId, amount, memo, ...(moneyAccount ? { moneyAccount } : {}), ...(cnp || {}) });
   }
-  async supplierRefundMove(supplierId: string, amount: number, memo: string, moneyAccount?: string) {
-    return this.moneyMovePost(`/api/v1/supplierRefunds`, { supplierId, amount, memo, ...(moneyAccount ? { moneyAccount } : {}) });
+  async supplierRefundMove(supplierId: string, amount: number, memo: string, moneyAccount?: string, cnp?: CnpStamp) {
+    return this.moneyMovePost(`/api/v1/supplierRefunds`, { supplierId, amount, memo, ...(moneyAccount ? { moneyAccount } : {}), ...(cnp || {}) });
   }
   // R46 fix round (G5-G7): the customer paid the supplier directly; ONE server action records both sides or nothing
   async directPayment(body: { customerId: string; supplierId: string; amount: number; memo: string; from: { type: string; ref?: string } }) {
     return this.moneyMovePost(`/api/v1/finance/direct-payments`, body);
   }
-  async ledgerMove(entry: any) {
-    return this.moneyMovePost(`/api/v1/ledger`, entry);
+  async ledgerMove(entry: any, cnp?: CnpStamp) {
+    return this.moneyMovePost(`/api/v1/ledger`, { ...entry, ...(cnp || {}) });
+  }
+  // R47 CnP (Cost & Profit) accounts: analytics only (design erp-cnp-design.md section 5). Refusals keep errorAr.
+  async cnpGet(path: string, what: string): Promise<any> {
+    const res = await fetch(`${BACKEND_URL}${path}`, { headers: this.getAuthHeaders() });
+    if (!res.ok) { const err = await res.json().catch(() => ({})); throw Object.assign(new Error(err.error || `Failed to fetch ${what}: ${res.statusText}`), err.errorAr ? { errorAr: err.errorAr } : {}); }
+    return res.json();
+  }
+  async cnpSend(method: 'POST' | 'PUT', path: string, body: any): Promise<any> {
+    const res = await fetch(`${BACKEND_URL}${path}`, { method, headers: this.getHeaders(), body: JSON.stringify(body) });
+    if (!res.ok) { const err = await res.json().catch(() => ({})); throw Object.assign(new Error(err.error || 'Refused'), err.errorAr ? { errorAr: err.errorAr } : {}); }
+    return res.json().catch(() => ({}));
+  }
+  async getCnpAccounts(includeInactive?: boolean): Promise<{ accounts: CnpAccount[] }> {
+    return this.cnpGet(`/api/v1/finance/cnp-accounts${includeInactive ? '?includeInactive=1' : ''}`, 'the CnP accounts');
+  }
+  async createCnpAccount(body: { name: string; nameAr?: string; note?: string }): Promise<{ account: CnpAccount }> {
+    return this.cnpSend('POST', `/api/v1/finance/cnp-accounts`, body);
+  }
+  async updateCnpAccount(id: string, body: { name?: string; nameAr?: string; note?: string; active?: boolean }): Promise<{ account: CnpAccount }> {
+    return this.cnpSend('PUT', `/api/v1/finance/cnp-accounts/${encodeURIComponent(id)}`, body);
+  }
+  async getFinanceParties(): Promise<FinanceParties> {
+    return this.cnpGet(`/api/v1/finance/parties`, 'the payer and receiver lists');
+  }
+  async getCnpPositions(from: string, to: string, includeInactive?: boolean): Promise<CnpPositions> {
+    const qs = new URLSearchParams({ from, to, tz: String(new Date().getTimezoneOffset()), ...(includeInactive ? { includeInactive: '1' } : {}) });
+    return this.cnpGet(`/api/v1/finance/cnp/positions?${qs.toString()}`, 'the CnP positions');
+  }
+  async getCnpEntries(from: string, to: string, cnpId: string): Promise<{ rows: CnpEntryRow[] }> {
+    const qs = new URLSearchParams({ from, to, tz: String(new Date().getTimezoneOffset()), cnpId });
+    return this.cnpGet(`/api/v1/finance/cnp/entries?${qs.toString()}`, 'the CnP entries');
+  }
+  // A1: an entry with a customer as payer or receiver; the server books the PO / project wallet / general wallet parts all or nothing
+  async postCnpCustomerEntry(body: CnpCustomerEntryBody): Promise<{ cnpEntryId: string; ledgerIds: string[] }> {
+    return this.cnpSend('POST', `/api/v1/finance/cnp/customer-entry`, body);
+  }
+  async updateEntryCnp(ledgerId: string, body: { nature: CnpNature; cnp: CnpLineInput[]; reason: string }): Promise<{ entry: LedgerEntry }> {
+    return this.cnpSend('PUT', `/api/v1/finance/cnp/entries/${encodeURIComponent(ledgerId)}`, body);
   }
   async alterLineItemQty(orderId: string, itemId: string, newQty: number, reason: string) {
     return this.dispatchAction(orderId, 'alter-line-item-qty', { itemId, newQty, reason });
