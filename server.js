@@ -3493,13 +3493,29 @@ const lineQuantityRefusal = (items, storedOrder) => {
         const q = Number(it.quantity);
         if (Number.isFinite(q) && q > 0) continue;
         if (exempt.has(i)) continue;
-        const shown = it.quantity === undefined ? 'missing' : JSON.stringify(it.quantity);
-        return {
-            error: `Refused: item ${i + 1} quantity must be a positive number (sent ${shown}). Nothing was changed.`,
-            errorAr: `مرفوض: كمية البند ${i + 1} يجب أن تكون رقمًا موجبًا (القيمة المرسلة ${shown}). لم يتم تغيير أي شيء.`
-        };
+        return lineQtyRefusalBody(i + 1, it.quantity);
     }
     return null;
+};
+// v1.0001319 (ERP-ITEMS-QTY-STORE1): the same refusal text for the line routes (POST /orders/:id/items, PUT /orders/:id/items/:itemId).
+function lineQtyRefusalBody(lineNo, sent) {
+    const shown = sent === undefined ? 'missing' : JSON.stringify(sent);
+    return {
+        error: `Refused: item ${lineNo} quantity must be a positive number (sent ${shown}). Nothing was changed.`,
+        errorAr: `مرفوض: كمية البند ${lineNo} يجب أن تكون رقمًا موجبًا (القيمة المرسلة ${shown}). لم يتم تغيير أي شيء.`
+    };
+}
+// v1.0001319 (ERP-ITEMS-QTY-STORE1): an entry of an order's line list that is not a line (null, text, a number, true/false, a list) is
+// refused 400 in English and Arabic on the order save (it answered 200 and stored the text spread into a line, or 500 for null).
+const LINE_KIND_EN = (v) => (v === null ? 'empty (null)' : Array.isArray(v) ? 'a list' : typeof v === 'string' ? 'text' : typeof v === 'number' ? 'a number' : typeof v === 'boolean' ? 'a true/false value' : 'not a line');
+const oddLineEntryRefusal = (items) => {
+    if (!Array.isArray(items)) return null;
+    const i = items.findIndex(it => it == null || typeof it !== 'object' || Array.isArray(it));
+    if (i < 0) return null;
+    return {
+        error: `Refused: entry ${i + 1} of the order lines is ${LINE_KIND_EN(items[i] === undefined ? null : items[i])}, not a line; the lines of an order must be a list of lines. Nothing was changed.`,
+        errorAr: `مرفوض: العنصر ${i + 1} في بنود الطلب ليس بندًا؛ يجب أن تكون بنود الطلب قائمة من البنود. لم يتم تغيير أي شيء.`
+    };
 };
 // Orders saved by the generic PUT whose lines may keep an unchanged odd stored quantity (see lineQuantityRefusal).
 const ORDER_SAVE_KEEPS_ODD_QTY = new WeakSet();
@@ -5981,6 +5997,8 @@ const validateOrderItems = (items, customerName, customerPoNumber = '') => {
     const isInternalStock = isStockOrder({ customerName, customerReferenceNumber: customerPoNumber });
     for (let i = 0; i < items.length; i++) {
         const item = items[i];
+        // v1.0001319 (ERP-ITEMS-QTY-STORE1): an entry that is not a line (null, text, number, list) is refused (null was a 500)
+        if (item == null || typeof item !== 'object' || Array.isArray(item)) return `Item ${i + 1} is not a line (no line data)`;
         const qty = Number(item.quantity);
         if (!Number.isFinite(qty) || qty <= 0) return `Item ${i + 1} quantity must be a positive number`;
         const rawPrice = item.pricePerUnit ?? item.unitPrice ?? item.price;
@@ -6565,6 +6583,8 @@ const updateInCollection = (col) => (req, res) => {
     }
 
     if (col === 'orders' && req.body.items !== undefined) {
+        const le = oddLineEntryRefusal(req.body.items); // v1.0001319 (ERP-ITEMS-QTY-STORE1): a null or text entry in the lines
+        if (le) return res.status(400).json(le);
         // v1.0001319 (ERP-ITEMS-PUT-NOLOCK, money): the save may not drop or replace a part holding an issued supplier PO (Cancel PO first)
         const poS = poPartsDropRefusal(oldItem, Array.isArray(req.body.items) ? req.body.items : [], db.orders || []);
         if (poS) return res.status(400).json(poS);
@@ -8078,6 +8098,9 @@ app.post('/api/v1/orders/:id/items', (req, res) => {
     { const rootN = closedRootOfCallOff(order, db.orders || []); if (rootN) return res.status(400).json({ error: `Refused: order ${order.internalOrderNumber} is a call-off of the closed blanket contract ${rootN.internalOrderNumber}; the closed settlement is final - no line can be added.` }); }
     const item = req.body;
     if (firstFraction([item.quantity]) !== undefined) return res.status(400).json({ error: `Rejected: fraction ${item.quantity} is not allowed (whole units only).` });
+    // v1.0001319 (ERP-ITEMS-QTY-STORE1): a new line's quantity must be a positive number (0, negative, text, empty or missing: 400 in English
+    // and Arabic, nothing written), as on the order create and save; it used to be stored as 1.
+    { const q = Number(item.quantity); if (!(Number.isFinite(q) && q > 0) || item.quantity === '' || item.quantity === null || typeof item.quantity === 'boolean') return res.status(400).json(lineQtyRefusalBody((order.items || []).length + 1, item.quantity)); }
     if (!item.description || !item.unit) {
         return res.status(400).json({ error: "Item description and unit are required" });
     }
@@ -8128,11 +8151,17 @@ app.put('/api/v1/orders/:id/items/:itemId', (req, res) => {
     if (req.body.quantity !== undefined) {
         const q_ = Number(req.body.quantity);
         if (Number.isFinite(q_) && Math.abs(q_ - Math.round(q_)) > 1e-9) return res.status(400).json({ error: `Rejected: fraction ${q_} is not allowed on a normal order (whole units only).` });
+        // v1.0001319 (ERP-ITEMS-QTY-STORE1): 0, negative, text, empty or null is refused (400, English and Arabic, nothing written) as on the
+        // order save; the line may send back unchanged the odd quantity it already stores (that value is kept, not turned into 1).
+        if (!(Number.isFinite(q_) && q_ > 0) || typeof req.body.quantity === 'boolean' || req.body.quantity === '' || req.body.quantity === null) {
+            if (!sameJsonValue(req.body.quantity, oldItem && oldItem.quantity)) return res.status(400).json(lineQtyRefusalBody(itemIdx + 1, req.body.quantity));
+        }
     }
     // v1.0001319 (ERP-ITEMS-PUT-NOLOCK, money): the line edit may not drop or replace a part holding an issued supplier PO (Cancel PO first).
     { const nextItems = order.items.map((it, k) => (k === itemIdx ? { ...oldItem, ...req.body } : it)); const poL = poPartsDropRefusal(order, nextItems, db.orders || []); if (poL) return res.status(400).json(poL); }
     const compKeepSnap = JSON.parse(JSON.stringify(order)); // ERP-COMPKEEP: the order before this request
     order.items[itemIdx] = { ...oldItem, ...req.body };
+    ORDER_SAVE_KEEPS_ODD_QTY.add(order); // v1.0001319 (ERP-ITEMS-QTY-STORE1): a line's unchanged odd stored quantity stays as stored
     lineChangeLogs({ items: [oldItem] }, { items: [order.items[itemIdx]], status: order.status }, user); // R38 B11 (row 41): the line's own log (Line Item Activity)
     order.logs = order.logs || [];
     order.logs.push(createAuditLog(`Line item updated: ${order.items[itemIdx].description || oldItem.description}`, order.status, user));
