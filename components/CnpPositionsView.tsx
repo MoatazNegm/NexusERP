@@ -37,6 +37,14 @@ export const sumCnpRows = (rows: { income: number; expense: number; net: number;
   net: rr2(rows.reduce((s, r) => s + (Number(r.net) || 0), 0)),
   count: rows.reduce((s, r) => s + (Number(r.count) || 0), 0),
 });
+// R47 fix1: the drill-down total of one CnP account, the same way the server builds its positions row (shared/cnp.js
+// computeCnpPositions): income = counted amounts of the INCOME entries, expense = counted amounts of the EXPENSE entries,
+// net = income - expense. Adding every counted amount together mixed the two natures (Income 400 + Expense 300 showed 700).
+export const sumCnpEntries = (list: { nature: string; signed: number }[]) => {
+  const income = rr2((list || []).filter(e => e.nature === 'INCOME').reduce((s, e) => s + (Number(e.signed) || 0), 0));
+  const expense = rr2((list || []).filter(e => e.nature !== 'INCOME').reduce((s, e) => s + (Number(e.signed) || 0), 0));
+  return { income, expense, net: rr2(income - expense), count: (list || []).length };
+};
 const natureText = (n: string, isAr: boolean) => n === 'INCOME' ? (isAr ? 'إيراد' : 'Income') : n === 'EXPENSE' ? (isAr ? 'مصروف' : 'Expense') : String(n || '');
 const errText = (e: any, isAr: boolean) => (isAr && e && e.errorAr) ? e.errorAr : ((e && e.message) || (isAr ? 'تعذر التحميل' : 'Failed to load'));
 
@@ -126,9 +134,18 @@ export const CnpPositionsView: React.FC<{ refreshKey?: number; companyName?: str
     { label: isAr ? 'الطبيعة' : 'Nature' }, { label: isAr ? 'مبلغ القيد' : 'Entry amount', align: 'end' as const }, { label: isAr ? 'المبلغ المحسوب' : 'Counted', align: 'end' as const },
     { label: isAr ? 'المصدر' : 'Source', money: false }];
   const entryCells = (e: CnpEntryRow) => [String(e.date || '').slice(0, 10), e.description, e.payerLabel, e.receiverLabel, natureText(e.nature, isAr), e.amount, e.signed, e.derived ? (isAr ? 'مشتق (من الأمر)' : 'derived (from order)') : (isAr ? 'صريح' : 'explicit')];
+  // drill-down footer (screen, print and Excel): income total, expense total and the net, which equals the positions row's Net
+  const entryTotals = (list: CnpEntryRow[]) => {
+    const t = sumCnpEntries(list);
+    return [
+      { key: 'income', label: isAr ? 'إجمالي الإيراد' : 'Income total', value: t.income },
+      { key: 'expense', label: isAr ? 'إجمالي المصروف' : 'Expense total', value: t.expense },
+      { key: 'net', label: isAr ? `الصافي (${t.count} قيد)` : `Net (${t.count} entries)`, value: t.net },
+    ];
+  };
   const entriesTable = (id: string, list: CnpEntryRow[]): ReportTable => ({
     sheetName: nameOf(id), columns: entryColumns, rows: list.map(entryCells),
-    footer: list.length ? [[isAr ? `الإجمالي (${list.length} قيد)` : `Total (${list.length} entries)`, '', '', '', '', null, rr2(list.reduce((s, e) => s + (Number(e.signed) || 0), 0)), '']] : [],
+    footer: list.length ? entryTotals(list).map(t => [t.label, '', '', '', '', null, t.value, '']) : [],
     emptyText: isAr ? 'لا توجد قيود في هذه الفترة' : 'No entries in this range',
   });
   const printList = () => printReport({ ...metaFor(listTitle), landscape: false }, [listTable()]);
@@ -183,6 +200,15 @@ export const CnpPositionsView: React.FC<{ refreshKey?: number; companyName?: str
                   </tr>
                 ))}
               </tbody>
+              <tfoot className="border-t-2 border-slate-200" data-testid="cnp-pos-entries-total">
+                {entryTotals(entries.rows).map(t => (
+                  <tr key={t.key} className={t.key === 'net' ? 'bg-slate-50' : ''} data-testid={`cnp-pos-entries-total-${t.key}`}>
+                    <td colSpan={6} className="px-3 py-2 text-[10px] font-black uppercase tracking-widest text-slate-500">{t.label}</td>
+                    <td className="px-3 py-2 text-end whitespace-nowrap font-black">{money(t.value)}</td>
+                    <td></td>
+                  </tr>
+                ))}
+              </tfoot>
             </table>
           </div>
         )}
