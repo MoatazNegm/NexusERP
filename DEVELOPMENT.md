@@ -2400,3 +2400,55 @@ Rule (user order 2026-12-10): every finance view or tab that shows a Print butto
 Inventory (25 views/tabs/sub-views scanned; full table in `test-sheets/FB3200-INVENTORY.md`): Print + Excel already present on Ledger, Operations log, Account Status (list and one account), CnP positions (list and drill-down), customer/supplier statement, Treasury & Bank list. Gaps found and closed: (1) Treasury & Bank per-account row had Print only: `tb-excel-<account id>` added (same statement table as that Print); the list Excel file name now ends `.xlsx`. (2) Profitability screen (nav "Profitability") had only the page print "Export Report": `prof-excel` added, tab-aware (Financial Audit: Active Pipeline + Realized Performance sheets; Customer Performance: Period Transactions of the chosen customer/period; Supplier Performance: Summary, Payment History, FIFO Allocations, Component Orders). `ProfitabilityReport` got an optional `printedBy` prop (App.tsx passes the user name). The other finance tabs (orders, stock orders, blacklist/hold, tax clearances, supplier reporting, contracts, blanket history, wallets, initial balances, financial position) have no Print of a table, so no Excel was added. Wallets stay out of the ledger view; the Ledger export is unchanged. No server route, money logic or stored data changed.
 
 Checks: `scripts/xls-harness/` (made-up data, loopback only, headless Chromium, API calls answered by the harness, nothing else reachable): bundle `entry.tsx` (relative imports, so it works in any checkout; the checkout needs a `node_modules`, e.g. a symlink to the main tree's) from `scripts/xls-harness/`: `esbuild entry.tsx --bundle --outfile=bundle.js --loader:.tsx=tsx --define:import.meta.env='{"VITE_BACKEND_URL":""}' --define:process.env.NODE_ENV='"production"'` (`bundle.js` and `downloads/` are build output, not committed), serve the folder on 127.0.0.1:8201, run `PLAYWRIGHT_BROWSERS_PATH=/home/qlean/pw/browsers /home/qlean/pw/venv/bin/python -I run.py` (70 checks: click each new button, read the downloaded file, compare with the rows on screen) and `static_check.py` (every Print has an Excel; paths relative to the script). Sheets: `test-sheets/FB3200.md/.json` (FB3200-FB3212).
+
+## R48 CnP analysis dimensions (release 1 = WP-A, WP-B, WP-C; v1.0001322)
+
+Design: `agent-briefs/erp-cnp-r48-design.md` (decisions R48-D1..D8). CnP stays analysis only: no route here moves money, pays a PO
+or changes a wallet / AR / AP; stored rows are never rewritten (old rows are derived when read); wallets are not shown in the Ledger
+view (only as the CnP "Wallets" kind).
+
+- **WP-A core (`shared/cnp.js`, `cnp.d.ts`, `types.ts`, `scripts/cnp_dryrun.cjs`).** 10 analysis kinds: CUSTOM (CnP accounts),
+  CUSTOMER, SUPPLIER, ORDER, PROJECT, WALLET (`PARTY:customer|supplier:<id>`), MONEY (cash box / bank), LEDGER (Settings ledger
+  account), TAX (`TAX:SETTLEMENT`), USER (`User <name>` parties only, D5). One entry carries many tags; each kind on its own may reach
+  100 % of the entry (D1, `normalizeCnpLines` checks per kind; every R47-valid entry stays valid). Automatic tags are facts of the
+  document (D2, locked): `cnpAuto {v:2, tags}` is stamped when the row is written; rows written before carry none and get the same
+  tags derived at read (`tagsOfEvent`: stored R47 lines win per kind, then the stamp, then the derivation). Supplier payments: the
+  record carries supplier + money only; orders / projects / the supplier wallet rest follow the CURRENT allocations at read (D4).
+  A Receive Payment keeps the project of its payment day (D6). Voids mirror the voided payment's tags (manual lines included), so a
+  voided payment nets to 0 in every kind. `computeCnpDimension` (rows per value, Unallocated of the kind, Total = the counted money,
+  the same for all kinds, reconcile line against the operations log), `cnpDimensionEntries` (drill-down with cash box / bank,
+  counter account, order, project, all tags), slice (amounts scaled by the slice tag's share), show values with no movement (pages of
+  200, search). The no-kind functions answer as in R47 (the Total is now the counted money itself: identical for R47 data).
+  Dry run: `node scripts/cnp_dryrun.cjs <copy of a db file>` prints the tags per kind (`r48`), refuses the file the server uses.
+- **WP-B server stamps and API (`server.js`, `shared/cnpRoutes.js`, `shared/operationsLog.js`).** One stamp line (try / catch,
+  analysis only) after the ledger writes of: Receive Payment cash row, customer advance and refund, supplier payment and refund
+  (stamp on the `supplierPayments` record, not on the ledger row, so the R47 view is unchanged), new ledger entry, correction; a
+  reversal copies the original's tags. Operations log: `pay_` events also carry the `ledgerId` of their single cash row (additive),
+  so Edit CnP works on Receive Payment rows. API: `GET /api/v1/finance/cnp-accounts?kinds=all` (adds `kinds` and `values`),
+  `GET /api/v1/finance/cnp/positions?kind=&slice=&includeZero=1&q=&page=` and `.../entries?kind=&cnpId=&slice=`; without `kind` the
+  R47 answer plus an additive `reconcile` field. Refusals (400, English and Arabic, with a way out): unknown kind; slice of the same
+  kind; Edit CnP of a locked kind ("comes from its document ... correct it with the money action"); a kind over the amount. Roles
+  unchanged (finance / management / admin).
+- **WP-C CnP tab (`components/CnpPositionsView.tsx`, `locales/translations.ts` `cnpDims`, `services/dataService.ts`).** "Analyse by"
+  list (default "CnP accounts" = the R47 list, unchanged, D8: the screen, its print and Excel are as before when no other kind,
+  slice or show-all is chosen), "Show values with no movement" (paged by 200; the search box then asks the server), "Only entries
+  tagged with" (values of the other kinds), the reconcile line under every table, the R48 drill-down (Date, Description, Cash box /
+  bank, Counter account, Order, Project, Nature, Entry amount, Counted, Tags as chips: from the document / manual / derived), "Open
+  in Ledger" (FinanceModule opens the Ledger tab searched by the row id; the Ledger search now also matches the row id) and Edit CnP
+  (the existing modal; the server refuses locked kinds). Print and Excel through `utils/reportExport.ts` with header lines
+  "Analysed by", "Only entries tagged with" and the reconcile line; Arabic labels when the UI is Arabic.
+- **Checks (made-up data only, private server, loopback only, Turso off, no Dropbox, no mail).**
+  `node scripts/cnp-r48/wpa.mjs` (FB3300, pure, 27 checks); `NODE=<node> scripts/cnp-r48/run-private.sh 8610` (FB3320, API, 30
+  checks; copies the tree to a throwaway folder where the identity gate line is commented out, seeds `scripts/cnp-r48/seed.mjs`);
+  CnP tab: bundle `scripts/cnp-harness/entry.tsx` from that folder with `esbuild entry.tsx --bundle --outfile=bundle.js
+  --loader:.tsx=tsx --define:import.meta.env='{"VITE_BACKEND_URL":""}' --define:process.env.NODE_ENV='"production"'`, then
+  `SEED=cnpmany PY=<python with playwright> NODE=<node> scripts/cnp-r48/run-private.sh 8620 scripts/cnp-harness/run.py` (FB3345,
+  31 checks; headless Chromium, every /api call passed to the private server; `bundle.js` and `downloads/` are not committed).
+  On v1.0001321 the same runners fail 21 of 27, 27 of 30, and stop at the first tab step (no "Analyse by").
+- **R47 sheets.** FB2300-FB2699 keep their meaning (no-kind API and the default tab unchanged). Behaviour changes the R47 steps may
+  meet: an Edit CnP on a Receive Payment row is now accepted (R47 refused it as "not a money event"); Edit CnP may omit the fixed
+  order / project / wallet lines of a customer / supplier entry (the server keeps them) and refuses a different value of a locked
+  kind; the no-kind positions answer has an extra `reconcile` field; the CnP tab shows a reconcile line under the table.
+  Proof on v1.0001322: the R47 runners give the same results as on v1.0001321 (API 100/100, pure 48/48, popup 66/66, Ledger
+  63/63, CnP tab 58/58), so no FB2300-FB2699 step text was changed. Regression equal to v1.0001321: FB2900 / FB2910 / FB2920 (live
+  and sandbox), FB2800 + FB2810, FB138 / FB1520 / FB1529 / FB1252 (reg1318), FB3000 / FB3010 / FB3020, FB3100-FB3160, FB3200 (70/70).

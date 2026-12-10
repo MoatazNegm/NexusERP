@@ -51,6 +51,7 @@ item_matches.txt
 .kilo/
 
 # Temp workspace
-scratch/scripts/cnp-harness/bundle.js
+scratch/
+scripts/cnp-harness/bundle.js
 scripts/cnp-harness/downloads/
 scripts/cnp-harness/__pycache__/
