@@ -258,23 +258,33 @@ export type CnpNature = 'EXPENSE' | 'INCOME';
 export type PartyKind = 'customer' | 'supplier' | 'user' | 'money' | 'ledger';   // money + ledger = "Settings accounts" (D1)
 export interface PartyRef { kind: PartyKind; id: string; name: string; }      // id: customer id | supplier id | user id | money account id | ledger account name
 export interface CnpAccount {
-  id: string;            // custom: 'cnp_<ts>_<rand>'; derived: 'ORDER:<orderId>' | 'PROJECT:<customerId>:<encodeURIComponent(project)>' (A1)
-  kind: 'CUSTOM' | 'ORDER' | 'PROJECT';
+  // custom: 'cnp_<ts>_<rand>'; derived: 'ORDER:<orderId>' | 'PROJECT:<customerId>:<encodeURIComponent(project)>' (A1) |
+  // 'PARTY:customer:<id>' / 'PARTY:supplier:<id>' = that party's general wallet (A2: "customer / supplier name only")
+  id: string;
+  kind: 'CUSTOM' | 'ORDER' | 'PROJECT' | 'PARTY';
   name: string; nameAr?: string; note?: string;
   active: boolean;
-  orderId?: string; poNumber?: string; customerName?: string; customerId?: string; projectName?: string;
+  orderId?: string; poNumber?: string; orderDate?: string; customerName?: string; customerId?: string; projectName?: string;
+  supplierIds?: string[];                                   // ORDER: suppliers with a committed PO component on that order (A2)
+  partyKind?: 'customer' | 'supplier'; partyId?: string;    // PARTY
   createdAt?: string; createdBy?: string; logs?: { date: string; user: string; action: string }[];
 }
 export interface CnpLineInput { cnpId: string; pct?: number; amount?: number; }
 export interface CnpLine { cnpId: string; amount: number; pct: number; }
-// AMENDMENT A1 (user 2026-12-10 ~14:30): where the money of an entry with a customer as payer or receiver goes. Lines naming an
-// order of that customer -> that PO (as Receive Payment does today); lines naming a project of that customer -> that project
-// wallet; the rest (CUSTOM lines + the unallocated remainder) -> the customer's general wallet (income when the customer pays,
-// wallet expense when we pay the customer). The popup shows these bookings before saving; the server books all or nothing.
-export interface CnpBooking { target: 'WALLET' | 'ORDER' | 'PROJECT'; amount: number; orderId?: string; poNumber?: string; projectName?: string; lines: CnpLine[]; }
-export interface CnpDestination { ok: true; bookings: CnpBooking[]; effect: { en: string; ar: string } }
+// AMENDMENTS A1 + A2 (user 2026-12-10): where the money of an entry with a customer or supplier as payer or receiver goes
+// ("party entry"). CUSTOM lines are carved first (they stay in the party's general wallet, tagged); the selected ORDER picks of that
+// party are then filled OLDEST first (orderDate, ties by order number; fully paid orders skipped) up to what each still owes; what
+// is left goes to the selected PROJECT wallet (customer only, at most one) or else the party's general wallet. Money that does not
+// cover every selected order is a WARNING, not a refusal. The server recomputes all of it (never trusts the client) and books all
+// or nothing; the popup shows the server's preview before saving.
+export interface CnpOrderPick { cnpId: string; orderId: string; poNumber: string; orderDate: string; due: number; }
+export interface CnpOrderFill extends CnpOrderPick { amount: number; closed: boolean; skipped?: 'PAID'; }
+export interface CnpOrderFillResult { fills: CnpOrderFill[]; rest: number; warning: { en: string; ar: string } | null; }
+export interface CnpBooking { target: 'WALLET' | 'ORDER' | 'PROJECT'; party: 'customer' | 'supplier'; amount: number; orderId?: string; poNumber?: string; projectName?: string; lines: CnpLine[]; }
+export interface CnpDestination { ok: true; bookings: CnpBooking[]; fills: CnpOrderFill[]; lines: CnpLine[]; warning: { en: string; ar: string } | null; effect: { en: string; ar: string } }
 export interface CnpDestinationRefusal { ok: false; refusal: { en: string; ar: string } }
-export interface CnpCustomerEntryBody { payer: PartyRef; receiver: PartyRef; amount: number; description: string; nature: CnpNature; cnp: CnpLineInput[]; date?: string; }
+export interface CnpPartyEntryBody { payer: PartyRef; receiver: PartyRef; amount: number; description: string; nature: CnpNature; cnp: CnpLineInput[]; date?: string; }
+export interface CnpPreview { cnpAllowed: boolean; partySide: boolean; defaultNature: CnpNature | null; effect?: { en: string; ar: string }; lines: CnpLine[]; destination?: CnpDestination; }
 export interface CnpStamp { payer?: PartyRef; receiver?: PartyRef; nature?: CnpNature; cnp?: CnpLineInput[]; }
 export interface FinanceParties {
   customers: { id: string; name: string }[];
@@ -283,7 +293,7 @@ export interface FinanceParties {
   moneyAccounts: { id: string; name: string; nameAr?: string; kind?: string }[];
   ledgerAccounts: string[];
 }
-export interface CnpPositionRow { cnpId: string; kind: 'CUSTOM' | 'ORDER' | 'PROJECT'; name: string; nameAr?: string; active: boolean; income: number; expense: number; net: number; count: number; }
+export interface CnpPositionRow { cnpId: string; kind: 'CUSTOM' | 'ORDER' | 'PROJECT' | 'PARTY'; name: string; nameAr?: string; active: boolean; income: number; expense: number; net: number; count: number; }
 export interface CnpPositions {
   from: string; to: string;
   rows: CnpPositionRow[];

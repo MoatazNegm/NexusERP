@@ -24,7 +24,8 @@ import {
   CnpEntryRow,
   CnpNature,
   CnpLineInput,
-  CnpCustomerEntryBody,
+  CnpPartyEntryBody,
+  CnpPreview,
   AuthEnvironment,
   AdminSandboxInfo,
   ApiKey,
@@ -552,9 +553,13 @@ class DataService {
     const qs = new URLSearchParams({ from, to, tz: String(new Date().getTimezoneOffset()), cnpId });
     return this.cnpGet(`/api/v1/finance/cnp/entries?${qs.toString()}`, 'the CnP entries');
   }
-  // A1: an entry with a customer as payer or receiver; the server books the PO / project wallet / general wallet parts all or nothing
-  async postCnpCustomerEntry(body: CnpCustomerEntryBody): Promise<{ cnpEntryId: string; ledgerIds: string[] }> {
-    return this.cnpSend('POST', `/api/v1/finance/cnp/customer-entry`, body);
+  // A1 + A2: the server's preview of an entry (pair effect, normalized lines, and for a customer / supplier the order fill + wallet parts)
+  async previewCnpEntry(body: { payer: any; receiver: any; amount: number; nature?: CnpNature; cnp?: CnpLineInput[] }): Promise<CnpPreview> {
+    return this.cnpSend('POST', `/api/v1/finance/cnp/preview`, body);
+  }
+  // A1 + A2: an entry with a customer or supplier against a cash box / bank; the server books every part all or nothing
+  async postCnpPartyEntry(body: CnpPartyEntryBody): Promise<{ cnpEntryId: string; ledgerIds: string[]; warning?: { en: string; ar: string } | null; destination: any }> {
+    return this.cnpSend('POST', `/api/v1/finance/cnp/party-entry`, body);
   }
   async updateEntryCnp(ledgerId: string, body: { nature: CnpNature; cnp: CnpLineInput[]; reason: string }): Promise<{ entry: LedgerEntry }> {
     return this.cnpSend('PUT', `/api/v1/finance/cnp/entries/${encodeURIComponent(ledgerId)}`, body);
