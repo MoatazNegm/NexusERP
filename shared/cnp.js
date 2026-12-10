@@ -217,6 +217,7 @@ export const buildPartyGroups = (parties) => {
 export const fillOrdersOldestFirst = (amount, picks) => {
   let rest = r2(Math.max(0, Number(amount) || 0));
   const sorted = arr(picks).slice().sort((a, b) => {
+    // an order with no (or an unreadable) date counts as 0, so it sorts as the oldest and is filled first
     const da = Date.parse(a.orderDate || '') || 0, db = Date.parse(b.orderDate || '') || 0;
     if (da !== db) return da - db;
     return String(a.poNumber || '').localeCompare(String(b.poNumber || ''), undefined, { numeric: true });
