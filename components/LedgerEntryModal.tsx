@@ -1,0 +1,315 @@
+// R47 WP2 (user request 2026-12-10, design erp-cnp-design.md 3.1 + amendments A1 / A2): the Ledger "Add entry" popup.
+// An entry = amount + PAYER + RECEIVER (customers, Settings accounts = cash boxes / banks + other ledger accounts, suppliers, system
+// users; NO wallets, NO projects, NO POs in these lists) + 0..20 CnP lines that inherit Expense / Income from the selector on top.
+// Ordinary pairs are booked through the app's existing action (shared/cnp.js planEntry -> R46 planMove) with the CnP stamp
+// { payer, receiver, nature, cnp } riding along (analytics only, D3). A "party entry" (A1 / A2: a customer or supplier against a
+// cash box / bank, plan.partySide) is booked by POST /api/v1/finance/cnp/party-entry: CUSTOM lines are carved first, the picked
+// orders of that party are filled OLDEST first, the rest goes to the picked project wallet or else the party's general wallet. The
+// popup shows the SERVER's preview (POST /api/v1/finance/cnp/preview: per-order fill, closed / partial / already paid, warning when
+// the money does not cover every picked order) before saving; the server recomputes it on save. Money transfers between own
+// accounts and direct payments carry no CnP (D7). Replaces AccountMoveModal mode="entry" on the Ledger (mounted by WP3);
+// AccountMoveModal transfer / wallet modes are unchanged.
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { dataService } from '../services/dataService';
+import { useLanguage } from '../contexts/LanguageContext';
+import { canonName } from '../shared/accountMoves';
+import { planEntry, partyToMoveAccount, partyLabel, buildPartyGroups, normalizeCnpLines } from '../shared/cnp';
+import type { EntryPlan, PartyGroup } from '../shared/cnp';
+import type { CnpAccount, CnpBooking, CnpNature, CnpPreview, CnpStamp, FinanceParties, PartyRef } from '../types';
+import { CnpLinesEditor, CnpNatureSelector, SearchPicker, PickGroup, CnpDraftLine, cnpDraftToInput, checkCnpDraft, isPickKind, round2, fmtLE, CnpRefusal } from './CnpLinesEditor';
+
+const localToday = () => { const d = new Date(); const p = (n: number) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`; };
+// shared/cnp.js bodies come with WP1; until then (or on any throw) the popup degrades to a message instead of crashing.
+const safe = <T,>(fn: () => T, fallback: T): T => { try { return fn(); } catch { return fallback; } };
+const pkey = (p: PartyRef) => `${p.kind}:${p.id}`;
+const refusalOf = (e: any, isAr: boolean) => (isAr && e && e.errorAr) ? e.errorAr : (e && e.message) || 'Refused';
+const twoDec = (v: number) => Math.abs(Math.round(v * 100) - v * 100) < 1e-6;
+// which side of a party entry: the customer / supplier, and whether money comes in (it pays us) or goes out (we pay it)
+type Side = { party: 'customer' | 'supplier'; dir: 'in' | 'out'; ref: PartyRef };
+const sideOf = (payer: PartyRef | null, receiver: PartyRef | null): Side | null => {
+  if (!payer || !receiver) return null;
+  if ((payer.kind === 'customer' || payer.kind === 'supplier') && receiver.kind === 'money') return { party: payer.kind, dir: 'in', ref: payer };
+  if (payer.kind === 'money' && (receiver.kind === 'customer' || receiver.kind === 'supplier')) return { party: receiver.kind, dir: 'out', ref: receiver };
+  return null;
+};
+
+export interface LedgerEntryModalProps {
+  customers?: any[]; orders?: any[]; suppliers?: any[]; ledgerAccounts?: string[];   // accepted for a drop-in swap of AccountMoveModal; the lists come from the server
+  onClose: () => void;
+  onDone: () => void;
+}
+
+type PreviewState = { status: 'idle' | 'loading' | 'ok' | 'refused'; data?: CnpPreview; refusal?: string };
+
+export const LedgerEntryModal: React.FC<LedgerEntryModalProps> = ({ onClose, onDone }) => {
+  const { language } = useLanguage();
+  const isAr = language === 'ar';
+  const [parties, setParties] = useState<FinanceParties | null>(null);
+  const [accounts, setAccounts] = useState<CnpAccount[] | null>(null);
+  const [loadErr, setLoadErr] = useState<string | null>(null);
+  const [payer, setPayer] = useState<PartyRef | null>(null);
+  const [receiver, setReceiver] = useState<PartyRef | null>(null);
+  const [nature, setNature] = useState<CnpNature | null>(null);
+  const [amount, setAmount] = useState('');
+  const [desc, setDesc] = useState('');
+  const [date, setDate] = useState(localToday());
+  const [lines, setLines] = useState<CnpDraftLine[]>([]);
+  const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [preview, setPreview] = useState<PreviewState>({ status: 'idle' });
+  const previewSeq = useRef(0);
+
+  useEffect(() => {
+    let alive = true;
+    Promise.all([dataService.getFinanceParties(), dataService.getCnpAccounts(false)])
+      .then(([p, a]) => { if (!alive) return; setParties(p || ({} as FinanceParties)); setAccounts(Array.isArray(a && a.accounts) ? a.accounts : []); })
+      .catch((e: any) => { if (alive) setLoadErr(refusalOf(e, isAr)); });
+    return () => { alive = false; };
+  }, []);
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => { if (e.key === 'Escape' && !busy) onClose(); };
+    window.addEventListener('keydown', k);
+    return () => window.removeEventListener('keydown', k);
+  }, [busy, onClose]);
+
+  // ---- payer / receiver pick lists (design 1.4: Customers, Settings accounts, Suppliers, System users) ----
+  const groups: PartyGroup[] = useMemo(() => parties ? safe(() => buildPartyGroups(parties), [] as PartyGroup[]) : [], [parties]);
+  const arOfMoney = useMemo(() => { const m = new Map<string, string>(); ((parties && parties.moneyAccounts) || []).forEach(x => { if (x && x.nameAr) m.set(String(x.id), x.nameAr); }); return m; }, [parties]);
+  const labelOf = (p: PartyRef, ar: boolean) => (ar && p.kind === 'money' && arOfMoney.get(String(p.id))) || safe(() => partyLabel(p, ar), '') || p.name;
+  const byKey = useMemo(() => { const m = new Map<string, PartyRef>(); groups.forEach(g => { (g.parties || []).forEach(p => m.set(pkey(p), p)); (g.subgroups || []).forEach(s => s.parties.forEach(p => m.set(pkey(p), p))); }); return m; }, [groups]);
+  const pickGroups: PickGroup[] = useMemo(() => {
+    const opt = (p: PartyRef) => ({ key: pkey(p), label: labelOf(p, isAr), search: [p.name, labelOf(p, false), labelOf(p, true)].join(' ') });
+    // a group with sub-headings lists its parties only under them (no double rows)
+    return groups.map(g => ({ key: g.key, label: isAr ? g.label.ar : g.label.en, options: (g.subgroups && g.subgroups.length) ? [] : (g.parties || []).map(opt), subgroups: (g.subgroups || []).map(s => ({ key: s.key, label: isAr ? s.label.ar : s.label.en, options: s.parties.map(opt) })) }));
+  }, [groups, isAr, arOfMoney]);
+  const groupLabelOf = (p: PartyRef) => { const g = groups.find(x => (x.parties || []).some(y => pkey(y) === pkey(p)) || (x.subgroups || []).some(s => s.parties.some(y => pkey(y) === pkey(p)))); return g ? (isAr ? g.label.ar : g.label.en) : ''; };
+
+  // ---- the pair ----
+  const plan: EntryPlan | null = useMemo(() => (payer && receiver) ? safe(() => planEntry(payer, receiver), null as EntryPlan | null) : null, [payer, receiver]);
+  const planBroken = !!(payer && receiver && !plan);
+  const cnpOn = !!(plan && plan.ok && plan.cnpAllowed);
+  const side = useMemo(() => sideOf(payer, receiver), [payer, receiver]);
+  const partyEntry = !!(cnpOn && plan!.partySide && side);
+  useEffect(() => { setNature(plan && plan.ok && plan.cnpAllowed ? (plan.defaultNature || null) : null); }, [plan]);   // default per pair (1.5); the user may switch after
+  const amt = Number(amount);
+  const amtOk = Number.isFinite(amt) && amt > 0;
+
+  // ---- CnP accounts offered on this entry. Party entry (A1 / A2): CUSTOM + that party's general wallet + its orders (customer: its
+  // POs; supplier: the orders it has a PO component on) + the customer's project wallets. Orders and projects are not offered where
+  // the server refuses them (paying a customer back: general wallet only; a supplier refund: supplier only). Other entries: CUSTOM,
+  // ORDER, PROJECT for analytics; never a PARTY wallet. ----
+  const pickable = useMemo(() => (accounts || []).filter(a => {
+    if (a.active === false) return false;
+    if (a.kind === 'CUSTOM') return true;
+    if (!partyEntry || !side) return a.kind === 'ORDER' || a.kind === 'PROJECT';
+    const id = String(side.ref.id);
+    if (a.kind === 'PARTY') return a.partyKind === side.party && String(a.partyId || '') === id;
+    if (side.party === 'customer') {
+      const mine = a.customerId ? String(a.customerId) === id : canonName(a.customerName || '') === canonName(side.ref.name);
+      if (!mine || side.dir === 'out') return false;
+      return a.kind === 'ORDER' || a.kind === 'PROJECT';
+    }
+    return a.kind === 'ORDER' && side.dir === 'out' && (a.supplierIds || []).map(String).includes(id);
+  }), [accounts, partyEntry, side]);
+  // lines whose account is no longer offered (the pair changed) are dropped; pick lines follow the entry kind
+  useEffect(() => {
+    if (!accounts) return;
+    setLines(ls => ls.filter(l => !l.cnpId || pickable.some(a => a.id === l.cnpId)).map(l => {
+      const a = pickable.find(x => x.id === l.cnpId);
+      if (partyEntry && a && isPickKind(a.kind) && l.mode !== 'auto') return { ...l, mode: 'auto', value: '' };
+      if ((!partyEntry || (a && !isPickKind(a.kind))) && l.mode === 'auto') return { ...l, mode: 'pct', value: '' };
+      return l;
+    }));
+  }, [pickable, partyEntry]);
+
+  const draftRefusal: CnpRefusal | null = useMemo(() => cnpOn && amtOk ? checkCnpDraft(lines, amt, pickable, partyEntry) : null, [cnpOn, amtOk, lines, amt, pickable, partyEntry]);
+  const incomplete = lines.some(l => !l.cnpId || (l.mode !== 'auto' && l.value === ''));
+  // ordinary entries: the shared line rule (the server checks the same); null while shared/cnp.js is not ready
+  const normalized = useMemo(() => {
+    if (!cnpOn || partyEntry || !amtOk || draftRefusal) return null;
+    return safe(() => normalizeCnpLines(cnpDraftToInput(lines), round2(amt), pickable), null as any);
+  }, [cnpOn, partyEntry, amtOk, draftRefusal, lines, amt, pickable]);
+
+  // ---- A1 / A2 server preview of a party entry (debounced; a stale answer is ignored) ----
+  const previewKey = partyEntry && amtOk && twoDec(amt) && !draftRefusal && !incomplete && nature
+    ? JSON.stringify({ p: payer, r: receiver, a: round2(amt), n: nature, c: cnpDraftToInput(lines) }) : '';
+  useEffect(() => {
+    const seq = ++previewSeq.current;
+    if (!previewKey) { setPreview({ status: 'idle' }); return; }
+    setPreview(p => ({ ...p, status: 'loading' }));
+    const t = setTimeout(() => {
+      dataService.previewCnpEntry({ payer: payer!, receiver: receiver!, amount: round2(amt), nature: nature!, cnp: cnpDraftToInput(lines) })
+        .then(d => { if (seq !== previewSeq.current) return; const dest: any = d && d.destination; if (dest && dest.ok === false) setPreview({ status: 'refused', refusal: isAr ? dest.refusal.ar : dest.refusal.en }); else setPreview({ status: 'ok', data: d }); })
+        .catch((e: any) => { if (seq === previewSeq.current) setPreview({ status: 'refused', refusal: refusalOf(e, isAr) }); });
+    }, 300);
+    return () => clearTimeout(t);
+  }, [previewKey, isAr]);
+  const dest = preview.status === 'ok' && preview.data && preview.data.destination && preview.data.destination.ok ? preview.data.destination : null;
+  const byId = useMemo(() => new Map((accounts || []).map(a => [a.id, a] as [string, CnpAccount])), [accounts]);
+  const autoSummary = useMemo(() => {
+    if (!partyEntry || !dest) return null;
+    const pl = (preview.data && preview.data.lines && preview.data.lines.length ? preview.data.lines : dest.lines) || [];
+    const toPicks = round2(pl.filter(l => isPickKind((byId.get(l.cnpId) || ({} as CnpAccount)).kind)).reduce((s, l) => s + (Number(l.amount) || 0), 0));
+    const all = round2(pl.reduce((s, l) => s + (Number(l.amount) || 0), 0));
+    return { toPicks, unallocated: round2(round2(amt) - all) };
+  }, [partyEntry, dest, preview, byId, amt]);
+
+  const who = side ? labelOf(side.ref, isAr) : '';
+  const bookingLabel = (b: CnpBooking) => {
+    if (b.target === 'ORDER') return `${isAr ? 'أمر الشراء' : 'PO'} ${b.poNumber || b.orderId || ''}`;
+    if (b.target === 'PROJECT') return `${isAr ? 'محفظة المشروع' : 'Project wallet'} ${b.projectName || ''}${who ? ' - ' + who : ''}`;
+    return side && side.party === 'supplier'
+      ? `${isAr ? 'محفظة المورد' : 'Supplier wallet of'} ${who}`
+      : `${isAr ? 'المحفظة العامة لـ' : 'General wallet of'} ${who}`;
+  };
+  const hasOrderPicks = lines.some(l => (byId.get(l.cnpId) || ({} as CnpAccount)).kind === 'ORDER');
+
+  // ---- save ----
+  const book = async (p: EntryPlan, a: number, memo: string, stamp: CnpStamp | undefined) => {
+    if (partyEntry) return dataService.postCnpPartyEntry({ payer: payer!, receiver: receiver!, amount: a, description: memo, nature: nature!, cnp: cnpDraftToInput(lines) });
+    const from = partyToMoveAccount(payer); const to = partyToMoveAccount(receiver);
+    if (!from || !to) throw new Error(isAr ? 'مرفوض: الحساب غير معروف.' : 'Refused: unknown account.');
+    const nowIso = new Date().toISOString();
+    switch (p.action) {
+      case 'moneyTransfer': return dataService.createMoneyTransfer({ fromAccount: from.moneyAccountId!, toAccount: to.moneyAccountId!, amount: a, date, reason: memo });   // D7: no CnP
+      case 'directPayment': return dataService.directPayment({ customerId: from.customerId!, supplierId: to.supplierId!, amount: a, memo, from: p.source! });            // D7: no CnP
+      case 'customerAdvance': return dataService.customerAdvance(from.customerId!, a, memo, undefined, to.moneyAccountId, stamp);
+      case 'customerRefund': return dataService.customerRefund(to.customerId!, a, memo, from.moneyAccountId, stamp);
+      case 'supplierPayment': return dataService.supplierPaymentMove(to.supplierId!, a, memo, from.moneyAccountId, stamp);
+      case 'supplierRefund': return dataService.supplierRefundMove(from.supplierId!, a, memo, to.moneyAccountId, stamp);
+      case 'ledgerCost': return dataService.ledgerMove({ type: 'COST', amount: a, description: memo, fromAccount: from.label, toAccount: to.label, moneyAccount: from.moneyAccountId, date: nowIso }, stamp);
+      case 'ledgerAddition': return dataService.ledgerMove({ type: 'ADDITION', amount: a, description: memo, fromAccount: from.label, toAccount: to.label, moneyAccount: to.moneyAccountId, date: nowIso }, stamp);
+      default: throw new Error(isAr ? 'مرفوض: هذه الحركة غير مسموحة.' : 'Refused: this movement is not allowed.');
+    }
+  };
+  const save = async () => {
+    setErr(null);
+    if (!payer || !receiver) { setErr(isAr ? 'اختر الدافع والمستلم' : 'Choose the payer and the receiver'); return; }
+    if (!plan) { setErr(isAr ? 'لا يمكن تسجيل هذا القيد الآن.' : 'This entry cannot be recorded now.'); return; }
+    if (!plan.ok) { setErr(isAr ? plan.refusal!.ar : plan.refusal!.en); return; }
+    if (!amtOk) { setErr(isAr ? 'أدخل مبلغاً صحيحاً موجباً' : 'Enter a valid positive amount'); return; }
+    if (!twoDec(amt)) { setErr(isAr ? 'المبلغ بحد أقصى منزلتين عشريتين' : 'The amount has at most two decimals'); return; }
+    if (!desc.trim() || (plan.action === 'moneyTransfer' && desc.trim().length < 3)) { setErr(isAr ? 'البيان إلزامي (3 أحرف على الأقل للتحويل)' : 'A description is required (3+ characters for a transfer)'); return; }
+    let stamp: CnpStamp | undefined;
+    if (cnpOn) {
+      if (!nature) { setErr(isAr ? 'اختر مصروف أو إيراد' : 'Choose Expense or Income'); return; }
+      if (draftRefusal) { setErr(isAr ? draftRefusal.ar : draftRefusal.en); return; }
+      if (normalized && !normalized.ok) { setErr(isAr ? normalized.refusal.ar : normalized.refusal.en); return; }
+      if (partyEntry && preview.status === 'refused') { setErr(preview.refusal || (isAr ? 'مرفوض' : 'Refused')); return; }
+      if (partyEntry && preview.status !== 'ok') { setErr(isAr ? 'انتظر معاينة أين تذهب الأموال.' : 'Wait for the preview of where the money goes.'); return; }
+      if (lines.length) stamp = { payer, receiver, nature, cnp: cnpDraftToInput(lines) };
+      else stamp = { payer, receiver, nature, cnp: [] };
+    }
+    setBusy(true);
+    try {
+      await book(plan, round2(amt), desc.trim(), stamp);
+      onDone();
+      onClose();
+    } catch (e: any) {
+      setErr(refusalOf(e, isAr));
+    } finally { setBusy(false); }
+  };
+
+  const saveDisabled = busy || !plan || !plan.ok || !!draftRefusal || (cnpOn && !nature) || (partyEntry && amtOk && preview.status !== 'ok');
+  const partyPicker = (role: 'payer' | 'receiver') => {
+    const v = role === 'payer' ? payer : receiver;
+    return (
+      <SearchPicker testId={`cnp-${role}`} label={role === 'payer' ? (isAr ? 'الدافع' : 'Payer') : (isAr ? 'المستلم' : 'Receiver')}
+        valueLabel={v ? labelOf(v, isAr) : null} valueSub={v ? groupLabelOf(v) : undefined}
+        placeholder={isAr ? 'اختر: عميل، خزينة أو بنك، حساب أستاذ، مورد، مستخدم...' : 'Choose: customer, cash box or bank, ledger account, supplier, user...'}
+        searchPlaceholder={isAr ? 'بحث بأي جزء من الاسم...' : 'Search any part of the name...'}
+        groups={pickGroups} disabled={!parties}
+        onPick={k => { const p = byKey.get(k) || null; role === 'payer' ? setPayer(p) : setReceiver(p); setErr(null); }} />
+    );
+  };
+  const cnpNote = partyEntry
+    ? (side!.party === 'customer'
+      ? (isAr ? 'اختر أوامر هذا العميل لتسديدها (الأقدم أولاً)، أو محفظة مشروع، أو المحفظة العامة. بدون أمر ولا مشروع تذهب الأموال إلى المحفظة العامة للعميل.'
+              : 'Pick this customer\'s orders to pay them (oldest first), a project wallet, or the general wallet. With no order and no project the money goes to the customer\'s general wallet.')
+      : (isAr ? 'اختر أوامر هذا المورد لتسديدها (الأقدم أولاً)، أو المورد فقط. بدون أمر تذهب الأموال إلى محفظة المورد.'
+              : 'Pick this supplier\'s orders to pay them (oldest first), or the supplier only. With no order the money goes to the supplier\'s wallet.'))
+    : (isAr ? 'حسابات التكلفة والربح للتحليل فقط؛ لا تسدد أمر شراء ولا تحرك محفظة.' : 'CnP is for analysis only; it does not pay a PO or move a wallet.');
+
+  return (
+    <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-md z-[220] flex items-center justify-center p-4" dir={isAr ? 'rtl' : 'ltr'} data-testid="ledger-entry-modal" role="dialog" aria-modal="true" aria-labelledby="cnp-entry-title">
+      <div className="bg-white rounded-[2rem] shadow-2xl w-full max-w-3xl p-6 sm:p-8 border border-slate-100 max-h-[92vh] overflow-y-auto">
+        <h3 id="cnp-entry-title" className="text-lg font-black text-slate-800 mb-1">{isAr ? 'إضافة قيد' : 'Add entry'}</h3>
+        <p className="text-[11px] font-bold text-slate-500 mb-4">{isAr
+          ? 'القيد = مبلغ + دافع + مستلم (عملاء، حسابات الإعدادات: الخزائن والبنوك وحسابات الأستاذ، موردون، مستخدمو النظام). المبالغ بالجنيه المصري.'
+          : 'An entry = amount + payer + receiver (customers, Settings accounts: cash boxes, banks and ledger accounts, suppliers, system users). Amounts in L.E.'}</p>
+        {loadErr && <div data-testid="cnp-load-error" className="mb-3 p-3 bg-rose-50 text-rose-600 rounded-xl text-xs font-bold border border-rose-100">{loadErr}</div>}
+        {err && <div data-testid="cnp-error" role="alert" className="mb-3 p-3 bg-rose-50 text-rose-600 rounded-xl text-xs font-bold border border-rose-100">{err}</div>}
+        {cnpOn && (
+          <div className="mb-4">
+            <CnpNatureSelector value={nature} onChange={n => setNature(n)} />
+          </div>
+        )}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          {partyPicker('payer')}
+          {partyPicker('receiver')}
+        </div>
+        {payer && receiver && (
+          <div data-testid="cnp-effect" data-ok={plan && plan.ok ? '1' : '0'} className={`mt-3 p-3 rounded-xl text-[11px] font-bold border ${plan && plan.ok ? 'bg-blue-50 text-blue-800 border-blue-100' : 'bg-rose-50 text-rose-700 border-rose-100'}`}>
+            {planBroken ? (isAr ? 'قواعد القيد غير متاحة بعد.' : 'The entry rules are not available yet.') : plan!.ok ? (isAr ? plan!.effect!.ar : plan!.effect!.en) : (isAr ? plan!.refusal!.ar : plan!.refusal!.en)}
+          </div>
+        )}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mt-4">
+          <div className="space-y-1.5">
+            <label htmlFor="cnp-amount" className="text-[10px] font-black text-slate-500 uppercase tracking-widest">{isAr ? 'المبلغ (ج.م)' : 'Amount (L.E.)'}</label>
+            <input id="cnp-amount" data-testid="cnp-amount" type="number" step="0.01" min="0" inputMode="decimal" value={amount} onChange={e => setAmount(e.target.value)} className="w-full p-3 border rounded-xl font-black text-lg" placeholder="0.00" />
+          </div>
+          {plan && plan.ok && plan.action === 'moneyTransfer' && (
+            <div className="space-y-1.5">
+              <label htmlFor="cnp-date" className="text-[10px] font-black text-slate-500 uppercase tracking-widest">{isAr ? 'التاريخ' : 'Date'}</label>
+              <input id="cnp-date" data-testid="cnp-date" type="date" value={date} max={localToday()} onChange={e => setDate(e.target.value)} className="w-full p-3 border rounded-xl font-bold" />
+            </div>
+          )}
+        </div>
+        <div className="space-y-1.5 mt-4">
+          <label htmlFor="cnp-description" className="text-[10px] font-black text-slate-500 uppercase tracking-widest">{isAr ? 'البيان / السبب' : 'Description / reason'}</label>
+          <input id="cnp-description" data-testid="cnp-description" value={desc} onChange={e => setDesc(e.target.value)} className="w-full p-3 border rounded-xl text-sm font-bold" />
+        </div>
+        {cnpOn && (
+          <CnpLinesEditor lines={lines} onChange={setLines} accounts={pickable} allAccounts={accounts || []} amount={amtOk ? amt : 0} nature={nature}
+            partyEntry={partyEntry} autoSummary={autoSummary} note={cnpNote} />
+        )}
+        {partyEntry && amtOk && (
+          <div data-testid="cnp-destination" data-status={preview.status} className="mt-3 p-3 rounded-xl border border-indigo-100 bg-indigo-50/60 text-[11px] font-bold text-indigo-900 space-y-1" aria-live="polite">
+            <div className="text-[10px] font-black uppercase tracking-widest text-indigo-500">{isAr ? 'أين تذهب الأموال' : 'Where the money goes'}</div>
+            {dest && dest.bookings.map((b, i) => {
+              const f = b.target === 'ORDER' ? (dest.fills || []).find(x => x.orderId === b.orderId) : undefined;
+              const st = f ? (f.closed ? 'CLOSED' : 'PARTIAL') : '';
+              const rest = b.target === 'WALLET' && hasOrderPicks;
+              return (
+                <div key={i} data-testid="cnp-destination-row" data-target={b.target} data-order-id={b.orderId || undefined} data-state={st || undefined} className="flex justify-between gap-2">
+                  <span>{bookingLabel(b)}
+                    {f ? <span data-testid="cnp-destination-state" className="ms-1 text-[10px] opacity-75">({st === 'CLOSED' ? (isAr ? 'يُسدَّد بالكامل' : 'fully paid, closed') : (isAr ? `جزئي: ${fmtLE(f.amount)} من ${fmtLE(f.due)}` : `partial: ${fmtLE(f.amount)} of ${fmtLE(f.due)}`)})</span> : null}
+                    {rest ? <span data-testid="cnp-destination-rest" className="ms-1 text-[10px] opacity-75">({isAr ? 'الباقي بعد تسديد الأوامر' : 'the rest after the orders'})</span> : null}
+                  </span>
+                  <span className="font-black">{fmtLE(b.amount)} {isAr ? 'ج.م' : 'L.E.'}</span>
+                </div>
+              );
+            })}
+            {dest && (dest.fills || []).filter(f => f.skipped === 'PAID').map(f => (
+              <div key={`s${f.orderId}`} data-testid="cnp-destination-row" data-target="SKIPPED" data-order-id={f.orderId} className="flex justify-between gap-2 text-indigo-500">
+                <span>{isAr ? 'أمر الشراء' : 'PO'} {f.poNumber || f.orderId} <span className="text-[10px]">({isAr ? 'مسدد بالكامل من قبل، تم تخطيه' : 'already fully paid, skipped'})</span></span>
+                <span className="font-black">0.00 {isAr ? 'ج.م' : 'L.E.'}</span>
+              </div>
+            ))}
+            {dest && dest.effect && <div data-testid="cnp-destination-effect" className="text-[10px] text-indigo-700">{isAr ? dest.effect.ar : dest.effect.en}</div>}
+            {dest && dest.warning && <div data-testid="cnp-destination-warning" role="status" className="p-2 rounded-lg bg-amber-50 border border-amber-200 text-amber-800">{isAr ? dest.warning.ar : dest.warning.en}</div>}
+            {preview.status === 'refused' && <div data-testid="cnp-destination-refusal" className="text-rose-700">{preview.refusal}</div>}
+            {preview.status === 'loading' && <div data-testid="cnp-destination-loading" className="text-indigo-500">{isAr ? 'جارٍ حساب المعاينة...' : 'Working out the preview...'}</div>}
+            {preview.status === 'idle' && <div data-testid="cnp-destination-pending" className="text-indigo-500">{draftRefusal ? (isAr ? draftRefusal.ar : draftRefusal.en) : (isAr ? 'أكمل المبلغ والسطور لعرض المعاينة.' : 'Complete the amount and the lines to see the preview.')}</div>}
+          </div>
+        )}
+        <div className="mt-6 flex gap-3">
+          <button type="button" data-testid="cnp-cancel" onClick={onClose} className="flex-1 py-3 bg-slate-100 text-slate-500 font-black rounded-xl uppercase text-[10px]">{isAr ? 'إغلاق' : 'Close'}</button>
+          <button type="button" data-testid="cnp-save" disabled={saveDisabled} onClick={save} className="flex-[2] py-3 bg-slate-900 text-white rounded-xl font-black text-[10px] uppercase disabled:opacity-40">{busy ? '...' : (isAr ? 'تسجيل' : 'Record')}</button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export default LedgerEntryModal;
