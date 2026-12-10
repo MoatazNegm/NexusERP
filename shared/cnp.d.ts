@@ -65,7 +65,14 @@ export declare const planEntry: (payer: PartyRef | null | undefined, receiver: P
 export declare const partyToMoveAccount: (p: PartyRef | null | undefined) => MoveAccount | null;
 export declare const partyLabel: (p: PartyRef | null | undefined, isAr?: boolean) => string;
 export declare const buildPartyGroups: (parties: { customers?: { id: string; name: string }[]; suppliers?: { id: string; name: string }[]; users?: { id: string; username: string; name: string }[]; moneyAccounts?: { id: string; name: string; nameAr?: string; kind?: string }[]; ledgerAccounts?: string[] } | null | undefined) => PartyGroup[];
-export declare const cnpOfEntry: (row: any, ordersById: Map<string, any> | Record<string, any>) => CnpOfEntry;
+export declare const cnpOfEntry: (row: any, ordersById: Map<string, any> | Record<string, any>, opsRow?: any) => CnpOfEntry;
 export declare const defaultNatureOfEvent: (opsRow: any) => CnpNature;
 export declare const computeCnpPositions: (db: any, opts: { from?: string; to?: string; tzMin?: number; asoLeftOut?: string[] | Set<string>; includeInactive?: boolean }) => CnpPositions;
 export declare const cnpEntriesOf: (db: any, opts: { from?: string; to?: string; tzMin?: number; cnpId: string; asoLeftOut?: string[] | Set<string> }) => CnpEntryRow[];
+// WP1 helpers (additive)
+export declare const orderCnpId: (orderId: string) => string;
+export declare const projectCnpId: (customerId: string, project: string) => string;
+export declare const partyCnpId: (kind: 'customer' | 'supplier', id: string) => string;
+export declare const cnpNameRefusal: (name: any, nameAr: any, others: CnpAccount[]) => Refusal | null;
+export declare const partyStoredLabel: (p: PartyRef | null | undefined) => string;
+export declare const partySideOf: (payer: PartyRef | null | undefined, receiver: PartyRef | null | undefined) => { party: 'customer' | 'supplier'; dir: 'in' | 'out'; ref: PartyRef; money: PartyRef } | null;
