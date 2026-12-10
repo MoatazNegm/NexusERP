@@ -180,8 +180,10 @@ export const TreasuryBankView: React.FC<{ refreshKey?: number; companyName?: str
     emptyText: isAr ? 'لا توجد حركات' : 'No movements'
   });
   const printList = () => printReport(meta(), [listTable()]);
-  const excelList = () => exportReportExcel(`treasury_bank_${fileStamp(rangeText)}`, meta(), [listTable(), ...(data?.accounts || []).filter(a => a.movementCount).map(accTable)]);
+  const excelList = () => exportReportExcel(`treasury_bank_${fileStamp(rangeText)}.xlsx`, meta(), [listTable(), ...(data?.accounts || []).filter(a => a.movementCount).map(accTable)]);
   const printAccount = (a: TrAccount) => printReport(meta(accName(a)), [accTable(a)]);
+  // r52-xls: the per-account Excel next to the per-account Print: the same statement table, the same range
+  const excelAccount = (a: TrAccount) => exportReportExcel(`treasury_account_${fileStamp(accName(a))}_${fileStamp(rangeText)}.xlsx`, meta(accName(a)), [accTable(a)]);
 
   const submitTransfer = async () => {
     setTfMsg(null);
@@ -229,7 +231,7 @@ export const TreasuryBankView: React.FC<{ refreshKey?: number; companyName?: str
                   <td className="p-3 text-end" data-testid={`tb-open-${a.id}`}>{money(a.openingBalance)}</td><td className="p-3 text-end" data-testid={`tb-in-${a.id}`}>{money(a.entered)}</td>
                   <td className="p-3 text-end" data-testid={`tb-out-${a.id}`}>{money(a.paid)}</td><td className="p-3 text-end font-black" data-testid={`tb-close-${a.id}`}>{money(a.closingBalance)}</td>
                   <td className="p-3 text-end">{a.movementCount}</td>
-                  <td className="p-3"><button data-testid={`tb-print-${a.id}`} onClick={e => { e.stopPropagation(); printAccount(a); }} className={`${btn} bg-slate-900 text-white`}><i className="fa-solid fa-print"></i></button></td>
+                  <td className="p-3 whitespace-nowrap"><button data-testid={`tb-print-${a.id}`} onClick={e => { e.stopPropagation(); printAccount(a); }} className={`${btn} bg-slate-900 text-white`}><i className="fa-solid fa-print"></i></button> <button data-testid={`tb-excel-${a.id}`} title="Excel" aria-label={isAr ? 'تصدير كشف الحساب إلى Excel' : 'Export this account to Excel'} onClick={e => { e.stopPropagation(); excelAccount(a); }} className={`${btn} bg-emerald-600 text-white`}><i className="fa-solid fa-file-excel"></i></button></td>
                 </tr>
                 {open === a.id && (
                   <tr><td colSpan={8} className="p-3 bg-slate-50">

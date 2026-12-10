@@ -729,7 +729,7 @@ const App: React.FC = () => {
       case 'shipment': return <ShipmentModule config={config} refreshKey={refreshKey} currentUser={currentUser} />;
       case 'suppliers': return <SupplierModule currentUser={currentUser} userRoles={effectiveRoles} refreshKey={refreshKey} config={config} />;
       case 'crm': return <CRMModule refreshKey={refreshKey} currentUser={currentUser} />;
-      case 'reporting': return <ProfitabilityReport orders={orders} config={config} />;
+      case 'reporting': return <ProfitabilityReport orders={orders} config={config} printedBy={currentUser?.username} />;
       case 'accountStatus': return <LanguageProvider pageId="finance"><div className="p-4 md:p-8 max-w-[1600px] mx-auto" data-testid="mgmt-account-status"><AccountStatusView refreshKey={refreshKey} companyName={config.settings.companyName} printedBy={currentUser?.username} /></div></LanguageProvider>;
       case 'systemLogs': return <SystemLogs refreshKey={refreshKey} />;
       case 'govEInvoice': return <GovEInvoiceModule refreshKey={refreshKey} currentUser={currentUser} />;

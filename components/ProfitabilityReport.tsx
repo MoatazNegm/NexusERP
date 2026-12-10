@@ -7,16 +7,18 @@ import { orderFxRate, isBlanketRootOrder, blanketRootOf, isInternalStockOrder, i
 import { countsAsReportCost, isUnboughtComponent } from '../shared/reportCost';
 import { STATUS_CONFIG, getDynamicOrderStatusStyle } from '../constants';
 import { dataService } from '../services/dataService';
+import { exportReportExcel, ReportMeta, ReportTable, fileStamp, Cell } from '../utils/reportExport';
 
 interface ProfitabilityReportProps {
   orders: CustomerOrder[];
   config: AppConfig;
+  printedBy?: string;
 }
 
 type Period = 'this_year' | 'last_year' | 'last_12_months' | 'all_time';
 type MainTab = 'audit' | 'analysis' | 'supplier';
 
-export const ProfitabilityReport: React.FC<ProfitabilityReportProps> = ({ orders, config }) => {
+export const ProfitabilityReport: React.FC<ProfitabilityReportProps> = ({ orders, config, printedBy }) => {
   const [activeTab, setActiveTab] = useState<MainTab>('audit');
 
   // Tab 1 (Audit) State
@@ -261,6 +263,48 @@ export const ProfitabilityReport: React.FC<ProfitabilityReportProps> = ({ orders
     : 0;
 
   // --- RENDERING HELPERS ---
+  // r52-xls (user order 2026-12-10): Excel next to 'Export Report' (the page print): the tables of the open tab, the same rows, order and
+  // totals as shown, numbers as numbers, English labels like the rest of this report. No figure is computed here beyond what the screen shows.
+  const r1 = (n: number) => Math.round((Number(n) || 0) * 10) / 10;
+  const excelMeta = (title: string, lines?: string[], account?: string): ReportMeta => ({ company: config.settings.companyName || 'Nexus ERP', title, account, printedBy: printedBy || '', isAr: false, lines });
+  const auditExcelTables = (): ReportTable[] => [
+    { label: 'Active Pipeline (Projected Margins)', data: activeAuditData, totals: auditActiveTotals, sheetName: 'Active Pipeline' },
+    { label: 'Realized Performance (Fulfilled Archive)', data: fulfilledAuditData, totals: auditFulfilledTotals, sheetName: 'Realized Performance' }
+  ].map(sec => ({
+    heading: sec.label, sheetName: sec.sheetName,
+    columns: [{ label: 'PO Identifier' }, { label: 'Customer' }, { label: 'Currency' }, { label: 'Conversion rate', align: 'end' as const, money: false }, { label: `Revenue (${DEFAULT_CURRENCY})`, align: 'end' as const }, { label: 'Revenue (order currency)', align: 'end' as const }, { label: `Cost (${DEFAULT_CURRENCY})`, align: 'end' as const }, { label: `Margin (${DEFAULT_CURRENCY})`, align: 'end' as const }, { label: 'Sales %', align: 'end' as const, money: false }, { label: 'Markup %', align: 'end' as const, money: false }, { label: 'Cost status' }, { label: 'Status' }],
+    rows: sec.data.map(d => [d.internalOrderNumber, d.customerName, d.currency, d.conversionRate, d.revenue, d.revenueOrderCurrency, d.cost, d.marginAmt, r1(d.marginPctOnSales), r1(d.markupPct), d.hasPendingCosts ? 'Pending' : '', getDynamicOrderStatusStyle(d._originalOrder, config).label] as Cell[]),
+    footer: [[`Section Totals (${DEFAULT_CURRENCY})`, '', '', '', sec.totals.revenueLE || 0, '', sec.totals.costInOrderCurrency || 0, sec.totals.margin, '', '', Object.entries(sec.totals.revenueByCurrency || {}).filter(([cur]) => cur !== DEFAULT_CURRENCY).map(([cur, val]) => `${cur}: ${val.toLocaleString()}`).join(' • '), '']] as Cell[][],
+    emptyText: 'No orders'
+  }));
+  const analysisExcelTable = (): ReportTable => ({
+    heading: 'Period Transactions Ledger', sheetName: 'Period Transactions',
+    columns: [{ label: 'PO Identifier' }, { label: 'Customer' }, { label: 'Currency' }, { label: 'Conversion rate', align: 'end', money: false }, { label: `Revenue Excl Tax (${DEFAULT_CURRENCY})`, align: 'end' }, { label: 'Revenue (order currency)', align: 'end' }, { label: `Cost Excl Tax (${DEFAULT_CURRENCY})`, align: 'end' }, { label: `Net Profit (${DEFAULT_CURRENCY})`, align: 'end' }, { label: 'Margin %', align: 'end', money: false }, { label: 'Status' }],
+    rows: analysisOrdersFiltered.map(o => { const m = calculateAnalysisMetrics(o); return [o.internalOrderNumber, o.customerName, m.currency, m.conversionRate, m.revenueExclTax, m.revenueOrderCurrency, m.totalCostNet, m.netProfit, r1(m.revenueExclTax > 0 ? (m.netProfit / m.revenueExclTax) * 100 : 0), getDynamicOrderStatusStyle(o, config).label] as Cell[]; }),
+    footer: [[`Totals (${DEFAULT_CURRENCY})`, '', '', '', analysisTotals.revenueLE || 0, '', analysisTotals.costInOrderCurrency || 0, analysisTotals.profit, '', '']],
+    emptyText: 'No orders in this period'
+  });
+  const supplierExcelTables = (): ReportTable[] => {
+    const l = supplierLedger || {};
+    const sum: ReportTable = { heading: 'Summary', sheetName: 'Summary', columns: [{ label: 'Figure' }, { label: `Value (${DEFAULT_CURRENCY})`, align: 'end' }],
+      rows: [['Total Ordered', l.totalCommitted || 0], ['Total Received Value', l.totalDelivered || 0], ['Paid to Supplier', l.totalPaid || 0], ['Received Balance', (l.totalPaid || 0) - (l.totalDelivered || 0)], ['Future Expected', l.pendingObligations || 0], ['Overall Balance', (l.totalCommitted || 0) - (l.totalPaid || 0)]] };
+    const pays: ReportTable = { heading: 'Payment History', sheetName: 'Payment History', columns: [{ label: 'Date' }, { label: 'Amount', align: 'end' }, { label: 'Memo' }, { label: 'Recorded By' }],
+      rows: (l.payments || []).map((p: any) => [String(p.date || '').slice(0, 10), p.amount, plainText(p.memo) || '-', plainText(p.user) || '-'] as Cell[]), emptyText: 'No payments' };
+    const allocs: ReportTable = { heading: 'FIFO Allocation Breakdown', sheetName: 'FIFO Allocations', columns: [{ label: 'Payment date' }, { label: 'Order#' }, { label: 'Item' }, { label: `Allocated (${DEFAULT_CURRENCY})`, align: 'end' }],
+      rows: (l.payments || []).flatMap((p: any) => (p.allocations || []).map((a: any) => [String(p.date || '').slice(0, 10), plainText(a.orderNumber) || plainText(a.componentNumber) || '-', plainText(a.description) || '-', a.allocatedAmount || 0] as Cell[])), emptyText: 'No allocations' };
+    const comps: ReportTable = { heading: 'Component Orders (FIFO)', sheetName: 'Component Orders', columns: [{ label: 'Order#' }, { label: 'PO#' }, { label: 'Items Desc.' }, { label: 'Qty', align: 'end', money: false }, { label: 'Price', align: 'end' }, { label: 'Total Price', align: 'end' }, { label: 'Received Qty', align: 'end', money: false }, { label: 'Received Val', align: 'end' }, { label: 'Paid/Allocated', align: 'end' }, { label: 'Status' }],
+      rows: (l.components || []).map((c: any) => [plainText(c.orderNumber) || '-', plainText(c.poNumber) || '-', plainText(c.description), Number(c.quantity) || 0, c.unitCost || 0, c.totalCost || 0, Number(c.receivedQty) || 0, c.deliveredValue || 0, c.allocatedPayments || 0, plainText(c.status)] as Cell[]), emptyText: 'No component orders' };
+    return [sum, pays, allocs, comps];
+  };
+  const supplierScopeText = () => selectedSupplierIds.includes('all') ? 'ALL SUPPLIERS' : (suppliers.filter(s => selectedSupplierIds.includes(s.id)).map(s => s.name).join(', ') || 'Selected Suppliers');
+  const excelReport = () => {
+    if (activeTab === 'audit') exportReportExcel(`financial-audit_${fileStamp(new Date().toISOString().slice(0, 10))}.xlsx`, excelMeta('Financial Audit'), auditExcelTables());
+    else if (activeTab === 'analysis') {
+      const per = ({ this_year: 'This Year', last_year: 'Last Year', last_12_months: 'Rolling 12M', all_time: 'All Time' } as Record<string, string>)[selectedPeriod] || selectedPeriod;
+      const cust = selectedCustomerId === 'all' ? 'Global Portfolio' : (customers.find(c => c.id === selectedCustomerId)?.name || selectedCustomerId);
+      exportReportExcel(`customer-performance_${fileStamp(cust)}_${fileStamp(per)}.xlsx`, { ...excelMeta('Customer Performance', undefined, cust), range: per }, [analysisExcelTable()]);
+    } else exportReportExcel(`supplier-performance_${fileStamp(supplierScopeText())}.xlsx`, excelMeta('Supplier Performance', undefined, supplierScopeText()), supplierExcelTables());
+  };
   const togglePrint = (active: boolean) => {
     setIsPrintPreview(active);
     if (active) {
@@ -286,12 +330,20 @@ export const ProfitabilityReport: React.FC<ProfitabilityReportProps> = ({ orders
             <i className="fa-solid fa-truck-field mr-2"></i> Supplier Performance
           </button>
         </div>
+        <div className="flex flex-wrap items-center gap-3">
+        <button
+          onClick={excelReport} data-testid="prof-excel" disabled={activeTab === 'supplier' && (!supplierLedger || spLoading)}
+          className="px-6 py-3 bg-emerald-600 text-white rounded-2xl text-[10px] font-black uppercase tracking-widest hover:bg-emerald-700 transition-all shadow-sm flex items-center gap-2 disabled:opacity-40"
+        >
+          <i className="fa-solid fa-file-excel"></i> Excel
+        </button>
         <button
           onClick={() => togglePrint(!isPrintPreview)}
           className="px-6 py-3 bg-white border border-slate-200 text-slate-900 rounded-2xl text-[10px] font-black uppercase tracking-widest hover:bg-slate-50 transition-all shadow-sm flex items-center gap-2"
         >
           <i className="fa-solid fa-file-pdf"></i> {isPrintPreview ? 'Exit Preview' : 'Export Report'}
         </button>
+        </div>
       </div>
 
       {activeTab === 'audit' && (
@@ -657,7 +709,7 @@ export const ProfitabilityReport: React.FC<ProfitabilityReportProps> = ({ orders
                         {supplierLedger.payments.map((p: any) => (
                           <React.Fragment key={p.id}>
                             <tr className="hover:bg-slate-50/50 transition-colors cursor-pointer" onClick={() => setExpandedPaymentId(expandedPaymentId === p.id ? null : p.id)}>
-                              <td className="px-8 py-4 text-xs font-bold text-slate-600">{new Date(p.date).toLocaleDateString()}</td>
+                              <td className="px-8 py-4 text-xs font-bold text-slate-600">{String(p.date || '').slice(0, 10)}</td>
                               <td className="px-8 py-4 text-right font-black text-slate-800">{p.amount.toLocaleString(undefined, {minimumFractionDigits:2})}</td>
                               <td className="px-8 py-4 text-xs font-medium text-slate-500">{plainText(p.memo) || '-'}</td>
                               <td className="px-8 py-4 text-xs font-bold text-slate-500">{plainText(p.user) || '-'}</td>

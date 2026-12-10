@@ -131,9 +131,11 @@ export const reportAoa = (meta: ReportMeta, tb: ReportTable): Cell[][] => {
   aoa.push([]);
   if (tb.heading) aoa.push([tb.heading]);
   aoa.push(tb.columns.map(c => c.label));
-  if (tb.rows.length) tb.rows.forEach(r => aoa.push(tb.columns.map((_, i) => r[i] ?? '')));
+  // Money cells stay numeric cells but are rounded to 2 decimals, like the screen and the printed page (fmtMoney); money: false columns keep the raw number.
+  const cellOf = (r: Cell[], i: number): Cell => { const v = r[i] ?? ''; return (typeof v === 'number' && tb.columns[i].money !== false && Number.isFinite(v)) ? Math.round((v + Number.EPSILON) * 100) / 100 : v; };
+  if (tb.rows.length) tb.rows.forEach(r => aoa.push(tb.columns.map((_, i) => cellOf(r, i))));
   else aoa.push([tb.emptyText || t.none]);
-  (tb.footer || []).forEach(r => aoa.push(tb.columns.map((_, i) => r[i] ?? '')));
+  (tb.footer || []).forEach(r => aoa.push(tb.columns.map((_, i) => cellOf(r, i))));
   return aoa;
 };
 

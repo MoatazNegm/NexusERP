@@ -1,0 +1,119 @@
+[
+  {
+    "step_number": "1",
+    "description": "[FB3200 treasury per-account Excel (English)] Area: Finance > Treasury & Bank (list and per-account rows), Profitability screen (Financial Audit, Customer Performance, Supplier Performance tabs) and the existing print+Excel views (Ledger, Operations log, Account Status, CnP positions, customer and supplier statements). Version: v1.0001321 or later (order: every finance view or tab that shows a Print button also shows an Excel button exporting the rows shown; found gaps: the per-account Print in Treasury & Bank had no Excel, the Profitability screen had only 'Export Report' (page print); the Treasury & Bank list Excel downloaded without the .xlsx ending). Common data: a private test copy or the headless harness (scripts/xls-harness: made-up data only, loopback only, no Turso, no Dropbox, no mail, no secrets). Made-up accounts: cash box 'Main cash box' (opening 1,000.00, 3 movements: +500.50 'Cash sale' 2026-12-02, -100.25 'Stationery' 2026-12-04, -100.00 'Taxi' 2026-12-06), bank 'Made Up Bank' (opening 5,000.00, no movements), closed bank 'Second Bank' (1 movement +2,500.00 2026-12-05). Made-up orders MU-001..MU-004 (customers 'Made Up Co', 'Other Made Up'; MU-003 in EUR at rate 50 with one part not yet bought), made-up suppliers 'Made Up Supplier' / 'Second Supplier' with two payments (700.50, 3,299.75) and two component orders. Users (x-user header, made-up): mu_fin (finance), mu_mgmt (management), mu_adm (admin), mu_sales (sales). Run the automated form of these steps with: PLAYWRIGHT_BROWSERS_PATH=/home/qlean/pw/browsers /home/qlean/pw/venv/bin/python -I scripts/xls-harness/run.py (after serving scripts/xls-harness on 127.0.0.1:8201); expected TOTAL 65 PASS 65 FAIL 0. As mu_fin open Finance > Treasury & Bank (English), range 2026-12-01 to 2026-12-31 (the month the screen opens on). In the row 'Main cash box' click the Excel icon button that sits next to the Print icon button (data-testid tb-excel-<account id>). Open the downloaded file. Open the row to read the movements on screen.",
+    "success_symptom": "A file treasury_account_Main_cash_box_2026-12-01_2026-12-31.xlsx downloads. Sheet 'Statement Main cash box': lines company, 'Treasury & Bank', Account: Main cash box, Range 2026-12-01 → 2026-12-31, Printed by mu_fin; header row Date / Description / In / Out / Balance; row 1 'Opening balance' 1000; then the 3 movements exactly as on screen (dates 2026-12-02/04/06, in 500.5, out 100.25 and 100, balances 1500.5, 1400.25, 1300.25); Total row In 500.5, Out 200.25, Balance 1300.25. Money cells are numbers (not text). The same rows as the Print page of that account. Before the fix: no Excel button in the row.",
+    "points": 1,
+    "record": [
+      "status"
+    ]
+  },
+  {
+    "step_number": "2",
+    "description": "[FB3201 treasury per-account Excel (Arabic, right-to-left)] Switch the screen to Arabic. Click the Excel icon button of the row 'الخزينة الرئيسية' (and of 'بنك وهمي'). Open the files.",
+    "success_symptom": "Files treasury_account_<Arabic name>_2026-12-01_2026-12-31.xlsx download (the Arabic name stays in the file name). The workbook opens right-to-left; the header lines are in Arabic (الحساب, الفترة, طبع بواسطة), the column headers are التاريخ / البيان / وارد / منصرف / الرصيد, the total row says الإجمالي, the empty bank has only the opening row. The button has the Arabic hint 'تصدير كشف الحساب إلى Excel'. Numbers are numbers.",
+    "points": 1,
+    "record": [
+      "status"
+    ]
+  },
+  {
+    "step_number": "3",
+    "description": "[FB3202 treasury account without movements and a closed account] Click the Excel icon button of 'Made Up Bank' (no movements in the range) and of the closed 'Second Bank'.",
+    "success_symptom": "Made Up Bank: file with the opening row 5000, the Total row 0 / 0 / 5000 and no movement rows (the opening row is always exported). Second Bank (closed, shown with '(closed)' in the list): file with opening 0, one movement +2500 on 2026-12-05, Total 2500 / 0 / 2500. No error, no empty download.",
+    "points": 1,
+    "record": [
+      "status"
+    ]
+  },
+  {
+    "step_number": "4",
+    "description": "[FB3203 treasury range respected (applied range only)] Change From to 2026-12-03 and To to 2026-12-06 but do NOT press Apply; click the Excel icon of 'Main cash box'. Then press Apply, wait for the figures, click the Excel icon again.",
+    "success_symptom": "First file still carries the applied range 2026-12-01 → 2026-12-31 (the typed but unapplied dates are not used, same as the screen and Print). Second file: file name ends _2026-12-03_2026-12-06.xlsx, header Range 2026-12-03 → 2026-12-06, the opening row is the balance at 2026-12-03, only the movements in that range, same as the screen after Apply.",
+    "points": 1,
+    "record": [
+      "status"
+    ]
+  },
+  {
+    "step_number": "5",
+    "description": "[FB3204 treasury list Excel (regression + file ending)] Click the existing list Excel button (data-testid tb-excel) of Treasury & Bank.",
+    "success_symptom": "File treasury_bank_2026-12-01_2026-12-31.xlsx (now with the .xlsx ending; before the fix the browser saved it without an ending). Sheets: 'Money accounts' (all rows and the two total lines as printed) plus one statement sheet for each account that has movements (Main cash box, Second Bank): 3 sheets. Rows equal the on-screen table.",
+    "points": 1,
+    "record": [
+      "status"
+    ]
+  },
+  {
+    "step_number": "6",
+    "description": "[FB3205 profitability Financial Audit Excel] As mu_mgmt open Profitability > Financial Audit. Click the new green Excel button beside 'Export Report'.",
+    "success_symptom": "File financial-audit_<today>.xlsx with two sheets 'Active Pipeline' (MU-001, MU-004) and 'Realized Performance' (MU-002, MU-003). Columns PO Identifier / Customer / Currency / Conversion rate / Revenue (L.E.) / Revenue (order currency) / Cost / Margin / Sales % / Markup % / Cost status / Status. Revenue, cost, margin and markup of every row equal the figures on screen (MU-001: revenue 3000, cost 600, margin 2400, markup 400.0; MU-002: revenue 5001, cost 1800.5); the 'Section Totals' line follows each list; revenue/cost/margin cells are numbers rounded to 2 decimals like the screen (no 11617.879500000001 style noise). Before: only 'Export Report' (page print).",
+    "points": 1,
+    "record": [
+      "status"
+    ]
+  },
+  {
+    "step_number": "7",
+    "description": "[FB3206 profitability foreign currency and pending cost] In the Excel of FB3205 read the row of MU-003 (EUR, rate 50, one part not yet bought).",
+    "success_symptom": "MU-003: Currency EUR, Conversion rate 50, Revenue (L.E.) 20000, Revenue (order currency) 400, Cost 0 (an unbought part is no cost), Cost status 'Pending' (the screen shows the 'Pending' mark). The Section Totals line of 'Realized Performance' gives the EUR amount of the non-L.E. orders in its note cell like the screen.",
+    "points": 1,
+    "record": [
+      "status"
+    ]
+  },
+  {
+    "step_number": "8",
+    "description": "[FB3207 profitability Customer Performance Excel with filters] Open the Customer Performance tab (This Year, Global Portfolio): click Excel. Then choose the customer 'Other Made Up' and click Excel again.",
+    "success_symptom": "First file customer-performance_Global_Portfolio_This_Year.xlsx: sheet 'Period Transactions' with exactly the rows listed on screen in the same order (MU-001, MU-002, MU-003, MU-004: all dated in 2026), Revenue Excl Tax / Cost Excl Tax / Net Profit / Margin % equal the screen figures; a Totals line equals the cards (Total Revenue, Total Cost, Net Portfolio Profit). Second file name carries Other_Made_Up and only that customer's rows (MU-003, MU-004). The period choice appears in the Range header.",
+    "points": 1,
+    "record": [
+      "status"
+    ]
+  },
+  {
+    "step_number": "9",
+    "description": "[FB3208 profitability Supplier Performance Excel] Open Supplier Performance (ALL SUPPLIERS). Click Excel. Then untick every supplier (nothing chosen) and look at the Excel button.",
+    "success_symptom": "File supplier-performance_ALL_SUPPLIERS.xlsx with 4 sheets: Summary (Total Ordered 10000.5, Total Received Value 6000, Paid to Supplier 4000.25, Received Balance -1999.75, Future Expected 4000.5, Overall Balance 6000.25), Payment History (2 payments 700.50 and 3,299.75 as numbers rounded to 2 decimals; the payment dates as text 2026-12-02 and 2026-12-04, like the Treasury and Ledger exports), FIFO Allocations (the allocation lines of the payments, 2 rows), Component Orders (2 rows equal to the table on screen). With nothing chosen (or while the ledger loads) the Excel button is disabled, no file.",
+    "points": 1,
+    "record": [
+      "status"
+    ]
+  },
+  {
+    "step_number": "10",
+    "description": "[FB3209 every Print has an Excel (static check)] Run python3 -I scripts/xls-harness/static_check.py.",
+    "success_symptom": "Prints 9 Print buttons (CnP list and entries, Account Status list and per account, Ledger, Operations log, statement, Treasury list and per account) each with its Excel counterpart: 'prints 9 missing excel 0'. The Profitability screen's page print 'Export Report' now has the Excel button prof-excel.",
+    "points": 1,
+    "record": [
+      "status"
+    ]
+  },
+  {
+    "step_number": "11",
+    "description": "[FB3210 regression: existing print+Excel views unchanged] As mu_fin: in Ledger click gl-excel with an account filter, a search text and a sort set; in Operations log click history-excel with a type filter; in Account Status click as-excel-list and as-excel-account-<key>; in CnP positions cnp-pos-excel and cnp-pos-excel-entries; open a customer statement and click stmt-excel.",
+    "success_symptom": "Each file still downloads exactly as before this change (names ledger_..., operations-log_..., account-status_..., account-statement_..., cnp-positions_..., cnp-entries_..., customer-statement_...xlsx), with the rows shown on screen after the filters, search and sort. The Ledger file lists no wallet accounts (wallets are not real accounts and are not shown in the ledger view; their own tabs are unchanged).",
+    "points": 1,
+    "record": [
+      "status"
+    ]
+  },
+  {
+    "step_number": "12",
+    "description": "[FB3211 role variant] As mu_adm and mu_mgmt open Treasury & Bank / Profitability; as mu_sales try to open them.",
+    "success_symptom": "Everyone who can open Treasury & Bank sees the per-account Excel icon beside Print and gets the same file; mu_mgmt/mu_adm get the Profitability Excel. A role that cannot open the tab or the screen sees no button (no new access was opened by this change; only the UI was changed, no server route).",
+    "points": 1,
+    "record": [
+      "status"
+    ]
+  },
+  {
+    "step_number": "13",
+    "description": "[FB3212 build and type check] In the worktree run node_modules/.bin/tsc --noEmit -p . and node_modules/.bin/vite build; read APP_VERSION in constants.tsx.",
+    "success_symptom": "tsc reports 70 errors, the same count as the base b9ba98f (no new error); vite build finishes; APP_VERSION is 1.0001321; git diff touches only components (TreasuryBankView.tsx, ProfitabilityReport.tsx), App.tsx (one prop), constants.tsx, DEVELOPMENT.md and test files; server.js and the money logic are untouched.",
+    "points": 1,
+    "record": [
+      "status"
+    ]
+  }
+]
