@@ -55,9 +55,9 @@ def pick(pg, kind):
 def download(pg, tid, tag):
     with pg.expect_download(timeout=15000) as dl: T(pg, tid).click()
     d = dl.value; p = os.path.join(OUT, tag + '_' + d.suggested_filename); d.save_as(p); return d.suggested_filename, p
-def new_page(b, lang, user='mu_fin'):
+def new_page(b, lang, user='mu_fin', width=1500):
     USER['name'] = user
-    ctx = b.new_context(accept_downloads=True, viewport={'width': 1500, 'height': 1000})
+    ctx = b.new_context(accept_downloads=True, viewport={'width': width, 'height': 1000})
     ctx.add_init_script("localStorage.setItem('nexus_lang_global','%s'); localStorage.setItem('nexus_user', %s);" % (lang, json.dumps(json.dumps({'username': user, 'roles': ['finance'], 'sandboxOwner': 'mu_adm'}))))
     pg = ctx.new_page(); errs = []; pg.on('pageerror', lambda e: errs.append(str(e)[:200])); pg.route('**/*', route)
     pg.set_default_timeout(int(os.environ.get('PW_TIMEOUT', '30000'))); pg.goto(PAGE + '/page.html'); pg.wait_for_selector('[data-testid=cnp-positions-view]'); wait_idle(pg)
@@ -171,6 +171,29 @@ try:
         ctx, pg, errs = new_page(b, 'en', 'mu_crm')
         et = T(pg, 'cnp-pos-error').inner_text() if T(pg, 'cnp-pos-error').count() else ''
         check('FB3354 a: a CRM user gets the server refusal (finance / management / admin only) and no table', 'is for finance / management / admin' in et and T(pg, 'cnp-pos-table').count() == 0, et)
+        ctx.close()
+        # FB3355 (R48 round 2) wallet help line (design D3 / risk 8) and the drill-down on a phone (390 px, English)
+        # the app's own built CSS (vite build, copied to app.css; not committed) so the layout classes apply on this page
+        ctx, pg, errs = new_page(b, 'en', width=390)
+        cssOk = os.path.exists(os.path.join(HERE, 'app.css'))
+        if cssOk: pg.add_style_tag(path=os.path.join(HERE, 'app.css')); wait_idle(pg)
+        noHelp = T(pg, 'cnp-dim-wallet-help').count() == 0
+        pick(pg, 'MONEY'); hl = T(pg, 'cnp-dim-wallet-help').inner_text() if T(pg, 'cnp-dim-wallet-help').count() else ''
+        check('FB3355 a: the default CnP accounts view (R47 list) has no help line; a kind view (Cash boxes and banks) shows "Using wallet money (paying a PO from a wallet, moving money between wallets) moves no cash, so it is not a money event and shows no CnP figure. ..."',
+              noHelp and hl.startswith('Using wallet money (paying a PO from a wallet') and 'shows no CnP figure' in hl and 'not wallet balances' in hl, (noHelp, hl))
+        W = "(() => { const t = document.querySelector('[data-testid=cnp-pos-table]'); return [document.documentElement.scrollWidth, t ? t.getBoundingClientRect().width : -1]; })()"
+        w0 = pg.evaluate(W)
+        T(pg, 'cnp-pos-row-MONEY:ma_bank').click(); pg.wait_for_selector('[data-testid=cnp-dim-entries]'); wait_idle(pg)
+        w1 = pg.evaluate(W)
+        box = pg.evaluate("(() => { const b = document.querySelector('[data-testid^=cnp-pos-drill-box-]'); const w = document.querySelector('[data-testid=cnp-pos-table-wrap]'); const s = document.querySelector('[data-testid=cnp-dim-entries]').parentElement; return [b ? b.getBoundingClientRect().width : -1, w ? w.clientWidth : -1, s.scrollWidth, s.clientWidth]; })()")
+        check('FB3355 b: at 390 px (English) opening the Bank A drill-down does not widen the page or the positions table (same widths as before opening); the drill-down is no wider than the visible table area and its entry table scrolls inside it',
+              cssOk and w1 == w0 and 0 < box[0] <= box[1] and box[2] > box[3], (cssOk, w0, w1, box))
+        check('FB3355 c: no page error at 390 px', not errs, errs)
+        ctx.close()
+        ctx, pg, errs = new_page(b, 'ar')
+        pick(pg, 'WALLET'); hla = T(pg, 'cnp-dim-wallet-help').inner_text() if T(pg, 'cnp-dim-wallet-help').count() else ''
+        check('FB3355 d: Arabic help line on the Wallets view: "استخدام أموال المحفظة ... لا يحرك نقدية، فهو ليس حركة مال ولا يظهر له رقم في التكلفة والربح ..."',
+              hla.startswith('استخدام أموال المحفظة') and 'ليس حركة مال' in hla, hla)
         ctx.close()
         b.close()
 finally:

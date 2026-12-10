@@ -6,7 +6,7 @@
 // default; customers, suppliers, orders, projects, wallets, cash boxes and banks, ledger accounts, tax, users), a slice (only entries
 // tagged with a value of another kind), "show values with no movement" (paged by 200, searched by the server), the reconcile line
 // against the operations log, and a drill-down with the cash box / bank, the counter account, order, project and all tags.
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { dataService } from '../services/dataService';
 import { useLanguage } from '../contexts/LanguageContext';
 import { canonName } from '../shared/accountMoves';
@@ -95,6 +95,9 @@ export const CnpPositionsView: React.FC<{ refreshKey?: number; companyName?: str
   const [reload, setReload] = useState(0);
   // the R47 list (no kind sent) unless another kind, a slice or "show values with no movement" is chosen
   const legacy = kind === 'CUSTOM' && !slice && !includeZero;
+  // the visible width of the positions table area (the drill-down row is kept to it)
+  const tableWrap = useRef<HTMLDivElement | null>(null);
+  const [tableW, setTableW] = useState(0);
   const kindLabel = (k: string) => t(`cnpDims.kinds.${k}`);
   const srcText: Record<string, string> = { auto: t('cnpDims.auto'), manual: t('cnpDims.manual'), derived: t('cnpDims.derived') };
   const loadValues = () => { if (!values) dataService.getCnpDimensionValues(true).then(r => setValues({ accounts: r.accounts || [], values: r.values || [] })).catch(() => setValues({ accounts: [], values: [] })); };
@@ -155,6 +158,15 @@ export const CnpPositionsView: React.FC<{ refreshKey?: number; companyName?: str
   // shows only when the Total is zero too; otherwise the table keeps the Total line with the server figure.
   const isEmpty = !!data && rows.length === 0 && !(Number(un.count) || 0)
     && !(Math.abs(Number(tot.income) || 0) > 0.004 || Math.abs(Number(tot.expense) || 0) > 0.004);
+  useEffect(() => {
+    const el = tableWrap.current;
+    if (!el) return;
+    const measure = () => setTableW(el.clientWidth);
+    measure();
+    if (typeof ResizeObserver === 'undefined') { window.addEventListener('resize', measure); return () => window.removeEventListener('resize', measure); }
+    const ro = new ResizeObserver(measure); ro.observe(el);
+    return () => ro.disconnect();
+  }, [data, isEmpty]);
   const unLabel = legacy ? (isAr ? 'غير مخصص' : 'Unallocated') : t('cnpDims.unallocatedKind');
   const kindCell = (k: string) => legacy ? cnpKindText(k, isAr) : kindLabel(k);
   const rec = data?.reconcile;
@@ -293,6 +305,8 @@ export const CnpPositionsView: React.FC<{ refreshKey?: number; companyName?: str
 
   const Drill: React.FC<{ id: string }> = ({ id }) => (
     <tr data-testid={`cnp-pos-drill-${id}`}><td colSpan={6} className="px-4 py-4 bg-slate-50/60">
+      {/* R48 round 2: the drill-down is as wide as the visible table area and scrolls inside itself (a phone never gets a wider page) */}
+      <div className="sticky start-0 min-w-0" style={tableW > 0 ? { maxWidth: Math.max(240, tableW - 32) } : undefined} data-testid={`cnp-pos-drill-box-${id}`}>
       <div className="flex flex-wrap items-center gap-2 mb-2">
         <span className="text-[10px] font-black text-slate-500 uppercase tracking-widest">{entriesTitle}: {nameOf(id)}</span>
         <span className="flex-1"></span>
@@ -335,6 +349,7 @@ export const CnpPositionsView: React.FC<{ refreshKey?: number; companyName?: str
             </table>
           </div>
         )}
+      </div>
     </td></tr>
   );
 
@@ -410,6 +425,7 @@ export const CnpPositionsView: React.FC<{ refreshKey?: number; companyName?: str
               className="w-full px-5 py-3 bg-white border-2 border-slate-100 rounded-2xl outline-none focus:border-blue-500 font-bold transition-all shadow-sm" />
           </div>
         </div>
+        {!legacy && <div className="text-[11px] font-bold text-slate-500 break-words" data-testid="cnp-dim-wallet-help"><i className="fa-solid fa-circle-info me-1"></i>{t('cnpDims.walletHelp')}</div>}
         {rangeError && <div className="text-xs font-bold text-rose-600" data-testid="cnp-pos-range-error">{rangeError}</div>}
         {pending && !rangeError && <div className="text-[11px] font-bold text-blue-600" data-testid="cnp-pos-pending">{isAr ? `القائمة معروضة للفترة ${applied.from} → ${applied.to}؛ اضغط تطبيق` : `The list shows ${applied.from} → ${applied.to}; press Apply`}</div>}
         {error && <div className="text-xs font-bold text-rose-600" data-testid="cnp-pos-error">{error}</div>}
@@ -420,7 +436,7 @@ export const CnpPositionsView: React.FC<{ refreshKey?: number; companyName?: str
           {isEmpty ? (
             <div className="p-10 text-center text-xs font-black text-slate-400 uppercase tracking-widest" data-testid="cnp-pos-empty">{legacy ? (isAr ? 'لا توجد قيود تكلفة وربح في هذه الفترة' : 'No CnP movements in this range') : t('cnpDims.noValues')}</div>
           ) : (
-            <div className="overflow-x-auto">
+            <div className="overflow-x-auto" ref={tableWrap} data-testid="cnp-pos-table-wrap">
               <table className="w-full text-start min-w-[720px] text-sm" data-testid="cnp-pos-table">
                 <thead className="bg-slate-50 text-[10px] font-black uppercase text-slate-400 tracking-widest"><tr>
                   <th className="px-4 py-3 text-start">{valueHead}</th>

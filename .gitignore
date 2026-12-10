@@ -53,5 +53,6 @@ item_matches.txt
 # Temp workspace
 scratch/
 scripts/cnp-harness/bundle.js
+scripts/cnp-harness/app.css
 scripts/cnp-harness/downloads/
 scripts/cnp-harness/__pycache__/

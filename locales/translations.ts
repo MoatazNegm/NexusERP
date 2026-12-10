@@ -8,7 +8,8 @@ export const translations: Record<string, any> = {
       sliceSearch: 'Find a value to slice by...', reconcile: 'Equals the operations log for the counted money of the range (in {{in}}, out {{out}})', yes: 'yes', no: 'no',
       page: 'Page {{page}} of {{pages}} ({{rows}} values)', prev: 'Previous', next: 'Next', moneyAccount: 'Cash box / bank', counterAccount: 'Counter account', order: 'Order', project: 'Project',
       tags: 'Tags', auto: 'from the document', manual: 'manual', derived: 'derived', openLedger: 'Open in Ledger', editCnp: 'Edit CnP', removed: 'removed', kindLine: 'Analysed by: {{kind}}', sliceLine: 'Only entries tagged with: {{slice}}',
-      noValues: 'No values of this kind in this range', locked: 'Locked: comes from the document' },
+      noValues: 'No values of this kind in this range', locked: 'Locked: comes from the document',
+      walletHelp: 'Using wallet money (paying a PO from a wallet, moving money between wallets) moves no cash, so it is not a money event and shows no CnP figure. Wallet values here show only money that entered or left through a counted money event, not wallet balances.' },
     common: {
       save: 'Save', cancel: 'Cancel', delete: 'Delete', edit: 'Edit', add: 'Add',
       search: 'Search', loading: 'Loading...', error: 'Error', success: 'Success',
@@ -645,7 +646,8 @@ export const translations: Record<string, any> = {
       sliceSearch: 'ابحث عن قيمة للتصفية...', reconcile: 'يساوي سجل العمليات للمال المحسوب في الفترة (داخل {{in}}، خارج {{out}})', yes: 'نعم', no: 'لا',
       page: 'صفحة {{page}} من {{pages}} ({{rows}} قيمة)', prev: 'السابق', next: 'التالي', moneyAccount: 'الخزينة / البنك', counterAccount: 'الحساب المقابل', order: 'أمر الشراء', project: 'المشروع',
       tags: 'الروابط', auto: 'من المستند', manual: 'يدوي', derived: 'مستنتج', openLedger: 'فتح في الأستاذ', editCnp: 'تعديل التكلفة والربح', removed: 'محذوف', kindLine: 'التحليل حسب: {{kind}}', sliceLine: 'القيود المرتبطة فقط بـ: {{slice}}',
-      noValues: 'لا توجد قيم من هذا النوع في هذه الفترة', locked: 'ثابت: يأتي من المستند' },
+      noValues: 'لا توجد قيم من هذا النوع في هذه الفترة', locked: 'ثابت: يأتي من المستند',
+      walletHelp: 'استخدام أموال المحفظة (دفع أمر شراء من المحفظة أو نقل المال بين المحافظ) لا يحرك نقدية، فهو ليس حركة مال ولا يظهر له رقم في التكلفة والربح. قيم المحافظ هنا تعرض فقط المال الذي دخل أو خرج بحركة مال محسوبة، وليست أرصدة المحافظ.' },
     common: {
       save: 'حفظ', cancel: 'إلغاء', delete: 'حذف', edit: 'تعديل', add: 'إضافة',
       search: 'بحث', loading: 'جارٍ التحميل...', error: 'خطأ', success: 'نجاح',
