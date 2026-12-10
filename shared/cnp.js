@@ -627,9 +627,18 @@ export const autoTagsOfMovement = (mv, ctx) => {
     case 'taxSettlement':
       tags.push({ kind: 'TAX', id: CNP_TAX_SETTLEMENT, name: TAX_NAME.en, amount });
       break;
-    case 'manual':
-      tags.push(...counterTags(ctx, mv, amount));
+    case 'manual': {
+      const ct = counterTags(ctx, mv, amount);
+      tags.push(...ct);
+      if (o) {
+        // the order's customer (unless the counter account already is a customer), the order and its project (R47 M0 ORDER)
+        const oc = findCustomer(ctx, o.customerName);
+        if (oc && !ct.some((x) => x.kind === 'CUSTOMER')) tags.push(customerTag(ctx, oc, amount));
+        tags.push(orderTag(o, amount));
+        if (oc && proj) tags.push(projectTag(oc, proj, amount));
+      }
       break;
+    }
     default: return [];
   }
   tags.push(moneyTag(ctx, mv.moneyAccount, amount));
@@ -664,7 +673,10 @@ export const movementOfLedgerRow = (row, ctx, kindHint) => {
   // manual: money on one side, the counter account on the other (R47 parties when the row has them)
   const out = typ === 'COST' || typ === 'DEDUCTION';
   const pr = [row.payer, row.receiver].find((p) => isObj(p) && p.kind !== 'money') || null;
-  return { ...base, kind: 'manual', counterParty: pr, counterLabel: out ? row.toAccount : row.fromAccount };
+  // R48 round 2 (validator GAP2): a row without R47 lines that names an existing order keeps that order as R47 section 2 M0 did
+  // (cnpOfEntry: ORDER = the row's orderId), plus the order's customer and project
+  const oid = row.cnpVersion !== 1 && row.orderId && ctx.ordersById.has(String(row.orderId)) ? String(row.orderId) : '';
+  return { ...base, kind: 'manual', counterParty: pr, counterLabel: out ? row.toAccount : row.fromAccount, ...(oid ? { orderId: oid } : {}) };
 };
 // write-time stamp of a ledger row: { v: 2, tags } | null (server.js: Object.assign(row, { cnpAuto }) after the existing write)
 export const cnpAutoOfRow = (db, row, kindHint, ctxIn) => {
@@ -730,8 +742,10 @@ const eventMovement = (ev, row, ctx) => {
   }
   if (t === 'TAX_SETTLEMENT') return { kind: 'taxSettlement', amount, moneyAccount: ma };
   if (t === 'MANUAL_ENTRY') {
-    if (row) { const m = movementOfLedgerRow(row, ctx, 'manual'); if (m) return { ...m, amount, moneyAccount: ma }; }
-    return { kind: 'manual', amount, moneyAccount: ma, counterLabel: ev.direction === 'out' ? ev.toAccount : ev.fromAccount };
+    // R47 M0 took the order from the row, else from the event
+    const evOid = ev.orderId && ctx.ordersById.has(String(ev.orderId)) && !(row && row.cnpVersion === 1) ? { orderId: String(ev.orderId) } : {};
+    if (row) { const m = movementOfLedgerRow(row, ctx, 'manual'); if (m) return { ...evOid, ...m, amount, moneyAccount: ma }; }
+    return { kind: 'manual', amount, moneyAccount: ma, counterLabel: ev.direction === 'out' ? ev.toAccount : ev.fromAccount, ...evOid };
   }
   return null;
 };
