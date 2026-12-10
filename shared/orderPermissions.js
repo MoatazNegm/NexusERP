@@ -51,6 +51,10 @@ export const issuedPoPartsOf = (order) => {
         (it && Array.isArray(it.components) ? it.components : []).forEach(c => {
             if (c == null || typeof c !== 'object' || Array.isArray(c)) return; // plain-value / list / null parts hold no PO
             if (String(c.source || '').trim().toUpperCase() !== 'PROCUREMENT') return;
+            // v1.0001318 recheck: an in-transit stock allocation (a part taken from a stock order, which holds the PO) is not this order's
+            // PO: the rollback gives it back to its stock order (as on 1317), so it does not lock the rollback. The Procurement screen
+            // still locks it (documented in DEVELOPMENT.md; screens unchanged in this round).
+            if (c.allocatedFromStockOrderId) return;
             const st = canonStatus(c.status);
             if (PRE_PO_STATUSES.includes(st)) return;
             if (st === 'RUNNING_OUTSOURCING_CONTRACT' && !c.poNumber) return;
