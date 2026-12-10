@@ -8,17 +8,20 @@
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd); APP=$(cd "$HERE/../.." && pwd)
 P=${1:-8610}; S=${2:-$HERE/wpb.mjs}; NODE=${NODE:-node}
-mkdir -p "${TMPDIR:-/tmp}" || exit 2
-W=$(mktemp -d "${TMPDIR:-/tmp}/cnp-r48-XXXXXX") || exit 2
+# TMPDIR must name an existing folder off the root disk (e.g. under /home); without it nothing is written and the launcher stops
+[ -n "${TMPDIR:-}" ] && [ -d "$TMPDIR" ] || { echo "set TMPDIR to an existing folder (not the root disk); stop"; exit 2; }
+case "$(df -P "$TMPDIR" | awk 'NR==2{print $6}')" in /) echo "TMPDIR is on the root disk; stop"; exit 2;; esac
+W=$(mktemp -d "$TMPDIR/cnp-r48-XXXXXX") || exit 2
 case "$W" in /*/cnp-r48-*) ;; *) echo "no throwaway folder made; stop"; exit 2;; esac
 mkdir -p "$W/app" "$W/data/uploads" "$W/out"
 tar -C "$APP" --exclude=.git --exclude=node_modules --exclude=dist --exclude='db.sandbox.*' --exclude=uploads -cf - . | tar -C "$W/app" -xf -
 ln -sfn "$APP/node_modules" "$W/app/node_modules"
 sed -i 's|^app.use(createIdentityGate(|// throwaway copy: identity gate off // app.use(createIdentityGate(|' "$W/app/server.js"
 "$NODE" "$HERE/seed.mjs" "${SEED:-cnp}" "$W/data/db.json" "$W/app/db.sandbox.mu_adm.json" || exit 3
-ISO=""; [ "$(id -u)" = 0 ] && command -v unshare >/dev/null && ISO="unshare -n"
+# as root: own mount + network namespace, loopback only, the secret key folders hidden from this server process only
+ISO=""; [ "$(id -u)" = 0 ] && command -v unshare >/dev/null && ISO="unshare -m -n --propagation private"
 $ISO bash -c '
-[ -n "'"$ISO"'" ] && ip link set lo up
+if [ -n "'"$ISO"'" ]; then ip link set lo up; for d in /root/.erp-keys /home/erp/secrets; do [ -d "$d" ] && mount -t tmpfs tmpfs "$d"; done; fi
 cd "'"$W/app"'"
 env -i PATH=/usr/bin:/bin HOME="'"$W"'" PORT='"$P"' DB_PATH="'"$W"'/data/db.json" UPLOADS_PATH="'"$W"'/data/uploads" TURSO_ENABLED=0 "'"$NODE"'" server.js > "'"$W"'/data/server.log" 2>&1 &
 SP=$!

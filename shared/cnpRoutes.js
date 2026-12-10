@@ -433,6 +433,13 @@ export const registerCnpRoutes = (app, deps) => {
     const fmtL = (ls) => (ls.length ? ls.map((l) => `${l.cnpId} ${Number(l.amount).toFixed(2)}`).join(', ') : 'none');
     const now = new Date().toISOString();
     const oldTxt = `${old.nature || '-'} [${fmtL(old.lines)}]${old.derived ? ' (derived)' : ''}`, newTxt = `${b.nature} [${fmtL(lines)}]`;
+    // R48 round 2: the first edit of an older row that names an order (no stamp, no R47 lines) keeps the facts it had: its derived
+    // tags (order, the order's customer / project, cash box / bank, counter account) are written as its automatic stamp, because the
+    // read-time derivation of the order stops once the row carries R47 lines (cnpVersion 1, R47 M0)
+    if (!isObj(row.cnpAuto) && row.cnpVersion !== 1 && row.orderId && !partyRow(row) && lk.tags.some((x) => x.kind === 'ORDER' && x.source === 'derived')) {
+      const f = amount > 0 && Math.abs(Number(ev.amount) || 0) > 0 ? amount / Math.abs(Number(ev.amount)) : 1;
+      row.cnpAuto = { v: 2, tags: lk.tags.filter((x) => x.source === 'derived' && !x.byAllocation).map((x) => ({ kind: x.kind, id: x.id, name: x.name, amount: r2(x.amount * f) })) };
+    }
     row.nature = b.nature; row.cnp = lines; row.cnpVersion = 1;
     row.logs = [...arr(row.logs), { timestamp: now, user: userOf(req), message: `CnP changed from ${oldTxt} to ${newTxt} (${reason})` }];
     if (!saveDb(req, db)) return res.status(503).json({ error: 'Refused: the database cannot be written now (read-only); nothing was recorded.', errorAr: 'مرفوض: لا يمكن الكتابة في قاعدة البيانات الآن؛ لم يُسجَّل شيء.' });
