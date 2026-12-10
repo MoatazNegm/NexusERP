@@ -310,6 +310,7 @@ export const poPartTermsRefusal = (storedOrder, newItems, orders) => {
 // first); a part held more than once is dupPartLinkRefusal's case. Older stored data passes when it sends the stored values back.
 // The text names the way out (Remove on that part gives its units back to the stock order; Allocate stock again takes what is left and
 // makes the rest a procurement part). Returns null or { error, errorAr }.
+const ALLOC_OWNED_FIELDS = [['status', 'status'], ['poNumber', 'PO number'], ['sendPoId', 'PO group'], ['source', 'source']];
 export const allocPartClientRefusal = (storedOrder, newItems, orders) => {
     if (!storedOrder || canonStatus(storedOrder.status) === 'REJECTED' || !Array.isArray(orders)) return null;
     const storedPl = partPlaces(storedOrder.items), sentPl = partPlaces(newItems);
@@ -318,7 +319,7 @@ export const allocPartClientRefusal = (storedOrder, newItems, orders) => {
     const sentIdN = new Map();
     sent.forEach(c => { const k = partIdKey(c); if (k) sentIdN.set(k, (sentIdN.get(k) || 0) + 1); });
     const used = new Set();
-    const raise = new Map(); // stock part key -> { so, sc, extra, parts }
+    const owned = [], raise = new Map(); // stock part key -> { so, sc, extra, parts }
     storedPl.forEach((pl, s) => {
         const k = partIdKey(s);
         if (!k || !isRealStockAllocation(storedOrder, s, orders)) return;
@@ -328,6 +329,8 @@ export const allocPartClientRefusal = (storedOrder, newItems, orders) => {
         if (i < 0) return; // removed: the removal gives its units back
         used.add(i);
         const c = sent[i];
+        const ch = ALLOC_OWNED_FIELDS.filter(([f]) => (f === 'status' ? canonStatus(s[f]) !== canonStatus(c[f]) : String(s[f] ?? '') !== String(c[f] ?? '')));
+        if (ch.length) owned.push({ s, ch: ch.map(([f, en]) => `${en} ${showV(s[f])} -> ${showV(c[f])}`) });
         const oldQ = Number(s.quantity), newQ = Number(c.quantity);
         if (Number.isFinite(newQ) && newQ > (Number.isFinite(oldQ) ? oldQ : 0)) {
             const so = orders.find(o => o && o.id === s.allocatedFromStockOrderId);
@@ -345,10 +348,14 @@ export const allocPartClientRefusal = (storedOrder, newItems, orders) => {
         r.free = free;
         return r.extra > free;
     });
-    if (!over.length) return null;
+    if (!owned.length && !over.length) return null;
     const num = storedOrder.internalOrderNumber || storedOrder.customerReferenceNumber || storedOrder.id;
     const ref = (s) => s.allocatedFromStockOrderRef || s.allocatedFromStockOrderId;
     const en = [], ar = [];
+    if (owned.length) {
+        en.push(`${owned.length > 1 ? owned.length + ' parts' : 'a part'} taken from stock would change what the stock order owns: ${owned.slice(0, 3).map(o => `${o.s.description || o.s.id} (from stock order ${ref(o.s)}: ${o.ch.join(', ')})`).join('; ')}. The status, PO number and source of a stock-allocation part follow its stock order; this order cannot award it again or issue its own PO on it`);
+        ar.push(`مكوّن مأخوذ من المخزون سيتغير فيه ما يملكه أمر المخزون (${owned.slice(0, 3).map(o => `${o.s.id} من أمر المخزون ${ref(o.s)}`).join('، ')}). حالة مكوّن التخصيص من المخزون ورقم أمر الشراء ومصدره تتبع أمر المخزون؛ لا يمكن لهذا الطلب ترسيته مرة أخرى أو إصدار أمر شراء خاص به عليه`);
+    }
     if (over.length) {
         en.push(`${over.map(r => `stock order ${ref(r.parts[0].s)} holds only ${r.free} more of ${r.parts[0].s.description || r.parts[0].s.id}, the change asks for ${r.extra} more (${r.parts.map(p => `${p.s.id}: ${showV(p.s.quantity)} -> ${showV(p.newQ)}`).join(', ')})`).join('; ')}. A stock-allocation part may be raised only by what its stock part still holds`);
         ar.push(`${over.map(r => `أمر المخزون ${ref(r.parts[0].s)} لم يبق به إلا ${r.free} والتعديل يطلب ${r.extra} إضافية`).join('؛ ')}. لا تُزاد كمية مكوّن التخصيص من المخزون إلا بقدر ما بقي في مكوّن المخزون`);

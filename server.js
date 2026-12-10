@@ -47,7 +47,7 @@ import { registerAccountMoveGuards } from './shared/accountMovesRoutes.js'; // R
 import { registerCnpRoutes } from './shared/cnpRoutes.js'; // R47: CnP (Cost & Profit) accounts
 import { cnpOfEntry, cnpAccountList, normalizeCnpLines } from './shared/cnp.js'; // R47: reverse / correct carry the CnP
 import { poDueLE } from './shared/accountMoves.js'; // R47 A2: what a PO still owes (party entry order fill)
-import { ORDER_CANCEL_ROLES, ROLLBACK_TO_LOGGED_DENIED, rollbackToLoggedStateRefusal, rollbackToLoggedPoRefusal, poPartsDropRefusal, dupPartLinkRefusal, poPartTermsRefusal, allocPartClientRefusal } from './shared/orderPermissions.js';
+import { ORDER_CANCEL_ROLES, ROLLBACK_TO_LOGGED_DENIED, rollbackToLoggedStateRefusal, rollbackToLoggedPoRefusal, poPartsDropRefusal, dupPartLinkRefusal, poPartTermsRefusal, allocPartClientRefusal, isRealStockAllocation } from './shared/orderPermissions.js';
 import { mergeBackgroundChanges } from './shared/backgroundMerge.js';
 import { AI_PROVIDERS, CLAUDE_MODELS, CLAUDE_MODEL_IDS, DEFAULT_CLAUDE_MODEL, AI_MODEL_NAME_RE, MAX_AI_MODELS, normalizeModelList, effectiveOpenAiModels, isOpenRouterUrl, modelListInputError } from './shared/aiModels.js';
 import { computeStockValue } from './shared/stockValue.js';
@@ -12261,6 +12261,15 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 if (!selectedComponents.every(comp => comp.status === 'AWARDED')) {
                     throw new Error("Cannot issue PO: only AWARDED components can be issued as PO.");
                 }
+                // v1.0001320 (ERP-ALLOC-PART-REAWARD, money): a part taken from a stock order (real server-made link) is on the stock order's PO;
+                // a PO of this order on it would be a second PO the rollback lock does not see (the rollback gives the part back to stock).
+                { const ipLinked = selectedComponents.filter(comp => comp && comp.allocatedFromStockOrderId && isRealStockAllocation(order, comp, db.orders || []));
+                  if (ipLinked.length) {
+                      const ipList = ipLinked.slice(0, 3).map(c => `${c.description || c.id} (id ${c.id}, from stock order ${c.allocatedFromStockOrderRef || c.allocatedFromStockOrderId})`).join(', ');
+                      const e = new Error(`Refused: ${ipList} ${ipLinked.length > 1 ? 'are parts' : 'is a part'} taken from a stock order; ${ipLinked.length > 1 ? 'they follow' : 'it follows'} the stock order's PO and this order cannot issue its own PO on ${ipLinked.length > 1 ? 'them' : 'it'}. Way out: Remove on that part (remove-component) gives its units back to the stock order; then add a new part and award it, or Allocate stock again. Nothing was changed.`);
+                      e.errorAr = `مرفوض: ${ipLinked.slice(0, 3).map(c => c.id).join('، ')} مكوّن مأخوذ من أمر مخزون؛ يتبع أمر شراء أمر المخزون ولا يمكن لهذا الطلب إصدار أمر شراء خاص به عليه. الحل: "حذف" على هذا المكوّن (remove-component) يعيد كمياته إلى أمر المخزون، ثم أضف مكوّناً جديداً ورسِّه، أو خصّص من المخزون مرة أخرى. لم يتم تغيير أي شيء.`;
+                      throw e;
+                  } }
 
                 let updatedCount = 0;
                 let auditDetails = [];
