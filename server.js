@@ -4019,36 +4019,56 @@ const allocStoredLine = (snapshot, order, item) => {
     if (!order || !Array.isArray(order.items) || order.items.filter(sameId).length !== 1) return null;
     return sl[0];
 };
-// v1.0001319 (ERP-ITEMS-PUT-NOLOCK, round-2 note): the stock-allocation source link (allocatedFromStockOrderId and the three fields that
-// go with it) is server-owned like the marks above: only allocate-stock-component writes it. A client that set it on the order's own
-// PO part (generic save or line edit) turned that part into a "stock allocation", so the PO lock of the rollback let the rollback through
-// and the paid PO left the order. On every write that runs processedOrderInternal, an entry keeps the link as the stored entry with the
-// same id held it (or loses it when that entry had none); an entry with a new id keeps it only when the stored order already held an
-// allocation from the same stock order and stock part (a server split or copy of a real allocation), or when allocate-stock-component
-// made it in this same request; any other link sent by a client is removed. Runs before allocLinkSanitize (which uses up the fresh marks).
+// v1.0001319 (ERP-ITEMS-PUT-NOLOCK, round-2 note; validator 1319 must-fix): the stock-allocation source link (allocatedFromStockOrderId and
+// the three fields that go with it) is server-owned like the marks above: only allocate-stock-component writes it. A client that set it on
+// the order's own PO part (generic save or line edit) turned that part into a "stock allocation", so the PO lock of the rollback let the
+// rollback through and the paid PO left the order. On every write that runs processedOrderInternal (generic order save, new order, line
+// add/edit/delete, every dispatch action incl. add-component / update-component) the whole order is checked once, before the lines:
+//  - an entry the server made in this same request (allocLinkFresh, set by allocate-stock-component only) keeps what the server wrote;
+//  - an entry with the id of a stored entry of this order (first entry with that id in the order only) gets exactly the stored link
+//    fields back (a changed, added or removed link is ignored, so a stale copy echoing the stored link keeps it);
+//  - an entry with a new id (or a second copy of a stored id, or an id of another order's part) loses every link field, even when the
+//    order already holds a real allocation from the same stock order and stock part (validator 1319: that copy was the hole);
+//  - an entry without an id (legacy data only) keeps a link only when the stored same line holds an entry without an id at the same
+//    place with the very same link fields; otherwise it loses them.
+// Paths that never run processedOrderInternal (backup restore, full restore) keep the stored links as they are.
 const ALLOC_SRC_F = ['allocatedFromStockOrderId', 'allocatedFromStockOrderRef', 'allocatedFromStockCompId', 'allocatedFromStockItemId'];
-const allocSrcKey = (c) => `${String(c.allocatedFromStockOrderId)}::${String(c.allocatedFromStockCompId ?? '')}`;
-const allocSourceSanitize = (snapshot, order, item) => {
-    if (!item || typeof item !== 'object' || !Array.isArray(item.components)) return;
-    const storedById = new Map(); const storedKeys = new Set();
+const allocSrcHas = (c, f) => Object.prototype.hasOwnProperty.call(c, f);
+const allocSrcAny = (c) => ALLOC_SRC_F.some(f => allocSrcHas(c, f));
+const allocSrcSame = (a, b) => ALLOC_SRC_F.every(f => allocSrcHas(a, f) === allocSrcHas(b, f) && (!allocSrcHas(a, f) || a[f] === b[f]));
+const allocSrcStrip = (c) => ALLOC_SRC_F.forEach(f => { delete c[f]; });
+const allocSourceSanitizeOrder = (snapshot, order) => {
+    if (!order || typeof order !== 'object' || !Array.isArray(order.items)) return;
+    const storedById = new Map(); const storedLineComps = new Map();
     (snapshot && Array.isArray(snapshot.items) ? snapshot.items : []).forEach(si => {
-        (si && Array.isArray(si.components) ? si.components : []).forEach(sc => {
-            if (!compIsObj(sc)) return;
-            if (compHasId(sc) && !storedById.has(String(sc.id))) storedById.set(String(sc.id), sc);
-            if (sc.allocatedFromStockOrderId) storedKeys.add(allocSrcKey(sc));
-        });
+        if (!si || typeof si !== 'object') return;
+        const comps = Array.isArray(si.components) ? si.components : [];
+        if (si.id !== undefined && si.id !== null && si.id !== '' && !storedLineComps.has(String(si.id))) storedLineComps.set(String(si.id), comps);
+        comps.forEach(sc => { if (compHasId(sc) && !storedById.has(String(sc.id))) storedById.set(String(sc.id), sc); });
     });
-    item.components.forEach(c => {
-        if (!compIsObj(c) || allocLinkFresh.has(c)) return;
-        const s = compHasId(c) ? storedById.get(String(c.id)) : undefined;
-        if (s) {
-            if (s === c) return;
-            ALLOC_SRC_F.forEach(f => { if (Object.prototype.hasOwnProperty.call(s, f)) c[f] = s[f]; else if (Object.prototype.hasOwnProperty.call(c, f)) delete c[f]; });
-            return;
-        }
-        if (!ALLOC_SRC_F.some(f => Object.prototype.hasOwnProperty.call(c, f))) return;
-        if (c.allocatedFromStockOrderId && storedKeys.has(allocSrcKey(c))) return;
-        ALLOC_SRC_F.forEach(f => { delete c[f]; });
+    const seen = new Set();
+    order.items.forEach(item => {
+        if (!item || typeof item !== 'object' || !Array.isArray(item.components)) return;
+        item.components.forEach((c, ci) => {
+            if (!compIsObj(c)) return;
+            const k = compHasId(c) ? String(c.id) : null;
+            if (allocLinkFresh.has(c)) { if (k !== null) seen.add(k); return; }
+            if (k !== null) {
+                const s = seen.has(k) ? undefined : storedById.get(k);
+                seen.add(k);
+                if (s) {
+                    if (s !== c) ALLOC_SRC_F.forEach(f => { if (allocSrcHas(s, f)) c[f] = s[f]; else if (allocSrcHas(c, f)) delete c[f]; });
+                    return;
+                }
+                if (allocSrcAny(c)) allocSrcStrip(c);
+                return;
+            }
+            if (!allocSrcAny(c)) return;
+            const sComps = (item.id !== undefined && item.id !== null && item.id !== '') ? storedLineComps.get(String(item.id)) : undefined;
+            const s = sComps ? sComps[ci] : undefined;
+            if (compIsObj(s) && !compHasId(s) && s.allocatedFromStockOrderId && allocSrcSame(s, c)) return;
+            allocSrcStrip(c);
+        });
     });
 };
 const allocLinkSanitize = (snapshot, order, item) => {
@@ -4259,12 +4279,12 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
     handleStockReceipts(oldOrder, order, db);
 
     // 3. Process Items and Components
+    allocSourceSanitizeOrder(compKeepBase, order); // v1.0001319: the stock-allocation source link only as the server wrote it (whole order, once)
     order.items.forEach((item, idx) => {
         if (!item.id) item.id = `item_${Date.now()}_${idx}_${Math.random().toString(36).substr(2, 5)}`;
         if (!item.orderNumber && order.internalOrderNumber) item.orderNumber = `${order.internalOrderNumber}-${idx + 1}`;
         if (!item.logs) item.logs = [];
         if (!item.components) item.components = [];
-        allocSourceSanitize(compKeepBase, order, item); // v1.0001319: the stock-allocation source link only as the server wrote it
         // ERP-ALLOC-REM: link fields only as the server wrote them; a plain remainder leaves with its allocation.
         allocLinkSanitize(compKeepBase, order, item);
         drainStatusSanitize(compKeepBase, order, item); // ERP-ALLOC-LEFT (c): kept drain status only as the server wrote it

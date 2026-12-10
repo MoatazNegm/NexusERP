@@ -48,7 +48,7 @@ const PRE_PO_STATUSES = ['', 'NEW', 'PENDING_OFFER', 'RFP_SENT', 'AWARDED', 'CAN
 // v1.0001319 (ERP-ITEMS-PUT-NOLOCK, round-2 note): the stock-allocation exemption below trusts allocatedFromStockOrderId only when it
 // names a real stock allocation: given the order list, the named stock order exists, is not this order, and (when the entry names
 // the stock part it came from) still holds that part. An entry whose link names nothing real counts as this order's own PO part.
-// The link is also server-owned on every write route (server.js allocSourceSanitize), so a client cannot write it any more.
+// The link is also server-owned on every write route (server.js allocSourceSanitizeOrder), so a client cannot write it any more.
 const isObjPart = (c) => c != null && typeof c === 'object' && !Array.isArray(c);
 export const isRealStockAllocation = (order, c, orders) => {
     if (!isObjPart(c) || !c.allocatedFromStockOrderId) return false;
@@ -105,7 +105,7 @@ const poPartChangeWhy = (p, c) => {
     if (String(c.source || '').trim().toUpperCase() !== 'PROCUREMENT') return { en: 'its source changed', ar: 'تغيّر مصدره' };
     if (p.poNumber && String(c.poNumber ?? '') !== String(p.poNumber)) return { en: 'its PO number changed', ar: 'تغيّر رقم أمر الشراء' };
     const st = canonStatus(c.status);
-    if (PRE_PO_STATUSES.includes(st)) return { en: `its status set back to ${st || 'empty'}`, ar: 'أُعيدت حالته إلى ما قبل أمر الشراء' };
+    if (PRE_PO_STATUSES.includes(st)) return { en: `its status set back to ${st || 'empty'}`, ar: 'أُعيدت حالته إلى ما قبل أمر الشراء', stale: true };
     if (!p.allocatedFromStockOrderId && c.allocatedFromStockOrderId) return { en: 'it was marked as a stock allocation', ar: 'عُلّم كتخصيص من المخزون' };
     return null;
 };
@@ -133,8 +133,13 @@ export const poPartsDropRefusal = (storedOrder, newItems, orders) => {
     const n = bad.length;
     const list = bad.slice(0, 3).map(b => `${b.p.poNumber || 'PO without number'} (${b.p.description || b.p.id || 'part'}, ${b.p.status}: ${b.why.en})`).join(', ') + (n > 3 ? ` and ${n - 3} more` : '');
     const listAr = bad.slice(0, 3).map(b => `${b.p.poNumber || 'بدون رقم'} (${b.why.ar})`).join('، ') + (n > 3 ? ` و${n - 3} أخرى` : '');
+    // validator 1319 nice-to-have: a status set back to before the PO is mostly a screen holding an older copy of the order (the PO was
+    // issued meanwhile): tell the user to reload the order first.
+    const stale = bad.some(b => b.why && b.why.stale);
+    const reloadEn = stale ? ' If your screen shows an older copy of this order (the PO was issued after you opened it), reload the order and make your change again.' : '';
+    const reloadAr = stale ? ' إذا كانت الشاشة تعرض نسخة أقدم من هذا الطلب (صدر أمر الشراء بعد فتحها)، أعد تحميل الطلب ثم أعد التعديل.' : '';
     return {
-        error: `Refused: order ${num} has ${n > 1 ? n + ' parts' : 'a part'} with an active supplier PO that this change would drop or replace: ${list}. A part with an issued PO leaves the order only through Cancel PO on that part (a PO with units received or money paid: use the PO Extension & Amendment workflow), or by cancelling the order. Nothing was changed.`,
-        errorAr: `مرفوض: الطلب ${num} به مكونات عليها أوامر شراء موردين سارية سيحذفها هذا التعديل أو يستبدلها: ${listAr}. لا يخرج مكوّن عليه أمر شراء صادر من الطلب إلا بإلغاء أمر الشراء من المكوّن نفسه (أمر عليه كميات مستلمة أو مبالغ مدفوعة: استخدم مسار تمديد وتعديل أمر الشراء)، أو بإلغاء الطلب. لم يتم تغيير أي شيء.`
+        error: `Refused: order ${num} has ${n > 1 ? n + ' parts' : 'a part'} with an active supplier PO that this change would drop or replace: ${list}. A part with an issued PO leaves the order only through Cancel PO on that part (a PO with units received or money paid: use the PO Extension & Amendment workflow), or by cancelling the order.${reloadEn} Nothing was changed.`,
+        errorAr: `مرفوض: الطلب ${num} به مكونات عليها أوامر شراء موردين سارية سيحذفها هذا التعديل أو يستبدلها: ${listAr}. لا يخرج مكوّن عليه أمر شراء صادر من الطلب إلا بإلغاء أمر الشراء من المكوّن نفسه (أمر عليه كميات مستلمة أو مبالغ مدفوعة: استخدم مسار تمديد وتعديل أمر الشراء)، أو بإلغاء الطلب.${reloadAr} لم يتم تغيير أي شيء.`
     };
 };
