@@ -4439,14 +4439,16 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
                 if (drivingItems.length > 0) {
                     // Check if ANY procurement component in driving items still needs action
                     const anyStillInProcurement = drivingItems.some(item =>
-                        (item.components || []).some(comp => // ERP-NULL-PART (O1-money): a null part is skipped (neither waiting nor ready)
-                            comp != null && comp.source === 'PROCUREMENT' && ['PENDING_OFFER', 'RFP_SENT', 'AWARDED', 'ORDERED'].includes(comp.status) && (comp.receivedQty || 0) < (comp.quantity || 0)
+                        (item.components || []).some(comp => // ERP-NULL-PART (O1-money): a null part is skipped (neither waiting nor ready); v1.0001318 (ERP-TRADING-PLAINPART-400): so is a plain-value or list part
+                            isPartObject(comp) && comp.source === 'PROCUREMENT' && ['PENDING_OFFER', 'RFP_SENT', 'AWARDED', 'ORDERED'].includes(comp.status) && (comp.receivedQty || 0) < (comp.quantity || 0)
                         )
                     );
 
                     // Check if driving items have components ready (Reserved/Received/In Stock, or fully received)
+                    // v1.0001318 (ERP-TRADING-PLAINPART-400): only an object part can be ready; a plain-value or list part has no figures
+                    // (DEVELOPMENT.md ERP-NULL-PART rule) and read 0 >= 0 as "fully received", moving the order to the hub.
                     const anyReservedOrReceived = drivingItems.some(item =>
-                        (item.components || []).some(comp => comp != null && (
+                        (item.components || []).some(comp => isPartObject(comp) && (
                             ['RESERVED', 'RECEIVED', 'STOCKED', 'IN_STOCK'].includes(comp.status) ||
                             ((comp.receivedQty || 0) >= (comp.quantity || 0))
                         ))
@@ -4467,7 +4469,7 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
                                 item.status = 'Manufactured';
                                 item.hubReceivedQty = getItemEffectiveQty(item);
                                 (item.components || []).forEach(comp => {
-                                    if (comp == null) return; // ERP-NULL-PART (O1-money): a null part is skipped, stored as it is
+                                    if (!isPartObject(comp)) return; // ERP-NULL-PART (O1-money): a null part is skipped, stored as it is; v1.0001318 (ERP-TRADING-PLAINPART-400): a plain-value or list part too (a text part threw 400 "Cannot create property 'status' on string")
                                     if (comp.status !== 'Manufactured') {
                                         comp.status = 'Manufactured';
                                         comp.statusUpdatedAt = new Date().toISOString();
@@ -4556,6 +4558,7 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
             (order.items || []).forEach(item => {
                 item.status = 'Manufactured';
                 (item.components || []).forEach(comp => {
+                    if (!isPartObject(comp)) return; // v1.0001318 (ERP-TRADING-PLAINPART-400 sweep): a null, plain-value or list part is skipped, stored as it is
                     if (comp.status !== OrderStatus.MANUFACTURED) {
                         comp.status = 'Manufactured';
                         comp.statusUpdatedAt = new Date().toISOString();
