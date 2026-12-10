@@ -3455,6 +3455,31 @@ const partsRequestRefusal = (items, storedOrder) => {
     }
     return null;
 };
+// v1.0001318 (ERP-PUT-QTY0): the order save (PUT) refuses a line quantity that is not a positive number (0, negative, text, empty,
+// missing) like the order create does (validateOrderItems "Item N quantity must be a positive number"), 400 in English and Arabic,
+// nothing written. It used to answer 200 and store 1 (processedOrderInternal normalises a quantity not above 0 to 1), so an explicit 0
+// or -3 silently became 1. A line may send back unchanged (same JSON value, sameJsonValue, same line id) the odd quantity the stored
+// line already holds, so an older record stays savable; that save keeps the stored value (ORDER_SAVE_KEEPS_ODD_QTY below).
+const lineQuantityRefusal = (items, storedOrder) => {
+    if (!Array.isArray(items)) return null;
+    const storedItems = storedOrder && Array.isArray(storedOrder.items) ? storedOrder.items : [];
+    for (let i = 0; i < items.length; i++) {
+        const it = items[i];
+        if (it == null || typeof it !== 'object') continue;
+        const q = Number(it.quantity);
+        if (Number.isFinite(q) && q > 0) continue;
+        const old = it.id !== undefined ? storedItems.find(s => s != null && s.id === it.id) : undefined;
+        if (old && sameJsonValue(old.quantity, it.quantity)) continue;
+        const shown = it.quantity === undefined ? 'missing' : JSON.stringify(it.quantity);
+        return {
+            error: `Refused: item ${i + 1} quantity must be a positive number (sent ${shown}). Nothing was changed.`,
+            errorAr: `مرفوض: كمية البند ${i + 1} يجب أن تكون رقمًا موجبًا (القيمة المرسلة ${shown}). لم يتم تغيير أي شيء.`
+        };
+    }
+    return null;
+};
+// Orders saved by the generic PUT whose lines may keep an unchanged odd stored quantity (see lineQuantityRefusal).
+const ORDER_SAVE_KEEPS_ODD_QTY = new WeakSet();
 const partsRefusalBody = (lineNo, why) => ({
     error: `Refused: the parts of line ${lineNo} ${why.en}; the parts of a line must be a list of parts. Nothing was changed.`,
     errorAr: `مرفوض: مكونات البند ${lineNo} ${why.ar}؛ يجب أن تكون مكونات البند قائمة من المكونات. لم يتم تغيير أي شيء.`
@@ -4132,6 +4157,7 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
     // oldOrder give that copy as keepSnapshot instead.
     const compKeepBase = keepSnapshot || (oldOrder && oldOrder !== order ? oldOrder : null);
     const allocLinkKeep = new Map(); // ERP-ALLOC-REM: per line, the keep test for the single-mirror cap
+    const keptOddQty = []; // v1.0001318 (ERP-PUT-QTY0): [line, stored odd quantity] put back at the end of this pass
     // 1. Ensure basic structures
     if (!order.logs) order.logs = [];
     if (!order.items) order.items = [];
@@ -4172,6 +4198,11 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
         // Normalize quantity: blank, null, undefined, NaN, or <= 0 becomes 1
         const qtyNum = Number(item.quantity);
         if (isNaN(qtyNum) || qtyNum <= 0) {
+            // v1.0001318 (ERP-PUT-QTY0): on the generic order save a line that sent back unchanged the odd quantity its stored line holds
+            // keeps that stored value (no silent 0 -> 1); the parts of this pass are still derived from 1 as before and the stored value
+            // is put back on the line before the order is returned.
+            const oldLineQ = ORDER_SAVE_KEEPS_ODD_QTY.has(order) && compKeepBase && Array.isArray(compKeepBase.items) ? compKeepBase.items.find(s => s != null && s.id === item.id) : null;
+            if (oldLineQ && sameJsonValue(oldLineQ.quantity, item.quantity)) keptOddQty.push([item, item.quantity]);
             item.quantity = 1;
         }
 
@@ -4585,6 +4616,7 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
         }
     }
 
+    keptOddQty.forEach(([it, q]) => { if (it.quantity !== 1) return; if (q === undefined) delete it.quantity; else it.quantity = q; }); // v1.0001318 (ERP-PUT-QTY0): only where this pass left the 1 it set
     return order;
 };
 
@@ -6479,6 +6511,8 @@ const updateInCollection = (col) => (req, res) => {
         if (badQ !== undefined) return res.status(400).json({ error: `Rejected: fraction ${badQ} is not allowed (whole units only).` });
         const pr = partsRequestRefusal(req.body.items, oldItem); // ERP-NULL-PART (G6)
         if (pr) return res.status(400).json(pr);
+        const qr = lineQuantityRefusal(req.body.items, oldItem); // v1.0001318 (ERP-PUT-QTY0)
+        if (qr) return res.status(400).json(qr);
     }
 
     if (col === 'users' && !isAdminUser(req)) {
@@ -6808,6 +6842,7 @@ const updateInCollection = (col) => (req, res) => {
         // (WAITING_SUPPLIERS, MANUFACTURING, MANUFACTURING_COMPLETED); that case is answered with a clear refusal, nothing written (the
         // database read of this request is dropped). Any other error is passed on as before.
         try {
+            ORDER_SAVE_KEEPS_ODD_QTY.add(updated); // v1.0001318 (ERP-PUT-QTY0)
             updated = processedOrderInternal(updated, db, user, false, oldItem);
         } catch (e) {
             const nl = nonListPartsSaveRefusal(updated);
