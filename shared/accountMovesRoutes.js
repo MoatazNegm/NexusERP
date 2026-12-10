@@ -301,6 +301,10 @@ export const registerAccountMoveGuards = (app, deps) => {
     if (!isCorrect && isTaxCostShape(e, isMoney)) return null; // N1: the tax dialog's fixed system account (see TAX_AUTHORITY_LABEL)
     const st = arr(db.settings)[0];
     const accts = st && Array.isArray(st.ledgerAccounts) ? st.ledgerAccounts : null;
+    // R47 (CnP): a system user is an account too: "User <username>" of an existing user (exact username after trim). A label that
+    // also names a customer or supplier was refused above.
+    const um = /^User (.+)$/.exec(txt(other));
+    if (um && arr(db.users).some((u) => isObj(u) && txt(u.username) === txt(um[1]))) return null;
     if (accts && !accts.some((a) => canonName(a) === canonName(other))) {
       return T(`Refused: "${txt(other)}" is not one of the ledger accounts in Settings > Ledger accounts. Add it there first, or choose a listed account.`,
         `مرفوض: "${txt(other)}" ليس من حسابات الأستاذ في الإعدادات > حسابات الأستاذ. أضفه هناك أولاً أو اختر حساباً من القائمة.`);

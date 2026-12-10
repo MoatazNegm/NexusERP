@@ -193,7 +193,7 @@ export const computeOperationsLog = (db, opts = {}) => {
             if (wp > 0.004) push({ id: cash > 0.004 ? `payw_${o.id}_${idx}` : `pay_${o.id}_${idx}`, date: p.date || '', type: 'WALLET_TRANSFER', direction: 'move', amount: wp, ...oBase(o), ...(payerL ? { customerName: payerL } : {}),
                 fromAccount: `Customer ${payerL || o.customerName || ''} / wallet`, toAccount: poLabel(o), user: p.user || '', reference: p.receiptNumber || '',
                 description: `${p.memo || 'Payment'}${cur} - ${wp.toFixed(2)} L.E. paid from the customer wallet (no new money)`, paymentIndex: idx });
-            if (cash > 0.004 || wp <= 0.004) pushO(o, { id: `pay_${o.id}_${idx}`, date: p.date || '', type: 'CUSTOMER_PAYMENT', direction: 'in', amount: cash, ...oBase(o), ...(payerL ? { customerName: payerL } : {}),
+            if (cash > 0.004 || wp <= 0.004) pushO(o, { id: `pay_${o.id}_${idx}`, ...(p.ledgerEntryId ? { ledgerId: String(p.ledgerEntryId) } : {}), date: p.date || '', type: 'CUSTOMER_PAYMENT', direction: 'in', amount: cash, ...oBase(o), ...(payerL ? { customerName: payerL } : {}),
                 fromAccount: `Customer ${payerL || o.customerName || ''}`, toAccount: poLabel(o), user: p.user || '', reference: p.receiptNumber || '',
                 description: (p.memo || 'Payment') + cur + (wp > 0.004 ? ` - payment ${le.toFixed(2)} L.E., of which ${wp.toFixed(2)} L.E. from the customer wallet (listed as a move); cash ${cash.toFixed(2)} L.E.` : ''), paymentIndex: idx });
         });
@@ -309,7 +309,7 @@ export const computeOperationsLog = (db, opts = {}) => {
         const cat = String(e.category || ''), typ = String(e.type || '').toUpperCase(), id = String(e.id || '');
         const amt = r2(Number(e.amount) || 0);
         const o = e.orderId ? byId.get(e.orderId) : null;
-        const base = { id: `led_${id}`, date: e.date || '', amount: Math.abs(amt), fromAccount: e.fromAccount || '', toAccount: e.toAccount || '', user: e.user || '', reference: e.receiptNumber || id,
+        const base = { id: `led_${id}`, ledgerId: id, date: e.date || '', amount: Math.abs(amt), fromAccount: e.fromAccount || '', toAccount: e.toAccount || '', user: e.user || '', reference: e.receiptNumber || id,
             description: e.description || cat || typ, reason: e.reason || '', customerName: e.customerName || (o ? o.customerName : '') || '', ...(o ? { orderId: o.id, orderNumber: o.internalOrderNumber || '', customerReference: o.customerReferenceNumber ? String(o.customerReferenceNumber) : '', orderStatus: o.status || '' } : { orderNumber: e.poNumber || '' }), ledgerId: id };
         if (isDirectRecord(e, dpIdsOL)) { // R46 fix round: a direct payment (or its reversal) on a customer wallet: ONE row, no company account (round 3: only a real one)
             const w = e.reversalOf ? (e.fromAccount || '') : (e.account || ''), sp = e.reversalOf ? (e.toAccount || '') : (e.toAccount || '');
@@ -351,11 +351,12 @@ export const computeOperationsLog = (db, opts = {}) => {
         push({ ...base, type: 'MANUAL_ENTRY', direction: 'none' });
     });
 
+    // R47 (CnP): rows carry ledgerId (additive) so CnP analytics finds the ledger row of an event (shared/cnp.js)
     sps.forEach(sp => {
         if (!sp || sp.isOpening || sp.directPayment) return; // a direct payment is listed once, from its customer side
         const amt = r2(Number(sp.amount) || 0);
         const allocs = Array.from(new Set((sp.allocations || []).map(a => a && (a.orderNumber || a.poNumber)).filter(Boolean))).join(', ');
-        const common = { id: `sp_${sp.id}`, date: sp.date || '', amount: Math.abs(amt), supplierName: sp.supplierName || '', user: sp.user || '', reference: sp.id, orderNumber: sp.poNumber || allocs || '', description: sp.memo || '' };
+        const common = { id: `sp_${sp.id}`, ...(sp.cnpLedgerId ? { ledgerId: String(sp.cnpLedgerId) } : {}), date: sp.date || '', amount: Math.abs(amt), supplierName: sp.supplierName || '', user: sp.user || '', reference: sp.id, orderNumber: sp.poNumber || allocs || '', description: sp.memo || '' };
         if (sp.isRefund || amt < 0) push({ ...common, type: 'SUPPLIER_REFUND', direction: 'in', fromAccount: `Supplier ${sp.supplierName || ''}`, toAccount: 'Cash / Bank', description: sp.memo || 'Supplier refund' });
         else push({ ...common, type: 'SUPPLIER_PAYMENT', direction: 'out', fromAccount: 'Cash / Bank', toAccount: `Supplier ${sp.supplierName || ''}${sp.poNumber ? ' / PO ' + sp.poNumber : ''}`, description: sp.memo || 'Supplier payment' });
     });

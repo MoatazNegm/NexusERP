@@ -44,6 +44,9 @@ import { promises as dns } from 'dns';
 import multer from 'multer';
 import { isMarginBreach } from './shared/margin.js';
 import { registerAccountMoveGuards } from './shared/accountMovesRoutes.js'; // R46: money moves between accounts
+import { registerCnpRoutes } from './shared/cnpRoutes.js'; // R47: CnP (Cost & Profit) accounts
+import { cnpOfEntry, cnpAccountList, normalizeCnpLines } from './shared/cnp.js'; // R47: reverse / correct carry the CnP
+import { poDueLE } from './shared/accountMoves.js'; // R47 A2: what a PO still owes (party entry order fill)
 import { ORDER_CANCEL_ROLES, ROLLBACK_TO_LOGGED_DENIED, rollbackToLoggedStateRefusal } from './shared/orderPermissions.js';
 import { mergeBackgroundChanges } from './shared/backgroundMerge.js';
 import { AI_PROVIDERS, CLAUDE_MODELS, CLAUDE_MODEL_IDS, DEFAULT_CLAUDE_MODEL, AI_MODEL_NAME_RE, MAX_AI_MODELS, normalizeModelList, effectiveOpenAiModels, isOpenRouterUrl, modelListInputError } from './shared/aiModels.js';
@@ -922,8 +925,12 @@ const isOrderFullyDelivered = (order) => {
 };
 
 // --- DATABASE HANDLERS ---
+// R47 A1/A2: while a CnP party entry books its parts (cnpTransaction), reads and writes of that database file go to one in-memory
+// copy, so the parts are written together or not at all. Synchronous only: nothing else runs while it is open.
+let cnpTx = null;
 const readDb = (customPath = null) => {
   const targetPath = customPath || DB_PATH;
+  if (cnpTx && cnpTx.path === targetPath) return structuredClone(cnpTx.db);
   const isLive = targetPath === DB_PATH;
   const bakPath = targetPath + '.local.bak';
 
@@ -1576,6 +1583,7 @@ const persistenceHealth = () => {
 // opts.force: restore / wipe routes; skips the shrink guard and the read-only refusal.
 const writeDb = (data, customPath = null, opts = {}) => {
   const targetPath = customPath || DB_PATH;
+  if (cnpTx && cnpTx.path === targetPath) { cnpTx.db = data; return true; } // R47: kept in the open CnP transaction
   const isLive = targetPath === DB_PATH;
   if (isLive && !opts.force) {
     if (persistState.readOnly) {
@@ -1622,6 +1630,19 @@ const writeDb = (data, customPath = null, opts = {}) => {
 };
 
 const getDb = (req) => readDb(getDbPath(req));
+// R47 A1/A2: runs fn (synchronous) inside one in-memory copy of the request's database; fn returns { ok, ... }. ok -> one real
+// write of the copy (all parts); not ok, an error or a refused write -> nothing is written.
+const cnpTransaction = (req, fn) => {
+  if (cnpTx) return { ok: false, status: 409, body: { error: 'Refused: another CnP entry is being booked; try again.', errorAr: 'مرفوض: يجري تسجيل قيد آخر؛ حاول مرة أخرى.' } };
+  const p = getDbPath(req);
+  cnpTx = { path: p, db: readDb(p) };
+  let out;
+  try { out = fn(); } catch (e) { out = { ok: false, status: 500, body: { error: `Failed: ${e && e.message ? e.message : e}` } }; }
+  const t = cnpTx; cnpTx = null;
+  if (!out || !out.ok) return out || { ok: false, status: 500, body: { error: 'Failed.' } };
+  if (!writeDb(t.db, p)) return { ok: false, status: 503, body: { error: 'Refused: the database cannot be written now (read-only).', errorAr: 'مرفوض: لا يمكن الكتابة في قاعدة البيانات الآن.' } };
+  return out;
+};
 // --- HELPERS ---
 // NOTE: hashPassword uses SHA-256, which is acceptable for this app's
 // pre-existing password storage but is NOT a slow KDF. Migrating to
@@ -6195,6 +6216,7 @@ const addToCollection = (col) => (req, res) => {
     }
     // v1.0001238: the create path stores every sensitive field encrypted, like PUT and restore (it used to store Gemini/OpenAI/mail in plain).
     if (col === 'settings') newItem = encryptSettings(newItem);
+    if (col === 'ledger' && req.cnpStamp) Object.assign(newItem, req.cnpStamp); // R47: CnP stamp (shared/cnpRoutes.js)
     db[col].push(newItem);
     if (writeDb(db, getDbPath(req))) {
         if (col === 'users' || col === 'userGroups') {
@@ -6888,6 +6910,23 @@ const deleteContractTemplate = (req, res) => {
 };
 
 // --- ROUTES ---
+// R47 (user request 2026-12-10, amendments A1 + A2): CnP accounts (shared/cnpRoutes.js), registered first: its gate checks a CnP
+// stamp before the R46 guards and the app's routes; the party entry books its parts through those same routes in one transaction.
+const cnpSupplierIdsOf = (db, order) => {
+    const ids = new Set();
+    orderPoComponents(order).forEach(({ comp }) => {
+        if (!comp || !comp.supplierId || !(comp.source === 'PROCUREMENT' || (comp.source === 'CONSUMED' && comp.poNumber))) return;
+        if (NOT_COMMITTED_STATUSES.includes(String(comp.status || '').toUpperCase())) return;
+        ids.add(String(comp.supplierId));
+    });
+    return Array.from(ids);
+};
+registerCnpRoutes(app, { getDb: (req) => getDb(req), saveDb: (req, db) => writeDb(db, getDbPath(req)), finRolesOf: (req) => finRolesOf(req), moneyAccountsOf: (db) => moneyAccountsOf(db),
+  supplierIdsOf: cnpSupplierIdsOf,
+  customerOrderDueLE: (db, o) => poDueLE(o, db.orders || [], { orderReceivableLE: (x, os) => orderReceivableLE(x, os), orderPaidInLE: (x) => orderPaidInLE(x), orderCommitmentGrossAP: (x) => orderCommitmentGrossAP(x) }),
+  supplierOrderDueLE: (db, supplierId, orderId) => allocateToEntries(db, supplierId, poComponentEntries(db, supplierId, { orderId }), 1e12).allocations.reduce((t, a) => t + (Number(a.amount) || 0), 0),
+  asoLeftOutOf: (db) => computeAccountMovements(db).asoLeftOut || new Set(),
+  tx: (req, fn) => cnpTransaction(req, fn) });
 // R46 (user order 2026-12-05): checks of money moves between accounts run before the app's own routes (shared/accountMovesRoutes.js)
 registerAccountMoveGuards(app, { getDb: (req) => getDb(req), gate: (req, what, roles) => customerMoneyGate(req, what, roles), moneyAccountsOf: (db) => moneyAccountsOf(db), saveDb: (req, db) => writeDb(db, getDbPath(req)),
   arap: { orderReceivableLE: (o, os) => orderReceivableLE(o, os), orderPaidInLE: (o) => orderPaidInLE(o), orderCommitmentGrossAP: (o) => orderCommitmentGrossAP(o) } });
@@ -7619,6 +7658,7 @@ app.post('/api/v1/customers/:id/advance-payment', (req, res) => {
             user
         });
         if (maAd) db.ledger[db.ledger.length - 1].moneyAccount = maAd.id; // R36 B3: received into this cash box / bank
+        if (req.cnpStamp) Object.assign(db.ledger[db.ledger.length - 1], req.cnpStamp); // R47: CnP stamp (shared/cnpRoutes.js)
 
         writeDb(db, getDbPath(req));
         return res.json(computeCustomerWallet(customer, db.orders || [], db.supplierPayments || [], db));
@@ -7660,6 +7700,7 @@ app.post('/api/v1/customers/:id/refund', (req, res) => {
         customer.walletBalance = Math.round(((Number(customer.walletBalance) || 0) - amt) * 100) / 100;
         ledgerPush(db, { type: 'REFUND', amount: amt, description: `Customer Refund: ${customer.name}${ord ? ` - PO ${ord.internalOrderNumber}` : ''} - ${memo || 'Refund of general wallet credit'}`, category: 'Customer Refunds', fromAccount: acctLabel(customer.name, 'SELF', 'Self'), toAccount: 'Bank Account', customerName: customer.name, orderId: ord ? ord.id : undefined, poNumber: ord ? ord.internalOrderNumber : undefined }, user);
         if (maCr && db.ledger && db.ledger.length) db.ledger[db.ledger.length - 1].moneyAccount = maCr.id; // R36 B3: paid out of this cash box / bank
+        if (req.cnpStamp && db.ledger && db.ledger.length) Object.assign(db.ledger[db.ledger.length - 1], req.cnpStamp); // R47: CnP stamp
         writeDb(db, getDbPath(req));
         return res.json(computeCustomerWallet(customer, db.orders || [], db.supplierPayments || [], db));
     } catch (err) {
@@ -7726,6 +7767,7 @@ app.post('/api/v1/supplierRefunds', (req, res) => {
             const lrB2 = (db.ledger || [])[(db.ledger || []).length - 1];
             if (lrB2 && lrB2.category === 'Supplier Refund') { lrB2.correctionOfSupplierPayment = corrPayB2.id; lrB2.description = `Supplier correction ${supplier.name} - payment ${corrPayB2.memo || corrPayB2.id} - ${reasonB2}`; }
         }
+        if (req.cnpStamp) { const lrC = (db.ledger || [])[(db.ledger || []).length - 1]; if (lrC && lrC.category === 'Supplier Refund') { Object.assign(lrC, req.cnpStamp); rec.cnpLedgerId = lrC.id; } } // R47: CnP stamp
         writeDb(db, getDbPath(req));
         return res.status(201).json(rec);
     } catch (err) {
@@ -7763,6 +7805,11 @@ const writeLedgerReversal = (db, orig, reason, user, nowIso) => {
         reversalOf: orig.id, reversalReason: reason, logs: [{ timestamp: nowIso, user, message: `Reversal of ledger row ${orig.id}. Reason: ${reason}` }] };
     if (orig.category !== undefined && orig.category !== null && orig.category !== '') rev.category = orig.category;
     if (orig.moneyAccount) rev.moneyAccount = orig.moneyAccount; // R39: the reversal goes through the same cash box / bank as the entry it reverses (before R39 it fell to Unassigned)
+    // R47 (4.3): the reversal carries the original's CnP (stored, or derived for an older row) and nature, payer / receiver swapped,
+    // so the CnP positions net to zero
+    { const cR47 = cnpOfEntry(orig, new Map((db.orders || []).map(o => [o.id, o])));
+      if (cR47.nature) { rev.nature = cR47.nature; rev.cnp = cR47.lines.map(l => ({ ...l })); rev.cnpVersion = 1; }
+      if (orig.receiver) rev.payer = orig.receiver; if (orig.payer) rev.receiver = orig.payer; }
     orig.reversedBy = rev.id; orig.reversedAt = nowIso; orig.reversedByUser = user; orig.reversalReason = reason;
     orig.logs = Array.isArray(orig.logs) ? orig.logs : [];
     orig.logs.push({ timestamp: nowIso, user, message: `Reversed by ledger row ${rev.id}. Reason: ${reason}` });
@@ -7803,6 +7850,19 @@ app.post('/api/v1/ledger/:id/correct', (req, res) => {
         // and Arabic, nothing written), else the original entry's account while it is open; before R39 it fell to Unassigned.
         const maCorrR39 = maPick(db, b.moneyAccount); if (maCorrR39 && maCorrR39.error) return res.status(400).json(maCorrR39.body);
         const origMaR39 = !maCorrR39 && pc.orig.moneyAccount ? findMoneyAccount(moneyAccountsOf(db), pc.orig.moneyAccount) : null;
+        // R47 (4.3): the correction keeps the original's nature and CnP lines, re-scaled by their percent to the new amount (the last
+        // line takes the rounding remainder when the percents add up to 100); lines sent with the correction replace them (rule 1.6)
+        const cnpR47 = (() => {
+            const origC = cnpOfEntry(pc.orig, new Map((db.orders || []).map(o => [o.id, o])));
+            if (pc.orig.cnpVersion !== 1 && !req.cnpCorrect) return null;
+            const newAmt = Math.round(Number(n.amount) * 100) / 100;
+            const accts = cnpAccountList(db, { includeInactive: true, supplierIdsOf: (o) => cnpSupplierIdsOf(db, o) });
+            const raw = req.cnpCorrect && req.cnpCorrect.cnp !== undefined ? req.cnpCorrect.cnp : origC.lines.map(l => ({ cnpId: l.cnpId, pct: Math.round(Number(l.pct) * 100) / 100 })).filter(l => l.pct > 0);
+            const nl = normalizeCnpLines(raw, newAmt, req.cnpCorrect && req.cnpCorrect.cnp !== undefined ? accts.filter(a => a.active !== false) : accts);
+            if (!nl.ok) return { refusal: nl.refusal };
+            return { nature: (req.cnpCorrect && req.cnpCorrect.nature) || origC.nature, cnp: nl.lines };
+        })();
+        if (cnpR47 && cnpR47.refusal) return res.status(400).json({ error: cnpR47.refusal.en, errorAr: cnpR47.refusal.ar });
         const user = String(req.headers['x-user'] || '').trim() || 'Finance';
         const nowIso = new Date().toISOString();
         const rev = writeLedgerReversal(db, pc.orig, pc.reason, user, nowIso);
@@ -7811,6 +7871,7 @@ app.post('/api/v1/ledger/:id/correct', (req, res) => {
             logs: [{ timestamp: nowIso, user, message: `Correction of ledger row ${pc.orig.id} (reversed by ${rev.id}). Reason: ${pc.reason}` }] };
         if (n.category !== undefined && n.category !== null && n.category !== '') ne.category = n.category;
         if (maCorrR39) ne.moneyAccount = maCorrR39.id; else if (origMaR39 && origMaR39.active !== false) ne.moneyAccount = origMaR39.id;
+        if (cnpR47) { ne.nature = cnpR47.nature; ne.cnp = cnpR47.cnp; ne.cnpVersion = 1; if (pc.orig.payer) ne.payer = pc.orig.payer; if (pc.orig.receiver) ne.receiver = pc.orig.receiver; }
         pc.orig.correctedBy = ne.id;
         db.ledger.push(ne);
         if (!writeDb(db, getDbPath(req))) return res.status(503).json({ error: 'Refused: the database cannot be written now (read-only); nothing was corrected.' });
@@ -10070,7 +10131,8 @@ app.post('/api/v1/sandbox/reset', async (req, res) => {
   const currentDb = getDb(req);
   const resetDb = {
     settings: currentDb.settings || [], modules: currentDb.modules || [], userGroups: currentDb.userGroups || [], users: currentDb.users || [],
-    orders: [], customers: [], inventory: [], notifications: [], contracts: [], supplierPayments: []
+    orders: [], customers: [], inventory: [], notifications: [], contracts: [], supplierPayments: [],
+    ...(Array.isArray(currentDb.cnpAccounts) ? { cnpAccounts: currentDb.cnpAccounts } : {}) // R47: CnP accounts are configuration
   };
   writeDb(resetDb, getDbPath(req));
   const uploadsDir = getSandboxUploadsPath(owner);
@@ -16054,6 +16116,7 @@ app.post('/api/v1/supplierPayments', (req, res) => {
             orderId: orderId || undefined,
             poNumber: poNumber || undefined
         };
+        if (req.cnpStamp) Object.assign(ledgerEntry, req.cnpStamp); // R47: CnP stamp (shared/cnpRoutes.js)
         db.ledger.push(ledgerEntry);
 
         writeDb(db, getDbPath(req));
