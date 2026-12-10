@@ -1,0 +1,455 @@
+// R47 (user request 2026-12-10, amendments A1 + A2): server side of the CnP (Cost & Profit) accounts. Registered by server.js
+// BEFORE every route of the same paths (it also keeps a reference to the handlers registered later for the paths a party entry
+// books through, see captureRoutes). Design: agent-briefs/erp-cnp-design.md sections 1-5 and amendments A1, A2.
+//  1. Gate on the five money routes (POST /api/v1/ledger, customers/:id/advance-payment, customers/:id/refund, supplierPayments,
+//     supplierRefunds): a body with payer / receiver / nature / cnp is checked (pair, parties, lines, role), refused before anything
+//     is booked, the four keys are removed from the body and the normalized stamp is kept in req.cnpStamp; the route's own ledger
+//     push copies it onto its row. A request without the four keys behaves exactly as before.
+//  2. D7: cnp on a money transfer or a direct payment is refused.
+//  3. Party entry (A1 + A2): POST /api/v1/finance/cnp/party-entry books an entry between a customer or supplier and a cash box /
+//     bank: the picked orders filled oldest first, the picked project wallet, else the party's general wallet. Every part goes
+//     through the app's existing action (its own checks), inside ONE in-memory transaction (deps.tx): all parts or nothing.
+//  4. CnP accounts (list / create / edit / disable), payer and receiver lists, preview, CnP edit of a ledger row, positions and
+//     drill-down (analytics).
+import { cnpAccountList, cnpNameRefusal, normalizeCnpLines, planEntry, planPartyDestination, partySideOf, partyStoredLabel,
+  cnpOfEntry, computeCnpPositions, cnpEntriesOf, USER_LABEL_PREFIX } from './cnp.js';
+import { canonName, partyOfLedgerLabel } from './accountMoves.js';
+import { findMoneyAccount } from './moneyAccounts.js';
+import { computeOperationsLog } from './operationsLog.js';
+
+const txt = (s) => String(s === undefined || s === null ? '' : s).trim();
+const r2 = (x) => Math.round((Number(x) + Number.EPSILON) * 100) / 100;
+const T = (en, ar) => ({ en, ar });
+const arr = (x) => (Array.isArray(x) ? x : []);
+const isObj = (x) => Boolean(x) && typeof x === 'object' && !Array.isArray(x);
+const refuse = (res, t, code = 400) => res.status(code).json({ error: t.en, errorAr: t.ar });
+const R = (en, ar) => T(`Refused: ${en} Nothing was recorded.`, `مرفوض: ${ar} لم يُسجَّل شيء.`);
+const CNP_KEYS = ['payer', 'receiver', 'nature', 'cnp'];
+const FIN_ROLES = ['admin', 'management', 'finance'];
+const NATURES = ['EXPENSE', 'INCOME'];
+const userOf = (req) => txt(req.headers && req.headers['x-user']) || 'System';
+const hasCnpKeys = (b) => isObj(b) && CNP_KEYS.some((k) => b[k] !== undefined);
+const stripCnpKeys = (b) => { if (isObj(b)) CNP_KEYS.forEach((k) => { delete b[k]; }); };
+const poOf = (o) => txt(o && (o.internalOrderNumber || o.customerReferenceNumber || o.id));
+const isInternalCustomerName = (n) => txt(n).toLowerCase() === 'internal stock';
+
+// The paths a party entry books through: their handlers (registered after this file) are kept so that a party entry can run
+// them in-process, in order, exactly as a request to that path would (guards first, then the app's route).
+const CAPTURED = ['/api/v1/ledger', '/api/v1/customers/:id/advance-payment', '/api/v1/customers/:id/refund', '/api/v1/supplierPayments', '/api/v1/supplierRefunds'];
+
+export const registerCnpRoutes = (app, deps) => {
+  const { getDb, saveDb, finRolesOf, moneyAccountsOf, supplierIdsOf, customerOrderDueLE, supplierOrderDueLE, asoLeftOutOf, tx } = deps;
+
+  // --- capture of the handlers registered later on the booking paths ---
+  const captured = new Map(CAPTURED.map((p) => [p, []]));
+  const origPost = app.post.bind(app);
+  app.post = (path, ...handlers) => {
+    if (typeof path === 'string' && captured.has(path)) captured.get(path).push(...handlers.flat(Infinity).filter((h) => typeof h === 'function'));
+    return origPost(path, ...handlers);
+  };
+
+  const finGate = (req, what) => {
+    const r = finRolesOf(req);
+    if (r.some((x) => FIN_ROLES.includes(x))) return null;
+    const who = txt(req.headers && req.headers['x-user']) || 'this user';
+    return T(`Refused: ${what} is for finance / management / admin; ${who} (role ${r.length ? r.join(', ') : 'none'}) is refused.`,
+      `مرفوض: ${what === 'CnP' ? 'حسابات التكلفة والربح' : what} للمالية / الإدارة / المسؤول فقط؛ ${who} (الدور ${r.length ? r.join('، ') : 'لا يوجد'}) مرفوض.`);
+  };
+  const accountsOf = (db, includeInactive = false) => cnpAccountList(db, { includeInactive, supplierIdsOf: (o) => supplierIdsOf(db, o) });
+
+  // A party as stored in the database (never the client's name): { ref, refusal }
+  const resolveParty = (db, p, label) => {
+    if (!isObj(p) || typeof p.kind !== 'string' || !txt(p.id)) return { refusal: R(`choose the ${label}.`, `اختر ${label === 'payer' ? 'الدافع' : 'المستلم'}.`) };
+    const id = txt(p.id);
+    const nf = () => ({ refusal: R(`the ${label} (${p.kind} ${id}) was not found.`, `${label === 'payer' ? 'الدافع' : 'المستلم'} (${id}) غير موجود.`) });
+    switch (p.kind) {
+      case 'customer': { const c = arr(db.customers).find((x) => isObj(x) && String(x.id) === id); if (!c || isInternalCustomerName(c.name)) return nf(); return { ref: { kind: 'customer', id: String(c.id), name: txt(c.name) } }; }
+      case 'supplier': { const s = arr(db.suppliers).find((x) => isObj(x) && String(x.id) === id); if (!s) return nf(); return { ref: { kind: 'supplier', id: String(s.id), name: txt(s.name) } }; }
+      case 'money': { const m = findMoneyAccount(moneyAccountsOf(db), id); if (!m || String(m.id) !== id) return nf(); if (m.active === false) return { refusal: R(`the cash box / bank ${txt(m.name)} is closed.`, `الخزينة / البنك ${txt(m.name)} مغلق.`) }; return { ref: { kind: 'money', id: String(m.id), name: txt(m.name) } }; }
+      case 'ledger': {
+        const st = arr(db.settings)[0];
+        const list = st && Array.isArray(st.ledgerAccounts) ? st.ledgerAccounts : null;
+        const hit = list ? list.find((a) => canonName(a) === canonName(id)) : id;
+        if (!hit) return nf();
+        if (partyOfLedgerLabel(txt(hit), arr(db.customers), arr(db.suppliers))) return { refusal: R(`"${txt(hit)}" names a customer or supplier; choose that customer or supplier instead.`, `"${txt(hit)}" يذكر عميلاً أو مورداً؛ اختر ذلك العميل أو المورد.`) };
+        return { ref: { kind: 'ledger', id: txt(hit), name: txt(hit) } };
+      }
+      case 'user': {
+        const u = arr(db.users).find((x) => isObj(x) && txt(x.username) === id);
+        if (!u) return nf();
+        const l = `${USER_LABEL_PREFIX}${txt(u.username)}`;
+        if (partyOfLedgerLabel(l, arr(db.customers), arr(db.suppliers))) return { refusal: R(`the user label "${l}" is also the name of a customer or supplier; rename the user first.`, `اسم المستخدم "${l}" هو أيضاً اسم عميل أو مورد؛ غيّر اسم المستخدم أولاً.`) };
+        return { ref: { kind: 'user', id: txt(u.username), name: txt(u.name) || txt(u.username) } };
+      }
+      default: return { refusal: R(`the ${label} kind "${txt(p.kind)}" is not one of customer, supplier, cash box / bank, ledger account or system user.`, `نوع ${label === 'payer' ? 'الدافع' : 'المستلم'} "${txt(p.kind)}" غير معروف.`) };
+    }
+  };
+  const natureOf = (n, plan) => {
+    if (n === undefined || n === null || n === '') return { nature: plan.defaultNature };
+    if (!NATURES.includes(n)) return { refusal: R('the nature must be EXPENSE or INCOME.', 'النوع يجب أن يكون مصروفاً أو إيراداً.') };
+    return { nature: n };
+  };
+  // dues of the picked orders, computed here (the client's figures are never used)
+  const duesOf = (db, side, lines) => {
+    const out = {};
+    const byId = new Map(arr(db.orders).filter(isObj).map((o) => [String(o.id), o]));
+    arr(lines).forEach((l) => {
+      const id = isObj(l) ? txt(l.cnpId) : '';
+      if (!id.startsWith('ORDER:')) return;
+      const oid = id.slice(6), o = byId.get(oid);
+      if (!o) return;
+      out[oid] = side.party === 'customer' ? r2(customerOrderDueLE(db, o)) : r2(supplierOrderDueLE(db, side.ref.id, oid));
+    });
+    return out;
+  };
+  // full check of an entry body: { payer, receiver, plan, nature, lines, destination? } | { refusal, code }
+  const checkEntry = (db, b) => {
+    const pa = resolveParty(db, b.payer, 'payer'); if (pa.refusal) return { refusal: pa.refusal };
+    const re = resolveParty(db, b.receiver, 'receiver'); if (re.refusal) return { refusal: re.refusal };
+    const plan = planEntry(pa.ref, re.ref);
+    if (!plan.ok) return { refusal: plan.refusal };
+    const amount = Number(b.amount);
+    if (!Number.isFinite(amount) || amount <= 0 || r2(amount) !== amount) return { refusal: R('the amount must be above 0 with at most 2 decimals.', 'المبلغ يجب أن يكون أكبر من 0 بخانتين عشريتين على الأكثر.') };
+    if (!plan.cnpAllowed) {
+      if (arr(b.cnp).length || (b.nature !== undefined && b.nature !== null && b.nature !== '')) return { refusal: R('a money transfer between own accounts and a direct payment (customer paid supplier) carry no CnP and no Expense / Income.', 'التحويل بين حسابات الشركة والدفع المباشر (العميل دفع للمورد) بلا بنود تكلفة وربح وبلا مصروف / إيراد.') };
+      return { payer: pa.ref, receiver: re.ref, plan, nature: null, lines: [], amount };
+    }
+    const nt = natureOf(b.nature, plan); if (nt.refusal) return { refusal: nt.refusal };
+    if (b.cnp !== undefined && b.cnp !== null && !Array.isArray(b.cnp)) return { refusal: R('the CnP lines must be a list.', 'بنود التكلفة والربح يجب أن تكون قائمة.') };
+    const accounts = accountsOf(db, true); // disabled ones included so the refusal says "disabled"
+    if (plan.partySide) {
+      const side = partySideOf(pa.ref, re.ref);
+      const dest = planPartyDestination(pa.ref, re.ref, amount, arr(b.cnp), accounts, duesOf(db, side, b.cnp));
+      if (!dest.ok) return { refusal: dest.refusal };
+      return { payer: pa.ref, receiver: re.ref, plan, nature: nt.nature, lines: dest.lines, amount, destination: dest, side };
+    }
+    const nl = normalizeCnpLines(arr(b.cnp), amount, accounts);
+    if (!nl.ok) return { refusal: nl.refusal };
+    return { payer: pa.ref, receiver: re.ref, plan, nature: nt.nature, lines: nl.lines, amount };
+  };
+  const stampOf = (c, extra = {}) => ({ payer: c.payer, receiver: c.receiver, nature: c.nature, cnp: c.lines, cnpVersion: 1, ...extra });
+
+  // --- 1. gate on the five money routes (direct use with a CnP stamp) ---
+  // The body's own money fields must be the parties' (the route books them); a party pick that would send money to an order or
+  // project goes through the party entry (it fills the orders), so only a wallet-only destination is stamped here.
+  const directGate = (route) => (req, res, next) => {
+    if (!hasCnpKeys(req.body)) { if (isObj(req.body)) delete req.cnpStamp; return next(); }
+    try {
+      const g = finGate(req, 'CnP'); if (g) return refuse(res, g, 403);
+      const db = getDb(req);
+      const b = req.body;
+      const amount = r2(parseFloat(b.amount));
+      const c = checkEntry(db, { ...b, amount });
+      if (c.refusal) return refuse(res, c.refusal);
+      const a = c.plan.action;
+      const ma = (p) => (p && p.kind === 'money' ? p.id : '');
+      const wrong = () => refuse(res, R('the payer and receiver do not match this action; use Finance > Ledger > Add entry.', 'الدافع والمستلم لا يطابقان هذا الإجراء؛ استخدم المالية > دفتر الأستاذ > إضافة قيد.'));
+      if (route === 'ledger') {
+        if (a !== 'ledgerCost' && a !== 'ledgerAddition') return refuse(res, R('a customer or supplier entry with CnP is booked through the party entry (Finance > Ledger > Add entry), which fills the picked orders.', 'قيد العميل أو المورد مع البنود يُسجَّل عبر إضافة قيد (المالية > دفتر الأستاذ)، التي تملأ الأوامر المختارة.'));
+        const typ = String(b.type || '').toUpperCase();
+        const money = a === 'ledgerCost' ? c.payer : c.receiver, other = a === 'ledgerCost' ? c.receiver : c.payer;
+        const otherSide = a === 'ledgerCost' ? b.toAccount : b.fromAccount;
+        if (typ !== (a === 'ledgerCost' ? 'COST' : 'ADDITION') || txt(b.moneyAccount) !== money.id || canonName(otherSide) !== canonName(partyStoredLabel(other))) return wrong();
+        if (b.orderId || b.poNumber) return wrong();
+      } else {
+        const want = { advance: 'customerAdvance', refund: 'customerRefund', supplierPayment: 'supplierPayment', supplierRefund: 'supplierRefund' }[route];
+        if (a !== want) return wrong();
+        const side = c.side;
+        const pid = route === 'advance' || route === 'refund' ? String(req.params.id || '') : txt(b.supplierId);
+        if (pid !== side.ref.id || txt(b.moneyAccount) !== ma(side.money) || r2(amount) !== c.amount) return wrong();
+        if (b.orderId || b.poNumber || txt(b.projectName) || c.destination.bookings.some((x) => x.target !== 'WALLET')) {
+          return refuse(res, R('CnP orders or a project wallet on a customer or supplier entry are booked through the party entry (Finance > Ledger > Add entry), which fills them.', 'أوامر أو محفظة مشروع في قيد عميل أو مورد تُسجَّل عبر إضافة قيد (المالية > دفتر الأستاذ) التي تملؤها.'));
+        }
+      }
+      stripCnpKeys(req.body);
+      req.cnpStamp = stampOf(c);
+      return next();
+    } catch (e) {
+      return res.status(500).json({ error: `CnP check failed: ${e.message || e}` });
+    }
+  };
+  origPost('/api/v1/ledger', directGate('ledger'));
+  origPost('/api/v1/customers/:id/advance-payment', directGate('advance'));
+  origPost('/api/v1/customers/:id/refund', directGate('refund'));
+  origPost('/api/v1/supplierPayments', directGate('supplierPayment'));
+  origPost('/api/v1/supplierRefunds', directGate('supplierRefund'));
+  // reverse / correct: the original's CnP is carried by the server (server.js writeLedgerReversal); a correction may send new lines
+  origPost('/api/v1/ledger/:id/correct', (req, res, next) => {
+    delete req.cnpCorrect;
+    if (!hasCnpKeys(req.body)) return next();
+    if (req.body.payer !== undefined || req.body.receiver !== undefined) return refuse(res, R('a correction keeps the payer and receiver of the original entry.', 'التصحيح يحتفظ بدافع ومستلم القيد الأصلي.'));
+    if (req.body.nature !== undefined && !NATURES.includes(req.body.nature)) return refuse(res, R('the nature must be EXPENSE or INCOME.', 'النوع يجب أن يكون مصروفاً أو إيراداً.'));
+    if (req.body.cnp !== undefined && !Array.isArray(req.body.cnp)) return refuse(res, R('the CnP lines must be a list.', 'بنود التكلفة والربح يجب أن تكون قائمة.'));
+    req.cnpCorrect = { ...(req.body.nature !== undefined ? { nature: req.body.nature } : {}), ...(req.body.cnp !== undefined ? { cnp: req.body.cnp } : {}) };
+    stripCnpKeys(req.body);
+    return next();
+  });
+  origPost('/api/v1/ledger/:id/reverse', (req, res, next) => { if (hasCnpKeys(req.body)) stripCnpKeys(req.body); return next(); });
+
+  // --- 2. D7 ---
+  const d7 = (req, res, next) => {
+    if (isObj(req.body) && (req.body.cnp !== undefined || req.body.nature !== undefined)) return refuse(res, R('a money transfer between own accounts and a direct payment (customer paid supplier) carry no CnP and no Expense / Income.', 'التحويل بين حسابات الشركة والدفع المباشر (العميل دفع للمورد) بلا بنود تكلفة وربح وبلا مصروف / إيراد.'));
+    return next();
+  };
+  origPost('/api/v1/finance/money-transfers', d7);
+  origPost('/api/v1/finance/direct-payments', d7);
+
+  // --- 4. CnP accounts ---
+  app.get('/api/v1/finance/cnp-accounts', (req, res) => {
+    const g = finGate(req, 'CnP'); if (g) return refuse(res, g, 403);
+    const inc = ['1', 'true'].includes(String(req.query.includeInactive || ''));
+    return res.json({ accounts: accountsOf(getDb(req), inc) });
+  });
+  app.post('/api/v1/finance/cnp-accounts', (req, res) => {
+    const g = finGate(req, 'CnP'); if (g) return refuse(res, g, 403);
+    const b = isObj(req.body) ? req.body : {};
+    const db = getDb(req);
+    const list = arr(db.cnpAccounts);
+    const nr = cnpNameRefusal(b.name, b.nameAr, list); if (nr) return refuse(res, nr);
+    if (b.note !== undefined && b.note !== null && (typeof b.note !== 'string' || b.note.length > 500)) return refuse(res, R('the note is text of at most 500 characters.', 'الملاحظة نص بحد أقصى 500 حرف.'));
+    const now = new Date().toISOString(), user = userOf(req);
+    const acc = { id: `cnp_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`, kind: 'CUSTOM', name: txt(b.name), ...(txt(b.nameAr) ? { nameAr: txt(b.nameAr) } : {}),
+      ...(txt(b.note) ? { note: txt(b.note) } : {}), active: true, createdAt: now, createdBy: user, logs: [{ date: now, user, action: `Created "${txt(b.name)}"` }] };
+    db.cnpAccounts = [...list, acc];
+    if (!saveDb(req, db)) return res.status(503).json({ error: 'Refused: the database cannot be written now (read-only); nothing was recorded.', errorAr: 'مرفوض: لا يمكن الكتابة في قاعدة البيانات الآن؛ لم يُسجَّل شيء.' });
+    return res.status(201).json({ account: acc });
+  });
+  app.put('/api/v1/finance/cnp-accounts/:id', (req, res) => {
+    const g = finGate(req, 'CnP'); if (g) return refuse(res, g, 403);
+    const id = String(req.params.id || '');
+    if (/^(ORDER|PROJECT|PARTY):/.test(id)) return refuse(res, R('order, project and wallet CnP accounts come from the orders, projects and parties; they are not edited here.', 'حسابات الأوامر والمشروعات والمحافظ تأتي من الأوامر والمشروعات والأطراف؛ لا تُعدَّل هنا.'));
+    const db = getDb(req);
+    const list = arr(db.cnpAccounts);
+    const acc = list.find((a) => isObj(a) && a.id === id);
+    if (!acc) return refuse(res, T('Refused: CnP account not found.', 'مرفوض: حساب التكلفة والربح غير موجود.'), 404);
+    const b = isObj(req.body) ? req.body : {};
+    const allowed = ['name', 'nameAr', 'note', 'active'];
+    const extra = Object.keys(b).filter((k) => !allowed.includes(k));
+    if (extra.length) return refuse(res, R(`only name, Arabic name, note and active can change (sent: ${extra.join(', ')}).`, `يمكن تغيير الاسم والاسم العربي والملاحظة والتفعيل فقط (أُرسل: ${extra.join('، ')}).`));
+    const next = { ...acc };
+    if (b.name !== undefined) next.name = typeof b.name === 'string' ? txt(b.name) : b.name;
+    if (b.nameAr !== undefined) next.nameAr = typeof b.nameAr === 'string' ? txt(b.nameAr) : b.nameAr;
+    if (b.note !== undefined) { if (b.note !== null && (typeof b.note !== 'string' || b.note.length > 500)) return refuse(res, R('the note is text of at most 500 characters.', 'الملاحظة نص بحد أقصى 500 حرف.')); next.note = txt(b.note); }
+    if (b.active !== undefined) { if (typeof b.active !== 'boolean') return refuse(res, R('active is true or false.', 'التفعيل صح أو خطأ.')); next.active = b.active; }
+    const nr = cnpNameRefusal(next.name, next.nameAr, list.filter((a) => a !== acc)); if (nr) return refuse(res, nr);
+    const changes = [];
+    ['name', 'nameAr', 'note', 'active'].forEach((k) => { if (JSON.stringify(acc[k]) !== JSON.stringify(next[k])) changes.push(`${k}: ${JSON.stringify(acc[k] === undefined ? '' : acc[k])} -> ${JSON.stringify(next[k])}`); });
+    if (!changes.length) return res.json({ account: acc });
+    const now = new Date().toISOString();
+    next.logs = [...arr(acc.logs), { date: now, user: userOf(req), action: `Changed ${changes.join('; ')}` }];
+    if (!txt(next.nameAr)) delete next.nameAr;
+    if (!txt(next.note)) delete next.note;
+    db.cnpAccounts = list.map((a) => (a === acc ? next : a));
+    if (!saveDb(req, db)) return res.status(503).json({ error: 'Refused: the database cannot be written now (read-only); nothing was recorded.', errorAr: 'مرفوض: لا يمكن الكتابة في قاعدة البيانات الآن؛ لم يُسجَّل شيء.' });
+    return res.json({ account: next });
+  });
+
+  // payer / receiver lists (1.4): no wallets, projects or POs; users: id, username and name only
+  app.get('/api/v1/finance/parties', (req, res) => {
+    const g = finGate(req, 'CnP'); if (g) return refuse(res, g, 403);
+    const db = getDb(req);
+    const customers = arr(db.customers).filter((c) => isObj(c) && c.id && c.name && !isInternalCustomerName(c.name)).map((c) => ({ id: String(c.id), name: txt(c.name) }));
+    const suppliers = arr(db.suppliers).filter((s) => isObj(s) && s.id).map((s) => ({ id: String(s.id), name: txt(s.name) }));
+    const users = arr(db.users).filter((u) => isObj(u) && txt(u.username)).map((u) => ({ id: String(u.id || u.username), username: txt(u.username), name: txt(u.name) || txt(u.username) }));
+    const mas = arr(moneyAccountsOf(db)).filter((m) => isObj(m) && m.id && m.active !== false);
+    const moneyAccounts = mas.map((m) => ({ id: String(m.id), name: txt(m.name), nameAr: txt(m.nameAr) || txt(m.name), kind: txt(m.kind) }));
+    const maNames = new Set();
+    arr(moneyAccountsOf(db)).forEach((m) => { if (isObj(m)) { maNames.add(canonName(m.name)); if (m.nameAr) maNames.add(canonName(m.nameAr)); arr(m.earlierNames).forEach((x) => maNames.add(canonName(x))); } });
+    const st = arr(db.settings)[0];
+    const ledgerAccounts = (st && Array.isArray(st.ledgerAccounts) ? st.ledgerAccounts : []).map(txt).filter((n) => n && !maNames.has(canonName(n)) && !partyOfLedgerLabel(n, arr(db.customers), arr(db.suppliers)));
+    return res.json({ customers, suppliers, users, moneyAccounts, ledgerAccounts });
+  });
+
+  // preview (A1 + A2): what the entry would book, computed by the server
+  app.post('/api/v1/finance/cnp/preview', (req, res) => {
+    const g = finGate(req, 'CnP'); if (g) return refuse(res, g, 403);
+    const b = isObj(req.body) ? req.body : {};
+    const db = getDb(req);
+    const c = checkEntry(db, b);
+    if (c.refusal) return refuse(res, c.refusal);
+    return res.json({ cnpAllowed: c.plan.cnpAllowed, partySide: c.plan.partySide, defaultNature: c.plan.defaultNature || null, nature: c.nature, effect: c.destination ? c.destination.effect : c.plan.effect,
+      lines: c.lines, ...(c.destination ? { destination: c.destination } : {}) });
+  });
+
+  // --- 3. party entry (A1 + A2) ---
+  const mkRes = () => {
+    const r = { statusCode: 200, body: undefined, done: false, headers: {}, locals: {}, headersSent: false };
+    r.status = (s) => { r.statusCode = s; return r; };
+    r.json = (x) => { r.body = x; r.done = true; return r; };
+    r.send = (x) => { r.body = x; r.done = true; return r; };
+    r.end = () => { r.done = true; return r; };
+    r.set = r.header = r.setHeader = (k, v) => { if (typeof k === 'string') r.headers[k.toLowerCase()] = v; return r; };
+    r.get = r.getHeader = (k) => r.headers[String(k).toLowerCase()];
+    r.type = () => r;
+    return r;
+  };
+  // runs the captured handlers of one path, synchronously; { status, body }
+  const runBooking = (req, path, params, body, stamp) => {
+    const hs = captured.get(path) || [];
+    const sub = Object.create(req);
+    Object.defineProperty(sub, 'params', { value: params, writable: true, enumerable: true, configurable: true });
+    Object.defineProperty(sub, 'body', { value: body, writable: true, enumerable: true, configurable: true });
+    Object.defineProperty(sub, 'cnpStamp', { value: stamp, writable: true, enumerable: true, configurable: true });
+    const res = mkRes();
+    let i = 0, asyncSeen = false, err = null;
+    const next = (e) => {
+      if (e && e !== 'route') { err = e; return; }
+      const h = hs[i++];
+      if (!h) return;
+      const out = h(sub, res, next);
+      if (out && typeof out.then === 'function' && !res.done) asyncSeen = true;
+    };
+    next();
+    if (err) return { status: 500, body: { error: `Failed: ${err.message || err}` } };
+    if (!res.done) return { status: 500, body: { error: asyncSeen ? 'Failed: the booking did not finish at once; nothing was recorded.' : 'Failed: no route answered the booking; nothing was recorded.' } };
+    return { status: res.statusCode, body: res.body };
+  };
+  app.post('/api/v1/finance/cnp/party-entry', (req, res) => {
+    const g = finGate(req, 'CnP'); if (g) return refuse(res, g, 403);
+    const b = isObj(req.body) ? req.body : {};
+    const description = typeof b.description === 'string' ? txt(b.description) : '';
+    if (!description) return refuse(res, R('a description / reason is required.', 'الوصف / السبب مطلوب.'));
+    if (b.date !== undefined && b.date !== null && b.date !== '' && (typeof b.date !== 'string' || !Number.isFinite(Date.parse(b.date)))) return refuse(res, R('the date is not a date.', 'التاريخ غير صالح.'));
+    const db0 = getDb(req);
+    const c = checkEntry(db0, b);
+    if (c.refusal) return refuse(res, c.refusal);
+    if (!c.plan.partySide) return refuse(res, R('this entry has no customer or supplier against a cash box or bank; book it with Finance > Ledger > Add entry (its normal action).', 'هذا القيد ليس عميلاً أو مورداً مقابل خزينة أو بنك؛ سجله بالإجراء العادي.'));
+    const side = c.side, dest = c.destination;
+    const cust = side.party === 'customer' ? arr(db0.customers).find((x) => isObj(x) && String(x.id) === side.ref.id) : null;
+    const ma = findMoneyAccount(moneyAccountsOf(db0), side.money.id);
+    const ordersById = new Map(arr(db0.orders).filter(isObj).map((o) => [String(o.id), o]));
+    const cnpEntryId = `cnpe_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    const date = txt(b.date) || undefined;
+    const results = [];
+    let lastMs = 0;
+    const outcome = tx(req, () => {
+      for (const bk of dest.bookings) {
+        const stamp = stampOf(c, { cnp: bk.lines, cnpEntryId });
+        let path, params = {}, body;
+        if (side.party === 'customer' && side.dir === 'in' && bk.target === 'ORDER') {
+          const o = ordersById.get(String(bk.orderId));
+          path = '/api/v1/ledger';
+          body = { type: 'ADDITION', amount: bk.amount, description, fromAccount: `Customer ${cust.name} / PO ${poOf(o)}`, toAccount: txt(ma.name), moneyAccount: String(ma.id), orderId: String(o.id), poNumber: poOf(o), ...(date ? { date } : {}) };
+        } else if (side.party === 'customer' && side.dir === 'in') {
+          path = '/api/v1/customers/:id/advance-payment'; params = { id: side.ref.id };
+          body = { amount: bk.amount, memo: description, moneyAccount: String(ma.id), ...(bk.target === 'PROJECT' ? { projectName: bk.projectName } : {}), ...(date ? { date } : {}) };
+        } else if (side.party === 'customer') {
+          path = '/api/v1/customers/:id/refund'; params = { id: side.ref.id };
+          body = { amount: bk.amount, memo: description, moneyAccount: String(ma.id) };
+        } else if (side.dir === 'out') {
+          path = '/api/v1/supplierPayments';
+          body = { supplierId: side.ref.id, amount: bk.amount, memo: description, moneyAccount: String(ma.id), ...(bk.target === 'ORDER' ? { orderId: String(bk.orderId) } : {}), ...(date ? { date } : {}) };
+        } else {
+          path = '/api/v1/supplierRefunds';
+          body = { supplierId: side.ref.id, amount: bk.amount, memo: description, moneyAccount: String(ma.id), ...(date ? { date } : {}) };
+        }
+        // the app's routes name rows by the clock (e.g. adv_cust_<customer>_<ms>, ledger_<ms>): each part starts in a new millisecond
+        // so two parts never get the same row id
+        if (lastMs) { while (Date.now() <= lastMs) { /* wait < 1 ms */ } }
+        const ledgerBefore = arr(getDb(req).ledger);
+        const before = new Set(ledgerBefore.map((e) => isObj(e) && e.id));
+        const beforeLen = ledgerBefore.length;
+        const r = runBooking(req, path, params, body, stamp);
+        lastMs = Date.now();
+        if (!(r.status >= 200 && r.status < 300)) return { ok: false, status: r.status, body: r.body, booking: bk };
+        const after = arr(getDb(req).ledger).filter((e) => isObj(e) && !before.has(e.id) && e.cnpEntryId === cnpEntryId).map((e) => e.id);
+        const fresh = arr(getDb(req).ledger).slice(beforeLen);
+        if (fresh.some((e) => isObj(e) && before.has(e.id))) return { ok: false, status: 500, body: { error: 'Failed: two ledger rows got the same id; nothing was recorded.' }, booking: bk };
+        if (!after.length) return { ok: false, status: 500, body: { error: 'Failed: a part of the entry was booked without its ledger row; nothing was recorded.' }, booking: bk };
+        results.push({ target: bk.target, amount: bk.amount, ...(bk.orderId ? { orderId: bk.orderId, poNumber: bk.poNumber } : {}), ...(bk.projectName ? { projectName: bk.projectName } : {}), ledgerIds: after });
+      }
+      return { ok: true };
+    });
+    if (!outcome.ok) {
+      const bd = isObj(outcome.body) ? outcome.body : {};
+      const part = outcome.booking ? (outcome.booking.target === 'ORDER' ? ` (part: PO ${outcome.booking.poNumber})` : outcome.booking.target === 'PROJECT' ? ` (part: project ${outcome.booking.projectName})` : ' (part: wallet)') : '';
+      return res.status(outcome.status || 400).json({ error: `${txt(bd.error) || 'Refused.'}${part} Nothing was recorded.`, ...(bd.errorAr ? { errorAr: `${bd.errorAr} لم يُسجَّل شيء.` } : {}) });
+    }
+    return res.status(201).json({ cnpEntryId, ledgerIds: results.flatMap((r) => r.ledgerIds), bookings: results, warning: dest.warning || null, destination: dest });
+  });
+
+  // --- CnP edit of one ledger row (3.3) ---
+  const partyRow = (row) => {
+    if (isObj(row.payer) && ['customer', 'supplier'].includes(row.payer.kind)) return true;
+    if (isObj(row.receiver) && ['customer', 'supplier'].includes(row.receiver.kind)) return true;
+    const cat = String(row.category || '').toLowerCase(), typ = String(row.type || '').toUpperCase(), id = String(row.id || '');
+    return cat === 'customer advance' || cat === 'customer refunds' || cat === 'supplier payment' || cat === 'supplier refund' || id.startsWith('adv_cust_') || id.startsWith('sp_ledg_') || typ === 'REFUND' || (typ === 'ADDITION' && Boolean(row.orderId));
+  };
+  app.put('/api/v1/finance/cnp/entries/:ledgerId', (req, res) => {
+    const g = finGate(req, 'CnP'); if (g) return refuse(res, g, 403);
+    const b = isObj(req.body) ? req.body : {};
+    const reason = typeof b.reason === 'string' ? txt(b.reason) : '';
+    if (!reason) return refuse(res, R('a reason is required to change the CnP of an entry.', 'السبب مطلوب لتغيير بنود القيد.'));
+    if (!NATURES.includes(b.nature)) return refuse(res, R('the nature must be EXPENSE or INCOME.', 'النوع يجب أن يكون مصروفاً أو إيراداً.'));
+    if (b.cnp !== undefined && b.cnp !== null && !Array.isArray(b.cnp)) return refuse(res, R('the CnP lines must be a list.', 'بنود التكلفة والربح يجب أن تكون قائمة.'));
+    const extra = Object.keys(b).filter((k) => !['nature', 'cnp', 'reason'].includes(k));
+    if (extra.length) return refuse(res, R(`only the nature and the CnP lines change here (sent: ${extra.join(', ')}).`, `يتغير هنا النوع والبنود فقط (أُرسل: ${extra.join('، ')}).`));
+    const db = getDb(req);
+    const row = arr(db.ledger).find((e) => isObj(e) && String(e.id) === String(req.params.ledgerId));
+    if (!row) return refuse(res, T('Refused: ledger row not found.', 'مرفوض: قيد الأستاذ غير موجود.'), 404);
+    const typ = String(row.type || '').toUpperCase();
+    if (typ === 'OPENING' || row.accountStatusOnly || row.directPayment || row.walletTransfer || row.voidOfPayment || row.voidRecorded || typ === 'TRANSFER' || row.isOpening) {
+      return refuse(res, R('this row moves no company money (opening, wallet move, direct payment, transfer or payment void); it carries no CnP.', 'هذا القيد لا يحرك مال الشركة (افتتاحي أو نقل محفظة أو دفع مباشر أو تحويل أو إلغاء دفعة)؛ لا بنود له.'));
+    }
+    // the row must be a counted money event (direction in or out) of the operations log
+    const ops = computeOperationsLog(db, { asoLeftOut: asoLeftOutOf(db) });
+    const id = String(row.id);
+    const ev = ops.find((e) => e && (String(e.ledgerId || '') === id || e.id === `led_${id}` || (id.startsWith('sp_ledg_') && e.id === `sp_${id.slice(8)}`)) && (e.direction === 'in' || e.direction === 'out'));
+    if (!ev) return refuse(res, R('this row is not a money event of the company (it is not counted in or out in the operations log); it carries no CnP.', 'هذا القيد ليس حركة مال للشركة (لا يُحسب داخلاً أو خارجاً في سجل العمليات)؛ لا بنود له.'));
+    const amount = r2(Math.abs(Number(row.amount) || 0));
+    const accounts = accountsOf(db, true);
+    const ordersById = new Map(arr(db.orders).filter(isObj).map((o) => [o.id, o]));
+    const old = cnpOfEntry(row, ordersById, ev);
+    let lines;
+    if (partyRow(row)) {
+      // the order / project / wallet lines of a customer or supplier row say where its money went: they stay as they are
+      const kindOf = (cid) => { const a = accounts.find((x) => x.id === cid); return a ? a.kind : (/^(ORDER|PROJECT|PARTY):/.test(cid) ? cid.split(':')[0] : 'CUSTOM'); };
+      const fixed = old.lines.filter((l) => kindOf(l.cnpId) !== 'CUSTOM');
+      const sent = arr(b.cnp);
+      const sentFixed = sent.filter((l) => isObj(l) && kindOf(String(l.cnpId)) !== 'CUSTOM').map((l) => String(l.cnpId)).sort();
+      if (JSON.stringify(sentFixed) !== JSON.stringify(fixed.map((l) => l.cnpId).sort())) return refuse(res, R('the order, project and wallet lines of a customer or supplier entry say where its money went; they cannot be added, removed or changed here.', 'بنود الأوامر والمشروعات والمحافظ في قيد العميل أو المورد تبيّن وجهة ماله؛ لا تُضاف أو تُحذف أو تُغيَّر هنا.'));
+      const fixedSum = r2(fixed.reduce((t, l) => t + l.amount, 0));
+      const room = r2(amount - fixedSum);
+      const customs = sent.filter((l) => isObj(l) && kindOf(String(l.cnpId)) === 'CUSTOM');
+      const nl = customs.length ? normalizeCnpLines(customs, room > 0 ? room : 0.01, accounts.filter((a) => a.kind === 'CUSTOM' && a.active !== false)) : { ok: true, lines: [] };
+      if (!nl.ok) return refuse(res, nl.refusal);
+      // pct of the CnP lines are of the whole entry amount
+      lines = [...fixed, ...nl.lines.map((l) => ({ cnpId: l.cnpId, amount: l.amount, pct: amount > 0 ? r2(l.amount / amount * 100) : 0 }))];
+      if (r2(lines.reduce((t, l) => t + l.amount, 0)) > amount + 0.004) return refuse(res, R(`the CnP lines add up to more than the entry amount ${amount.toFixed(2)} L.E.`, `مجموع البنود أكبر من مبلغ القيد ${amount.toFixed(2)} ج.م.`));
+    } else {
+      const nl = normalizeCnpLines(arr(b.cnp), amount, accounts.filter((a) => a.active !== false));
+      if (!nl.ok) return refuse(res, nl.refusal);
+      lines = nl.lines;
+    }
+    const fmtL = (ls) => (ls.length ? ls.map((l) => `${l.cnpId} ${Number(l.amount).toFixed(2)}`).join(', ') : 'none');
+    const now = new Date().toISOString();
+    const oldTxt = `${old.nature || '-'} [${fmtL(old.lines)}]${old.derived ? ' (derived)' : ''}`, newTxt = `${b.nature} [${fmtL(lines)}]`;
+    row.nature = b.nature; row.cnp = lines; row.cnpVersion = 1;
+    row.logs = [...arr(row.logs), { timestamp: now, user: userOf(req), message: `CnP changed from ${oldTxt} to ${newTxt} (${reason})` }];
+    if (!saveDb(req, db)) return res.status(503).json({ error: 'Refused: the database cannot be written now (read-only); nothing was recorded.', errorAr: 'مرفوض: لا يمكن الكتابة في قاعدة البيانات الآن؛ لم يُسجَّل شيء.' });
+    return res.json({ entry: row });
+  });
+
+  // --- analytics ---
+  const rangeOf = (req) => {
+    const day = (s) => (/^\d{4}-\d{2}-\d{2}$/.test(String(s || '')) ? String(s) : '');
+    const tzRaw = req.query.tz;
+    const tzMin = tzRaw !== undefined && tzRaw !== '' && Number.isFinite(Number(tzRaw)) && Math.abs(Number(tzRaw)) <= 900 ? Number(tzRaw) : 0;
+    return { from: day(req.query.from), to: day(req.query.to), tzMin };
+  };
+  app.get('/api/v1/finance/cnp/positions', (req, res) => {
+    const g = finGate(req, 'CnP'); if (g) return refuse(res, g, 403);
+    const db = getDb(req);
+    const rg = rangeOf(req);
+    if ((req.query.from && !rg.from) || (req.query.to && !rg.to)) return refuse(res, T('Refused: dates are YYYY-MM-DD.', 'مرفوض: التواريخ بصيغة YYYY-MM-DD.'));
+    return res.json(computeCnpPositions(db, { ...rg, asoLeftOut: asoLeftOutOf(db), includeInactive: ['1', 'true'].includes(String(req.query.includeInactive || '')) }));
+  });
+  app.get('/api/v1/finance/cnp/entries', (req, res) => {
+    const g = finGate(req, 'CnP'); if (g) return refuse(res, g, 403);
+    const db = getDb(req);
+    const rg = rangeOf(req);
+    const cnpId = txt(req.query.cnpId);
+    if (!cnpId) return refuse(res, T('Refused: cnpId is required.', 'مرفوض: حساب التكلفة والربح مطلوب.'));
+    return res.json({ rows: cnpEntriesOf(db, { ...rg, cnpId, asoLeftOut: asoLeftOutOf(db) }) });
+  });
+};
