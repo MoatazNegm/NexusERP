@@ -1794,21 +1794,15 @@ const liveUserIsAdmin = (liveDb, user) => {
   if (gids.length === 0) return false;
   return (liveDb.userGroups || []).some(g => g && gids.includes(g.id) && Array.isArray(g.roles) && g.roles.includes('admin'));
 };
-// ERP-LIVE-ROLES-EMPTY (v1.0001328): the roles the server gates read for a user = the stored record's own roles (text entries) plus the
-// roles of the LIVE user groups the user is in (groupIds), the same merge as the client's effectiveRoles (App.tsx), so a user sees no
-// screen action that the server then refuses; an admin through a group is an admin (as isAdminUser / liveUserIsAdmin). Only the live
-// DB groups count (a sandbox's own userGroups never add a role); creating groups and joining them is admin-only. Used for every
-// identity: signed-in session (live and sandbox), API key and the throwaway test copies.
+// ERP-LIVE-ROLES-EMPTY (v1.0001328): the roles the server gates read for a user = the stored record's own roles (text entries), plus
+// 'admin' when the user is an admin through a LIVE user group (liveUserIsAdmin, as isAdminUser). Other roles of a group are NOT added:
+// the same rule as before for sandbox sessions and as the validated ERP-GROUPADMIN-GUARD sheet FB2810 (finance through a group is not
+// finance). Used for every identity: signed-in session (live and sandbox), API key and the throwaway test copies.
 const storedRolesOf = (liveDb, user) => {
   if (!user) return [];
-  const out = [];
-  const add = (r) => { if (typeof r === 'string' && r.trim() && !out.includes(r)) out.push(r); };
-  (Array.isArray(user.roles) ? user.roles : []).forEach(add);
-  const gids = Array.isArray(user.groupIds) ? user.groupIds : [];
-  if (gids.length) (liveDb && Array.isArray(liveDb.userGroups) ? liveDb.userGroups : []).forEach(g => {
-    if (g && gids.includes(g.id) && Array.isArray(g.roles)) g.roles.forEach(add);
-  });
-  return out;
+  const own = [];
+  (Array.isArray(user.roles) ? user.roles : []).forEach(r => { if (typeof r === 'string' && r.trim() && !own.includes(r)) own.push(r); });
+  return (!own.includes('admin') && liveUserIsAdmin(liveDb, user)) ? [...own, 'admin'] : own;
 };
 // A signed-in user whose STORED record (or API key) has no role at all is refused every role-gated action with this text (English and
 // Arabic); it never passes a gate as "roles unknown". req.roleSource (multi-tenant middleware) says where the roles came from: 'stored'

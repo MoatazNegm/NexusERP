@@ -50,8 +50,8 @@
   },
   {
     "step_number": "8",
-    "description": "[FB3497 section A: A8 group roles and admin never locked out] As gadm0 (no own role, admin group) record 7 on ORD-1 and issue-po-batch; as gfin1 (crm + finance through a group) record 3; as ship1 record 3.",
-    "success_symptom": "gadm0 2xx and passes the gate (not a no-role refusal); gfin1 2xx (group roles count as the screens show them); ship1 refused 403 \"refused: wrong role: payments are finance\". Before: ship1 was let through.",
+    "description": "[FB3497 section A: A8 group admin never locked out, other group roles not counted] As gadm0 (no own role, admin group) record 7 on ORD-1 and issue-po-batch; as gfin1 (crm + finance through a group) record 3; as ship1 record 3.",
+    "success_symptom": "gadm0 2xx and passes the gate (not a no-role refusal); gfin1 refused 403 \"refused: wrong role: payments are finance\" (of the group roles only admin counts, as sheet FB2810); ship1 refused 403 \"refused: wrong role: payments are finance\". Before: gfin1 and ship1 were let through.",
     "points": 1,
     "record": "status"
   },
