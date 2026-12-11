@@ -45,7 +45,7 @@ import multer from 'multer';
 import { isMarginBreach } from './shared/margin.js';
 import { registerAccountMoveGuards } from './shared/accountMovesRoutes.js'; // R46: money moves between accounts
 import { registerCnpRoutes } from './shared/cnpRoutes.js'; // R47: CnP (Cost & Profit) accounts
-import { cnpOfEntry, cnpAccountList, normalizeCnpLines, cnpAutoOfRow, cnpAutoOfSupplierRecord, cnpAutoCopyOf, cnpValueAccountList, lockedKindsOf, kindOfValueId, DIMENSION_LABELS } from './shared/cnp.js'; // R47: reverse / correct carry the CnP; R48: automatic analysis tags
+import { cnpOfEntry, cnpAccountList, normalizeCnpLines, cnpAutoOfRow, cnpAutoOfSupplierRecord, cnpAutoCopyOf, cnpValueAccountList, lockedKindsOf, kindOfValueId, DIMENSION_LABELS, correctedPartiesOf } from './shared/cnp.js'; // R47: reverse / correct carry the CnP; R48: automatic analysis tags
 import { poDueLE } from './shared/accountMoves.js'; // R47 A2: what a PO still owes (party entry order fill)
 import { ORDER_CANCEL_ROLES, ROLLBACK_TO_LOGGED_DENIED, rollbackToLoggedStateRefusal, rollbackToLoggedPoRefusal, poPartsDropRefusal, dupPartLinkRefusal, poPartTermsRefusal, allocPartClientRefusal, isRealStockAllocation, allocPartActionRefusal, rfpAwardStateRefusal, issuedPoPartsOf } from './shared/orderPermissions.js';
 import { mergeBackgroundChanges } from './shared/backgroundMerge.js';
@@ -8214,6 +8214,10 @@ app.post('/api/v1/ledger/:id/correct', (req, res) => {
         // and Arabic, nothing written), else the original entry's account while it is open; before R39 it fell to Unassigned.
         const maCorrR39 = maPick(db, b.moneyAccount); if (maCorrR39 && maCorrR39.error) return res.status(400).json(maCorrR39.body);
         const origMaR39 = !maCorrR39 && pc.orig.moneyAccount ? findMoneyAccount(moneyAccountsOf(db), pc.orig.moneyAccount) : null;
+        // R48 release 2 round 3 (validator round 2 must-fix): the corrected entry's payer / receiver follow its NEW From / To (a side
+        // left as it was keeps the original's party); its automatic tags, locked kinds and cnpAuto stamp come from them
+        const partiesR3 = correctedPartiesOf(db, pc.orig, n.fromAccount, n.toAccount);
+        const droppedR3 = [];
         // R47 (4.3): the correction keeps the original's nature and CnP lines, re-scaled by their percent to the new amount (the last
         // line takes the rounding remainder when the percents add up to 100); lines sent with the correction replace them (rule 1.6)
         const cnpR47 = (() => {
@@ -8230,15 +8234,18 @@ app.post('/api/v1/ledger/:id/correct', (req, res) => {
             // same value (not stored twice), another value is refused, as in Add entry and Edit CnP. Carried lines stay as they were.
             if (Array.isArray(raw) && raw.length) {
                 const probe = { id: 'probe', type: n.type, amount: newAmt, fromAccount: n.fromAccount, toAccount: n.toAccount, ...(n.category !== undefined && n.category !== null && n.category !== '' ? { category: n.category } : {}),
-                    ...(maCorrR39 ? { moneyAccount: maCorrR39.id } : (origMaR39 && origMaR39.active !== false ? { moneyAccount: origMaR39.id } : {})), ...(pc.orig.payer ? { payer: pc.orig.payer } : {}), ...(pc.orig.receiver ? { receiver: pc.orig.receiver } : {}) };
+                    ...(maCorrR39 ? { moneyAccount: maCorrR39.id } : (origMaR39 && origMaR39.active !== false ? { moneyAccount: origMaR39.id } : {})), ...(partiesR3.payer ? { payer: partiesR3.payer } : {}), ...(partiesR3.receiver ? { receiver: partiesR3.receiver } : {}), correctionOf: pc.orig.id };
                 cnpAutoStamp(db, probe);
                 const lk = lockedKindsOf(db, probe);
+                const lkOrig = sentR48 ? null : lockedKindsOf(db, pc.orig).locked;
                 const keep = [];
                 for (const l of raw) {
                     const k = l && typeof l === 'object' ? kindOfValueId(String(l.cnpId || '')) : '';
                     if (!k || !lk.locked.has(k)) { keep.push(l); continue; }
                     if (lk.tags.some(x => x.id === String(l.cnpId) && x.source !== 'manual')) continue; // the corrected entry's own automatic value
-                    if (!sentR48) { keep.push(l); continue; }
+                    // round 3: a carried line of a kind the NEW From / To lock (e.g. another user after To became "User <name>") is dropped,
+                    // not counted twice; a kind already locked on the original keeps its carried line as before
+                    if (!sentR48) { if (lkOrig.has(k)) keep.push(l); else droppedR3.push(String(l.cnpId)); continue; }
                     const lb = DIMENSION_LABELS[k] || { en: k, ar: k };
                     const fact = lk.tags.filter(x => x.kind === k && x.source !== 'manual').map(x => x.name || x.id).join(', ');
                     return { refusal: { en: `Refused: the ${lb.en} of this entry comes from its document (${fact}) and is filled automatically (100 %). Remove that line or pick a value of another kind. Nothing was corrected.`,
@@ -8260,7 +8267,8 @@ app.post('/api/v1/ledger/:id/correct', (req, res) => {
             logs: [{ timestamp: nowIso, user, message: `Correction of ledger row ${pc.orig.id} (reversed by ${rev.id}). Reason: ${pc.reason}` }] };
         if (n.category !== undefined && n.category !== null && n.category !== '') ne.category = n.category;
         if (maCorrR39) ne.moneyAccount = maCorrR39.id; else if (origMaR39 && origMaR39.active !== false) ne.moneyAccount = origMaR39.id;
-        if (cnpR47) { ne.nature = cnpR47.nature; ne.cnp = cnpR47.cnp; ne.cnpVersion = 1; if (pc.orig.payer) ne.payer = pc.orig.payer; if (pc.orig.receiver) ne.receiver = pc.orig.receiver; }
+        if (cnpR47) { ne.nature = cnpR47.nature; ne.cnp = cnpR47.cnp; ne.cnpVersion = 1; if (partiesR3.payer) ne.payer = partiesR3.payer; if (partiesR3.receiver) ne.receiver = partiesR3.receiver;
+            if (droppedR3.length) ne.logs.push({ timestamp: nowIso, user, message: `CnP line(s) ${droppedR3.join(', ')} not carried: that kind now comes from the corrected entry's own From / To.` }); }
         pc.orig.correctedBy = ne.id;
         cnpAutoStamp(db, ne); // R48: the corrected entry's own automatic tags
         db.ledger.push(ne);

@@ -502,6 +502,9 @@ export const registerCnpRoutes = (app, deps) => {
       const at = Date.parse(String(ev.date || '')); let best = null, bd = Infinity;
       voidRows.forEach((l) => {
         if (usedVoid.has(l.id) || String(l.orderId) !== String(ev.orderId || '') || Math.abs(Math.abs(Number(l.amount) || 0) - Math.abs(Number(ev.amount) || 0)) > 0.005) return;
+        // round 3 (validator nice-to-have): when both name a cash box / bank, it must be the same one
+        const ma1 = txt(l.moneyAccount).toLowerCase(), ma2 = txt(ev.moneyAccount).toLowerCase();
+        if (ma1 && ma2 && ma1 !== 'unassigned' && ma2 !== 'unassigned' && ma1 !== ma2) return;
         const dt = Math.abs(Date.parse(String(l.date || '')) - at);
         if (Number.isFinite(dt) && dt <= 60000 && dt < bd) { best = l; bd = dt; }
       });
@@ -548,7 +551,8 @@ export const registerCnpRoutes = (app, deps) => {
 
   // --- analytics ---
   const rangeOf = (req) => {
-    const day = (s) => (/^\d{4}-\d{2}-\d{2}$/.test(String(s || '')) ? String(s) : '');
+    // round 3 (validator nice-to-have): a real calendar day only (2026-13-45 or 2026-02-30 is refused, not read as no limit)
+    const day = (s) => { const v = String(s || ''); if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) return ''; const d = new Date(`${v}T00:00:00Z`); return Number.isFinite(d.getTime()) && d.toISOString().slice(0, 10) === v ? v : ''; };
     const tzRaw = req.query.tz;
     const tzMin = tzRaw !== undefined && tzRaw !== '' && Number.isFinite(Number(tzRaw)) && Math.abs(Number(tzRaw)) <= 900 ? Number(tzRaw) : 0;
     return { from: day(req.query.from), to: day(req.query.to), tzMin };

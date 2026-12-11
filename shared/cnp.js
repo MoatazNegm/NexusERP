@@ -191,6 +191,41 @@ export const partyLabel = (p, isAr = false) => {
 };
 // the text stored in fromAccount / toAccount for a party (user: "User <username>")
 export const partyStoredLabel = (p) => (isObj(p) && p.kind === 'user' ? `${USER_LABEL_PREFIX}${txt(p.id)}` : (isObj(p) && p.kind === 'ledger' ? txt(p.id) : partyLabel(p)));
+// R48 release 2 round 3 (validator round 2 must-fix): a Correct may change From / To; the corrected entry's payer / receiver must name
+// the account its NEW From / To text names. partyAgreesWithLabel: does a stored party still name the account of that text?
+export const partyAgreesWithLabel = (p, label, moneyList) => {
+  const l = canonName(label);
+  if (!isObj(p) || !l) return false;
+  if (p.kind === 'money') { const m = findMoneyAccount(arr(moneyList), txt(label)); return m ? String(m.id) === txt(p.id) : canonName(txt(p.name) || txt(p.id)) === l; }
+  if (p.kind === 'user') return canonName(`${USER_LABEL_PREFIX}${txt(p.id)}`) === l;
+  if (p.kind === 'ledger') return canonName(p.id) === l;
+  return canonName(p.name) === l || canonName(partyStoredLabel(p)) === l;
+};
+// the party a From / To text names, as Ledger > Add entry stores it: a cash box / bank, a system user ("User <username>") or a Settings
+// ledger account; null for anything else (the analysis then reads the text itself, as for any row without parties)
+export const partyRefOfLabel = (db, label) => {
+  const l = txt(label);
+  if (!l || !isObj(db)) return null;
+  const m = findMoneyAccount(moneyAccountsOf(db), l);
+  if (m) return { kind: 'money', id: String(m.id), name: txt(m.name) };
+  if (partyOfLedgerLabel(l, arr(db.customers), arr(db.suppliers))) return null;
+  if (l.startsWith(USER_LABEL_PREFIX)) {
+    const un = l.slice(USER_LABEL_PREFIX.length).trim();
+    const u = arr(db.users).find((x) => isObj(x) && txt(x.username) === un);
+    if (u) return { kind: 'user', id: txt(u.username), name: txt(u.name) || txt(u.username) };
+  }
+  const st = arr(db.settings)[0];
+  const hit = arr(st && st.ledgerAccounts).find((a) => canonName(a) === canonName(l));
+  return hit ? { kind: 'ledger', id: txt(hit), name: txt(hit) } : null;
+};
+// payer / receiver of a corrected entry: per side, the original's party while it still names the new From / To text, else the party
+// the new text names (none when it names no cash box / bank, user or ledger account)
+export const correctedPartiesOf = (db, orig, fromAccount, toAccount) => {
+  const ml = moneyAccountsOf(db);
+  const side = (ref, label) => (isObj(ref) && partyAgreesWithLabel(ref, label, ml) ? ref : partyRefOfLabel(db, label));
+  const o = isObj(orig) ? orig : {};
+  return { payer: side(o.payer, fromAccount), receiver: side(o.receiver, toAccount) };
+};
 
 const DEFAULT_NATURE = { customerAdvance: 'INCOME', customerRefund: 'INCOME', supplierPayment: 'EXPENSE', supplierRefund: 'EXPENSE', ledgerCost: 'EXPENSE', ledgerAddition: 'INCOME' };
 const PARTY_ACTIONS = ['customerAdvance', 'customerRefund', 'supplierPayment', 'supplierRefund'];
@@ -674,7 +709,10 @@ export const movementOfLedgerRow = (row, ctx, kindHint) => {
   if (k === 'taxSettlement') return { ...base, kind: k };
   // manual: money on one side, the counter account on the other (R47 parties when the row has them)
   const out = typ === 'COST' || typ === 'DEDUCTION';
-  const pr = [row.payer, row.receiver].find((p) => isObj(p) && p.kind !== 'money') || null;
+  // R48 round 3: a correction written before round 3 may carry the original's payer / receiver after its From / To changed (stale);
+  // on a corrected row a party counts only while it still names its side's text (else the text itself is read)
+  const sides = [[row.payer, row.fromAccount], [row.receiver, row.toAccount]];
+  const pr = (sides.find(([p, l]) => isObj(p) && p.kind !== 'money' && (!row.correctionOf || partyAgreesWithLabel(p, l, ctx.moneyList))) || [null])[0];
   // R48 round 2 (validator GAP2): a row without R47 lines that names an existing order keeps that order as R47 section 2 M0 did
   // (cnpOfEntry: ORDER = the row's orderId), plus the order's customer and project
   const oid = row.cnpVersion !== 1 && row.orderId && ctx.ordersById.has(String(row.orderId)) ? String(row.orderId) : '';
