@@ -1,0 +1,471 @@
+{
+ "settings": [
+  {
+   "id": "system_settings",
+   "dbSchemaVersion": 11,
+   "companyName": "Made Up Trading",
+   "ledgerAccounts": [
+    "Office Rent",
+    "Fuel",
+    "Utilities",
+    "Misc Income"
+   ],
+   "emailAlertsEnabled": false,
+   "emailConfig": {
+    "smtpServer": "",
+    "smtpPort": 0
+   }
+  }
+ ],
+ "users": [
+  {
+   "id": "u1",
+   "username": "mu_adm",
+   "name": "Adm Made",
+   "email": "mu_adm@example.invalid",
+   "roles": [
+    "admin"
+   ],
+   "groupIds": [],
+   "sandboxAccess": true
+  },
+  {
+   "id": "u2",
+   "username": "mu_fin",
+   "name": "Fin Made",
+   "email": "mu_fin@example.invalid",
+   "roles": [
+    "finance"
+   ],
+   "groupIds": [],
+   "sandboxAccess": true
+  },
+  {
+   "id": "u3",
+   "username": "mu_mgmt",
+   "name": "Mgmt Made",
+   "email": "mu_mgmt@example.invalid",
+   "roles": [
+    "management"
+   ],
+   "groupIds": [],
+   "sandboxAccess": true
+  },
+  {
+   "id": "u4",
+   "username": "mu_crm",
+   "name": "Crm Made",
+   "email": "mu_crm@example.invalid",
+   "roles": [
+    "crm"
+   ],
+   "groupIds": [],
+   "sandboxAccess": true
+  },
+  {
+   "id": "u5",
+   "username": "mu_sales",
+   "name": "Sales Made",
+   "email": "mu_sales@example.invalid",
+   "roles": [
+    "sales"
+   ],
+   "groupIds": [],
+   "sandboxAccess": true
+  },
+  {
+   "id": "u6",
+   "username": "ali",
+   "name": "Ali Made",
+   "email": "ali@example.invalid",
+   "roles": [
+    "logistics"
+   ],
+   "groupIds": [],
+   "sandboxAccess": true
+  }
+ ],
+ "userGroups": [],
+ "modules": [],
+ "inventory": [],
+ "notifications": [],
+ "contracts": [],
+ "apiKeys": [],
+ "moneyAccounts": [
+  {
+   "id": "ma_cash",
+   "name": "Main Cash",
+   "nameAr": "الخزينة الرئيسية",
+   "kind": "cash",
+   "active": true
+  },
+  {
+   "id": "ma_bank",
+   "name": "Bank A",
+   "nameAr": "بنك أ",
+   "kind": "bank",
+   "active": true
+  },
+  {
+   "id": "ma_old",
+   "name": "Old Bank",
+   "nameAr": "البنك القديم",
+   "kind": "bank",
+   "active": false
+  }
+ ],
+ "customers": [
+  {
+   "id": "cu1",
+   "name": "Alpha Co",
+   "walletBalances": {},
+   "walletBalance": 0,
+   "logs": []
+  },
+  {
+   "id": "cu2",
+   "name": "Beta Ltd",
+   "walletBalances": {},
+   "walletBalance": 0,
+   "logs": []
+  }
+ ],
+ "suppliers": [
+  {
+   "id": "su1",
+   "name": "Supplier One",
+   "priceList": [],
+   "logs": []
+  },
+  {
+   "id": "su2",
+   "name": "Supplier Two",
+   "priceList": [],
+   "logs": []
+  }
+ ],
+ "orders": [
+  {
+   "id": "o1",
+   "internalOrderNumber": "PO-101",
+   "customerReferenceNumber": "REF-PO-101",
+   "customerName": "Alpha Co",
+   "orderDate": "2026-10-01T09:00:00.000Z",
+   "status": "WAITING_SUPPLIERS",
+   "currency": "L.E.",
+   "paymentSlaDays": 30,
+   "items": [
+    {
+     "id": "i_o1",
+     "orderNumber": "1",
+     "description": "line of PO-101",
+     "quantity": 10,
+     "unit": "pcs",
+     "pricePerUnit": 100,
+     "taxPercent": 14,
+     "productionType": "TRADING",
+     "components": [
+      {
+       "id": "c_o1",
+       "description": "part c_o1",
+       "source": "PROCUREMENT",
+       "supplierId": "su1",
+       "supplierName": "Supplier One",
+       "status": "ORDERED",
+       "poNumber": "SPO-101",
+       "quantity": 10,
+       "unit": "pcs",
+       "unitCost": 50,
+       "taxPercent": 14,
+       "receivedQty": 0
+      }
+     ]
+    }
+   ],
+   "payments": [],
+   "logs": [],
+   "history": [],
+   "projectName": "Tower"
+  },
+  {
+   "id": "o2",
+   "internalOrderNumber": "PO-102",
+   "customerReferenceNumber": "REF-PO-102",
+   "customerName": "Alpha Co",
+   "orderDate": "2026-10-05T09:00:00.000Z",
+   "status": "WAITING_SUPPLIERS",
+   "currency": "L.E.",
+   "paymentSlaDays": 30,
+   "items": [
+    {
+     "id": "i_o2",
+     "orderNumber": "1",
+     "description": "line of PO-102",
+     "quantity": 5,
+     "unit": "pcs",
+     "pricePerUnit": 200,
+     "taxPercent": 14,
+     "productionType": "TRADING",
+     "components": [
+      {
+       "id": "c_o2",
+       "description": "part c_o2",
+       "source": "PROCUREMENT",
+       "supplierId": "su2",
+       "supplierName": "Supplier Two",
+       "status": "ORDERED",
+       "poNumber": "SPO-102",
+       "quantity": 5,
+       "unit": "pcs",
+       "unitCost": 60,
+       "taxPercent": 14,
+       "receivedQty": 0
+      }
+     ]
+    }
+   ],
+   "payments": [
+    {
+     "amount": 90,
+     "date": "2026-11-24T09:00:00.000Z",
+     "receiptNumber": "LC1",
+     "ledgerEntryId": "lc_led",
+     "user": "mu_fin"
+    }
+   ],
+   "logs": [],
+   "history": [
+    {
+     "type": "payment",
+     "amount": 75,
+     "receiptNumber": "HIST-1",
+     "timestamp": "2026-11-25T09:00:00.000Z",
+     "user": "mu_fin",
+     "message": "Payment received (history only)",
+     "status": "WAITING_SUPPLIERS"
+    }
+   ]
+  },
+  {
+   "id": "o3",
+   "internalOrderNumber": "PO-201",
+   "customerReferenceNumber": "REF-PO-201",
+   "customerName": "Beta Ltd",
+   "orderDate": "2026-10-07T09:00:00.000Z",
+   "status": "WAITING_SUPPLIERS",
+   "currency": "L.E.",
+   "paymentSlaDays": 30,
+   "items": [
+    {
+     "id": "i_o3",
+     "orderNumber": "1",
+     "description": "line of PO-201",
+     "quantity": 1,
+     "unit": "pcs",
+     "pricePerUnit": 3000,
+     "taxPercent": 14,
+     "productionType": "TRADING",
+     "components": [
+      {
+       "id": "c_o3a",
+       "description": "part c_o3a",
+       "source": "PROCUREMENT",
+       "supplierId": "su1",
+       "supplierName": "Supplier One",
+       "status": "ORDERED",
+       "poNumber": "SPO-201",
+       "quantity": 4,
+       "unit": "pcs",
+       "unitCost": 100,
+       "taxPercent": 14,
+       "receivedQty": 0
+      },
+      {
+       "id": "c_o3b",
+       "description": "part c_o3b",
+       "source": "PROCUREMENT",
+       "supplierId": "su2",
+       "supplierName": "Supplier Two",
+       "status": "ORDERED",
+       "poNumber": "SPO-202",
+       "quantity": 2,
+       "unit": "pcs",
+       "unitCost": 150,
+       "taxPercent": 14,
+       "receivedQty": 0
+      }
+     ]
+    }
+   ],
+   "payments": [],
+   "logs": [],
+   "history": [],
+   "projectName": "Mall"
+  },
+  {
+   "id": "o4",
+   "internalOrderNumber": "PO-301",
+   "customerReferenceNumber": "REF-PO-301",
+   "customerName": "Beta Ltd",
+   "orderDate": "2026-10-09T09:00:00.000Z",
+   "status": "WAITING_SUPPLIERS",
+   "currency": "L.E.",
+   "paymentSlaDays": 30,
+   "items": [
+    {
+     "id": "i_o4",
+     "orderNumber": "1",
+     "description": "line of PO-201",
+     "quantity": 1,
+     "unit": "pcs",
+     "pricePerUnit": 3000,
+     "taxPercent": 14,
+     "productionType": "TRADING",
+     "components": []
+    }
+   ],
+   "payments": [],
+   "logs": [],
+   "history": [],
+   "projectName": ""
+  }
+ ],
+ "cnpAccounts": [
+  {
+   "id": "cnp_tr",
+   "kind": "CUSTOM",
+   "name": "Transport",
+   "nameAr": "النقل",
+   "active": true,
+   "logs": []
+  },
+  {
+   "id": "cnp_mk",
+   "kind": "CUSTOM",
+   "name": "Marketing",
+   "nameAr": "التسويق",
+   "active": true,
+   "logs": []
+  },
+  {
+   "id": "cnp_old",
+   "kind": "CUSTOM",
+   "name": "Old Campaign",
+   "active": false,
+   "logs": []
+  }
+ ],
+ "supplierPayments": [],
+ "ledger": [
+  {
+   "user": "mu_fin",
+   "id": "or1_a",
+   "type": "ADDITION",
+   "amount": 15,
+   "date": "2026-11-10T10:00:00.000Z",
+   "orderId": "o1",
+   "receiptNumber": "OR1",
+   "category": "Customer Payment",
+   "description": "Customer Payment: Alpha Co",
+   "customerName": "Alpha Co",
+   "fromAccount": "Customer Alpha Co / PO PO-101",
+   "toAccount": "Main Cash"
+  },
+  {
+   "user": "mu_fin",
+   "id": "or2_a",
+   "type": "ADDITION",
+   "amount": 20,
+   "date": "2026-11-11T10:00:00.000Z",
+   "orderId": "o2",
+   "receiptNumber": "OR2",
+   "category": "Customer Payment",
+   "description": "Customer Payment: Alpha Co",
+   "customerName": "Alpha Co",
+   "fromAccount": "Customer Alpha Co / PO PO-102",
+   "toAccount": "Cash/Bank"
+  },
+  {
+   "user": "mu_fin",
+   "id": "or3_a",
+   "type": "ADDITION",
+   "amount": 60,
+   "date": "2026-11-12T10:00:00.000Z",
+   "orderId": "o1",
+   "receiptNumber": "OR3",
+   "category": "Customer Payment",
+   "description": "Customer Payment: Alpha Co",
+   "customerName": "Alpha Co",
+   "fromAccount": "Customer Alpha Co / PO PO-101",
+   "toAccount": "Bank A"
+  },
+  {
+   "user": "mu_fin",
+   "id": "or3_t",
+   "type": "TRANSFER",
+   "amount": 40,
+   "date": "2026-11-12T10:00:00.000Z",
+   "orderId": "o1",
+   "receiptNumber": "OR3",
+   "description": "Wallet part of a payment: Alpha Co",
+   "fromAccount": "Customer Alpha Co (general wallet)",
+   "toAccount": "Customer Alpha Co / PO PO-101"
+  },
+  {
+   "user": "mu_fin",
+   "id": "or4_a",
+   "type": "ADDITION",
+   "amount": 30,
+   "date": "2026-10-20T09:00:00.000Z",
+   "orderId": "o3",
+   "receiptNumber": "OR4A",
+   "category": "Customer Payment",
+   "description": "Customer Payment: Beta Ltd",
+   "customerName": "Beta Ltd",
+   "fromAccount": "Customer Beta Ltd / PO PO-201",
+   "toAccount": "Main Cash"
+  },
+  {
+   "user": "mu_fin",
+   "id": "or4_b",
+   "type": "ADDITION",
+   "amount": 35,
+   "date": "2026-11-14T09:00:00.000Z",
+   "orderId": "o3",
+   "receiptNumber": "OR4B",
+   "category": "Customer Payment",
+   "description": "Customer Payment: Beta Ltd",
+   "customerName": "Beta Ltd",
+   "fromAccount": "Customer Beta Ltd / PO PO-201",
+   "toAccount": "Bank A",
+   "moneyAccount": "ma_bank"
+  },
+  {
+   "user": "mu_fin",
+   "id": "vo1_v",
+   "type": "DEDUCTION",
+   "amount": 25,
+   "date": "2026-11-16T09:00:00.000Z",
+   "orderId": "o4",
+   "receiptNumber": "VO1",
+   "description": "Payment VOIDED (VO1): Beta Ltd",
+   "fromAccount": "Main Cash",
+   "toAccount": "Customer Beta Ltd"
+  },
+  {
+   "user": "mu_fin",
+   "id": "lc_led",
+   "type": "ADDITION",
+   "amount": 90,
+   "date": "2026-11-24T09:00:00.000Z",
+   "orderId": "o2",
+   "receiptNumber": "LC1",
+   "category": "Customer Payment",
+   "description": "Customer Payment: Alpha Co",
+   "customerName": "Alpha Co",
+   "fromAccount": "Customer Alpha Co / PO PO-102",
+   "toAccount": "Bank A",
+   "moneyAccount": "ma_bank"
+  }
+ ]
+}
