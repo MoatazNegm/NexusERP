@@ -6899,6 +6899,8 @@ const updateInCollection = (col) => (req, res) => {
         if (Array.isArray(req.body.items)) poDroppedS = poFieldsKeepStored(oldItem.items, req.body.items);
         // Round 1326 round 2 (validator 1326 M1, OS1/OS2): an unpaired part of the save (new part, or a copy) gets no client receivedQty / receipt
         // status (RECEIVED, STOCKED); RESERVED / ORDERED / NEW / PENDING_OFFER and stored parts stay as sent (shared/orderPermissions.js)
+        // Round 1327 (ERP-1326-M2, N6-N8): receivedQty kept only as the number 0 / null / absent; non-text and server-only statuses,
+        // consumedQty and receivedValueNet dropped on unpaired parts (create too)
         if (Array.isArray(req.body.items)) newPartsServerFields(oldItem.items, req.body.items, { receiptOnly: true, out: rcvOutS });
         // v1.0001319 (ERP-ITEMS-PUT-NOLOCK, money): the save may not drop or replace a part holding an issued supplier PO (Cancel PO first)
         const poS = poPartsDropRefusal(oldItem, Array.isArray(req.body.items) ? req.body.items : [], db.orders || []);

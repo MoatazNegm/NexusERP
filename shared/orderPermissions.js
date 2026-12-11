@@ -344,10 +344,20 @@ export const poFieldsKeepStored = (storedItems, newItems) => {
 // opts.out (array): one record per part that lost a sent value ({ li, lineId, ci, partId, status, rq }: what was sent), so the route
 // can log only what the order processing did not set back anyway (reallyDroppedCount below; validator 1326 N3: a line add of a STOCK
 // part sent RESERVED got a drop log line although the server sets RESERVED).
+// Round 1327 (ERP-1326-M2 + validator 1326 N6/N7/N8): in receiptOnly mode an unpaired part keeps a client receivedQty only when it is
+// the number 0, null or absent (before, junk that Number() reads as 0 was kept: "  ", [], [0], "0x0", false; a later receive then
+// stored text "  22" and the next receive was refused "Left: -18"); a status that is not text (5, an object) is dropped (N6); the
+// server-only statuses below are dropped too (N7: no screen sends them on a new part through the order save / create; the server sets
+// them by its own actions). consumedQty and receivedValueNet (a money field) are server-set only and dropped on any unpaired part (N8,
+// line routes too). Stored (paired) parts keep their values; RESERVED / ORDERED / NEW / PENDING_OFFER from the screens stay as sent.
 export const NEW_PART_SERVER_FIELDS = ['receivedQty', 'status'];
 const NEW_PART_KEEP_STATUS = ['NEW', 'PENDING_OFFER'];
-const RECEIPT_STATUSES = ['RECEIVED', 'STOCKED'];
+const RECEIPT_STATUSES = ['RECEIVED', 'STOCKED', 'MANUFACTURED', 'IN_MANUFACTURING', 'ORDERED_FOR_STOCK', 'RUNNING_CONTRACT', 'CANCELLED'];
+const NEW_PART_SERVER_ONLY = ['consumedQty', 'receivedValueNet'];
+const NON_TEXT_STATUS = '(not text)';
 const rqIsZero = (v) => v === null || v === undefined || v === '' || Number(v) === 0;
+const rqIsCleanZero = (v) => v === null || v === undefined || v === 0;
+const emptyish = (v) => v === null || v === undefined || v === '' || v === 0;
 export const newPartsServerFields = (storedItems, newItems, opts = {}) => {
     if (!Array.isArray(newItems)) return 0;
     const receiptOnly = !!(opts && opts.receiptOnly);
@@ -359,9 +369,17 @@ export const newPartsServerFields = (storedItems, newItems, opts = {}) => {
         // the record keeps only the values really taken away (a kept status / a dropped 0 is not judged later)
         let lostSt = '', lostRq;
         const sentSt = ownPF(p, 'status') ? canonStatus(p.status) : '';
-        if (ownPF(p, 'receivedQty') && (!receiptOnly || !rqIsZero(p.receivedQty))) { if (!rqIsZero(p.receivedQty)) lostRq = p.receivedQty; delete p.receivedQty; }
-        if (ownPF(p, 'status') && (receiptOnly ? RECEIPT_STATUSES.includes(sentSt) : !NEW_PART_KEEP_STATUS.includes(sentSt))) { lostSt = sentSt; delete p.status; }
-        if (lostSt !== '' || lostRq !== undefined) { n++; if (out) out.push({ li, lineId: (x.id !== undefined && x.id !== null && x.id !== '') ? String(x.id) : null, ci, partId: partIdKey(p), status: lostSt, rq: lostRq }); }
+        if (receiptOnly) {
+            if (ownPF(p, 'receivedQty') && !rqIsCleanZero(p.receivedQty)) { lostRq = p.receivedQty; delete p.receivedQty; }
+            if (ownPF(p, 'status') && p.status !== null && p.status !== undefined && typeof p.status !== 'string') { lostSt = NON_TEXT_STATUS; delete p.status; }
+            else if (ownPF(p, 'status') && RECEIPT_STATUSES.includes(sentSt)) { lostSt = sentSt; delete p.status; }
+        } else {
+            if (ownPF(p, 'receivedQty')) { if (!rqIsZero(p.receivedQty)) lostRq = p.receivedQty; delete p.receivedQty; }
+            if (ownPF(p, 'status') && !NEW_PART_KEEP_STATUS.includes(sentSt)) { lostSt = sentSt; delete p.status; }
+        }
+        const lostOther = [];
+        NEW_PART_SERVER_ONLY.forEach(f => { if (ownPF(p, f)) { if (!emptyish(p[f])) lostOther.push(f); delete p[f]; } });
+        if (lostSt !== '' || lostRq !== undefined || lostOther.length) { n++; if (out) out.push({ li, lineId: (x.id !== undefined && x.id !== null && x.id !== '') ? String(x.id) : null, ci, partId: partIdKey(p), status: lostSt, rq: lostRq, other: lostOther }); }
     }));
     return n;
 };
@@ -378,6 +396,8 @@ export const reallyDroppedCount = (recs, finalItems) => {
         if (!c) return true;
         if (r.status !== '' && canonStatus(c.status) !== r.status) return true;
         if (!rqIsZero(r.rq) && Number(c.receivedQty ?? 0) !== Number(r.rq)) return true;
+        if (r.rq !== undefined && rqIsZero(r.rq) && c.receivedQty !== r.rq) return true; // Round 1327 (M2): junk read as 0 ("  ", [], false) dropped
+        if (Array.isArray(r.other) && r.other.length) return true; // Round 1327 (N8): consumedQty / receivedValueNet are never set back by the processing
         return false;
     }).length;
 };
@@ -386,7 +406,7 @@ export const reallyDroppedCount = (recs, finalItems) => {
 export const droppedFieldsLogText = (nPo, nRcv) => {
     const bits = [];
     if (nPo > 0) bits.push(`PO number / PO group on ${nPo} part${nPo > 1 ? 's' : ''}`);
-    if (nRcv > 0) bits.push(`received quantity / status on ${nRcv} new part${nRcv > 1 ? 's' : ''}`);
+    if (nRcv > 0) bits.push(`received quantity / status / consumed quantity / received value on ${nRcv} new part${nRcv > 1 ? 's' : ''}`); // Round 1327: N8 fields named too
     return bits.length ? `Server-owned part fields sent by the client were not stored: ${bits.join('; ')} (only the server sets them: issue PO, receive, the order processing).` : null;
 };
 
