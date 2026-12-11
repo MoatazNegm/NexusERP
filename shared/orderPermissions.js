@@ -232,42 +232,67 @@ export const idlessIssuedPoPairs = (storedOrder, newItems, orders) => {
 // lock off (a later line edit {quantity: 5} answered 200, line 5 with its PO part still 2), and a stock order save with allocatedQty 0 /
 // originalQuantity 99 turned a stock part of 10 with 3 allocated into 99 free units. Only server actions write them (allocate-stock-component
 // and the allocation reconcile: allocatedQty / originalQuantity; amend-po-extension: isExtension / splitFromExtensionPo). For a write of the
-// order lines newItems, every line and part that stands for a stored one (line: same id, a line without id at the same place; part: same id,
-// the n-th copy of that id in the same line first, then a part of that id on another line; a part without id: the n-th part without id of the
-// same line) gets these fields exactly as stored (also when the request changes or drops them); a new line or part gets none. storedItems
-// [] (new order, line add) strips them all. Mutates newItems.
+// order lines newItems, every line and part that stands for a stored one gets these fields exactly as stored (also when the request
+// changes or drops them); a new line or part, and a COPY of a stored id, gets none. storedItems [] (new order, line add) strips them all.
+// Round 1324 round 2 (validator must-fix): the pairing is worked out for the whole request first and each stored line / part goes to ONE
+// sent entry only. Before, the request was walked in order, so a copy of a part id placed EARLIER (a new first line of a stock order with
+// a copy of the stock part, a copy on an earlier line, a copy before the real part on its line, also on the line edit route) took the
+// stored allocatedQty / originalQuantity / isExtension / splitFromExtensionPo and the real part lost them (stock part over-allocated
+// 13 of 10, the trade cap then dropped the real 7-unit leftover). Pairing: (1) lines: each stored line with an id to the sent line of that
+// id that repeats most of its stored fields (ties: the one at the stored place, then the first); a sent line without id to the stored
+// line without id at the same place; (2) parts inside their own paired line: each stored part to the sent part of the same id (a part
+// without id: among the parts without id) that repeats most of its stored fields (ties: same place, then the first); (3) a stored part with
+// an id not found in its own line (a part moved to another line): the best such sent part not yet paired, on any line. Every sent entry
+// not paired (a duplicate, a copy in the wrong line, a new one) gets none of the five fields. Mutates newItems.
 export const EXEMPT_FLAG_FIELDS = ['allocatedQty', 'isExtension', 'forStock', 'originalQuantity', 'splitFromExtensionPo'];
 export const exemptFlagsKeepStored = (storedItems, newItems) => {
     if (!Array.isArray(newItems)) return;
     const sItems = Array.isArray(storedItems) ? storedItems : [];
-    const setFrom = (x, s) => EXEMPT_FLAG_FIELDS.forEach(f => { if (s && Object.prototype.hasOwnProperty.call(s, f)) x[f] = s[f]; else delete x[f]; });
+    const own = (o, f) => Object.prototype.hasOwnProperty.call(o, f);
+    const setFrom = (x, s) => EXEMPT_FLAG_FIELDS.forEach(f => { if (s && own(s, f)) x[f] = s[f]; else delete x[f]; });
     const lineKey = (it) => (it.id !== undefined && it.id !== null && it.id !== '') ? String(it.id) : null;
-    const sLinesById = new Map();
-    sItems.forEach(si => { if (isObjPart(si) && lineKey(si) !== null) { const k = lineKey(si); if (!sLinesById.has(k)) sLinesById.set(k, []); sLinesById.get(k).push(si); } });
-    const usedLines = new Set(), usedParts = new Set();
-    const sPartsById = new Map();
-    sItems.forEach(si => (isObjPart(si) && Array.isArray(si.components) ? si.components : []).forEach(sc => { const k = isObjPart(sc) ? partIdKey(sc) : null; if (k) { if (!sPartsById.has(k)) sPartsById.set(k, []); sPartsById.get(k).push(sc); } }));
-    newItems.forEach((it, li) => {
-        if (!isObjPart(it)) return;
-        const k = lineKey(it);
-        let sl = null;
-        if (k !== null) sl = (sLinesById.get(k) || []).find(x => !usedLines.has(x)) || null;
-        else if (isObjPart(sItems[li]) && lineKey(sItems[li]) === null && !usedLines.has(sItems[li])) sl = sItems[li];
-        if (sl) usedLines.add(sl);
-        setFrom(it, sl);
-        if (!Array.isArray(it.components)) return;
-        const sComps = sl && Array.isArray(sl.components) ? sl.components.filter(isObjPart) : [];
-        const sIdless = sComps.filter(sc => !partIdKey(sc));
-        let idlessN = 0;
-        it.components.forEach(c => {
-            if (!isObjPart(c)) return;
-            const pk = partIdKey(c);
-            let sc = null;
-            if (pk) sc = sComps.find(x => partIdKey(x) === pk && !usedParts.has(x)) || (sPartsById.get(pk) || []).find(x => !usedParts.has(x)) || null;
-            else { const cand = sIdless[idlessN++]; sc = (cand && !usedParts.has(cand)) ? cand : null; }
-            if (sc) usedParts.add(sc);
-            setFrom(c, sc);
+    const sameJ = (a, b) => a === b || (a !== null && b !== null && typeof a === 'object' && typeof b === 'object' && JSON.stringify(a) === JSON.stringify(b));
+    // how many stored fields (other than the five and the parts) the sent entry repeats
+    const score = (s, x) => Object.keys(s).reduce((n, f) => n + ((f !== 'components' && !EXEMPT_FLAG_FIELDS.includes(f) && own(x, f) && sameJ(s[f], x[f])) ? 1 : 0), 0);
+    // the best sent entry not yet paired among cands ({ x, i }: entry and its place): most repeated fields, then the stored place, then the first
+    const pick = (s, cands, used, place) => {
+        let best = null, bv = -1;
+        cands.forEach(({ x, i }) => { if (used.has(x)) return; const v = score(s, x) * 2 + (i === place ? 1 : 0); if (v > bv) { bv = v; best = x; } });
+        return best;
+    };
+    const entries = (arr) => (Array.isArray(arr) ? arr : []).map((x, i) => ({ x, i })).filter(e => isObjPart(e.x));
+    const sentLines = entries(newItems);
+    const lineOf = new Map(), pairedLines = new Set(), usedSentLines = new Set();
+    sItems.forEach((sl, si) => {
+        if (!isObjPart(sl) || lineKey(sl) === null) return;
+        const x = pick(sl, sentLines.filter(e => lineKey(e.x) === lineKey(sl)), usedSentLines, si);
+        if (x) { usedSentLines.add(x); pairedLines.add(sl); lineOf.set(x, sl); }
+    });
+    sentLines.forEach(({ x, i }) => {
+        if (lineKey(x) !== null || lineOf.has(x)) return;
+        const sl = sItems[i];
+        if (isObjPart(sl) && lineKey(sl) === null && !pairedLines.has(sl)) { pairedLines.add(sl); lineOf.set(x, sl); }
+    });
+    const partOf = new Map(), usedSentParts = new Set(), pairedParts = new Set();
+    const pair = (x, sp) => { usedSentParts.add(x); pairedParts.add(sp); partOf.set(x, sp); };
+    lineOf.forEach((sl, xl) => {
+        const cands = entries(xl.components);
+        entries(sl.components).forEach(({ x: sp, i: si }) => {
+            const k = partIdKey(sp);
+            const x = pick(sp, cands.filter(e => (k ? partIdKey(e.x) === k : !partIdKey(e.x))), usedSentParts, si);
+            if (x) pair(x, sp);
         });
+    });
+    const allSent = sentLines.flatMap(e => entries(e.x.components));
+    sItems.forEach(sl => entries(isObjPart(sl) ? sl.components : null).forEach(({ x: sp }) => {
+        const k = partIdKey(sp);
+        if (!k || pairedParts.has(sp)) return;
+        const x = pick(sp, allSent.filter(e => partIdKey(e.x) === k), usedSentParts, -1);
+        if (x) pair(x, sp);
+    }));
+    sentLines.forEach(({ x }) => {
+        setFrom(x, lineOf.get(x) || null);
+        entries(x.components).forEach(e => setFrom(e.x, partOf.get(e.x) || null));
     });
 };
 

@@ -3617,7 +3617,9 @@ const tradingMirrorPoRefusal = (storedOrder, newItems, orders) => {
 //    requirement is the ratio of the group rounded up to whole units, taken from the group's parts without a PO or allocation, the
 //    last one first; raising or restoring leaves BoM parts as before (unchanged behaviour).
 // Returns { targets: Map(part -> quantity), refusal: null | { error, errorAr } }.
-const alterQtyNum = (v) => (typeof v === 'number' ? v : ((typeof v === 'string' && v.trim() !== '') ? Number(v) : NaN));
+// Round 1324 round 2 (validator nice-to-have c): a text value counts only when written in plain decimal digits ("8", " 8 ", "8.0");
+// "0x10" (read as 16), "1e1", "0b11", "0o7" and other forms are refused like any non-number
+const alterQtyNum = (v) => (typeof v === 'number' ? v : ((typeof v === 'string' && /^\s*[+-]?(\d+(\.\d*)?|\.\d+)\s*$/.test(v)) ? Number(v) : NaN));
 const alterQtyValueRefusal = (payload) => {
     const v = payload ? payload.newQty : undefined;
     const n = alterQtyNum(v);

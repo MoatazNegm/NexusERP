@@ -14,6 +14,10 @@ const order = (id, status, items, o = {}) => ({ id, internalOrderNumber: id, cus
 const stock = (id, qty) => order(id, 'WAITING_SUPPLIERS', [line(id, 0, qty, 'TRADING', [part(id + 'C', 'ORDERED', qty, { poNumber: 'SPO-' + id, description: 'Stock part ' + id })])],
     { customerName: 'Internal Stock', customerReferenceNumber: 'STOCK-' + id });
 const T = 'TRADING', M = 'MANUFACTURING', W = 'WAITING_SUPPLIERS';
+// older data: line 0 a plain trade line, line 1 a PO amended by PO Extension & Amendment (3 received on the PO, 7 back to procurement)
+const extOrd = (id) => order(id, W, [line(id, 0, 5, T, [part(id + 'Q', 'PENDING_OFFER', 5)]),
+    line(id, 1, 10, T, [part(id + 'X', 'Manufactured', 3, { poNumber: 'SPO-' + id, receivedQty: 3, isExtension: true, supersededOriginalPo: true, originalPoQuantity: 10 }),
+        part(id + 'L', 'PENDING_OFFER', 7, { unitCost: 0, splitFromExtensionPo: 'SPO-' + id })])]);
 export const seedDb = () => ({
     settings: [{ id: 'system_settings', dbSchemaVersion: 11, companyName: 'Made Up Trading', emailAlertsEnabled: false, emailConfig: { smtpServer: '', smtpPort: 0, smtpUser: '', smtpPass: '' } }],
     users: [u('u1', 'mu_adm', 'Adm Made', ['admin']), u('u2', 'mu_fin', 'Fin Made', ['finance']), u('u3', 'mu_sales', 'Sales Made', ['sales']), u('u4', 'mu_om', 'Om Made', ['order_management']),
@@ -55,6 +59,15 @@ export const seedDb = () => ({
         order('B6N', W, [line('B6N', 0, 3, T, [part('B6NP', 'NEW', 3, { unitCost: 0 })])]), stock('GB6', 10),
         // two id-less PO parts with the same PO number on one older line (place matching)
         order('B8', W, [line('B8', 0, 2, T, [part(null, 'ORDERED', 2, { poNumber: 'SPO-B8', description: 'Line 0' }), part(null, 'ORDERED', 4, { poNumber: 'SPO-B8', description: 'Line 0' })])]),
+        // ---- FB3405 steps 8-14 (round 2): a sent copy of a part id never takes the stored exemption fields ----
+        order('C1', W, [line('C1', 0, 10, T, [part('C1N', 'NEW', 10, { unitCost: 0 })])]), stock('GC1', 10),
+        order('C1M', W, [line('C1M', 0, 500, M, [part('C1MX', 'PENDING_OFFER', 500, { description: 'Bolt C1M' })])]),
+        extOrd('C2'), extOrd('C3'), extOrd('C3E'), extOrd('C4'), extOrd('C6'),
+        order('C5', W, [line('C5', 0, 5, T, [part('C5Q', 'PENDING_OFFER', 5)]),
+            line('C5', 1, 10, T, [part('C5X', 'Manufactured', 3, { poNumber: 'SPO-C5', receivedQty: 3, isExtension: true, supersededOriginalPo: true, originalPoQuantity: 10 }),
+                part(null, 'PENDING_OFFER', 7, { unitCost: 0, splitFromExtensionPo: 'SPO-C5', description: 'Leftover C5' })])]),
+        order('C6N', W, [line('C6N', 0, 10, T, [part('C6NP', 'NEW', 10, { unitCost: 0 })])]), stock('GC6', 10),
+        order('C8', W, [line('C8', 0, 10, T, [part('C8P', 'PENDING_OFFER', 10)])]),
     ],
 });
 const main = () => {
