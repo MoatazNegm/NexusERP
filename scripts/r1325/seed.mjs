@@ -74,6 +74,18 @@ export const seedDb = () => ({
         // FB3423 older data: real 4 of 10 on SPO-DR (6 allocated to TR0), copy 1 no PO on line 2
         stockOrd('DR', [line('DR', 0, 4, T, [part('DRC', 'ORDERED', 4, { poNumber: 'SPO-DR', description: 'Stock part DR', originalQuantity: 10, allocatedQty: 6 })], { originalQuantity: 10, allocatedQty: 6 }),
             line('DR', 1, 1, T, [part('DRC', 'PENDING_OFFER', 1, { description: 'Copy DR' })])]), holder('TR0', 'DR', 6), target('TR1'), target('TR2'),
+        // ---- round 3 (validator 2 must-fix): a PO number a client sends is never stored on a new part / a part without one
+        // FB3424 line add / FB3425 PUT save / FB3428 two steps: a stock part of 10 with no PO yet
+        stockOrd('DS', [line('DS', 0, 10, T, [part('DSC', 'PENDING_OFFER', 10, { description: 'Stock part DS no PO' })])]), target('TS1'), target('TS2'),
+        stockOrd('DU', [line('DU', 0, 10, T, [part('DUC', 'PENDING_OFFER', 10, { description: 'Stock part DU no PO' })])]), target('TU1'), target('TU2'),
+        // FB3426 older data: no PO yet, real 10 on line 1 and a copy of 50 (no PO) on line 2; update-component tries to put a PO on the copy
+        stockOrd('DV', [line('DV', 0, 10, T, [part('DVC', 'PENDING_OFFER', 10, { description: 'Stock part DV no PO' })]),
+            line('DV', 1, 50, T, [part('DVC', 'PENDING_OFFER', 50, { description: 'Copy DV' })])]), target('TV1'), target('TV2'),
+        // FB3427 a real PO (10 on SPO-DW) and a bigger client copy with a made-up PO number
+        stock('DW', 10), target('TW1'), target('TW2'),
+        stockOrd('DX', [line('DX', 0, 10, T, [part('DXC', 'PENDING_OFFER', 10, { description: 'Stock part DX no PO' })])]), target('TX1'), target('TX2'), target('TX3'),
+        // FB3429 legit PO issue (AWARDED part, issue-po-batch) still sets the PO number; FB3430 a copy with the same PO number
+        stockOrd('DY', [line('DY', 0, 10, T, [part('DYC', 'AWARDED', 10, { description: 'Stock part DY', awardId: 'aw-DY' })])]), target('TY1'), target('TY2'),
     ],
 });
 const main = () => {

@@ -141,6 +141,54 @@ const main = async () => {
       ck('FB3423.1 remove TR0 allocation: 200; linked 0; the real part back to 10 ORDERED with nothing allocated', r.s === 200 && linked('DR') === 0 && real()?.quantity === 10 && !(Number(real()?.allocatedQty) > 0) && real()?.status === 'ORDERED', { r: short(r), f: fig('DR') });
       const a = await alloc('TR1', 'DR', 10); const c = await alloc('TR2', 'DR', 1); console.log(`FB3423 a ${JSON.stringify(short(a))} c ${JSON.stringify(short(c))} | ${fig('DR')} linked=${linked('DR')}`);
       ck('FB3423.2 allocate 10: 200, all 10 (SPO-DR), no remainder; allocate 1 more: 400 Nothing left; linked 10', a.s === 200 && allocPart('TR1')?.quantity === 10 && allocPart('TR1')?.poNumber === 'SPO-DR' && !remPart('TR1') && nothingLeft(c) && linked('DR') === 10, { a: short(a), c: short(c), l: linked('DR') }); }
+    // ---- round 3 (validator 2 must-fix, money): a PO number counts only when the server stored or issued it; a client-sent PO number /
+    // PO group on a NEW part (create, line add, save of a new line, add-component) or on a stored part that has none is not stored
+    const la = (so, n, comp) => call('POST', `/api/v1/orders/${so}/items`, { id: `it-${so}-${n}`, description: 'forged line', quantity: comp.quantity, unit: 'pcs', pricePerUnit: 1, taxPercent: 14, productionType: 'TRADING', components: [comp] }, 'mu_adm');
+    const fc = (id, q, po, o = {}) => ({ id, description: 'forged copy', status: 'ORDERED', quantity: q, supplierId: 's1', unitCost: 5, taxPercent: 14, source: 'PROCUREMENT', poNumber: po, sendPoId: 'fakegrp', ...o });
+    const poOf = (so) => copies(so).map(c => `${c.quantity}:${c.poNumber ?? '-'}:${c.sendPoId ?? '-'}`).join(' ');
+    const noPo = (so) => copies(so).every(c => !c.poNumber && !c.sendPoId);
+    const cap = (oid, so, a, n, rem) => a.s === 200 && allocPart(oid)?.quantity === n && (rem ? remPart(oid)?.quantity === rem : !remPart(oid)) && linked(so) === 10;
+    // FB3424 line add of a copy of 50 with a made-up PO number on a stock part of 10 that has no PO yet (validator case H1)
+    { const r = await la('DS', 1, fc('DSC', 50, 'FAKE-DS')); console.log(`FB3424 la ${JSON.stringify(short(r))} | ${poOf('DS')}`);
+      ck('FB3424.1 line add of a copy of 50 with PO number FAKE-DS: 201, DS holds DSC twice, neither copy has a PO number or PO group', r.s === 201 && copies('DS').length === 2 && noPo('DS'), { r: short(r), p: poOf('DS') });
+      const a = await alloc('TS1', 'DS', 13); console.log(`FB3424 a ${JSON.stringify(short(a))} | ${fig('DS')} linked=${linked('DS')}`);
+      ck('FB3424.2 allocate 13: 200, 10 allocated + remainder 3, DS linked 10 (never 13 of 10)', cap('TS1', 'DS', a, 10, 3), { a: short(a), f: fig('DS'), l: linked('DS') });
+      const c = await alloc('TS2', 'DS', 1); ck('FB3424.3 allocate 1 more: 400 Nothing left (EN/AR), linked stays 10', nothingLeft(c) && linked('DS') === 10, { c: short(c), l: linked('DS') }); }
+    // FB3425 PUT save: a new line with a copy of 50 carrying FAKE-DU, and FAKE-DU0 put on the stored part that has no PO
+    { const it = cl(ord('DU').items); it[0].components[0].poNumber = 'FAKE-DU0'; it[0].components[0].sendPoId = 'fakegrp0';
+      it.push({ id: 'it-DU-1', orderNumber: '2', description: 'forged line', quantity: 50, unit: 'pcs', pricePerUnit: 1, taxPercent: 14, productionType: 'TRADING', isAccepted: true, components: [fc('DUC', 50, 'FAKE-DU')] });
+      const r = await save('DU', it, 'mu_adm'); console.log(`FB3425 save ${JSON.stringify(short(r))} | ${poOf('DU')}`);
+      ck('FB3425.1 save with a new line holding a copy (FAKE-DU) and FAKE-DU0 on the stored part: 200, two copies, neither has a PO number or PO group', r.s === 200 && copies('DU').length === 2 && noPo('DU'), { r: short(r), p: poOf('DU') });
+      const a = await alloc('TU1', 'DU', 13); const c = await alloc('TU2', 'DU', 1); console.log(`FB3425 a ${JSON.stringify(short(a))} | ${fig('DU')} linked=${linked('DU')}`);
+      ck('FB3425.2 allocate 13: 200, 10 + remainder 3; allocate 1 more: 400 Nothing left; linked 10', cap('TU1', 'DU', a, 10, 3) && nothingLeft(c), { a: short(a), c: short(c), l: linked('DU') }); }
+    // FB3426 update-component puts a PO number on a stored part that has none (older data: copy of 50 on line 2, real 10 on line 1)
+    { const u = await disp('DV', 'update-component', { itemId: 'it-DV-1', compId: 'DVC', updates: { poNumber: 'FAKE-DV', sendPoId: 'fakegrp', supplierPartNumber: 'SPN-DV' } });
+      const a = await alloc('TV1', 'DV', 13); const c = await alloc('TV2', 'DV', 1); console.log(`FB3426 a ${JSON.stringify(short(a))} | ${fig('DV')} linked=${linked('DV')}`);
+      const u0 = await disp('DV', 'update-component', { itemId: 'it-DV-0', compId: 'DVC', updates: { poNumber: 'FAKE-DV0' } }); console.log(`FB3426 u ${JSON.stringify(short(u))} u0 ${JSON.stringify(short(u0))} | ${poOf('DV')}`);
+      ck('FB3426.1 update-component {poNumber FAKE-DV, sendPoId, supplierPartNumber SPN-DV} on the copy, then (after the allocations) {poNumber FAKE-DV0} on the real part: 200, the other change stored, no PO number or PO group stored', u.s === 200 && u0.s === 200 && noPo('DV') && copies('DV').some(c => c.supplierPartNumber === 'SPN-DV'), { u: short(u), u0: short(u0), p: poOf('DV') });
+      ck('FB3426.2 allocate 13: 200, 10 + remainder 3; allocate 1 more: 400 Nothing left; linked 10', cap('TV1', 'DV', a, 10, 3) && nothingLeft(c), { a: short(a), c: short(c), l: linked('DV') }); }
+    // FB3427 a real PO (10 on SPO-DW) and a bigger client copy (50) with the made-up PO number FAKE-DW
+    { const r = await la('DW', 1, fc('DWC', 50, 'FAKE-DW')); console.log(`FB3427 la ${JSON.stringify(short(r))} | ${poOf('DW')}`);
+      ck('FB3427.1 line add of a copy of 50 with FAKE-DW: 201, the copy has no PO number or PO group, the real part keeps SPO-DW', r.s === 201 && copies('DW').length === 2 && copies('DW').filter(c => c.poNumber).map(c => c.poNumber).join() === 'SPO-DW' && copies('DW').filter(c => c.sendPoId).length === 0, { r: short(r), p: poOf('DW') });
+      const a = await alloc('TW1', 'DW', 13); const c = await alloc('TW2', 'DW', 1); console.log(`FB3427 a ${JSON.stringify(short(a))} | ${fig('DW')} linked=${linked('DW')}`);
+      ck('FB3427.2 allocate 13: 200, 10 on SPO-DW + remainder 3; allocate 1 more: 400 Nothing left; linked 10', cap('TW1', 'DW', a, 10, 3) && allocPart('TW1')?.poNumber === 'SPO-DW' && nothingLeft(c), { a: short(a), c: short(c), l: linked('DW') }); }
+    // FB3428 a made-up PO copy, then the allocation in two steps (6 then 6)
+    { const r = await la('DX', 1, fc('DXC', 50, 'FAKE-DX')); const a = await alloc('TX1', 'DX', 6); const b = await alloc('TX2', 'DX', 6); const c = await alloc('TX3', 'DX', 1);
+      console.log(`FB3428 la ${r.s} a ${a.s} b ${JSON.stringify(short(b))} | ${fig('DX')} ${poOf('DX')} linked=${linked('DX')}`);
+      ck('FB3428.1 line add of a copy of 50 with FAKE-DX: 201, no PO number stored', r.s === 201 && noPo('DX'), { r: short(r), p: poOf('DX') });
+      ck('FB3428.2 allocate 6 then 6: both 200; the second gives 4 + remainder 2; allocate 1 more: 400 Nothing left; linked 10', a.s === 200 && allocPart('TX1')?.quantity === 6 && cap('TX2', 'DX', b, 4, 2) && nothingLeft(c), { b: short(b), c: short(c), l: linked('DX') }); }
+    // FB3429 the server-issued PO still works: issue-po-batch sets PO number and group; an unchanged save keeps them; changing it is refused
+    { const r = await disp('DY', 'issue-po-batch', { components: ['DYC'], poNumber: 'PO-2026-7001' }); const p = copies('DY')[0] || {}; console.log(`FB3429 issue ${JSON.stringify(short(r))} | ${poOf('DY')} ${p.status}`);
+      ck('FB3429.1 issue-po-batch {components [DYC], poNumber PO-2026-7001}: 200, DYC ORDERED on PO-2026-7001 with a PO group', r.s === 200 && p.status === 'ORDERED' && p.poNumber === 'PO-2026-7001' && Boolean(p.sendPoId), { r: short(r), p: poOf('DY') });
+      const s = await save('DY', cl(ord('DY').items), 'mu_adm'); const ch = await disp('DY', 'update-component', { itemId: 'it-DY-0', compId: 'DYC', updates: { poNumber: 'PO-OTHER' } });
+      ck('FB3429.2 unchanged save: 200, PO number and group kept; update-component changing the PO number: 400, PO-2026-7001 kept', s.s === 200 && ch.s === 400 && copies('DY')[0].poNumber === 'PO-2026-7001' && copies('DY')[0].sendPoId === p.sendPoId, { s: short(s), ch: short(ch), p: poOf('DY') });
+      const n = await la('NF', 1, fc('NF9', 2, 'FAKE-NF', { status: 'PENDING_OFFER' })); const nf = (ord('NF').items[1]?.components || [])[0] || {};
+      ck('FB3429.3 normal order NF: line add of a new part carrying FAKE-NF: 201, stored without PO number or PO group', n.s === 201 && !nf.poNumber && !nf.sendPoId, { n: short(n), nf: `${nf.poNumber}/${nf.sendPoId}` });
+      // FB3430 (nice-to-have) a copy of 1 carrying the SAME PO number as the real PO: it is a new part, so it gets no PO number and never caps the real figure
+      const sp = copies('DY')[0].sendPoId; const r2 = await la('DY', 1, fc('DYC', 1, 'PO-2026-7001', { sendPoId: sp })); const po2 = poOf('DY');
+      const a = await alloc('TY1', 'DY', 10); const c = await alloc('TY2', 'DY', 1); console.log(`FB3430 la ${r2.s} a ${JSON.stringify(short(a))} | ${fig('DY')} ${poOf('DY')} linked=${linked('DY')}`);
+      ck('FB3430.1 line add of a copy of 1 with the same PO number PO-2026-7001: 201, the copy has no PO number, the real part keeps it', r2.s === 201 && copies('DY').length === 2 && copies('DY').filter(c => c.poNumber === 'PO-2026-7001').length === 1 && po2 === `10:PO-2026-7001:${sp} 1:-:-`, { r2: short(r2), p: po2 });
+      ck('FB3430.2 allocate 10: 200, all 10 on PO-2026-7001, no remainder; allocate 1 more: 400 Nothing left; linked 10', cap('TY1', 'DY', a, 10, 0) && allocPart('TY1')?.poNumber === 'PO-2026-7001' && nothingLeft(c), { a: short(a), c: short(c), l: linked('DY') }); }
     console.log(`SBEND orders=${sbDb().orders.length}`);
     done();
 };
