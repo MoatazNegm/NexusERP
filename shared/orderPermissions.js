@@ -104,6 +104,9 @@ const partIdKey = (c) => (c.id !== undefined && c.id !== null && c.id !== '') ? 
 const poPartChangeWhy = (p, c) => {
     if (String(c.source || '').trim().toUpperCase() !== 'PROCUREMENT') return { en: 'its source changed', ar: 'تغيّر مصدره' };
     if (p.poNumber && String(c.poNumber ?? '') !== String(p.poNumber)) return { en: 'its PO number changed', ar: 'تغيّر رقم أمر الشراء' };
+    // Round 1326 (ERP-PART-RECEIVED-CLIENT (2)): its PO group (sendPoId) is server-owned too (issue PO sets it; PO Extension & Amendment,
+    // Cancel PO and Remove work on it). Before: a line edit or save moving the part to another group (or clearing it) answered 200.
+    if (p.sendPoId !== undefined && p.sendPoId !== null && p.sendPoId !== '' && String(c.sendPoId ?? '') !== String(p.sendPoId)) return { en: 'its PO group changed', ar: 'تغيّرت مجموعة أمر الشراء' };
     const st = canonStatus(c.status);
     if (PRE_PO_STATUSES.includes(st)) return { en: `its status set back to ${st || 'empty'}`, ar: 'أُعيدت حالته إلى ما قبل أمر الشراء', stale: true };
     if (!p.allocatedFromStockOrderId && c.allocatedFromStockOrderId) return { en: 'it was marked as a stock allocation', ar: 'عُلّم كتخصيص من المخزون' };
@@ -317,12 +320,43 @@ export const poFieldsKeepStored = (storedItems, newItems) => {
     let n = 0;
     sentLines.forEach(({ x }) => entries(x.components).forEach(({ x: p }) => {
         const sp = partOf.get(p) || null;
-        if (sp && stockCopyHoldsPo(sp)) return;
+        // Round 1326 (ERP-PART-RECEIVED-CLIENT (2)): a stored PO part sent back WITHOUT its PO group (the key left out) keeps its stored
+        // group (before, the write stored the part without it); a changed or cleared group is refused by poPartsDropRefusal.
+        if (sp && stockCopyHoldsPo(sp)) { if (ownPF(sp, 'sendPoId') && !ownPF(p, 'sendPoId')) p.sendPoId = sp.sendPoId; return; }
         let lost = false;
         PO_OWNED_FIELDS.forEach(f => { if (sp && ownPF(sp, f)) { if (p[f] !== sp[f]) lost = true; p[f] = sp[f]; } else if (ownPF(p, f)) { if (p[f] !== undefined && p[f] !== null && p[f] !== '') lost = true; delete p[f]; } });
         if (lost) n++;
     }));
     return n;
+};
+// Round 1326 (ERP-PART-RECEIVED-CLIENT (1)): on the line routes (line add, line edit) a part the request ADDS (a new part, or a copy of a
+// stored part id that the pairing above does not pair to a stored part) gets no client-sent received quantity or status: the server sets
+// them (status NEW / PENDING_OFFER / RESERVED by the order processing; receivedQty only by Receive). A client status NEW or PENDING_OFFER
+// is kept (the same value the server would set). Before: a copy of a stock order's PO part sent on a new line with receivedQty 10 /
+// RECEIVED was stored so, and the copies together then counted 10 received: the real receive of that PO was refused (Left: 0).
+// Paired (stored) parts are not touched. Mutates newItems; returns how many parts lost a sent value.
+export const NEW_PART_SERVER_FIELDS = ['receivedQty', 'status'];
+const NEW_PART_KEEP_STATUS = ['NEW', 'PENDING_OFFER'];
+export const newPartsServerFields = (storedItems, newItems) => {
+    if (!Array.isArray(newItems)) return 0;
+    const { sentLines, partOf, entries } = pairSentToStored(storedItems, newItems, [...EXEMPT_FLAG_FIELDS, ...PO_OWNED_FIELDS]);
+    let n = 0;
+    sentLines.forEach(({ x }) => entries(x.components).forEach(({ x: p }) => {
+        if (partOf.get(p)) return;
+        let lost = false;
+        if (ownPF(p, 'receivedQty')) { if (Number(p.receivedQty) !== 0 && p.receivedQty !== null && p.receivedQty !== '') lost = true; delete p.receivedQty; }
+        if (ownPF(p, 'status') && !NEW_PART_KEEP_STATUS.includes(canonStatus(p.status))) { if (canonStatus(p.status) !== '') lost = true; delete p.status; }
+        if (lost) n++;
+    }));
+    return n;
+};
+// Round 1326 (ERP-PART-RECEIVED-CLIENT (3)): the order log line written when a client write sent server-owned part fields that were not
+// stored (counts only; no values, no secrets)
+export const droppedFieldsLogText = (nPo, nRcv) => {
+    const bits = [];
+    if (nPo > 0) bits.push(`PO number / PO group on ${nPo} part${nPo > 1 ? 's' : ''}`);
+    if (nRcv > 0) bits.push(`received quantity / status on ${nRcv} new part${nRcv > 1 ? 's' : ''}`);
+    return bits.length ? `Server-owned part fields sent by the client were not stored: ${bits.join('; ')} (only the server sets them: issue PO, receive, the order processing).` : null;
 };
 
 // v1.0001319 (validator 1319 round 2 must-fix, ERP-ITEMS-PUT-NOLOCK): a part id may hold a stock-allocation source link only once.
