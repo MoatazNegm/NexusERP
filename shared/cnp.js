@@ -7,7 +7,7 @@
 // Pure functions, no I/O: imported by the server (shared/cnpRoutes.js) and by the screens.
 import { planMove, canonName, partyOfLedgerLabel } from './accountMoves.js';
 import { moneyAccountsOf, findMoneyAccount, moneyAccountOfRecord, UNASSIGNED_MONEY_ACCOUNT } from './moneyAccounts.js';
-import { isVoidRefund } from './cashBank.js';
+import { isVoidRefund, legacyVoidGroups } from './cashBank.js';
 import { blanketRootOf, isRejectedStatus } from './orderMoney.js';
 import { computeOperationsLog, filterOperations } from './operationsLog.js';
 
@@ -724,8 +724,29 @@ const treasuryMoneyOfEvent = (ev, ctx) => {
   }
   if (id.startsWith(SP_PREFIX) && ctx.spById.has(id.slice(SP_PREFIX.length))) return moneyAccountOfRecord(list, 'supplier', ctx.spById.get(id.slice(SP_PREFIX.length)), null);
   const e = id.startsWith('led_') ? ctx.ledgerById.get(id.slice(4)) : null;
-  if (isObj(e)) return moneyAccountOfRecord(list, isVoidRefund(e) && !e.voidRecorded ? 'legacyVoid' : 'ledger', e, null);
+  if (isObj(e)) {
+    // R48 round 3 (validator r2 must-fix 1): the ADDITION of a payment voided before order.voidedPayments existed is booked by
+    // Treasury on its void row's account (cashBankMovements: the 'legacyVoid' row books the payment and the void, both on that row's
+    // own account), so it takes the account of the void the shared matching rule (legacyVoidGroups) gave it, not its own or label one
+    const g = legacyVoidGroupOfAddition(e, ctx);
+    if (g) return legacyVoidGroupAccount(g, list);
+    return moneyAccountOfRecord(list, isVoidRefund(e) && !e.voidRecorded ? 'legacyVoid' : 'ledger', e, null);
+  }
   return null;
+};
+// the legacyVoidGroups void whose ADDITION is this ledger row (the map is built once per context; null when none)
+const legacyVoidGroupOfAddition = (e, ctx) => {
+  if (!ctx.lvgByAddition) {
+    ctx.lvgByAddition = new Map();
+    legacyVoidGroups(ctx.orders, arr(ctx.d.ledger)).byOrder.forEach((groups) => arr(groups).forEach((g) => { if (g && g.addition) ctx.lvgByAddition.set(g.addition, g); }));
+  }
+  return ctx.lvgByAddition.get(e) || null;
+};
+// the account of an old void: its rows' own account (Treasury 'legacyVoid'). The rows of one old void request were written together
+// with the same fields; rows on two accounts (no version wrote them) give the account of the largest row.
+const legacyVoidGroupAccount = (g, list) => {
+  const rows = arr(g.rows).filter(isObj).slice().sort((a, b) => Math.abs(Number(b.amount) || 0) - Math.abs(Number(a.amount) || 0));
+  return rows.length ? moneyAccountOfRecord(list, 'legacyVoid', rows[0], null) : UNASSIGNED_MONEY_ACCOUNT;
 };
 const eventMovement = (ev, row, ctx) => {
   const t = String(ev.type || '').toUpperCase();
