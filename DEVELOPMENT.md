@@ -2608,6 +2608,23 @@ view (only as the CnP "Wallets" kind).
     `supp_<id>`, its Ledger row shows none, as in R47).
   - *Phone width.* The chip of `CnpTagChips` is `relative`, so its screen-reader text "(from the document)" stays inside the chip;
     before, at 390 px the Ledger page scrolled sideways (1,318 px English, 623 px Arabic).
+- **Round 3 (validator round 2 must-fix; runner `scripts/cnp-r48/r3.mjs` on `r3mk.mjs` / `r3old.json` made-up data, sheet FB3390
+  steps 44-53, section R3-1).**
+  - *Correct with a changed From / To.* The corrected entry's payer / receiver come from `correctedPartiesOf` (shared/cnp.js): a
+    side whose original party still names the new From / To text keeps it; otherwise the party the new text names (cash box /
+    bank by name, `User <username>` of an existing user, a Settings ledger account), else none (the analysis reads the text). The
+    locked-kind probe, the new row and its `cnpAuto` stamp use these, so Main Cash -> Fuel corrected to Office Rent is stamped
+    Office Rent and accepts Office Rent 100 % (before: stamp Fuel, and Office Rent refused "comes from its document (Fuel)").
+    A carried (not sent) manual line of a kind the NEW From / To lock, e.g. user ali after To became `User mu_sales`, is not
+    carried and the new row's log names it (before: counted twice, manual ali plus automatic mu_sales); a kind already locked on
+    the original keeps its carried line as before; the own automatic value is dropped as before. Booking is unchanged.
+  - *Older corrections (D5).* Stored rows are not rewritten. A correction written by v1.0001322 keeps reading its stored stamp
+    (Fuel, stale). On a row with `correctionOf` and no stamp (written before R48) `movementOfLedgerRow` counts a party only while
+    it names its side's text, so it reads the account of its To / From text (Utilities, not the copied Fuel). Correcting an old
+    stale row again gives the new row the right party and stamp.
+  - *Small items.* The ledger-tags void-row matcher also requires the same cash box when the row and the void both name one;
+    analytics dates (`from` / `to` of positions, ledger-tags and the other CnP routes using `rangeOf`) must be real calendar days
+    (2026-13-45, 2026-02-30 -> 400 English / Arabic; before: read as no limit).
 - **Speed (FB3397, `scripts/cnp-r48/perf.mjs`, 24,000 events: 20,000 ledger rows + 4,000 order payments, made-up).** Positions:
   default view first 673 ms / best 607 ms, each kind about 470 ms; ledger-tags first 715 ms / best 679 ms;
   in-process operations log 109 ms + tags of all events 130 ms. All under the 1 s target. Risk: the ledger-tags answer
