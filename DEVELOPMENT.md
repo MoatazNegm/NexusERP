@@ -2480,3 +2480,28 @@ view (only as the CnP "Wallets" kind).
   is unset or on the root disk and, as root, hides `/root/.erp-keys` and `/home/erp/secrets` from the server (`unshare -m -n`).
 - **Open item (not done).** A supplier refund recorded without a ledger row (no `ledgerId`) is listed in the drill-down but cannot
   be opened with "Open in Ledger" (there is no ledger row to open); a later item may link it to Suppliers > payments instead.
+
+### R48 round 3 (v1.0001322, validator round 2 findings)
+
+- **Old voided payment = Treasury (`shared/cnp.js` `treasuryMoneyOfEvent`).** A payment voided before `order.voidedPayments`
+  existed is a ledger ADDITION plus a 'Payment VOIDED' DEDUCTION / REFUND row. Treasury (`cashBankMovements`, 'legacyVoid') books
+  the payment AND the void on the void row's own account (no label reading: Unassigned when the void row has no field). The
+  ADDITION that the shared matching rule (`legacyVoidGroups`, the same rule as Treasury and the operations log) gives to such a void
+  now takes that void row's account, not its own field or To text (rows of one old void on two accounts, never written by any
+  version, take the largest row's account). Every other old shape keeps its round 2 rule.
+- **Known difference: a payment found only in an order's history.** The oldest orders may hold a `history` entry of type
+  'payment' with no payment and no ledger row of its receipt. The operations log lists it (`hist_<order>_<i>`, a customer payment)
+  and CnP counts it, so every CnP total keeps equal to the operations log (the reconcile line); Treasury lists only payments, voids
+  and ledger rows, so it has no row for it. Under kind "Cash boxes and banks" it is counted under "Unassigned (older rows)":
+  Unassigned = Treasury Unassigned + these history-only payments; every named cash box / bank equals Treasury. Not aligned on
+  purpose: leaving it out would break the reconcile line, and Treasury cannot book money with no record. The Cash boxes view says
+  so in its help line (`cnpDims.moneyHelp`, English / Arabic).
+- **Help lines per view.** The wallet line (`cnpDims.walletHelp`) shows only on the Wallets view; the Cash boxes and banks view
+  shows `cnpDims.moneyHelp`; the other views and the default R47 view show none.
+- **Edit CnP and the default view.** After any Edit CnP of an old order-linked row (round 2: the row keeps its order in kind
+  Orders through its `cnpAuto` stamp) the default CnP accounts view (the R47 list) counts only the row's stored lines and so drops
+  the order, exactly as v1.0001321 does (FB3360 step 18).
+- **Sheets and runners.** `test-sheets/FB3370.md/.json` (FB3370-FB3376, 12 steps) on `scripts/cnp-r48/oldvoid.json` (made-up,
+  hand-written old shapes from `oldvoidmk.mjs`): `SEED=scripts/cnp-r48/oldvoid.json TMPDIR=<folder under /home> NODE=<node>
+  scripts/cnp-r48/run-private.sh 8870 scripts/cnp-r48/oldvoid.mjs` (12 checks; 7 fail on 82b0891). FB3345 step 31 (FB3355 a)
+  checks the help line per view.
