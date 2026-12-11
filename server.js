@@ -57,6 +57,7 @@ import { computeCashBank, cashBankMovements, legacyVoidOrigin, legacyVoidGroups,
 import { accountMatches } from './shared/accountSearch.js';
 import { computeOperationsLog, filterOperations, OPS_TYPES } from './shared/operationsLog.js';
 import { createIdentityGate } from './shared/requestIdentity.js';
+import { roleRefusalAr } from './shared/roleRefusalAr.js'; // ERP-LIVE-ROLES-EMPTY (v1.0001328)
 import { ledgerReverseRefusal, ledgerCorrectionEntryRefusal, ledgerCustomerMoneyRefusal, reversalTypeOf, supplierCorrectionRefusal } from './shared/ledgerCorrection.js'; // R36 batch B2
 import { olderRecordMarks } from './shared/reviewMark.js'; // R36 round 3k: the one needs-review rule
 import { orderRateProblem, floorCents as walletFloorCents } from './shared/walletView.js'; // crit A: the screen's rate rule and cent cut
@@ -1781,11 +1782,8 @@ const findApiKeyBySecret = (secret, { touch = false } = {}) => {
 // Admin gate for API-key management routes. The live DB is the authority even
 // when the caller is currently resolving through a sandbox.
 //
-// IMPORTANT: the multi-tenant middleware does NOT populate `req.roles` in live
-// mode (no `x-sandbox-owner`) — by design, to keep live mode a zero-disk-IO
-// pass-through. Any new admin-gated endpoint added to server.js MUST use this
-// helper (or its own live-DB lookup) instead of `req.roles.includes('admin')`,
-// which would silently deny every live caller.
+// Since v1.0001328 (ERP-LIVE-ROLES-EMPTY) the multi-tenant middleware fills `req.roles` in live mode too (storedRolesOf). Admin-gated
+// endpoints keep using this helper (it also reads the live DB when req.roles lacks 'admin').
 // v1.0001240 (F5): admin through a LIVE user group counts as admin, the same as the client's effectiveRoles (App.tsx merges
 // group roles, so the UI shows the admin screens). Only the live DB groups count: a sandbox's own userGroups never grant admin.
 // Creating / changing groups and joining groups is admin-only (generic POST/PUT/DELETE guards), so this is no escalation path.
@@ -1795,6 +1793,33 @@ const liveUserIsAdmin = (liveDb, user) => {
   const gids = Array.isArray(user.groupIds) ? user.groupIds : [];
   if (gids.length === 0) return false;
   return (liveDb.userGroups || []).some(g => g && gids.includes(g.id) && Array.isArray(g.roles) && g.roles.includes('admin'));
+};
+// ERP-LIVE-ROLES-EMPTY (v1.0001328): the roles the server gates read for a user = the stored record's own roles (text entries) plus the
+// roles of the LIVE user groups the user is in (groupIds), the same merge as the client's effectiveRoles (App.tsx), so a user sees no
+// screen action that the server then refuses; an admin through a group is an admin (as isAdminUser / liveUserIsAdmin). Only the live
+// DB groups count (a sandbox's own userGroups never add a role); creating groups and joining them is admin-only. Used for every
+// identity: signed-in session (live and sandbox), API key and the throwaway test copies.
+const storedRolesOf = (liveDb, user) => {
+  if (!user) return [];
+  const out = [];
+  const add = (r) => { if (typeof r === 'string' && r.trim() && !out.includes(r)) out.push(r); };
+  (Array.isArray(user.roles) ? user.roles : []).forEach(add);
+  const gids = Array.isArray(user.groupIds) ? user.groupIds : [];
+  if (gids.length) (liveDb && Array.isArray(liveDb.userGroups) ? liveDb.userGroups : []).forEach(g => {
+    if (g && gids.includes(g.id) && Array.isArray(g.roles)) g.roles.forEach(add);
+  });
+  return out;
+};
+// A signed-in user whose stored record has no role at all is refused every role-gated action with this text (English and Arabic); it
+// never passes a gate as "roles unknown". A request with no identity keeps the old answer (writes without one are refused anyway).
+const NO_ROLE_REFUSAL = (who) => `Refused: your user ${who} has no role assigned, so it may not do this. Ask an admin to assign a role to your user (Settings > Users). Nothing was changed.`;
+const callerName = (req) => String((req.headers && req.headers['x-user']) || req.user || '').trim();
+const noRoleRefusal = (req, roles) => {
+  if ((roles || []).length) return null;
+  const who = callerName(req);
+  if (!who) return null;
+  if (isAdminUser(req)) return null;
+  return NO_ROLE_REFUSAL(who);
 };
 const GROUPS_ADMIN_ERROR = 'Admin privileges are required to create, change or delete user groups.';
 const isAdminUser = (req) => {
@@ -1837,10 +1862,13 @@ const ACTION_ROLE_GATES = {
   'rollback-to-logged': { roles: ORDER_CANCEL_ROLES, msg: ROLLBACK_TO_LOGGED_DENIED },
   'hard-delete-order': { roles: [], msg: 'Unauthorized: Only superusers or management can hard delete an order', raw: true },
 };
+// ERP-LIVE-ROLES-EMPTY (v1.0001328): req.roles is now filled for a signed-in live session too (multi-tenant middleware), so these gates
+// apply to every signed-in user. Empty roles of a known caller = refused with NO_ROLE_REFUSAL (before: let through as "unknown").
 const actionRoleDenied = (req, action) => {
   const gate = ACTION_ROLE_GATES[action];
   const roles = req.roles || [];
-  if (!gate || roles.length === 0) return null;
+  if (!gate) return null;
+  if (roles.length === 0) return noRoleRefusal(req, roles);
   if (roles.includes('admin') || roles.includes('management')) return null;
   if (roles.some(r => gate.roles.includes(r))) return null;
   return gate.raw ? gate.msg : 'refused: ' + gate.msg;
@@ -5450,11 +5478,11 @@ app.use((req, res, next) => {
 // Role pattern (read before adding any new admin-gated handler):
 //   - Sandbox mode (x-sandbox-owner set): req.roles is populated from the
 //     sandbox user's live-synced roles; `req.roles.includes('admin')` works.
-//   - Live mode (no x-sandbox-owner): req.roles is `[]` BY DESIGN. Any new
-//     admin-gated endpoint added to server.js MUST use `isAdminUser(req)`
-//     (or its own live-DB lookup) — using `req.roles.includes('admin')`
-//     directly will silently deny every live caller. This is a hard rule;
-//     see `isAdminUser` for the implementation.
+//   - Live mode (no x-sandbox-owner): since v1.0001328 (ERP-LIVE-ROLES-EMPTY)
+//     req.roles is the identified user's stored roles too (storedRolesOf:
+//     own roles + 'admin' through a live group). Before it was `[]`, so the
+//     "roles known" gates let every signed-in live user through. Admin checks
+//     still use `isAdminUser(req)`; a request without identity keeps `[]`.
 app.use((req, res, next) => {
     let apiKeyHeader = String(req.headers['x-api-key'] || '').trim();
     if (!apiKeyHeader && req.headers['authorization']) {
@@ -5582,7 +5610,7 @@ app.use((req, res, next) => {
             if (hasAccess) {
                 req.sandboxDbPath = sandboxPath;
                 req.sandboxOwner = sanitizedOwner;
-                req.roles = liveUser ? (liveUser.roles || []) : (userEntry ? (userEntry.roles || []) : (keyRec?.roles || []));
+                req.roles = liveUser ? storedRolesOf(liveDb, liveUser) : (userEntry ? (userEntry.roles || []) : (keyRec?.roles || []));
                 const snapshotPath = getSandboxLoginSnapshotPath(sanitizedOwner);
                 if (!fs.existsSync(snapshotPath)) {
                     saveSandboxLoginSnapshot(sanitizedOwner);
@@ -5592,15 +5620,32 @@ app.use((req, res, next) => {
             }
         }
     } else if (username) {
-        // Live mode: populate req.roles for authenticated API key identities
+        // Live mode: req.roles = the stored roles of the identified user (ERP-LIVE-ROLES-EMPTY, v1.0001328: a signed-in session too,
+        // not only an API key; before, a session got [] and every "roles known" gate let it through). The identity gate
+        // (shared/requestIdentity.js) has already set x-user to the session's or the key's user, so the name is verified here.
         const liveDb = readDb(DB_PATH);
+        const uname = String(username).toLowerCase();
         const liveUser = (liveDb.users || []).find(
-            u => u.username.toLowerCase() === username.toLowerCase()
+            u => String(u.username || '').toLowerCase() === uname
         );
-        if (keyRec) {
-            req.roles = liveUser ? (liveUser.roles || []) : (keyRec.roles || []);
-        }
+        req.roles = liveUser ? storedRolesOf(liveDb, liveUser) : (keyRec ? (keyRec.roles || []) : []);
     }
+    next();
+});
+
+// ERP-LIVE-ROLES-EMPTY (v1.0001328): every role refusal answers in English and Arabic. A 4xx answer whose English error is a known role
+// refusal (shared/roleRefusalAr.js) and that carries no errorAr gets it added; every other answer is sent unchanged.
+app.use((req, res, next) => {
+    const origJson = res.json.bind(res);
+    res.json = (body) => {
+        try {
+            if (res.statusCode >= 400 && body && typeof body === 'object' && !Array.isArray(body) && typeof body.error === 'string' && body.errorAr === undefined) {
+                const ar = roleRefusalAr(body.error);
+                if (ar) body = { ...body, errorAr: ar };
+            }
+        } catch (e) { /* answer unchanged */ }
+        return origJson(body);
+    };
     next();
 });
 
@@ -16663,7 +16708,7 @@ app.post('/api/v1/integrations/storage/upload', uploadGoogleDriveFile.single('fi
 // Finance-only: allocate (part of) an unallocated supplier payment to a PO / order / component.
 app.post('/api/v1/supplierPayments/:id/allocate', (req, res) => {
     try {
-        { const r = req.roles || []; if (r.length && !r.some(x => ['admin','management','finance'].includes(x))) return res.status(403).json({ error: 'refused: wrong role: allocating payments is finance' }); }
+        { const r = req.roles || []; const nr = noRoleRefusal(req, r); if (nr) return res.status(403).json({ error: nr }); if (r.length && !r.some(x => ['admin','management','finance'].includes(x))) return res.status(403).json({ error: 'refused: wrong role: allocating payments is finance' }); } // ERP-LIVE-ROLES-EMPTY: roles filled for live sessions; no role = refused
         const db = getDb(req);
         const sp = (db.supplierPayments || []).find(x => x.id === req.params.id);
         if (!sp || sp.isRefund) return res.status(404).json({ error: 'Supplier payment not found' });
@@ -16767,7 +16812,7 @@ const autoCoverFromExcess = (db, supplierId, poNumber) => {
 // POST record a supplier payment with FIFO allocation & General Ledger reflection
 app.post('/api/v1/supplierPayments', (req, res) => {
     try {
-        { const r = req.roles || []; if (r.length && !r.some(x => ['admin','management','finance'].includes(x))) return res.status(403).json({ error: 'refused: wrong role: payments are finance' }); }
+        { const r = req.roles || []; const nr = noRoleRefusal(req, r); if (nr) return res.status(403).json({ error: nr }); if (r.length && !r.some(x => ['admin','management','finance'].includes(x))) return res.status(403).json({ error: 'refused: wrong role: payments are finance' }); } // ERP-LIVE-ROLES-EMPTY: roles filled for live sessions; no role = refused
         const db = getDb(req);
         const user = req.headers['x-user'] || 'System';
         const { supplierId, amount, memo, date, receiptFile, orderId, poNumber } = req.body;
