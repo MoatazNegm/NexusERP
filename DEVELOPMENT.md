@@ -2493,7 +2493,8 @@ view (only as the CnP "Wallets" kind).
   'payment' with no payment and no ledger row of its receipt. The operations log lists it (`hist_<order>_<i>`, a customer payment)
   and CnP counts it, so every CnP total keeps equal to the operations log (the reconcile line); Treasury lists only payments, voids
   and ledger rows, so it has no row for it. Under kind "Cash boxes and banks" it is counted under "Unassigned (older rows)":
-  Unassigned = Treasury Unassigned + these history-only payments; every named cash box / bank equals Treasury. Not aligned on
+  Unassigned = Treasury Unassigned + these history-only payments (round 4: and the other kinds listed there); every named cash box /
+  bank equals Treasury. Not aligned on
   purpose: leaving it out would break the reconcile line, and Treasury cannot book money with no record. The Cash boxes view says
   so in its help line (`cnpDims.moneyHelp`, English / Arabic).
 - **Help lines per view.** The wallet line (`cnpDims.walletHelp`) shows only on the Wallets view; the Cash boxes and banks view
@@ -2505,3 +2506,28 @@ view (only as the CnP "Wallets" kind).
   hand-written old shapes from `oldvoidmk.mjs`): `SEED=scripts/cnp-r48/oldvoid.json TMPDIR=<folder under /home> NODE=<node>
   scripts/cnp-r48/run-private.sh 8870 scripts/cnp-r48/oldvoid.mjs` (12 checks; 7 fail on 82b0891). FB3345 step 31 (FB3355 a)
   checks the help line per view.
+
+### R48 round 4 (v1.0001322, validator round 3 finding)
+
+- **Payment row left after its payment was removed = Unassigned (`shared/cnp.js` `treasuryMoneyOfEvent`).** An order's ledger
+  ADDITION that no live payment owns and no old void matched (the operations log counts it as a customer payment, 'payment removed
+  before voids were kept') has NO Treasury row: `cashBankMovements` never books an order's ADDITION as a ledger addition, its money
+  comes only through a payment or a void. CnP now counts it under "Unassigned (older rows)", never on the cash box its field or
+  To text names (before: validator shape S13L, To "Till", no field: CnP Till 15.00 against Treasury Till 0.00). A customer advance
+  (`adv_cust_`) keeps its own account (Treasury books it).
+- **Every remaining CnP / Treasury difference of kind "Cash boxes and banks" lands only under "Unassigned (older rows)"; every
+  named cash box / bank equals Treasury and the CnP total keeps equal to the operations log (reconcile line):**
+  (i) a payment found only in an order's history (round 3): Unassigned +, Treasury nothing;
+  (ii) a payment row (order ADDITION) left after its payment was removed, with no void: Unassigned +, Treasury nothing;
+  (iii) an old 'Payment VOIDED' row with no payment row it could undo: Unassigned - (the void only; Treasury books it + and - on
+  the same row, net 0; validator shape S9N: CnP Unassigned -25.00 against Treasury 0.00).
+  So Unassigned = Treasury Unassigned + (i) + (ii) - (iii). The Cash boxes view says so in its help line (`cnpDims.moneyHelp`,
+  English / Arabic).
+- **Not aligned, documented only (no app version wrote these):** the rows of ONE old void split over two cash boxes (e.g. Till
+  +10 / Bank X -10: CnP takes the largest row's account for the payment) and case (iii) when the void row carries a cash box field
+  (CnP: that box -, Treasury: net 0 on it). Old voids end at v1.0001231 and cash box fields start at v1.0001270, so an old void
+  row never carries a field. (Case (ii) with a field goes to Unassigned too.)
+- **Sheets and runners.** `test-sheets/FB3380.md/.json` (FB3380-FB3386, 14 checks) on `scripts/cnp-r48/oldorphan.json`
+  (made-up, from `oldorphanmk.mjs`): `SEED=scripts/cnp-r48/oldorphan.json TMPDIR=<folder under /home> NODE=<node>
+  scripts/cnp-r48/run-private.sh 8960 scripts/cnp-r48/oldorphan.mjs` (14 checks; 8 fail on a0fec8f). FB3370 step 10 now names
+  every kind of difference.
