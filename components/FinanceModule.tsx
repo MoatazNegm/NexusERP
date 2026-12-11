@@ -7694,13 +7694,18 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                     </td>
                     <td className="px-4 py-4 text-xs font-bold text-slate-500 uppercase tracking-tighter">{t("finance.entities.vendorRelations")}</td>
                     <td className="px-4 py-4">
-                      <span className={`px-2 py-0.5 rounded text-[8px] font-black uppercase border ${s.isHold ? 'bg-rose-50 text-rose-600 border-rose-100' : 'bg-emerald-50 text-emerald-600 border-emerald-100'}`}>
-                        {s.isHold ? t("finance.entities.creditHold") : t("finance.entities.accountActive")}
-                      </span>
+                      <div className="flex flex-col gap-1 items-start">
+                        <span data-testid={`sup-blacklist-badge-${s.id}`} title={s.isBlacklisted ? (s.blacklistReason || '') : ''} className={`px-2 py-0.5 rounded text-[8px] font-black uppercase border ${s.isBlacklisted ? 'bg-rose-50 text-rose-600 border-rose-100' : 'bg-emerald-50 text-emerald-600 border-emerald-100'}`}>
+                          {s.isBlacklisted ? t("finance.entities.blacklisted") : t("finance.entities.approvedVendor")}
+                        </span>
+                        {s.isHold && (
+                          <span className="px-2 py-0.5 rounded text-[8px] font-black uppercase border bg-rose-50 text-rose-600 border-rose-100">{t("finance.entities.creditHold")}</span>
+                        )}
+                      </div>
                     </td>
                     <td className="px-4 py-4 text-end">
-                      <button onClick={() => setDecisionModal({ type: 'supplierHold', entityId: s.id, entityName: s.name, currentValue: s.isHold })} className={`px-4 py-2 rounded-lg text-[9px] font-black uppercase transition-all ${s.isHold ? 'bg-emerald-600 text-white hover:bg-emerald-700' : 'bg-rose-600 text-white hover:bg-rose-700'}`}>
-                        {s.isHold ? t("finance.entities.releaseHold") : t("finance.entities.engageCreditHold")}
+                      <button data-testid={`sup-blacklist-btn-${s.id}`} onClick={() => setDecisionModal({ type: 'supplierBlacklist', entityId: s.id, entityName: s.name, currentValue: !!s.isBlacklisted })} className={`px-4 py-2 rounded-lg text-[9px] font-black uppercase transition-all ${s.isBlacklisted ? 'bg-emerald-600 text-white hover:bg-emerald-700' : 'bg-rose-600 text-white hover:bg-rose-700'}`}>
+                        {s.isBlacklisted ? t("finance.entities.restoreVendor") : t("finance.entities.blacklistVendor")}
                       </button>
                     </td>
                   </tr>
@@ -9877,6 +9882,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                     decisionModal.type === 'cancelInvoice' ? (language === 'ar' ? 'إلغاء الفاتورة الضريبية الرسمية' : 'Void Official Invoice') :
                     decisionModal.type === 'cancelPayment' ? (language === 'ar' ? 'إلغاء الدفعة' : 'Void payment') :
                     decisionModal.type === 'revertToSourcing' ? (language === 'ar' ? 'إرجاع استراتيجي لمرحلة التوريد' : 'Strategic Lifecycle Revert') :
+                    decisionModal.type === 'supplierBlacklist' ? (decisionModal.currentValue ? t("finance.entities.restoreVendor") : t("finance.entities.blacklistVendor")) :
                       decisionModal.type.replace(/([A-Z])/g, ' $1') + ' Task'}
                 </h3>
                 <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">{language === 'ar' ? 'الهدف:' : 'Target:'} {decisionModal.entityName}</p>

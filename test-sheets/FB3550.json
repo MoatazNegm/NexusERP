@@ -1,0 +1,401 @@
+[
+ {
+  "step_number": "1",
+  "description": "[FB3550 section A: ERP-FREESTOCK: Free Warehouse Stock card] Made-up data: admin user, 4 stock items FS-A (10 on hand, 4 reserved, cost 100), FS-B (5, 0, 20), FS-C (8, 8, 50), FS-D (20, 5, 10, linked to a PO number). Open Inventory & Hub > Inventory tab (Component Stock). Action: Look at the cards above the stock list.",
+  "success_symptom": "Free Warehouse Stock card shows on the Stock screen.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "2",
+  "description": "[FB3551 section A: ERP-FREESTOCK: Free Warehouse Stock card] Made-up data: admin user, 4 stock items FS-A (10 on hand, 4 reserved, cost 100), FS-B (5, 0, 20), FS-C (8, 8, 50), FS-D (20, 5, 10, linked to a PO number). Open Inventory & Hub > Inventory tab (Component Stock). Action: Read the value and item count on the Free Warehouse Stock card.",
+  "success_symptom": "Card value = on hand minus reserved, valued at last cost (6x100 + 5x20 + 0 + 15x10 = 850.00), 3 items.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "3",
+  "description": "[FB3552 section A: ERP-FREESTOCK: Free Warehouse Stock card] Made-up data: admin user, 4 stock items FS-A (10 on hand, 4 reserved, cost 100), FS-B (5, 0, 20), FS-C (8, 8, 50), FS-D (20, 5, 10, linked to a PO number). Open Inventory & Hub > Inventory tab (Component Stock). Action: Look at the other cards.",
+  "success_symptom": "The four older cards stay (Total, PO Linked, Reserved, Stocked Value).",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "4",
+  "description": "[FB3553 section A: ERP-FREESTOCK: Free Warehouse Stock card] Made-up data: admin user, 4 stock items FS-A (10 on hand, 4 reserved, cost 100), FS-B (5, 0, 20), FS-C (8, 8, 50), FS-D (20, 5, 10, linked to a PO number). Open Inventory & Hub > Inventory tab (Component Stock). Action: Read the Stocked Value card.",
+  "success_symptom": "Stocked Value is unchanged (not PO-linked items: 1,000 + 100 + 400 = 1,500.00).",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "5",
+  "description": "[FB3554 section A: ERP-FREESTOCK: Free Warehouse Stock card] Made-up data: admin user, 4 stock items FS-A (10 on hand, 4 reserved, cost 100), FS-B (5, 0, 20), FS-C (8, 8, 50), FS-D (20, 5, 10, linked to a PO number). Open Inventory & Hub > Inventory tab (Component Stock). Action: Read the list below the cards (all items).",
+  "success_symptom": "Before clicking: the list shows all 4 items.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "6",
+  "description": "[FB3555 section A: ERP-FREESTOCK: Free Warehouse Stock card] Made-up data: admin user, 4 stock items FS-A (10 on hand, 4 reserved, cost 100), FS-B (5, 0, 20), FS-C (8, 8, 50), FS-D (20, 5, 10, linked to a PO number). Open Inventory & Hub > Inventory tab (Component Stock). Action: Click the Free Warehouse Stock card.",
+  "success_symptom": "Clicking the card lists only items with free stock (FS-A, FS-B, FS-D; not FS-C fully reserved), shows its filter name and 3 items shown.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "7",
+  "description": "[FB3556 section A: ERP-FREESTOCK: Free Warehouse Stock card] Made-up data: admin user, 4 stock items FS-A (10 on hand, 4 reserved, cost 100), FS-B (5, 0, 20), FS-C (8, 8, 50), FS-D (20, 5, 10, linked to a PO number). Open Inventory & Hub > Inventory tab (Component Stock). Action: Press Reset to Total Value.",
+  "success_symptom": "Reset to Total Value brings all 4 items back.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "8",
+  "description": "[FB3557 section A: ERP-FREESTOCK: Free Warehouse Stock card] Made-up data: admin user, 4 stock items FS-A (10 on hand, 4 reserved, cost 100), FS-B (5, 0, 20), FS-C (8, 8, 50), FS-D (20, 5, 10, linked to a PO number). Open Inventory & Hub > Inventory tab (Component Stock). Action: Open the Total Stock tab and read the card.",
+  "success_symptom": "Total Stock tab: the same card shows 850.00.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "9",
+  "description": "[FB3558 section A: ERP-FREESTOCK: Free Warehouse Stock card] Made-up data: admin user, 4 stock items FS-A (10 on hand, 4 reserved, cost 100), FS-B (5, 0, 20), FS-C (8, 8, 50), FS-D (20, 5, 10, linked to a PO number). Open Inventory & Hub > Inventory tab (Component Stock). Action: Open the Product Stock tab and read the card.",
+  "success_symptom": "Product Stock tab: card shows 0.00 and 0 items (hub products belong to a PO, so none is free).",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "10",
+  "description": "[FB3559 section A: ERP-FREESTOCK: Free Warehouse Stock card] Made-up data: admin user, 4 stock items FS-A (10 on hand, 4 reserved, cost 100), FS-B (5, 0, 20), FS-C (8, 8, 50), FS-D (20, 5, 10, linked to a PO number). Open Inventory & Hub > Inventory tab (Component Stock). Action: Watch the browser console / screen during steps 1-9.",
+  "success_symptom": "No page error on the Stock screen.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "11",
+  "description": "[FB3560 section A: ERP-FREESTOCK: Free Warehouse Stock card] Made-up data: admin user, 4 stock items FS-A (10 on hand, 4 reserved, cost 100), FS-B (5, 0, 20), FS-C (8, 8, 50), FS-D (20, 5, 10, linked to a PO number). Open Inventory & Hub > Inventory tab (Component Stock). Action: Change FS-C to reserved 0 (database edit on the throwaway copy), reload, read the card.",
+  "success_symptom": "After un-reserving FS-C (8 x 50 = 400): card shows 1,250.00 and 4 items.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "12",
+  "description": "[FB3561 section A: ERP-FREESTOCK: Free Warehouse Stock card] Made-up data: admin user, 4 stock items FS-A (10 on hand, 4 reserved, cost 100), FS-B (5, 0, 20), FS-C (8, 8, 50), FS-D (20, 5, 10, linked to a PO number). Open Inventory & Hub > Inventory tab (Component Stock). Action: Switch the screen to Arabic and read the card.",
+  "success_symptom": "Arabic screen: card named in Arabic next to the same value.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "13",
+  "description": "[FB3562 section A: ERP-FREESTOCK: Free Warehouse Stock card] Made-up data: admin user, 4 stock items FS-A (10 on hand, 4 reserved, cost 100), FS-B (5, 0, 20), FS-C (8, 8, 50), FS-D (20, 5, 10, linked to a PO number). Open Inventory & Hub > Inventory tab (Component Stock). Action: Narrow the browser to 390 px and look at the card.",
+  "success_symptom": "390 px phone width: the new card is inside the screen width (page width 506 already exists on the base build, caused by the old Inventory/Reception/Hub/Dispatch tab bar, not by the card).",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "14",
+  "description": "[FB3563 section B: ERP-USERLIST-ROLE: roles in the Settings user list] Made-up users: madeadmin (admin), fin (finance), newproc (procurement + group Buyers Group), grponly (no role, group Buyers Group), noroles (no role, no group). Open Settings > Users as madeadmin. Action: Read the row of newproc in the user list.",
+  "success_symptom": "Settings user list shows the roles of a user (newproc: PROCUREMENT).",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "15",
+  "description": "[FB3564 section B: ERP-USERLIST-ROLE: roles in the Settings user list] Made-up users: madeadmin (admin), fin (finance), newproc (procurement + group Buyers Group), grponly (no role, group Buyers Group), noroles (no role, no group). Open Settings > Users as madeadmin. Action: Read the rows of madeadmin and fin.",
+  "success_symptom": "A user with an admin role shows ADMIN, a finance user shows FINANCE.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "16",
+  "description": "[FB3565 section B: ERP-USERLIST-ROLE: roles in the Settings user list] Made-up users: madeadmin (admin), fin (finance), newproc (procurement + group Buyers Group), grponly (no role, group Buyers Group), noroles (no role, no group). Open Settings > Users as madeadmin. Action: Read the rows of grponly and newproc.",
+  "success_symptom": "A user that belongs to a group shows the group name (Buyers Group).",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "17",
+  "description": "[FB3566 section B: ERP-USERLIST-ROLE: roles in the Settings user list] Made-up users: madeadmin (admin), fin (finance), newproc (procurement + group Buyers Group), grponly (no role, group Buyers Group), noroles (no role, no group). Open Settings > Users as madeadmin. Action: Read the row of noroles.",
+  "success_symptom": "A user with no roles and no group shows an explicit \"No roles\" text.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "18",
+  "description": "[FB3567 section B: ERP-USERLIST-ROLE: roles in the Settings user list] Made-up users: madeadmin (admin), fin (finance), newproc (procurement + group Buyers Group), grponly (no role, group Buyers Group), noroles (no role, no group). Open Settings > Users as madeadmin. Action: Look at the rest of the rows.",
+  "success_symptom": "Old columns stay (name, @username, edit and delete buttons; delete not shown for admin).",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "19",
+  "description": "[FB3568 section B: ERP-USERLIST-ROLE: roles in the Settings user list] Made-up users: madeadmin (admin), fin (finance), newproc (procurement + group Buyers Group), grponly (no role, group Buyers Group), noroles (no role, no group). Open Settings > Users as madeadmin. Action: Press the pen on the newproc row.",
+  "success_symptom": "Edit form of that user still opens and still shows its assigned roles.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "20",
+  "description": "[FB3569 section B: ERP-USERLIST-ROLE: roles in the Settings user list] Made-up users: madeadmin (admin), fin (finance), newproc (procurement + group Buyers Group), grponly (no role, group Buyers Group), noroles (no role, no group). Open Settings > Users as madeadmin. Action: Narrow the browser to 390 px on the user list.",
+  "success_symptom": "390 px phone width: no sideways page scroll with the roles column.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "21",
+  "description": "[FB3570 section C: ERP-PARTARCH-MSG and ERP-PARTHIST: archive message and Part added history (screen part)] Made-up supplier Made Up Supplier with parts PN-1 and PN-2. Sign in as admin (and newproc for steps 30-31), open Suppliers > the supplier > Edit Price List. Action: Open the price list tab of Made Up Supplier.",
+  "success_symptom": "Price list tab opens with the two made-up parts.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "22",
+  "description": "[FB3571 section C: ERP-PARTARCH-MSG and ERP-PARTHIST: archive message and Part added history (screen part)] Made-up supplier Made Up Supplier with parts PN-1 and PN-2. Sign in as admin (and newproc for steps 30-31), open Suppliers > the supplier > Edit Price List. Action: Hover PN-1, press the trash can, confirm.",
+  "success_symptom": "Archiving a part shows a success message in English and Arabic naming the part.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "23",
+  "description": "[FB3572 section C: ERP-PARTARCH-MSG and ERP-PARTHIST: archive message and Part added history (screen part)] Made-up supplier Made Up Supplier with parts PN-1 and PN-2. Sign in as admin (and newproc for steps 30-31), open Suppliers > the supplier > Edit Price List. Action: Look at the price list table and the Deleted Parts tab / vault.",
+  "success_symptom": "The part leaves the price list and sits in the Deleted Suppliers vault with its supplier named.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "24",
+  "description": "[FB3573 section C: ERP-PARTARCH-MSG and ERP-PARTHIST: archive message and Part added history (screen part)] Made-up supplier Made Up Supplier with parts PN-1 and PN-2. Sign in as admin (and newproc for steps 30-31), open Suppliers > the supplier > Edit Price List. Action: Look at PN-2 and the screen after step 22.",
+  "success_symptom": "The other part stays (PN-2) and no page error.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "25",
+  "description": "[FB3574 section C: ERP-PARTARCH-MSG and ERP-PARTHIST: archive message and Part added history (screen part)] Made-up supplier Made Up Supplier with parts PN-1 and PN-2. Sign in as admin (and newproc for steps 30-31), open Suppliers > the supplier > Edit Price List. Action: Do the same for PN-2.",
+  "success_symptom": "A second archive shows its own message naming PN-2.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "26",
+  "description": "[FB3575 section C: ERP-PARTARCH-MSG and ERP-PARTHIST: archive message and Part added history (screen part)] Made-up supplier Made Up Supplier with parts PN-1 and PN-2. Sign in as admin (and newproc for steps 30-31), open Suppliers > the supplier > Edit Price List. Action: Press the trash can for the remaining part, then press Cancel in the confirmation.",
+  "success_symptom": "Cancelling the confirmation shows no message and keeps the part.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "27",
+  "description": "[FB3576 section C: ERP-PARTARCH-MSG and ERP-PARTHIST: archive message and Part added history (screen part)] Made-up supplier Made Up Supplier with parts PN-1 and PN-2. Sign in as admin (and newproc for steps 30-31), open Suppliers > the supplier > Edit Price List. Action: Fill Part Number PN-3, Description Washer made up, Price 2, press the plus button.",
+  "success_symptom": "Adding a part stores the part and writes a \"Part added to price list: PN-3\" history entry by the signed-in user.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "28",
+  "description": "[FB3577 section C: ERP-PARTARCH-MSG and ERP-PARTHIST: archive message and Part added history (screen part)] Made-up supplier Made Up Supplier with parts PN-1 and PN-2. Sign in as admin (and newproc for steps 30-31), open Suppliers > the supplier > Edit Price List. Action: Open the History tab of the supplier.",
+  "success_symptom": "The supplier history tab shows \"Part added to price list: PN-3\".",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "29",
+  "description": "[FB3578 section C: ERP-PARTARCH-MSG and ERP-PARTHIST: archive message and Part added history (screen part)] Made-up supplier Made Up Supplier with parts PN-1 and PN-2. Sign in as admin (and newproc for steps 30-31), open Suppliers > the supplier > Edit Price List. Action: Back in the price list, enter PN-3 again with another description and press the plus button.",
+  "success_symptom": "A duplicate part number is refused and writes no second \"Part added\" entry.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "30",
+  "description": "[FB3579 section C: ERP-PARTARCH-MSG and ERP-PARTHIST: archive message and Part added history (screen part)] Made-up supplier Made Up Supplier with parts PN-1 and PN-2. Sign in as admin (and newproc for steps 30-31), open Suppliers > the supplier > Edit Price List. Action: Sign in as newproc (procurement), add PN-4 / Gasket made up / 7.",
+  "success_symptom": "A procurement user adding PN-4 writes the entry under their own name (newproc), after the PN-3 entry.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "31",
+  "description": "[FB3580 section C: ERP-PARTARCH-MSG and ERP-PARTHIST: archive message and Part added history (screen part)] Made-up supplier Made Up Supplier with parts PN-1 and PN-2. Sign in as admin (and newproc for steps 30-31), open Suppliers > the supplier > Edit Price List. Action: Read the price list after both additions.",
+  "success_symptom": "Both added parts are in the price list with their prices (history entry does not change price-list data).",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "32",
+  "description": "[FB3581 section D: ERP-HOLDBADGE: hold badge in CRM Contacts] Made-up customers: Held Co Made Up (on hold, reason Overdue made up), Held Two Made Up (on hold, reason Second reason made up), Made Up Co and Nile Made Up (not on hold). Open CRM Contacts. Action: Look at the customer list rows.",
+  "success_symptom": "CRM Contacts list shows a Credit Hold badge for the customer on hold.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "33",
+  "description": "[FB3582 section D: ERP-HOLDBADGE: hold badge in CRM Contacts] Made-up customers: Held Co Made Up (on hold, reason Overdue made up), Held Two Made Up (on hold, reason Second reason made up), Made Up Co and Nile Made Up (not on hold). Open CRM Contacts. Action: Hover the badge of Held Co Made Up; read its text.",
+  "success_symptom": "The badge carries the hold reason and the Arabic text.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "34",
+  "description": "[FB3583 section D: ERP-HOLDBADGE: hold badge in CRM Contacts] Made-up customers: Held Co Made Up (on hold, reason Overdue made up), Held Two Made Up (on hold, reason Second reason made up), Made Up Co and Nile Made Up (not on hold). Open CRM Contacts. Action: Look at the rows of Made Up Co and Nile Made Up.",
+  "success_symptom": "A customer not on hold has no badge (made-up Co, Nile Made Up).",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "35",
+  "description": "[FB3584 section D: ERP-HOLDBADGE: hold badge in CRM Contacts] Made-up customers: Held Co Made Up (on hold, reason Overdue made up), Held Two Made Up (on hold, reason Second reason made up), Made Up Co and Nile Made Up (not on hold). Open CRM Contacts. Action: Look at the row of Held Two Made Up and hover its badge.",
+  "success_symptom": "A second customer on hold (Held Two Made Up) also gets the badge, with its own reason.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "36",
+  "description": "[FB3585 section D: ERP-HOLDBADGE: hold badge in CRM Contacts] Made-up customers: Held Co Made Up (on hold, reason Overdue made up), Held Two Made Up (on hold, reason Second reason made up), Made Up Co and Nile Made Up (not on hold). Open CRM Contacts. Action: Release the hold of Held Co Made Up (Finance, Blacklist & Hold), reload CRM Contacts.",
+  "success_symptom": "After the hold of the first customer is released its badge is gone, the second stays.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "37",
+  "description": "[FB3586 section E: ERP-SUPBLACKLIST and ERP-SUPHOLD-BTN: supplier blacklist control, dead hold button removed] Made-up suppliers: Made Up Supplier (approved), Second Supplier (blacklisted, reason Bad quality made up). Open Finance Operations > Blacklist & Hold as admin (and as fin for step 46). Action: Open Blacklist & Hold and read the Made Up Supplier row.",
+  "success_symptom": "Supplier row shows a status badge (APPROVED VENDOR) and a Blacklist Vendor button.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "38",
+  "description": "[FB3587 section E: ERP-SUPBLACKLIST and ERP-SUPHOLD-BTN: supplier blacklist control, dead hold button removed] Made-up suppliers: Made Up Supplier (approved), Second Supplier (blacklisted, reason Bad quality made up). Open Finance Operations > Blacklist & Hold as admin (and as fin for step 46). Action: Read the Second Supplier row; hover its badge.",
+  "success_symptom": "A supplier already blacklisted shows BLACKLISTED, its reason as hover text, and a Restore Vendor button.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "39",
+  "description": "[FB3588 section E: ERP-SUPBLACKLIST and ERP-SUPHOLD-BTN: supplier blacklist control, dead hold button removed] Made-up suppliers: Made Up Supplier (approved), Second Supplier (blacklisted, reason Bad quality made up). Open Finance Operations > Blacklist & Hold as admin (and as fin for step 46). Action: Read the supplier rows and the customer row of Nile Made Up.",
+  "success_symptom": "The dead \"Engage Credit Hold\" button is gone from supplier rows (and customer rows keep theirs).",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "40",
+  "description": "[FB3589 section E: ERP-SUPBLACKLIST and ERP-SUPHOLD-BTN: supplier blacklist control, dead hold button removed] Made-up suppliers: Made Up Supplier (approved), Second Supplier (blacklisted, reason Bad quality made up). Open Finance Operations > Blacklist & Hold as admin (and as fin for step 46). Action: Press Blacklist Vendor on Made Up Supplier.",
+  "success_symptom": "Pressing it opens a titled memo window (\"Blacklist Vendor\", target Made Up Supplier), not an empty window.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "41",
+  "description": "[FB3590 section E: ERP-SUPBLACKLIST and ERP-SUPHOLD-BTN: supplier blacklist control, dead hold button removed] Made-up suppliers: Made Up Supplier (approved), Second Supplier (blacklisted, reason Bad quality made up). Open Finance Operations > Blacklist & Hold as admin (and as fin for step 46). Action: Leave the memo empty and press Auth Actions.",
+  "success_symptom": "A blank memo is refused (Audit memo is mandatory) and nothing is stored.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "42",
+  "description": "[FB3591 section E: ERP-SUPBLACKLIST and ERP-SUPHOLD-BTN: supplier blacklist control, dead hold button removed] Made-up suppliers: Made Up Supplier (approved), Second Supplier (blacklisted, reason Bad quality made up). Open Finance Operations > Blacklist & Hold as admin (and as fin for step 46). Action: Type a memo (Late deliveries made up) and press Auth Actions.",
+  "success_symptom": "With a memo the supplier is blacklisted: stored flag, reason, history entry, badge turns BLACKLISTED.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "43",
+  "description": "[FB3592 section E: ERP-SUPBLACKLIST and ERP-SUPHOLD-BTN: supplier blacklist control, dead hold button removed] Made-up suppliers: Made Up Supplier (approved), Second Supplier (blacklisted, reason Bad quality made up). Open Finance Operations > Blacklist & Hold as admin (and as fin for step 46). Action: Press the button on the Made Up Supplier row again and read the window title.",
+  "success_symptom": "The same button now reads Restore Vendor and its window is titled so.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "44",
+  "description": "[FB3593 section E: ERP-SUPBLACKLIST and ERP-SUPHOLD-BTN: supplier blacklist control, dead hold button removed] Made-up suppliers: Made Up Supplier (approved), Second Supplier (blacklisted, reason Bad quality made up). Open Finance Operations > Blacklist & Hold as admin (and as fin for step 46). Action: Type a memo (Back to normal made up), press Auth Actions, read the row.",
+  "success_symptom": "Restoring clears the flag and the badge goes back to APPROVED VENDOR.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "45",
+  "description": "[FB3594 section E: ERP-SUPBLACKLIST and ERP-SUPHOLD-BTN: supplier blacklist control, dead hold button removed] Made-up suppliers: Made Up Supplier (approved), Second Supplier (blacklisted, reason Bad quality made up). Open Finance Operations > Blacklist & Hold as admin (and as fin for step 46). Action: Watch the screen during steps 37-44.",
+  "success_symptom": "No page error through the whole blacklist round.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "46",
+  "description": "[FB3595 section E: ERP-SUPBLACKLIST and ERP-SUPHOLD-BTN: supplier blacklist control, dead hold button removed] Made-up suppliers: Made Up Supplier (approved), Second Supplier (blacklisted, reason Bad quality made up). Open Finance Operations > Blacklist & Hold as admin (and as fin for step 46). Action: Sign in as fin and open Blacklist & Hold.",
+  "success_symptom": "A finance user (not admin) sees the same supplier controls.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "47",
+  "description": "[FB3596 section E: ERP-SUPBLACKLIST and ERP-SUPHOLD-BTN: supplier blacklist control, dead hold button removed] Made-up suppliers: Made Up Supplier (approved), Second Supplier (blacklisted, reason Bad quality made up). Open Finance Operations > Blacklist & Hold as admin (and as fin for step 46). Action: Narrow the browser to 390 px on this tab.",
+  "success_symptom": "390 px phone width: no sideways page scroll on the Blacklist & Hold tab.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "48",
+  "description": "[FB3597 section E: ERP-SUPBLACKLIST and ERP-SUPHOLD-BTN: supplier blacklist control, dead hold button removed] Made-up suppliers: Made Up Supplier (approved), Second Supplier (blacklisted, reason Bad quality made up). Open Finance Operations > Blacklist & Hold as admin (and as fin for step 46). Action: Sign in as a CRM-only user and look at the left menu.",
+  "success_symptom": "A CRM-only user has no Finance entry at all (the control is not reachable).",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "49",
+  "description": "[FB3598 section F: Hub Intake limit text (no silent clamp)] Made-up order INT-HUB with 5 manufactured and 0 received. Open Inventory & Hub > Product Hub > Confirm Hub Intake. Action: Open the Confirm Hub Intake window for INT-HUB.",
+  "success_symptom": "Hub Intake window opens with the receivable quantity (5) filled in and no limit text.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "50",
+  "description": "[FB3599 section F: Hub Intake limit text (no silent clamp)] Made-up order INT-HUB with 5 manufactured and 0 received. Open Inventory & Hub > Product Hub > Confirm Hub Intake. Action: Type 9 in the quantity box.",
+  "success_symptom": "Typing 9 keeps the clamp (value 5) AND shows \"Limit is 5 (you typed 9)\".",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "51",
+  "description": "[FB3600 section F: Hub Intake limit text (no silent clamp)] Made-up order INT-HUB with 5 manufactured and 0 received. Open Inventory & Hub > Product Hub > Confirm Hub Intake. Action: Type 3.",
+  "success_symptom": "Typing 3 (inside the limit) keeps 3 and removes the limit text.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "52",
+  "description": "[FB3601 section F: Hub Intake limit text (no silent clamp)] Made-up order INT-HUB with 5 manufactured and 0 received. Open Inventory & Hub > Product Hub > Confirm Hub Intake. Action: Type 5.",
+  "success_symptom": "Typing exactly 5 (the limit itself) shows no limit text.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "53",
+  "description": "[FB3602 section F: Hub Intake limit text (no silent clamp)] Made-up order INT-HUB with 5 manufactured and 0 received. Open Inventory & Hub > Product Hub > Confirm Hub Intake. Action: Delete the number (empty box).",
+  "success_symptom": "Clearing the box removes the limit text and leaves it empty.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "54",
+  "description": "[FB3603 section F: Hub Intake limit text (no silent clamp)] Made-up order INT-HUB with 5 manufactured and 0 received. Open Inventory & Hub > Product Hub > Confirm Hub Intake. Action: Type 7, press Cancel, open the window again.",
+  "success_symptom": "Closing and reopening the window starts clean (5, no old limit text).",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "55",
+  "description": "[FB3604 section F: Hub Intake limit text (no silent clamp)] Made-up order INT-HUB with 5 manufactured and 0 received. Open Inventory & Hub > Product Hub > Confirm Hub Intake. Action: Watch the screen during steps 49-54.",
+  "success_symptom": "No page error in the Hub Intake window.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "56",
+  "description": "[FB3605 section F: Hub Intake limit text (no silent clamp)] Made-up order INT-HUB with 5 manufactured and 0 received. Open Inventory & Hub > Product Hub > Confirm Hub Intake. Action: Switch to Arabic, open the window, type 9.",
+  "success_symptom": "Arabic screen: the limit text is Arabic (\"الحد الأقصى 5 (كتبت 9)\") and the value is 5.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "57",
+  "description": "[FB3606 section F: Hub Intake limit text (no silent clamp)] Made-up order INT-HUB with 5 manufactured and 0 received. Open Inventory & Hub > Product Hub > Confirm Hub Intake. Action: Narrow the browser to 390 px, open the window, type 9.",
+  "success_symptom": "390 px phone width: limit text visible and no sideways page scroll.",
+  "points": "1",
+  "record": "status"
+ }
+]

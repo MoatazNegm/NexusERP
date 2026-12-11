@@ -3216,12 +3216,29 @@ export const DataMaintenance: React.FC<DataMaintenanceProps> = ({ config, onConf
                   </div>
                 </div>
               )}
+              <div className="overflow-x-auto" data-testid="users-table-wrap">
               <table className="w-full text-left">
                 <tbody className="divide-y divide-slate-100">
                   {users.map(u => (
                     <tr key={u.id} className="hover:bg-slate-50">
                       <td className="py-4 font-black text-slate-800">{u.name}</td>
                       <td className="py-4 font-mono text-xs text-blue-600">@{u.username}</td>
+                      <td className="py-4" data-testid={`user-roles-${u.username}`}>
+                        <div className="flex flex-wrap gap-1 max-w-[260px]">
+                          {(u.roles || []).length === 0 && (u.groupIds || []).length === 0 && (
+                            <span className="text-[9px] font-bold text-slate-300 uppercase">No roles / لا أدوار</span>
+                          )}
+                          {(u.roles || []).map(r => (
+                            <span key={`r-${r}`} data-testid="user-role-pill" className="px-2 py-0.5 bg-blue-50 text-blue-600 text-[8px] font-black uppercase rounded border border-blue-100">{String(r).replace('_', ' ')}</span>
+                          ))}
+                          {(u.groupIds || []).map(gid => {
+                            const grp = groups.find(x => x.id === gid);
+                            return grp ? (
+                              <span key={`g-${gid}`} data-testid="user-group-pill" title="Group / مجموعة" className="px-2 py-0.5 bg-slate-100 text-slate-600 text-[8px] font-black uppercase rounded border border-slate-200">{grp.name}</span>
+                            ) : null;
+                          })}
+                        </div>
+                      </td>
                       {isAdmin && (
                         <td className="py-4">
                           <label className="flex items-center gap-2 cursor-pointer opacity-90 hover:opacity-100 transition-opacity">
@@ -3280,6 +3297,7 @@ export const DataMaintenance: React.FC<DataMaintenanceProps> = ({ config, onConf
                   ))}
                 </tbody>
               </table>
+              </div>
             </div>
           )}
 
