@@ -1810,14 +1810,17 @@ const storedRolesOf = (liveDb, user) => {
   });
   return out;
 };
-// A signed-in user whose stored record has no role at all is refused every role-gated action with this text (English and Arabic); it
-// never passes a gate as "roles unknown". A request with no identity keeps the old answer (writes without one are refused anyway).
+// A signed-in user whose STORED record (or API key) has no role at all is refused every role-gated action with this text (English and
+// Arabic); it never passes a gate as "roles unknown". req.roleSource (multi-tenant middleware) says where the roles came from: 'stored'
+// (a user record), 'key' (the API key's own roles) or null. A request with no identity, or with a name that matches no stored user and
+// no key (cannot reach live data: the identity gate admits only listed users; only private test copies with the gate off send such a
+// name), keeps the old answer.
 const NO_ROLE_REFUSAL = (who) => `Refused: your user ${who} has no role assigned, so it may not do this. Ask an admin to assign a role to your user (Settings > Users). Nothing was changed.`;
 const callerName = (req) => String((req.headers && req.headers['x-user']) || req.user || '').trim();
 const noRoleRefusal = (req, roles) => {
   if ((roles || []).length) return null;
   const who = callerName(req);
-  if (!who) return null;
+  if (!who || !req.roleSource) return null;
   if (isAdminUser(req)) return null;
   return NO_ROLE_REFUSAL(who);
 };
@@ -5523,6 +5526,7 @@ app.use((req, res, next) => {
     }
     req.user = username || null;
     req.roles = [];
+    req.roleSource = null;
     req.sandboxDbPath = null;
     req.sandboxOwner = null;
 
@@ -5611,6 +5615,7 @@ app.use((req, res, next) => {
                 req.sandboxDbPath = sandboxPath;
                 req.sandboxOwner = sanitizedOwner;
                 req.roles = liveUser ? storedRolesOf(liveDb, liveUser) : (userEntry ? (userEntry.roles || []) : (keyRec?.roles || []));
+                req.roleSource = (liveUser || userEntry) ? 'stored' : (keyRec ? 'key' : null);
                 const snapshotPath = getSandboxLoginSnapshotPath(sanitizedOwner);
                 if (!fs.existsSync(snapshotPath)) {
                     saveSandboxLoginSnapshot(sanitizedOwner);
@@ -5629,6 +5634,7 @@ app.use((req, res, next) => {
             u => String(u.username || '').toLowerCase() === uname
         );
         req.roles = liveUser ? storedRolesOf(liveDb, liveUser) : (keyRec ? (keyRec.roles || []) : []);
+        req.roleSource = liveUser ? 'stored' : (keyRec ? 'key' : null);
     }
     next();
 });
