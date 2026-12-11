@@ -111,6 +111,10 @@ export const apiKeyFromHeaders = (headers) => {
 const digest = (v) => crypto.createHash('sha256').update(String(v)).digest('hex');
 const sameName = (a, b) => String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase();
 const findUser = (db, name) => ((db && db.users) || []).find(u => sameName(u && u.username, name));
+const groupAdmin = (db, u) => {
+    const gids = (u && Array.isArray(u.groupIds)) ? u.groupIds : [];
+    return gids.length > 0 && ((db && db.userGroups) || []).some(g => g && gids.includes(g.id) && Array.isArray(g.roles) && g.roles.includes('admin'));
+};
 const findKeyRow = (db, id) => ((db && db.apiKeys) || []).find(k => k && k.id === id);
 // A one-way mark of the user's stored credential: when it changes (password reset or change) the session ends.
 const credMark = (u) => digest('nexus-session|' + String((u && u.password) || ''));
@@ -184,7 +188,10 @@ export function createIdentityGate({ findApiKey, readLiveDb, writeLiveDb, now = 
         let db = null;
         try { db = readLiveDb(); } catch { db = null; }
         const u = findUser(db, username);
-        if (u) return Array.isArray(u.roles) ? u.roles : [];
+        // Round 1329 (ERP-1328-LEFT 1): a user with no own role who is an admin through a LIVE user group counts as having the admin
+        // role (as the server's storedRolesOf / liveUserIsAdmin: of the group roles only admin counts; finance through a group is not
+        // finance). Before, such a user was refused every write here (NO_ROLE) although the server gates treat it as admin.
+        if (u) { const own = Array.isArray(u.roles) ? u.roles : []; return own.length ? own : (groupAdmin(db, u) ? ['admin'] : []); }
         return keyRec && Array.isArray(keyRec.roles) ? keyRec.roles : [];
     };
     const touchKey = (rec, t) => {

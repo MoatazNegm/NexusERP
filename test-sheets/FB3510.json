@@ -1,0 +1,191 @@
+[
+  {
+    "step_number": "1",
+    "description": "[FB3510 section A (ERP-1326-NICE): A1 update-component cannot mark an issued PO part received] On ORD-1 (WAITING_SUPPLIERS) part c_o1 (PROCUREMENT, ORDERED, PO-c_o1) as adm1 send dispatch-action update-component with updates {status: \"RECEIVED\"}, then {receivedQty: 10}, then {status: \"STOCKED\", receivedQty: 10}. Read ORD-1. Version: the release after v1.0001328 (non-critical batch 1329). Common data: a private test copy with made-up data only, mail alerts off; made-up users adm1 (admin), fin1 (finance), om1 (order_management), inv1, proc1, plan1, \"  nr2 \" (stored with spaces, roles []), \" sadm1 \" (admin, spaces), \" spc1 \" (finance, spaces), odd1 (stored roles [\"finance\",\" \",null]), gadm0 (no own role + group Admins: admin), gfin0 (no own role + group with finance), norole1 (roles []); customer Cust A; suppliers Supp One..Five (sup1..sup5); inventory Stock A / Stock B (20 in stock, 0 reserved); orders ORD-1..3 WAITING_SUPPLIERS with issued PO parts (ORD-1 also an AWARDED part c_o1b), ORD-4..8 TECHNICAL_REVIEW with an empty line. Supplier payments: sp_miss1 (Supp Two 300), sp_miss3 (Supp One 300, allocation 100), sp_miss4 (Supp Four 300, refunded 50) + refund sp_ref4 (-50), all WITHOUT unallocatedAdvance; sp_zero5 (Supp Five 300, stored 0). Requests are normal signed-in live requests (x-user only). Refusals are judged by HTTP status, the English error and an Arabic errorAr. Runner: /home/erp/runners/fb3510/run.sh <throwaway tree> <out dir> [A|B|C|D|E|all].",
+    "success_symptom": "Each update is refused 400 \"Refused: part ... cannot be marked received here (...). Goods are received only with Receive ...\" with an Arabic errorAr; part c_o1 stays ORDERED with no received quantity. Before the fix: 2xx and the part was stored RECEIVED / receivedQty 10 without a receipt.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "2",
+    "description": "[FB3511 section A (ERP-1326-NICE): A2 line edit cannot mark an issued PO part received] On ORD-2 line it_o2 as adm1 PUT /api/v1/orders/o2/items/it_o2 with the stored parts where c_o2 has status RECEIVED and receivedQty 10; then the same with only receivedQty 4. Read ORD-2.",
+    "success_symptom": "Both are refused 400 (receive-only text, English + Arabic); c_o2 stays ORDERED with no received quantity. Before: 2xx and the part was marked received.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "3",
+    "description": "[FB3512 section A (ERP-1326-NICE): A3 legitimate flows unchanged (negative)] On ORD-3: update-component c_o3 {noRfpNeeded: false, status: \"ORDERED\"} (what the Procurement No-RFP toggle sends); PUT the line with a new description and the parts as stored; receive-component 10 of c_o3; update-component again sending the part's stored status; PUT the line again with the parts as stored.",
+    "success_symptom": "All 2xx; after Receive c_o3 holds receivedQty 10 and the receipt status (RESERVED / RECEIVED / STOCKED); re-sending stored values is not refused.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "4",
+    "description": "[FB3513 section A (ERP-1326-NICE): A4 add-component drops a client received quantity / receipt status] On ORD-4 (TECHNICAL_REVIEW) line it_o4 as adm1 add-component {description \"Added rcv\", quantity 2, source PROCUREMENT, status RECEIVED, receivedQty 2}; then add \"Added po\" (PENDING_OFFER, receivedQty 0) and \"Added new\" (NEW). Read ORD-4.",
+    "success_symptom": "\"Added rcv\" is stored without a received quantity and not RECEIVED / STOCKED; ORD-4 has exactly one log line \"Server-owned part fields sent by the client were not stored ...\"; \"Added po\" (PENDING_OFFER or the NEW the review processing sets) and \"Added new\" (NEW) are stored and add no log line. Before: \"Added rcv\" was stored RECEIVED with receivedQty 2.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "5",
+    "description": "[FB3514 section A (ERP-1326-NICE): A5 whole units for part quantities on line add and line edit] POST /api/v1/orders/o5/items a line \"Frac line\" whose part has quantity 2.5; then \"Whole line\" with a part of 3. PUT /api/v1/orders/o5/items/it_o5 with a new part of 1.5, then with a new part of 4.",
+    "success_symptom": "Line add with 2.5: 400 \"Rejected: fraction 2.5 is not allowed (whole units only) ...\" + Arabic, nothing stored; line add with 3: 201; line edit with 1.5: 400; with 4: 2xx. Before: 2.5 and 1.5 were stored.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "6",
+    "description": "[FB3515 section A (ERP-1326-NICE): A6 stock reserved for a line added with stock parts] Note inventory Stock A (inv_a) reserved. On ORD-6 add-component a STOCK part of inv_a quantity 2 (RESERVED); then POST a new line it_o6b with a STOCK part of inv_a quantity 2; read inv_a; DELETE line it_o6b; read inv_a and inv_b.",
+    "success_symptom": "Reserved goes +2 after add-component, +4 in all after the line add, back to +2 after the line delete; inv_b unchanged. Before: the line add reserved nothing (stays +2), and the line delete then gave back 2 that were never reserved.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "7",
+    "description": "[FB3516 section B (ERP-1327-NICE): B1 order save: empty receivedQty is dropped silently] Read ORD-7, add to line it_o7 a new part \"B1 empty rq\" (NEW, receivedQty \"\") and send the order back (PUT /api/v1/orders/o7) as adm1. Read ORD-7.",
+    "success_symptom": "Save 2xx; the part is stored without a received quantity; NO new \"Server-owned part fields ...\" log line. Before (v1.0001327/1328): a drop log line was written for the empty value.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "8",
+    "description": "[FB3517 section B (ERP-1327-NICE): B2 order save: new parts with statuses no screen sends] Add to line it_o7 five new parts with statuses AWARDED, RFP_SENT, WAITING_CONTRACT_START, RUNNING_OUTSOURCING_CONTRACT, AVAILABLE and save ORD-7.",
+    "success_symptom": "Save 2xx; every part is stored with the status the order processing sets (not the sent one); exactly one new drop log line. Before: the five statuses were stored as sent.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "9",
+    "description": "[FB3518 section B (ERP-1327-NICE): B3 order create: blank, spaces-only and unknown statuses] POST /api/v1/orders (ORD-B3, LOGGED) with one line holding parts sent with status \"\", \"   \", \"FOO_BAR\" and \"awarded\".",
+    "success_symptom": "Create 2xx; each part gets the server status (NEW): no \"\", no \"   \", no FOO_BAR, no awarded in any spelling. Before: \"   \", FOO_BAR and awarded were stored.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "10",
+    "description": "[FB3519 section B (ERP-1327-NICE): B4 statuses the screens send are kept (negative)] Add to ORD-8 line it_o8 new parts NEW, PENDING_OFFER, ORDERED and a STOCK part of inv_b RESERVED; save ORD-8.",
+    "success_symptom": "Save 2xx; NEW, ORDERED and RESERVED kept, PENDING_OFFER kept or set NEW by the review processing (same as before); no drop log line.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "11",
+    "description": "[FB3520 section B (ERP-1327-NICE): B5 stored parts and junk received quantity (negative)] Send ORD-1 back unchanged (PUT). Then add to ORD-7 a new part with receivedQty \"  \" (spaces) and save.",
+    "success_symptom": "Unchanged save 2xx and the stored AWARDED part c_o1b stays AWARDED; the spaces receivedQty is dropped with one drop log line (round 1327 rule unchanged).",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "12",
+    "description": "[FB3521 section C (ERP-1328-NICE): C1 stored user name with spaces and no role is found] Stored user \"  nr2 \" (roles []). As x-user nr2 POST /api/v1/supplierPayments {supplierId sup3, amount 10}. List supplier payments before and after.",
+    "success_symptom": "403 \"Refused: your user nr2 has no role assigned ...\"; no payment stored. Before: the name did not match (spaces), the user counted as unknown and the payment was stored.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "13",
+    "description": "[FB3522 section C (ERP-1328-NICE): C2 stored admin name with spaces is admin] Stored user \" sadm1 \" (admin). As sadm1 POST /api/v1/users (c2user, crm); as fin1 POST another user.",
+    "success_symptom": "sadm1 creates the user (2xx); fin1 refused 403. Before: sadm1 was refused (not found as admin).",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "14",
+    "description": "[FB3523 section C (ERP-1328-NICE): C3 stored finance name with spaces gets finance] Stored user \" spc1 \" (finance). As spc1 dispatch toggle-acceptance on ORD-4 (planning action), then POST a supplier payment of 5.",
+    "success_symptom": "toggle-acceptance refused 403 (role known: finance); the supplier payment 2xx. Before: roles unknown, toggle-acceptance let through.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "15",
+    "description": "[FB3524 section C (ERP-1328-NICE): C4 odd role entries refused on user create / update] As adm1 POST /api/v1/users with roles [\"finance\", \" \"], [null], [5], [{\"r\":\"admin\"}], and roles \"admin\" (not a list); PUT /api/v1/users/u_fin1 {roles: [\"finance\", \"\"]}. List users.",
+    "success_symptom": "Every request 400 \"Refused: roles must be a list of role names (text); ...\" + Arabic; none of the users stored; fin1 keeps [\"finance\"]. Before: all were stored as sent.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "16",
+    "description": "[FB3525 section C (ERP-1328-NICE): C5 role spelling follows the screens] As adm1 POST user c5user with roles [\"Finance\", \" crm \", \"GOV.EINVOICE\"]; as c5user POST a supplier payment of 5; PUT the user {roles: [\"PLANNING\"]}.",
+    "success_symptom": "Stored roles [\"finance\",\"crm\",\"Gov.EInvoice\"]; the payment 2xx (finance works); after the update [\"planning\"]. Before: stored as sent, \"Finance\" was no finance role.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "17",
+    "description": "[FB3526 section C (ERP-1328-NICE): C6 normal roles and legacy data unchanged (negative)] POST user c6user roles [\"finance\",\"planning\"]; PUT u_odd1 (stored roles [\"finance\",\" \",null]) with only a new name; as fin1 and om1 POST a supplier payment of 5.",
+    "success_symptom": "c6user stored as sent; the rename 2xx and u_odd1 roles unchanged; fin1 2xx, om1 403.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "18",
+    "description": "[FB3527 section D (ERP-1328-LEFT (1)): D1 admin only through a group passes the identity gate on writes] Identity gate (shared/requestIdentity.js) with made-up deps: user gadm0 (no own role, group Admins with role admin) sends POST /api/v1/orders/o1/dispatch-action with a made-up API key of gadm0.",
+    "success_symptom": "The gate lets the request through as gadm0. Before: 403 NO_ROLE \"This identity has no roles, so it may not change anything ...\".",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "19",
+    "description": "[FB3528 section D (ERP-1328-LEFT (1)): D2 admin only through a group may create orders] Same gate, gadm0 sends POST /api/v1/orders.",
+    "success_symptom": "Let through. Before: 403 NO_ROLE (order create wording).",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "20",
+    "description": "[FB3529 section D (ERP-1328-LEFT (1)): D3 finance only through a group stays no-role (negative)] User gfin0 (no own role, group with role finance) sends the write.",
+    "success_symptom": "403 NO_ROLE with Arabic text (of the group roles only admin counts).",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "21",
+    "description": "[FB3530 section D (ERP-1328-LEFT (1)): D4 no role, no group (negative)] User norole1 sends the write and an order create.",
+    "success_symptom": "Both 403 NO_ROLE; the order create has the \"may not create orders\" wording.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "22",
+    "description": "[FB3531 section D (ERP-1328-LEFT (1)): D5 reads, own roles and unknown keys (negative)] GET /api/v1/orders as gadm0, gfin0, norole1; the write as plan1 (own role planning); the write with an unknown key.",
+    "success_symptom": "All reads let through; plan1 let through; unknown key 401.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "23",
+    "description": "[FB3532 section E (ERP-UNALLOC-PAY): E1 field-missing supplier advance reads its unallocated amount] Supplier payment sp_miss1 (Supp Two, 300, no PO, allocations [], NO unallocatedAdvance field). As fin1 GET /api/v1/supplierPayments and /api/v1/finance/position.",
+    "success_symptom": "sp_miss1 reads unallocatedAdvance 300; account SUP_GEN:sup2 (Supp Two / General wallet) = 300. Before: 0 (the 300 left Cash / Bank but went nowhere: equation off by 300).",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "24",
+    "description": "[FB3533 section E (ERP-UNALLOC-PAY): E2 equation: field-missing advance equals an app-recorded one] Read the position; as fin1 record a supplier payment of 300 to Supp Three (no PO) with the record form route; read the position again and all supplier payments.",
+    "success_symptom": "The app payment moves Cash / Bank -300 and supplier wallets +300; Supp Two wallet (field missing) equals Supp Three wallet (app-made) = 300; for every seeded payment amount - unallocated - allocated - refunded = 0 (except the payment that stores 0, see E5). Before: Supp Two 0.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "25",
+    "description": "[FB3534 section E (ERP-UNALLOC-PAY): E3 field-missing payment with an allocation; Allocate works] sp_miss3 (Supp One, 300, allocation 100 to c_o2 of ORD-2, no field). Read it; POST /api/v1/supplierPayments/sp_miss3/allocate {orderId o3, amount 50}.",
+    "success_symptom": "sp_miss3 reads 200; Allocate 50 to ORD-3 2xx and 150 is left. Before: reads 0 and Allocate refused \"only 0.00 of this payment is unallocated\".",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "26",
+    "description": "[FB3535 section E (ERP-UNALLOC-PAY): E4 field-missing payment partly refunded and its refund record] sp_miss4 (Supp Four, 300, refunded 50, no field) and refund record sp_ref4 (-50, refundOf sp_miss4 50, no field). Read both and the position.",
+    "success_symptom": "sp_miss4 reads 250, sp_ref4 reads 0, SUP_GEN:sup4 = 250. Before: 0, missing, 0.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "27",
+    "description": "[FB3536 section E (ERP-UNALLOC-PAY): E5 stored values are never changed (negative)] sp_zero5 (Supp Five, 300, unallocatedAdvance stored 0). Read it and the position; read the app-made Supp Three payment of E2; allocate 10 of sp_miss1 (Supp Two) to ORD-1 (a PO of Supp One).",
+    "success_symptom": "sp_zero5 stays 0 and SUP_GEN:sup5 = 0; the app-made payment reads 300; the allocate is refused 400 (no PO of Supp Two) and sp_miss1 still reads 300.",
+    "points": 1,
+    "record": "status"
+  }
+]

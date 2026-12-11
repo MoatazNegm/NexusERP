@@ -47,7 +47,7 @@ import { registerAccountMoveGuards } from './shared/accountMovesRoutes.js'; // R
 import { registerCnpRoutes } from './shared/cnpRoutes.js'; // R47: CnP (Cost & Profit) accounts
 import { cnpOfEntry, cnpAccountList, normalizeCnpLines, cnpAutoOfRow, cnpAutoOfSupplierRecord, cnpAutoCopyOf, cnpValueAccountList, lockedKindsOf, kindOfValueId, DIMENSION_LABELS, correctedPartiesOf } from './shared/cnp.js'; // R47: reverse / correct carry the CnP; R48: automatic analysis tags
 import { poDueLE } from './shared/accountMoves.js'; // R47 A2: what a PO still owes (party entry order fill)
-import { ORDER_CANCEL_ROLES, ROLLBACK_TO_LOGGED_DENIED, rollbackToLoggedStateRefusal, rollbackToLoggedPoRefusal, poPartsDropRefusal, dupPartLinkRefusal, poPartTermsRefusal, allocPartClientRefusal, isRealStockAllocation, allocPartActionRefusal, rfpAwardStateRefusal, issuedPoPartsOf, idlessIssuedPoPairs, exemptFlagsKeepStored, EXEMPT_FLAG_FIELDS, poFieldsKeepStored, newPartsServerFields, droppedFieldsLogText, reallyDroppedCount, PO_OWNED_FIELDS, stockCopyHoldsPo, stockDupFree, stockDupText, stockDupPartRefusal, stockPartBaseOf, stockIdCopies, primaryStockCopy } from './shared/orderPermissions.js';
+import { ORDER_CANCEL_ROLES, ROLLBACK_TO_LOGGED_DENIED, rollbackToLoggedStateRefusal, rollbackToLoggedPoRefusal, poPartsDropRefusal, dupPartLinkRefusal, poPartTermsRefusal, allocPartClientRefusal, isRealStockAllocation, allocPartActionRefusal, rfpAwardStateRefusal, issuedPoPartsOf, idlessIssuedPoPairs, exemptFlagsKeepStored, EXEMPT_FLAG_FIELDS, poFieldsKeepStored, newPartsServerFields, addedPartServerFields, receiptFieldsRefusal, lineReceiptRefusal, droppedFieldsLogText, reallyDroppedCount, PO_OWNED_FIELDS, stockCopyHoldsPo, stockDupFree, stockDupText, stockDupPartRefusal, stockPartBaseOf, stockIdCopies, primaryStockCopy } from './shared/orderPermissions.js';
 import { mergeBackgroundChanges } from './shared/backgroundMerge.js';
 import { AI_PROVIDERS, CLAUDE_MODELS, CLAUDE_MODEL_IDS, DEFAULT_CLAUDE_MODEL, AI_MODEL_NAME_RE, MAX_AI_MODELS, normalizeModelList, effectiveOpenAiModels, isOpenRouterUrl, modelListInputError } from './shared/aiModels.js';
 import { computeStockValue } from './shared/stockValue.js';
@@ -929,6 +929,31 @@ const isOrderFullyDelivered = (order) => {
 // R47 A1/A2: while a CnP party entry books its parts (cnpTransaction), reads and writes of that database file go to one in-memory
 // copy, so the parts are written together or not at all. Synchronous only: nothing else runs while it is open.
 let cnpTx = null;
+// Round 1329 (ERP-UNALLOC-PAY, money): every app path that writes a supplier payment stores its unallocatedAdvance (record form /
+// POST /supplierPayments, Allocate, refunds, openings, direct payments of shared/accountMovesRoutes.js; checked 2026-12-11), but a
+// payment stored WITHOUT it (data of older versions, a restore, hand-made data) took its cash out of Cash / Bank while adding nothing
+// to the supplier's general wallet or AP, so the Ledger equation and Account Status did not balance, and Allocate / refunds saw 0.
+// Such a payment now reads what the app itself would hold: amount - allocated - refunded (refunded = the larger of its own
+// 'refunded' and the refund records naming it in refundOf), never below 0; a refund record without it reads minus what it took from
+// no payment (0 when its refundOf covers it). Filled in memory on every read, so all readers (server totals, the screens, Allocate)
+// agree; the next save stores it. A stored value (also 0 or a negative refund figure) is never changed.
+const spAdvMissing = (p) => p != null && typeof p === 'object' && (p.unallocatedAdvance === undefined || p.unallocatedAdvance === null || p.unallocatedAdvance === '');
+const fillMissingSupplierAdvance = (db) => {
+    const sps = (db && Array.isArray(db.supplierPayments)) ? db.supplierPayments : null;
+    if (!sps || !sps.some(spAdvMissing)) return;
+    const r2a = (v) => Math.round(v * 100) / 100;
+    const sumAmt = (list) => (Array.isArray(list) ? list : []).reduce((t, x) => t + ((x && Number.isFinite(Number(x.amount))) ? Number(x.amount) : 0), 0);
+    const takenBack = new Map();
+    sps.forEach(r => { if (r && Array.isArray(r.refundOf)) r.refundOf.forEach(x => { if (x && x.supplierPaymentId != null) { const k = String(x.supplierPaymentId); takenBack.set(k, (takenBack.get(k) || 0) + (Number(x.amount) || 0)); } }); });
+    sps.forEach(p => {
+        if (!spAdvMissing(p)) return;
+        const amt = Number(p.amount);
+        if (!Number.isFinite(amt)) return;
+        if (p.isRefund || amt < 0) { const rest = r2a(Math.abs(amt) - sumAmt(p.refundOf)); p.unallocatedAdvance = rest > 0.004 ? -rest : 0; return; }
+        const back = Math.max(Number(p.refunded) || 0, takenBack.get(String(p.id)) || 0);
+        p.unallocatedAdvance = Math.max(0, r2a(amt - sumAmt(p.allocations) - back));
+    });
+};
 const readDb = (customPath = null) => {
   const targetPath = customPath || DB_PATH;
   if (cnpTx && cnpTx.path === targetPath) return structuredClone(cnpTx.db);
@@ -956,6 +981,7 @@ const readDb = (customPath = null) => {
       applySchemaMigrations(db, targetPath);
     }
     reconcileStockAllocations(db, targetPath);
+    fillMissingSupplierAdvance(db); // Round 1329 (ERP-UNALLOC-PAY, money)
     return db;
   } catch (err) {
     console.error(`[DB] Read error on ${targetPath}:`, err);
@@ -1819,12 +1845,34 @@ const noRoleRefusal = (req, roles) => {
   return NO_ROLE_REFUSAL(who);
 };
 const GROUPS_ADMIN_ERROR = 'Admin privileges are required to create, change or delete user groups.';
+// Round 1329 (ERP-1328-NICE): a stored user name is matched trimmed and case-blind (the identity gate's sign-in matches it so, so a
+// user stored as " fin1 " signs in as that user; before, the server's role lookup compared untrimmed and the user got no roles).
+const sameUserName = (a, b) => { const x = String(a ?? '').trim().toLowerCase(); return x !== '' && x === String(b ?? '').trim().toLowerCase(); };
+// Round 1329 (ERP-1328-NICE): roles sent on a user create / update. Every entry must be a role name (text, not blank); an entry
+// written in another case or with spaces around it is stored as the screens spell it (Settings > Users offers the names of USER_ROLE_NAMES,
+// types.ts UserRole: 'finance', not 'Finance'); other text is kept trimmed (as before). Not a list, or an entry that is not text or is
+// blank (" ", null, 5, an object): refused 400 in English and Arabic, nothing saved. Gates read roles exactly as stored (no widening).
+const USER_ROLE_NAMES = ['admin', 'management', 'order_management', 'factory', 'procurement', 'finance', 'crm', 'inventory', 'Gov.EInvoice', 'planning', 'suppliers', 'shipment', 'sales', 'warehouse', 'logistics', 'sourcing'];
+const userRolesInput = (roles) => {
+  const bad = (why) => ({ error: `Refused: roles must be a list of role names (text); ${why}. Nothing was saved.`, errorAr: `مرفوض: يجب أن تكون الأدوار قائمة بأسماء أدوار (نص)؛ ${why}. لم يُحفظ شيء.` });
+  if (!Array.isArray(roles)) return bad(`got ${JSON.stringify(roles) === undefined ? typeof roles : JSON.stringify(roles).slice(0, 60)}`);
+  const out = [];
+  for (let i = 0; i < roles.length; i++) {
+    const r = roles[i];
+    if (typeof r !== 'string' || !r.trim()) return bad(`entry ${i + 1} (${JSON.stringify(r) === undefined ? typeof r : JSON.stringify(r).slice(0, 40)}) is not a role name`);
+    const t = r.trim();
+    const known = USER_ROLE_NAMES.find(n => n.toLowerCase() === t.toLowerCase());
+    const v = known || t;
+    if (!out.includes(v)) out.push(v);
+  }
+  return { roles: out };
+};
 const isAdminUser = (req) => {
   if ((req.roles || []).includes('admin')) return true;
   const liveDb = readDb(DB_PATH);
   const username = String(req.headers['x-user'] || req.user || '').trim();
   if (!username) return false;
-  const user = (liveDb.users || []).find(u => String(u.username || '').toLowerCase() === username.toLowerCase());
+  const user = (liveDb.users || []).find(u => sameUserName(u && u.username, username));
   return liveUserIsAdmin(liveDb, user);
 };
 
@@ -5531,7 +5579,7 @@ app.use((req, res, next) => {
         const isOwner = sanitizedUser === sanitizedOwner;
         const liveDb = readDb(DB_PATH);
         const liveUser = (liveDb.users || []).find(
-            u => u.username.toLowerCase() === username.toLowerCase()
+            u => sameUserName(u && u.username, username) // Round 1329 (ERP-1328-NICE): trimmed
         );
         const isAdmin = liveUserIsAdmin(liveDb, liveUser); // v1.0001240 (F5): admin directly or through a live group
 
@@ -5560,7 +5608,7 @@ app.use((req, res, next) => {
         if (fs.existsSync(sandboxPath)) {
             const sandboxDb = readDb(sandboxPath);
             let userEntry = (sandboxDb.users || []).find(
-                u => u.username.toLowerCase() === username.toLowerCase()
+                u => sameUserName(u && u.username, username) // Round 1329 (ERP-1328-NICE): trimmed
             );
 
             // Auto-provision user if not in sandbox: owners, admins, and explicitly permitted users
@@ -5625,7 +5673,7 @@ app.use((req, res, next) => {
         const liveDb = readDb(DB_PATH);
         const uname = String(username).toLowerCase();
         const liveUser = (liveDb.users || []).find(
-            u => String(u.username || '').toLowerCase() === uname
+            u => sameUserName(u && u.username, uname) // Round 1329 (ERP-1328-NICE): trimmed (a stored " fin1 " is fin1)
         );
         req.roles = liveUser ? storedRolesOf(liveDb, liveUser) : (keyRec ? (keyRec.roles || []) : []);
         req.roleSource = liveUser ? 'stored' : (keyRec ? 'key' : null);
@@ -6459,6 +6507,8 @@ function reattachKeptSupplierAllocations(db, order, released) {
     });
 }
 const firstFraction = (vals) => (vals || []).map(Number).find(q => Number.isFinite(q) && Math.abs(q - Math.round(q)) > 1e-9);
+// Round 1329 (ERP-1326-NICE N4): refusal of a fractional part quantity on the line routes (English and Arabic)
+const partFractionBody = (q) => ({ error: `Rejected: fraction ${q} is not allowed (whole units only): part quantities are whole units. Nothing was saved.`, errorAr: `مرفوض: الكمية الكسرية ${q} غير مسموح بها (وحدات كاملة فقط): كميات البنود وحدات كاملة. لم يُحفظ شيء.` });
 const orderFraction = (o) => {
     const q = [];
     (o.items || []).forEach(i => { if (i && i.quantity !== undefined) q.push(i.quantity); (i ? partListOf(i) : []).forEach(c => c && c.quantity !== undefined && q.push(c.quantity)); }); // ERP-NULL-PART (G5): parts that are not a list count as none
@@ -6575,6 +6625,8 @@ const addToCollection = (col) => (req, res) => {
     if (col === 'users' && !isAdminUser(req)) {
         return res.status(403).json({ error: "Admin privileges are required to create users." });
     }
+    // Round 1329 (ERP-1328-NICE): role entries checked and spelled as the screens spell them
+    if (col === 'users' && req.body && req.body.roles !== undefined) { const ur = userRolesInput(req.body.roles); if (ur.error) return res.status(400).json(ur); newItem.roles = ur.roles; }
     // v1.0001240 (F5): groups carry roles (an 'admin' group made the caller admin in the UI); only an admin manages groups.
     if (col === 'userGroups' && !isAdminUser(req)) {
         return res.status(403).json({ error: GROUPS_ADMIN_ERROR });
@@ -6976,7 +7028,7 @@ const updateInCollection = (col) => (req, res) => {
     if (col === 'users' && !isAdminUser(req)) {
         // Non-admins may only edit their own record and may never change roles (live and sandbox alike).
         const caller = String(req.headers['x-user'] || req.user || '').trim().toLowerCase();
-        const isSelf = caller && String(oldItem.username || '').toLowerCase() === caller;
+        const isSelf = caller && sameUserName(oldItem.username, caller); // Round 1329 (ERP-1328-NICE): trimmed
         const rolesChanged = req.body.roles !== undefined && JSON.stringify(req.body.roles) !== JSON.stringify(oldItem.roles);
         // v1.0001240 (F5): joining or leaving a group is a role change too (groups carry roles).
         const sameIds = (a, b) => JSON.stringify([...(Array.isArray(a) ? a : [])].map(String).sort()) === JSON.stringify([...(Array.isArray(b) ? b : [])].map(String).sort());
@@ -6988,6 +7040,9 @@ const updateInCollection = (col) => (req, res) => {
     if (col === 'userGroups' && !isAdminUser(req)) {
         return res.status(403).json({ error: GROUPS_ADMIN_ERROR });
     }
+    // Round 1329 (ERP-1328-NICE): changed roles are checked and spelled as the screens spell them; roles sent back unchanged (also
+    // legacy odd stored entries) or not sent stay as stored
+    if (col === 'users' && req.body && req.body.roles !== undefined && !sameJsonValue(req.body.roles, oldItem.roles)) { const ur = userRolesInput(req.body.roles); if (ur.error) return res.status(400).json(ur); updated.roles = ur.roles; }
     if (col === 'users' && req.body.password) updated.password = hashPassword(req.body.password);
 
     // Encrypt sensitive settings before storing with preservation guards for empty fields
@@ -8532,6 +8587,8 @@ app.post('/api/v1/orders/:id/items', (req, res) => {
     { const rootN = closedRootOfCallOff(order, db.orders || []); if (rootN) return res.status(400).json({ error: `Refused: order ${order.internalOrderNumber} is a call-off of the closed blanket contract ${rootN.internalOrderNumber}; the closed settlement is final - no line can be added.` }); }
     const item = req.body;
     if (firstFraction([item.quantity]) !== undefined) return res.status(400).json({ error: `Rejected: fraction ${item.quantity} is not allowed (whole units only).` });
+    // Round 1329 (ERP-1326-NICE N4): the new line's parts are whole units too (as the order create / save and add-component)
+    { const fpA = orderFraction({ items: [{ components: Array.isArray(item.components) ? item.components : [] }] }); if (fpA !== undefined) return res.status(400).json(partFractionBody(fpA)); }
     // v1.0001319 (ERP-ITEMS-QTY-STORE1): a new line's quantity must be a positive number (0, negative, text, empty or missing: 400 in English
     // and Arabic, nothing written), as on the order create and save; it used to be stored as 1.
     { const q = Number(item.quantity); if (!(Number.isFinite(q) && q > 0) || item.quantity === '' || item.quantity === null || typeof item.quantity === 'boolean') return res.status(400).json(lineQtyRefusalBody((order.items || []).length + 1, item.quantity)); }
@@ -8565,6 +8622,9 @@ app.post('/api/v1/orders/:id/items', (req, res) => {
     const updated = processedOrderInternal(order, db, user, false, order, false, compKeepSnap);
     // Round 1326 (ERP-PART-RECEIVED-CLIENT (3)); round 2 (N3): only what the order processing did not set back anyway (a STOCK part sent RESERVED)
     { const dl = droppedFieldsLogText(poDroppedA, reallyDroppedCount(rcvOutA, updated.items)); if (dl) { updated.logs = updated.logs || []; updated.logs.push(createAuditLog(dl, updated.status, user)); } }
+    // Round 1329 (ERP-1326-NICE N5): a line added with stock parts reserves that stock (as add-component, the line edit, the line
+    // delete and the order save do through reconcileInventory); before, the reservation of the added line was missing (undercount)
+    reconcileInventory(compKeepSnap, updated, db);
     const idx = db.orders.findIndex(o => o.id === order.id);
     db.orders[idx] = updated;
 
@@ -8589,6 +8649,14 @@ app.put('/api/v1/orders/:id/items/:itemId', (req, res) => {
     { const rootP = closedRootOfCallOff(order, db.orders || []); if (rootP) return res.status(400).json({ error: `Refused: order ${order.internalOrderNumber} is a call-off of the closed blanket contract ${rootP.internalOrderNumber}; the closed settlement is final - no line can be changed.` }); }
     const oldItem = order.items[itemIdx];
     { const why = oddPartsInRequest(req.body.components, oldItem && oldItem.components); if (why) return res.status(400).json(partsRefusalBody(itemIdx + 1, why)); } // ERP-NULL-PART (G6)
+    // Round 1329 (ERP-1326-NICE N1): a stored part is marked received only by Receive (no receivedQty / RECEIVED from a line edit)
+    { const rr = lineReceiptRefusal(oldItem, req.body.components); if (rr) return res.status(400).json(rr); }
+    // Round 1329 (ERP-1326-NICE N4): a part quantity sent as a fraction is refused (a stored part sent back with its stored quantity is kept)
+    if (Array.isArray(req.body.components)) {
+        const storedQ = new Map(((oldItem && oldItem.components) || []).filter(c => c && c.id !== undefined).map(c => [String(c.id), c.quantity]));
+        const changedQ = req.body.components.filter(c => c && typeof c === 'object' && c.quantity !== undefined && !(c.id !== undefined && storedQ.has(String(c.id)) && sameJsonValue(storedQ.get(String(c.id)), c.quantity))).map(c => c.quantity);
+        const fpL = firstFraction(changedQ); if (fpL !== undefined) return res.status(400).json(partFractionBody(fpL));
+    }
     if (req.body.quantity !== undefined) {
         const q_ = Number(req.body.quantity);
         if (Number.isFinite(q_) && Math.abs(q_ - Math.round(q_)) > 1e-9) return res.status(400).json({ error: `Rejected: fraction ${q_} is not allowed on a normal order (whole units only).` });
@@ -12350,6 +12418,8 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 if (payload.component && typeof payload.component === 'object') EXEMPT_FLAG_FIELDS.forEach(f => { delete payload.component[f]; });
                 // Round 1325 round 3 (validator 2 must-fix, money): nor a client PO number / PO group (only the server's PO flows set them)
                 if (payload.component && typeof payload.component === 'object') PO_OWNED_FIELDS.forEach(f => { delete payload.component[f]; });
+                // Round 1329 (ERP-1326-NICE N2): nor a client receivedQty / receipt status / consumedQty / receivedValueNet (as the order save)
+                const acDropped = addedPartServerFields(payload.component);
                 const acNewId = `comp_${Date.now()}_${Math.random().toString(36).substr(2, 5)}`;
                 const newComp = {
                     id: acNewId,
@@ -12411,6 +12481,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 }
                 
                 order.logs.push(createAuditLog(auditMessage, order.status, user));
+                if (acDropped) order.logs.push(createAuditLog(droppedFieldsLogText(0, 1), order.status, user)); // Round 1329 (N2)
                 break;
             }
 
@@ -12514,6 +12585,8 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 // Round 1325 round 3 (validator 2 must-fix, money): a stored part without a PO number gets none (nor a PO group) from the client;
                 // on a part holding a PO the sent value stays, so the refusals below still refuse a cleared or changed PO number
                 if (payload.updates && typeof payload.updates === 'object' && !stockCopyHoldsPo(ucComp)) PO_OWNED_FIELDS.forEach(f => { delete payload.updates[f]; });
+                // Round 1329 (ERP-1326-NICE N1): a stored part is marked received only by Receive (no receivedQty / RECEIVED from an update)
+                { const rr = (payload.updates && typeof payload.updates === 'object') ? receiptFieldsRefusal(ucComp, payload.updates) : null; if (rr) { const e = new Error(rr.error); e.errorAr = rr.errorAr; throw e; } }
                 // CX03: raising a stock reservation needs free stock for the extra quantity.
                 if (ucComp.source === 'STOCK' && ucComp.inventoryItemId && payload.updates && Number(payload.updates.quantity) > (Number(ucComp.quantity) || 0)) {
                     const ucInv = (db.inventory || []).find(i => i.id === ucComp.inventoryItemId);
