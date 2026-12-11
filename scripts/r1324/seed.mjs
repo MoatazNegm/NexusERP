@@ -25,6 +25,8 @@ export const seedDb = () => ({
         // ---- FB3400 alter-line-item-qty ----
         order('A1', W, [line('A1', 0, 10, T, [part('A1P', 'ORDERED', 10, { poNumber: 'SPO-A1', sendPoId: 'SP-A1' })])]),
         order('A2', W, [line('A2', 0, 10, T, [part('A2P', 'NEW', 10, { unitCost: 0 })])]), stock('GA2', 10),
+        // a trade line whose first part was awarded before the allocation (not cleared): the first part follows the line
+        order('A2W', W, [line('A2W', 0, 5, T, [part('A2WP', 'AWARDED', 5)])]), stock('GA2W', 2),
         order('A3', W, [line('A3', 0, 500, M, [part('A3X', 'PENDING_OFFER', 500, { description: 'Bolt A3' })])]), stock('GA3', 10),
         order('A4', W, [line('A4', 0, 10, M, [part('A4P1', 'PENDING_OFFER', 20, { description: 'Plate A4' }), part('A4P2', 'NEW', 3, { description: 'Screw A4' })]),
             line('A4', 1, 10, T, [part('A4T', 'PENDING_OFFER', 10)])]),

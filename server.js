@@ -3608,8 +3608,11 @@ const tradingMirrorPoRefusal = (storedOrder, newItems, orders) => {
 //  - a single trade line (the cap applies: tradingLineKeepsOnlyFirst) as before: its first part follows the line;
 //  - a line without such parts as before (ratio on every part, the first part of a trade line follows), each figure rounded UP to whole
 //    units and never above the part's stored quantity (2.1 -> 3);
-//  - a trade line spread over several parts that holds such a part (a stock allocation and its remainder, a PO amended by extension and
-//    its leftover): the parts without a PO or allocation take the whole change, the last one first; the protected parts keep theirs;
+//  - a trade line whose first part the order pass mirrors (it follows the line) as before: the first part takes the new quantity, the
+//    other parts the ratio in whole units; refused when that moves a protected part;
+//  - a trade line spread over several parts that holds such a part and whose first part is not mirrored (a stock allocation first and
+//    its remainder, a PO amended by extension and its leftover): the parts without a PO or allocation take the whole change, the last
+//    one first; the protected parts keep theirs;
 //  - a BoM line (manufacturing, outsourcing) that holds such a part: per part (same part number, else same description) the new
 //    requirement is the ratio of the group rounded up to whole units, taken from the group's parts without a PO or allocation, the
 //    last one first; raising or restoring leaves BoM parts as before (unchanged behaviour).
@@ -3652,9 +3655,15 @@ const alterLineQtyPlan = (order, item, newQty, orders) => {
     const isTrading = item.productionType === 'TRADING';
     const keepFirst = tradingLineKeepsOnlyFirst(order, item);
     const lowering = newQty !== currentQty && ratio < 1;
+    // the order pass mirrors the first part of a normal trade line (processedOrderInternal: not blanket, not rolled back, not a stock order,
+    // no allocated figure on the line or that part, no PO extension split, the part not a stock allocation / stock / for-stock part)
+    const first = objs[0];
+    const syncMirrors = isTrading && Boolean(first) && !order.rolledBackToLogged && !order.blanketOrder && !isStockOrder(order) &&
+        !(num(item.allocatedQty) > 0 || num(first.allocatedQty) > 0) && !comps.some(c => c != null && (c.isExtension || c.splitFromExtensionPo)) &&
+        !first.allocatedFromStockOrderId && first.source !== 'STOCK' && !first.forStock;
     if (isTrading && keepFirst) {
-        if (objs[0]) targets.set(objs[0], newQty);
-    } else if (!objs.some(isProt)) {
+        if (first) targets.set(first, newQty);
+    } else if (!objs.some(isProt) || syncMirrors) {
         if (lowering) objs.forEach(c => targets.set(c, wholeScale(c.quantity)));
         if (isTrading && objs[0]) targets.set(objs[0], newQty);
     } else if (isTrading) {

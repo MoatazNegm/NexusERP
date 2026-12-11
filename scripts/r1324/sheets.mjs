@@ -27,6 +27,14 @@ if (!ONLY || ONLY === 'FB3400') {
       ck('FB3401 s2 stock part GA2C stays (7, 3), no fractions', gs.quantity === 7 && gs.allocatedQty === 3 && whole(ord('A2')).length === 0, { gs: [gs.quantity, gs.allocatedQty], fr: whole(ord('A2')) });
       const r3 = await alter('A2', 1); const cs3 = ln('A2').components;
       ck('FB3401 s2 alter 10->1 refused (allocation would change), names Remove', refused(r3, 'remove-component') && ln('A2').alteredQty === 8 && cs3.map(q).join() === cs2.map(q).join(), { r: short(r3), qs: cs3.map(q) }); }
+    // Step 2b [FB3401 mirrored first part + allocation]
+    { const a = await disp('A2W', 'allocate-stock-component', { itemId: 'it-A2W-0', stockOrderId: 'GA2W', stockCompId: 'GA2WC', allocateQty: 5 });
+      const qs = () => ln('A2W').components.map(c => c && [c.allocatedFromStockOrderId ? 'A' : (c.id === 'A2WP' ? 'W' : 'R'), c.quantity].join(':')).join(',');
+      ck('FB3401 s2b setup: [W 5, allocation 2, remainder 3]', a.s === 200 && qs() === 'W:5,A:2,R:3', { s: short(a), qs: qs() });
+      const r = await alter('A2W', 4);
+      ck('FB3401 s2b alter 5->4 200: first part follows 4, allocation 2 and remainder 3 kept whole (base 1.6 / 2.4)', r.s === 200 && qs() === 'W:4,A:2,R:3', { r: short(r), qs: qs() });
+      const r2 = await alter('A2W', 1);
+      ck('FB3401 s2b alter 5->1 refused (allocation 2 -> 1), names Remove, nothing changed', refused(r2, 'remove-component', 'STOCK-GA2W') && qs() === 'W:4,A:2,R:3' && ln('A2W').alteredQty === 4, { r: short(r2), qs: qs() }); }
     // Step 3 [FB3402 stock allocation on a manufacturing line, the 9.98 case]
     { const a = await disp('A3', 'allocate-stock-component', { itemId: 'it-A3-0', stockOrderId: 'GA3', stockCompId: 'GA3C', allocateQty: 10 });
       const al = () => ln('A3').components.find(c => c && c.allocatedFromStockOrderId);
