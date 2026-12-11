@@ -47,7 +47,7 @@ import { registerAccountMoveGuards } from './shared/accountMovesRoutes.js'; // R
 import { registerCnpRoutes } from './shared/cnpRoutes.js'; // R47: CnP (Cost & Profit) accounts
 import { cnpOfEntry, cnpAccountList, normalizeCnpLines, cnpAutoOfRow, cnpAutoOfSupplierRecord, cnpAutoCopyOf, cnpValueAccountList, lockedKindsOf, kindOfValueId, DIMENSION_LABELS, correctedPartiesOf } from './shared/cnp.js'; // R47: reverse / correct carry the CnP; R48: automatic analysis tags
 import { poDueLE } from './shared/accountMoves.js'; // R47 A2: what a PO still owes (party entry order fill)
-import { ORDER_CANCEL_ROLES, ROLLBACK_TO_LOGGED_DENIED, rollbackToLoggedStateRefusal, rollbackToLoggedPoRefusal, poPartsDropRefusal, dupPartLinkRefusal, poPartTermsRefusal, allocPartClientRefusal, isRealStockAllocation, allocPartActionRefusal, rfpAwardStateRefusal, issuedPoPartsOf, idlessIssuedPoPairs, exemptFlagsKeepStored, EXEMPT_FLAG_FIELDS, stockDupFree, stockDupText, stockDupPartRefusal, stockPartBaseOf, stockIdCopies, primaryStockCopy } from './shared/orderPermissions.js';
+import { ORDER_CANCEL_ROLES, ROLLBACK_TO_LOGGED_DENIED, rollbackToLoggedStateRefusal, rollbackToLoggedPoRefusal, poPartsDropRefusal, dupPartLinkRefusal, poPartTermsRefusal, allocPartClientRefusal, isRealStockAllocation, allocPartActionRefusal, rfpAwardStateRefusal, issuedPoPartsOf, idlessIssuedPoPairs, exemptFlagsKeepStored, EXEMPT_FLAG_FIELDS, poFieldsKeepStored, PO_OWNED_FIELDS, stockCopyHoldsPo, stockDupFree, stockDupText, stockDupPartRefusal, stockPartBaseOf, stockIdCopies, primaryStockCopy } from './shared/orderPermissions.js';
 import { mergeBackgroundChanges } from './shared/backgroundMerge.js';
 import { AI_PROVIDERS, CLAUDE_MODELS, CLAUDE_MODEL_IDS, DEFAULT_CLAUDE_MODEL, AI_MODEL_NAME_RE, MAX_AI_MODELS, normalizeModelList, effectiveOpenAiModels, isOpenRouterUrl, modelListInputError } from './shared/aiModels.js';
 import { computeStockValue } from './shared/stockValue.js';
@@ -6462,6 +6462,7 @@ const addToCollection = (col) => (req, res) => {
     if (col === 'orders') delete newItem.voidedPayments; // R35 round 2 (G1): server-owned (cancel-payment only)
     if (col === 'orders') delete newItem.reopenHistory; // R36 round 2 (calc G5): server-owned (rollback-to-logged only)
     if (col === 'orders' && Array.isArray(newItem.items)) exemptFlagsKeepStored([], newItem.items); // Round 1324 (ERP-IDLESS-PO-PART): server-owned exemption fields
+    if (col === 'orders' && Array.isArray(newItem.items)) poFieldsKeepStored([], newItem.items); // Round 1325 round 3 (money): a new part gets no client PO number / PO group
     if (col === 'orders' && Array.isArray(newItem.items)) { const sdC = stockDupPartRefusal(null, newItem.items, isStockOrder(newItem)); if (sdC) return res.status(400).json(sdC); } // Round 1325 (ERP-STOCK-DUPPART-ALLOC)
     const user = req.headers['x-user'] || 'System';
     // R36 item P: audit trail of a generic ledger write (server-owned logs)
@@ -6889,6 +6890,9 @@ const updateInCollection = (col) => (req, res) => {
         // Round 1324 (ERP-IDLESS-PO-PART): the mirror / PO-lock exemption fields (allocatedQty, isExtension, forStock, originalQuantity,
         // splitFromExtensionPo) are server-owned: each line and part keeps them exactly as stored, a new one gets none
         if (Array.isArray(req.body.items)) exemptFlagsKeepStored(oldItem.items, req.body.items);
+        // Round 1325 round 3 (validator 2 must-fix, money): PO number / PO group are server-owned: a new part, a copy or a stored part without a
+        // PO number gets none from the client (a stored PO part keeps what was sent, so the refusals below judge a cleared or changed PO number)
+        if (Array.isArray(req.body.items)) poFieldsKeepStored(oldItem.items, req.body.items);
         // v1.0001319 (ERP-ITEMS-PUT-NOLOCK, money): the save may not drop or replace a part holding an issued supplier PO (Cancel PO first)
         const poS = poPartsDropRefusal(oldItem, Array.isArray(req.body.items) ? req.body.items : [], db.orders || []);
         if (poS) return res.status(400).json(poS);
@@ -8478,6 +8482,7 @@ app.post('/api/v1/orders/:id/items', (req, res) => {
     };
 
     exemptFlagsKeepStored([], [newItem]); // Round 1324 (ERP-IDLESS-PO-PART): a new line's parts get no client exemption field
+    poFieldsKeepStored([], [newItem]); // Round 1325 round 3 (validator 2 must-fix, money): nor a client PO number / PO group (a copy with FAKE-H1)
     { const dupA = dupPartLinkRefusal(order, [...(order.items || []), newItem]); if (dupA) return res.status(400).json(dupA); } // v1.0001319 (validator 1319 round 2)
     { const sdA = stockDupPartRefusal(order, [...(order.items || []), newItem], isStockOrder(order)); if (sdA) return res.status(400).json(sdA); } // Round 1325 (ERP-STOCK-DUPPART-ALLOC)
     const compKeepSnap = JSON.parse(JSON.stringify(order)); // ERP-COMPKEEP: the order before this request
@@ -8525,6 +8530,7 @@ app.put('/api/v1/orders/:id/items/:itemId', (req, res) => {
     // splitFromExtensionPo); the parts sent keep theirs as stored, a new part gets none
     if (req.body && typeof req.body === 'object') {
         if (Array.isArray(req.body.components)) exemptFlagsKeepStored([oldItem], [{ id: oldItem.id, components: req.body.components }]);
+        if (Array.isArray(req.body.components)) poFieldsKeepStored([oldItem], [{ id: oldItem.id, components: req.body.components }]); // Round 1325 round 3 (money)
         EXEMPT_FLAG_FIELDS.forEach(f => { delete req.body[f]; });
     }
     // v1.0001319 (ERP-ITEMS-PUT-NOLOCK, money): the line edit may not drop or replace a part holding an issued supplier PO (Cancel PO first).
@@ -12263,6 +12269,8 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 if (acItem.productionType === 'OUTSOURCING') throw new Error("Rejected: an outsourcing line has no components; fill in its outsourcing request instead.");
                 // Round 1324 (ERP-IDLESS-PO-PART): a new part gets no client exemption field (allocatedQty, isExtension, forStock, ...)
                 if (payload.component && typeof payload.component === 'object') EXEMPT_FLAG_FIELDS.forEach(f => { delete payload.component[f]; });
+                // Round 1325 round 3 (validator 2 must-fix, money): nor a client PO number / PO group (only the server's PO flows set them)
+                if (payload.component && typeof payload.component === 'object') PO_OWNED_FIELDS.forEach(f => { delete payload.component[f]; });
                 const acNewId = `comp_${Date.now()}_${Math.random().toString(36).substr(2, 5)}`;
                 const newComp = {
                     id: acNewId,
@@ -12424,6 +12432,9 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 if (!ucComp) throw new Error("Component not found");
                 // Round 1324 (ERP-IDLESS-PO-PART): the exemption fields are server-owned; an update keeps the part's stored values
                 if (payload.updates && typeof payload.updates === 'object') EXEMPT_FLAG_FIELDS.forEach(f => { delete payload.updates[f]; });
+                // Round 1325 round 3 (validator 2 must-fix, money): a stored part without a PO number gets none (nor a PO group) from the client;
+                // on a part holding a PO the sent value stays, so the refusals below still refuse a cleared or changed PO number
+                if (payload.updates && typeof payload.updates === 'object' && !stockCopyHoldsPo(ucComp)) PO_OWNED_FIELDS.forEach(f => { delete payload.updates[f]; });
                 // CX03: raising a stock reservation needs free stock for the extra quantity.
                 if (ucComp.source === 'STOCK' && ucComp.inventoryItemId && payload.updates && Number(payload.updates.quantity) > (Number(ucComp.quantity) || 0)) {
                     const ucInv = (db.inventory || []).find(i => i.id === ucComp.inventoryItemId);

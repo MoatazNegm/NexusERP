@@ -245,15 +245,16 @@ export const idlessIssuedPoPairs = (storedOrder, newItems, orders) => {
 // an id not found in its own line (a part moved to another line): the best such sent part not yet paired, on any line. Every sent entry
 // not paired (a duplicate, a copy in the wrong line, a new one) gets none of the five fields. Mutates newItems.
 export const EXEMPT_FLAG_FIELDS = ['allocatedQty', 'isExtension', 'forStock', 'originalQuantity', 'splitFromExtensionPo'];
-export const exemptFlagsKeepStored = (storedItems, newItems) => {
-    if (!Array.isArray(newItems)) return;
+const ownPF = (o, f) => Object.prototype.hasOwnProperty.call(o, f);
+// The pairing of the sent lines / parts to the stored ones described above; skip: the fields the score leaves out. Returns
+// { sentLines, lineOf: Map(sent line -> stored line), partOf: Map(sent part -> stored part), entries }.
+const pairSentToStored = (storedItems, newItems, skip) => {
     const sItems = Array.isArray(storedItems) ? storedItems : [];
-    const own = (o, f) => Object.prototype.hasOwnProperty.call(o, f);
-    const setFrom = (x, s) => EXEMPT_FLAG_FIELDS.forEach(f => { if (s && own(s, f)) x[f] = s[f]; else delete x[f]; });
+    const own = ownPF;
     const lineKey = (it) => (it.id !== undefined && it.id !== null && it.id !== '') ? String(it.id) : null;
     const sameJ = (a, b) => a === b || (a !== null && b !== null && typeof a === 'object' && typeof b === 'object' && JSON.stringify(a) === JSON.stringify(b));
     // how many stored fields (other than the five and the parts) the sent entry repeats
-    const score = (s, x) => Object.keys(s).reduce((n, f) => n + ((f !== 'components' && !EXEMPT_FLAG_FIELDS.includes(f) && own(x, f) && sameJ(s[f], x[f])) ? 1 : 0), 0);
+    const score = (s, x) => Object.keys(s).reduce((n, f) => n + ((f !== 'components' && !skip.includes(f) && own(x, f) && sameJ(s[f], x[f])) ? 1 : 0), 0);
     // the best sent entry not yet paired among cands ({ x, i }: entry and its place): most repeated fields, then the stored place, then the first
     const pick = (s, cands, used, place) => {
         let best = null, bv = -1;
@@ -290,10 +291,38 @@ export const exemptFlagsKeepStored = (storedItems, newItems) => {
         const x = pick(sp, allSent.filter(e => partIdKey(e.x) === k), usedSentParts, -1);
         if (x) pair(x, sp);
     }));
+    return { sentLines, lineOf, partOf, entries };
+};
+export const exemptFlagsKeepStored = (storedItems, newItems) => {
+    if (!Array.isArray(newItems)) return;
+    const setFrom = (x, s) => EXEMPT_FLAG_FIELDS.forEach(f => { if (s && ownPF(s, f)) x[f] = s[f]; else delete x[f]; });
+    const { sentLines, lineOf, partOf, entries } = pairSentToStored(storedItems, newItems, EXEMPT_FLAG_FIELDS);
     sentLines.forEach(({ x }) => {
         setFrom(x, lineOf.get(x) || null);
         entries(x.components).forEach(e => setFrom(e.x, partOf.get(e.x) || null));
     });
+};
+// Round 1325 round 3 (validator 2 must-fix, money): a part's supplier PO number and PO group are SERVER-owned: only the server's own
+// flows set them (issue PO, extension PO, receive, the stock allocation, forStock). Before: a client line add put a copy (same part id)
+// of 50 with a made-up PO number FAKE-H1 on a stock order whose real part of 10 had no PO yet; that copy then counted as the PO holder
+// and gave the stock part its base, so an allocation of 13 linked 13 of 10. Now, on every generic client write (create, line add, save
+// of the order or of a line, add-component), a sent part paired (the pairing above) to a stored part that holds a PO number keeps what
+// the client sent (the existing refusals judge a cleared or changed PO number); every other sent part (a new part, a copy, a stored
+// part without a PO number) takes the PO number and PO group of its stored part, that is none: a client-sent value is dropped. So a
+// PO number stored on a part is always one the server stored or issued. Mutates newItems; returns how many parts lost a sent value.
+export const PO_OWNED_FIELDS = ['poNumber', 'sendPoId'];
+export const poFieldsKeepStored = (storedItems, newItems) => {
+    if (!Array.isArray(newItems)) return 0;
+    const { sentLines, partOf, entries } = pairSentToStored(storedItems, newItems, [...EXEMPT_FLAG_FIELDS, ...PO_OWNED_FIELDS]);
+    let n = 0;
+    sentLines.forEach(({ x }) => entries(x.components).forEach(({ x: p }) => {
+        const sp = partOf.get(p) || null;
+        if (sp && stockCopyHoldsPo(sp)) return;
+        let lost = false;
+        PO_OWNED_FIELDS.forEach(f => { if (sp && ownPF(sp, f)) { if (p[f] !== sp[f]) lost = true; p[f] = sp[f]; } else if (ownPF(p, f)) { if (p[f] !== undefined && p[f] !== null && p[f] !== '') lost = true; delete p[f]; } });
+        if (lost) n++;
+    }));
+    return n;
 };
 
 // v1.0001319 (validator 1319 round 2 must-fix, ERP-ITEMS-PUT-NOLOCK): a part id may hold a stock-allocation source link only once.
