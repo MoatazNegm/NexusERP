@@ -1819,12 +1819,34 @@ const noRoleRefusal = (req, roles) => {
   return NO_ROLE_REFUSAL(who);
 };
 const GROUPS_ADMIN_ERROR = 'Admin privileges are required to create, change or delete user groups.';
+// Round 1329 (ERP-1328-NICE): a stored user name is matched trimmed and case-blind (the identity gate's sign-in matches it so, so a
+// user stored as " fin1 " signs in as that user; before, the server's role lookup compared untrimmed and the user got no roles).
+const sameUserName = (a, b) => { const x = String(a ?? '').trim().toLowerCase(); return x !== '' && x === String(b ?? '').trim().toLowerCase(); };
+// Round 1329 (ERP-1328-NICE): roles sent on a user create / update. Every entry must be a role name (text, not blank); an entry
+// written in another case or with spaces around it is stored as the screens spell it (Settings > Users offers the names of USER_ROLE_NAMES,
+// types.ts UserRole: 'finance', not 'Finance'); other text is kept trimmed (as before). Not a list, or an entry that is not text or is
+// blank (" ", null, 5, an object): refused 400 in English and Arabic, nothing saved. Gates read roles exactly as stored (no widening).
+const USER_ROLE_NAMES = ['admin', 'management', 'order_management', 'factory', 'procurement', 'finance', 'crm', 'inventory', 'Gov.EInvoice', 'planning', 'suppliers', 'shipment', 'sales', 'warehouse', 'logistics', 'sourcing'];
+const userRolesInput = (roles) => {
+  const bad = (why) => ({ error: `Refused: roles must be a list of role names (text); ${why}. Nothing was saved.`, errorAr: `مرفوض: يجب أن تكون الأدوار قائمة بأسماء أدوار (نص)؛ ${why}. لم يُحفظ شيء.` });
+  if (!Array.isArray(roles)) return bad(`got ${JSON.stringify(roles) === undefined ? typeof roles : JSON.stringify(roles).slice(0, 60)}`);
+  const out = [];
+  for (let i = 0; i < roles.length; i++) {
+    const r = roles[i];
+    if (typeof r !== 'string' || !r.trim()) return bad(`entry ${i + 1} (${JSON.stringify(r) === undefined ? typeof r : JSON.stringify(r).slice(0, 40)}) is not a role name`);
+    const t = r.trim();
+    const known = USER_ROLE_NAMES.find(n => n.toLowerCase() === t.toLowerCase());
+    const v = known || t;
+    if (!out.includes(v)) out.push(v);
+  }
+  return { roles: out };
+};
 const isAdminUser = (req) => {
   if ((req.roles || []).includes('admin')) return true;
   const liveDb = readDb(DB_PATH);
   const username = String(req.headers['x-user'] || req.user || '').trim();
   if (!username) return false;
-  const user = (liveDb.users || []).find(u => String(u.username || '').toLowerCase() === username.toLowerCase());
+  const user = (liveDb.users || []).find(u => sameUserName(u && u.username, username));
   return liveUserIsAdmin(liveDb, user);
 };
 
@@ -5531,7 +5553,7 @@ app.use((req, res, next) => {
         const isOwner = sanitizedUser === sanitizedOwner;
         const liveDb = readDb(DB_PATH);
         const liveUser = (liveDb.users || []).find(
-            u => u.username.toLowerCase() === username.toLowerCase()
+            u => sameUserName(u && u.username, username) // Round 1329 (ERP-1328-NICE): trimmed
         );
         const isAdmin = liveUserIsAdmin(liveDb, liveUser); // v1.0001240 (F5): admin directly or through a live group
 
@@ -5560,7 +5582,7 @@ app.use((req, res, next) => {
         if (fs.existsSync(sandboxPath)) {
             const sandboxDb = readDb(sandboxPath);
             let userEntry = (sandboxDb.users || []).find(
-                u => u.username.toLowerCase() === username.toLowerCase()
+                u => sameUserName(u && u.username, username) // Round 1329 (ERP-1328-NICE): trimmed
             );
 
             // Auto-provision user if not in sandbox: owners, admins, and explicitly permitted users
@@ -5625,7 +5647,7 @@ app.use((req, res, next) => {
         const liveDb = readDb(DB_PATH);
         const uname = String(username).toLowerCase();
         const liveUser = (liveDb.users || []).find(
-            u => String(u.username || '').toLowerCase() === uname
+            u => sameUserName(u && u.username, uname) // Round 1329 (ERP-1328-NICE): trimmed (a stored " fin1 " is fin1)
         );
         req.roles = liveUser ? storedRolesOf(liveDb, liveUser) : (keyRec ? (keyRec.roles || []) : []);
         req.roleSource = liveUser ? 'stored' : (keyRec ? 'key' : null);
@@ -6577,6 +6599,8 @@ const addToCollection = (col) => (req, res) => {
     if (col === 'users' && !isAdminUser(req)) {
         return res.status(403).json({ error: "Admin privileges are required to create users." });
     }
+    // Round 1329 (ERP-1328-NICE): role entries checked and spelled as the screens spell them
+    if (col === 'users' && req.body && req.body.roles !== undefined) { const ur = userRolesInput(req.body.roles); if (ur.error) return res.status(400).json(ur); newItem.roles = ur.roles; }
     // v1.0001240 (F5): groups carry roles (an 'admin' group made the caller admin in the UI); only an admin manages groups.
     if (col === 'userGroups' && !isAdminUser(req)) {
         return res.status(403).json({ error: GROUPS_ADMIN_ERROR });
@@ -6978,7 +7002,7 @@ const updateInCollection = (col) => (req, res) => {
     if (col === 'users' && !isAdminUser(req)) {
         // Non-admins may only edit their own record and may never change roles (live and sandbox alike).
         const caller = String(req.headers['x-user'] || req.user || '').trim().toLowerCase();
-        const isSelf = caller && String(oldItem.username || '').toLowerCase() === caller;
+        const isSelf = caller && sameUserName(oldItem.username, caller); // Round 1329 (ERP-1328-NICE): trimmed
         const rolesChanged = req.body.roles !== undefined && JSON.stringify(req.body.roles) !== JSON.stringify(oldItem.roles);
         // v1.0001240 (F5): joining or leaving a group is a role change too (groups carry roles).
         const sameIds = (a, b) => JSON.stringify([...(Array.isArray(a) ? a : [])].map(String).sort()) === JSON.stringify([...(Array.isArray(b) ? b : [])].map(String).sort());
@@ -6990,6 +7014,9 @@ const updateInCollection = (col) => (req, res) => {
     if (col === 'userGroups' && !isAdminUser(req)) {
         return res.status(403).json({ error: GROUPS_ADMIN_ERROR });
     }
+    // Round 1329 (ERP-1328-NICE): changed roles are checked and spelled as the screens spell them; roles sent back unchanged (also
+    // legacy odd stored entries) or not sent stay as stored
+    if (col === 'users' && req.body && req.body.roles !== undefined && !sameJsonValue(req.body.roles, oldItem.roles)) { const ur = userRolesInput(req.body.roles); if (ur.error) return res.status(400).json(ur); updated.roles = ur.roles; }
     if (col === 'users' && req.body.password) updated.password = hashPassword(req.body.password);
 
     // Encrypt sensitive settings before storing with preservation guards for empty fields
