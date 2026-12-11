@@ -1815,7 +1815,7 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
                   <div>
                     <div data-testid="free-stock-card-title" className="text-[9px] font-black uppercase tracking-wider text-teal-700">{t('inventory.metrics.freeStock')}</div>
                     <span className="inline-flex items-center gap-1 text-[8px] font-black text-teal-500 uppercase tracking-widest">
-                      {t('inventory.metrics.itemsCount', { count: activeMetrics.freeCount })}
+                      {t('inventory.metrics.itemsCount', { count: String(activeMetrics.freeCount) })}
                     </span>
                   </div>
                 </div>
