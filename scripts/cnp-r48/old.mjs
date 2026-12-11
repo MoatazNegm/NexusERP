@@ -71,12 +71,13 @@ const lock = await call('PUT', '/api/v1/finance/cnp/entries/legacy_tr', { nature
 const afterLock = sbDb().ledger.find((e) => e.id === 'legacy_tr');
 const ed = await call('PUT', '/api/v1/finance/cnp/entries/legacy_tr', { nature: 'EXPENSE', reason: 'made-up retag', cnp: [{ cnpId: 'ORDER:o1', pct: 100 }, { cnpId: 'cnp_tr', amount: 20 }] });
 const after = sbDb().ledger.find((e) => e.id === 'legacy_tr');
-const ord2 = await P('ORDER'), cus2 = await P('CUSTOMER'), cst2 = await P('CUSTOM'), tre2 = (await call('GET', `/api/v1/finance/treasury-report${Q}`)).j;
+const r47b = await P(''), ord2 = await P('ORDER'), cus2 = await P('CUSTOMER'), cst2 = await P('CUSTOM'), tre2 = (await call('GET', `/api/v1/finance/treasury-report${Q}`)).j;
 ck('FB3369 a: Edit CnP may not move the old Transportation row to another order: 400 "... comes from its document (PO-101) ..."; nothing written',
   lock.s === 400 && /comes from its document/.test(lock.j.error || '') && JSON.stringify(afterLock) === JSON.stringify(before), { s: lock.s, e: lock.j && lock.j.error });
 ck('FB3369 b: Edit CnP adding Transport 20.00 is accepted; the row keeps PO-101 (stored as its automatic stamp) and PO-101 stays 200.00 / 70.00, Alpha Co expense 45.00; Transport 110.00',
-  ed.s === 200 && after.cnpVersion === 1 && after.cnpAuto && after.cnpAuto.tags.some((t) => t.id === 'ORDER:o1') && same(fig(row(ord2, 'ORDER:o1')), [200, 70, 130]) && near(row(cus2, 'CUSTOMER:cu1').expense, 45) && near(row(cst2, 'cnp_tr').expense, 110),
-  { s: ed.s, e: ed.j && ed.j.error, auto: after.cnpAuto, o1: fig(row(ord2, 'ORDER:o1')), tr: fig(row(cst2, 'cnp_tr')) });
+  ed.s === 200 && after.cnpVersion === 1 && after.cnpAuto && after.cnpAuto.tags.some((t) => t.id === 'ORDER:o1') && same(fig(row(ord2, 'ORDER:o1')), [200, 70, 130]) && near(row(cus2, 'CUSTOMER:cu1').expense, 45) && near(row(cst2, 'cnp_tr').expense, 110)
+  && same(fig(row(r47b, 'ORDER:o1')), [200, 25, 175]),
+  { r47: fig(row(r47b, 'ORDER:o1')), s: ed.s, e: ed.j && ed.j.error, auto: after.cnpAuto, o1: fig(row(ord2, 'ORDER:o1')), tr: fig(row(cst2, 'cnp_tr')) });
 ck('FB3369 c: the edit moved no money: Treasury per account unchanged, the row amount, accounts and dates unchanged',
   JSON.stringify((tre2.accounts || []).map((a) => [a.id, a.entered, a.paid])) === JSON.stringify((tre.accounts || []).map((a) => [a.id, a.entered, a.paid])) && after.amount === before.amount && after.fromAccount === before.fromAccount && after.date === before.date && after.orderId === before.orderId);
 done();
