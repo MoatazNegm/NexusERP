@@ -730,6 +730,11 @@ const treasuryMoneyOfEvent = (ev, ctx) => {
     // own account), so it takes the account of the void the shared matching rule (legacyVoidGroups) gave it, not its own or label one
     const g = legacyVoidGroupOfAddition(e, ctx);
     if (g) return legacyVoidGroupAccount(g, list);
+    // R48 round 4 (validator r3 must-fix): an ADDITION of an existing order that no live payment owns and no old void matched (the
+    // operations log's 'payment removed before voids were kept') has no Treasury row (cashBankMovements: an order's ADDITION is never
+    // a LEDGER_ADDITION; its money is booked only through a payment or a void), so it is counted under Unassigned, never on the cash box
+    // its field or To text names (that box would then differ from Treasury). An advance (adv_cust_) keeps its own account (Treasury books it).
+    if (e.type === 'ADDITION' && !String(e.id || '').startsWith('adv_cust_') && e.orderId && ctx.ordersById.has(String(e.orderId))) return UNASSIGNED_MONEY_ACCOUNT;
     return moneyAccountOfRecord(list, isVoidRefund(e) && !e.voidRecorded ? 'legacyVoid' : 'ledger', e, null);
   }
   return null;
