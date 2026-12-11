@@ -929,6 +929,31 @@ const isOrderFullyDelivered = (order) => {
 // R47 A1/A2: while a CnP party entry books its parts (cnpTransaction), reads and writes of that database file go to one in-memory
 // copy, so the parts are written together or not at all. Synchronous only: nothing else runs while it is open.
 let cnpTx = null;
+// Round 1329 (ERP-UNALLOC-PAY, money): every app path that writes a supplier payment stores its unallocatedAdvance (record form /
+// POST /supplierPayments, Allocate, refunds, openings, direct payments of shared/accountMovesRoutes.js; checked 2026-12-11), but a
+// payment stored WITHOUT it (data of older versions, a restore, hand-made data) took its cash out of Cash / Bank while adding nothing
+// to the supplier's general wallet or AP, so the Ledger equation and Account Status did not balance, and Allocate / refunds saw 0.
+// Such a payment now reads what the app itself would hold: amount - allocated - refunded (refunded = the larger of its own
+// 'refunded' and the refund records naming it in refundOf), never below 0; a refund record without it reads minus what it took from
+// no payment (0 when its refundOf covers it). Filled in memory on every read, so all readers (server totals, the screens, Allocate)
+// agree; the next save stores it. A stored value (also 0 or a negative refund figure) is never changed.
+const spAdvMissing = (p) => p != null && typeof p === 'object' && (p.unallocatedAdvance === undefined || p.unallocatedAdvance === null || p.unallocatedAdvance === '');
+const fillMissingSupplierAdvance = (db) => {
+    const sps = (db && Array.isArray(db.supplierPayments)) ? db.supplierPayments : null;
+    if (!sps || !sps.some(spAdvMissing)) return;
+    const r2a = (v) => Math.round(v * 100) / 100;
+    const sumAmt = (list) => (Array.isArray(list) ? list : []).reduce((t, x) => t + ((x && Number.isFinite(Number(x.amount))) ? Number(x.amount) : 0), 0);
+    const takenBack = new Map();
+    sps.forEach(r => { if (r && Array.isArray(r.refundOf)) r.refundOf.forEach(x => { if (x && x.supplierPaymentId != null) { const k = String(x.supplierPaymentId); takenBack.set(k, (takenBack.get(k) || 0) + (Number(x.amount) || 0)); } }); });
+    sps.forEach(p => {
+        if (!spAdvMissing(p)) return;
+        const amt = Number(p.amount);
+        if (!Number.isFinite(amt)) return;
+        if (p.isRefund || amt < 0) { const rest = r2a(Math.abs(amt) - sumAmt(p.refundOf)); p.unallocatedAdvance = rest > 0.004 ? -rest : 0; return; }
+        const back = Math.max(Number(p.refunded) || 0, takenBack.get(String(p.id)) || 0);
+        p.unallocatedAdvance = Math.max(0, r2a(amt - sumAmt(p.allocations) - back));
+    });
+};
 const readDb = (customPath = null) => {
   const targetPath = customPath || DB_PATH;
   if (cnpTx && cnpTx.path === targetPath) return structuredClone(cnpTx.db);
@@ -956,6 +981,7 @@ const readDb = (customPath = null) => {
       applySchemaMigrations(db, targetPath);
     }
     reconcileStockAllocations(db, targetPath);
+    fillMissingSupplierAdvance(db); // Round 1329 (ERP-UNALLOC-PAY, money)
     return db;
   } catch (err) {
     console.error(`[DB] Read error on ${targetPath}:`, err);
