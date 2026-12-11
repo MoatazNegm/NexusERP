@@ -4,6 +4,7 @@ import { CustomerOrder, CustomerOrderItem, InventoryItem, ManufacturingComponent
 import { getItemEffectiveQty, getOrderCurrency, getOrderConversionRate, calculateCatalogMatchScore, getTechReviewStartTime, getOrderPoType, getPoTypeConfig, plainText, objList, lowerText, numOf } from '../utils';
 import { isMarginBreach } from '../shared/margin';
 import { stockPartOffer } from '../shared/stockOffer';
+import { stockDupFree } from '../shared/orderPermissions';
 import { isInternalStockOrder, orderFxRate } from '../shared/orderMoney';
 import { canRollbackToLogged, ROLLBACK_TO_LOGGED_DENIED, rollbackToLoggedStateRefusal } from '../shared/orderPermissions';
 import { PartHistory } from './PartHistory';
@@ -596,6 +597,9 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
     });
 
     const stockSuggestions: Extract<RankedCatalogSuggestion, { type: 'STOCK_ORDER' }>[] = [];
+    // Round 1325 (ERP-STOCK-DUPPART-ALLOC): a stock order that holds one part id more than once (older data) is one stock part: it is
+    // offered once, with what the server will really allocate from it (shared stockDupFree; before: every copy offered its own quantity)
+    const dupOffered = new Set<string>();
 
     stockOrders.forEach(stockOrd => {
       objList<CustomerOrderItem>(stockOrd.items).forEach(it => {
@@ -614,7 +618,17 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
           const allocatedTotal = (c.id && stockAllocationMap.get(c.id)) || stockAllocationMap.get(descKey) || 0;
           // ERP-ALLOC-SHORT: received stock offers its received quantity, but never more than the part still holds
           // (shared/stockOffer.js; before: 5 received with 3 allocated still showed AVAILABLE 5)
-          const { effQty: effCompQty, isInStock, availableQty } = stockPartOffer(c, it, allocatedTotal);
+          const offer = stockPartOffer(c, it, allocatedTotal);
+          const { isInStock } = offer;
+          let { effQty: effCompQty, availableQty } = offer;
+          const dup = c.id ? stockDupFree(stockOrd, c.id, orders || []) : null;
+          if (dup) {
+            const dk = `${stockOrd.id}\u0000${c.id}`;
+            if (dupOffered.has(dk)) return;
+            dupOffered.add(dk);
+            availableQty = Math.min(availableQty, dup.free);
+            effCompQty = Math.min(Number(effCompQty) || 0, dup.free);
+          }
 
           if (availableQty <= 0) return; // Skip depleted stock order components
 

@@ -354,6 +354,97 @@ export const dupPartLinkRefusal = (storedOrder, newItems) => {
     };
 };
 
+// Round 1325 (ERP-STOCK-DUPPART-ALLOC, money / stock). Before: a stock order whose part id appeared twice (a client save put a copy of the
+// stock part on its line; older data) let allocate-stock-component take from the FIRST part with the id and its own quantity, so a copy
+// of 10 placed before the real part (3 of 10 already allocated) gave 10 more: 13 allocated from a stock PO of 10 (200). The reconcile
+// (reconcileStockAllocations) counts every allocation of the id against EVERY copy, so all copies of one id are ONE stock part.
+// stockPartBaseOf: the base the reconcile uses for a stock part (its originalQuantity, else its line's, else quantity + allocated).
+export const stockPartBaseOf = (item, c) => {
+    if (!isObjPart(c)) return 0;
+    const v = c.originalQuantity !== undefined ? c.originalQuantity
+        : ((item && typeof item === 'object' && item.originalQuantity !== undefined) ? item.originalQuantity
+            : ((Number(c.allocatedQty) || 0) > 0 ? (Number(c.quantity) || 0) + Number(c.allocatedQty) : c.quantity));
+    return Math.max(0, Number(v) || 0);
+};
+// the copies of one part id in a stock order (every line), as { item, comp }
+export const stockIdCopies = (stockOrder, compId) => {
+    const out = [];
+    if (compId === undefined || compId === null || compId === '') return out;
+    (stockOrder && Array.isArray(stockOrder.items) ? stockOrder.items : []).forEach(it => {
+        (it && typeof it === 'object' && Array.isArray(it.components) ? it.components : []).forEach(c => { if (isObjPart(c) && c.id === compId) out.push({ item: it, comp: c }); });
+    });
+    return out;
+};
+// what allocations of orders that are not rejected hold from that stock part (by its part id; the reconcile's own count)
+export const stockLinkedTotal = (orders, stockOrderId, compId) => {
+    let t = 0;
+    (Array.isArray(orders) ? orders : []).forEach(o => {
+        if (!o || o.status === 'REJECTED') return;
+        (Array.isArray(o.items) ? o.items : []).forEach(it => (it && Array.isArray(it.components) ? it.components : []).forEach(c => {
+            if (isObjPart(c) && c.allocatedFromStockOrderId === stockOrderId && c.allocatedFromStockCompId === compId) t += Number(c.quantity) || 0;
+        }));
+    });
+    return Number(t.toFixed(3));
+};
+// The copy an allocation takes from and a return gives back to: the one holding the stored stock figures and the PO (first on ties).
+export const primaryStockCopy = (copies) => {
+    let best = null, bestR = -1;
+    (copies || []).forEach(x => {
+        const r = (x.comp.originalQuantity !== undefined ? 2 : 0) + (x.comp.poNumber ? 1 : 0);
+        if (r > bestR) { best = x; bestR = r; }
+    });
+    return best;
+};
+// null when the stock order holds the id at most once (every flow unchanged). Otherwise what ONE stock part of that id can still give:
+// the smallest base of its copies (each copy shows the whole allocated total, so none may go above its own base) less what the
+// allocations hold (also never below the largest allocated figure a copy shows).
+export const stockDupFree = (stockOrder, compId, orders) => {
+    const copies = stockIdCopies(stockOrder, compId);
+    if (copies.length < 2) return null;
+    const linked = stockLinkedTotal(orders, stockOrder && stockOrder.id, compId);
+    const shown = Math.max(0, ...copies.map(x => Number(x.comp.allocatedQty) || 0));
+    const T = Math.max(linked, shown);
+    const minBase = Math.min(...copies.map(x => stockPartBaseOf(x.item, x.comp)));
+    return { copies, T, minBase, free: Math.max(0, Number((minBase - T).toFixed(3))), primary: primaryStockCopy(copies) };
+};
+const DUP_TXT = (n) => ({ en: `${n} copies`, ar: `${n} نسخ` });
+export const stockDupText = (stockOrder, comp, d) => {
+    const ref = stockOrder ? (stockOrder.customerReferenceNumber || stockOrder.internalOrderNumber || stockOrder.id) : '';
+    const n = d.copies.length;
+    return {
+        en: `stock order ${ref} holds part ${comp.description || comp.id} (id ${comp.id}) ${n} times; the copies are one stock part: together they give at most ${d.minBase}, of which ${d.T} is already allocated, so ${d.free} is left`,
+        ar: `أمر المخزون ${ref} يحتوي على المكوّن ${comp.id} ${DUP_TXT(n).ar}؛ النسخ مكوّن مخزون واحد: تعطي معاً ${d.minBase} على الأكثر، خُصص منها ${d.T}، فالمتبقي ${d.free}`
+    };
+};
+// (b) A client write may not put the same part id twice on ONE line of a stock order: refused 400 (English and Arabic, nothing changed)
+// when a line would hold an id more often than the stored line holds it. Older stored data keeps working: an unchanged echo, or a
+// write that removes a copy, passes (allocation on such data is safe by stockDupFree). Other orders are not concerned.
+// isStock: the order is (or the write makes it) an internal stock order. Returns null or { error, errorAr }.
+export const stockDupPartRefusal = (storedOrder, newItems, isStock) => {
+    if (!isStock) return null;
+    const sent = partsByIdAndLine(newItems);
+    const stored = partsByIdAndLine(storedOrder && Array.isArray(storedOrder.items) ? storedOrder.items : []);
+    const lineNo = new Map();
+    (Array.isArray(newItems) ? newItems : []).forEach((it, li) => { if (it && typeof it === 'object') lineNo.set((it.id !== undefined && it.id !== null && it.id !== '') ? 'line:' + String(it.id) : 'pos:' + li, li + 1); });
+    const bad = [];
+    sent.forEach((byLine, k) => {
+        const st = stored.get(k) || new Map();
+        byLine.forEach((list, lk) => {
+            if (list.length < 2) return;
+            if (list.length <= (st.get(lk) || []).length) return; // older data sent back (or with fewer copies)
+            bad.push({ c: list[0], n: list.length, line: lineNo.get(lk) || '?' });
+        });
+    });
+    if (!bad.length) return null;
+    const num = storedOrder ? (storedOrder.customerReferenceNumber || storedOrder.internalOrderNumber || storedOrder.id) : null;
+    const list = bad.slice(0, 3).map(b => `${b.c.description || 'part'} (id ${b.c.id}, ${b.n} copies on line ${b.line})`).join(', ') + (bad.length > 3 ? ` and ${bad.length - 3} more` : '');
+    const listAr = bad.slice(0, 3).map(b => `${b.c.id} (${b.n} نسخ في البند ${b.line})`).join('، ') + (bad.length > 3 ? ` و${bad.length - 3} أخرى` : '');
+    return {
+        error: `Refused: ${num ? 'stock order ' + num : 'this stock order'} would hold the same part more than once on one line: ${list}. Allocations take stock from a stock order part by its id, so a second copy of that id would let the same stock be allocated twice. Keep each part once on its line (a new part gets its own id through Add component) and save again. Nothing was changed.`,
+        errorAr: `مرفوض: ${num ? 'أمر المخزون ' + num : 'أمر المخزون هذا'} سيحتوي على المكوّن نفسه أكثر من مرة في بند واحد: ${listAr}. التخصيص من المخزون يأخذ من مكوّن أمر المخزون برقمه، فنسخة ثانية بالرقم نفسه تسمح بتخصيص المخزون نفسه مرتين. أبقِ كل مكوّن مرة واحدة في بنده (المكوّن الجديد يأخذ رقماً خاصاً به عبر "إضافة مكوّن") ثم احفظ مرة أخرى. لم يتم تغيير أي شيء.`
+    };
+};
+
 // v1.0001320 (ERP-UPDATECOMP-COSTQTY, money): the terms of an issued supplier PO stay as issued. Before: update-component (and the
 // generic order save / line edit) changed unitCost, quantity, taxPercent or the supplier of a part that holds an issued PO (ORDERED and
 // later; cost 100 -> 999 answered 200), so the order's PO value drifted from the PO the supplier holds. Now every issued PO part of the
@@ -445,7 +536,9 @@ export const allocPartClientRefusal = (storedOrder, newItems, orders) => {
         }
     });
     const over = [...raise.values()].filter(r => {
-        const free = (r.sc && r.so && canonStatus(r.so.status) !== 'REJECTED') ? Math.max(0, Number(r.sc.quantity) || 0) : 0;
+        // Round 1325 (ERP-STOCK-DUPPART-ALLOC): a stock order holding the id more than once is one stock part (stockDupFree)
+        const dup = (r.sc && r.so && canonStatus(r.so.status) !== 'REJECTED') ? stockDupFree(r.so, r.sc.id, orders) : null;
+        const free = (r.sc && r.so && canonStatus(r.so.status) !== 'REJECTED') ? (dup ? dup.free : Math.max(0, Number(r.sc.quantity) || 0)) : 0;
         r.free = free;
         return r.extra > free;
     });

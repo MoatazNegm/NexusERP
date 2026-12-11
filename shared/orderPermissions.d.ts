@@ -9,3 +9,10 @@ export declare function isRealStockAllocation(order: any, part: any, orders?: re
 export declare function issuedPoPartsOf(order: any, orders?: readonly any[] | null): any[];
 export declare function rollbackToLoggedPoRefusal(order: any, orders?: readonly any[] | null): { error: string; errorAr: string } | null;
 export declare function poPartsDropRefusal(storedOrder: any, newItems: any, orders?: readonly any[] | null): { error: string; errorAr: string } | null;
+export declare function stockPartBaseOf(item: any, part: any): number;
+export declare function stockIdCopies(stockOrder: any, compId: any): { item: any; comp: any }[];
+export declare function stockLinkedTotal(orders: readonly any[] | null | undefined, stockOrderId: any, compId: any): number;
+export declare function primaryStockCopy(copies: { item: any; comp: any }[]): { item: any; comp: any } | null;
+export declare function stockDupFree(stockOrder: any, compId: any, orders?: readonly any[] | null): { copies: { item: any; comp: any }[]; T: number; minBase: number; free: number; primary: { item: any; comp: any } } | null;
+export declare function stockDupText(stockOrder: any, comp: any, d: { copies: any[]; T: number; minBase: number; free: number }): { en: string; ar: string };
+export declare function stockDupPartRefusal(storedOrder: any, newItems: any, isStock: boolean): { error: string; errorAr: string } | null;

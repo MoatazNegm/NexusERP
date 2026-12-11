@@ -47,7 +47,7 @@ import { registerAccountMoveGuards } from './shared/accountMovesRoutes.js'; // R
 import { registerCnpRoutes } from './shared/cnpRoutes.js'; // R47: CnP (Cost & Profit) accounts
 import { cnpOfEntry, cnpAccountList, normalizeCnpLines, cnpAutoOfRow, cnpAutoOfSupplierRecord, cnpAutoCopyOf, cnpValueAccountList, lockedKindsOf, kindOfValueId, DIMENSION_LABELS, correctedPartiesOf } from './shared/cnp.js'; // R47: reverse / correct carry the CnP; R48: automatic analysis tags
 import { poDueLE } from './shared/accountMoves.js'; // R47 A2: what a PO still owes (party entry order fill)
-import { ORDER_CANCEL_ROLES, ROLLBACK_TO_LOGGED_DENIED, rollbackToLoggedStateRefusal, rollbackToLoggedPoRefusal, poPartsDropRefusal, dupPartLinkRefusal, poPartTermsRefusal, allocPartClientRefusal, isRealStockAllocation, allocPartActionRefusal, rfpAwardStateRefusal, issuedPoPartsOf, idlessIssuedPoPairs, exemptFlagsKeepStored, EXEMPT_FLAG_FIELDS } from './shared/orderPermissions.js';
+import { ORDER_CANCEL_ROLES, ROLLBACK_TO_LOGGED_DENIED, rollbackToLoggedStateRefusal, rollbackToLoggedPoRefusal, poPartsDropRefusal, dupPartLinkRefusal, poPartTermsRefusal, allocPartClientRefusal, isRealStockAllocation, allocPartActionRefusal, rfpAwardStateRefusal, issuedPoPartsOf, idlessIssuedPoPairs, exemptFlagsKeepStored, EXEMPT_FLAG_FIELDS, stockDupFree, stockDupText, stockDupPartRefusal, stockPartBaseOf, stockIdCopies, primaryStockCopy } from './shared/orderPermissions.js';
 import { mergeBackgroundChanges } from './shared/backgroundMerge.js';
 import { AI_PROVIDERS, CLAUDE_MODELS, CLAUDE_MODEL_IDS, DEFAULT_CLAUDE_MODEL, AI_MODEL_NAME_RE, MAX_AI_MODELS, normalizeModelList, effectiveOpenAiModels, isOpenRouterUrl, modelListInputError } from './shared/aiModels.js';
 import { computeStockValue } from './shared/stockValue.js';
@@ -3732,7 +3732,10 @@ const linesWithoutNullParts = (items) => (Array.isArray(items) && items.some(it 
     : items;
 
 // Repair / reconcile stock order allocations across any database (live or sandbox)
-const reconcileStockAllocations = (db, targetPath = null) => {
+// Round 1325 (ERP-STOCK-DUPPART-ALLOC): onlyStockIds (a Set of stock order ids) runs only the stock part figures of those stock
+// orders (no other repair); the dispatch route uses it so a stock order holding a part id more than once has every copy's figures
+// right in the same write (before: only from the next read on)
+const reconcileStockAllocations = (db, targetPath = null, onlyStockIds = null) => {
     if (!db || !Array.isArray(db.orders) || db.orders.length === 0) return false;
     let changed = false;
 
@@ -3758,7 +3761,7 @@ const reconcileStockAllocations = (db, targetPath = null) => {
     });
 
     // 2. Reconcile stock orders & repair item metadata / split award POs
-    db.orders.forEach(order => {
+    if (!onlyStockIds) db.orders.forEach(order => {
         const isApproved = Boolean(order.technicalReviewFinishedAt) && !order.rolledBackToLogged && order.status && ![OrderStatus.LOGGED, OrderStatus.TECHNICAL_REVIEW, OrderStatus.REJECTED].includes(order.status);
         (order.items || []).forEach((it, idx) => {
             if (!it.orderNumber && order.internalOrderNumber) {
@@ -3782,6 +3785,7 @@ const reconcileStockAllocations = (db, targetPath = null) => {
     db.orders.forEach(order => {
         const isStock = isStockOrder(order);
         if (!isStock || order.status === OrderStatus.REJECTED || order.status === 'REJECTED') return;
+        if (onlyStockIds && !onlyStockIds.has(order.id)) return;
 
         if (order.loggingComplianceViolation) {
             order.loggingComplianceViolation = false;
@@ -3895,6 +3899,20 @@ const reconcileStockAllocations = (db, targetPath = null) => {
         writeDb(db, targetPath);
     }
     return changed;
+};
+
+// Round 1325: ids of the stock orders (not rejected) that hold one part id more than once
+const stockOrdersWithDupIds = (orders) => {
+    const out = new Set();
+    (Array.isArray(orders) ? orders : []).forEach(o => {
+        if (!o || !isStockOrder(o) || o.status === OrderStatus.REJECTED || o.status === 'REJECTED') return;
+        const seen = new Set();
+        (Array.isArray(o.items) ? o.items : []).forEach(it => (it && Array.isArray(it.components) ? it.components : []).forEach(c => {
+            if (!compHasId(c)) return;
+            if (seen.has(c.id)) out.add(o.id); else seen.add(c.id);
+        }));
+    });
+    return out;
 };
 
 const reconcileOrdersMarginOnThresholdChange = (db, oldMinMargin, newMinMargin, user) => {
@@ -4386,6 +4404,9 @@ const allocNamesPart = (a, item, comp, partIds) => (a.compId && partIds.has(a.co
 const stockPartOfEntry = (stockOrder, entry) => {
     const pid = compIsObj(entry) ? entry.allocatedFromStockCompId : undefined;
     if (pid === undefined || pid === null || pid === '') return null;
+    // Round 1325 (ERP-STOCK-DUPPART-ALLOC): an id held more than once is one stock part: the return goes to the copy the allocation
+    // takes from (primaryStockCopy); one copy: unchanged (the first match)
+    { const cps = stockIdCopies(stockOrder, pid); if (cps.length > 1) return primaryStockCopy(cps); }
     for (const sItem of (stockOrder && Array.isArray(stockOrder.items) ? stockOrder.items : [])) {
         const m = (compIsObj(sItem) && Array.isArray(sItem.components) ? sItem.components : []).find(c => compIsObj(c) && c.id === pid);
         if (m) return { item: sItem, comp: m };
@@ -6441,6 +6462,7 @@ const addToCollection = (col) => (req, res) => {
     if (col === 'orders') delete newItem.voidedPayments; // R35 round 2 (G1): server-owned (cancel-payment only)
     if (col === 'orders') delete newItem.reopenHistory; // R36 round 2 (calc G5): server-owned (rollback-to-logged only)
     if (col === 'orders' && Array.isArray(newItem.items)) exemptFlagsKeepStored([], newItem.items); // Round 1324 (ERP-IDLESS-PO-PART): server-owned exemption fields
+    if (col === 'orders' && Array.isArray(newItem.items)) { const sdC = stockDupPartRefusal(null, newItem.items, isStockOrder(newItem)); if (sdC) return res.status(400).json(sdC); } // Round 1325 (ERP-STOCK-DUPPART-ALLOC)
     const user = req.headers['x-user'] || 'System';
     // R36 item P: audit trail of a generic ledger write (server-owned logs)
     if (col === 'ledger') newItem.logs = [createAuditLog(`Ledger entry created: ${String(newItem.type || '').toUpperCase()} ${Number(newItem.amount) || 0} (${newItem.fromAccount || '-'} -> ${newItem.toAccount || '-'})`, undefined, user)];
@@ -6873,6 +6895,9 @@ const updateInCollection = (col) => (req, res) => {
         // v1.0001319 (validator 1319 round 2): one part id may not appear twice where a copy could take a stock-allocation link over
         const dupS = dupPartLinkRefusal(oldItem, Array.isArray(req.body.items) ? req.body.items : []);
         if (dupS) return res.status(400).json(dupS);
+        // Round 1325 (ERP-STOCK-DUPPART-ALLOC): a stock order holds each part id once per line (older data sent back still passes)
+        const sdS = stockDupPartRefusal(oldItem, Array.isArray(req.body.items) ? req.body.items : [], isStockOrder(oldItem) || isStockOrder({ ...oldItem, ...req.body }));
+        if (sdS) return res.status(400).json(sdS);
         // v1.0001320 (ERP-UPDATECOMP-COSTQTY): quantity, unit cost, tax and supplier of an issued PO part stay as issued
         const trS = poPartTermsRefusal(oldItem, Array.isArray(req.body.items) ? req.body.items : [], db.orders || []);
         if (trS) return res.status(400).json(trS);
@@ -8454,6 +8479,7 @@ app.post('/api/v1/orders/:id/items', (req, res) => {
 
     exemptFlagsKeepStored([], [newItem]); // Round 1324 (ERP-IDLESS-PO-PART): a new line's parts get no client exemption field
     { const dupA = dupPartLinkRefusal(order, [...(order.items || []), newItem]); if (dupA) return res.status(400).json(dupA); } // v1.0001319 (validator 1319 round 2)
+    { const sdA = stockDupPartRefusal(order, [...(order.items || []), newItem], isStockOrder(order)); if (sdA) return res.status(400).json(sdA); } // Round 1325 (ERP-STOCK-DUPPART-ALLOC)
     const compKeepSnap = JSON.parse(JSON.stringify(order)); // ERP-COMPKEEP: the order before this request
     order.items = order.items || [];
     order.items.push(newItem);
@@ -8504,6 +8530,7 @@ app.put('/api/v1/orders/:id/items/:itemId', (req, res) => {
     // v1.0001319 (ERP-ITEMS-PUT-NOLOCK, money): the line edit may not drop or replace a part holding an issued supplier PO (Cancel PO first).
     { const nextItems = order.items.map((it, k) => (k === itemIdx ? { ...oldItem, ...req.body } : it)); const poL = poPartsDropRefusal(order, nextItems, db.orders || []); if (poL) return res.status(400).json(poL);
       const dupL = dupPartLinkRefusal(order, nextItems); if (dupL) return res.status(400).json(dupL); // v1.0001319 (validator 1319 round 2)
+      const sdL = stockDupPartRefusal(order, nextItems, isStockOrder(order)); if (sdL) return res.status(400).json(sdL); // Round 1325 (ERP-STOCK-DUPPART-ALLOC)
       const trL = poPartTermsRefusal(order, nextItems, db.orders || []); if (trL) return res.status(400).json(trL); // v1.0001320 (ERP-UPDATECOMP-COSTQTY)
       const alL = allocPartClientRefusal(order, nextItems, db.orders || []); if (alL) return res.status(400).json(alL); // v1.0001320 (ERP-ALLOC-RAISE-DRAIN, ERP-ALLOC-PART-REAWARD)
       const miL = tradingMirrorPoRefusal(order, nextItems, db.orders || []); if (miL) return res.status(400).json(miL); } // v1.0001320 round 2 (ERP-UPDATECOMP-COSTQTY (a))
@@ -12101,6 +12128,22 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
 
                 if (isNaN(qtyToProcess) || qtyToProcess <= 0) throw new Error("Invalid quantity received");
                 if (qtyToProcess > leftToReceive) throw new Error(`Cannot receive more than ordered (Left: ${leftToReceive})`);
+                // Round 1325 (ERP-STOCK-DUPPART-ALLOC, stock on hand): a stock order holding this part id more than once (older data) is one
+                // stock part: all copies together receive at most what it still holds for stock (smallest base less what allocations hold)
+                // less what its copies already received. Before: each copy received its own quantity (10 + 10 into the warehouse from a PO of 10).
+                if (isStockOrder(order) && compHasId(compToReceive)) {
+                    const rcvDup = stockDupFree(order, compToReceive.id, db.orders || []);
+                    if (rcvDup) {
+                        const gotAll = rcvDup.copies.reduce((t, x) => t + (Number(x.comp.receivedQty) || 0), 0);
+                        const leftAll = Math.max(0, Number((rcvDup.free - gotAll).toFixed(3)));
+                        if (qtyToProcess > leftAll) {
+                            const dt = stockDupText(order, compToReceive, rcvDup);
+                            const e = new Error(`Cannot receive more than ordered (Left: ${leftAll}): ${dt.en}, and its copies already received ${gotAll}. Nothing was changed.`);
+                            e.errorAr = `لا يمكن استلام أكثر من المطلوب (المتبقي: ${leftAll}): ${dt.ar}، واستلمت نسخه ${gotAll}. لم يتم تغيير أي شيء.`;
+                            throw e;
+                        }
+                    }
+                }
 
                 // Stock internal orders are ALWAYS components for warehouse stock, never customer trading products
                 const isTradingItem = !isStockOrder(order) && item.productionType === 'TRADING' && compToReceive.status !== 'ORDERED_FOR_STOCK' && !compToReceive.forStock;
@@ -14446,32 +14489,46 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
 
                 if (!stockComp || !foundStockItem) throw new Error("Component not found in stock order");
 
-                const stockQty = Number(stockComp.quantity) || 0;
+                // Round 1325 (ERP-STOCK-DUPPART-ALLOC, money / stock): when the stock order holds this part id more than once (older
+                // data, or a copy a client save put on the line) all copies are ONE stock part: the allocation takes from the copy
+                // holding the stock figures and PO (primaryStockCopy) and never more than the copies together still give
+                // (stockDupFree: smallest base less what every allocation of the id holds). Before: the FIRST copy and its own
+                // quantity (a copy of 10 before the real part with 3 of 10 allocated gave 10 more: 13 of 10, 200).
+                const allocDup = compHasId(stockComp) ? stockDupFree(stockOrder, stockComp.id, db.orders || []) : null;
+                if (allocDup && allocDup.primary) { foundStockItem = allocDup.primary.item; stockComp = allocDup.primary.comp; }
+                const stockQty = allocDup ? allocDup.free : (Number(stockComp.quantity) || 0);
                 const requestedQty = Number(payload.allocateQty) || 0;
                 if (requestedQty <= 0) throw new Error("Allocation quantity must be greater than zero");
 
                 // R21 (C16): stock that is on hand, in transit (ordered, not yet received) or ordered as stock may be allocated.
                 // The part of the request above what the stock order holds is no longer dropped silently: it becomes a procurement remainder.
-                if (stockQty <= 0) throw new Error("Nothing left to allocate in this stock order component");
+                if (stockQty <= 0) {
+                    const dupT = allocDup ? stockDupText(stockOrder, stockComp, allocDup) : null;
+                    const nl = new Error("Nothing left to allocate in this stock order component" + (dupT ? ` (${dupT.en}). Nothing was changed.` : ''));
+                    nl.errorAr = 'لا يوجد ما يمكن تخصيصه من مكوّن أمر المخزون هذا' + (dupT ? ` (${dupT.ar}).` : '') + ' لم يتم تغيير أي شيء.';
+                    throw nl;
+                }
                 const allocateQty = Math.min(requestedQty, stockQty);
                 // ERP-ALLOC-LEFT round 2: a part an older version left DEPLETED although it holds quantity again (no kept status) takes
                 // the status its stored figures give (olderDrainStatus) before it is classified, so returned received stock is
                 // allocated as received stock (RESERVED, source STOCK, inventory reserved); every other part is classified as before
                 if (stockComp.status === 'DEPLETED') drainRestore(stockComp, true, stockOrder);
                 const stockStatusBefore = stockComp.status; // C16: classify the source before a drain turns it DEPLETED
-                const remainingStockQty = Number((stockQty - allocateQty).toFixed(3));
+                // Round 1325: with copies the part keeps the reconcile's figures (its own base less everything allocated of the id)
+                const dupBase = allocDup ? stockPartBaseOf(foundStockItem, stockComp) : null;
+                const remainingStockQty = allocDup ? Math.max(0, Number((dupBase - (allocDup.T + allocateQty)).toFixed(3))) : Number((stockQty - allocateQty).toFixed(3));
 
                 // 1. Update source stock order
                 // ERP-ALLOC-LINE (a): the line follows only when it mirrors the part (internal stock order, TRADING, same quantity)
-                const allocLineFollows = allocLineMirrors(stockOrder, foundStockItem, stockComp.originalQuantity !== undefined ? stockComp.originalQuantity : stockQty);
+                const allocLineFollows = allocLineMirrors(stockOrder, foundStockItem, stockComp.originalQuantity !== undefined ? stockComp.originalQuantity : (allocDup ? dupBase : stockQty));
                 if (allocLineFollows && foundStockItem.originalQuantity === undefined) {
                     foundStockItem.originalQuantity = foundStockItem.quantity;
                 }
                 if (stockComp.originalQuantity === undefined) {
-                    stockComp.originalQuantity = stockQty;
+                    stockComp.originalQuantity = allocDup ? dupBase : stockQty;
                 }
 
-                stockComp.allocatedQty = (stockComp.allocatedQty || 0) + allocateQty;
+                stockComp.allocatedQty = allocDup ? Number((allocDup.T + allocateQty).toFixed(3)) : (stockComp.allocatedQty || 0) + allocateQty;
                 if (allocLineFollows) {
                     foundStockItem.allocatedQty = (foundStockItem.allocatedQty || 0) + allocateQty;
                     foundStockItem.quantity = Math.max(0, Number(((foundStockItem.quantity || 0) - allocateQty).toFixed(3)));
@@ -14487,7 +14544,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
 
                 if (!stockOrder.logs) stockOrder.logs = [];
                 stockOrder.logs.push(createAuditLog(
-                    `Allocated ${allocateQty} ${stockComp.unit || 'pcs'} of "${stockComp.description}" to Order ${order.internalOrderNumber || order.customerReferenceNumber || order.id}. Remaining in Stock Order: ${remainingStockQty}`,
+                    `Allocated ${allocateQty} ${stockComp.unit || 'pcs'} of "${stockComp.description}" to Order ${order.internalOrderNumber || order.customerReferenceNumber || order.id}. Remaining in Stock Order: ${allocDup ? Number((allocDup.free - allocateQty).toFixed(3)) : remainingStockQty}`,
                     stockOrder.status,
                     user
                 ));
@@ -14610,10 +14667,15 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
         const skipStatusEval = action === 'rollback-to-logged';
         // v1.0001319 (validator 1319 round 2): e.g. update-component setting a part's id to the id of the stock-allocation part
         { const dupD = dupPartLinkRefusal(oldOrder, order.items); if (dupD) { const e = new Error(dupD.error); e.errorAr = dupD.errorAr; throw e; } }
+        // Round 1325 (ERP-STOCK-DUPPART-ALLOC): no action may put a part id twice on one line of a stock order (e.g. update-component
+        // giving a part the id of another part of its line)
+        { const sdD = stockDupPartRefusal(oldOrder, order.items, isStockOrder(order) || isStockOrder(oldOrder)); if (sdD) { const e = new Error(sdD.error); e.errorAr = sdD.errorAr; throw e; } }
         order = processedOrderInternal(order, db, user, false, oldOrder, skipStatusEval);
         reconcileInventory(oldOrder, order, db);
 
         db.orders[index] = order;
+        // Round 1325: a stock order holding a part id more than once gets every copy's figures in this same write
+        { const dupSo = stockOrdersWithDupIds(db.orders); if (dupSo.size) reconcileStockAllocations(db, null, dupSo); }
         // R35 round 2 (G3): dated display-only rows for wallet changes this action made without a money row of its own
         accStJournalWrite(db, accStBefore, order.customerName, { what: `${action} on PO ${order.internalOrderNumber || order.id}`, action, orderId: order.id, poNumber: order.internalOrderNumber, outside: action === 'cancel-payment' ? 'Bank Account' : '' }, user);
         if (writeDb(db, getDbPath(req))) {
