@@ -2493,8 +2493,9 @@ view (only as the CnP "Wallets" kind).
   'payment' with no payment and no ledger row of its receipt. The operations log lists it (`hist_<order>_<i>`, a customer payment)
   and CnP counts it, so every CnP total keeps equal to the operations log (the reconcile line); Treasury lists only payments, voids
   and ledger rows, so it has no row for it. Under kind "Cash boxes and banks" it is counted under "Unassigned (older rows)":
-  Unassigned = Treasury Unassigned + these history-only payments (round 4: and the other kinds listed there); every named cash box /
-  bank equals Treasury. Not aligned on
+  Unassigned = Treasury Unassigned + these history-only payments (round 4 / 5: and the other kinds listed there); every named
+  cash box / bank equals Treasury on data without money transfers and opening balances (round 5: those two are left out of CnP
+  on purpose, see "R48 round 5"). Not aligned on
   purpose: leaving it out would break the reconcile line, and Treasury cannot book money with no record. The Cash boxes view says
   so in its help line (`cnpDims.moneyHelp`, English / Arabic).
 - **Help lines per view.** The wallet line (`cnpDims.walletHelp`) shows only on the Wallets view; the Cash boxes and banks view
@@ -2515,14 +2516,15 @@ view (only as the CnP "Wallets" kind).
   comes only through a payment or a void. CnP now counts it under "Unassigned (older rows)", never on the cash box its field or
   To text names (before: validator shape S13L, To "Till", no field: CnP Till 15.00 against Treasury Till 0.00). A customer advance
   (`adv_cust_`) keeps its own account (Treasury books it).
-- **Every remaining CnP / Treasury difference of kind "Cash boxes and banks" lands only under "Unassigned (older rows)"; every
-  named cash box / bank equals Treasury and the CnP total keeps equal to the operations log (reconcile line):**
+- **Every remaining CnP / Treasury difference of kind "Cash boxes and banks" caused by OLD ROWS lands only under "Unassigned
+  (older rows)"; every named cash box / bank equals Treasury on data without money transfers and opening balances (round 5 below)
+  and the CnP total keeps equal to the operations log (reconcile line):**
   (i) a payment found only in an order's history (round 3): Unassigned +, Treasury nothing;
   (ii) a payment row (order ADDITION) left after its payment was removed, with no void: Unassigned +, Treasury nothing;
   (iii) an old 'Payment VOIDED' row with no payment row it could undo: Unassigned - (the void only; Treasury books it + and - on
   the same row, net 0; validator shape S9N: CnP Unassigned -25.00 against Treasury 0.00).
-  So Unassigned = Treasury Unassigned + (i) + (ii) - (iii). The Cash boxes view says so in its help line (`cnpDims.moneyHelp`,
-  English / Arabic).
+  So Unassigned = Treasury Unassigned + (i) + (ii) - (iii) (round 5: + (iv), see below). The Cash boxes view says so in its help
+  line (`cnpDims.moneyHelp`, English / Arabic).
 - **Not aligned, documented only (no app version wrote these):** the rows of ONE old void split over two cash boxes (e.g. Till
   +10 / Bank X -10: CnP takes the largest row's account for the payment) and case (iii) when the void row carries a cash box field
   (CnP: that box -, Treasury: net 0 on it). Old voids end at v1.0001231 and cash box fields start at v1.0001270, so an old void
@@ -2531,3 +2533,24 @@ view (only as the CnP "Wallets" kind).
   (made-up, from `oldorphanmk.mjs`): `SEED=scripts/cnp-r48/oldorphan.json TMPDIR=<folder under /home> NODE=<node>
   scripts/cnp-r48/run-private.sh 8960 scripts/cnp-r48/oldorphan.mjs` (14 checks; 8 fail on a0fec8f). FB3370 step 10 now names
   every kind of difference.
+
+### R48 round 5 (v1.0001322, validator round 4 must-fixes; WORDING ONLY, no logic change)
+
+- **Two things Treasury shows and CnP leaves out on purpose (R48-D3, cash basis): money transfers and opening balances.** A money
+  transfer (`POST /api/v1/finance/money-transfers`, e.g. Till -> Bank Y 50) books Treasury Till -50 / Bank Y +50, CnP 0 / 0; an
+  opening balance (`opening-balances/review` + `/confirm`, e.g. 1000 on the Till) books Treasury Till +1000, CnP 0. A transfer or
+  an opening balance moves money between accounts or sets a starting point; it is no payment, cost or income of an order or
+  project, so the CnP analysis does not count it. So the earlier claim "every named cash box / bank equals Treasury" holds only on
+  data WITHOUT money transfers and opening balances (the made-up data of FB3370 / FB3380 has none); on everyday data a cash box or
+  bank figure in CnP differs from Treasury by exactly these two. The reconcile line (CnP total = operations log) is not affected.
+  Help line `cnpDims.moneyHelp` (EN / AR), FB3345 step 31 (FB3355 a), FB3370 steps 8 / 10 and FB3380 steps 12-14 say so.
+- **Fourth kind of Unassigned difference (iv): a "Customer Advance" ledger ADDITION without an `adv_cust_` id that names an
+  existing order** (`POST /api/v1/ledger` allowed it before v1.0001210). The operations log lists it as an advance
+  (`operationsLog.js` ~329), Treasury books nothing for it (`cashBank.js` ~324), CnP puts it under Unassigned (+)
+  (`shared/cnp.js` ~737). So Unassigned = Treasury Unassigned + (i) + (ii) + (iv) - (iii). The help line now says "Four kinds of
+  old rows". Validator numbers for the combined shape: Unassigned 250 = (i) 75 + (ii) 150 - (iii) 25 + (iv) 50; +23 with a Bank X
+  field, +27 with To "Till" and no receipt: in those validator variants Unassigned grew by 23 and 27 and no named cash box
+  or bank took them.
+- **Known, not changed (nice-to-have, no code):** a deleted order's ledger ADDITION whose receipt repeats another order's live
+  receipt: the operations log skips it, Treasury books it (same at the base version). It can make one Treasury figure differ from
+  CnP on such data.
