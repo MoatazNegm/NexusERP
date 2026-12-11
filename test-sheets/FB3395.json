@@ -151,5 +151,122 @@
     "record": [
       "status"
     ]
+  },
+  {
+    "step_number": "18",
+    "description": "[R2-0 data] Area: Finance > Ledger (components/LedgerEntryModal.tsx, CnpLinesEditor.tsx, CnpEntryEditModal.tsx, FinanceModule.tsx Ledger list; design agent-briefs/erp-cnp-r48-design.md WP-D 3.2-3.4, R48-D1, R48-D2). Version: v1.0001323 or later. Analysis only: the lines never change where the money goes. Common data: one private test server with made-up data only (scripts/cnp-r48/seed.mjs, seed 'cnp': Main Cash (الخزينة الرئيسية), Bank A; Office Rent; customers Alpha Co, Beta Ltd; suppliers Supplier One, Supplier Two; users mu_fin (finance), ali; orders PO-101 (Alpha Co, project Tower), PO-102, PO-201 (Supplier Two POs); CnP accounts Transport, Marketing (التسويق)), sandbox mu_adm, user mu_fin, headless Chromium. Round 2 runner: vite build, then WITH_DIST=1 PY=<python with playwright> NODE=<node> TMPDIR=<folder under /home> scripts/cnp-r48/run-private.sh 9420 scripts/cnp-harness/r2ledger.py (13 checks; real run on v1.0001323 round 2: 13 PASS; on v1.0001323 eb4537b: 3 PASS, 10 FAIL). It books: COST 1,000.00 multi kind (Alpha Co 100 %, Supplier One 40 %, ali 250.00), a customer entry Alpha Co -> Bank A 1,500.00 (PO-101, Supplier One 100 %), Supplier One advance 500.00, Add entry Supplier One -> Bank A 300.00 with ali 50 %, a Receive Payment PO-201 400.00 into Bank A edited to ali 50 % + Transport 100 % and then voided. Check the private sandbox after booking.",
+    "success_symptom": "The sandbox is not empty: 7 ledger rows, the 7 bookings answered 200 / 201; the supplier refund row, the voided payment row and the void row exist.",
+    "points": 1,
+    "record": [
+      "status"
+    ]
+  },
+  {
+    "step_number": "19",
+    "description": "[R2-2 Ledger tags of supplier refund and voided rows (screen), check f] Area: Finance > Ledger (components/LedgerEntryModal.tsx, CnpLinesEditor.tsx, CnpEntryEditModal.tsx, FinanceModule.tsx Ledger list; design agent-briefs/erp-cnp-r48-design.md WP-D 3.2-3.4, R48-D1, R48-D2). Version: v1.0001323 or later. Analysis only: the lines never change where the money goes. Common data: one private test server with made-up data only (scripts/cnp-r48/seed.mjs, seed 'cnp': Main Cash (الخزينة الرئيسية), Bank A; Office Rent; customers Alpha Co, Beta Ltd; suppliers Supplier One, Supplier Two; users mu_fin (finance), ali; orders PO-101 (Alpha Co, project Tower), PO-102, PO-201 (Supplier Two POs); CnP accounts Transport, Marketing (التسويق)), sandbox mu_adm, user mu_fin, headless Chromium. Finance > Ledger (English, 1700 px): read the row \"Supplier Refund received: Supplier One\".",
+    "success_symptom": "It shows its ali chip and the locked chips from the document (Bank A, Supplier One, its wallet) and Edit CnP for its own row. (eb4537b: no chips, no Edit CnP.)",
+    "points": 1,
+    "record": [
+      "status"
+    ]
+  },
+  {
+    "step_number": "20",
+    "description": "[R2-2 Ledger tags of supplier refund and voided rows (screen), check g] Area: Finance > Ledger (components/LedgerEntryModal.tsx, CnpLinesEditor.tsx, CnpEntryEditModal.tsx, FinanceModule.tsx Ledger list; design agent-briefs/erp-cnp-r48-design.md WP-D 3.2-3.4, R48-D1, R48-D2). Version: v1.0001323 or later. Analysis only: the lines never change where the money goes. Common data: one private test server with made-up data only (scripts/cnp-r48/seed.mjs, seed 'cnp': Main Cash (الخزينة الرئيسية), Bank A; Office Rent; customers Alpha Co, Beta Ltd; suppliers Supplier One, Supplier Two; users mu_fin (finance), ali; orders PO-101 (Alpha Co, project Tower), PO-102, PO-201 (Supplier Two POs); CnP accounts Transport, Marketing (التسويق)), sandbox mu_adm, user mu_fin, headless Chromium. Press Edit CnP on that row; read the locked chips of the window; cancel.",
+    "success_symptom": "The window opens with the locked chips of supplier, wallet and cash box / bank.",
+    "points": 1,
+    "record": [
+      "status"
+    ]
+  },
+  {
+    "step_number": "21",
+    "description": "[R2-2 Ledger tags of supplier refund and voided rows (screen), check h] Area: Finance > Ledger (components/LedgerEntryModal.tsx, CnpLinesEditor.tsx, CnpEntryEditModal.tsx, FinanceModule.tsx Ledger list; design agent-briefs/erp-cnp-r48-design.md WP-D 3.2-3.4, R48-D1, R48-D2). Version: v1.0001323 or later. Analysis only: the lines never change where the money goes. Common data: one private test server with made-up data only (scripts/cnp-r48/seed.mjs, seed 'cnp': Main Cash (الخزينة الرئيسية), Bank A; Office Rent; customers Alpha Co, Beta Ltd; suppliers Supplier One, Supplier Two; users mu_fin (finance), ali; orders PO-101 (Alpha Co, project Tower), PO-102, PO-201 (Supplier Two POs); CnP accounts Transport, Marketing (التسويق)), sandbox mu_adm, user mu_fin, headless Chromium. Read the row \"Customer Payment: Beta Ltd - PO PO-201\" (the voided payment).",
+    "success_symptom": "Nature Income; chips PO-201, ali, Transport and the locked chips Beta Ltd, Bank A, project Mall; Edit CnP shown disabled with the line \"Voided payment: CnP is fixed\" (the button title gives the full reason: record the payment again to give it new lines).",
+    "points": 1,
+    "record": [
+      "status"
+    ]
+  },
+  {
+    "step_number": "22",
+    "description": "[R2-2 Ledger tags of supplier refund and voided rows (screen), check i] Area: Finance > Ledger (components/LedgerEntryModal.tsx, CnpLinesEditor.tsx, CnpEntryEditModal.tsx, FinanceModule.tsx Ledger list; design agent-briefs/erp-cnp-r48-design.md WP-D 3.2-3.4, R48-D1, R48-D2). Version: v1.0001323 or later. Analysis only: the lines never change where the money goes. Common data: one private test server with made-up data only (scripts/cnp-r48/seed.mjs, seed 'cnp': Main Cash (الخزينة الرئيسية), Bank A; Office Rent; customers Alpha Co, Beta Ltd; suppliers Supplier One, Supplier Two; users mu_fin (finance), ali; orders PO-101 (Alpha Co, project Tower), PO-102, PO-201 (Supplier Two POs); CnP accounts Transport, Marketing (التسويق)), sandbox mu_adm, user mu_fin, headless Chromium. Read the row \"Payment VOIDED: Beta Ltd - PO PO-201\" (the void).",
+    "success_symptom": "It shows the same values as the voided payment (PO-201, ali, Transport, Beta Ltd, Bank A, Mall) and Edit CnP disabled.",
+    "points": 1,
+    "record": [
+      "status"
+    ]
+  },
+  {
+    "step_number": "23",
+    "description": "[R2-2 Ledger tags of supplier refund and voided rows (screen), check j] Area: Finance > Ledger (components/LedgerEntryModal.tsx, CnpLinesEditor.tsx, CnpEntryEditModal.tsx, FinanceModule.tsx Ledger list; design agent-briefs/erp-cnp-r48-design.md WP-D 3.2-3.4, R48-D1, R48-D2). Version: v1.0001323 or later. Analysis only: the lines never change where the money goes. Common data: one private test server with made-up data only (scripts/cnp-r48/seed.mjs, seed 'cnp': Main Cash (الخزينة الرئيسية), Bank A; Office Rent; customers Alpha Co, Beta Ltd; suppliers Supplier One, Supplier Two; users mu_fin (finance), ali; orders PO-101 (Alpha Co, project Tower), PO-102, PO-201 (Supplier Two POs); CnP accounts Transport, Marketing (التسويق)), sandbox mu_adm, user mu_fin, headless Chromium. Type today in the Ledger From date; watch the tags request; read the voided payment row.",
+    "success_symptom": "The tags are asked with compact=1 and from = the day before today; the row still shows its chips PO-201, ali, Transport.",
+    "points": 1,
+    "record": [
+      "status"
+    ]
+  },
+  {
+    "step_number": "24",
+    "description": "[R2-2 Ledger tags of supplier refund and voided rows (screen), check k] Area: Finance > Ledger (components/LedgerEntryModal.tsx, CnpLinesEditor.tsx, CnpEntryEditModal.tsx, FinanceModule.tsx Ledger list; design agent-briefs/erp-cnp-r48-design.md WP-D 3.2-3.4, R48-D1, R48-D2). Version: v1.0001323 or later. Analysis only: the lines never change where the money goes. Common data: one private test server with made-up data only (scripts/cnp-r48/seed.mjs, seed 'cnp': Main Cash (الخزينة الرئيسية), Bank A; Office Rent; customers Alpha Co, Beta Ltd; suppliers Supplier One, Supplier Two; users mu_fin (finance), ali; orders PO-101 (Alpha Co, project Tower), PO-102, PO-201 (Supplier Two POs); CnP accounts Transport, Marketing (التسويق)), sandbox mu_adm, user mu_fin, headless Chromium. Switch to Arabic; read the voided payment row and the void row.",
+    "success_symptom": "Both show their chips; the disabled Edit CnP line reads \"دفعة ملغاة: البنود ثابتة\".",
+    "points": 1,
+    "record": [
+      "status"
+    ]
+  },
+  {
+    "step_number": "25",
+    "description": "[R2-3 phone width 390 px, check a] Area: Finance > Ledger (components/LedgerEntryModal.tsx, CnpLinesEditor.tsx, CnpEntryEditModal.tsx, FinanceModule.tsx Ledger list; design agent-briefs/erp-cnp-r48-design.md WP-D 3.2-3.4, R48-D1, R48-D2). Version: v1.0001323 or later. Analysis only: the lines never change where the money goes. Common data: one private test server with made-up data only (scripts/cnp-r48/seed.mjs, seed 'cnp': Main Cash (الخزينة الرئيسية), Bank A; Office Rent; customers Alpha Co, Beta Ltd; suppliers Supplier One, Supplier Two; users mu_fin (finance), ali; orders PO-101 (Alpha Co, project Tower), PO-102, PO-201 (Supplier Two POs); CnP accounts Transport, Marketing (التسويق)), sandbox mu_adm, user mu_fin, headless Chromium. English Ledger at 390 px wide (phone) with the chips data: read the page width (document scrollWidth) and where each \"(from the document)\" screen-reader text lies.",
+    "success_symptom": "No sideways scroll: page width 390 (eb4537b: 1,318); every screen-reader text sits inside its chip.",
+    "points": 1,
+    "record": [
+      "status"
+    ]
+  },
+  {
+    "step_number": "26",
+    "description": "[R2-3 phone width 390 px, check b] Area: Finance > Ledger (components/LedgerEntryModal.tsx, CnpLinesEditor.tsx, CnpEntryEditModal.tsx, FinanceModule.tsx Ledger list; design agent-briefs/erp-cnp-r48-design.md WP-D 3.2-3.4, R48-D1, R48-D2). Version: v1.0001323 or later. Analysis only: the lines never change where the money goes. Common data: one private test server with made-up data only (scripts/cnp-r48/seed.mjs, seed 'cnp': Main Cash (الخزينة الرئيسية), Bank A; Office Rent; customers Alpha Co, Beta Ltd; suppliers Supplier One, Supplier Two; users mu_fin (finance), ali; orders PO-101 (Alpha Co, project Tower), PO-102, PO-201 (Supplier Two POs); CnP accounts Transport, Marketing (التسويق)), sandbox mu_adm, user mu_fin, headless Chromium. Same in Arabic at 390 px.",
+    "success_symptom": "No sideways scroll: page width 390 (eb4537b: 623); screen-reader texts inside their chips.",
+    "points": 1,
+    "record": [
+      "status"
+    ]
+  },
+  {
+    "step_number": "27",
+    "description": "[R2-3 phone width 390 px, check c] Area: Finance > Ledger (components/LedgerEntryModal.tsx, CnpLinesEditor.tsx, CnpEntryEditModal.tsx, FinanceModule.tsx Ledger list; design agent-briefs/erp-cnp-r48-design.md WP-D 3.2-3.4, R48-D1, R48-D2). Version: v1.0001323 or later. Analysis only: the lines never change where the money goes. Common data: one private test server with made-up data only (scripts/cnp-r48/seed.mjs, seed 'cnp': Main Cash (الخزينة الرئيسية), Bank A; Office Rent; customers Alpha Co, Beta Ltd; suppliers Supplier One, Supplier Two; users mu_fin (finance), ali; orders PO-101 (Alpha Co, project Tower), PO-102, PO-201 (Supplier Two POs); CnP accounts Transport, Marketing (التسويق)), sandbox mu_adm, user mu_fin, headless Chromium. English at 390 px: open Ledger > Add entry, pick payer Main Cash and receiver Office Rent (locked chips appear); read the page width.",
+    "success_symptom": "No sideways scroll (eb4537b: 1,318) with the 2 locked chips shown; screen-reader texts inside their chips.",
+    "points": 1,
+    "record": [
+      "status"
+    ]
+  },
+  {
+    "step_number": "28",
+    "description": "[R2-3 phone width 390 px, check d] Area: Finance > Ledger (components/LedgerEntryModal.tsx, CnpLinesEditor.tsx, CnpEntryEditModal.tsx, FinanceModule.tsx Ledger list; design agent-briefs/erp-cnp-r48-design.md WP-D 3.2-3.4, R48-D1, R48-D2). Version: v1.0001323 or later. Analysis only: the lines never change where the money goes. Common data: one private test server with made-up data only (scripts/cnp-r48/seed.mjs, seed 'cnp': Main Cash (الخزينة الرئيسية), Bank A; Office Rent; customers Alpha Co, Beta Ltd; suppliers Supplier One, Supplier Two; users mu_fin (finance), ali; orders PO-101 (Alpha Co, project Tower), PO-102, PO-201 (Supplier Two POs); CnP accounts Transport, Marketing (التسويق)), sandbox mu_adm, user mu_fin, headless Chromium. Arabic at 390 px: press Edit CnP on the multi-kind row; read the page width with the window open.",
+    "success_symptom": "No sideways scroll (eb4537b: 623) with the locked chips (cash box, ledger account); texts inside their chips.",
+    "points": 1,
+    "record": [
+      "status"
+    ]
+  },
+  {
+    "step_number": "29",
+    "description": "[R2-3 phone width 390 px, check e] Area: Finance > Ledger (components/LedgerEntryModal.tsx, CnpLinesEditor.tsx, CnpEntryEditModal.tsx, FinanceModule.tsx Ledger list; design agent-briefs/erp-cnp-r48-design.md WP-D 3.2-3.4, R48-D1, R48-D2). Version: v1.0001323 or later. Analysis only: the lines never change where the money goes. Common data: one private test server with made-up data only (scripts/cnp-r48/seed.mjs, seed 'cnp': Main Cash (الخزينة الرئيسية), Bank A; Office Rent; customers Alpha Co, Beta Ltd; suppliers Supplier One, Supplier Two; users mu_fin (finance), ali; orders PO-101 (Alpha Co, project Tower), PO-102, PO-201 (Supplier Two POs); CnP accounts Transport, Marketing (التسويق)), sandbox mu_adm, user mu_fin, headless Chromium. English at 1700 px: read the multi-kind row and the page width.",
+    "success_symptom": "Unchanged wide layout: the 2 locked chips show, each chip text still holds \"(from the document)\" for screen readers, no sideways scroll.",
+    "points": 1,
+    "record": [
+      "status"
+    ]
+  },
+  {
+    "step_number": "30",
+    "description": "[R2-p page errors] Area: Finance > Ledger (components/LedgerEntryModal.tsx, CnpLinesEditor.tsx, CnpEntryEditModal.tsx, FinanceModule.tsx Ledger list; design agent-briefs/erp-cnp-r48-design.md WP-D 3.2-3.4, R48-D1, R48-D2). Version: v1.0001323 or later. Analysis only: the lines never change where the money goes. Common data: one private test server with made-up data only (scripts/cnp-r48/seed.mjs, seed 'cnp': Main Cash (الخزينة الرئيسية), Bank A; Office Rent; customers Alpha Co, Beta Ltd; suppliers Supplier One, Supplier Two; users mu_fin (finance), ali; orders PO-101 (Alpha Co, project Tower), PO-102, PO-201 (Supplier Two POs); CnP accounts Transport, Marketing (التسويق)), sandbox mu_adm, user mu_fin, headless Chromium. Watch the page script errors over all the Ledger runs above.",
+    "success_symptom": "No page script error.",
+    "points": 1,
+    "record": [
+      "status"
+    ]
   }
 ]

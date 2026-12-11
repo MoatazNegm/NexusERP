@@ -268,5 +268,122 @@
     "record": [
       "status"
     ]
+  },
+  {
+    "step_number": "31",
+    "description": "[R2-1 Correct with lines of every kind, check a] Area: Finance > Ledger, Add entry and Edit CnP (shared/cnpRoutes.js POST /api/v1/finance/cnp/preview, POST /api/v1/ledger with cnp, /api/v1/finance/cnp/party-entry, PUT /api/v1/finance/cnp/entries/:id, GET /api/v1/finance/cnp/ledger-tags; design agent-briefs/erp-cnp-r48-design.md WP-D, R48-D1 per-kind limit, R48-D2 locked kinds, D3 analysis only, D7 no CnP on transfers / direct payments). Version: v1.0001323 or later. Analysis only: no CnP line moves money, pays a PO or changes a wallet; the money of a customer / supplier entry goes only where its order / project / wallet picks say (A1 / A2). Common data: one private test server with made-up data only (scripts/cnp-r48/seed.mjs, seed 'cnp': cash boxes / banks Main Cash ma_cash (Arabic الخزينة الرئيسية), Bank A ma_bank; ledger accounts Office Rent, Fuel, Utilities, Misc Income; customers Alpha Co cu1, Beta Ltd cu2; suppliers Supplier One su1, Supplier Two su2; users mu_fin (finance), mu_crm (crm), mu_sales (sales), ali; orders PO-101 o1 (Alpha Co, project Tower), PO-102 o2, PO-201 o3 (project Mall); CnP accounts Transport cnp_tr, Marketing cnp_mk, disabled cnp_old), sandbox mu_adm, user mu_fin unless named. Round 2 runner (validator of v1.0001323): TMPDIR=<folder under /home> NODE=<node> scripts/cnp-r48/run-private.sh 9402 scripts/cnp-r48/r2.mjs (12 checks R2-1 a-g, R2-2 a-e; real run on v1.0001323 round 2: 12 PASS; on v1.0001323 eb4537b: 3 PASS, 9 FAIL). Book COST 1,000.00 Main Cash -> Office Rent (Expense) with lines Beta Ltd 50 %, Supplier One 100 %, user ali 250.00, tax 100 %, Transport 40 %. Correct it as the Ledger screen does (POST /api/v1/ledger/:id/correct with reason, type, amount 800, description, From, To; no CnP keys).",
+    "success_symptom": "The correction is done (201): the new entry keeps every line re-scaled (Beta Ltd 400.00, Supplier One 800.00, ali 200.00, tax 800.00, Transport 320.00); the reversal carries the original 500.00 / 1,000.00 / 250.00 / 1,000.00 / 400.00; 2 rows written. (v1.0001323 eb4537b: 400 \"the CnP account CUSTOMER:cu2 does not exist\".)",
+    "points": 1,
+    "record": [
+      "status"
+    ]
+  },
+  {
+    "step_number": "32",
+    "description": "[R2-1 Correct with lines of every kind, check b] Area: Finance > Ledger, Add entry and Edit CnP (shared/cnpRoutes.js POST /api/v1/finance/cnp/preview, POST /api/v1/ledger with cnp, /api/v1/finance/cnp/party-entry, PUT /api/v1/finance/cnp/entries/:id, GET /api/v1/finance/cnp/ledger-tags; design agent-briefs/erp-cnp-r48-design.md WP-D, R48-D1 per-kind limit, R48-D2 locked kinds, D3 analysis only, D7 no CnP on transfers / direct payments). Version: v1.0001323 or later. Analysis only: no CnP line moves money, pays a PO or changes a wallet; the money of a customer / supplier entry goes only where its order / project / wallet picks say (A1 / A2). Common data: one private test server with made-up data only (scripts/cnp-r48/seed.mjs, seed 'cnp': cash boxes / banks Main Cash ma_cash (Arabic الخزينة الرئيسية), Bank A ma_bank; ledger accounts Office Rent, Fuel, Utilities, Misc Income; customers Alpha Co cu1, Beta Ltd cu2; suppliers Supplier One su1, Supplier Two su2; users mu_fin (finance), mu_crm (crm), mu_sales (sales), ali; orders PO-101 o1 (Alpha Co, project Tower), PO-102 o2, PO-201 o3 (project Mall); CnP accounts Transport cnp_tr, Marketing cnp_mk, disabled cnp_old), sandbox mu_adm, user mu_fin unless named. Correct a plain COST 1,000.00 Main Cash -> Office Rent (no CnP) to 800 the same way; compare the two correction rows without their analysis fields.",
+    "success_symptom": "Both corrections book the same: type, amount, From, To, cash box Main Cash, category; CnP is analysis only.",
+    "points": 1,
+    "record": [
+      "status"
+    ]
+  },
+  {
+    "step_number": "33",
+    "description": "[R2-1 Correct with lines of every kind, check c] Area: Finance > Ledger, Add entry and Edit CnP (shared/cnpRoutes.js POST /api/v1/finance/cnp/preview, POST /api/v1/ledger with cnp, /api/v1/finance/cnp/party-entry, PUT /api/v1/finance/cnp/entries/:id, GET /api/v1/finance/cnp/ledger-tags; design agent-briefs/erp-cnp-r48-design.md WP-D, R48-D1 per-kind limit, R48-D2 locked kinds, D3 analysis only, D7 no CnP on transfers / direct payments). Version: v1.0001323 or later. Analysis only: no CnP line moves money, pays a PO or changes a wallet; the money of a customer / supplier entry goes only where its order / project / wallet picks say (A1 / A2). Common data: one private test server with made-up data only (scripts/cnp-r48/seed.mjs, seed 'cnp': cash boxes / banks Main Cash ma_cash (Arabic الخزينة الرئيسية), Bank A ma_bank; ledger accounts Office Rent, Fuel, Utilities, Misc Income; customers Alpha Co cu1, Beta Ltd cu2; suppliers Supplier One su1, Supplier Two su2; users mu_fin (finance), mu_crm (crm), mu_sales (sales), ali; orders PO-101 o1 (Alpha Co, project Tower), PO-102 o2, PO-201 o3 (project Mall); CnP accounts Transport cnp_tr, Marketing cnp_mk, disabled cnp_old), sandbox mu_adm, user mu_fin unless named. Read GET /api/v1/finance/cnp/positions?kind=CUSTOMER, SUPPLIER, USER, TAX, CUSTOM after step 31.",
+    "success_symptom": "Only the corrected amounts remain (the reversal nets the original to zero): Beta Ltd -400.00, Supplier One -800.00, ali -200.00, tax -800.00, Transport -320.00.",
+    "points": 1,
+    "record": [
+      "status"
+    ]
+  },
+  {
+    "step_number": "34",
+    "description": "[R2-1 Correct with lines of every kind, check d] Area: Finance > Ledger, Add entry and Edit CnP (shared/cnpRoutes.js POST /api/v1/finance/cnp/preview, POST /api/v1/ledger with cnp, /api/v1/finance/cnp/party-entry, PUT /api/v1/finance/cnp/entries/:id, GET /api/v1/finance/cnp/ledger-tags; design agent-briefs/erp-cnp-r48-design.md WP-D, R48-D1 per-kind limit, R48-D2 locked kinds, D3 analysis only, D7 no CnP on transfers / direct payments). Version: v1.0001323 or later. Analysis only: no CnP line moves money, pays a PO or changes a wallet; the money of a customer / supplier entry goes only where its order / project / wallet picks say (A1 / A2). Common data: one private test server with made-up data only (scripts/cnp-r48/seed.mjs, seed 'cnp': cash boxes / banks Main Cash ma_cash (Arabic الخزينة الرئيسية), Bank A ma_bank; ledger accounts Office Rent, Fuel, Utilities, Misc Income; customers Alpha Co cu1, Beta Ltd cu2; suppliers Supplier One su1, Supplier Two su2; users mu_fin (finance), mu_crm (crm), mu_sales (sales), ali; orders PO-101 o1 (Alpha Co, project Tower), PO-102 o2, PO-201 o3 (project Mall); CnP accounts Transport cnp_tr, Marketing cnp_mk, disabled cnp_old), sandbox mu_adm, user mu_fin unless named. Book COST 600.00 Main Cash -> Office Rent with Beta Ltd 100 %; correct it to 600 sending nature EXPENSE and lines Alpha Co 100 %, ali 50 %, Main Cash 100 % (its own cash box), Marketing 60.00.",
+    "success_symptom": "Done (201): the sent lines replace the old ones (Alpha Co 600.00, ali 300.00, Marketing 60.00; no Beta Ltd); Main Cash is not stored as a line (it is the automatic tag of the corrected entry).",
+    "points": 1,
+    "record": [
+      "status"
+    ]
+  },
+  {
+    "step_number": "35",
+    "description": "[R2-1 Correct with lines of every kind, check e] Area: Finance > Ledger, Add entry and Edit CnP (shared/cnpRoutes.js POST /api/v1/finance/cnp/preview, POST /api/v1/ledger with cnp, /api/v1/finance/cnp/party-entry, PUT /api/v1/finance/cnp/entries/:id, GET /api/v1/finance/cnp/ledger-tags; design agent-briefs/erp-cnp-r48-design.md WP-D, R48-D1 per-kind limit, R48-D2 locked kinds, D3 analysis only, D7 no CnP on transfers / direct payments). Version: v1.0001323 or later. Analysis only: no CnP line moves money, pays a PO or changes a wallet; the money of a customer / supplier entry goes only where its order / project / wallet picks say (A1 / A2). Common data: one private test server with made-up data only (scripts/cnp-r48/seed.mjs, seed 'cnp': cash boxes / banks Main Cash ma_cash (Arabic الخزينة الرئيسية), Bank A ma_bank; ledger accounts Office Rent, Fuel, Utilities, Misc Income; customers Alpha Co cu1, Beta Ltd cu2; suppliers Supplier One su1, Supplier Two su2; users mu_fin (finance), mu_crm (crm), mu_sales (sales), ali; orders PO-101 o1 (Alpha Co, project Tower), PO-102 o2, PO-201 o3 (project Mall); CnP accounts Transport cnp_tr, Marketing cnp_mk, disabled cnp_old), sandbox mu_adm, user mu_fin unless named. Book COST 500.00 Main Cash -> Office Rent with ali 100 %. Try to correct it sending (1) Bank A 100 % (another cash box), (2) Alpha Co 60 % + Beta Ltd 50 %, (3) an unknown customer CUSTOMER:nobody 10 %.",
+    "success_symptom": "Each is refused (400) with English and Arabic text: (1) names the kind \"Cash boxes\" (it comes from the document), (2) names \"Customers\" over 100 %, (3) \"does not exist\"; no ledger row written, the original is neither reversed nor corrected.",
+    "points": 1,
+    "record": [
+      "status"
+    ]
+  },
+  {
+    "step_number": "36",
+    "description": "[R2-1 Correct with lines of every kind, check f] Area: Finance > Ledger, Add entry and Edit CnP (shared/cnpRoutes.js POST /api/v1/finance/cnp/preview, POST /api/v1/ledger with cnp, /api/v1/finance/cnp/party-entry, PUT /api/v1/finance/cnp/entries/:id, GET /api/v1/finance/cnp/ledger-tags; design agent-briefs/erp-cnp-r48-design.md WP-D, R48-D1 per-kind limit, R48-D2 locked kinds, D3 analysis only, D7 no CnP on transfers / direct payments). Version: v1.0001323 or later. Analysis only: no CnP line moves money, pays a PO or changes a wallet; the money of a customer / supplier entry goes only where its order / project / wallet picks say (A1 / A2). Common data: one private test server with made-up data only (scripts/cnp-r48/seed.mjs, seed 'cnp': cash boxes / banks Main Cash ma_cash (Arabic الخزينة الرئيسية), Bank A ma_bank; ledger accounts Office Rent, Fuel, Utilities, Misc Income; customers Alpha Co cu1, Beta Ltd cu2; suppliers Supplier One su1, Supplier Two su2; users mu_fin (finance), mu_crm (crm), mu_sales (sales), ali; orders PO-101 o1 (Alpha Co, project Tower), PO-102 o2, PO-201 o3 (project Mall); CnP accounts Transport cnp_tr, Marketing cnp_mk, disabled cnp_old), sandbox mu_adm, user mu_fin unless named. Correct that entry (ali 100 %) to 400.00 paid from Bank A (moneyAccount ma_bank, From Bank A), no CnP keys; read its tags in GET /api/v1/finance/cnp/ledger-tags.",
+    "success_symptom": "Done (201): ali 400.00 is carried; the corrected row is paid from Bank A and shows Bank A as its cash box tag \"from the document\" (Main Cash no more).",
+    "points": 1,
+    "record": [
+      "status"
+    ]
+  },
+  {
+    "step_number": "37",
+    "description": "[R2-1 Correct with lines of every kind, check g] Area: Finance > Ledger, Add entry and Edit CnP (shared/cnpRoutes.js POST /api/v1/finance/cnp/preview, POST /api/v1/ledger with cnp, /api/v1/finance/cnp/party-entry, PUT /api/v1/finance/cnp/entries/:id, GET /api/v1/finance/cnp/ledger-tags; design agent-briefs/erp-cnp-r48-design.md WP-D, R48-D1 per-kind limit, R48-D2 locked kinds, D3 analysis only, D7 no CnP on transfers / direct payments). Version: v1.0001323 or later. Analysis only: no CnP line moves money, pays a PO or changes a wallet; the money of a customer / supplier entry goes only where its order / project / wallet picks say (A1 / A2). Common data: one private test server with made-up data only (scripts/cnp-r48/seed.mjs, seed 'cnp': cash boxes / banks Main Cash ma_cash (Arabic الخزينة الرئيسية), Bank A ma_bank; ledger accounts Office Rent, Fuel, Utilities, Misc Income; customers Alpha Co cu1, Beta Ltd cu2; suppliers Supplier One su1, Supplier Two su2; users mu_fin (finance), mu_crm (crm), mu_sales (sales), ali; orders PO-101 o1 (Alpha Co, project Tower), PO-102 o2, PO-201 o3 (project Mall); CnP accounts Transport cnp_tr, Marketing cnp_mk, disabled cnp_old), sandbox mu_adm, user mu_fin unless named. Book COST 400.00 with Transport 100.00 only (R47 line) and correct it to 200; book COST 300.00 with Supplier Two 100 % and ali 30.00 and reverse it (POST /api/v1/ledger/:id/reverse).",
+    "success_symptom": "Older behaviour kept: Transport stays 25 % = 50.00 on the correction; the reverse is done (201) and the reversal carries Supplier Two 300.00 and ali 30.00.",
+    "points": 1,
+    "record": [
+      "status"
+    ]
+  },
+  {
+    "step_number": "38",
+    "description": "[R2-2 Ledger tags of supplier refund and voided rows (API), check a] Area: Finance > Ledger, Add entry and Edit CnP (shared/cnpRoutes.js POST /api/v1/finance/cnp/preview, POST /api/v1/ledger with cnp, /api/v1/finance/cnp/party-entry, PUT /api/v1/finance/cnp/entries/:id, GET /api/v1/finance/cnp/ledger-tags; design agent-briefs/erp-cnp-r48-design.md WP-D, R48-D1 per-kind limit, R48-D2 locked kinds, D3 analysis only, D7 no CnP on transfers / direct payments). Version: v1.0001323 or later. Analysis only: no CnP line moves money, pays a PO or changes a wallet; the money of a customer / supplier entry goes only where its order / project / wallet picks say (A1 / A2). Common data: one private test server with made-up data only (scripts/cnp-r48/seed.mjs, seed 'cnp': cash boxes / banks Main Cash ma_cash (Arabic الخزينة الرئيسية), Bank A ma_bank; ledger accounts Office Rent, Fuel, Utilities, Misc Income; customers Alpha Co cu1, Beta Ltd cu2; suppliers Supplier One su1, Supplier Two su2; users mu_fin (finance), mu_crm (crm), mu_sales (sales), ali; orders PO-101 o1 (Alpha Co, project Tower), PO-102 o2, PO-201 o3 (project Mall); CnP accounts Transport cnp_tr, Marketing cnp_mk, disabled cnp_old), sandbox mu_adm, user mu_fin unless named. Pay Supplier One 500.00 from Main Cash (POST /api/v1/supplierPayments), then Ledger > Add entry Supplier One -> Bank A 300.00 (Income) with ali 50 % (POST /api/v1/finance/cnp/party-entry). Read ledger-tags; Edit CnP that row to ali 100 %.",
+    "success_symptom": "The supplier refund ledger row has its item: ali 150.00 manual, Supplier One / its wallet / Bank A from the document, editId = that row; Edit CnP on it is done (200).",
+    "points": 1,
+    "record": [
+      "status"
+    ]
+  },
+  {
+    "step_number": "39",
+    "description": "[R2-2 Ledger tags of supplier refund and voided rows (API), check b] Area: Finance > Ledger, Add entry and Edit CnP (shared/cnpRoutes.js POST /api/v1/finance/cnp/preview, POST /api/v1/ledger with cnp, /api/v1/finance/cnp/party-entry, PUT /api/v1/finance/cnp/entries/:id, GET /api/v1/finance/cnp/ledger-tags; design agent-briefs/erp-cnp-r48-design.md WP-D, R48-D1 per-kind limit, R48-D2 locked kinds, D3 analysis only, D7 no CnP on transfers / direct payments). Version: v1.0001323 or later. Analysis only: no CnP line moves money, pays a PO or changes a wallet; the money of a customer / supplier entry goes only where its order / project / wallet picks say (A1 / A2). Common data: one private test server with made-up data only (scripts/cnp-r48/seed.mjs, seed 'cnp': cash boxes / banks Main Cash ma_cash (Arabic الخزينة الرئيسية), Bank A ma_bank; ledger accounts Office Rent, Fuel, Utilities, Misc Income; customers Alpha Co cu1, Beta Ltd cu2; suppliers Supplier One su1, Supplier Two su2; users mu_fin (finance), mu_crm (crm), mu_sales (sales), ali; orders PO-101 o1 (Alpha Co, project Tower), PO-102 o2, PO-201 o3 (project Mall); CnP accounts Transport cnp_tr, Marketing cnp_mk, disabled cnp_old), sandbox mu_adm, user mu_fin unless named. Record a Receive Payment of 400.00 on PO-201 into Bank A; Edit CnP its ledger row to ali 50 % + Transport 100 %; void the payment (cancel-payment). Read ledger-tags; try Edit CnP on the payment row.",
+    "success_symptom": "The voided payment row keeps its item (event vpay_): ali 200.00 and Transport 400.00 manual, Beta Ltd / PO-201 / project Mall / Bank A from the document, editId null; Edit CnP on it is refused (400, English and Arabic).",
+    "points": 1,
+    "record": [
+      "status"
+    ]
+  },
+  {
+    "step_number": "40",
+    "description": "[R2-2 Ledger tags of supplier refund and voided rows (API), check c] Area: Finance > Ledger, Add entry and Edit CnP (shared/cnpRoutes.js POST /api/v1/finance/cnp/preview, POST /api/v1/ledger with cnp, /api/v1/finance/cnp/party-entry, PUT /api/v1/finance/cnp/entries/:id, GET /api/v1/finance/cnp/ledger-tags; design agent-briefs/erp-cnp-r48-design.md WP-D, R48-D1 per-kind limit, R48-D2 locked kinds, D3 analysis only, D7 no CnP on transfers / direct payments). Version: v1.0001323 or later. Analysis only: no CnP line moves money, pays a PO or changes a wallet; the money of a customer / supplier entry goes only where its order / project / wallet picks say (A1 / A2). Common data: one private test server with made-up data only (scripts/cnp-r48/seed.mjs, seed 'cnp': cash boxes / banks Main Cash ma_cash (Arabic الخزينة الرئيسية), Bank A ma_bank; ledger accounts Office Rent, Fuel, Utilities, Misc Income; customers Alpha Co cu1, Beta Ltd cu2; suppliers Supplier One su1, Supplier Two su2; users mu_fin (finance), mu_crm (crm), mu_sales (sales), ali; orders PO-101 o1 (Alpha Co, project Tower), PO-102 o2, PO-201 o3 (project Mall); CnP accounts Transport cnp_tr, Marketing cnp_mk, disabled cnp_old), sandbox mu_adm, user mu_fin unless named. Same data: read the item of the void row (DEDUCTION 400.00 \"Payment VOIDED: Beta Ltd - PO PO-201\"); try Edit CnP on it.",
+    "success_symptom": "The void row now has an item (event void_o3_0): the same tags and amounts as the voided payment (they net to zero), editId null; Edit CnP is refused (400, English and Arabic). (v1.0001323 eb4537b: no item for the void row.)",
+    "points": 1,
+    "record": [
+      "status"
+    ]
+  },
+  {
+    "step_number": "41",
+    "description": "[R2-2 Ledger tags of supplier refund and voided rows (API), check d] Area: Finance > Ledger, Add entry and Edit CnP (shared/cnpRoutes.js POST /api/v1/finance/cnp/preview, POST /api/v1/ledger with cnp, /api/v1/finance/cnp/party-entry, PUT /api/v1/finance/cnp/entries/:id, GET /api/v1/finance/cnp/ledger-tags; design agent-briefs/erp-cnp-r48-design.md WP-D, R48-D1 per-kind limit, R48-D2 locked kinds, D3 analysis only, D7 no CnP on transfers / direct payments). Version: v1.0001323 or later. Analysis only: no CnP line moves money, pays a PO or changes a wallet; the money of a customer / supplier entry goes only where its order / project / wallet picks say (A1 / A2). Common data: one private test server with made-up data only (scripts/cnp-r48/seed.mjs, seed 'cnp': cash boxes / banks Main Cash ma_cash (Arabic الخزينة الرئيسية), Bank A ma_bank; ledger accounts Office Rent, Fuel, Utilities, Misc Income; customers Alpha Co cu1, Beta Ltd cu2; suppliers Supplier One su1, Supplier Two su2; users mu_fin (finance), mu_crm (crm), mu_sales (sales), ali; orders PO-101 o1 (Alpha Co, project Tower), PO-102 o2, PO-201 o3 (project Mall); CnP accounts Transport cnp_tr, Marketing cnp_mk, disabled cnp_old), sandbox mu_adm, user mu_fin unless named. Read ledger-tags with from = to = today (tz = the browser offset), then with from = to = tomorrow, then with from=11/12/2026.",
+    "success_symptom": "Today: the same keys as without a range; tomorrow: no rows; the wrong date is refused (400, YYYY-MM-DD). Without from / to the answer is as before.",
+    "points": 1,
+    "record": [
+      "status"
+    ]
+  },
+  {
+    "step_number": "42",
+    "description": "[R2-2 Ledger tags of supplier refund and voided rows (API), check e] Area: Finance > Ledger, Add entry and Edit CnP (shared/cnpRoutes.js POST /api/v1/finance/cnp/preview, POST /api/v1/ledger with cnp, /api/v1/finance/cnp/party-entry, PUT /api/v1/finance/cnp/entries/:id, GET /api/v1/finance/cnp/ledger-tags; design agent-briefs/erp-cnp-r48-design.md WP-D, R48-D1 per-kind limit, R48-D2 locked kinds, D3 analysis only, D7 no CnP on transfers / direct payments). Version: v1.0001323 or later. Analysis only: no CnP line moves money, pays a PO or changes a wallet; the money of a customer / supplier entry goes only where its order / project / wallet picks say (A1 / A2). Common data: one private test server with made-up data only (scripts/cnp-r48/seed.mjs, seed 'cnp': cash boxes / banks Main Cash ma_cash (Arabic الخزينة الرئيسية), Bank A ma_bank; ledger accounts Office Rent, Fuel, Utilities, Misc Income; customers Alpha Co cu1, Beta Ltd cu2; suppliers Supplier One su1, Supplier Two su2; users mu_fin (finance), mu_crm (crm), mu_sales (sales), ali; orders PO-101 o1 (Alpha Co, project Tower), PO-102 o2, PO-201 o3 (project Mall); CnP accounts Transport cnp_tr, Marketing cnp_mk, disabled cnp_old), sandbox mu_adm, user mu_fin unless named. Read ledger-tags with compact=1 and expand it (index key -> items[position]); read it without compact.",
+    "success_symptom": "The expanded compact answer is exactly the default answer; the default answer keeps its shape { rows }; the compact one holds fewer items than keys (an item is not written under its 2-3 keys).",
+    "points": 1,
+    "record": [
+      "status"
+    ]
+  },
+  {
+    "step_number": "43",
+    "description": "[R2-4 exact spread over the parts of a customer / supplier entry] Area: Finance > Ledger, Add entry and Edit CnP (shared/cnpRoutes.js POST /api/v1/finance/cnp/preview, POST /api/v1/ledger with cnp, /api/v1/finance/cnp/party-entry, PUT /api/v1/finance/cnp/entries/:id, GET /api/v1/finance/cnp/ledger-tags; design agent-briefs/erp-cnp-r48-design.md WP-D, R48-D1 per-kind limit, R48-D2 locked kinds, D3 analysis only, D7 no CnP on transfers / direct payments). Version: v1.0001323 or later. Analysis only: no CnP line moves money, pays a PO or changes a wallet; the money of a customer / supplier entry goes only where its order / project / wallet picks say (A1 / A2). Common data: one private test server with made-up data only (scripts/cnp-r48/seed.mjs, seed 'cnp': cash boxes / banks Main Cash ma_cash (Arabic الخزينة الرئيسية), Bank A ma_bank; ledger accounts Office Rent, Fuel, Utilities, Misc Income; customers Alpha Co cu1, Beta Ltd cu2; suppliers Supplier One su1, Supplier Two su2; users mu_fin (finance), mu_crm (crm), mu_sales (sales), ali; orders PO-101 o1 (Alpha Co, project Tower), PO-102 o2, PO-201 o3 (project Mall); CnP accounts Transport cnp_tr, Marketing cnp_mk, disabled cnp_old), sandbox mu_adm, user mu_fin unless named. Run node scripts/cnp-r48/spread-unit.mjs 250000 (no server; optionally a second path to the shared/cnp.js of another version to compare).",
+    "success_symptom": "PASS over 250,000 random entries: every line keeps its whole amount over the parts (0 drifts), no kind above 100 % of a part (0), whole cents only, at most 0.92 cent from the exact share. (v1.0001323 eb4537b on the same cases: 2,604 line drifts, 10,809 over a part.)",
+    "points": 1,
+    "record": [
+      "status"
+    ]
   }
 ]
