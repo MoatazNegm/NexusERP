@@ -1268,6 +1268,53 @@ Each item was reproduced twice on 45897f2 (v1.0001306) on a private copy with ma
 - **Known limits:** a user who is admin only through a group does not see the "Hard Delete PO" button (the modal reads the user's own roles); the server allows the request. The release gate reads the user's groups from the live data file (sandbox: falls back to the sandbox data). The tax settlement check counts finance only as the user's own role (as the general ledger gate does); finance through a group alone is refused.
 - Sheets FB1280 (hard delete), FB1281 (release, default mapping), FB1282 (release, role mapping and order of checks), FB1283 (tax settlement), FB1284 (Technical Review touch, screen and API), FB1285 (no sign-in, Arabic texts, untouched money paths).
 
+## Role gates apply to signed-in live sessions (ERP-LIVE-ROLES-EMPTY, ERP-OLDER-GUARD-GAPS, release after v1.0001327)
+
+**Before:** the multi-tenant middleware filled `req.roles` only in sandbox mode and for API keys. A normal signed-in live session got `req.roles = []`, and every gate written as "check only when the roles are known" let it through: the 18 gated order actions (`actionRoleDenied`), the PUT of an order to LOGGED, the order lock after Technical Review, supplier payment record / allocate. `release-margin` refused a non-admin management user (it reads `req.roles`). Older gaps: a plain `POST /api/v1/supplierRefunds` had no role gate; an admin through a user group was not counted on wallet transfer / pay-from-wallet / direct payment when the user also had an own role outside the list; a known user with no role passed the customer money gate and the customer merge; `POST /api/v1/ledger/:id/correct` without a `type` was refused by the R46 guard although the app's route keeps the original type.
+
+**Now (server.js):**
+- `storedRolesOf(liveDb, user)` = the stored user's own roles plus the roles of the LIVE user groups it is in (the same merge as the client's `effectiveRoles` in App.tsx, so no screen offers an action the server then refuses). `req.roles` is set from it for every identified request: signed-in session (live and sandbox), API key (a key whose user is gone keeps the key's roles), and the private test copies. A request with no identity keeps `[]`. `finRolesOf` uses the same reading.
+- A known user whose roles are empty (or missing) is refused every role-gated action with 403 "Refused: your user <name> has no role assigned, so it may not do this. Ask an admin to assign a role to your user (Settings > Users). Nothing was changed." and Arabic text (`noRoleRefusal`; the 18 actions, supplier payments / refunds, customer money, customer merge). In live the identity gate already refuses every write of a user with no OWN roles (NO_ROLE, v1.0001263); this is the second layer.
+- Admin (own role or through a live group) and management pass every table below (as before in sandbox mode); hard delete stays admin-only.
+- Plain supplier refund: finance / management / admin (admin also through a group), text "refused: wrong role: supplier refunds are finance"; a correction (`correctionOf`) keeps its own gate.
+- Ledger correction without a type: the guard judges it with the original entry's type (the stored correction gets that type, as before in the app route).
+- Every role refusal answers in English (`error`) and Arabic (`errorAr`): `shared/roleRefusalAr.js` plus a response hook that adds `errorAr` to a 4xx answer whose English text is a known role refusal.
+
+**Who may do the 18 gated order actions after the fix** (Y = allowed; roles of the live users; a user with several roles, or roles through groups, may do the union; `sales`, `sourcing`, `warehouse`, `logistics` are in the server tables but no live user holds them):
+
+| # | Action | admin | management | order_management | planning | procurement | inventory | finance | factory | shipment | crm | Note |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | toggle-acceptance (Technical Review accept a line) | Y | Y | - | Y | - | - | - | - | - | - |  |
+| 2 | finalize-study (Technical Review finish) | Y | Y | - | Y | - | - | - | - | - | - |  |
+| 3 | send-rfp-batch | Y | Y | - | - | Y | - | - | - | - | - | also sourcing |
+| 4 | award-tender-batch | Y | Y | - | - | Y | - | - | - | - | - | also sourcing |
+| 5 | issue-po-batch | Y | Y | - | - | Y | - | - | - | - | - | also sourcing |
+| 6 | cancel-component-po | Y | Y | Y | Y | Y | - | Y | - | - | - | also sourcing, sales |
+| 7 | cancel-po-batch | Y | Y | Y | Y | Y | - | Y | - | - | - | also sourcing, sales |
+| 8 | amend-po-extension | Y | Y | Y | Y | Y | - | Y | - | - | - | also sourcing, sales |
+| 9 | revert-po (Revert to Award) | Y | Y | - | - | Y | - | - | - | - | - | also sourcing |
+| 10 | receive-component | Y | Y | - | - | - | Y | - | - | - | - | also warehouse, sourcing, logistics |
+| 11 | receive-hub-partial | Y | Y | - | - | - | Y | - | - | - | - | also warehouse, sourcing, logistics |
+| 12 | issue-invoice | Y | Y | - | - | - | - | Y | - | - | - |  |
+| 13 | record-payment | Y | Y | - | - | - | - | Y | - | - | - | pay-from-wallet: finance / management / admin (crm refused) |
+| 14 | cancel-payment (void) | Y | Y | - | - | - | - | Y | - | - | - |  |
+| 15 | approve-dispatch-receipt | Y | Y | - | - | - | - | Y | - | - | - | the Sourcing screen also calls it: a sourcing-only user is refused |
+| 16 | reject-order (cancel) | Y | Y | Y | Y | - | - | Y | - | - | - | also sales |
+| 17 | rollback-to-logged (and PUT of status LOGGED) | Y | Y | Y | Y | - | - | Y | - | - | - | also sales |
+| 18 | hard-delete-order | Y | - | - | - | - | - | - | - | - | - | admin only: management passes this table but the action itself is admin-only (R38 B5) |
+
+**Other gates that now apply to signed-in live sessions:**
+- Order lock after Technical Review (editing items / prices of an order outside LOGGED, NEGATIVE_MARGIN, IN_HOLD, REJECTED): refused 403 only for a user whose roles are ALL `order_management` / `sales`; every other role (and admin) is not locked.
+- Supplier payment record (`POST /supplierPayments`) and allocate (`/supplierPayments/:id/allocate`), plain supplier refund: finance / management / admin.
+- Customer advance, refund, wallet transfer, direct payment, customer merge: crm / finance / management / admin; pay-from-wallet: finance / management / admin.
+- Ledger reverse / correct: finance / management / admin. Margin release (`release-margin`): management or admin.
+
+**Check before release:** compare the table with the roles of the live users (Settings > Users and the user groups). A role that does a gated action in daily work but has no Y above (for example `shipment` receiving at the hub, `factory` receiving components, `crm` recording a PO payment through the dispatch action) is refused after this release; give that user the role the table names, or ask for the table to change.
+
+**Known, not changed here:** the identity gate's NO_ROLE check (shared/requestIdentity.js) counts only the user's OWN roles: a user who is admin only through a group and has no own role is refused every write in live (sign-in area; not tested by agents, user checks by hand). Give such a user an own role.
+
+**Proof:** sheet FB3490 (13 steps, section A = live roles, section B = older guard gaps), runner `/home/erp/runners/fb3490/run.sh`.
+
 ## Order and finance screens and messages (R38 batch B11, on v1.0001306 B5 a6b8de3, branch coder-b11)
 
 Each item was reproduced twice on a6b8de3 on a private copy (made-up data, made-up users signed in through the app's login, Turso off, no outside network) before the code changed. Version line left at v1.0001306 (the prover renumbers).

@@ -1,0 +1,93 @@
+[
+  {
+    "step_number": "1",
+    "description": "[FB3490 section A: A1 record-payment gate] Area: role gates on NORMAL signed-in live requests (no sandbox, no API key): dispatch-action gated actions, PUT /api/v1/orders/<id>, POST /api/v1/supplierPayments (+ /:id/allocate), POST /api/v1/supplierRefunds, POST /api/v1/customers/:id/advance-payment | wallet-transfer | merge, POST /api/v1/finance/direct-payments, POST /api/v1/ledger and /ledger/:id/correct. Version: the release after v1.0001327 (fixes ERP-LIVE-ROLES-EMPTY and ERP-OLDER-GUARD-GAPS). Common data: made-up users adm1 (admin), mgr1 (management), fin1 (finance), crm1 (crm), plan1 (planning), proc1 (procurement), inv1 (inventory), om1 (order_management), fac1 (factory), ship1 (shipment), gadm1 (planning + live group Admins with role admin), gadm0 (no own role + group Admins), gfin1 (crm + live group with role finance), norole1 (roles []), norole2 (no roles field); customer Cust A (cust1), supplier Supp One (sup1), orders ORD-1/4 WAITING_SUPPLIERS, ORD-2/7 NEGATIVE_MARGIN, ORD-3/8 TECHNICAL_REVIEW, ORD-5/6 LOGGED, mail alerts off. Each request is sent as the signed-in user (x-user set by the sign-in; private test copy). A refusal is judged by HTTP status, the English error and an Arabic errorAr. As crm1, record a payment of 10 on ORD-1 (dispatch-action record-payment). Then as fin1, adm1 and mgr1 record 10 each. Read ORD-1.",
+    "success_symptom": "crm1 is refused 403 \"refused: wrong role: payments are finance\" with an Arabic errorAr; fin1, adm1 and mgr1 get 2xx; ORD-1 holds exactly 3 payments. Before the fix: crm1 was let through (a signed-in live session had no roles).",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "2",
+    "description": "[FB3491 section A: A2 reject-order and PUT to LOGGED] As proc1 reject ORD-5; as om1 reject ORD-5; as gadm1 reject ORD-6. Read ORD-3 and send it back with status LOGGED as inv1, then as plan1.",
+    "success_symptom": "proc1 refused 403 \"refused: no permission to cancel / delete\" + Arabic; om1 and gadm1 2xx; inv1 refused 403 \"no permission to roll the order back to Logged ...\" + Arabic; plan1 is not refused by role. Before: procurement and inventory were let through.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "3",
+    "description": "[FB3492 section A: A3 procurement and reception gates] As crm1 then proc1: issue-po-batch on ORD-1. As fac1, ship1, inv1 and adm1: receive-component 1 pc of ORD-1 line part.",
+    "success_symptom": "crm1 refused 403 \"refused: procurement role required\" + Arabic; proc1 passes the role gate; fac1 and ship1 refused 403 \"refused: reception is for inv1\" + Arabic; inv1 and adm1 pass the role gate. Before: everyone passed.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "4",
+    "description": "[FB3493 section A: A4 supplier payment record / allocate] As plan1, fin1 and gadm1 record a supplier payment to Supp One (100 / 100 / 50). As plan1 allocate the fin1 payment to ORD-1.",
+    "success_symptom": "plan1 record refused 403 \"refused: wrong role: payments are finance\" + Arabic; fin1 and gadm1 (admin through a group) 2xx; plan1 allocate refused 403 \"refused: wrong role: allocating payments is finance\" + Arabic. Before: plan1 was let through.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "5",
+    "description": "[FB3494 section A: A5 release-margin] As mgr1 release the margin block of ORD-2; as crm1 then adm1 release ORD-7.",
+    "success_symptom": "mgr1 (management, not admin) 2xx; crm1 refused \"Only management can release a margin block\" + Arabic; adm1 2xx. Before: management was refused on a signed-in live session.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "6",
+    "description": "[FB3495 section A: A6 user with no role] As norole1 and norole2 record a payment of 5 on ORD-1; as norole1 record a supplier payment and toggle acceptance on ORD-8.",
+    "success_symptom": "Every call refused 403 \"Refused: your user <name> has no role assigned, so it may not do this. Ask an admin to assign a role to your user (Settings > Users). Nothing was changed.\" naming the user, Arabic text asks the admin (\"اطلب من المسؤول\"). Before: a no-role user passed every role gate.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "7",
+    "description": "[FB3496 section A: A7 order lock after Technical Review] Read ORD-4 (WAITING_SUPPLIERS), change its line description, save (PUT) as om1, adm1 and plan1.",
+    "success_symptom": "om1 (order_management only) refused 403 \"This order is locked: it has passed Technical Review and can no longer be edited.\" + Arabic; adm1 and plan1 are not locked. Before: the lock did not apply to a signed-in live session.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "8",
+    "description": "[FB3497 section A: A8 group roles and admin never locked out] As gadm0 (no own role, admin group) record 7 on ORD-1 and issue-po-batch; as gfin1 (crm + finance through a group) record 3; as ship1 record 3.",
+    "success_symptom": "gadm0 2xx and passes the gate (not a no-role refusal); gfin1 2xx (group roles count as the screens show them); ship1 refused 403 \"refused: wrong role: payments are finance\". Before: ship1 was let through.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "9",
+    "description": "[FB3498 section B: B1 plain supplier refund] fin1 records a supplier payment of 300 to Supp One. Then plain supplier refunds of 10 (no correctionOf) as plan1, crm1, fin1, mgr1, gadm1 and norole1.",
+    "success_symptom": "plan1 and crm1 refused 403 \"refused: wrong role: supplier refunds are finance\" + Arabic; fin1, mgr1 and gadm1 2xx; norole1 refused with the no-role text. Before: a plain refund had no role gate.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "10",
+    "description": "[FB3499 section B: B2 customer money gate, no role] Customer advance of 20 for Cust A as norole1, norole2, crm1 and ship1.",
+    "success_symptom": "norole1 / norole2 refused 403 with the no-role text + Arabic; crm1 2xx; ship1 refused 403 \"refused: wrong role: a customer advance is for crm / finance / management / admin; ship1 (role shipment) is refused\" + Arabic. Before: the no-role users and ship1 (signed-in) were let through.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "11",
+    "description": "[FB3500 section B: B3 group admin on wallet moves] Wallet transfer general wallet -> ORD-1 (5) as gadm1 and plan1; pay-from-wallet 5 on ORD-1 as gadm1 and crm1; direct payment Cust A -> Supp One (5) as gadm1 and inv1.",
+    "success_symptom": "gadm1 passes the role gate in all three; plan1 refused 403 wallet transfer text + Arabic; crm1 refused 403 \"paying from the customer wallet is for finance / management / admin\" + Arabic; inv1 refused 403 direct payment text + Arabic. Before: gadm1 (own role planning) was refused, plan1 / crm1 / inv1 passed on a signed-in session.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "12",
+    "description": "[FB3501 section B: B4 ledger correction without type] As fin1 add a COST of 50 Company Treasury -> Office Supplies. Correct it (amount 60, same accounts, reason) WITHOUT a type. Correct the correction with type TRANSFER. Correct it as plan1.",
+    "success_symptom": "Cost 2xx; the correction without type 2xx and the new entry is type COST amount 60 (the original type, as the app route keeps it); the TRANSFER correction refused 400; plan1 refused 403 \"ledger entries are reversed or corrected by finance / management / admin\" + Arabic. Before: every correction without a type was refused 400.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "13",
+    "description": "[FB3502 section B: B5 customer merge] POST /api/v1/customers/merge (primary cust1, secondary an unknown id) as norole1, ship1 and gadm1.",
+    "success_symptom": "norole1 refused 403 no-role text; ship1 refused 403 \"refused: wrong role: merging customers is for crm / finance / management / admin\" + Arabic; gadm1 passes the role gate (later refusal for the unknown id is fine). Before: no-role and ship1 were let through.",
+    "points": 1,
+    "record": "status"
+  }
+]
