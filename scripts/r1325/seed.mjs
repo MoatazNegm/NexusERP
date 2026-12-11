@@ -54,6 +54,26 @@ export const seedDb = () => ({
         stockOrd('DH', [line('DH', 0, 10, T, [part('DHC', 'ORDERED', 10, { poNumber: 'SPO-DH', description: 'Stock part DH', receivedQty: 0 }),
             part('DHC', 'ORDERED', 10, { poNumber: 'SPO-DH', description: 'Stock part DH', receivedQty: 4 })])]),
         target('TH1'),
+        // ---- round 2 (validator must-fix): the copy that holds the PO gives the base; the smallest base only when no copy holds a PO
+        // FB3418 a clean stock order DJ (10 on SPO-DJ): a client copy on a NEW line is refused; older data DI: copy of 1 on line 2
+        stock('DJ', 10), target('TJ1'),
+        stockOrd('DI', [line('DI', 0, 10, T, [part('DIC', 'ORDERED', 10, { poNumber: 'SPO-DI', description: 'Stock part DI' })]),
+            line('DI', 1, 1, T, [part('DIC', 'PENDING_OFFER', 1, { description: 'Copy DI' })])]), target('TI1'), target('TI2'), target('TI3'),
+        // FB3419 older data, same line: [copy 3 no PO, real 10 on SPO-DK] (the PO on the bigger copy)
+        stockOrd('DK', [line('DK', 0, 10, T, [part('DKC', 'PENDING_OFFER', 3, { description: 'Copy DK' }), part('DKC', 'ORDERED', 10, { poNumber: 'SPO-DK', description: 'Stock part DK' })])]),
+        target('TK1'), target('TK2'),
+        // FB3420 older data: copy 20 no PO on line 1, real 10 on SPO-DL on line 2 (the PO on the smaller copy)
+        stockOrd('DL', [line('DL', 0, 20, T, [part('DLC', 'PENDING_OFFER', 20, { description: 'Copy DL' })]),
+            line('DL', 1, 10, T, [part('DLC', 'ORDERED', 10, { poNumber: 'SPO-DL', description: 'Stock part DL' })])]), target('TL1'), target('TL2'),
+        // FB3421 older data, no copy holds a PO number: [10, copy 4] both ORDERED without a PO number
+        stockOrd('DO', [line('DO', 0, 10, T, [part('DOC', 'ORDERED', 10, { description: 'Stock part DO' }), part('DOC', 'ORDERED', 4, { description: 'Copy DO' })])]),
+        target('TO1'), target('TO2'),
+        // FB3422 older data, partly received: real 10 on SPO-DQ received 4 (line 1), copy 2 no PO (line 2)
+        stockOrd('DQ', [line('DQ', 0, 10, T, [part('DQC', 'ORDERED', 10, { poNumber: 'SPO-DQ', description: 'Stock part DQ', receivedQty: 4 })]),
+            line('DQ', 1, 2, T, [part('DQC', 'PENDING_OFFER', 2, { description: 'Copy DQ' })])]), target('TQ1'),
+        // FB3423 older data: real 4 of 10 on SPO-DR (6 allocated to TR0), copy 1 no PO on line 2
+        stockOrd('DR', [line('DR', 0, 4, T, [part('DRC', 'ORDERED', 4, { poNumber: 'SPO-DR', description: 'Stock part DR', originalQuantity: 10, allocatedQty: 6 })], { originalQuantity: 10, allocatedQty: 6 }),
+            line('DR', 1, 1, T, [part('DRC', 'PENDING_OFFER', 1, { description: 'Copy DR' })])]), holder('TR0', 'DR', 6), target('TR1'), target('TR2'),
     ],
 });
 const main = () => {

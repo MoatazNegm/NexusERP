@@ -63,7 +63,7 @@ const main = async () => {
       const a = await alloc('TE1', 'DE', 10); console.log(`FB3414 rmcopy ${JSON.stringify(short(rm))} a ${JSON.stringify(short(a))} | ${fig('DE')} linked=${linked('DE')}`);
       ck('FB3414.4 way out: save without the copy: 200 (one DEC left, 10 on SPO-DE); then allocate 10: 200, all 10; linked 10', rm.s === 200 && copies('DE').length === 1 && a.s === 200 && allocPart('TE1')?.quantity === 10 && linked('DE') === 10, { rm: short(rm), a: short(a), l: linked('DE'), f: fig('DE') });
       const b = await alloc('TE3', 'DE2', 10); const c = await alloc('TE4', 'DE2', 1); console.log(`FB3414 DE2 b ${JSON.stringify(short(b))} c ${JSON.stringify(short(c))} | ${fig('DE2')} linked=${linked('DE2')}`);
-      ck('FB3414.5 copy kept (DE2 [real 10, copy 2]): allocate 10 gives 2 (the smallest copy) + remainder 8; allocate 1 more: 400 Nothing left; linked 2', b.s === 200 && allocPart('TE3')?.quantity === 2 && remPart('TE3')?.quantity === 8 && nothingLeft(c) && linked('DE2') === 2, { b: short(b), c: short(c), l: linked('DE2'), f: fig('DE2') }); }
+      ck('FB3414.5 copy kept (DE2 [real 10 on SPO-DE2, copy 2 no PO]): allocate 10 gives all 10 (the copy holding the PO gives the base; round 2), no remainder; allocate 1 more: 400 Nothing left; linked 10', b.s === 200 && allocPart('TE3')?.quantity === 10 && allocPart('TE3')?.poNumber === 'SPO-DE2' && !remPart('TE3') && nothingLeft(c) && linked('DE2') === 10, { b: short(b), c: short(c), l: linked('DE2'), f: fig('DE2') }); }
 
     // ---- FB3415 creating a duplicate on one line is refused on every client route; other orders unchanged
     { const mk = (cs) => ({ id: 'DN', internalOrderNumber: 'DN', customerReferenceNumber: 'STOCK-DN', customerName: 'Internal Stock', orderDate: '2026-11-05T09:00:00.000Z', status: 'LOGGED', currency: 'L.E.', paymentSlaDays: 30,
@@ -104,6 +104,43 @@ const main = async () => {
       ck('FB3417.2 receive 6: 200 (copies received 10 in all); receive 1 more: 400 Left: 0 (EN/AR)', r6.s === 200 && copies('DH').reduce((t, c) => t + (Number(c.receivedQty) || 0), 0) === 10 && r1.s === 400 && /Left: 0\)/.test(String(r1.j.error)) && isAr(r1.j.errorAr), { r6: short(r6), r1: short(r1), rq: copies('DH').map(c => c.receivedQty) });
       const a = await alloc('TH1', 'DH', 3); console.log(`FB3417 a ${JSON.stringify(short(a))} | ${fig('DH')} linked=${linked('DH')}`);
       ck('FB3417.3 allocate 3: 200, 3 allocated, linked 3, every copy shows 3 allocated', a.s === 200 && allocPart('TH1')?.quantity === 3 && linked('DH') === 3 && copies('DH').every(c => Number(c.allocatedQty) === 3), { a: short(a), f: fig('DH') }); }
+    // ======== round 2 (validator must-fix): the copy holding the PO gives the base; a small stray copy never limits it
+    // ---- FB3418 copy of 1 on another line (the validator request): a client line add of it answers 201 as before (a copy on another
+    //      line is not refused); allocate 5 then gives 5; older data DI: allocate 5 gives 5, then 9 gives 5 + 4
+    { const la = await call("POST", "/api/v1/orders/DJ/items", { id: "it-DJ-1", description: "more", quantity: 1, unit: "pcs", pricePerUnit: 1, taxPercent: 14, productionType: "TRADING", components: [{ id: "DJC", description: "copy small", status: "PENDING_OFFER", quantity: 1, supplierId: "s1", unitCost: 5, taxPercent: 14, source: "PROCUREMENT" }] }, "mu_adm");
+      console.log(`FB3418 la ${JSON.stringify(short(la))} | ${fig("DJ")}`);
+      ck("FB3418.1 clean stock order DJ (10 on SPO-DJ): line add of a line holding a copy of DJC with quantity 1: 201, DJ holds DJC twice (lines 1 and 2)", la.s === 201 && copies("DJ").length === 2 && ord("DJ").items.length === 2, { la: short(la), f: fig("DJ") });
+      const aj = await alloc("TJ1", "DJ", 5); console.log(`FB3418 aj ${JSON.stringify(short(aj))} | ${fig("DJ")} linked=${linked("DJ")}`);
+      ck("FB3418.2 DJ allocate 5: 200, all 5 from the real part (SPO-DJ), no procurement remainder, linked 5", aj.s === 200 && allocPart("TJ1")?.quantity === 5 && allocPart("TJ1")?.poNumber === "SPO-DJ" && !remPart("TJ1") && linked("DJ") === 5, { aj: short(aj), f: fig("DJ") });
+      const e = await save('DI', cl(ord('DI').items), 'mu_adm'); ck('FB3418.3 older data DI (copy of 1 on line 2): unchanged save 200, both copies kept', e.s === 200 && copies('DI').length === 2, short(e));
+      const a = await alloc('TI1', 'DI', 5); console.log(`FB3418 a ${JSON.stringify(short(a))} | ${fig('DI')} linked=${linked('DI')}`);
+      ck('FB3418.4 DI allocate 5: 200, all 5 from the real part (SPO-DI), no procurement remainder, linked 5', a.s === 200 && allocPart('TI1')?.quantity === 5 && allocPart('TI1')?.poNumber === 'SPO-DI' && !remPart('TI1') && linked('DI') === 5, { a: short(a), f: fig('DI') });
+      const b = await alloc('TI2', 'DI', 9); const c = await alloc('TI3', 'DI', 1); console.log(`FB3418 b ${JSON.stringify(short(b))} c ${JSON.stringify(short(c))} | ${fig('DI')} linked=${linked('DI')}`);
+      ck('FB3418.5 DI allocate 9: 200, 5 + remainder 4; allocate 1 more: 400 Nothing left (EN/AR); linked 10 of 10', b.s === 200 && allocPart('TI2')?.quantity === 5 && remPart('TI2')?.quantity === 4 && nothingLeft(c) && linked('DI') === 10, { b: short(b), c: short(c), l: linked('DI') }); }
+    // ---- FB3419 older data same line [copy 3 no PO, real 10 on SPO-DK]: allocate 10 gives 10
+    { const a = await alloc('TK1', 'DK', 10); const c = await alloc('TK2', 'DK', 1); console.log(`FB3419 a ${JSON.stringify(short(a))} c ${JSON.stringify(short(c))} | ${fig('DK')} linked=${linked('DK')}`);
+      ck('FB3419.1 DK allocate 10: 200, all 10 (from SPO-DK), no remainder; allocate 1 more: 400 Nothing left; linked 10', a.s === 200 && allocPart('TK1')?.quantity === 10 && allocPart('TK1')?.poNumber === 'SPO-DK' && !remPart('TK1') && nothingLeft(c) && linked('DK') === 10, { a: short(a), c: short(c), l: linked('DK') }); }
+    // ---- FB3420 older data [copy 20 no PO on line 1, real 10 on SPO-DL on line 2]: never more than the PO's 10
+    { const a = await alloc('TL1', 'DL', 15); const c = await alloc('TL2', 'DL', 1); console.log(`FB3420 a ${JSON.stringify(short(a))} c ${JSON.stringify(short(c))} | ${fig('DL')} linked=${linked('DL')}`);
+      ck('FB3420.1 DL allocate 15: 200, 10 (SPO-DL) + remainder 5; allocate 1 more: 400 Nothing left; linked 10', a.s === 200 && allocPart('TL1')?.quantity === 10 && allocPart('TL1')?.poNumber === 'SPO-DL' && remPart('TL1')?.quantity === 5 && nothingLeft(c) && linked('DL') === 10, { a: short(a), c: short(c), l: linked('DL') }); }
+    // ---- FB3421 older data, no copy holds a PO number [10, copy 4]: the smallest base (4) stays the limit
+    { const a = await alloc('TO1', 'DO', 10); const c = await alloc('TO2', 'DO', 1); console.log(`FB3421 a ${JSON.stringify(short(a))} c ${JSON.stringify(short(c))} | ${fig('DO')} linked=${linked('DO')}`);
+      ck('FB3421.1 DO allocate 10: 200, 4 + remainder 6; allocate 1 more: 400 Nothing left; linked 4', a.s === 200 && allocPart('TO1')?.quantity === 4 && remPart('TO1')?.quantity === 6 && nothingLeft(c) && linked('DO') === 4, { a: short(a), c: short(c), l: linked('DO') }); }
+    // ---- FB3422 older data, partly received [real 10 on SPO-DQ received 4, copy 2 on line 2]
+    { const inv0 = JSON.stringify(sbDb().inventory || []);
+      const r7 = await disp('DQ', 'receive-component', { itemId: 'it-DQ-0', compId: 'DQC', qty: 7 });
+      ck('FB3422.1 receive 7 on the real part: 400 "Cannot receive more than ordered (Left: 6)" with an Arabic text; inventory unchanged', r7.s === 400 && /^Cannot receive more than ordered \(Left: 6\)/.test(String(r7.j.error)) && isAr(r7.j.errorAr) && JSON.stringify(sbDb().inventory || []) === inv0, short(r7));
+      const r6 = await disp('DQ', 'receive-component', { itemId: 'it-DQ-0', compId: 'DQC', qty: 6 }); const r1 = await disp('DQ', 'receive-component', { itemId: 'it-DQ-1', compId: 'DQC', qty: 1 });
+      console.log(`FB3422 r6 ${JSON.stringify(short(r6))} r1 ${JSON.stringify(short(r1))} | rq ${copies('DQ').map(c => c.receivedQty)}`);
+      ck('FB3422.2 receive 6: 200 (10 received of 10); receive 1 on the copy line: 400 Left: 0 (EN/AR)', r6.s === 200 && copies('DQ').reduce((t, c) => t + (Number(c.receivedQty) || 0), 0) === 10 && r1.s === 400 && /Left: 0\)/.test(String(r1.j.error)) && isAr(r1.j.errorAr), { r6: short(r6), r1: short(r1) });
+      const a = await alloc('TQ1', 'DQ', 10); console.log(`FB3422 a ${JSON.stringify(short(a))} | ${fig('DQ')} linked=${linked('DQ')}`);
+      ck('FB3422.3 allocate 10: 200, all 10 received units allocated, no remainder, linked 10', a.s === 200 && allocPart('TQ1')?.quantity === 10 && !remPart('TQ1') && linked('DQ') === 10, { a: short(a), f: fig('DQ') }); }
+    // ---- FB3423 older data [real 4 of 10 on SPO-DR with 6 allocated to TR0, copy 1 on line 2]: a removal gives the 6 back to the PO part
+    { const r = await disp('TR0', 'remove-component', { itemId: 'it-TR0-0', compId: 'TR0A' }); const real = () => copies('DR').find(c => c.poNumber === 'SPO-DR');
+      console.log(`FB3423 rm ${JSON.stringify(short(r))} | ${fig('DR')} linked=${linked('DR')}`);
+      ck('FB3423.1 remove TR0 allocation: 200; linked 0; the real part back to 10 ORDERED with nothing allocated', r.s === 200 && linked('DR') === 0 && real()?.quantity === 10 && !(Number(real()?.allocatedQty) > 0) && real()?.status === 'ORDERED', { r: short(r), f: fig('DR') });
+      const a = await alloc('TR1', 'DR', 10); const c = await alloc('TR2', 'DR', 1); console.log(`FB3423 a ${JSON.stringify(short(a))} c ${JSON.stringify(short(c))} | ${fig('DR')} linked=${linked('DR')}`);
+      ck('FB3423.2 allocate 10: 200, all 10 (SPO-DR), no remainder; allocate 1 more: 400 Nothing left; linked 10', a.s === 200 && allocPart('TR1')?.quantity === 10 && allocPart('TR1')?.poNumber === 'SPO-DR' && !remPart('TR1') && nothingLeft(c) && linked('DR') === 10, { a: short(a), c: short(c), l: linked('DR') }); }
     console.log(`SBEND orders=${sbDb().orders.length}`);
     done();
 };
