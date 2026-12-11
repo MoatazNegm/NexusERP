@@ -9,7 +9,7 @@ import { LanguageToggle } from './LanguageToggle';
 
 type InventoryTab = 'inventory' | 'reception' | 'hub' | 'dispatch';
 type InventorySubTab = 'component-stock' | 'product-stock' | 'total-stock';
-type StockMetricFilter = 'total' | 'linked' | 'reserved' | 'stocked';
+type StockMetricFilter = 'total' | 'linked' | 'reserved' | 'stocked' | 'free';
 
 interface ConfirmState {
   type: 'material' | 'hub' | 'dispatch';
@@ -1135,10 +1135,12 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
     let poLinkedVal = 0;
     let reservedVal = 0;
     let stockedVal = 0;
+    let freeVal = 0;
     let totalCount = 0;
     let poLinkedCount = 0;
     let reservedCount = 0;
     let stockedCount = 0;
+    let freeCount = 0;
 
     componentStockItems.forEach(item => {
       const qty = Number(item.quantityInStock) || 0;
@@ -1149,6 +1151,13 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
 
       totalVal += itemVal;
       totalCount++;
+
+      // Free Warehouse Stock: on hand and not reserved for a PO
+      const freeQty = qty - rsrv;
+      if (freeQty > 0) {
+        freeVal += freeQty * cost;
+        freeCount++;
+      }
 
       if (rsrv > 0) {
         reservedVal += itemRsrv;
@@ -1164,7 +1173,7 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
       }
     });
 
-    return { totalVal, poLinkedVal, reservedVal, stockedVal, totalCount, poLinkedCount, reservedCount, stockedCount };
+    return { totalVal, poLinkedVal, reservedVal, stockedVal, freeVal, totalCount, poLinkedCount, reservedCount, stockedCount, freeCount };
   }, [componentStockItems, allOrders]);
 
   const productMetrics = useMemo(() => {
@@ -1172,10 +1181,12 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
     let poLinkedVal = 0;
     let reservedVal = 0;
     let stockedVal = 0;
+    let freeVal = 0;
     let totalCount = 0;
     let poLinkedCount = 0;
     let reservedCount = 0;
     let stockedCount = 0;
+    let freeCount = 0;
 
     hubStorageItems.forEach(p => {
       const qty = p.hubQty || 0;
@@ -1193,10 +1204,15 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
       } else {
         stockedVal += itemVal;
         stockedCount++;
+        // Free Warehouse Stock: hub product not reserved for any PO
+        if (qty > 0) {
+          freeVal += itemVal;
+          freeCount++;
+        }
       }
     });
 
-    return { totalVal, poLinkedVal, reservedVal, stockedVal, totalCount, poLinkedCount, reservedCount, stockedCount };
+    return { totalVal, poLinkedVal, reservedVal, stockedVal, freeVal, totalCount, poLinkedCount, reservedCount, stockedCount, freeCount };
   }, [hubStorageItems]);
 
   const totalStockMetrics = useMemo(() => {
@@ -1205,10 +1221,12 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
       poLinkedVal: componentMetrics.poLinkedVal + productMetrics.poLinkedVal,
       reservedVal: componentMetrics.reservedVal + productMetrics.reservedVal,
       stockedVal: componentMetrics.stockedVal + productMetrics.stockedVal,
+      freeVal: componentMetrics.freeVal + productMetrics.freeVal,
       totalCount: componentMetrics.totalCount + productMetrics.totalCount,
       poLinkedCount: componentMetrics.poLinkedCount + productMetrics.poLinkedCount,
       reservedCount: componentMetrics.reservedCount + productMetrics.reservedCount,
       stockedCount: componentMetrics.stockedCount + productMetrics.stockedCount,
+      freeCount: componentMetrics.freeCount + productMetrics.freeCount,
     };
   }, [componentMetrics, productMetrics]);
 
@@ -1226,6 +1244,8 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
       list = list.filter(i => (Number(i.quantityReserved) || 0) > 0);
     } else if (stockMetricFilter === 'stocked') {
       list = list.filter(i => !isComponentPoLinked(i, allOrders));
+    } else if (stockMetricFilter === 'free') {
+      list = list.filter(i => (Number(i.quantityInStock) || 0) - (Number(i.quantityReserved) || 0) > 0);
     }
 
     const q = searchQuery.toLowerCase().trim();
@@ -1261,6 +1281,8 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
       list = list.filter(p => isProductPoLinked(p.order) && (p.hubQty || 0) > 0);
     } else if (stockMetricFilter === 'stocked') {
       list = list.filter(p => !isProductPoLinked(p.order));
+    } else if (stockMetricFilter === 'free') {
+      list = list.filter(p => !isProductPoLinked(p.order) && (p.hubQty || 0) > 0);
     }
 
     const q = searchQuery.toLowerCase().trim();
@@ -1294,6 +1316,8 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
       list = list.filter(r => (r.quantityReserved || 0) > 0);
     } else if (stockMetricFilter === 'stocked') {
       list = list.filter(r => !r.isPoLinked);
+    } else if (stockMetricFilter === 'free') {
+      list = list.filter(r => (r.quantityInStock || 0) - (r.quantityReserved || 0) > 0);
     }
 
     const q = searchQuery.toLowerCase().trim();
@@ -1573,7 +1597,7 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
           </div>
 
           {/* 4 Universal Value Metrics for the Active Tab */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 p-6 bg-slate-50/70 border-b border-slate-100">
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-4 p-6 bg-slate-50/70 border-b border-slate-100">
             {/* 1. Total Value */}
             <div
               role="button"
@@ -1765,6 +1789,55 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
                 <div className="text-[8px] font-bold text-emerald-400 truncate mt-0.5">{t('inventory.metrics.stockedValueHint')}</div>
               </div>
             </div>
+
+            {/* 5. Free Warehouse Stock (on hand, not reserved for a PO) */}
+            <div
+              role="button"
+              data-testid="free-stock-card"
+              tabIndex={0}
+              onClick={() => setStockMetricFilter('free')}
+              onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setStockMetricFilter('free'); } }}
+              title={stockMetricFilter === 'free' ? (isAr ? 'القائمة المعروضة حالياً: المخزون الحر بالمستودع' : 'Currently displaying: Free Warehouse Stock') : (isAr ? 'انقر لعرض المخزون الحر بالمستودع' : 'Click to display Free Warehouse Stock')}
+              className={`p-4 rounded-2xl cursor-pointer transition-all duration-200 select-none relative overflow-hidden flex flex-col justify-between gap-3 ${
+                stockMetricFilter === 'free'
+                  ? 'bg-teal-50/70 border-2 border-teal-600 shadow-md ring-4 ring-teal-500/20 -translate-y-0.5'
+                  : 'bg-white border border-slate-200 shadow-xs hover:border-teal-400 hover:shadow-sm hover:-translate-y-0.5 opacity-85 hover:opacity-100'
+              }`}
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex items-center gap-3">
+                  <div className={`w-11 h-11 rounded-xl flex items-center justify-center text-lg shrink-0 transition-all ${
+                    stockMetricFilter === 'free' ? 'bg-teal-600 text-white shadow-xs' : 'bg-teal-50 text-teal-600'
+                  }`}>
+                    <i className="fa-solid fa-warehouse"></i>
+                  </div>
+                  <div>
+                    <div data-testid="free-stock-card-title" className="text-[9px] font-black uppercase tracking-wider text-teal-700">{t('inventory.metrics.freeStock')}</div>
+                    <span className="inline-flex items-center gap-1 text-[8px] font-black text-teal-500 uppercase tracking-widest">
+                      {t('inventory.metrics.itemsCount', { count: activeMetrics.freeCount })}
+                    </span>
+                  </div>
+                </div>
+                {stockMetricFilter === 'free' ? (
+                  <span className="px-2 py-0.5 rounded-full text-[8px] font-black uppercase tracking-wider bg-teal-600 text-white flex items-center gap-1 shadow-2xs shrink-0">
+                    <i className="fa-solid fa-circle-check text-[7px]"></i>
+                    <span>{t('inventory.metrics.activePill')}</span>
+                  </span>
+                ) : (
+                  <span className="text-[8px] font-bold text-slate-400 opacity-60 flex items-center gap-1 shrink-0">
+                    <i className="fa-solid fa-arrow-pointer text-[7px]"></i>
+                    <span className="hidden sm:inline">{isAr ? 'عرض' : 'Filter'}</span>
+                  </span>
+                )}
+              </div>
+
+              <div>
+                <div data-testid="free-stock-value" className={`text-base font-black font-mono truncate ${stockMetricFilter === 'free' ? 'text-teal-950' : 'text-teal-900'}`}>
+                  {isAr ? '' : 'L.E. '}{activeMetrics.freeVal.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}{isAr ? ' ج.م.' : ''}
+                </div>
+                <div className="text-[8px] font-bold text-teal-400 truncate mt-0.5">{t('inventory.metrics.freeStockHint')}</div>
+              </div>
+            </div>
           </div>
 
           {/* Active Filter Indicator & Context Strip */}
@@ -1778,18 +1851,21 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
                 stockMetricFilter === 'total' ? 'bg-blue-100 text-blue-800 border border-blue-200' :
                 stockMetricFilter === 'linked' ? 'bg-indigo-100 text-indigo-800 border border-indigo-200' :
                 stockMetricFilter === 'reserved' ? 'bg-amber-100 text-amber-800 border border-amber-200' :
+                stockMetricFilter === 'free' ? 'bg-teal-100 text-teal-800 border border-teal-200' :
                 'bg-emerald-100 text-emerald-800 border border-emerald-200'
               }`}>
                 <i className={`fa-solid ${
                   stockMetricFilter === 'total' ? 'fa-vault' :
                   stockMetricFilter === 'linked' ? 'fa-link' :
                   stockMetricFilter === 'reserved' ? 'fa-lock' :
+                  stockMetricFilter === 'free' ? 'fa-warehouse' :
                   'fa-boxes-stacked'
                 } text-[8px]`}></i>
                 {stockMetricFilter === 'total' && t('inventory.metrics.allStockItems')}
                 {stockMetricFilter === 'linked' && t('inventory.metrics.poLinkedItems')}
                 {stockMetricFilter === 'reserved' && t('inventory.metrics.reservedItems')}
                 {stockMetricFilter === 'stocked' && t('inventory.metrics.stockedItems')}
+                {stockMetricFilter === 'free' && t('inventory.metrics.freeStockItems')}
               </span>
               <span className="text-[9px] font-bold text-slate-400">
                 ({t('inventory.metrics.itemsShown', {
