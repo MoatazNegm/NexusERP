@@ -232,9 +232,11 @@ export const CnpTagChips: React.FC<{ tags: { kind: string; id: string; name: str
       {tags.map(t => (
         <span key={t.id} data-testid={testId} data-kind={t.kind} data-id={t.id} data-source={t.source || 'manual'} data-locked={t.source && t.source !== 'manual' ? 'true' : 'false'}
           title={`${dimKindLabel(t.kind, isAr)} - ${src(t.source)}`}
-          className={`inline-block whitespace-nowrap px-2 py-0.5 rounded text-[9px] font-bold border ${t.source === 'auto' ? 'bg-slate-100 text-slate-700 border-slate-300' : t.source === 'derived' ? 'bg-white text-slate-500 border-dashed border-slate-300 italic' : 'bg-indigo-50 text-indigo-700 border-indigo-100'}`}>
+          className={`relative inline-block whitespace-nowrap px-2 py-0.5 rounded text-[9px] font-bold border ${t.source === 'auto' ? 'bg-slate-100 text-slate-700 border-slate-300' : t.source === 'derived' ? 'bg-white text-slate-500 border-dashed border-slate-300 italic' : 'bg-indigo-50 text-indigo-700 border-indigo-100'}`}>
           {t.source && t.source !== 'manual' ? <i className="fa-solid fa-lock text-[8px] me-1" aria-hidden="true" /> : null}
           <span className="opacity-70">{dimKindLabel(t.kind, isAr)}:</span> {t.name}{showAmounts && t.amount !== undefined ? ` ${fmtLE(t.amount)}` : ''}
+          {/* round 2: 'relative' on the chip keeps this screen-reader text (absolute, 1 px) inside the chip, so it never widens a
+              scrolling table (at 390 px the Ledger page scrolled sideways) */}
           <span className="sr-only"> ({src(t.source)})</span>
         </span>
       ))}
