@@ -18,11 +18,16 @@ if (process.argv[2] === 'cmp') {
   if (mode === 'same') {
     const diff = KINDS.map((k) => k || 'R47').filter((k) => JSON.stringify(A.pos[k]) !== JSON.stringify(B.pos[k]));
     ck(`${label} b: the CnP positions of the 11 views (no kind + 10 kinds) are equal`, diff.length === 0, diff.map((k) => [k, A.pos[k], B.pos[k]]));
+    ck(`${label} b2: the default view as it opens (Unallocated included) is equal`, JSON.stringify(A.def) === JSON.stringify(B.def), [A.def, B.def]);
   } else {
     const st = Object.entries(B.status).filter(([k, s]) => k !== 'tags' && k !== 'treasury' && s !== 200);   // ledger-tags is new in release 2
     ck(`${label} b: the older version answers every CnP view (200) on the newer data`, st.length === 0, st);
-    const r47A = A.pos.R47, r47B = B.pos.R47;
-    ck(`${label} c: the default "CnP accounts" view: release 2 lists only CnP accounts / orders / projects / wallets; the older version (release 1) also lists the lines of the new kinds there as extra rows: ${JSON.stringify(r47B.rows.filter((r) => !r47A.rows.some((x) => x.id === r.id)).map((r) => r.id))} (display only)`,
+    const r47A = A.pos.R47, r47B = B.pos.R47, dA = A.def, dB = B.def;
+    const adds = (d) => d && d.unal && d.totals && r2(d.rows.reduce((t, r) => t + r.i, 0) + d.unal.i) === d.totals.i && r2(d.rows.reduce((t, r) => t + r.e, 0) + d.unal.e) === d.totals.e;
+    ck(`${label} c: the default "CnP accounts" view as it opens (disabled accounts hidden) lists the same rows on both versions; the older version shows a different Unallocated (newer ${dA && JSON.stringify(dA.unal)}, older ${dB && JSON.stringify(dB.unal)}), so there rows + Unallocated no longer add up to the totals (${dA && JSON.stringify(dA.totals)}, the same on both); on the newer version they do. No money effect`,
+      dA && dB && JSON.stringify(dA.rows) === JSON.stringify(dB.rows) && JSON.stringify(dA.totals) === JSON.stringify(dB.totals) && JSON.stringify(dA.unal) !== JSON.stringify(dB.unal) && adds(dA) && !adds(dB), [dA, dB]);
+    const extra = r47B.rows.filter((r) => !r47A.rows.some((x) => x.id === r.id)).map((r) => r.id);
+    ck(`${label} c2: with disabled accounts shown (includeInactive=1) the older version also lists the lines of the new kinds as rows: ${JSON.stringify(extra)}; the newer lists only CnP accounts / orders / projects / wallets (display only)`,
       r47A.rows.every((r) => !/^(CUSTOMER|SUPPLIER|USER|TAX|MONEY|LEDGER):/.test(r.id)), [r47A, r47B]);
     const same = ['CUSTOMER', 'SUPPLIER', 'USER', 'TAX', 'MONEY', 'LEDGER', 'ORDER', 'PROJECT', 'CUSTOM'].filter((k) => JSON.stringify(A.pos[k]) === JSON.stringify(B.pos[k]));
     ck(`${label} d: the per-kind views of the older version show the same figures for: ${same.join(', ')}`, same.length >= 6, same);
@@ -67,6 +72,11 @@ for (const k of KINDS) {
   out.status[k || 'R47'] = p.s;
   out.pos[k || 'R47'] = { rows: ((p.j && p.j.rows) || []).filter((r) => r2(r.income) || r2(r.expense)).map((r) => ({ id: r.cnpId, i: r2(r.income), e: r2(r.expense), n: r.count })).sort((a, b) => a.id.localeCompare(b.id)), totals: p.j && p.j.totals ? { i: r2(p.j.totals.income), e: r2(p.j.totals.expense) } : null };
 }
+// round 2: the default "CnP accounts" view as the tab opens it (disabled accounts hidden), with its Unallocated row
+{ const pd = await call('GET', '/api/v1/finance/cnp/positions?from=2026-01-01&to=2026-12-31');
+  const j = pd.j || {};
+  out.def = { rows: (j.rows || []).filter((r) => r2(r.income) || r2(r.expense)).map((r) => ({ id: r.cnpId, i: r2(r.income), e: r2(r.expense), n: r.count })).sort((a, b) => a.id.localeCompare(b.id)),
+    unal: j.unallocated ? { i: r2(j.unallocated.income), e: r2(j.unallocated.expense), n: j.unallocated.count } : null, totals: j.totals ? { i: r2(j.totals.income), e: r2(j.totals.expense) } : null }; }
 const tg = await call('GET', '/api/v1/finance/cnp/ledger-tags');
 out.status.tags = tg.s; out.tags = tg.s === 200 ? Object.keys(tg.j.rows).length : 0;
 if (process.env.EDIT === '1') {

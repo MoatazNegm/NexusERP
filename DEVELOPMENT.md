@@ -2566,8 +2566,8 @@ view (only as the CnP "Wallets" kind).
   (R48-D1, the server rule since release 1) with its own rounding rest. Money transfers / direct payments still carry no CnP (D7).
 - **Customer / supplier entries.** The order / project / wallet picks still decide where the money goes (`planPartyDestination`,
   unchanged). Lines of the other kinds are analysis only: the preview returns them as `extraLines` (with `autoTags`,
-  `lockedKinds`), and the booking spreads them over the booked parts with the same percent per part, the last part taking the rest
-  (`spreadLinesOverParts`). Same money, same parts, same order payments as without them (FB3392).
+  `lockedKinds`), and the booking spreads them over the booked parts with the same percent per part (`spreadLinesOverParts`;
+  round 2: exact to the cent by largest remainder, a kind never above 100 % of a part; unit check `scripts/cnp-r48/spread-unit.mjs`). Same money, same parts, same order payments as without them (FB3392).
 - **Edit CnP (`PUT /api/v1/finance/cnp/entries/:id`)** is now also allowed on the rows of a customer / supplier entry (the R47
   refusal is gone): its order / project / wallet lines and its automatic tags stay as they are; only lines of unlocked kinds change.
   Opening rows, voids, transfers and direct payments stay refused.
@@ -2586,13 +2586,33 @@ view (only as the CnP "Wallets" kind).
   except the rounding rest and the limit are per kind (an order line next to CnP account lines is its own 100 %).
 - **Old data / rollback (FB3398, `scripts/cnp-r48/compat.mjs`).** Data older than R48 and data written by v1.0001322 read the same
   on v1.0001322 and v1.0001323 (money, operations log and all 11 CnP views equal). Rollback: v1.0001322 answers every view on data
-  written by v1.0001323 and its per-kind views match; its default "CnP accounts" view also lists the new-kind lines (e.g.
-  CUSTOMER:cu1, USER:ali) as extra rows there (display only, no money). Edit CnP on v1.0001322 rows works and moves no money.
+  written by v1.0001323 and its per-kind views match. Its default "CnP accounts" view as the tab opens it (disabled accounts
+  hidden) lists the SAME rows; what differs is its Unallocated row (compat data: v1.0001323 income 1,160.00 / expense 1,370.00,
+  6 entries; v1.0001322 360.00 / 430.00, 4 entries), so on v1.0001322 rows + Unallocated no longer add up to the totals
+  (2,300.00 / 1,620.00, the same on both). Only with disabled accounts shown (includeInactive=1) does v1.0001322 also list the
+  new-kind lines (CUSTOMER:cu1, SUPPLIER:su1, SUPPLIER:su2, TAX:SETTLEMENT, USER:ali) as rows. Display only: a rollback shows a
+  different Unallocated in the default view and moves no money. Edit CnP on v1.0001322 rows works and moves no money.
+- **Round 2 (validator of v1.0001323; runners `scripts/cnp-r48/r2.mjs`, `scripts/cnp-harness/r2ledger.py`, sheets FB3390 / FB3395
+  sections R2-1 .. R2-4).**
+  - *Correct (`POST /api/v1/ledger/:id/correct`)* resolves CnP lines with `cnpValueAccountList` (shared/cnp.js; the same as Edit
+    CnP): an entry whose lines name a customer, supplier, user, tax, ledger account or cash box is corrected with its lines
+    re-scaled (before: refused "the CnP account CUSTOMER:cu2 does not exist", also from the screen's Correct, which sends no CnP).
+    Lines sent with a correction follow R48-D2 on the corrected entry (own automatic value dropped, another value of a fixed kind
+    refused 400 EN / AR, nothing written). Reverse copies the lines as before.
+  - *Ledger tags of the remaining row kinds.* The Ledger list counts a row the server's ledger-tags name: a supplier refund booked
+    by Add entry (event `sp_` with its ledger row) shows its chips and Edit CnP; a voided Receive Payment row (`vpay_`) shows its
+    chips and nature; the void row of that payment (DEDUCTION, `voidOfPayment`) carries the mirrored tags of the void event
+    (`void_<order>_<i>`, matched by order, amount and time within 60 s, as the row has no link to its payment; `voidg_` refund rows
+    by their `ledgerId`). Both voided rows show Edit CnP disabled with the reason (EN / AR); the PUT refuses them. Not covered:
+    a supplier refund recorded from the Suppliers screen without CnP has no link to its ledger row (its tags stay under
+    `supp_<id>`, its Ledger row shows none, as in R47).
+  - *Phone width.* The chip of `CnpTagChips` is `relative`, so its screen-reader text "(from the document)" stays inside the chip;
+    before, at 390 px the Ledger page scrolled sideways (1,318 px English, 623 px Arabic).
 - **Speed (FB3397, `scripts/cnp-r48/perf.mjs`, 24,000 events: 20,000 ledger rows + 4,000 order payments, made-up).** Positions:
   default view first 673 ms / best 607 ms, each kind about 470 ms; ledger-tags first 715 ms / best 679 ms;
   in-process operations log 109 ms + tags of all events 130 ms. All under the 1 s target. Risk: the ledger-tags answer
-  is about 13 MB for 24,000 rows (the Ledger already loads every row); a date-range filter on that route is the next
-  step if a company grows past that.
+  is about 13 MB for 24,000 rows (the Ledger already loads every row). Round 2: the route takes from / to / tz (the Ledger
+  sends its date range, one day more on each side) and `compact=1` (each item once: `{ items, index }`), which the Ledger uses.
 - **Checks.** API `scripts/cnp-r48/wpd.mjs` (FB3390, 30 checks); popup and Edit window `scripts/cnp-harness/wpd.py` (bundle
   `entry-wpd.tsx` to `bundle-wpd.js` as for `entry.tsx`; FB3395 steps 1-9); Ledger list of the built app
   `WITH_DIST=1 ... run-private.sh <port> scripts/cnp-harness/wpdledger.py` (needs `vite build`; FB3395 steps 10-17). R47 sheet
