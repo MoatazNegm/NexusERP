@@ -1026,6 +1026,10 @@ export const cnpDimensionEntries = (db, opts = {}) => {
 // R48 release 2 (WP-D): the kinds R47 knew (the no-kind "CnP accounts" view counts only these); every other kind is R48 analysis
 export const R47_LINE_KINDS = ['CUSTOM', 'ORDER', 'PROJECT', 'WALLET'];
 export const R48_ONLY_KINDS = ['CUSTOMER', 'SUPPLIER', 'MONEY', 'LEDGER', 'TAX', 'USER'];
+// R48 release 2 round 2: every value a stored CnP line may name (CnP accounts, orders, projects, wallets AND the values of the new
+// kinds: customers, suppliers, cash boxes / banks, ledger accounts, tax, users), disabled ones included so a refusal names them.
+// The one resolver of Edit CnP and of Reverse / Correct (server.js), so a line accepted on an entry is accepted again there.
+export const cnpValueAccountList = (db, opts = {}) => [...cnpAccountList(db, { ...opts, includeInactive: true }), ...R48_ONLY_KINDS.flatMap((k) => dimensionValues(db, k, { includeInactive: true }))];
 // The automatic tags of an entry PLANNED in Ledger > Add entry (before it is written), from its payer and receiver: the cash box /
 // bank, the ledger account or system user, the customer or supplier. They are what the server stamps when the entry is written
 // (cnpAutoOfRow), so their kinds are locked for manual lines (R48-D2). A customer / supplier entry (A1 / A2) also fixes the order,

@@ -45,7 +45,7 @@ import multer from 'multer';
 import { isMarginBreach } from './shared/margin.js';
 import { registerAccountMoveGuards } from './shared/accountMovesRoutes.js'; // R46: money moves between accounts
 import { registerCnpRoutes } from './shared/cnpRoutes.js'; // R47: CnP (Cost & Profit) accounts
-import { cnpOfEntry, cnpAccountList, normalizeCnpLines, cnpAutoOfRow, cnpAutoOfSupplierRecord, cnpAutoCopyOf } from './shared/cnp.js'; // R47: reverse / correct carry the CnP; R48: automatic analysis tags
+import { cnpOfEntry, cnpAccountList, normalizeCnpLines, cnpAutoOfRow, cnpAutoOfSupplierRecord, cnpAutoCopyOf, cnpValueAccountList, lockedKindsOf, kindOfValueId, DIMENSION_LABELS } from './shared/cnp.js'; // R47: reverse / correct carry the CnP; R48: automatic analysis tags
 import { poDueLE } from './shared/accountMoves.js'; // R47 A2: what a PO still owes (party entry order fill)
 import { ORDER_CANCEL_ROLES, ROLLBACK_TO_LOGGED_DENIED, rollbackToLoggedStateRefusal, rollbackToLoggedPoRefusal, poPartsDropRefusal, dupPartLinkRefusal, poPartTermsRefusal, allocPartClientRefusal, isRealStockAllocation, allocPartActionRefusal, rfpAwardStateRefusal, issuedPoPartsOf } from './shared/orderPermissions.js';
 import { mergeBackgroundChanges } from './shared/backgroundMerge.js';
@@ -8220,8 +8220,32 @@ app.post('/api/v1/ledger/:id/correct', (req, res) => {
             const origC = cnpOfEntry(pc.orig, new Map((db.orders || []).map(o => [o.id, o])));
             if (pc.orig.cnpVersion !== 1 && !req.cnpCorrect) return null;
             const newAmt = Math.round(Number(n.amount) * 100) / 100;
-            const accts = cnpAccountList(db, { includeInactive: true, supplierIdsOf: (o) => cnpSupplierIdsOf(db, o) });
-            const raw = req.cnpCorrect && req.cnpCorrect.cnp !== undefined ? req.cnpCorrect.cnp : origC.lines.map(l => ({ cnpId: l.cnpId, pct: Math.round(Number(l.pct) * 100) / 100 })).filter(l => l.pct > 0);
+            // R48 release 2 round 2: the same resolver as Edit CnP (shared/cnp.js cnpValueAccountList): lines of every analysis kind
+            // (customers, suppliers, cash boxes / banks, ledger accounts, tax, users) are carried and accepted, not only the R47 kinds
+            const accts = cnpValueAccountList(db, { supplierIdsOf: (o) => cnpSupplierIdsOf(db, o) });
+            const sentR48 = req.cnpCorrect && req.cnpCorrect.cnp !== undefined;
+            let raw = sentR48 ? req.cnpCorrect.cnp : origC.lines.map(l => ({ cnpId: l.cnpId, pct: Math.round(Number(l.pct) * 100) / 100 })).filter(l => l.pct > 0);
+            // R48-D2 on the corrected entry: the kinds its document fixes (cash box / bank, ledger account or user, customer / supplier:
+            // the corrected row's own automatic tags) are filled automatically; a sent line of such a kind is accepted only as that
+            // same value (not stored twice), another value is refused, as in Add entry and Edit CnP. Carried lines stay as they were.
+            if (Array.isArray(raw) && raw.length) {
+                const probe = { id: 'probe', type: n.type, amount: newAmt, fromAccount: n.fromAccount, toAccount: n.toAccount, ...(n.category !== undefined && n.category !== null && n.category !== '' ? { category: n.category } : {}),
+                    ...(maCorrR39 ? { moneyAccount: maCorrR39.id } : (origMaR39 && origMaR39.active !== false ? { moneyAccount: origMaR39.id } : {})), ...(pc.orig.payer ? { payer: pc.orig.payer } : {}), ...(pc.orig.receiver ? { receiver: pc.orig.receiver } : {}) };
+                cnpAutoStamp(db, probe);
+                const lk = lockedKindsOf(db, probe);
+                const keep = [];
+                for (const l of raw) {
+                    const k = l && typeof l === 'object' ? kindOfValueId(String(l.cnpId || '')) : '';
+                    if (!k || !lk.locked.has(k)) { keep.push(l); continue; }
+                    if (lk.tags.some(x => x.id === String(l.cnpId) && x.source !== 'manual')) continue; // the corrected entry's own automatic value
+                    if (!sentR48) { keep.push(l); continue; }
+                    const lb = DIMENSION_LABELS[k] || { en: k, ar: k };
+                    const fact = lk.tags.filter(x => x.kind === k && x.source !== 'manual').map(x => x.name || x.id).join(', ');
+                    return { refusal: { en: `Refused: the ${lb.en} of this entry comes from its document (${fact}) and is filled automatically (100 %). Remove that line or pick a value of another kind. Nothing was corrected.`,
+                        ar: `مرفوض: ${lb.ar} في هذا القيد يأتي من مستنده (${fact}) ويُملأ تلقائياً (100 %). احذف هذا البند أو اختر قيمة من نوع آخر. لم يُصحَّح شيء.` } };
+                }
+                raw = keep;
+            }
             // fix1: disabled accounts stay in the list, so a disabled account sent with the correction is refused by its name
             const nl = normalizeCnpLines(raw, newAmt, accts);
             if (!nl.ok) return { refusal: nl.refusal };

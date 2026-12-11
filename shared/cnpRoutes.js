@@ -14,7 +14,7 @@
 import { cnpAccountList, cnpNameRefusal, normalizeCnpLines, planEntry, planPartyDestination, partySideOf, partyStoredLabel,
   cnpOfEntry, computeCnpPositions, cnpEntriesOf, USER_LABEL_PREFIX,
   DIMENSION_KINDS, DIMENSION_LABELS, allDimensionValues, dimensionValues, kindOfValueId, isDimensionKind, computeCnpDimension, cnpDimensionEntries, lockedKindsOf,
-  entryAutoOfPair, spreadLinesOverParts, R48_ONLY_KINDS, R47_LINE_KINDS, dimContext, tagsOfEvent, valueNameOf, isPartyRow, cnpRowOfEvent } from './cnp.js';
+  entryAutoOfPair, spreadLinesOverParts, R48_ONLY_KINDS, R47_LINE_KINDS, dimContext, tagsOfEvent, valueNameOf, isPartyRow, cnpRowOfEvent, cnpValueAccountList } from './cnp.js';
 import { canonName, partyOfLedgerLabel } from './accountMoves.js';
 import { findMoneyAccount } from './moneyAccounts.js';
 import { computeOperationsLog } from './operationsLog.js';
@@ -431,7 +431,6 @@ export const registerCnpRoutes = (app, deps) => {
     const ev = ops.find((e) => e && (String(e.ledgerId || '') === id || e.id === `led_${id}` || (id.startsWith('sp_ledg_') && e.id === `sp_${id.slice(8)}`)) && (e.direction === 'in' || e.direction === 'out'));
     if (!ev) return refuse(res, R('this row is not a money event of the company (it is not counted in or out in the operations log); it carries no CnP.', 'هذا القيد ليس حركة مال للشركة (لا يُحسب داخلاً أو خارجاً في سجل العمليات)؛ لا بنود له.'));
     const amount = r2(Math.abs(Number(row.amount) || 0));
-    const accounts = accountsOf(db, true);
     const ordersById = new Map(arr(db.orders).filter(isObj).map((o) => [o.id, o]));
     // R48 release 2 (replaces R47 fix1): a row booked by a customer / supplier party entry (cnpEntryId) may be re-tagged in the
     // kinds its document does not fix; its order / project / wallet lines (where the money went), customer or supplier and cash box
@@ -456,7 +455,7 @@ export const registerCnpRoutes = (app, deps) => {
     // R47 lines that said where the money of a customer / supplier row went (order / project / wallet) stay stored with the row
     const fixedKinds = ['ORDER', 'PROJECT', 'WALLET'];
     const fixed = partyRow(row) ? old.lines.filter((l) => fixedKinds.includes(kindOfValueId(l.cnpId)) && lk.locked.has(kindOfValueId(l.cnpId))) : [];
-    const valueAccounts = [...accounts, ...['CUSTOMER', 'SUPPLIER', 'MONEY', 'LEDGER', 'TAX', 'USER'].flatMap((k) => dimensionValues(db, k, { includeInactive: true }))];
+    const valueAccounts = cnpValueAccountList(db, { supplierIdsOf: (o) => supplierIdsOf(db, o) }); // the same resolver as Correct (server.js)
     const nl = normalizeCnpLines(manual, amount, valueAccounts); // fix1: a disabled account is refused by its name
     if (!nl.ok) return refuse(res, nl.refusal);
     const lines = [...fixed, ...nl.lines.filter((l) => !fixed.some((f) => f.cnpId === l.cnpId))];
