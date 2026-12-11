@@ -358,6 +358,22 @@ const NON_TEXT_STATUS = '(not text)';
 const rqIsZero = (v) => v === null || v === undefined || v === '' || Number(v) === 0;
 const rqIsCleanZero = (v) => v === null || v === undefined || v === 0;
 const emptyish = (v) => v === null || v === undefined || v === '' || v === 0;
+// one unpaired part: drops what the client may not set; returns { lostSt, lostRq, lostOther } (what was really taken away)
+const cleanUnpairedPart = (p, receiptOnly) => {
+    let lostSt = '', lostRq;
+    const sentSt = ownPF(p, 'status') ? canonStatus(p.status) : '';
+    if (receiptOnly) {
+        if (ownPF(p, 'receivedQty') && !rqIsCleanZero(p.receivedQty)) { lostRq = p.receivedQty; delete p.receivedQty; }
+        if (ownPF(p, 'status') && p.status !== null && p.status !== undefined && typeof p.status !== 'string') { lostSt = NON_TEXT_STATUS; delete p.status; }
+        else if (ownPF(p, 'status') && RECEIPT_STATUSES.includes(sentSt)) { lostSt = sentSt; delete p.status; }
+    } else {
+        if (ownPF(p, 'receivedQty')) { if (!rqIsZero(p.receivedQty)) lostRq = p.receivedQty; delete p.receivedQty; }
+        if (ownPF(p, 'status') && !NEW_PART_KEEP_STATUS.includes(sentSt)) { lostSt = sentSt; delete p.status; }
+    }
+    const lostOther = [];
+    NEW_PART_SERVER_ONLY.forEach(f => { if (ownPF(p, f)) { if (!emptyish(p[f])) lostOther.push(f); delete p[f]; } });
+    return { lostSt, lostRq, lostOther };
+};
 export const newPartsServerFields = (storedItems, newItems, opts = {}) => {
     if (!Array.isArray(newItems)) return 0;
     const receiptOnly = !!(opts && opts.receiptOnly);
@@ -367,21 +383,53 @@ export const newPartsServerFields = (storedItems, newItems, opts = {}) => {
     sentLines.forEach(({ x, i: li }) => entries(x.components).forEach(({ x: p, i: ci }) => {
         if (partOf.get(p)) return;
         // the record keeps only the values really taken away (a kept status / a dropped 0 is not judged later)
-        let lostSt = '', lostRq;
-        const sentSt = ownPF(p, 'status') ? canonStatus(p.status) : '';
-        if (receiptOnly) {
-            if (ownPF(p, 'receivedQty') && !rqIsCleanZero(p.receivedQty)) { lostRq = p.receivedQty; delete p.receivedQty; }
-            if (ownPF(p, 'status') && p.status !== null && p.status !== undefined && typeof p.status !== 'string') { lostSt = NON_TEXT_STATUS; delete p.status; }
-            else if (ownPF(p, 'status') && RECEIPT_STATUSES.includes(sentSt)) { lostSt = sentSt; delete p.status; }
-        } else {
-            if (ownPF(p, 'receivedQty')) { if (!rqIsZero(p.receivedQty)) lostRq = p.receivedQty; delete p.receivedQty; }
-            if (ownPF(p, 'status') && !NEW_PART_KEEP_STATUS.includes(sentSt)) { lostSt = sentSt; delete p.status; }
-        }
-        const lostOther = [];
-        NEW_PART_SERVER_ONLY.forEach(f => { if (ownPF(p, f)) { if (!emptyish(p[f])) lostOther.push(f); delete p[f]; } });
+        const { lostSt, lostRq, lostOther } = cleanUnpairedPart(p, receiptOnly);
         if (lostSt !== '' || lostRq !== undefined || lostOther.length) { n++; if (out) out.push({ li, lineId: (x.id !== undefined && x.id !== null && x.id !== '') ? String(x.id) : null, ci, partId: partIdKey(p), status: lostSt, rq: lostRq, other: lostOther }); }
     }));
     return n;
+};
+// Round 1329 (ERP-1326-NICE N2): add-component (order dispatch action) cleans its new part as the order save does (receiptOnly
+// rules above): no client receivedQty other than 0 / null, no receipt or other server status, no consumedQty / receivedValueNet.
+// Returns true when a sent value was really taken away (the route writes the drop log line).
+export const addedPartServerFields = (part) => {
+    if (!isObjPart(part)) return false;
+    const { lostSt, lostRq, lostOther } = cleanUnpairedPart(part, true);
+    return lostSt !== '' || lostRq !== undefined || lostOther.length > 0;
+};
+// Round 1329 (ERP-1326-NICE N1): a STORED part is marked received only by Receive (receive-component and the warehouse receipt
+// flows, which also book stock and the reservation). update-component and the line edit may not change its receivedQty, nor move
+// its status to RECEIVED / STOCKED, nor (a part on an issued supplier PO, source PROCUREMENT) to RESERVED, the status Receive gives
+// a customer order's received part. Sending back the stored value unchanged (the Procurement screen's No-RFP toggle sends the
+// part's own status) is not a change. Returns a 400 body (English and Arabic) or null.
+const rqNum = (v) => (v === null || v === undefined || v === '') ? 0 : Number(v);
+const partOnIssuedPo = (c) => isObjPart(c) && typeof c.poNumber === 'string' && c.poNumber.trim() !== '' && String(c.source || '').toUpperCase() === 'PROCUREMENT';
+export const receiptFieldsRefusal = (stored, sent) => {
+    if (!isObjPart(stored) || !isObjPart(sent)) return null;
+    const what = [];
+    if (ownPF(sent, 'receivedQty') && !(rqNum(sent.receivedQty) === rqNum(stored.receivedQty))) what.push(`received quantity ${JSON.stringify(sent.receivedQty)}`);
+    if (ownPF(sent, 'status')) {
+        const to = canonStatus(sent.status), from = canonStatus(stored.status);
+        const receiptSt = ['RECEIVED', 'STOCKED', ...(partOnIssuedPo(stored) ? ['RESERVED'] : [])];
+        if (to !== from && receiptSt.includes(to)) what.push(`status ${to}`);
+    }
+    if (!what.length) return null;
+    const name = String(stored.description || stored.componentNumber || stored.id || '').slice(0, 80);
+    return {
+        error: `Refused: part "${name}" cannot be marked received here (${what.join(', ')}). Goods are received only with Receive (Procurement or warehouse receipt), which also books the stock. Nothing was changed.`,
+        errorAr: `مرفوض: لا يمكن تسجيل استلام البند "${name}" من هنا (${what.join('، ')}). يتم الاستلام فقط من خلال إجراء الاستلام (المشتريات أو استلام المخزن) الذي يسجل المخزون أيضًا. لم يتغير شيء.`,
+    };
+};
+// line edit: every sent part paired by id to a stored part of the line is checked with receiptFieldsRefusal
+export const lineReceiptRefusal = (storedLine, sentComps) => {
+    if (!isObjPart(storedLine) || !Array.isArray(sentComps)) return null;
+    const stored = Array.isArray(storedLine.components) ? storedLine.components.filter(isObjPart) : [];
+    for (const p of sentComps) {
+        if (!isObjPart(p) || p.id === undefined || p.id === null || p.id === '') continue;
+        const st = stored.find(c => c.id !== undefined && String(c.id) === String(p.id));
+        const r = st ? receiptFieldsRefusal(st, p) : null;
+        if (r) return r;
+    }
+    return null;
 };
 // Round 1326 round 2 (N3): of the parts recorded by newPartsServerFields(opts.out), how many really ended with another received quantity
 // or status than the client sent, read on the order AFTER the order processing (finalItems). A part not found counts as dropped.

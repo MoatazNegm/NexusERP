@@ -47,7 +47,7 @@ import { registerAccountMoveGuards } from './shared/accountMovesRoutes.js'; // R
 import { registerCnpRoutes } from './shared/cnpRoutes.js'; // R47: CnP (Cost & Profit) accounts
 import { cnpOfEntry, cnpAccountList, normalizeCnpLines, cnpAutoOfRow, cnpAutoOfSupplierRecord, cnpAutoCopyOf, cnpValueAccountList, lockedKindsOf, kindOfValueId, DIMENSION_LABELS, correctedPartiesOf } from './shared/cnp.js'; // R47: reverse / correct carry the CnP; R48: automatic analysis tags
 import { poDueLE } from './shared/accountMoves.js'; // R47 A2: what a PO still owes (party entry order fill)
-import { ORDER_CANCEL_ROLES, ROLLBACK_TO_LOGGED_DENIED, rollbackToLoggedStateRefusal, rollbackToLoggedPoRefusal, poPartsDropRefusal, dupPartLinkRefusal, poPartTermsRefusal, allocPartClientRefusal, isRealStockAllocation, allocPartActionRefusal, rfpAwardStateRefusal, issuedPoPartsOf, idlessIssuedPoPairs, exemptFlagsKeepStored, EXEMPT_FLAG_FIELDS, poFieldsKeepStored, newPartsServerFields, droppedFieldsLogText, reallyDroppedCount, PO_OWNED_FIELDS, stockCopyHoldsPo, stockDupFree, stockDupText, stockDupPartRefusal, stockPartBaseOf, stockIdCopies, primaryStockCopy } from './shared/orderPermissions.js';
+import { ORDER_CANCEL_ROLES, ROLLBACK_TO_LOGGED_DENIED, rollbackToLoggedStateRefusal, rollbackToLoggedPoRefusal, poPartsDropRefusal, dupPartLinkRefusal, poPartTermsRefusal, allocPartClientRefusal, isRealStockAllocation, allocPartActionRefusal, rfpAwardStateRefusal, issuedPoPartsOf, idlessIssuedPoPairs, exemptFlagsKeepStored, EXEMPT_FLAG_FIELDS, poFieldsKeepStored, newPartsServerFields, addedPartServerFields, receiptFieldsRefusal, lineReceiptRefusal, droppedFieldsLogText, reallyDroppedCount, PO_OWNED_FIELDS, stockCopyHoldsPo, stockDupFree, stockDupText, stockDupPartRefusal, stockPartBaseOf, stockIdCopies, primaryStockCopy } from './shared/orderPermissions.js';
 import { mergeBackgroundChanges } from './shared/backgroundMerge.js';
 import { AI_PROVIDERS, CLAUDE_MODELS, CLAUDE_MODEL_IDS, DEFAULT_CLAUDE_MODEL, AI_MODEL_NAME_RE, MAX_AI_MODELS, normalizeModelList, effectiveOpenAiModels, isOpenRouterUrl, modelListInputError } from './shared/aiModels.js';
 import { computeStockValue } from './shared/stockValue.js';
@@ -6459,6 +6459,8 @@ function reattachKeptSupplierAllocations(db, order, released) {
     });
 }
 const firstFraction = (vals) => (vals || []).map(Number).find(q => Number.isFinite(q) && Math.abs(q - Math.round(q)) > 1e-9);
+// Round 1329 (ERP-1326-NICE N4): refusal of a fractional part quantity on the line routes (English and Arabic)
+const partFractionBody = (q) => ({ error: `Rejected: fraction ${q} is not allowed (whole units only): part quantities are whole units. Nothing was saved.`, errorAr: `مرفوض: الكمية الكسرية ${q} غير مسموح بها (وحدات كاملة فقط): كميات البنود وحدات كاملة. لم يُحفظ شيء.` });
 const orderFraction = (o) => {
     const q = [];
     (o.items || []).forEach(i => { if (i && i.quantity !== undefined) q.push(i.quantity); (i ? partListOf(i) : []).forEach(c => c && c.quantity !== undefined && q.push(c.quantity)); }); // ERP-NULL-PART (G5): parts that are not a list count as none
@@ -8532,6 +8534,8 @@ app.post('/api/v1/orders/:id/items', (req, res) => {
     { const rootN = closedRootOfCallOff(order, db.orders || []); if (rootN) return res.status(400).json({ error: `Refused: order ${order.internalOrderNumber} is a call-off of the closed blanket contract ${rootN.internalOrderNumber}; the closed settlement is final - no line can be added.` }); }
     const item = req.body;
     if (firstFraction([item.quantity]) !== undefined) return res.status(400).json({ error: `Rejected: fraction ${item.quantity} is not allowed (whole units only).` });
+    // Round 1329 (ERP-1326-NICE N4): the new line's parts are whole units too (as the order create / save and add-component)
+    { const fpA = orderFraction({ items: [{ components: Array.isArray(item.components) ? item.components : [] }] }); if (fpA !== undefined) return res.status(400).json(partFractionBody(fpA)); }
     // v1.0001319 (ERP-ITEMS-QTY-STORE1): a new line's quantity must be a positive number (0, negative, text, empty or missing: 400 in English
     // and Arabic, nothing written), as on the order create and save; it used to be stored as 1.
     { const q = Number(item.quantity); if (!(Number.isFinite(q) && q > 0) || item.quantity === '' || item.quantity === null || typeof item.quantity === 'boolean') return res.status(400).json(lineQtyRefusalBody((order.items || []).length + 1, item.quantity)); }
@@ -8565,6 +8569,9 @@ app.post('/api/v1/orders/:id/items', (req, res) => {
     const updated = processedOrderInternal(order, db, user, false, order, false, compKeepSnap);
     // Round 1326 (ERP-PART-RECEIVED-CLIENT (3)); round 2 (N3): only what the order processing did not set back anyway (a STOCK part sent RESERVED)
     { const dl = droppedFieldsLogText(poDroppedA, reallyDroppedCount(rcvOutA, updated.items)); if (dl) { updated.logs = updated.logs || []; updated.logs.push(createAuditLog(dl, updated.status, user)); } }
+    // Round 1329 (ERP-1326-NICE N5): a line added with stock parts reserves that stock (as add-component, the line edit, the line
+    // delete and the order save do through reconcileInventory); before, the reservation of the added line was missing (undercount)
+    reconcileInventory(compKeepSnap, updated, db);
     const idx = db.orders.findIndex(o => o.id === order.id);
     db.orders[idx] = updated;
 
@@ -8589,6 +8596,14 @@ app.put('/api/v1/orders/:id/items/:itemId', (req, res) => {
     { const rootP = closedRootOfCallOff(order, db.orders || []); if (rootP) return res.status(400).json({ error: `Refused: order ${order.internalOrderNumber} is a call-off of the closed blanket contract ${rootP.internalOrderNumber}; the closed settlement is final - no line can be changed.` }); }
     const oldItem = order.items[itemIdx];
     { const why = oddPartsInRequest(req.body.components, oldItem && oldItem.components); if (why) return res.status(400).json(partsRefusalBody(itemIdx + 1, why)); } // ERP-NULL-PART (G6)
+    // Round 1329 (ERP-1326-NICE N1): a stored part is marked received only by Receive (no receivedQty / RECEIVED from a line edit)
+    { const rr = lineReceiptRefusal(oldItem, req.body.components); if (rr) return res.status(400).json(rr); }
+    // Round 1329 (ERP-1326-NICE N4): a part quantity sent as a fraction is refused (a stored part sent back with its stored quantity is kept)
+    if (Array.isArray(req.body.components)) {
+        const storedQ = new Map(((oldItem && oldItem.components) || []).filter(c => c && c.id !== undefined).map(c => [String(c.id), c.quantity]));
+        const changedQ = req.body.components.filter(c => c && typeof c === 'object' && c.quantity !== undefined && !(c.id !== undefined && storedQ.has(String(c.id)) && sameJsonValue(storedQ.get(String(c.id)), c.quantity))).map(c => c.quantity);
+        const fpL = firstFraction(changedQ); if (fpL !== undefined) return res.status(400).json(partFractionBody(fpL));
+    }
     if (req.body.quantity !== undefined) {
         const q_ = Number(req.body.quantity);
         if (Number.isFinite(q_) && Math.abs(q_ - Math.round(q_)) > 1e-9) return res.status(400).json({ error: `Rejected: fraction ${q_} is not allowed on a normal order (whole units only).` });
@@ -12350,6 +12365,8 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 if (payload.component && typeof payload.component === 'object') EXEMPT_FLAG_FIELDS.forEach(f => { delete payload.component[f]; });
                 // Round 1325 round 3 (validator 2 must-fix, money): nor a client PO number / PO group (only the server's PO flows set them)
                 if (payload.component && typeof payload.component === 'object') PO_OWNED_FIELDS.forEach(f => { delete payload.component[f]; });
+                // Round 1329 (ERP-1326-NICE N2): nor a client receivedQty / receipt status / consumedQty / receivedValueNet (as the order save)
+                const acDropped = addedPartServerFields(payload.component);
                 const acNewId = `comp_${Date.now()}_${Math.random().toString(36).substr(2, 5)}`;
                 const newComp = {
                     id: acNewId,
@@ -12411,6 +12428,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 }
                 
                 order.logs.push(createAuditLog(auditMessage, order.status, user));
+                if (acDropped) order.logs.push(createAuditLog(droppedFieldsLogText(0, 1), order.status, user)); // Round 1329 (N2)
                 break;
             }
 
@@ -12514,6 +12532,8 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 // Round 1325 round 3 (validator 2 must-fix, money): a stored part without a PO number gets none (nor a PO group) from the client;
                 // on a part holding a PO the sent value stays, so the refusals below still refuse a cleared or changed PO number
                 if (payload.updates && typeof payload.updates === 'object' && !stockCopyHoldsPo(ucComp)) PO_OWNED_FIELDS.forEach(f => { delete payload.updates[f]; });
+                // Round 1329 (ERP-1326-NICE N1): a stored part is marked received only by Receive (no receivedQty / RECEIVED from an update)
+                { const rr = (payload.updates && typeof payload.updates === 'object') ? receiptFieldsRefusal(ucComp, payload.updates) : null; if (rr) { const e = new Error(rr.error); e.errorAr = rr.errorAr; throw e; } }
                 // CX03: raising a stock reservation needs free stock for the extra quantity.
                 if (ucComp.source === 'STOCK' && ucComp.inventoryItemId && payload.updates && Number(payload.updates.quantity) > (Number(ucComp.quantity) || 0)) {
                     const ucInv = (db.inventory || []).find(i => i.id === ucComp.inventoryItemId);
