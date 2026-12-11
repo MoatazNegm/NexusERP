@@ -635,6 +635,11 @@ export const CRMModule: React.FC<CRMModuleProps> = ({ refreshKey, currentUser })
                   <td className="px-6 py-4">
                     <div className="flex flex-col gap-2 items-start">
                       <span className="text-xs font-bold text-slate-600 bg-slate-100 px-2 py-1 rounded">Net {cust.paymentTermDays || 45}</span>
+                      {cust.isHold && (
+                        <span data-testid={`crm-hold-badge-${cust.id}`} title={cust.holdReason || ''} className="text-[9px] font-black uppercase text-rose-700 bg-rose-50 border border-rose-200 px-2 py-0.5 rounded flex items-center gap-1">
+                          <i className="fa-solid fa-hand text-[7px]"></i> Credit Hold / تعليق ائتماني
+                        </span>
+                      )}
                       {cust.appliesWithholdingTax && (
                         <span className="text-[9px] font-black uppercase text-indigo-700 bg-indigo-100 border border-indigo-200 px-2 py-0.5 rounded flex items-center gap-1">
                           <i className="fa-solid fa-percent text-[7px]"></i> 1% WHT
