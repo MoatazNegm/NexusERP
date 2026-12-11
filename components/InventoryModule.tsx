@@ -918,6 +918,7 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
   const [pendingConfirm, setPendingConfirm] = useState<ConfirmState | null>(null);
   const [receivedQtyInput, setReceivedQtyInput] = useState<string>('');
   const [hubInputs, setHubInputs] = useState<Record<string, string>>({});
+  const [hubClampNote, setHubClampNote] = useState<Record<string, { typed: number; max: number }>>({});
 
   const [printingOrder, setPrintingOrder] = useState<CustomerOrder | null>(null); // Kept for future if needed, but currently unused
   // Delivery confirmation moved to Shipment module
@@ -1439,7 +1440,7 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
       await dataService.receivePartialHub(orderId, receipts);
       await loadData();
       setPendingConfirm(null);
-      setHubInputs({});
+      setHubInputs({}); setHubClampNote({});
     } catch (e: any) {
       alert(e.message || t('inventory.alerts.partialHubFailed'));
     } finally {
@@ -2874,7 +2875,7 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
                             const max = (i.manufacturedQty || 0) - (i.hubReceivedQty || 0);
                             if (max > 0) initialInputs[i.id] = String(max);
                           });
-                          setHubInputs(initialInputs);
+                          setHubInputs(initialInputs); setHubClampNote({});
                           setPendingConfirm({ type: 'hub', order: r.order });
                         }
                       }}
@@ -3101,14 +3102,26 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
                               const val = parseFloat(e.target.value);
                               if (e.target.value === '' || isNaN(val)) {
                                 setHubInputs(p => ({ ...p, [item.id]: e.target.value }));
+                                setHubClampNote(p => { if (!p[item.id]) return p; const n = { ...p }; delete n[item.id]; return n; });
                               } else {
                                 const clamped = Math.min(val, max);
                                 setHubInputs(p => ({ ...p, [item.id]: String(clamped) }));
+                                // visible limit text instead of a silent clamp: says what was typed and what was kept
+                                setHubClampNote(p => {
+                                  if (val > max) return { ...p, [item.id]: { typed: val, max } };
+                                  if (!p[item.id]) return p; const n = { ...p }; delete n[item.id]; return n;
+                                });
                               }
                             }}
                             className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-sm font-black text-center focus:border-amber-500 outline-none"
                             placeholder="0"
+                            data-testid={`hub-intake-input-${item.id}`}
                           />
+                          {hubClampNote[item.id] && (
+                            <div data-testid={`hub-intake-limit-${item.id}`} className="mt-1 text-[9px] font-black text-rose-600 leading-tight">
+                              {isAr ? `الحد الأقصى ${hubClampNote[item.id].max} (كتبت ${hubClampNote[item.id].typed})` : `Limit is ${hubClampNote[item.id].max} (you typed ${hubClampNote[item.id].typed})`}
+                            </div>
+                          )}
                         </div>
                       </div>
                     );
