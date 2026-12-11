@@ -17,7 +17,7 @@ import { cnpAccountList, cnpNameRefusal, normalizeCnpLines, planEntry, planParty
   entryAutoOfPair, spreadLinesOverParts, R48_ONLY_KINDS, R47_LINE_KINDS, dimContext, tagsOfEvent, valueNameOf, isPartyRow, cnpRowOfEvent, cnpValueAccountList } from './cnp.js';
 import { canonName, partyOfLedgerLabel } from './accountMoves.js';
 import { findMoneyAccount } from './moneyAccounts.js';
-import { computeOperationsLog } from './operationsLog.js';
+import { computeOperationsLog, filterOperations } from './operationsLog.js';
 
 const txt = (s) => String(s === undefined || s === null ? '' : s).trim();
 const r2 = (x) => Math.round((Number(x) + Number.EPSILON) * 100) / 100;
@@ -478,15 +478,38 @@ export const registerCnpRoutes = (app, deps) => {
   // R48 release 2 (WP-D): the analysis tags of the rows the Ledger list shows (chips: from the document / manual / derived), keyed by
   // ledger row id, supp_<supplier payment id> and cust_<order id>_<index> (an older order payment without a ledger row). editId = the
   // ledger row Edit CnP may change (a company money event with its own ledger row; never a payment void or an opening).
+  // Round 2: the void row of a voided payment (its DEDUCTION, flag voidOfPayment) shows the mirrored tags of the void event
+  // (void_<order>_<i>: the voided payment's tags, the amount of the void); the refund rows of a void out of a customer general wallet
+  // (voidg_, linked by ledgerId) the same. Neither has Edit CnP (editId null; the PUT refuses them). The DEDUCTION row has no link
+  // to its voided payment, so it is matched by order, amount and time (within 60 s of the void; the closest unused row wins).
+  // Optional from / to (YYYY-MM-DD, tz minutes as the CnP views): only the events of those days (the Ledger screen's date range);
+  // without them the answer is as before. compact=1: { items, index } (each item once; index: key -> item position), the same
+  // content as { rows } without writing an item under its 2-3 keys.
   app.get('/api/v1/finance/cnp/ledger-tags', (req, res) => {
     const g = finGate(req, 'CnP'); if (g) return refuse(res, g, 403);
+    const rg = rangeOf(req);
+    if ((req.query.from && !rg.from) || (req.query.to && !rg.to)) return refuse(res, T('Refused: dates are YYYY-MM-DD.', 'مرفوض: التواريخ بصيغة YYYY-MM-DD.'));
     const db = getDb(req);
     const isAr = String(req.query.lang || '') === 'ar';
-    const ops = computeOperationsLog(db, { asoLeftOut: asoLeftOutOf(db) });
+    const all = computeOperationsLog(db, { asoLeftOut: asoLeftOutOf(db) });
+    const ops = rg.from || rg.to ? filterOperations(all, { from: rg.from, to: rg.to, tzMin: rg.tzMin }) : all;
     const ctx = dimContext(db);
     const ordersById = new Map(arr(db.orders).filter(isObj).map((o) => [o.id, o]));
     const NOT = ['OPENING', 'INVOICE', 'WALLET_TRANSFER', 'WALLET_MOVE', 'DIRECT_PAYMENT'];
-    const rows = {};
+    const voidRows = arr(db.ledger).filter((l) => isObj(l) && l.voidOfPayment && String(l.type || '').toUpperCase() === 'DEDUCTION' && l.orderId);
+    const usedVoid = new Set();
+    const voidRowOf = (ev) => {
+      const at = Date.parse(String(ev.date || '')); let best = null, bd = Infinity;
+      voidRows.forEach((l) => {
+        if (usedVoid.has(l.id) || String(l.orderId) !== String(ev.orderId || '') || Math.abs(Math.abs(Number(l.amount) || 0) - Math.abs(Number(ev.amount) || 0)) > 0.005) return;
+        const dt = Math.abs(Date.parse(String(l.date || '')) - at);
+        if (Number.isFinite(dt) && dt <= 60000 && dt < bd) { best = l; bd = dt; }
+      });
+      if (best) usedVoid.add(best.id);
+      return best;
+    };
+    const items = [], index = {};
+    const put = (key, i) => { index[key] = i; };
     ops.forEach((ev) => {
       if (!ev || (ev.direction !== 'in' && ev.direction !== 'out')) return;
       const t = String(ev.type || '').toUpperCase();
@@ -504,11 +527,22 @@ export const registerCnpRoutes = (app, deps) => {
       const item = { eventId: eid, amount, direction: ev.direction, nature: r.nature, derived: !(row && row.cnpVersion === 1),
         tags: r.tags.map((x) => ({ kind: x.kind, id: x.id, name: valueNameOf(ctx, x.id, x.name, isAr), amount: x.amount, source: x.source, ...(x.byAllocation ? { byAllocation: true } : {}) })),
         lines, locked: DIMENSION_KINDS.filter((k) => r.tags.some((x) => x.kind === k && x.source !== 'manual')), editId: editable ? String(row.id) : null };
-      if (row && t !== 'PAYMENT_VOID' && (own || !rows[String(row.id)])) rows[String(row.id)] = item;
-      if (eid.startsWith('sp_')) rows[`supp_${eid.slice(3)}`] = item;
+      const i = items.push(item) - 1;
+      if (row && t !== 'PAYMENT_VOID' && (own || index[String(row.id)] === undefined)) put(String(row.id), i);
+      if (eid.startsWith('sp_')) put(`supp_${eid.slice(3)}`, i);
       const pm = eid.match(/^pay_(.+)_(\d+)$/);
-      if (pm) rows[`cust_${pm[1]}_${pm[2]}`] = item;
+      if (pm) put(`cust_${pm[1]}_${pm[2]}`, i);
+      if (t === 'PAYMENT_VOID') {
+        const vr = eid.startsWith('voidg_') ? (ev.ledgerId ? arr(db.ledger).find((l) => isObj(l) && String(l.id) === String(ev.ledgerId)) : null) : (eid.startsWith('void_') ? voidRowOf(ev) : null);
+        if (vr && index[String(vr.id)] === undefined) put(String(vr.id), i);
+      }
     });
+    if (['1', 'true'].includes(String(req.query.compact || ''))) {
+      const used = [...new Set(Object.values(index))].sort((x, y) => x - y), pos = new Map(used.map((v, k) => [v, k]));
+      return res.json({ items: used.map((v) => items[v]), index: Object.fromEntries(Object.entries(index).map(([k, v]) => [k, pos.get(v)])) });
+    }
+    const rows = {};
+    Object.entries(index).forEach(([k, v]) => { rows[k] = items[v]; });
     return res.json({ rows });
   });
 

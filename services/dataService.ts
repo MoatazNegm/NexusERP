@@ -580,9 +580,19 @@ class DataService {
   async postCnpPartyEntry(body: CnpPartyEntryBody): Promise<{ cnpEntryId: string; ledgerIds: string[]; warning?: { en: string; ar: string } | null; destination: any }> {
     return this.cnpSend('POST', `/api/v1/finance/cnp/party-entry`, body);
   }
-  // R48 release 2 (WP-D): the tags (from the document / manual / derived) of every row of the Ledger list, keyed by row id
-  async getCnpLedgerTags(lang?: string): Promise<{ rows: Record<string, CnpLedgerTags> }> {
-    return this.cnpGet(`/api/v1/finance/cnp/ledger-tags${lang ? `?lang=${encodeURIComponent(lang)}` : ''}`, 'the CnP tags of the ledger');
+  // R48 release 2 (WP-D): the tags (from the document / manual / derived) of every row of the Ledger list, keyed by row id.
+  // Round 2: the Ledger's date range (YYYY-MM-DD, local days) limits the answer to those days; the compact answer sends each row's
+  // tags once (items + index) and is expanded here to the same { rows } (an older server without compact answers { rows } itself).
+  async getCnpLedgerTags(lang?: string, range?: { from?: string; to?: string }): Promise<{ rows: Record<string, CnpLedgerTags> }> {
+    const qs = new URLSearchParams({ compact: '1', ...(lang ? { lang } : {}) });
+    if (range && (range.from || range.to)) { if (range.from) qs.set('from', range.from); if (range.to) qs.set('to', range.to); qs.set('tz', String(new Date().getTimezoneOffset())); }
+    const r: any = await this.cnpGet(`/api/v1/finance/cnp/ledger-tags?${qs.toString()}`, 'the CnP tags of the ledger');
+    if (r && Array.isArray(r.items) && r.index && typeof r.index === 'object') {
+      const rows: Record<string, CnpLedgerTags> = {};
+      Object.entries(r.index as Record<string, number>).forEach(([k, i]) => { if (r.items[i]) rows[k] = r.items[i]; });
+      return { rows };
+    }
+    return r;
   }
   async updateEntryCnp(ledgerId: string, body: { nature: CnpNature; cnp: CnpLineInput[]; reason: string }): Promise<{ entry: LedgerEntry }> {
     return this.cnpSend('PUT', `/api/v1/finance/cnp/entries/${encodeURIComponent(ledgerId)}`, body);

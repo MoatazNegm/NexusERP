@@ -1228,7 +1228,6 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
   const [cnpValuesR48, setCnpValuesR48] = useState<CnpAccount[]>([]);
   useEffect(() => {
     let alive = true;
-    dataService.getCnpLedgerTags(language === 'ar' ? 'ar' : 'en').then(r => { if (alive) setCnpTagsR48(r && r.rows ? r.rows : null); }).catch(() => { if (alive) setCnpTagsR48(null); });
     dataService.getCnpDimensionValues(true).then(r => { if (alive) setCnpValuesR48(((r && r.values) || []).filter(v => v && ['CUSTOMER', 'SUPPLIER', 'MONEY', 'LEDGER', 'TAX', 'USER'].includes(v.kind) && v.id !== 'MONEY:UNASSIGNED').map(v => ({ id: v.id, kind: v.kind as any, name: v.name, nameAr: v.nameAr, active: v.active !== false }))); }).catch(() => { if (alive) setCnpValuesR48([]); });
     return () => { alive = false; };
   }, [cnpReloadR47, entries, language]);
@@ -1281,16 +1280,21 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
     const label = (p: any, fallback: string) => { if (!p || typeof p !== 'object') return fallback; try { return partyLabel(p, isAr) || p.name || fallback; } catch { return p.name || fallback; } };
     unifiedEntries.forEach((e: any) => {
       const id = String(e.id || '');
-      let raw: any = null, counted = false, editId: string | null = null;
+      let raw: any = null, counted = false, editId: string | null = null, tgOnly = false;
+      const tgR = cnpTagsR48 ? cnpTagsR48[id] : undefined;
       if (e.type === 'PAID_DIRECTLY') { /* D7: a direct payment moved no company money, no CnP */ }
       else if (e.isLedgerEntry === true) {
         raw = entriesByIdR47.get(id) || e;
         const ops = opsOfLedgerR47.get(id);
         counted = !!ops && (ops.direction === 'in' || ops.direction === 'out') && !e.accountStatusOnly;
+        // R48 release 2 round 2: a row the server's tags name is a counted money event too (a supplier refund booked by Add entry:
+        // event sp_ with this ledger row; a voided Receive Payment and its void row: they mirror the payment); its nature is theirs
+        tgOnly = !counted && !!tgR && !e.accountStatusOnly;
+        if (tgOnly) counted = true;
         // Edit CnP (R47 fallback, used only when the server's ledger-tags are not available): a company money event that is not a
         // void, a display-only row or part of a party entry; with the tags (R48 release 2) the server's editId decides and entry
         // parts are editable too (their order / wallet lines stay fixed); the server checks again (3.3)
-        if (counted && ops!.type !== 'PAYMENT_VOID' && !raw.cnpEntryId && String(raw.type || '').toUpperCase() !== 'OPENING') editId = id;
+        if (counted && ops && !tgOnly && ops.type !== 'PAYMENT_VOID' && !raw.cnpEntryId && String(raw.type || '').toUpperCase() !== 'OPENING') editId = id;
       } else if (id.startsWith('cust_')) {
         const o: any = ordersByIdR47.get(String(e.cnpOrderIdR47 || ''));
         counted = e.type === 'ADDITION' && !(o && isInternalStockOrder(o));
@@ -1306,13 +1310,13 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
       const lines: CnpLine[] = Array.isArray(c.lines) ? c.lines : [];
       const sum = lines.reduce((s, l) => s + (Number(l && l.amount) || 0), 0);
       out.set(id, {
-        counted, nature: counted ? (c.nature || null) : null, lines, derived: !!c.derived,
+        counted, nature: counted ? ((tgOnly && tgR ? tgR.nature : c.nature) || null) : null, lines, derived: tgOnly && tgR ? !!tgR.derived : !!c.derived,
         unallocated: counted ? Math.round((amount - sum) * 100) / 100 : 0, editId, amount,
         payer: label(raw && raw.payer, e.fromAccount || e.category || '-'), receiver: label(raw && raw.receiver, e.toAccount || '-'),
       });
     });
     return out;
-  }, [unifiedEntries, entriesByIdR47, ordersByIdR47, opsOfLedgerR47, language]);
+  }, [unifiedEntries, entriesByIdR47, ordersByIdR47, opsOfLedgerR47, language, cnpTagsR48]);
   const cnpFilterOptionsR47 = useMemo(() => {
     const ids = new Set<string>();
     cnpOfRowR47.forEach(v => v.lines.forEach(l => { if (l && l.cnpId) ids.add(String(l.cnpId)); }));
@@ -1357,6 +1361,16 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
     return `${t0.getFullYear()}-${String(t0.getMonth() + 1).padStart(2, '0')}-${String(t0.getDate()).padStart(2, '0')}`;
   };
   const glRangeError = glFrom && glTo && glFrom > glTo ? (language === 'ar' ? `تاريخ البداية ${glFrom} بعد تاريخ النهاية ${glTo}` : `The start date ${glFrom} is after the end date ${glTo}`) : null;
+  // R48 release 2 round 2: the tags of the Ledger list rows, only for the screen's date range (one day more on each side, so a row
+  // and its event never fall on different sides of a day line); no range (or a wrong one) = every row, as before
+  useEffect(() => {
+    let alive = true;
+    const shift = (d: string, n: number) => { const t0 = new Date(`${d}T12:00:00`); t0.setDate(t0.getDate() + n); return `${t0.getFullYear()}-${String(t0.getMonth() + 1).padStart(2, '0')}-${String(t0.getDate()).padStart(2, '0')}`; };
+    const okDay = (d: string) => /^\d{4}-\d{2}-\d{2}$/.test(d);
+    const range = !glRangeError && ((glFrom && okDay(glFrom)) || (glTo && okDay(glTo))) ? { ...(glFrom && okDay(glFrom) ? { from: shift(glFrom, -1) } : {}), ...(glTo && okDay(glTo) ? { to: shift(glTo, 1) } : {}) } : undefined;
+    dataService.getCnpLedgerTags(language === 'ar' ? 'ar' : 'en', range).then(r => { if (alive) setCnpTagsR48(r && r.rows ? r.rows : null); }).catch(() => { if (alive) setCnpTagsR48(null); });
+    return () => { alive = false; };
+  }, [cnpReloadR47, entries, language, glFrom, glTo, glRangeError]);
   const glAccountOptions = useMemo(() => {
     const set = new Set<string>();
     (ledgerAccounts || []).forEach(a => { const v = String(a || '').trim(); if (v) set.add(v); });
@@ -2020,6 +2034,17 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
                     const c = cnpOfRowR47.get(String(entry.id || ''));
                     const tg = cnpTagsR48 ? cnpTagsR48[String(entry.id || '')] : undefined;
                     const editId = cnpTagsR48 ? (c && c.counted && tg ? tg.editId : null) : (c ? c.editId : null);
+                    // round 2: a voided payment row and its void row show their tags but are not edited here (the server refuses): the
+                    // Edit button stays, disabled, with the reason
+                    if (c && c.counted && !editId && tg && /^(vpay|void|voidg)_/.test(String(tg.eventId || ''))) {
+                      const why = language === 'ar' ? 'دفعة ملغاة: الدفعة الملغاة وإلغاؤها يحتفظان بتحليل الدفعة ولا يُعدَّلان هنا. سجّل الدفعة من جديد لتعطيها بنوداً جديدة.' : 'Voided payment: a voided payment and its void keep the analysis of the payment and are not edited here. Record the payment again to give it new lines.';
+                      return (
+                        <div className="flex flex-col gap-0.5 mt-1 max-w-[9rem]">
+                          <button type="button" disabled aria-disabled="true" data-testid="ledger-cnp-edit-off" title={why} aria-label={`${t('finance.ledger.editCnp')}: ${why}`}
+                            className="px-2 py-1 rounded-lg text-[9px] font-black uppercase border bg-slate-50 text-slate-400 border-slate-200 cursor-not-allowed">{t('finance.ledger.editCnp')}</button>
+                          <span data-testid="ledger-cnp-edit-off-reason" className="text-[8px] leading-tight text-slate-400 whitespace-normal">{language === 'ar' ? 'دفعة ملغاة: البنود ثابتة' : 'Voided payment: CnP is fixed'}</span>
+                        </div>);
+                    }
                     return c && editId ? (
                     <div className="flex gap-1 mt-1">
                       <button data-testid="ledger-cnp-edit" data-ledger-id={editId} onClick={() => setCnpEditR47({ ledgerId: editId, amount: c.amount, description: plainText(entry.description) || '', nature: c.nature, lines: tg ? tg.lines : c.lines, derived: c.derived, tags: tg ? tg.tags : [], locked: tg ? tg.locked : [] })}
