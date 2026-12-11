@@ -53,6 +53,11 @@ console.log('positions per kind [first ms, best ms, status]: ' + JSON.stringify(
 const tags = await best('/api/v1/finance/cnp/ledger-tags');
 const nTags = Object.keys((tags.r.j && tags.r.j.rows) || {}).length;
 console.log(`ledger-tags: ${nTags} rows keyed, ${Math.round(JSON.stringify(tags.r.j || {}).length / 1024)} KB, first ${tags.first} ms, best ${tags.best} ms`);
+{ // round 2 (information): the compact answer the Ledger uses, and one month of the year
+  const cp = await best('/api/v1/finance/cnp/ledger-tags?compact=1');
+  const mo = await best('/api/v1/finance/cnp/ledger-tags?compact=1&from=2026-03-01&to=2026-03-31');
+  console.log(`ledger-tags compact: ${(cp.r.j && cp.r.j.items || []).length} items, ${Math.round(JSON.stringify(cp.r.j || {}).length / 1024)} KB, best ${cp.best} ms; one month: ${(mo.r.j && mo.r.j.items || []).length} items, ${Math.round(JSON.stringify(mo.r.j || {}).length / 1024)} KB, best ${mo.best} ms`);
+}
 const worstPos = Math.max(...Object.values(pos).map((v) => v[1]));
 ck(`FB3397 a: ${nEv} events (>= 20,000) in the year`, nEv >= 20000, nEv);
 ck(`FB3397 b: positions of every kind answer 200 in under 1 s each on ${nEv} events (worst best-of-3 ${worstPos} ms; first calls ${Math.max(...Object.values(pos).map((v) => v[0]))} ms)`, Object.values(pos).every((v) => v[2] === 200 && v[1] < 1000), pos);

@@ -2613,6 +2613,9 @@ view (only as the CnP "Wallets" kind).
   in-process operations log 109 ms + tags of all events 130 ms. All under the 1 s target. Risk: the ledger-tags answer
   is about 13 MB for 24,000 rows (the Ledger already loads every row). Round 2: the route takes from / to / tz (the Ledger
   sends its date range, one day more on each side) and `compact=1` (each item once: `{ items, index }`), which the Ledger uses.
+  Measured on the same 24,000-event seed (perf.mjs info line): one month 2,201 items, 1.2 MB, 438 ms; the whole year compact
+  13.6 MB, 774 ms (no saving there: in that seed each item has one key; compact only saves where a row is keyed 2-3 times,
+  supplier payments and order payments). The range is what keeps the answer small.
 - **Checks.** API `scripts/cnp-r48/wpd.mjs` (FB3390, 30 checks); popup and Edit window `scripts/cnp-harness/wpd.py` (bundle
   `entry-wpd.tsx` to `bundle-wpd.js` as for `entry.tsx`; FB3395 steps 1-9); Ledger list of the built app
   `WITH_DIST=1 ... run-private.sh <port> scripts/cnp-harness/wpdledger.py` (needs `vite build`; FB3395 steps 10-17). R47 sheet
