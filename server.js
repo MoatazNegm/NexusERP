@@ -3590,6 +3590,103 @@ const tradingMirrorPoRefusal = (storedOrder, newItems, orders) => {
         errorAr: `مرفوض: في الطلب ${num} تغيير كمية البند سيغيّر كمية مكوّن عليه أمر شراء مورد صادر (${bad.slice(0, 3).map(b => `البند ${b.lineNo}، ${b.comp.poNumber || ''}: ${b.from} -> ${b.to}`).join('؛ ')}). في بند التجارة يتبع المكوّن كمية البند (وكذلك عند إرجاع البند إلى التجارة)، ولا تتغير كمية أمر شراء صادر إلا عبر مسار تمديد وتعديل أمر الشراء، أو بإلغاء أمر الشراء من المكوّن ثم ترسية جديدة. يمكن تعديل حقول البند الأخرى (الوصف والسعر والتواريخ)، ويمكن ضبط البند على الكمية التي يحملها مكوّن أمر الشراء. لم يتم تغيير أي شيء.`
     };
 };
+// Round 1324 (ERP-ALTERQTY-FRACTION, money / stock): alter-line-item-qty (Technical Review "Line Items to be Altered") rescaled every
+// part of the line by the ratio new / original quantity and then set the first part of a trade line to the new quantity. Before: it
+// changed the quantity of a part holding an issued supplier PO outside PO Extension & Amendment (A1: PO 10 -> 8; a BoM line: PO 20 -> 16),
+// moved a stock-allocation part (a trade line [allocation 3, remainder 7] -> [8, 5.6]; a manufacturing line 500 -> 499 left the
+// allocation at 9.98 and its stock part at 0.02 / 9.98) and stored fractions on free parts (3 screws -> 2.1) and any text sent as the
+// new quantity ("abc"). Now (best practice, supervisor decision 2026-12-11 under the user's rules): a quantity change after a PO is
+// issued goes only through PO Extension & Amendment (or Cancel PO), and a stock allocation keeps its whole units until Remove gives
+// them back. alterLineQtyPlan works out the new quantity of every part first; the action is refused (400 English and Arabic, nothing
+// changed, the way out named) when a part holding an issued PO (issuedPoPartsOf) or a real stock allocation (isRealStockAllocation)
+// would get another quantity. Rules:
+//  - the new quantity must be a whole number of units, 0 or more (alterQtyValueRefusal; a numeric text counts as its number);
+//  - a single trade line (the cap applies: tradingLineKeepsOnlyFirst) as before: its first part follows the line;
+//  - a line without such parts as before (ratio on every part, the first part of a trade line follows), each figure rounded UP to whole
+//    units and never above the part's stored quantity (2.1 -> 3);
+//  - a trade line spread over several parts that holds such a part (a stock allocation and its remainder, a PO amended by extension and
+//    its leftover): the parts without a PO or allocation take the whole change, the last one first; the protected parts keep theirs;
+//  - a BoM line (manufacturing, outsourcing) that holds such a part: per part (same part number, else same description) the new
+//    requirement is the ratio of the group rounded up to whole units, taken from the group's parts without a PO or allocation, the
+//    last one first; raising or restoring leaves BoM parts as before (unchanged behaviour).
+// Returns { targets: Map(part -> quantity), refusal: null | { error, errorAr } }.
+const alterQtyNum = (v) => (typeof v === 'number' ? v : ((typeof v === 'string' && v.trim() !== '') ? Number(v) : NaN));
+const alterQtyValueRefusal = (payload) => {
+    const v = payload ? payload.newQty : undefined;
+    const n = alterQtyNum(v);
+    if (Number.isFinite(n) && Number.isInteger(n) && n >= 0) return null;
+    const shown = v === undefined ? 'nothing' : String(JSON.stringify(v)).slice(0, 40);
+    return {
+        error: `Refused: the new quantity of a line must be a whole number of units, 0 or more (sent ${shown}); whole units only. Nothing was changed.`,
+        errorAr: `مرفوض: يجب أن تكون الكمية الجديدة للبند عدداً صحيحاً من الوحدات، صفراً أو أكثر (المرسل ${shown})؛ وحدات كاملة فقط. لم يتم تغيير أي شيء.`
+    };
+};
+const alterLineQtyPlan = (order, item, newQty, orders) => {
+    const currentQty = item.quantity || 1;
+    const comps = Array.isArray(item.components) ? item.components : [];
+    const objs = comps.filter(compIsObj);
+    const isAlloc = (c) => Boolean(c.allocatedFromStockOrderId) && isRealStockAllocation(order, c, orders);
+    const isPo = (c) => !isAlloc(c) && issuedPoPartsOf({ id: order.id, items: [{ components: [c] }] }, orders).length > 0;
+    const isProt = (c) => isAlloc(c) || isPo(c);
+    const num = (v) => Number(v) || 0;
+    const ratio = currentQty > 0 ? newQty / currentQty : 1;
+    const wholeScale = (v) => { const o = num(v); const s = Math.ceil(Number((o * ratio).toFixed(3))); return s <= o ? s : o; };
+    const targets = new Map(); const failed = [];
+    const adjust = (group, T) => {
+        const G = group.reduce((s, c) => s + num(c.quantity), 0);
+        const free = group.filter(c => !isProt(c));
+        const freeQty = free.reduce((s, c) => s + Math.max(0, num(c.quantity)), 0);
+        if (T < G) {
+            let need = G - T;
+            for (let i = free.length - 1; i >= 0 && need > 0; i--) { const have = Math.max(0, num(free[i].quantity)); const take = Math.min(have, need); if (take > 0) { targets.set(free[i], have - take); need -= take; } }
+            if (need > 0) failed.push({ group, G, T, freeQty, up: false });
+        } else if (T > G) {
+            if (free.length) targets.set(free[free.length - 1], num(free[free.length - 1].quantity) + (T - G));
+            else failed.push({ group, G, T, freeQty, up: true });
+        }
+    };
+    const isTrading = item.productionType === 'TRADING';
+    const keepFirst = tradingLineKeepsOnlyFirst(order, item);
+    const lowering = newQty !== currentQty && ratio < 1;
+    if (isTrading && keepFirst) {
+        if (objs[0]) targets.set(objs[0], newQty);
+    } else if (!objs.some(isProt)) {
+        if (lowering) objs.forEach(c => targets.set(c, wholeScale(c.quantity)));
+        if (isTrading && objs[0]) targets.set(objs[0], newQty);
+    } else if (isTrading) {
+        adjust(objs, newQty);
+    } else if (lowering) {
+        const groups = new Map();
+        objs.forEach(c => { const k = String(c.componentNumber || c.description || c.id || '').trim().toLowerCase(); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(c); });
+        groups.forEach(g => { if (!g.some(isProt)) g.forEach(c => targets.set(c, wholeScale(c.quantity))); else adjust(g, wholeScale(g.reduce((s, c) => s + num(c.quantity), 0))); });
+    }
+    const moved = [...targets].filter(([c, t]) => isProt(c) && !(Number(c.quantity) === Number(t) && Number.isFinite(Number(t))));
+    if (!moved.length && !failed.length) return { targets, refusal: null };
+    const ordNum = order.internalOrderNumber || order.customerReferenceNumber || order.id;
+    const lineNo = (order.items || []).indexOf(item) + 1;
+    const nm = (c) => String(c.description || c.id || 'part').slice(0, 60);
+    const who = (c) => isAlloc(c) ? `the stock allocation from stock order ${c.allocatedFromStockOrderRef || c.allocatedFromStockOrderId} (${nm(c)})` : `the part on PO ${c.poNumber || 'without number'} (${nm(c)}, ${c.status})`;
+    const whoAr = (c) => isAlloc(c) ? `التخصيص من أمر المخزون ${c.allocatedFromStockOrderRef || c.allocatedFromStockOrderId}` : `المكوّن على أمر الشراء ${c.poNumber || 'بدون رقم'}`;
+    const en = [], ar = [];
+    moved.forEach(([c, t]) => { en.push(`${who(c)}: ${c.quantity} -> ${t}`); ar.push(`${whoAr(c)}: ${c.quantity} -> ${t}`); });
+    failed.forEach(f => {
+        const prot = f.group.filter(isProt);
+        en.push(f.up ? `${nm(f.group[0])}: ${f.T - f.G} more units, but every part of it is held by ${prot.map(who).join(', ')}` : `${nm(f.group[0])}: ${f.G - f.T} units would have to come off, the parts without a PO or stock allocation hold only ${f.freeQty} (the rest is held by ${prot.map(who).join(', ')})`);
+        ar.push(f.up ? `${nm(f.group[0])}: ${f.T - f.G} وحدة إضافية وكل مكوّناته محجوزة (${prot.map(whoAr).join('، ')})` : `${nm(f.group[0])}: يلزم خفض ${f.G - f.T} وحدة والمكوّنات بدون أمر شراء أو تخصيص لا تحمل إلا ${f.freeQty} (الباقي محجوز: ${prot.map(whoAr).join('، ')})`);
+    });
+    const all = [...moved.map(m => m[0]), ...failed.flatMap(f => f.group.filter(isProt))];
+    const hasPo = all.some(isPo), hasAl = all.some(isAlloc);
+    return { targets, refusal: {
+        error: `Refused: in order ${ordNum} changing line ${lineNo} (${String(item.description || '').slice(0, 60)}) from ${getItemEffectiveQty(item)} to ${newQty} units would change ${en.slice(0, 4).join('; ')}.` +
+            (hasPo ? ' The quantity of a part with an issued supplier PO changes only through the PO Extension & Amendment workflow (amend-po-extension), or by Cancel PO on that part (nothing received or paid) and a new award.' : '') +
+            (hasAl ? ' A part taken from a stock order keeps its whole units until Remove on that part (remove-component) gives them back to the stock order.' : '') +
+            ' Do that first, then change the line quantity again; the parts without a PO or stock allocation follow the line in whole units. Nothing was changed.',
+        errorAr: `مرفوض: في الطلب ${ordNum} تغيير كمية البند ${lineNo} من ${getItemEffectiveQty(item)} إلى ${newQty} وحدة سيغيّر ${ar.slice(0, 4).join('؛ ')}.` +
+            (hasPo ? ' لا تتغير كمية مكوّن عليه أمر شراء مورد صادر إلا عبر مسار تمديد وتعديل أمر الشراء، أو بإلغاء أمر الشراء من المكوّن (دون استلام أو دفع) ثم ترسية جديدة.' : '') +
+            (hasAl ? ' المكوّن المأخوذ من أمر مخزون يحتفظ بوحداته كاملة حتى يعيدها "حذف" على هذا المكوّن (remove-component) إلى أمر المخزون.' : '') +
+            ' نفّذ ذلك أولاً ثم غيّر كمية البند مرة أخرى؛ المكوّنات بدون أمر شراء أو تخصيص تتبع البند بوحدات كاملة. لم يتم تغيير أي شيء.'
+    } };
+};
 const capStoredPoKeys = (snap) => {
     const s = new Set();
     (snap && Array.isArray(snap.items) ? snap.items : []).forEach(it => (it && Array.isArray(it.components) ? it.components : []).forEach(c => { const k = capPoKey(c); if (k) s.add(k); }));
@@ -11135,6 +11232,9 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
         const oldOrder = JSON.parse(JSON.stringify(order));
 
         if (!/rollback|reject|hold/.test(String(action))) touchByTechReview(order, user, db, `acted on the order (${action})`);
+        // Round 1324 (ERP-ALTERQTY-FRACTION): the new quantity of alter-line-item-qty is a whole number, 0 or more (before: "abc" was
+        // stored as the line's altered quantity and a fraction got an English-only text); refused in English and Arabic, nothing changed
+        if (action === 'alter-line-item-qty') { const vr = alterQtyValueRefusal(payload); if (vr) { const e = new Error(vr.error); e.errorAr = vr.errorAr; throw e; } }
         // R30 (23:00): whole units only, everywhere a quantity is entered (blanket orders and call-offs too).
         if (payload) {
             const qs = [];
@@ -13477,7 +13577,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
 
 
             case 'alter-line-item-qty': {
-                const { itemId, newQty, reason } = payload;
+                const { itemId, reason } = payload;
                 if (!itemId) throw new Error("itemId is required for quantity alteration");
                 const targetItem = order.items.find(i => i.id === itemId);
                 if (!targetItem) throw new Error("Line item not found in order");
@@ -13485,68 +13585,54 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 { const rootA = closedRootOfCallOff(order, db.orders || []); if (rootA) throw new Error(`Refused: order ${order.internalOrderNumber} is a call-off of the closed blanket contract ${rootA.internalOrderNumber}; the closed settlement is final - its line quantities cannot change.`); }
                 const currentQty = targetItem.quantity || 1;
                 const delivered = targetItem.deliveredQty || 0;
+                const newQty = alterQtyNum(payload.newQty); // Round 1324: a whole number (alterQtyValueRefusal ran before the switch)
                 if (newQty > currentQty) {
                     throw new Error(`Cannot increase quantity above original order quantity (${currentQty}).`);
                 }
                 if (newQty < delivered) {
                     throw new Error(`Cannot reduce quantity below already delivered amount (${delivered}).`);
                 }
+                // Round 1324 (ERP-ALTERQTY-FRACTION): every part's new quantity is worked out first; a part with an issued supplier PO or a
+                // stock allocation that would get another quantity refuses the whole action (nothing changed, the way out named)
+                const altPlan = alterLineQtyPlan(order, targetItem, newQty, db.orders || []);
+                if (altPlan.refusal) { const e = new Error(altPlan.refusal.error); e.errorAr = altPlan.refusal.errorAr; throw e; }
+                const altApply = () => altPlan.targets.forEach((newCompQty, comp) => {
+                    const oldCompQty = comp.quantity || 0;
+                    const qtyDelta = oldCompQty - newCompQty;
+                    comp.quantity = newCompQty;
+                    // For MANUFACTURING: release excess un-consumed inventory back to stock
+                    if (targetItem.productionType === 'MANUFACTURING' && qtyDelta > 0) {
+                        const invItem = (db.inventory || []).find(i => i.id === comp.inventoryItemId);
+                        if (invItem) {
+                            if (comp.status === 'RESERVED' || comp.status === 'AVAILABLE') {
+                                // R24: reconcileInventory lowers the reservation when comp.quantity drops; a direct decrement here released it twice (negative reserved).
+                            } else if (['RECEIVED', 'STOCKED', 'IN_STOCK', 'CONSUMED', 'Manufactured'].includes(comp.status)) {
+                                if (comp.consumedQty && comp.consumedQty > 0) {
+                                    const overConsumed = Math.min(qtyDelta, comp.consumedQty);
+                                    comp.consumedQty = Math.max(0, (comp.consumedQty || 0) - overConsumed);
+                                    invItem.quantityInStock = (invItem.quantityInStock || 0) + overConsumed;
+                                }
+                                if (comp.receivedQty && comp.receivedQty > 0) {
+                                    const overReceived = Math.min(qtyDelta, comp.receivedQty);
+                                    comp.receivedQty = Math.max(0, (comp.receivedQty || 0) - overReceived);
+                                    // Received items are already in stock; do NOT subtract.
+                                    // They simply become free/unbound stock now.
+                                }
+                            }
+                            invItem.lastUpdated = new Date().toISOString();
+                        }
+                    }
+                });
                 if (newQty === currentQty) {
                     delete targetItem.alteredQty;
                     delete targetItem.alterationComment;
-                    if (targetItem.productionType === 'TRADING' && targetItem.components && targetItem.components.length > 0) {
-                        targetItem.components[0].quantity = currentQty;
-                    }
+                    altApply();
                     order.logs.push(createAuditLog(`Line item quantity restored to original: ${targetItem.description} = ${currentQty} units. Reason: ${reason || 'N/A'}`, order.status, user));
                 } else {
                     targetItem.alteredQty = newQty;
                     targetItem.alterationComment = reason || '';
-
-                    // Proportionally rescale BoM quantities for all production types
-                    if (targetItem.components && targetItem.components.length > 0) {
-                        const ratio = currentQty > 0 ? newQty / currentQty : 1;
-                        if (ratio < 1) { // only when lowering
-                            // ERP-COMPKEEP gaps (G3): an entry that is not a component object has no quantity, and the entries after
-                            // the first of a line the base capped to one entry are left exactly as stored (not scaled, no fraction).
-                            const altKeepOnlyFirst = tradingLineKeepsOnlyFirst(order, targetItem);
-                            for (const [altIdx, comp] of targetItem.components.entries()) {
-                                if (!compIsObj(comp) || (altKeepOnlyFirst && altIdx > 0)) continue;
-                                const oldCompQty = comp.quantity || 0;
-                                const newCompQty = Number((oldCompQty * ratio).toFixed(3));
-                                const qtyDelta = oldCompQty - newCompQty;
-
-                                // Update the target quantity
-                                comp.quantity = newCompQty;
-
-                                // For MANUFACTURING: release excess un-consumed inventory back to stock
-                                if (targetItem.productionType === 'MANUFACTURING' && qtyDelta > 0) {
-                                    const invItem = (db.inventory || []).find(i => i.id === comp.inventoryItemId);
-                                    if (invItem) {
-                                        if (comp.status === 'RESERVED' || comp.status === 'AVAILABLE') {
-                                            // R24: reconcileInventory lowers the reservation when comp.quantity drops; a direct decrement here released it twice (negative reserved).
-                                        } else if (['RECEIVED', 'STOCKED', 'IN_STOCK', 'CONSUMED', 'Manufactured'].includes(comp.status)) {
-                                            if (comp.consumedQty && comp.consumedQty > 0) {
-                                                const overConsumed = Math.min(qtyDelta, comp.consumedQty);
-                                                comp.consumedQty = Math.max(0, (comp.consumedQty || 0) - overConsumed);
-                                                invItem.quantityInStock = (invItem.quantityInStock || 0) + overConsumed;
-                                            }
-                                            if (comp.receivedQty && comp.receivedQty > 0) {
-                                                const overReceived = Math.min(qtyDelta, comp.receivedQty);
-                                                comp.receivedQty = Math.max(0, (comp.receivedQty || 0) - overReceived);
-                                                // Received items are already in stock; do NOT subtract.
-                                                // They simply become free/unbound stock now.
-                                            }
-                                        }
-                                        invItem.lastUpdated = new Date().toISOString();
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    if (targetItem.productionType === 'TRADING' && targetItem.components && targetItem.components.length > 0) {
-                        targetItem.components[0].quantity = newQty;
-                    }
+                    // Rescale the BoM (lowering) and the first part of a trade line, as planned above (whole units)
+                    altApply();
                     order.logs.push(createAuditLog(`Line item quantity adjusted: ${targetItem.description} from ${currentQty} to ${newQty} effective units. Reason: ${reason || 'N/A'}`, order.status, user));
                 }
                 break;
