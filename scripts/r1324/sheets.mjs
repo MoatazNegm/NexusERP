@@ -49,7 +49,11 @@ if (!ONLY || ONLY === 'FB3400') {
       ck('FB3403 s4 manufacturing 10->7 200: Plate 20->14, Screw 3->3 (2.1 rounded up to whole units)', r.s === 200 && q(pt('A4', 'A4P1')) === 14 && q(pt('A4', 'A4P2')) === 3 && ln('A4').alteredQty === 7, { r: short(r), qs: ln('A4').components.map(q) });
       const r2 = await alter('A4', 6, 'mu_plan', 1);
       ck('FB3403 s4 trade line 10->6 200: part follows 6', r2.s === 200 && q(pt('A4', 'A4T', 1)) === 6 && ln('A4', 1).alteredQty === 6, { r: short(r2), p: q(pt('A4', 'A4T', 1)) });
-      ck('FB3403 s4 no fractions on A4', whole(ord('A4')).length === 0, whole(ord('A4'))); }
+      ck('FB3403 s4 no fractions on A4', whole(ord('A4')).length === 0, whole(ord('A4')));
+      const r3 = await alter('A4O', 2); const c3 = ln('A4O').components;
+      ck('FB3403 s4 capped trade line with odd entries 3->2 200: first part 2, odd entries and the part without id (3) as stored', r3.s === 200 && q(pt('A4O', 'A4OA')) === 2 && JSON.stringify(c3.slice(1, 4)) === JSON.stringify([['l'], 7, 'note']) && q(c3[4]) === 3, { r: short(r3), c: JSON.stringify(c3.map(c => (c && c.quantity) || c)).slice(0, 120) });
+      const r4 = await alter('A4M', 1);
+      ck('FB3403 s4 manufacturing line with a text entry 2->1 200: part 1, "note" kept', r4.s === 200 && q(pt('A4M', 'A4MA')) === 1 && ln('A4M').components[1] === 'note', { r: short(r4) }); }
     // Step 5 [FB3404a way out: Cancel PO, then alter; older amended PO line]
     { const r = await alter('A5', 8); ck('FB3404a s5 A5 alter refused first', refused(r, 'PO Extension & Amendment'), short(r));
       const c = await disp('A5', 'cancel-component-po', { itemId: 'it-A5-0', compId: 'A5P', reason: 'made-up test' }, 'mu_proc');

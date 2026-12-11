@@ -30,6 +30,9 @@ export const seedDb = () => ({
         order('A3', W, [line('A3', 0, 500, M, [part('A3X', 'PENDING_OFFER', 500, { description: 'Bolt A3' })])]), stock('GA3', 10),
         order('A4', W, [line('A4', 0, 10, M, [part('A4P1', 'PENDING_OFFER', 20, { description: 'Plate A4' }), part('A4P2', 'NEW', 3, { description: 'Screw A4' })]),
             line('A4', 1, 10, T, [part('A4T', 'PENDING_OFFER', 10)])]),
+        // odd stored entries (older data): a capped trade line and a manufacturing line
+        order('A4O', W, [line('A4O', 0, 3, T, [part('A4OA', 'AWARDED', 3), ['l'], 7, 'note', part(null, 'AWARDED', 3, { description: 'no id' })])]),
+        order('A4M', W, [line('A4M', 0, 2, M, [part('A4MA', 'PENDING_OFFER', 2), 'note'])]),
         order('A5', W, [line('A5', 0, 10, T, [part('A5P', 'ORDERED', 10, { poNumber: 'SPO-A5' })])]),
         // older data: a PO amended by PO Extension & Amendment (3 received stay on the PO, 7 back to procurement)
         order('A5X', W, [line('A5X', 0, 10, T, [part('A5E', 'Manufactured', 3, { poNumber: 'SPO-A5X', receivedQty: 3, isExtension: true, supersededOriginalPo: true, supersededPoNumber: 'SPO-A5X', originalPoQuantity: 10 }),
