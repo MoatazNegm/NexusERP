@@ -203,6 +203,74 @@ export const poPartsDropRefusal = (storedOrder, newItems, orders) => {
     };
 };
 
+// Round 1324 (ERP-IDLESS-PO-PART, money): an issued PO part stored WITHOUT an id (or with an empty id: older, restored or hand-made data;
+// every app route gives a part an id before its PO) was not protected by the TRADING mirror lock and keepIssuedPoQty, which matched by id
+// only: a line edit {quantity: 5} moved such a PO part 2 -> 5, an unchanged save of a line 3 / PO part 2 moved it to 3. This pairs each
+// such stored part with the part of newItems that stands for it, from stored values only: (1) the pairing of matchIssuedPoParts (a part
+// without id with the same PO number and description); (2) a part without id at the same place (same line, same n-th part without id)
+// with the same PO number; (3) any other unused part without id with the same PO number. Returns Map(part of newItems -> stored part).
+export const idlessIssuedPoPairs = (storedOrder, newItems, orders) => {
+    const out = new Map();
+    const m = matchIssuedPoParts(storedOrder, newItems, orders);
+    if (!m) return out;
+    const { issued, sent, match } = m;
+    const idl = issued.filter(p => !partIdKey(p));
+    if (!idl.length) return out;
+    const used = new Set(), done = new Set();
+    const take = (p, c) => { out.set(c, p); used.add(c); done.add(p); };
+    idl.forEach(p => { if (match.has(p)) { const c = sent[match.get(p)]; if (!partIdKey(c)) take(p, c); } });
+    const storedPl = partPlaces(storedOrder.items), sentPl = partPlaces(newItems);
+    const samePo = (p, c) => String(c.poNumber ?? '') === String(p.poNumber ?? '');
+    idl.forEach(p => { if (done.has(p)) return; const b = storedPl.get(p); const c = sent.find(x => !used.has(x) && !partIdKey(x) && samePo(p, x) && b && sentPl.get(x) && sentPl.get(x).lk === b.lk && sentPl.get(x).n === b.n); if (c) take(p, c); });
+    idl.forEach(p => { if (done.has(p)) return; const c = sent.find(x => !used.has(x) && !partIdKey(x) && samePo(p, x)); if (c) take(p, c); });
+    return out;
+};
+
+// Round 1324 (ERP-IDLESS-PO-PART, money / stock): the mirror and PO-lock exemption fields are server-owned on the generic routes. Before:
+// update-component {updates: {isExtension: true, allocatedQty: 1}}, a line edit {allocatedQty: 3}, an order save, add-component, a line add
+// or a new order stored them as sent; since round 3 the locks read stored values, so a stored made-up exemption switched the TRADING mirror
+// lock off (a later line edit {quantity: 5} answered 200, line 5 with its PO part still 2), and a stock order save with allocatedQty 0 /
+// originalQuantity 99 turned a stock part of 10 with 3 allocated into 99 free units. Only server actions write them (allocate-stock-component
+// and the allocation reconcile: allocatedQty / originalQuantity; amend-po-extension: isExtension / splitFromExtensionPo). For a write of the
+// order lines newItems, every line and part that stands for a stored one (line: same id, a line without id at the same place; part: same id,
+// the n-th copy of that id in the same line first, then a part of that id on another line; a part without id: the n-th part without id of the
+// same line) gets these fields exactly as stored (also when the request changes or drops them); a new line or part gets none. storedItems
+// [] (new order, line add) strips them all. Mutates newItems.
+export const EXEMPT_FLAG_FIELDS = ['allocatedQty', 'isExtension', 'forStock', 'originalQuantity', 'splitFromExtensionPo'];
+export const exemptFlagsKeepStored = (storedItems, newItems) => {
+    if (!Array.isArray(newItems)) return;
+    const sItems = Array.isArray(storedItems) ? storedItems : [];
+    const setFrom = (x, s) => EXEMPT_FLAG_FIELDS.forEach(f => { if (s && Object.prototype.hasOwnProperty.call(s, f)) x[f] = s[f]; else delete x[f]; });
+    const lineKey = (it) => (it.id !== undefined && it.id !== null && it.id !== '') ? String(it.id) : null;
+    const sLinesById = new Map();
+    sItems.forEach(si => { if (isObjPart(si) && lineKey(si) !== null) { const k = lineKey(si); if (!sLinesById.has(k)) sLinesById.set(k, []); sLinesById.get(k).push(si); } });
+    const usedLines = new Set(), usedParts = new Set();
+    const sPartsById = new Map();
+    sItems.forEach(si => (isObjPart(si) && Array.isArray(si.components) ? si.components : []).forEach(sc => { const k = isObjPart(sc) ? partIdKey(sc) : null; if (k) { if (!sPartsById.has(k)) sPartsById.set(k, []); sPartsById.get(k).push(sc); } }));
+    newItems.forEach((it, li) => {
+        if (!isObjPart(it)) return;
+        const k = lineKey(it);
+        let sl = null;
+        if (k !== null) sl = (sLinesById.get(k) || []).find(x => !usedLines.has(x)) || null;
+        else if (isObjPart(sItems[li]) && lineKey(sItems[li]) === null && !usedLines.has(sItems[li])) sl = sItems[li];
+        if (sl) usedLines.add(sl);
+        setFrom(it, sl);
+        if (!Array.isArray(it.components)) return;
+        const sComps = sl && Array.isArray(sl.components) ? sl.components.filter(isObjPart) : [];
+        const sIdless = sComps.filter(sc => !partIdKey(sc));
+        let idlessN = 0;
+        it.components.forEach(c => {
+            if (!isObjPart(c)) return;
+            const pk = partIdKey(c);
+            let sc = null;
+            if (pk) sc = sComps.find(x => partIdKey(x) === pk && !usedParts.has(x)) || (sPartsById.get(pk) || []).find(x => !usedParts.has(x)) || null;
+            else { const cand = sIdless[idlessN++]; sc = (cand && !usedParts.has(cand)) ? cand : null; }
+            if (sc) usedParts.add(sc);
+            setFrom(c, sc);
+        });
+    });
+};
+
 // v1.0001319 (validator 1319 round 2 must-fix, ERP-ITEMS-PUT-NOLOCK): a part id may hold a stock-allocation source link only once.
 // Before: a save that put a COPY of the real allocation part (same id) before the real one made the copy keep the link and the real
 // part lose it while it kept ORDERED and the stock order's PO, so it turned into a fake own PO part (rollback then refused), and a copy

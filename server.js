@@ -47,7 +47,7 @@ import { registerAccountMoveGuards } from './shared/accountMovesRoutes.js'; // R
 import { registerCnpRoutes } from './shared/cnpRoutes.js'; // R47: CnP (Cost & Profit) accounts
 import { cnpOfEntry, cnpAccountList, normalizeCnpLines, cnpAutoOfRow, cnpAutoOfSupplierRecord, cnpAutoCopyOf, cnpValueAccountList, lockedKindsOf, kindOfValueId, DIMENSION_LABELS, correctedPartiesOf } from './shared/cnp.js'; // R47: reverse / correct carry the CnP; R48: automatic analysis tags
 import { poDueLE } from './shared/accountMoves.js'; // R47 A2: what a PO still owes (party entry order fill)
-import { ORDER_CANCEL_ROLES, ROLLBACK_TO_LOGGED_DENIED, rollbackToLoggedStateRefusal, rollbackToLoggedPoRefusal, poPartsDropRefusal, dupPartLinkRefusal, poPartTermsRefusal, allocPartClientRefusal, isRealStockAllocation, allocPartActionRefusal, rfpAwardStateRefusal, issuedPoPartsOf } from './shared/orderPermissions.js';
+import { ORDER_CANCEL_ROLES, ROLLBACK_TO_LOGGED_DENIED, rollbackToLoggedStateRefusal, rollbackToLoggedPoRefusal, poPartsDropRefusal, dupPartLinkRefusal, poPartTermsRefusal, allocPartClientRefusal, isRealStockAllocation, allocPartActionRefusal, rfpAwardStateRefusal, issuedPoPartsOf, idlessIssuedPoPairs, exemptFlagsKeepStored, EXEMPT_FLAG_FIELDS } from './shared/orderPermissions.js';
 import { mergeBackgroundChanges } from './shared/backgroundMerge.js';
 import { AI_PROVIDERS, CLAUDE_MODELS, CLAUDE_MODEL_IDS, DEFAULT_CLAUDE_MODEL, AI_MODEL_NAME_RE, MAX_AI_MODELS, normalizeModelList, effectiveOpenAiModels, isOpenRouterUrl, modelListInputError } from './shared/aiModels.js';
 import { computeStockValue } from './shared/stockValue.js';
@@ -3560,7 +3560,9 @@ const tradingMirrorPoRefusal = (storedOrder, newItems, orders) => {
     if (String(storedOrder.status || '').trim().toUpperCase() === 'REJECTED') return null;
     const issued = new Map();
     issuedPoPartsOf(storedOrder, orders).forEach(c => { if (c.id !== undefined && c.id !== null && c.id !== '') issued.set(String(c.id), c); });
-    if (!issued.size) return null;
+    // Round 1324 (ERP-IDLESS-PO-PART): an issued PO part stored without an id is paired by PO number, description and place
+    const idlPairs = idlessIssuedPoPairs(storedOrder, newItems, orders);
+    if (!issued.size && !idlPairs.size) return null;
     const isObj = (c) => c != null && typeof c === 'object' && !Array.isArray(c);
     const storedItems = Array.isArray(storedOrder.items) ? storedOrder.items : [];
     const sameQty = (a, b) => Number(a) === Number(b) && Number.isFinite(Number(a));
@@ -3568,8 +3570,10 @@ const tradingMirrorPoRefusal = (storedOrder, newItems, orders) => {
     newItems.forEach((it, i) => {
         if (!isObj(it) || !Array.isArray(it.components) || (it.productionType || 'TRADING') !== 'TRADING') return;
         const comp = it.components.find(isObj);
-        if (!comp || comp.id === undefined || comp.id === null || !issued.has(String(comp.id))) return;
-        const sPart = issued.get(String(comp.id));
+        if (!comp) return;
+        const hasId = comp.id !== undefined && comp.id !== null && comp.id !== '';
+        if (hasId ? !issued.has(String(comp.id)) : !idlPairs.has(comp)) return;
+        const sPart = hasId ? issued.get(String(comp.id)) : idlPairs.get(comp);
         // the stored line that holds the issued part, and its stored mirror exemptions (the sync never mirrored such a part)
         const sLine = storedItems.find(s => isObj(s) && Array.isArray(s.components) && s.components.includes(sPart));
         if (!sLine) return;
@@ -4469,8 +4473,12 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
     // their allocation drain (their parts are the stock the allocations take from).
     const storedIssuedPo = (compKeepBase && !isStockOrder(order)) ? new Map(issuedPoPartsOf(compKeepBase, db.orders || [])
         .filter(c => c.id !== undefined && c.id !== null && c.id !== '').map(c => [String(c.id), c])) : null;
-    const keepIssuedPoQty = (comp) => Boolean(storedIssuedPo && storedIssuedPo.size && compIsObj(comp) && comp.id !== undefined && comp.id !== null &&
-        storedIssuedPo.has(String(comp.id)) && issuedPoPartsOf({ items: [{ components: [comp] }] }).length > 0);
+    // Round 1324 (ERP-IDLESS-PO-PART): a stored issued PO part without an id (older or hand-made data) is kept as well; it is paired with
+    // the part of this request that stands for it (idlessIssuedPoPairs: PO number and description, then place; stored values only)
+    const storedIssuedIdless = (compKeepBase && !isStockOrder(order)) ? idlessIssuedPoPairs(compKeepBase, order.items, db.orders || []) : null;
+    const storedIssuedPoOf = (comp) => (!compIsObj(comp) ? null : ((comp.id !== undefined && comp.id !== null && comp.id !== '')
+        ? ((storedIssuedPo && storedIssuedPo.get(String(comp.id))) || null) : ((storedIssuedIdless && storedIssuedIdless.get(comp)) || null)));
+    const keepIssuedPoQty = (comp) => Boolean(storedIssuedPoOf(comp) && issuedPoPartsOf({ items: [{ components: [comp] }] }).length > 0);
     const keptOddQty = []; // v1.0001318 (ERP-PUT-QTY0): [line, stored odd quantity] put back at the end of this pass
     // v1.0001318 recheck: the same exact exemption as the refusal (computed before ids are given to new lines)
     const oddQtyExempt = ORDER_SAVE_KEEPS_ODD_QTY.has(order) && compKeepBase && Array.isArray(compKeepBase.items) && Array.isArray(order.items)
@@ -4663,7 +4671,7 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
                         if (keepPoPart) {
                             Object.keys(comp).forEach(k => { if (!Object.prototype.hasOwnProperty.call(keepPoPart, k)) delete comp[k]; }); Object.assign(comp, keepPoPart);
                             // the PO quantity held as text ("2", sent or stored) is kept as its number (the sync used to write the number)
-                            const sPo = storedIssuedPo.get(String(comp.id));
+                            const sPo = storedIssuedPoOf(comp);
                             if (sPo && typeof comp.quantity === 'string' && comp.quantity.trim() !== '' && Number(comp.quantity) === Number(sPo.quantity) && Number.isFinite(Number(comp.quantity))) comp.quantity = Number(comp.quantity);
                         }
 
@@ -6421,6 +6429,7 @@ const addToCollection = (col) => (req, res) => {
     if (col === 'orders') { delete newItem.surplusAtSpread; delete newItem.surplusAtSpreadLE; } // v1.0001225: server-owned (validator 19 G3f)
     if (col === 'orders') delete newItem.voidedPayments; // R35 round 2 (G1): server-owned (cancel-payment only)
     if (col === 'orders') delete newItem.reopenHistory; // R36 round 2 (calc G5): server-owned (rollback-to-logged only)
+    if (col === 'orders' && Array.isArray(newItem.items)) exemptFlagsKeepStored([], newItem.items); // Round 1324 (ERP-IDLESS-PO-PART): server-owned exemption fields
     const user = req.headers['x-user'] || 'System';
     // R36 item P: audit trail of a generic ledger write (server-owned logs)
     if (col === 'ledger') newItem.logs = [createAuditLog(`Ledger entry created: ${String(newItem.type || '').toUpperCase()} ${Number(newItem.amount) || 0} (${newItem.fromAccount || '-'} -> ${newItem.toAccount || '-'})`, undefined, user)];
@@ -6844,6 +6853,9 @@ const updateInCollection = (col) => (req, res) => {
     if (col === 'orders' && req.body.items !== undefined) {
         const le = oddLineEntryRefusal(req.body.items); // v1.0001319 (ERP-ITEMS-QTY-STORE1): a null or text entry in the lines
         if (le) return res.status(400).json(le);
+        // Round 1324 (ERP-IDLESS-PO-PART): the mirror / PO-lock exemption fields (allocatedQty, isExtension, forStock, originalQuantity,
+        // splitFromExtensionPo) are server-owned: each line and part keeps them exactly as stored, a new one gets none
+        if (Array.isArray(req.body.items)) exemptFlagsKeepStored(oldItem.items, req.body.items);
         // v1.0001319 (ERP-ITEMS-PUT-NOLOCK, money): the save may not drop or replace a part holding an issued supplier PO (Cancel PO first)
         const poS = poPartsDropRefusal(oldItem, Array.isArray(req.body.items) ? req.body.items : [], db.orders || []);
         if (poS) return res.status(400).json(poS);
@@ -8429,6 +8441,7 @@ app.post('/api/v1/orders/:id/items', (req, res) => {
         isAccepted: item.isAccepted !== undefined ? item.isAccepted : false
     };
 
+    exemptFlagsKeepStored([], [newItem]); // Round 1324 (ERP-IDLESS-PO-PART): a new line's parts get no client exemption field
     { const dupA = dupPartLinkRefusal(order, [...(order.items || []), newItem]); if (dupA) return res.status(400).json(dupA); } // v1.0001319 (validator 1319 round 2)
     const compKeepSnap = JSON.parse(JSON.stringify(order)); // ERP-COMPKEEP: the order before this request
     order.items = order.items || [];
@@ -8470,6 +8483,12 @@ app.put('/api/v1/orders/:id/items/:itemId', (req, res) => {
         if (!(Number.isFinite(q_) && q_ > 0) || typeof req.body.quantity === 'boolean' || req.body.quantity === '' || req.body.quantity === null) {
             if (!sameJsonValue(req.body.quantity, oldItem && oldItem.quantity)) return res.status(400).json(lineQtyRefusalBody(itemIdx + 1, req.body.quantity));
         }
+    }
+    // Round 1324 (ERP-IDLESS-PO-PART): the line keeps its stored exemption fields (allocatedQty, isExtension, forStock, originalQuantity,
+    // splitFromExtensionPo); the parts sent keep theirs as stored, a new part gets none
+    if (req.body && typeof req.body === 'object') {
+        if (Array.isArray(req.body.components)) exemptFlagsKeepStored([oldItem], [{ id: oldItem.id, components: req.body.components }]);
+        EXEMPT_FLAG_FIELDS.forEach(f => { delete req.body[f]; });
     }
     // v1.0001319 (ERP-ITEMS-PUT-NOLOCK, money): the line edit may not drop or replace a part holding an issued supplier PO (Cancel PO first).
     { const nextItems = order.items.map((it, k) => (k === itemIdx ? { ...oldItem, ...req.body } : it)); const poL = poPartsDropRefusal(order, nextItems, db.orders || []); if (poL) return res.status(400).json(poL);
@@ -12187,6 +12206,8 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 if (!acItem.components) acItem.components = [];
 
                 if (acItem.productionType === 'OUTSOURCING') throw new Error("Rejected: an outsourcing line has no components; fill in its outsourcing request instead.");
+                // Round 1324 (ERP-IDLESS-PO-PART): a new part gets no client exemption field (allocatedQty, isExtension, forStock, ...)
+                if (payload.component && typeof payload.component === 'object') EXEMPT_FLAG_FIELDS.forEach(f => { delete payload.component[f]; });
                 const acNewId = `comp_${Date.now()}_${Math.random().toString(36).substr(2, 5)}`;
                 const newComp = {
                     id: acNewId,
@@ -12346,6 +12367,8 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 if (ucItemIdx === -1) throw new Error("Item not found");
                 const ucComp = order.items[ucItemIdx].components?.find(c => compHasId(c) && c.id === payload.compId); // ERP-COMPKEEP
                 if (!ucComp) throw new Error("Component not found");
+                // Round 1324 (ERP-IDLESS-PO-PART): the exemption fields are server-owned; an update keeps the part's stored values
+                if (payload.updates && typeof payload.updates === 'object') EXEMPT_FLAG_FIELDS.forEach(f => { delete payload.updates[f]; });
                 // CX03: raising a stock reservation needs free stock for the extra quantity.
                 if (ucComp.source === 'STOCK' && ucComp.inventoryItemId && payload.updates && Number(payload.updates.quantity) > (Number(ucComp.quantity) || 0)) {
                     const ucInv = (db.inventory || []).find(i => i.id === ucComp.inventoryItemId);
