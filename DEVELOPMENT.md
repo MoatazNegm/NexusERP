@@ -2619,12 +2619,27 @@ view (only as the CnP "Wallets" kind).
     carried and the new row's log names it (before: counted twice, manual ali plus automatic mu_sales); a kind already locked on
     the original keeps its carried line as before; the own automatic value is dropped as before. Booking is unchanged.
   - *Older corrections (D5).* Stored rows are not rewritten. A correction written by v1.0001322 keeps reading its stored stamp
-    (Fuel, stale). On a row with `correctionOf` and no stamp (written before R48) `movementOfLedgerRow` counts a party only while
-    it names its side's text, so it reads the account of its To / From text (Utilities, not the copied Fuel). Correcting an old
-    stale row again gives the new row the right party and stamp.
+    (Fuel, stale). (Round 3 read an unstamped pre-R48 correction from its To / From text; round 4 below replaced that.)
+    Correcting an old stale row again gives the new row the right party and stamp.
   - *Small items.* The ledger-tags void-row matcher also requires the same cash box when the row and the void both name one;
     analytics dates (`from` / `to` of positions, ledger-tags and the other CnP routes using `rangeOf`) must be real calendar days
     (2026-13-45, 2026-02-30 -> 400 English / Arabic; before: read as no limit).
+- **Round 4 (validator round 3 must-fix + two nice-to-haves; runner `scripts/cnp-r48/r4.mjs` on `r4mk.mjs` / `r4old.json` made-up
+  data, sheet FB3390 steps 54-63, section R4-1).**
+  - *Rule: a corrected row and its reversal read the same way.* `movementOfLedgerRow` reads a manual row's stored payer /
+    receiver AS STORED on every row (corrected or not); the round 3 text reading of unstamped corrected rows is gone. A reversal
+    of any version swaps the corrected row's parties (or copies / derives its stamp), so ORIGINAL + REVERSAL + CORRECTED net to
+    zero per value in every shape: correction, reversal of it, correction of a correction, reversal of that; old unstamped
+    (v1.0001321), v1.0001322-stamped and v1.0001323 rows; To a ledger account, a user or a cash box; LEDGER and all other kinds.
+    Round 3 had split old pairs (e.g. Utilities -250 / Fuel +250, a corrected-again row on Office Rent -410 while its first
+    correction's reversal stayed on Fuel). New corrections are unaffected: v1.0001323 already stores the parties of the NEW
+    From / To (`correctedPartiesOf`) and stamps them. An old stale correction reads its stored party (Fuel), the same as a
+    v1.0001322 stamp of it; correcting it again gives the new row the right party. MONEY figures and reconcile unchanged.
+  - *Entries dates.* `GET /api/v1/finance/cnp/entries` (both the R47 list and the `kind=` drill-down) uses the same real-day
+    check: 2026-13-45 / 2026-02-30 -> 400 English / Arabic (before: every row, as if no limit); legit, empty and tz inputs unchanged.
+  - *Void-row matcher.* The ledger-tags void-row matcher compares RESOLVED cash box ids (`findMoneyAccount`): a record naming its
+    box by label ("Bank A") matches a row naming it by id (ma_bank) and the other way round; a text that names no known box (or
+    Unassigned) does not narrow the match (before: raw text compare, so such void rows stayed unmatched, without tags).
 - **Speed (FB3397, `scripts/cnp-r48/perf.mjs`, 24,000 events: 20,000 ledger rows + 4,000 order payments, made-up).** Positions:
   default view first 673 ms / best 607 ms, each kind about 470 ms; ledger-tags first 715 ms / best 679 ms;
   in-process operations log 109 ms + tags of all events 130 ms. All under the 1 s target. Risk: the ledger-tags answer

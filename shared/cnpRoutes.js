@@ -498,13 +498,16 @@ export const registerCnpRoutes = (app, deps) => {
     const NOT = ['OPENING', 'INVOICE', 'WALLET_TRANSFER', 'WALLET_MOVE', 'DIRECT_PAYMENT'];
     const voidRows = arr(db.ledger).filter((l) => isObj(l) && l.voidOfPayment && String(l.type || '').toUpperCase() === 'DEDUCTION' && l.orderId);
     const usedVoid = new Set();
+    const boxIdOf = (v) => { const m = findMoneyAccount(ctx.moneyList, txt(v)); return m && String(m.id).toUpperCase() !== 'UNASSIGNED' ? String(m.id) : ''; };
     const voidRowOf = (ev) => {
       const at = Date.parse(String(ev.date || '')); let best = null, bd = Infinity;
       voidRows.forEach((l) => {
         if (usedVoid.has(l.id) || String(l.orderId) !== String(ev.orderId || '') || Math.abs(Math.abs(Number(l.amount) || 0) - Math.abs(Number(ev.amount) || 0)) > 0.005) return;
-        // round 3 (validator nice-to-have): when both name a cash box / bank, it must be the same one
-        const ma1 = txt(l.moneyAccount).toLowerCase(), ma2 = txt(ev.moneyAccount).toLowerCase();
-        if (ma1 && ma2 && ma1 !== 'unassigned' && ma2 !== 'unassigned' && ma1 !== ma2) return;
+        // round 3 (validator nice-to-have): when both name a cash box / bank, it must be the same one; round 4: compared by RESOLVED
+        // box id (a record naming its box by label, "Bank A", matches a row naming it by id, ma_bank); a text that names no known box
+        // does not narrow the match
+        const ma1 = boxIdOf(l.moneyAccount), ma2 = boxIdOf(ev.moneyAccount);
+        if (ma1 && ma2 && ma1 !== ma2) return;
         const dt = Math.abs(Date.parse(String(l.date || '')) - at);
         if (Number.isFinite(dt) && dt <= 60000 && dt < bd) { best = l; bd = dt; }
       });
@@ -582,6 +585,8 @@ export const registerCnpRoutes = (app, deps) => {
     const g = finGate(req, 'CnP'); if (g) return refuse(res, g, 403);
     const db = getDb(req);
     const rg = rangeOf(req);
+    // round 4 (validator round 3 nice-to-have): the same real-day check as positions and ledger-tags (2026-13-45 is refused, not "no limit")
+    if ((req.query.from && !rg.from) || (req.query.to && !rg.to)) return refuse(res, T('Refused: dates are YYYY-MM-DD.', 'مرفوض: التواريخ بصيغة YYYY-MM-DD.'));
     const cnpId = txt(req.query.cnpId);
     if (!cnpId) return refuse(res, T('Refused: cnpId is required.', 'مرفوض: حساب التكلفة والربح مطلوب.'));
     if (req.query.kind !== undefined) { // R48 drill-down of one value of a kind (money account, counter account, all tags)

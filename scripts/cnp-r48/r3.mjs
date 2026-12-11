@@ -80,13 +80,14 @@ ck('R3-1 e: Correct with the same From and To (Main Cash -> Fuel, 300.00 to 280.
   && !('LEDGER:fuel' in lm(CE)) && near(lm(CE)['cnp_tr'], 280), [ce1.s, err(ce1), n0, n1, ce.s, err(ce), CE && [CE.payer, CE.receiver], autoIds(CE), lm(CE)]);
 
 // f: old rows: the v1.0001322 correction (stale stamp Fuel) reads as stored (nothing rewritten); the pre-R48 correction (no stamp, stale
-// receiver) reads from its To text (Utilities); a new correction of the 1322 row is stamped from its own To (Office Rent)
+// receiver) reads its stored receiver (Fuel) like its reversal does (round 4, validator round 3 must-fix; round 3 read the To text);
+// a new correction of the 1322 row is stamped from its own To (Office Rent)
 const old0 = JSON.stringify(['ledger_old1322_o', 'ledger_old1322_r', 'ledger_old1322_c', 'ledger_old1321_o', 'ledger_old1321_r', 'ledger_old1321_c'].map(byId));
 const t22 = await tagsOf('ledger_old1322_c'), t21 = await tagsOf('ledger_old1321_c');
 const old1 = JSON.stringify(['ledger_old1322_o', 'ledger_old1322_r', 'ledger_old1322_c', 'ledger_old1321_o', 'ledger_old1321_r', 'ledger_old1321_c'].map(byId));
 const cf = await correct('ledger_old1322_c', { type: 'COST', amount: 300, fromAccount: 'Main Cash', toAccount: 'Office Rent' }); const CF = corrOf('ledger_old1322_c');
-ck('R3-1 f: old rows: the correction written by v1.0001322 (To Office Rent, stored stamp Fuel) reads its stored stamp unchanged (Fuel); the correction written before R48 (To Utilities, receiver Fuel, no stamp) reads Utilities from its To; the reads write nothing; correcting the 1322 row again (300.00, To Office Rent) is done (201) and the new row has receiver Office Rent and cnpAuto Office Rent + Main Cash',
-  autoOf(t22, 'LEDGER') === 'LEDGER:fuel' && autoOf(t21, 'LEDGER') === 'LEDGER:utilities' && old0 === old1 && cf.s === 201 && CF && same(CF.receiver, ledger('Office Rent')) && autoIds(CF) === 'LEDGER:office rent,MONEY:ma_cash' && near(lm(CF)['cnp_tr'], 300),
+ck('R3-1 f: old rows: the correction written by v1.0001322 (To Office Rent, stored stamp Fuel) reads its stored stamp unchanged (Fuel); the correction written before R48 (To Utilities, receiver Fuel, no stamp) reads its stored receiver Fuel, the same as its reversal (round 4); the reads write nothing; correcting the 1322 row again (300.00, To Office Rent) is done (201) and the new row has receiver Office Rent and cnpAuto Office Rent + Main Cash',
+  autoOf(t22, 'LEDGER') === 'LEDGER:fuel' && autoOf(t21, 'LEDGER') === 'LEDGER:fuel' && old0 === old1 && cf.s === 201 && CF && same(CF.receiver, ledger('Office Rent')) && autoIds(CF) === 'LEDGER:office rent,MONEY:ma_cash' && near(lm(CF)['cnp_tr'], 300),
   [t22.tags, t21.tags, old0 === old1, cf.s, err(cf), CF && CF.receiver, autoIds(CF)]);
 
 // g: mixed kinds: lines of five kinds corrected to To "User ali" (the ali line becomes the automatic value: not stored twice)

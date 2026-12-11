@@ -709,10 +709,13 @@ export const movementOfLedgerRow = (row, ctx, kindHint) => {
   if (k === 'taxSettlement') return { ...base, kind: k };
   // manual: money on one side, the counter account on the other (R47 parties when the row has them)
   const out = typ === 'COST' || typ === 'DEDUCTION';
-  // R48 round 3: a correction written before round 3 may carry the original's payer / receiver after its From / To changed (stale);
-  // on a corrected row a party counts only while it still names its side's text (else the text itself is read)
-  const sides = [[row.payer, row.fromAccount], [row.receiver, row.toAccount]];
-  const pr = (sides.find(([p, l]) => isObj(p) && p.kind !== 'money' && (!row.correctionOf || partyAgreesWithLabel(p, l, ctx.moneyList))) || [null])[0];
+  // R48 round 4 (validator round 3 must-fix): the stored payer / receiver are read AS STORED on every row, corrected or not. A corrected
+  // row and its reversal must read the same way so ORIGINAL + REVERSAL + CORRECTED net to zero per value: a reversal (any version) swaps
+  // the corrected row's payer / receiver (or copies its stamp), so reading the corrected row from its From / To text instead (round 3)
+  // split an old pair (e.g. Utilities -250 / Fuel +250). A correction written by v1.0001323 already stores the parties of its NEW
+  // From / To (correctedPartiesOf at write time) and its stamp; one written before (stale parties, stamped by v1.0001322 or not) reads
+  // its stored party, the same as a v1.0001322 stamp of it (D5).
+  const pr = [row.payer, row.receiver].find((p) => isObj(p) && p.kind !== 'money') || null;
   // R48 round 2 (validator GAP2): a row without R47 lines that names an existing order keeps that order as R47 section 2 M0 did
   // (cnpOfEntry: ORDER = the row's orderId), plus the order's customer and project
   const oid = row.cnpVersion !== 1 && row.orderId && ctx.ordersById.has(String(row.orderId)) ? String(row.orderId) : '';
