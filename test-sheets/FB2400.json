@@ -37,17 +37,17 @@
   {
     "step_number": "8",
     "description": "[C CnP lines on an ordinary entry (analytics only)] Pair CIB Bank Account -> Office Rent, amount 1000.01, description \"Rent December\". \"+ Add CnP account\": Marketing 33.33 %; open the second line's picker; add Research 33.33 % and order INT-3 33.34 %.",
-    "success_symptom": "The picker offers CnP accounts, orders (INT-0..INT-3) and the project, never a customer / supplier wallet; the second line no longer offers Marketing. The other figure per line: 333.30, 333.30, 333.41 L.E. (the last line takes the rounding remainder because the percents add up to 100); Allocated 1,000.01, Unallocated 0.00."
+    "success_symptom": "The picker offers CnP accounts, orders (INT-0..INT-3) and the project, never a customer / supplier wallet; the second line no longer offers Marketing. The other figure per line: 333.30, 333.30, 333.40 L.E. (R48 release 2, v1.0001323: each kind has its own 100 % and its own rounding rest (R48-D1, the way the server stores it), so Marketing and Research (CnP accounts) and INT-3 (an order) are no longer one group); Allocated / Unallocated show \"per kind below\" and one row per kind: CnP accounts Allocated 666.60 / Unallocated 333.41, Orders (POs) Allocated 333.40 / Unallocated 666.61."
   },
   {
     "step_number": "9",
     "description": "[C CnP lines on an ordinary entry (analytics only)] Continue: switch the third line to L.E. and enter 100.",
-    "success_symptom": "The line shows 10.00 %; Unallocated updates live to 233.41."
+    "success_symptom": "The line shows 10.00 %; the Orders (POs) row updates live to Allocated 100.00 / Unallocated 900.01 (R48 release 2: per kind)."
   },
   {
     "step_number": "10",
     "description": "[C CnP lines on an ordinary entry (analytics only)] Continue: third line 500 L.E.; then 100.555; remove it, set the second line to 150 %.",
-    "success_symptom": "Each time a red refusal under the lines (cnp-lines-refusal) and Record disabled: \"Refused: the CnP lines add up to 1,166.60 L.E., more than the entry amount 1,000.01 L.E. Nothing was recorded.\"; \"... at most two decimals ...\"; \"... at most 100 ...\". Nothing is sent."
+    "success_symptom": "R48 release 2 (R48-D1): INT-3 500.00 next to the CnP accounts 666.60 is accepted (each kind may carry up to the entry amount; no refusal, Record enabled). Then with Marketing at 70 % (CnP accounts 70 % + 33.33 % = 1,033.30 L.E.): a red refusal under the lines (cnp-lines-refusal) and Record disabled: \"Refused: the CnP lines of the kind \"Custom CnP accounts\" add up to 1,033.30 L.E., more than the entry amount 1,000.01 L.E. Each kind may carry at most the entry amount (100 %); lower a line or move it to another kind. Nothing was recorded.\"; then \"... at most two decimals ...\"; \"... at most 100 ...\". Nothing is sent."
   },
   {
     "step_number": "11",
@@ -67,7 +67,7 @@
   {
     "step_number": "14",
     "description": "[D Customer party entries (A1 / A2): where the money goes] Made Up Co -> CIB Bank Account, 250, \"deposit\". Press \"+ Add CnP account\", open its picker, then remove the line. Record.",
-    "success_symptom": "The picker offers: \"Made Up Co (general wallet)\", Marketing, Research, project Tower, orders INT-0, INT-1, INT-2 (not INT-3, not another customer's wallet). With no line the box \"Where the money goes\" shows one row: General wallet of Made Up Co 250.00 L.E. Record sends ONLY POST /api/v1/finance/cnp/party-entry {payer Made Up Co, receiver CIB, amount 250, description \"deposit\", nature INCOME, cnp []}. Made Up Co's general wallet grows by 250.00."
+    "success_symptom": "The picker offers: \"Made Up Co (general wallet)\", Marketing, Research, project Tower, orders INT-0, INT-1, INT-2 (not INT-3, not another customer's wallet); since R48 release 2 (v1.0001323) also the analysis-only kinds that the entry does not fix (suppliers, ledger accounts, tax, users), never a customer or a cash box / bank (locked: they come from the payer and the receiver). With no line the box \"Where the money goes\" shows one row: General wallet of Made Up Co 250.00 L.E. Record sends ONLY POST /api/v1/finance/cnp/party-entry {payer Made Up Co, receiver CIB, amount 250, description \"deposit\", nature INCOME, cnp []}. Made Up Co's general wallet grows by 250.00."
   },
   {
     "step_number": "15",
@@ -97,17 +97,17 @@
   {
     "step_number": "20",
     "description": "[D Customer party entries (A1 / A2): where the money goes] CIB -> Made Up Co, 100, \"pay back\"; open the line picker; remove the line.",
-    "success_symptom": "Paying a customer back offers only \"Made Up Co (general wallet)\" and the CnP accounts (no orders, no projects). Preview: 100.00 out of the general wallet of Made Up Co. Default nature Income."
+    "success_symptom": "Paying a customer back offers \"Made Up Co (general wallet)\" and the CnP accounts (no orders, no projects); since R48 release 2 also the analysis-only kinds suppliers, ledger accounts, tax and users, never a customer or a cash box / bank. Preview: 100.00 out of the general wallet of Made Up Co. Default nature Income."
   },
   {
     "step_number": "21",
     "description": "[E Supplier party entries (A2)] CIB -> Made Up Supplier, 500, \"pay supplier\"; open the line picker; then pick orders INT-2 and INT-1. Record.",
-    "success_symptom": "Offered: \"Made Up Supplier (supplier wallet)\", the CnP accounts and only the orders this supplier is on (INT-1, INT-2). Preview with the supplier's open amounts 200 / 400: PO INT-1 200.00 closed, PO INT-2 300.00 partial (300.00 of 400.00) and the warning. Record sends only POST /api/v1/finance/cnp/party-entry with nature EXPENSE."
+    "success_symptom": "Offered: \"Made Up Supplier (supplier wallet)\", the CnP accounts and only the orders this supplier is on (INT-1, INT-2); since R48 release 2 also customers, ledger accounts, tax and users (analysis only), never a supplier or a cash box / bank. Preview with the supplier's open amounts 200 / 400: PO INT-1 200.00 closed, PO INT-2 300.00 partial (300.00 of 400.00) and the warning. Record sends only POST /api/v1/finance/cnp/party-entry with nature EXPENSE."
   },
   {
     "step_number": "22",
     "description": "[E Supplier party entries (A2)] Made Up Supplier -> CIB, 90, \"supplier refund\"; open the line picker; remove the line.",
-    "success_symptom": "Default Expense. A supplier refund offers no orders (supplier wallet + CnP accounts only). Preview: 90.00 to the supplier wallet of Made Up Supplier."
+    "success_symptom": "Default Expense. A supplier refund offers no orders (supplier wallet + CnP accounts; since R48 release 2 also customers, ledger accounts, tax and users, analysis only; never a supplier or a cash box / bank). Preview: 90.00 to the supplier wallet of Made Up Supplier."
   },
   {
     "step_number": "23",

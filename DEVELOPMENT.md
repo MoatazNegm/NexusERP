@@ -2401,7 +2401,7 @@ Inventory (25 views/tabs/sub-views scanned; full table in `test-sheets/FB3200-IN
 
 Checks: `scripts/xls-harness/` (made-up data, loopback only, headless Chromium, API calls answered by the harness, nothing else reachable): bundle `entry.tsx` (relative imports, so it works in any checkout; the checkout needs a `node_modules`, e.g. a symlink to the main tree's) from `scripts/xls-harness/`: `esbuild entry.tsx --bundle --outfile=bundle.js --loader:.tsx=tsx --define:import.meta.env='{"VITE_BACKEND_URL":""}' --define:process.env.NODE_ENV='"production"'` (`bundle.js` and `downloads/` are build output, not committed), serve the folder on 127.0.0.1:8201, run `PLAYWRIGHT_BROWSERS_PATH=/home/qlean/pw/browsers /home/qlean/pw/venv/bin/python -I run.py` (70 checks: click each new button, read the downloaded file, compare with the rows on screen) and `static_check.py` (every Print has an Excel; paths relative to the script). Sheets: `test-sheets/FB3200.md/.json` (FB3200-FB3212).
 
-## R48 CnP analysis dimensions (release 1 = WP-A, WP-B, WP-C; v1.0001322)
+## R48 CnP analysis dimensions (release 1 = WP-A, WP-B, WP-C; v1.0001322; release 2 = WP-D, WP-E; v1.0001323)
 
 Design: `agent-briefs/erp-cnp-r48-design.md` (decisions R48-D1..D8). CnP stays analysis only: no route here moves money, pays a PO
 or changes a wallet / AR / AP; stored rows are never rewritten (old rows are derived when read); wallets are not shown in the Ledger
@@ -2554,3 +2554,46 @@ view (only as the CnP "Wallets" kind).
 - **Known, not changed (nice-to-have, no code):** a deleted order's ledger ADDITION whose receipt repeats another order's live
   receipt: the operations log skips it, Treasury books it (same at the base version). It can make one Treasury figure differ from
   CnP on such data.
+
+### R48 release 2 (WP-D, WP-E; v1.0001323)
+
+- **What a Ledger entry can carry (WP-D, `shared/cnpRoutes.js` checkEntry).** The CnP lines of Ledger > Add entry (and of the
+  preview / party entry routes) may name every analysis kind: CnP accounts, customers, suppliers, orders, projects, tax, users
+  (`CUSTOMER:<id>`, `SUPPLIER:<id>`, `USER:<username>`, `TAX:SETTLEMENT`, ...); wallets only on a customer / supplier entry (A2).
+  The kinds the payer / receiver fix (`entryAutoOfPair` in `shared/cnp.js`: cash box / bank, ledger account, user, customer,
+  supplier) are **locked** (R48-D2): a line with the same value is dropped (it is the automatic tag), another value is refused
+  (400, EN / AR, "remove that line or pick a value of another kind"). Each kind carries at most the entry amount on its own
+  (R48-D1, the server rule since release 1) with its own rounding rest. Money transfers / direct payments still carry no CnP (D7).
+- **Customer / supplier entries.** The order / project / wallet picks still decide where the money goes (`planPartyDestination`,
+  unchanged). Lines of the other kinds are analysis only: the preview returns them as `extraLines` (with `autoTags`,
+  `lockedKinds`), and the booking spreads them over the booked parts with the same percent per part, the last part taking the rest
+  (`spreadLinesOverParts`). Same money, same parts, same order payments as without them (FB3392).
+- **Edit CnP (`PUT /api/v1/finance/cnp/entries/:id`)** is now also allowed on the rows of a customer / supplier entry (the R47
+  refusal is gone): its order / project / wallet lines and its automatic tags stay as they are; only lines of unlocked kinds change.
+  Opening rows, voids, transfers and direct payments stay refused.
+- **Ledger list (`GET /api/v1/finance/cnp/ledger-tags`, finance gate).** One item per counted money event, keyed by ledger row id,
+  `supp_<supplier payment id>` and `cust_<order>_<i>`: tags (kind, id, name EN or AR with `lang=ar`, amount, source auto / manual /
+  derived), the manual lines, the locked kinds and `editId` (the row Edit CnP may change). FinanceModule shows the R47 line chips as
+  before (a lock on the order / wallet pick of an entry part), the other tags as `ledger-cnp-tag` chips (locked = from the document,
+  dashed = derived for an older row), Edit CnP from `editId` (entry parts and order-payment ledger rows included). Unallocated:
+  the R47 kinds keep ONE remainder (the same as the "(Unallocated)" row of the default CnP accounts view); each new kind on the row
+  gets its own chip. The CnP filter lists every tag (new kinds named with their kind). Print / Excel get a last column
+  "Analysis tags (from the document / derived)" (`glReport`, one table for both).
+- **Screens.** `CnpLinesEditor`: one grouped searchable picker (EN / AR) of every kind; a locked kind shows a note and offers
+  nothing; locked chips "From the document (locked, 100 %)"; with lines of several kinds the per-kind rows `cnp-kind-row`
+  (Allocated / Unallocated each) replace the single figures, and the refusal names the kind. `CnpEntryEditModal`: options grouped
+  by kind (`optgroup`), locked chips `cnp-edit-auto-chip`, per-kind rows, per-kind refusal. The R47 kinds alone behave as in R47,
+  except the rounding rest and the limit are per kind (an order line next to CnP account lines is its own 100 %).
+- **Old data / rollback (FB3398, `scripts/cnp-r48/compat.mjs`).** Data older than R48 and data written by v1.0001322 read the same
+  on v1.0001322 and v1.0001323 (money, operations log and all 11 CnP views equal). Rollback: v1.0001322 answers every view on data
+  written by v1.0001323 and its per-kind views match; its default "CnP accounts" view also lists the new-kind lines (e.g.
+  CUSTOMER:cu1, USER:ali) as extra rows there (display only, no money). Edit CnP on v1.0001322 rows works and moves no money.
+- **Speed (FB3397, `scripts/cnp-r48/perf.mjs`, 24,000 events: 20,000 ledger rows + 4,000 order payments, made-up).** Positions:
+  default view first 673 ms / best 607 ms, each kind about 470 ms; ledger-tags first 715 ms / best 679 ms;
+  in-process operations log 109 ms + tags of all events 130 ms. All under the 1 s target. Risk: the ledger-tags answer
+  is about 13 MB for 24,000 rows (the Ledger already loads every row); a date-range filter on that route is the next
+  step if a company grows past that.
+- **Checks.** API `scripts/cnp-r48/wpd.mjs` (FB3390, 30 checks); popup and Edit window `scripts/cnp-harness/wpd.py` (bundle
+  `entry-wpd.tsx` to `bundle-wpd.js` as for `entry.tsx`; FB3395 steps 1-9); Ledger list of the built app
+  `WITH_DIST=1 ... run-private.sh <port> scripts/cnp-harness/wpdledger.py` (needs `vite build`; FB3395 steps 10-17). R47 sheet
+  steps changed on purpose: FB2400 steps 8, 9, 10, 14, 20, 21, 22 and FB2500 steps 3, 4, 7, 9 (FB3397 section FB3399).

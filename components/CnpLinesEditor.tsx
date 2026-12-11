@@ -247,7 +247,19 @@ export const CnpLinesEditor: React.FC<CnpLinesEditorProps> = ({ lines, onChange,
   const isAr = language === 'ar';
   const known = allAccounts && allAccounts.length ? allAccounts : accounts;
   const byId = useMemo(() => { const m = new Map<string, CnpAccount>(); [...known, ...accounts].forEach(a => m.set(a.id, a)); return m; }, [known, accounts]);
-  const sum = useMemo(() => summarizeCnpDraft(lines, amount), [lines, amount]);
+  // R48-D1: the rounding rest of all-percent lines adding up to 100 goes to the last line OF THAT KIND (as the server stores it);
+  // lines of one kind only = the R47 figures, unchanged
+  const sum = useMemo(() => {
+    const all = summarizeCnpDraft(lines, amount);
+    const kindOf = (l: CnpDraftLine) => (l.cnpId ? dimKindOf(byId.get(l.cnpId)) : '');
+    const ks = Array.from(new Set(lines.map(kindOf).filter(Boolean)));
+    if (ks.length < 2) return all;
+    const byKey = new Map<string, CnpDraftRow>();
+    ks.forEach(k => { const g = lines.filter(l => kindOf(l) === k); summarizeCnpDraft(g, amount).rows.forEach(r => byKey.set(r.key, r)); });
+    const rows = all.rows.map(r => byKey.get(r.key) || r);
+    const explicit = round2(rows.reduce((t, r) => t + (r.amount || 0), 0));
+    return { rows, explicit, rest: round2(round2(Number(amount) || 0) - explicit), hasAuto: all.hasAuto };
+  }, [lines, amount, byId]);
   const set = (key: string, patch: Partial<CnpDraftLine>) => onChange(lines.map(l => l.key === key ? { ...l, ...patch } : l));
   const groupsFor = (own: string): PickGroup[] => {
     const used = new Set(lines.filter(l => l.key !== own).map(l => l.cnpId));

@@ -243,10 +243,10 @@ export const LedgerEntryModal: React.FC<LedgerEntryModalProps> = ({ onClose, onD
   };
   const cnpNote = partyEntry
     ? (side!.party === 'customer'
-      ? (isAr ? 'اختر أوامر هذا العميل لتسديدها (الأقدم أولاً)، أو محفظة مشروع، أو المحفظة العامة. بدون أمر ولا مشروع تذهب الأموال إلى المحفظة العامة للعميل.'
-              : 'Pick this customer\'s orders to pay them (oldest first), a project wallet, or the general wallet. With no order and no project the money goes to the customer\'s general wallet.')
-      : (isAr ? 'اختر أوامر هذا المورد لتسديدها (الأقدم أولاً)، أو المورد فقط. بدون أمر تذهب الأموال إلى محفظة المورد.'
-              : 'Pick this supplier\'s orders to pay them (oldest first), or the supplier only. With no order the money goes to the supplier\'s wallet.'))
+      ? (isAr ? 'اختر أوامر هذا العميل لتسديدها (الأقدم أولاً)، أو محفظة مشروع، أو المحفظة العامة. بدون أمر ولا مشروع تذهب الأموال إلى المحفظة العامة للعميل. سطور الأنواع الأخرى (الموردون، المستخدمون، الضرائب...) للتحليل فقط ولا تغير أين تذهب الأموال.'
+              : 'Pick this customer\'s orders to pay them (oldest first), a project wallet, or the general wallet. With no order and no project the money goes to the customer\'s general wallet. Lines of the other kinds (suppliers, users, tax...) are for analysis only and do not change where the money goes.')
+      : (isAr ? 'اختر أوامر هذا المورد لتسديدها (الأقدم أولاً)، أو المورد فقط. بدون أمر تذهب الأموال إلى محفظة المورد. سطور الأنواع الأخرى (العملاء، المستخدمون، الضرائب...) للتحليل فقط ولا تغير أين تذهب الأموال.'
+              : 'Pick this supplier\'s orders to pay them (oldest first), or the supplier only. With no order the money goes to the supplier\'s wallet. Lines of the other kinds (customers, users, tax...) are for analysis only and do not change where the money goes.'))
     : (isAr ? 'حسابات التكلفة والربح للتحليل فقط؛ لا تسدد أمر شراء ولا تحرك محفظة.' : 'CnP is for analysis only; it does not pay a PO or move a wallet.');
 
   return (

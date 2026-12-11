@@ -1237,12 +1237,16 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
   const docTagsR48 = (id: string, lines: CnpLine[]) => { const tg = cnpTagsR48 && cnpTagsR48[id]; if (!tg) return []; const own = new Set(lines.map(l => String(l.cnpId))); return tg.tags.filter(x => !own.has(String(x.id))); };
   // R48: a line of a locked kind (the order / project / wallet pick of a customer / supplier entry part: where the money went) shows a lock
   const pickLockedR48 = (id: string, l: CnpLine) => { const tg = cnpTagsR48 && cnpTagsR48[id]; return !!tg && tg.locked.includes(kindOfValueId(String(l.cnpId)) as any) && !tg.lines.some(x => String(x.cnpId) === String(l.cnpId)); };
-  // Unallocated of each kind the row's lines use (R48-D1); one kind only = the R47 figure
+  // Unallocated of the row: the R47 kinds (CnP accounts, orders, projects, wallets) keep ONE remainder, the same as the "(Unallocated)"
+  // row of the default CnP accounts view; each R48 kind (customers, suppliers, users, tax, ...) has its own (R48-D1)
+  const R47K = ['CUSTOM', 'ORDER', 'PROJECT', 'WALLET'];
+  const hasR48LinesR48 = (lines: CnpLine[]) => lines.some(l => !R47K.includes(kindOfValueId(String(l.cnpId))));
   const unallocByKindR48 = (amount: number, lines: CnpLine[]) => {
     const by = new Map<string, number>();
-    lines.forEach(l => { const k = kindOfValueId(String(l.cnpId)); by.set(k, (by.get(k) || 0) + (Number(l && l.amount) || 0)); });
+    lines.forEach(l => { const k0 = kindOfValueId(String(l.cnpId)); const k = R47K.includes(k0) ? '' : k0; by.set(k, (by.get(k) || 0) + (Number(l && l.amount) || 0)); });
     return Array.from(by.entries()).map(([kind, sum]) => ({ kind, amount: Math.round((amount - sum) * 100) / 100 })).filter(x => x.amount > 0.004);
   };
+  const unallocLabelR48 = (kind: string) => kind ? `${dimKindLabel(kind, language === 'ar')}: ${t('finance.ledger.cnpUnallocated')}` : t('finance.ledger.cnpUnallocated');
   const ordersByIdR47 = useMemo(() => { const m = new Map<string, any>(); (orders || []).forEach((o: any) => { if (o && o.id) m.set(String(o.id), o); }); return m; }, [orders]);
   const entriesByIdR47 = useMemo(() => { const m = new Map<string, any>(); (entries || []).forEach((e: any) => { if (e && e.id) m.set(String(e.id), e); }); return m; }, [entries]);
   // operations-log direction of each db.ledger row (ops row id led_<ledger id>); move / opening / none carry no CnP
@@ -1283,8 +1287,9 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
         raw = entriesByIdR47.get(id) || e;
         const ops = opsOfLedgerR47.get(id);
         counted = !!ops && (ops.direction === 'in' || ops.direction === 'out') && !e.accountStatusOnly;
-        // Edit CnP: a company money event that is not a void, a display-only row or part of a party entry (A1/A2: its lines chose
-        // where the money went, so they are not re-tagged afterwards); the server checks again (3.3)
+        // Edit CnP (R47 fallback, used only when the server's ledger-tags are not available): a company money event that is not a
+        // void, a display-only row or part of a party entry; with the tags (R48 release 2) the server's editId decides and entry
+        // parts are editable too (their order / wallet lines stay fixed); the server checks again (3.3)
         if (counted && ops!.type !== 'PAYMENT_VOID' && !raw.cnpEntryId && String(raw.type || '').toUpperCase() !== 'OPENING') editId = id;
       } else if (id.startsWith('cust_')) {
         const o: any = ordersByIdR47.get(String(e.cnpOrderIdR47 || ''));
@@ -1323,7 +1328,7 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
     if (!c || !c.counted) return '-';
     const parts = c.lines.map(l => `${cnpLineName(l)}: ${numOf(l.amount).toLocaleString()}${c.derived ? (language === 'ar' ? ' (من الأمر)' : ' (from order)') : ''}`);
     const uk = unallocByKindR48(c.amount, c.lines);
-    if (uk.length > 1 || new Set(c.lines.map(l => kindOfValueId(String(l.cnpId)))).size > 1) uk.forEach(u => parts.push(`${dimKindLabel(u.kind, language === 'ar')}: ${language === 'ar' ? 'غير مخصص' : 'Unallocated'} ${u.amount.toLocaleString()}`));
+    if (hasR48LinesR48(c.lines)) uk.forEach(u => parts.push(u.kind ? `${dimKindLabel(u.kind, language === 'ar')}: ${language === 'ar' ? 'غير مخصص' : 'Unallocated'} ${u.amount.toLocaleString()}` : `${language === 'ar' ? 'غير مخصص' : 'Unallocated'}: ${u.amount.toLocaleString()}`));
     else if (c.unallocated > 0.004) parts.push(`${language === 'ar' ? 'غير مخصص' : 'Unallocated'}: ${c.unallocated.toLocaleString()}`);
     return parts.join('; ') || '-';
   };
@@ -1970,10 +1975,9 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
                       {(() => {
                         // R48-D1: one Unallocated per kind when the lines use several kinds; one kind only = the R47 chip
                         const uk = unallocByKindR48(c.amount, c.lines);
-                        const multi = new Set(c.lines.map(l => kindOfValueId(String(l.cnpId)))).size > 1;
-                        if (multi) return uk.map(u => (
-                          <span key={u.kind} data-testid="ledger-cnp-unallocated" data-kind={u.kind} className="inline-block whitespace-nowrap px-2 py-0.5 rounded text-[9px] font-bold border border-dashed bg-white text-slate-400 border-slate-300">
-                            {dimKindLabel(u.kind, language === 'ar')}: {t('finance.ledger.cnpUnallocated')} {u.amount.toLocaleString()}
+                        if (hasR48LinesR48(c.lines)) return uk.map(u => (
+                          <span key={u.kind || 'R47'} data-testid="ledger-cnp-unallocated" data-kind={u.kind || 'R47'} className="inline-block whitespace-nowrap px-2 py-0.5 rounded text-[9px] font-bold border border-dashed bg-white text-slate-400 border-slate-300">
+                            {unallocLabelR48(u.kind)} {u.amount.toLocaleString()}
                           </span>));
                         return c.unallocated > 0.004 && c.lines.length > 0 ? (
                           <span data-testid="ledger-cnp-unallocated" className="inline-block whitespace-nowrap px-2 py-0.5 rounded text-[9px] font-bold border border-dashed bg-white text-slate-400 border-slate-300">

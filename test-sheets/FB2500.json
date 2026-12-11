@@ -16,14 +16,14 @@
  {
   "step_number": "3",
   "description": "Setup of section A: the common data. fin reads the rows written before R47: L1 \"Office rent December\", L4 \"Payment: Made Up Co\" 400, the older order payment 300 (no ledger row), L5 \"Opening balance\" and the supplier payment \"Paid: Made Up Supplier\".",
-  "success_symptom": "L1: Nature Expense shown muted (dashed, derived), CnP \"-\" (no order), Payer \"CIB Bank Account\" (the stored From text, cash side by name). L4: chip \"PO-1001 400 (from order)\" in italics, Nature Income muted. Older payment 300: chip \"PO-1001 300 (from order)\". L5 OPENING: Nature \"-\" and CnP \"-\". Supplier payment: chip \"Marketing 700\" and Nature Expense, taken from its ledger row sp_ledg_sp1. Nothing is written to any row (read-time derivation).",
+  "success_symptom": "L1: Nature Expense shown muted (dashed, derived), no CnP line chip and no Unallocated chip (no order); since R48 release 2 (v1.0001323) only its locked tags (cash box / bank, ledger account; derived for this older row) show in the CnP cell, Payer \"CIB Bank Account\" (the stored From text, cash side by name). L4: chip \"PO-1001 400 (from order)\" in italics, Nature Income muted. Older payment 300: chip \"PO-1001 300 (from order)\". L5 OPENING: Nature \"-\" and CnP \"-\". Supplier payment: chip \"Marketing 700\" and Nature Expense, taken from its ledger row sp_ledg_sp1. Nothing is written to any row (read-time derivation).",
   "points": "1",
   "record": "['status']"
  },
  {
   "step_number": "4",
   "description": "Setup of section B: the common data. fin opens the CnP account filter (gl-cnp) and picks, one after the other: Marketing, Unallocated, PO-1001.",
-  "success_symptom": "Options: \"All CnP accounts\", \"Unallocated\", then the accounts used on the rows (Marketing, Old Campaign, PO-1001, Made Up Co). Marketing: 2 rows (Consulting fee, Paid: Made Up Supplier), summary \"Rows shown: 2 of 8\". Unallocated: 2 rows (Office rent December with no line, Consulting fee with 100 left); the opening row and fully tagged rows are not listed. PO-1001: 3 rows (L2 explicit line, L4 and the older payment derived).",
+  "success_symptom": "Options: \"All CnP accounts\", \"Unallocated\", then the accounts used on the rows (Marketing, Old Campaign, PO-1001, Made Up Co) and, since R48 release 2, every tag of the rows: the supplier wallet of the supplier payment and the customers, suppliers, cash boxes / banks, ledger accounts and users, each named with its kind (e.g. \"Customers: Made Up Co\"). Marketing: 2 rows (Consulting fee, Paid: Made Up Supplier), summary \"Rows shown: 2 of 8\". Unallocated: 2 rows (Office rent December with no line, Consulting fee with 100 left); the opening row and fully tagged rows are not listed. PO-1001: 3 rows (L2 explicit line, L4 and the older payment derived).",
   "points": "1",
   "record": "['status']"
  },
@@ -44,7 +44,7 @@
  {
   "step_number": "7",
   "description": "Setup of section D: the common data. fin looks at the Actions column; presses Edit CnP on L1, adds two lines: Research 300 L.E. and Marketing 50 %; reads the figures; then changes Marketing to 40 %, types the reason \"tag rent\" and saves; then presses Edit CnP on the supplier payment row, types a reason and saves.",
-  "success_symptom": "Edit CnP is offered on L1, L2, L3, L4 and the supplier payment (it edits sp_ledg_sp1) and on no other row (not on the OPENING row, the party entry L6 whose lines chose where its money went, or the older payment that has no ledger row). The popup shows the entry (Office rent December · 500.00 L.E.), the one-line note \"CnP is for analysis only; it does not pay a PO or move a wallet\", the derived-entry note, Expense pressed; the account picker lists active accounts only (no Old Campaign). Marketing 50 % shows 250.00 L.E., Unallocated -50.00 (red). After 40 %: one request PUT /api/v1/finance/cnp/entries/L1 with {nature: EXPENSE, cnp: [{cnpId: cnp_rnd, amount: 300}, {cnpId: cnp_mkt, pct: 40}], reason: \"tag rent\"}; the popup closes and the Ledger is read again; no other write is sent. The supplier row sends PUT .../entries/sp_ledg_sp1 with its line Marketing 700.",
+  "success_symptom": "Edit CnP is offered on L1, L2, L3, L4, the party entry L6 (since R48 release 2, v1.0001323: its order / wallet lines that chose where the money went stay fixed; only the other kinds can be changed) and the supplier payment (it edits sp_ledg_sp1), and on no other row (not on the OPENING row or the older payment that has no ledger row). The popup shows the entry (Office rent December · 500.00 L.E.), the one-line note \"CnP is for analysis only; it does not pay a PO or move a wallet\", the derived-entry note, Expense pressed; the account picker lists active accounts only (no Old Campaign). Marketing 50 % shows 250.00 L.E., Unallocated -50.00 (red). After 40 %: one request PUT /api/v1/finance/cnp/entries/L1 with {nature: EXPENSE, cnp: [{cnpId: cnp_rnd, amount: 300}, {cnpId: cnp_mkt, pct: 40}], reason: \"tag rent\"}; the popup closes and the Ledger is read again; no other write is sent. The supplier row sends PUT .../entries/sp_ledg_sp1 with its line Marketing 700.",
   "points": "1",
   "record": "['status']"
  },
@@ -58,7 +58,7 @@
  {
   "step_number": "9",
   "description": "Setup of section E: the common data; fin is replaced by the user the step names. Users with roles finance, management, admin and crm (crm opens Finance through the role mapping) open Finance; the finance user opens the tab \"CnP Positions\".",
-  "success_symptom": "finance, management and admin: tab finance-tab-cnp is listed and Edit CnP is on the 5 rows of step 7. crm: no CnP Positions tab, no Edit CnP (and no Reverse / Correct as before), the Payer / Receiver / Nature / CnP columns still show. The CnP tab mounts CnpPositionsView with the company name and the user as printed-by, and the order search box beside the tabs is hidden on it.",
+  "success_symptom": "finance, management and admin: tab finance-tab-cnp is listed and Edit CnP is on the 6 rows of step 7. crm: no CnP Positions tab, no Edit CnP (and no Reverse / Correct as before), the Payer / Receiver / Nature / CnP columns still show. The CnP tab mounts CnpPositionsView with the company name and the user as printed-by, and the order search box beside the tabs is hidden on it.",
   "points": "1",
   "record": "['status']"
  },
