@@ -350,9 +350,16 @@ export const poFieldsKeepStored = (storedItems, newItems) => {
 // server-only statuses below are dropped too (N7: no screen sends them on a new part through the order save / create; the server sets
 // them by its own actions). consumedQty and receivedValueNet (a money field) are server-set only and dropped on any unpaired part (N8,
 // line routes too). Stored (paired) parts keep their values; RESERVED / ORDERED / NEW / PENDING_OFFER from the screens stay as sent.
+// Round 1329 (ERP-1327-NICE, validator 1327 a/b): in receiptOnly mode (order save / create, add-component) an unpaired part keeps
+// a text status only when it is one the screens really send on a new part: NEW, PENDING_OFFER, RESERVED, ORDERED (StudyingModule,
+// TechnicalReviewModule, ProcurementModule; checked 2026-12-11 by reading every status the .tsx senders write). Any other status
+// (AWARDED, RFP_SENT, WAITING_CONTRACT_START, RUNNING_OUTSOURCING_CONTRACT, AVAILABLE, an unknown text, the receipt statuses) is dropped
+// and the order processing sets the part's status (NEW); a sent RESERVED / ORDERED in another spelling is stored in the canonical one.
+// A blank status ("" or spaces only) and a receivedQty of "" are dropped SILENTLY (no drop log line, as before round 1327: they carry
+// no value), so a screen form that sends empty fields does not write a log line.
 export const NEW_PART_SERVER_FIELDS = ['receivedQty', 'status'];
 const NEW_PART_KEEP_STATUS = ['NEW', 'PENDING_OFFER'];
-const RECEIPT_STATUSES = ['RECEIVED', 'STOCKED', 'MANUFACTURED', 'IN_MANUFACTURING', 'ORDERED_FOR_STOCK', 'RUNNING_CONTRACT', 'CANCELLED'];
+const NEW_PART_SCREEN_STATUS = ['NEW', 'PENDING_OFFER', 'RESERVED', 'ORDERED'];
 const NEW_PART_SERVER_ONLY = ['consumedQty', 'receivedValueNet'];
 const NON_TEXT_STATUS = '(not text)';
 const rqIsZero = (v) => v === null || v === undefined || v === '' || Number(v) === 0;
@@ -363,9 +370,12 @@ const cleanUnpairedPart = (p, receiptOnly) => {
     let lostSt = '', lostRq;
     const sentSt = ownPF(p, 'status') ? canonStatus(p.status) : '';
     if (receiptOnly) {
-        if (ownPF(p, 'receivedQty') && !rqIsCleanZero(p.receivedQty)) { lostRq = p.receivedQty; delete p.receivedQty; }
+        if (ownPF(p, 'receivedQty') && p.receivedQty === '') delete p.receivedQty; // Round 1329 (1327 a): silent
+        else if (ownPF(p, 'receivedQty') && !rqIsCleanZero(p.receivedQty)) { lostRq = p.receivedQty; delete p.receivedQty; }
         if (ownPF(p, 'status') && p.status !== null && p.status !== undefined && typeof p.status !== 'string') { lostSt = NON_TEXT_STATUS; delete p.status; }
-        else if (ownPF(p, 'status') && RECEIPT_STATUSES.includes(sentSt)) { lostSt = sentSt; delete p.status; }
+        else if (ownPF(p, 'status') && typeof p.status === 'string' && sentSt === '') delete p.status; // Round 1329 (1327 b): blank, silent
+        else if (ownPF(p, 'status') && sentSt !== '' && !NEW_PART_SCREEN_STATUS.includes(sentSt)) { lostSt = sentSt; delete p.status; } // Round 1329 (1327 b)
+        else if (ownPF(p, 'status') && sentSt !== '' && p.status !== sentSt) p.status = sentSt; // canonical spelling of a kept status
     } else {
         if (ownPF(p, 'receivedQty')) { if (!rqIsZero(p.receivedQty)) lostRq = p.receivedQty; delete p.receivedQty; }
         if (ownPF(p, 'status') && !NEW_PART_KEEP_STATUS.includes(sentSt)) { lostSt = sentSt; delete p.status; }
