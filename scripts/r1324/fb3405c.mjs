@@ -1,6 +1,6 @@
 // Round 1324 round 2 own runner: FB3405 steps 8-14 (a sent copy of a part id never takes the stored exemption fields; alter newQty
 // decimal strings only). Runs on a private server (run-private.sh: made-up data, Turso / Dropbox / mail off, loopback only).
-import { call, ord, disp, save, alter, ck, done, refused, short, whole } from './lib.mjs';
+import { call, ord, disp, save, alter, ck, done, refused, short, whole, sbDb } from './lib.mjs';
 const F = ['allocatedQty', 'isExtension', 'forStock', 'originalQuantity', 'splitFromExtensionPo'];
 const fl = (c) => F.filter(f => c && Object.prototype.hasOwnProperty.call(c, f)).map(f => `${f}=${c[f]}`).join(',');
 const L = (oid, n) => ((ord(oid).items || [])[n] || { components: [] }).components.filter(c => c && typeof c === 'object');
@@ -26,8 +26,12 @@ const sumAlloc = (oid) => L(oid, 0).concat(...(ord(oid).items || []).slice(1).ma
   ck('FB3405 s8 save with copy line first HTTP 200', r2.s === 200, short(r2));
   ck('FB3405 s8 real GC1C keeps allocatedQty 3 / originalQuantity 10', rp && rp.allocatedQty === 3 && rp.originalQuantity === 10, show('GC1'));
   ck('FB3405 s8 copy gets none of the five fields', !cp || noFlags(cp), show('GC1'));
-  ck('FB3405 s8 allocate 10 more refused 400', r3.s === 400, short(r3));
-  ck('FB3405 s8 GC1 never allocates more than 10', sumAlloc('GC1') <= 10, show('GC1')); }
+  // FB3405 step 8 text since v1.0001325 round 2: the copy holding the PO gives the base, so the allocation of 10 gives the 7 the PO still
+  // holds (SPO-GC1) and a remainder of 3; what the allocations of all orders hold from GC1 never passes 10 (3 + 7)
+  const c1m = (ord('C1M').items[0].components || []).filter(c => c); const ap = c1m.find(c => c.allocatedFromStockOrderId === 'GC1'), rem = c1m.find(c => c.id !== 'C1MX' && !c.allocatedFromStockOrderId && c.source === 'PROCUREMENT' && c.status !== 'NEW');
+  let lk = 0; sbDb().orders.forEach(o => { if (o.status === 'REJECTED') return; (o.items || []).forEach(x => (x.components || []).forEach(c => { if (c && c.allocatedFromStockOrderId === 'GC1') lk += Number(c.quantity) || 0; })); });
+  ck('FB3405 s8 allocate 10 more: 200, 7 from the real part (SPO-GC1) + remainder 3', r3.s === 200 && ap && ap.quantity === 7 && ap.poNumber === 'SPO-GC1' && rem && rem.quantity === 3, JSON.stringify({ r3: short(r3), ap: ap && ap.quantity, rem: rem && rem.quantity }));
+  ck('FB3405 s8 what the allocations hold from GC1 never passes 10 (3 + 7)', lk === 10, `linked ${lk} ${show('GC1')}`); }
 
 // Step 9 [FB3409d] copies of the amended-PO part and its leftover on an EARLIER line; then a line edit of the real line
 { const it = clone(ord('C2').items); const cp = clone(it[1].components[0]);
