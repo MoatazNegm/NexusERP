@@ -349,6 +349,13 @@ class DataService {
       description: part.description.trim()
     };
     supp.priceList.push(partWithId);
+    // ERP-PARTHIST: this whole-supplier save is the only add-part path of the screen, so the history entry is written here
+    // (same shape as the server's own entries: timestamp, message, user), shown in the supplier history tab.
+    supp.logs = [...(supp.logs || []), {
+      timestamp: new Date().toISOString(),
+      message: `Part added to price list: ${partWithId.partNumber || partWithId.description}`,
+      user: this.getCurrentUser()
+    }];
     return this.put('suppliers', id, supp);
   }
   async updatePartInSupplier(id: string, partId: string, updates: Partial<SupplierPart>) {

@@ -255,8 +255,19 @@ export const SupplierModule: React.FC<SupplierModuleProps> = ({ currentUser, use
   const handleRemovePart = async (partId: string) => {
     if (!editingSupplier || !canEdit) return;
     if (confirm("Remove this item from the supplier's price list?")) {
-      await dataService.removePartFromSupplier(editingSupplier.id, partId);
-      await loadSuppliers();
+      try {
+        const removed = (editingSupplier.priceList || []).find(p => p.id === partId);
+        await dataService.removePartFromSupplier(editingSupplier.id, partId);
+        await loadSuppliers();
+        // ERP-PARTARCH-MSG: visible success text (EN + AR) in the price list tab message box
+        const label = removed ? (removed.partNumber || removed.description) : '';
+        setPriceListUploadMessage({
+          type: 'success',
+          text: `Part ${label ? `"${label}" ` : ''}removed from the price list and archived in Deleted Parts. / تمت إزالة الصنف ${label ? `"${label}" ` : ''}من قائمة الأسعار وأرشفته في الأجزاء المحذوفة.`
+        });
+      } catch (err: any) {
+        alert(err.message || 'Failed to remove part.');
+      }
     }
   };
 
