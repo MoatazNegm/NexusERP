@@ -12127,7 +12127,8 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 const qtyToProcess = payload.qty !== undefined ? parseFloat(payload.qty) : leftToReceive;
 
                 if (isNaN(qtyToProcess) || qtyToProcess <= 0) throw new Error("Invalid quantity received");
-                if (qtyToProcess > leftToReceive) throw new Error(`Cannot receive more than ordered (Left: ${leftToReceive})`);
+                // Round 1325 round 2 (validator n2): the English text stays exactly as it was; an Arabic text is added
+                if (qtyToProcess > leftToReceive) { const e = new Error(`Cannot receive more than ordered (Left: ${leftToReceive})`); e.errorAr = `لا يمكن استلام أكثر من المطلوب (المتبقي: ${leftToReceive}). لم يتم تغيير أي شيء.`; throw e; }
                 // Round 1325 (ERP-STOCK-DUPPART-ALLOC, stock on hand): a stock order holding this part id more than once (older data) is one
                 // stock part: all copies together receive at most what it still holds for stock (smallest base less what allocations hold)
                 // less what its copies already received. Before: each copy received its own quantity (10 + 10 into the warehouse from a PO of 10).

@@ -12,6 +12,7 @@ export declare function poPartsDropRefusal(storedOrder: any, newItems: any, orde
 export declare function stockPartBaseOf(item: any, part: any): number;
 export declare function stockIdCopies(stockOrder: any, compId: any): { item: any; comp: any }[];
 export declare function stockLinkedTotal(orders: readonly any[] | null | undefined, stockOrderId: any, compId: any): number;
+export declare function stockCopyHoldsPo(c: any): boolean;
 export declare function primaryStockCopy(copies: { item: any; comp: any }[]): { item: any; comp: any } | null;
 export declare function stockDupFree(stockOrder: any, compId: any, orders?: readonly any[] | null): { copies: { item: any; comp: any }[]; T: number; minBase: number; free: number; primary: { item: any; comp: any } } | null;
 export declare function stockDupText(stockOrder: any, comp: any, d: { copies: any[]; T: number; minBase: number; free: number }): { en: string; ar: string };

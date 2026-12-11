@@ -386,25 +386,36 @@ export const stockLinkedTotal = (orders, stockOrderId, compId) => {
     });
     return Number(t.toFixed(3));
 };
-// The copy an allocation takes from and a return gives back to: the one holding the stored stock figures and the PO (first on ties).
+// a copy holds a supplier PO when it carries a PO number
+export const stockCopyHoldsPo = (c) => isObjPart(c) && String(c.poNumber == null ? '' : c.poNumber).trim() !== '';
+// The copies that give the base: those holding a PO (round 2, validator must-fix); only when NO copy holds a PO, all copies.
+const stockBaseCopies = (copies) => { const po = (copies || []).filter(x => stockCopyHoldsPo(x.comp)); return po.length ? po : (copies || []); };
+// The copy an allocation takes from and a return gives back to. Round 2: only the copies that give the base (the PO holders; when no
+// copy holds a PO, all copies as before): the one holding the stored stock figures first; among PO holders then the smallest base;
+// first on ties. Before round 2 the stored figures ranked before the PO, so a small stray copy (no PO) with stored figures could be chosen.
 export const primaryStockCopy = (copies) => {
-    let best = null, bestR = -1;
-    (copies || []).forEach(x => {
-        const r = (x.comp.originalQuantity !== undefined ? 2 : 0) + (x.comp.poNumber ? 1 : 0);
-        if (r > bestR) { best = x; bestR = r; }
+    const base = stockBaseCopies(copies); const anyPo = base.some(x => stockCopyHoldsPo(x.comp));
+    let best = null, bestR = -1, bestB = Infinity;
+    base.forEach(x => {
+        const r = x.comp.originalQuantity !== undefined ? 1 : 0;
+        const b = anyPo ? stockPartBaseOf(x.item, x.comp) : 0;
+        if (r > bestR || (r === bestR && b < bestB)) { best = x; bestR = r; bestB = b; }
     });
     return best;
 };
 // null when the stock order holds the id at most once (every flow unchanged). Otherwise what ONE stock part of that id can still give:
-// the smallest base of its copies (each copy shows the whole allocated total, so none may go above its own base) less what the
-// allocations hold (also never below the largest allocated figure a copy shows).
+// the base of the copy holding the PO (several PO holders: the smallest of their bases; NO copy holds a PO: the smallest base of all
+// copies) less what the allocations hold (also never below the largest allocated figure a copy shows). Round 2 (validator must-fix):
+// before, the smallest base of ALL copies, so a stray copy of 1 on another line gave 1 of a stock PO of 10 and sent 4 of an allocation
+// of 5 to procurement (and once it read DEPLETED the other 9 stayed stuck). The total allocated / received of the id still never passes
+// the PO holder's base (a bigger stray copy never raises it). The field keeps its name minBase (the base used).
 export const stockDupFree = (stockOrder, compId, orders) => {
     const copies = stockIdCopies(stockOrder, compId);
     if (copies.length < 2) return null;
     const linked = stockLinkedTotal(orders, stockOrder && stockOrder.id, compId);
     const shown = Math.max(0, ...copies.map(x => Number(x.comp.allocatedQty) || 0));
     const T = Math.max(linked, shown);
-    const minBase = Math.min(...copies.map(x => stockPartBaseOf(x.item, x.comp)));
+    const minBase = Math.min(...stockBaseCopies(copies).map(x => stockPartBaseOf(x.item, x.comp)));
     return { copies, T, minBase, free: Math.max(0, Number((minBase - T).toFixed(3))), primary: primaryStockCopy(copies) };
 };
 const DUP_TXT = (n) => ({ en: `${n} copies`, ar: `${n} نسخ` });
