@@ -425,7 +425,8 @@ export const CnpPositionsView: React.FC<{ refreshKey?: number; companyName?: str
               className="w-full px-5 py-3 bg-white border-2 border-slate-100 rounded-2xl outline-none focus:border-blue-500 font-bold transition-all shadow-sm" />
           </div>
         </div>
-        {!legacy && <div className="text-[11px] font-bold text-slate-500 break-words" data-testid="cnp-dim-wallet-help"><i className="fa-solid fa-circle-info me-1"></i>{t('cnpDims.walletHelp')}</div>}
+        {kind === 'WALLET' && <div className="text-[11px] font-bold text-slate-500 break-words" data-testid="cnp-dim-wallet-help"><i className="fa-solid fa-circle-info me-1"></i>{t('cnpDims.walletHelp')}</div>}
+        {kind === 'MONEY' && <div className="text-[11px] font-bold text-slate-500 break-words" data-testid="cnp-dim-money-help"><i className="fa-solid fa-circle-info me-1"></i>{t('cnpDims.moneyHelp')}</div>}
         {rangeError && <div className="text-xs font-bold text-rose-600" data-testid="cnp-pos-range-error">{rangeError}</div>}
         {pending && !rangeError && <div className="text-[11px] font-bold text-blue-600" data-testid="cnp-pos-pending">{isAr ? `القائمة معروضة للفترة ${applied.from} → ${applied.to}؛ اضغط تطبيق` : `The list shows ${applied.from} → ${applied.to}; press Apply`}</div>}
         {error && <div className="text-xs font-bold text-rose-600" data-testid="cnp-pos-error">{error}</div>}

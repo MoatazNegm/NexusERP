@@ -9,7 +9,8 @@ export const translations: Record<string, any> = {
       page: 'Page {{page}} of {{pages}} ({{rows}} values)', prev: 'Previous', next: 'Next', moneyAccount: 'Cash box / bank', counterAccount: 'Counter account', order: 'Order', project: 'Project',
       tags: 'Tags', auto: 'from the document', manual: 'manual', derived: 'derived', openLedger: 'Open in Ledger', editCnp: 'Edit CnP', removed: 'removed', kindLine: 'Analysed by: {{kind}}', sliceLine: 'Only entries tagged with: {{slice}}',
       noValues: 'No values of this kind in this range', locked: 'Locked: comes from the document',
-      walletHelp: 'Using wallet money (paying a PO from a wallet, moving money between wallets) moves no cash, so it is not a money event and shows no CnP figure. Wallet values here show only money that entered or left through a counted money event, not wallet balances.' },
+      walletHelp: 'Using wallet money (paying a PO from a wallet, moving money between wallets) moves no cash, so it is not a money event and shows no CnP figure. Wallet values here show only money that entered or left through a counted money event, not wallet balances.',
+      moneyHelp: 'Each cash box and bank shows the account Treasury shows for the same record. A payment that exists only in an order\'s history (oldest data, no payment or ledger row) has no Treasury row; it is counted under "Unassigned (older rows)" so the total still equals the operations log.' },
     common: {
       save: 'Save', cancel: 'Cancel', delete: 'Delete', edit: 'Edit', add: 'Add',
       search: 'Search', loading: 'Loading...', error: 'Error', success: 'Success',
@@ -647,7 +648,8 @@ export const translations: Record<string, any> = {
       page: 'صفحة {{page}} من {{pages}} ({{rows}} قيمة)', prev: 'السابق', next: 'التالي', moneyAccount: 'الخزينة / البنك', counterAccount: 'الحساب المقابل', order: 'أمر الشراء', project: 'المشروع',
       tags: 'الروابط', auto: 'من المستند', manual: 'يدوي', derived: 'مستنتج', openLedger: 'فتح في الأستاذ', editCnp: 'تعديل التكلفة والربح', removed: 'محذوف', kindLine: 'التحليل حسب: {{kind}}', sliceLine: 'القيود المرتبطة فقط بـ: {{slice}}',
       noValues: 'لا توجد قيم من هذا النوع في هذه الفترة', locked: 'ثابت: يأتي من المستند',
-      walletHelp: 'استخدام أموال المحفظة (دفع أمر شراء من المحفظة أو نقل المال بين المحافظ) لا يحرك نقدية، فهو ليس حركة مال ولا يظهر له رقم في التكلفة والربح. قيم المحافظ هنا تعرض فقط المال الذي دخل أو خرج بحركة مال محسوبة، وليست أرصدة المحافظ.' },
+      walletHelp: 'استخدام أموال المحفظة (دفع أمر شراء من المحفظة أو نقل المال بين المحافظ) لا يحرك نقدية، فهو ليس حركة مال ولا يظهر له رقم في التكلفة والربح. قيم المحافظ هنا تعرض فقط المال الذي دخل أو خرج بحركة مال محسوبة، وليست أرصدة المحافظ.',
+      moneyHelp: 'كل خزينة وبنك يعرض الحساب الذي تعرضه الخزينة لنفس القيد. الدفعة الموجودة فقط في سجل أمر الشراء (بيانات قديمة جدا بلا دفعة ولا قيد دفتر) ليس لها سطر في الخزينة؛ تحسب تحت "غير محدد (قيود قديمة)" ليبقى الإجمالي مساويا لسجل العمليات.' },
     common: {
       save: 'حفظ', cancel: 'إلغاء', delete: 'حذف', edit: 'تعديل', add: 'إضافة',
       search: 'بحث', loading: 'جارٍ التحميل...', error: 'خطأ', success: 'نجاح',
