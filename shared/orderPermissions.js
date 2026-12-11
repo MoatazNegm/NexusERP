@@ -335,20 +335,51 @@ export const poFieldsKeepStored = (storedItems, newItems) => {
 // is kept (the same value the server would set). Before: a copy of a stock order's PO part sent on a new line with receivedQty 10 /
 // RECEIVED was stored so, and the copies together then counted 10 received: the real receive of that PO was refused (Left: 0).
 // Paired (stored) parts are not touched. Mutates newItems; returns how many parts lost a sent value.
+// Round 1326 round 2 (validator 1326 must-fix M1): the order save (PUT /orders/:id, the screen's route) and the order create (POST
+// /orders) use it too with opts.receiptOnly: there an unpaired part (new part, or a copy the pairing does not pair) loses only a client
+// receivedQty other than 0 / empty and a receipt status (RECEIVED, STOCKED); the statuses the screens send through the order save and
+// add-component (RESERVED, ORDERED, NEW, PENDING_OFFER ...) and a receivedQty of 0 stay as sent. Before: OS1 a copy of a stock order's
+// PO part (same id) rq 10 / RECEIVED added by an order save was stored so and the real receive of 10 was refused (Left: 0); OS2 / CR1
+// a new part rq 3 / STOCKED (save) or rq 5 / RECEIVED (create) was stored as sent.
+// opts.out (array): one record per part that lost a sent value ({ li, lineId, ci, partId, status, rq }: what was sent), so the route
+// can log only what the order processing did not set back anyway (reallyDroppedCount below; validator 1326 N3: a line add of a STOCK
+// part sent RESERVED got a drop log line although the server sets RESERVED).
 export const NEW_PART_SERVER_FIELDS = ['receivedQty', 'status'];
 const NEW_PART_KEEP_STATUS = ['NEW', 'PENDING_OFFER'];
-export const newPartsServerFields = (storedItems, newItems) => {
+const RECEIPT_STATUSES = ['RECEIVED', 'STOCKED'];
+const rqIsZero = (v) => v === null || v === undefined || v === '' || Number(v) === 0;
+export const newPartsServerFields = (storedItems, newItems, opts = {}) => {
     if (!Array.isArray(newItems)) return 0;
+    const receiptOnly = !!(opts && opts.receiptOnly);
+    const out = (opts && Array.isArray(opts.out)) ? opts.out : null;
     const { sentLines, partOf, entries } = pairSentToStored(storedItems, newItems, [...EXEMPT_FLAG_FIELDS, ...PO_OWNED_FIELDS]);
     let n = 0;
-    sentLines.forEach(({ x }) => entries(x.components).forEach(({ x: p }) => {
+    sentLines.forEach(({ x, i: li }) => entries(x.components).forEach(({ x: p, i: ci }) => {
         if (partOf.get(p)) return;
-        let lost = false;
-        if (ownPF(p, 'receivedQty')) { if (Number(p.receivedQty) !== 0 && p.receivedQty !== null && p.receivedQty !== '') lost = true; delete p.receivedQty; }
-        if (ownPF(p, 'status') && !NEW_PART_KEEP_STATUS.includes(canonStatus(p.status))) { if (canonStatus(p.status) !== '') lost = true; delete p.status; }
-        if (lost) n++;
+        // the record keeps only the values really taken away (a kept status / a dropped 0 is not judged later)
+        let lostSt = '', lostRq;
+        const sentSt = ownPF(p, 'status') ? canonStatus(p.status) : '';
+        if (ownPF(p, 'receivedQty') && (!receiptOnly || !rqIsZero(p.receivedQty))) { if (!rqIsZero(p.receivedQty)) lostRq = p.receivedQty; delete p.receivedQty; }
+        if (ownPF(p, 'status') && (receiptOnly ? RECEIPT_STATUSES.includes(sentSt) : !NEW_PART_KEEP_STATUS.includes(sentSt))) { lostSt = sentSt; delete p.status; }
+        if (lostSt !== '' || lostRq !== undefined) { n++; if (out) out.push({ li, lineId: (x.id !== undefined && x.id !== null && x.id !== '') ? String(x.id) : null, ci, partId: partIdKey(p), status: lostSt, rq: lostRq }); }
     }));
     return n;
+};
+// Round 1326 round 2 (N3): of the parts recorded by newPartsServerFields(opts.out), how many really ended with another received quantity
+// or status than the client sent, read on the order AFTER the order processing (finalItems). A part not found counts as dropped.
+export const reallyDroppedCount = (recs, finalItems) => {
+    if (!Array.isArray(recs) || !recs.length) return 0;
+    const lines = Array.isArray(finalItems) ? finalItems : [];
+    return recs.filter(r => {
+        const line = (r.lineId !== null ? lines.find(l => isObjPart(l) && String(l.id) === r.lineId) : null) || (r.lineId === null ? lines[r.li] : null);
+        const comps = (line && Array.isArray(line.components)) ? line.components : [];
+        let c = comps[r.ci];
+        if (!isObjPart(c) || partIdKey(c) !== r.partId) c = comps.find(k => isObjPart(k) && partIdKey(k) === r.partId && r.partId !== null) || null;
+        if (!c) return true;
+        if (r.status !== '' && canonStatus(c.status) !== r.status) return true;
+        if (!rqIsZero(r.rq) && Number(c.receivedQty ?? 0) !== Number(r.rq)) return true;
+        return false;
+    }).length;
 };
 // Round 1326 (ERP-PART-RECEIVED-CLIENT (3)): the order log line written when a client write sent server-owned part fields that were not
 // stored (counts only; no values, no secrets)
