@@ -1051,18 +1051,39 @@ export const entryAutoOfPair = (payer, receiver) => {
   if (plan.partySide) ['ORDER', 'PROJECT', 'WALLET'].forEach((k) => locked.add(k));
   return { cnpAllowed: true, partySide: Boolean(plan.partySide), tags, locked: DIMENSION_KINDS.filter((k) => locked.has(k)) };
 };
-// R48 release 2: lines of one entry split over the booked parts of a customer / supplier entry (each part gets the same percent;
-// the last part takes the rounding rest, never more than its own amount)
+// R48 release 2: lines of one entry split over the booked parts of a customer / supplier entry (each part gets the same percent of
+// each line). Round 2: exact to the cent: every line keeps its whole amount over the parts (largest remainder), a part never
+// carries more than its own amount in one kind (the lines of a kind are placed one after the other into what the part has left),
+// so no cent is lost or added and no kind goes above 100 % of a part.
 export const spreadLinesOverParts = (lines, partAmounts, total) => {
-  const tot = r2(total);
-  return arr(partAmounts).map((pa, i, all) => arr(lines).map((l) => {
-    const a = r2(pa);
-    let amount;
-    if (i === all.length - 1) amount = r2(Number(l.amount) - all.slice(0, -1).reduce((s, x) => s + r2(Number(l.amount) * r2(x) / (tot || 1)), 0));
-    else amount = r2(Number(l.amount) * a / (tot || 1));
-    amount = Math.max(0, Math.min(a, amount));
-    return { cnpId: l.cnpId, amount, pct: a > 0 ? r2(amount / a * 100) : 0 };
-  }).filter((l) => l.amount > 0));
+  const P = arr(partAmounts).map((x) => Math.max(0, Math.round(Number(x) * 100) || 0));
+  const sumP = P.reduce((t, x) => t + x, 0);
+  const T = Math.round(Number(total) * 100) || 0;
+  const out = P.map(() => []);
+  if (!(T > 0) || !(sumP > 0)) return out;
+  const used = new Map(); // kind -> cents used per part
+  arr(lines).forEach((l) => {
+    const k = kindOfValueId(String((l && l.cnpId) || ''));
+    if (!used.has(k)) used.set(k, P.map(() => 0));
+    const u = used.get(k);
+    const a0 = Math.max(0, Math.round(Number(l && l.amount) * 100) || 0);
+    const a = Math.min(sumP, sumP === T ? a0 : Math.round(a0 * sumP / T));
+    const ideal = P.map((p) => (a * p) / sumP);
+    const cap = P.map((p, i) => Math.max(0, p - u[i]));
+    const al = ideal.map((x, i) => Math.min(cap[i], Math.floor(x + 1e-9)));
+    let rest = a - al.reduce((t, x) => t + x, 0);
+    const order = P.map((_, i) => i).sort((x, y) => ((ideal[y] - al[y]) - (ideal[x] - al[x])) || (P[y] - P[x]) || (x - y));
+    while (rest > 0) {
+      let moved = false;
+      for (const i of order) { if (rest > 0 && al[i] < cap[i]) { al[i] += 1; rest -= 1; moved = true; } }
+      if (!moved) break; // no room left (only when the parts do not hold the line; never for a valid entry)
+    }
+    al.forEach((c, i) => {
+      u[i] += c;
+      if (c > 0) out[i].push({ cnpId: l.cnpId, amount: c / 100, pct: P[i] > 0 ? r2((c / P[i]) * 100) : 0 });
+    });
+  });
+  return out;
 };
 
 // Edit CnP (R48): the kinds an entry's document fixes (auto tags; R48-D2: locked) and the entry's manual tags
