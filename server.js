@@ -7477,9 +7477,9 @@ const accountMoveRoleRefused = (req, kind, body) => {
             if (kind === 'record-payment' && pl.fromWallet && customerMoneyGate(req, 'paying from the customer wallet', PAYMENT_MONEY_ROLES)) return true;
             return Boolean(actionRoleDenied(req, kind));
         }
-        case 'supplier-refund': { // app: POST /supplierRefunds gates only a correction (correctionOf); a plain refund has no role gate
+        case 'supplier-refund': { // app: POST /supplierRefunds; ERP-OLDER-GUARD-GAPS (v1.0001328): a plain refund has the role gate too
             const c = b.correctionOf;
-            if (c === undefined || c === null || c === '') return false;
+            if (c === undefined || c === null || c === '') return Boolean(supplierRefundRoleRefusal(req));
             return !(finRolesOf(req).some(x => ['finance', 'management', 'admin'].includes(x)) || isAdminUser(req));
         }
         default: return false;
@@ -7652,6 +7652,7 @@ app.post('/api/v1/customers/merge', (req, res) => {
         // management, finance, plus the CRM role that owns the customer records / the merge screen).
         {
             const rM = finRolesOf(req);
+            { const nr = noRoleRefusal(req, rM); if (nr) return res.status(403).json({ error: nr }); } // ERP-OLDER-GUARD-GAPS (v1.0001328)
             if (rM.length && !rM.some(x => ['admin', 'management', 'finance', 'crm'].includes(x))) return res.status(403).json({ error: 'refused: wrong role: merging customers is for crm / finance / management / admin' });
         }
         // a customer cannot be merged into itself (the record would be deleted with its wallet and openings)
@@ -7804,6 +7805,8 @@ const CUSTOMER_MONEY_ROLES = ['admin', 'management', 'finance', 'crm'];
 // payment role set (finance / management / admin; crm is refused there, observation O-b left as is) and its message says so.
 const customerMoneyGate = (req, what, roles = CUSTOMER_MONEY_ROLES) => {
     const r = finRolesOf(req);
+    // ERP-OLDER-GUARD-GAPS (v1.0001328): a known user with no role was let through as "roles unknown"; now refused (ask an admin)
+    { const nr = noRoleRefusal(req, r); if (nr) return nr; }
     if (r.length && !r.some(x => roles.includes(x))) {
         const who = String(req.headers['x-user'] || '').trim() || 'this user';
         const order = ['crm', 'finance', 'management', 'admin'].filter(x => roles.includes(x));
@@ -7812,6 +7815,16 @@ const customerMoneyGate = (req, what, roles = CUSTOMER_MONEY_ROLES) => {
     return null;
 };
 const PAYMENT_MONEY_ROLES = ['admin', 'management', 'finance'];
+// ERP-OLDER-GUARD-GAPS (v1.0001328): a plain supplier refund (money back from a supplier into a cash box / bank) had no role gate at
+// all; it now has the gate of the supplier payment it undoes (POST /supplierPayments): finance / management / admin (admin also
+// through a live group). A correction (correctionOf) keeps its own gate and text further on in the route.
+const supplierRefundRoleRefusal = (req) => {
+    const r = finRolesOf(req);
+    const nr = noRoleRefusal(req, r); if (nr) return nr;
+    if (!r.length) return null; // no identity at all (writes without one are refused before this)
+    if (r.some(x => PAYMENT_MONEY_ROLES.includes(x)) || isAdminUser(req)) return null;
+    return 'refused: wrong role: supplier refunds are finance';
+};
 // R34 round 7 (validator 6, defect 8): the generic writes (POST / PUT /api/v1/customers, /orders, /ledger) may not change customer
 // money either, unless the caller passes the same customer money gate: customer wallet buckets / total, order payments and the
 // money an order moved to the wallet, and a ledger customer payment naming a PO. Only when the caller's roles are known; a change
@@ -8277,6 +8290,7 @@ app.post('/api/v1/customers/:id/refund', (req, res) => {
 // R23 (C17): a refund received from a supplier reduces the supplier advance (debit Bank, credit supplier advance).
 app.post('/api/v1/supplierRefunds', (req, res) => {
     try {
+        { const cB = (req.body || {}).correctionOf; if (cB === undefined || cB === null || cB === '') { const g = supplierRefundRoleRefusal(req); if (g) return res.status(403).json({ error: g }); } } // ERP-OLDER-GUARD-GAPS (v1.0001328): plain refund; a correction keeps its own gate below
         const db = getDb(req);
         const user = req.headers['x-user'] || 'System';
         const { supplierId, amount, memo, date, orderId, poNumber } = req.body || {};
@@ -9270,7 +9284,10 @@ const finRolesOf = (req) => {
     const name = String(req.headers['x-user'] || '').trim().toLowerCase();
     if (!name) return [];
     const find = (db) => (db.users || []).find(u => String(u.username || '').toLowerCase() === name);
-    const u = find(readDb(DB_PATH)) || (req.sandboxDbPath ? find(readDb(req.sandboxDbPath)) : null);
+    const liveDbF = readDb(DB_PATH);
+    const lu = find(liveDbF);
+    if (lu) return storedRolesOf(liveDbF, lu); // ERP-OLDER-GUARD-GAPS (v1.0001328): the same roles as req.roles (live groups count)
+    const u = req.sandboxDbPath ? find(readDb(req.sandboxDbPath)) : null;
     return u ? (u.roles || []) : [];
 };
 const finIsInternalCustomerName = (n) => String(n || '').trim().toLowerCase() === 'internal stock';

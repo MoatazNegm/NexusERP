@@ -334,6 +334,12 @@ export const registerAccountMoveGuards = (app, deps) => {
       if (handOn(req, 'ledger-correct', req.body)) return next();
       const db = getDb(req);
       const row = arr(db.ledger).find((x) => x && String(x.id) === String(req.params.id));
+      // ERP-OLDER-GUARD-GAPS (v1.0001328): a correction that sends no type keeps the original entry's type, as the app's route does
+      // (type = sent type || original type); before, this guard judged the empty type and refused every such correction. A type
+      // that is sent (also one of spaces only) is judged as sent.
+      if (isObj(req.body) && row && (req.body.type === undefined || req.body.type === null || req.body.type === '') && typeof row.type === 'string') {
+        req.body.type = row.type; normType(req.body);
+      }
       if (isDirectRecord(row, directPaymentIds(db.supplierPayments))) return refuse(res, directNoEdit());
       const r = ledgerRefusal(req, req.body, true);
       if (r) return refuse(res, r);
