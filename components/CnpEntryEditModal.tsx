@@ -5,7 +5,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { dataService } from '../services/dataService';
 import { useLanguage } from '../contexts/LanguageContext';
-import type { CnpAccount, CnpLine, CnpLineInput, CnpNature } from '../types';
+import type { CnpAccount, CnpLine, CnpLineInput, CnpNature, CnpTag } from '../types';
+import { CnpTagChips, dimKindOf, dimKindLabel } from './CnpLinesEditor';
+// R48 release 2 (WP-D, design erp-cnp-r48-design.md 3.3 / 3.4): the lines may name every analysis kind (grouped by kind, searchable
+// in English and Arabic); the kinds the entry's document fixes are shown as locked chips and cannot be picked (R48-D2; the server
+// refuses them too); each kind has its own 100 % limit and Unallocated rest (R48-D1). Also offered on the rows of a customer /
+// supplier entry: its order / project / wallet lines (where the money went) stay as they are.
 
 const CNP_MAX_LINES_UI = 20; // same limit as shared/cnp.js CNP_MAX_LINES (rule 1.6)
 const r2 = (x: number) => Math.round((Number(x) || 0) * 100) / 100;
@@ -18,7 +23,9 @@ export interface CnpEntryEditModalProps {
   nature: CnpNature | null;   // the entry's nature now (stored, or derived for an older row)
   lines: CnpLine[];           // the entry's lines now (stored, or derived for an older row)
   derived: boolean;           // true: the lines above were derived when read (older row), nothing stored yet
-  accounts: CnpAccount[];     // every CnP account, disabled ones too (names of old lines)
+  accounts: CnpAccount[];     // every CnP account, disabled ones too (names of old lines); R48: the values of the other kinds too
+  tags?: CnpTag[];            // R48: every tag of the entry now (from the document / manual / derived)
+  locked?: string[];          // R48-D2: the kinds its document fixes
   onClose: () => void;
   onDone: () => void;
 }
@@ -29,13 +36,14 @@ export const cnpAccountName = (a: CnpAccount | undefined, isAr: boolean, fallbac
   a ? ((isAr && a.nameAr) ? a.nameAr : a.name) : fallback;
 
 const kindLabel = (k: string, isAr: boolean) => isAr
-  ? ({ CUSTOM: 'حساب', ORDER: 'أمر شراء', PROJECT: 'مشروع', PARTY: 'طرف' } as any)[k] || k
-  : ({ CUSTOM: 'Custom', ORDER: 'Order', PROJECT: 'Project', PARTY: 'Party' } as any)[k] || k;
+  ? ({ CUSTOM: 'حساب', ORDER: 'أمر شراء', PROJECT: 'مشروع', PARTY: 'طرف' } as any)[k] || dimKindLabel(k, true)
+  : ({ CUSTOM: 'Custom', ORDER: 'Order', PROJECT: 'Project', PARTY: 'Party' } as any)[k] || dimKindLabel(k, false);
+const KIND_ORDER = ['CUSTOM', 'CUSTOMER', 'SUPPLIER', 'ORDER', 'PROJECT', 'WALLET', 'MONEY', 'LEDGER', 'TAX', 'USER'];
 
 let rowSeq = 0;
 const newKey = () => `r${Date.now()}_${rowSeq++}`;
 
-export const CnpEntryEditModal: React.FC<CnpEntryEditModalProps> = ({ ledgerId, amount, description, nature, lines, derived, accounts, onClose, onDone }) => {
+export const CnpEntryEditModal: React.FC<CnpEntryEditModalProps> = ({ ledgerId, amount, description, nature, lines, derived, accounts, tags = [], locked = [], onClose, onDone }) => {
   const { language } = useLanguage();
   const isAr = language === 'ar';
   const total = r2(Math.abs(Number(amount) || 0));
@@ -55,9 +63,12 @@ export const CnpEntryEditModal: React.FC<CnpEntryEditModalProps> = ({ ledgerId, 
   const byId = useMemo(() => { const m = new Map<string, CnpAccount>(); (accounts || []).forEach(a => { if (a && a.id) m.set(a.id, a); }); return m; }, [accounts]);
   const q = search.trim().toLowerCase();
   // Offered: active accounts, filtered by the search (name, Arabic name, PO, customer); a row keeps its own account even when disabled
-  const offered = useMemo(() => (accounts || []).filter(a => a && a.active !== false)
+  const offered = useMemo(() => (accounts || []).filter(a => a && a.active !== false && a.kind !== 'PARTY' && !locked.includes(dimKindOf(a)))
     .filter(a => !q || [a.name, a.nameAr, a.poNumber, a.customerName, a.projectName].some(v => String(v || '').toLowerCase().includes(q)))
-    .sort((a, b) => String(a.name).localeCompare(String(b.name))), [accounts, q]);
+    .sort((a, b) => String(a.name).localeCompare(String(b.name))), [accounts, q, locked.join('|')]);
+  // R48: the options grouped by kind (one <optgroup> per kind, in the fixed kind order)
+  const grouped = (opts: CnpAccount[]) => KIND_ORDER.map(k => ({ k, list: opts.filter(a => dimKindOf(a) === k) })).filter(g => g.list.length);
+  const autoTags = (tags || []).filter(t => t.source !== 'manual');
 
   const computed = rows.map(r => {
     const v = parseFloat(r.value);
@@ -66,6 +77,19 @@ export const CnpEntryEditModal: React.FC<CnpEntryEditModalProps> = ({ ledgerId, 
   });
   const allocated = r2(computed.reduce((s, c) => s + c.amount, 0));
   const unallocated = r2(total - allocated);
+  // R48-D1: figures of each kind on its own (all-percent lines of one kind adding up to 100: the last takes the rounding rest)
+  const perKind = useMemo(() => {
+    const ks: string[] = [];
+    rows.forEach(r => { if (r.cnpId) { const k = dimKindOf(byId.get(r.cnpId)); if (!ks.includes(k)) ks.push(k); } });
+    return ks.map(k => {
+      const idx = rows.map((r, i) => (r.cnpId && dimKindOf(byId.get(r.cnpId)) === k ? i : -1)).filter(i => i >= 0);
+      let amts = idx.map(i => computed[i].amount);
+      if (idx.length && idx.every(i => rows[i].mode === 'pct') && Math.abs(r2(idx.reduce((s, i) => s + computed[i].pct, 0)) - 100) < 1e-9) amts = [...amts.slice(0, -1), r2(total - r2(amts.slice(0, -1).reduce((s, x) => s + x, 0)))];
+      const al = r2(amts.reduce((s, x) => s + x, 0));
+      return { kind: k, allocated: al, unallocated: r2(total - al), over: al > total + 0.004 };
+    });
+  }, [rows, computed, byId, total]);
+  const multiKind = perKind.length > 1;
 
   const refusal = (en: string, ar: string) => isAr ? `مرفوض: ${ar} لم يتم تسجيل أي شيء.` : `Refused: ${en} Nothing was recorded.`;
   const check = (): string | null => {
@@ -81,7 +105,10 @@ export const CnpEntryEditModal: React.FC<CnpEntryEditModalProps> = ({ ledgerId, 
       if (!Number.isFinite(v) || v <= 0) return refusal('every line needs a value above zero.', 'كل سطر يحتاج قيمة أكبر من صفر.');
       if (r.mode === 'pct' && v > 100) return refusal('a percentage cannot be above 100.', 'النسبة لا يمكن أن تزيد عن 100.');
     }
-    if (allocated > total + 0.004) return refusal(`the CnP lines (${fmt(allocated)} L.E.) are more than the entry amount (${fmt(total)} L.E.).`, `أسطر التكلفة والربح (${fmt(allocated)} ج.م) أكبر من مبلغ القيد (${fmt(total)} ج.م).`);
+    for (const r of rows) { const a = byId.get(r.cnpId); if (a && locked.includes(dimKindOf(a))) return refusal(`the ${dimKindLabel(dimKindOf(a), false)} of this entry comes from its document and is fixed; remove that line (correct the document with the money action instead).`, `${dimKindLabel(dimKindOf(a), true)} في هذا القيد يأتي من مستنده وهو ثابت؛ احذف هذا السطر (صحح المستند بإجراء المال).`); }
+    if (!multiKind && allocated > total + 0.004) return refusal(`the CnP lines (${fmt(allocated)} L.E.) are more than the entry amount (${fmt(total)} L.E.).`, `أسطر التكلفة والربح (${fmt(allocated)} ج.م) أكبر من مبلغ القيد (${fmt(total)} ج.م).`);
+    const bad = perKind.find(k => k.over);
+    if (multiKind && bad) return refusal(`the CnP lines of the kind "${dimKindLabel(bad.kind, false)}" (${fmt(bad.allocated)} L.E.) are more than the entry amount (${fmt(total)} L.E.). Each kind may carry at most the entry amount; lower a line or move it to another kind.`, `أسطر النوع "${dimKindLabel(bad.kind, true)}" (${fmt(bad.allocated)} ج.م) أكبر من مبلغ القيد (${fmt(total)} ج.م). كل نوع يحمل مبلغ القيد على الأكثر؛ اخفض سطراً أو انقله إلى نوع آخر.`);
     if (!reason.trim()) return isAr ? 'السبب إلزامي.' : 'A reason is required.';
     return null;
   };
@@ -118,6 +145,12 @@ export const CnpEntryEditModal: React.FC<CnpEntryEditModalProps> = ({ ledgerId, 
             {isAr ? 'هذا قيد قديم: الأسطر المعروضة مستنتجة من رقم الأمر. الحفظ يخزنها كأسطر صريحة.' : 'Older entry: the lines shown were derived from its order. Saving stores them as explicit lines.'}
           </div>
         )}
+        {autoTags.length > 0 && (
+          <div data-testid="cnp-edit-auto" className="mb-3 flex flex-wrap items-center gap-1 text-[10px] font-bold text-slate-500">
+            <span>{isAr ? 'من المستند (مقفل، يُصحح بإجراء المال فقط):' : 'From the document (locked; corrected only with the money action):'}</span>
+            <CnpTagChips tags={autoTags} testId="cnp-edit-auto-chip" />
+          </div>
+        )}
         {error && <div data-testid="cnp-edit-error" className="mb-3 p-3 bg-rose-50 text-rose-600 rounded-xl text-xs font-bold border border-rose-100">{error}</div>}
 
         <div className="flex gap-2 mb-4" role="group">
@@ -126,7 +159,7 @@ export const CnpEntryEditModal: React.FC<CnpEntryEditModalProps> = ({ ledgerId, 
         </div>
 
         <div className="space-y-2 mb-3" data-testid="cnp-edit-lines">
-          <input data-testid="cnp-edit-search" value={search} onChange={e => setSearch(e.target.value)} placeholder={isAr ? 'بحث في الحسابات (الاسم، أمر الشراء، العميل)' : 'Search accounts (name, PO, customer)'}
+          <input data-testid="cnp-edit-search" value={search} onChange={e => setSearch(e.target.value)} placeholder={isAr ? 'بحث في كل الأنواع (الاسم، أمر الشراء، العميل، المورد، المستخدم، الخزينة...)' : 'Search every kind (name, PO, customer, supplier, user, cash box...)'}
             className="w-full p-2 border rounded-xl text-xs font-bold" />
           {rows.map((r, i) => {
             const own = byId.get(r.cnpId);
@@ -137,7 +170,11 @@ export const CnpEntryEditModal: React.FC<CnpEntryEditModalProps> = ({ ledgerId, 
                 <select data-testid="cnp-edit-line-account" value={r.cnpId} onChange={e => setRow(r.key, { cnpId: e.target.value })} className="flex-1 min-w-[12rem] p-2 border rounded-lg text-xs font-bold bg-white">
                   <option value="">{isAr ? 'اختر حسابًا...' : 'Choose an account...'}</option>
                   {!own && r.cnpId && <option value={r.cnpId}>{r.cnpId}</option>}
-                  {opts.map(a => <option key={a.id} value={a.id}>{cnpAccountName(a, isAr)} ({kindLabel(a.kind, isAr)}{a.active === false ? (isAr ? '، معطل' : ', disabled') : ''})</option>)}
+                  {grouped(opts).map(g => (
+                    <optgroup key={g.k} label={dimKindLabel(g.k, isAr)}>
+                      {g.list.map(a => <option key={a.id} value={a.id}>{cnpAccountName(a, isAr)} ({kindLabel(a.kind, isAr)}{a.active === false ? (isAr ? '، معطل' : ', disabled') : ''})</option>)}
+                    </optgroup>
+                  ))}
                 </select>
                 <select data-testid="cnp-edit-line-mode" value={r.mode} onChange={e => setRow(r.key, { mode: e.target.value === 'pct' ? 'pct' : 'amount' })} className="p-2 border rounded-lg text-xs font-bold bg-white">
                   <option value="amount">{isAr ? 'ج.م' : 'L.E.'}</option>
@@ -154,9 +191,14 @@ export const CnpEntryEditModal: React.FC<CnpEntryEditModalProps> = ({ ledgerId, 
         </div>
         <div className="text-[11px] font-bold text-slate-600 mb-4 flex flex-wrap gap-4">
           <span data-testid="cnp-edit-inherits">{isAr ? 'يرث:' : 'Inherits:'} {nat === 'EXPENSE' ? (isAr ? 'مصروف' : 'Expense') : (isAr ? 'دخل' : 'Income')}</span>
-          <span data-testid="cnp-edit-allocated">{isAr ? 'المخصص:' : 'Allocated:'} {fmt(allocated)}</span>
-          <span data-testid="cnp-edit-unallocated" className={unallocated < -0.004 ? 'text-rose-600' : ''}>{isAr ? 'غير مخصص:' : 'Unallocated:'} {fmt(unallocated)}</span>
+          <span data-testid="cnp-edit-allocated">{isAr ? 'المخصص:' : 'Allocated:'} {multiKind ? (isAr ? 'لكل نوع أدناه' : 'per kind below') : fmt(allocated)}</span>
+          <span data-testid="cnp-edit-unallocated" className={!multiKind && unallocated < -0.004 ? 'text-rose-600' : ''}>{isAr ? 'غير مخصص:' : 'Unallocated:'} {multiKind ? (isAr ? 'لكل نوع أدناه' : 'per kind below') : fmt(unallocated)}</span>
         </div>
+        {multiKind && (
+          <div data-testid="cnp-edit-kind-summary" className="text-[11px] font-bold text-slate-600 mb-4 grid grid-cols-1 sm:grid-cols-2 gap-1">
+            {perKind.map(k => <div key={k.kind} data-testid="cnp-edit-kind-row" data-kind={k.kind} data-over={k.over ? 'true' : 'false'} className={k.over ? 'text-rose-600' : ''}>{dimKindLabel(k.kind, isAr)}: {isAr ? 'المخصص' : 'Allocated'} {fmt(k.allocated)} · {isAr ? 'غير مخصص' : 'Unallocated'} {fmt(k.unallocated)}</div>)}
+          </div>
+        )}
 
         <label className="text-[10px] font-black text-slate-500 uppercase">{isAr ? 'السبب (إلزامي)' : 'Reason (required)'}</label>
         <textarea data-testid="cnp-edit-reason" value={reason} onChange={e => setReason(e.target.value)} className="w-full p-3 border rounded-xl text-sm font-bold h-20 mb-4" />

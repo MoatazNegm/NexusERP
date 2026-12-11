@@ -9,11 +9,16 @@
 // the money does not cover every picked order) before saving; the server recomputes it on save. Money transfers between own
 // accounts and direct payments carry no CnP (D7). Replaces AccountMoveModal mode="entry" on the Ledger (mounted by WP3);
 // AccountMoveModal transfer / wallet modes are unchanged.
+// R48 release 2 (WP-D): the CnP lines may name every analysis kind (CnP accounts, customers, suppliers, orders, projects, cash boxes
+// and banks, ledger accounts, tax, system users; wallets only on a customer / supplier entry). The kinds the payer and receiver fix are
+// shown as locked chips "from the document" and are not offered (R48-D2); each kind has its own 100 % limit and Unallocated rest
+// (R48-D1). On a customer / supplier entry the lines of the other kinds never decide where the money goes (the server spreads them
+// over the booked parts). Analysis only (D3).
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { dataService } from '../services/dataService';
 import { useLanguage } from '../contexts/LanguageContext';
 import { canonName } from '../shared/accountMoves';
-import { planEntry, partyToMoveAccount, partyLabel, buildPartyGroups, normalizeCnpLines } from '../shared/cnp';
+import { planEntry, partyToMoveAccount, partyLabel, buildPartyGroups, normalizeCnpLines, entryAutoOfPair } from '../shared/cnp';
 import type { EntryPlan, PartyGroup } from '../shared/cnp';
 import type { CnpAccount, CnpBooking, CnpNature, CnpPreview, CnpStamp, FinanceParties, PartyRef } from '../types';
 import { CnpLinesEditor, CnpNatureSelector, SearchPicker, PickGroup, CnpDraftLine, cnpDraftToInput, checkCnpDraft, isPickKind, round2, fmtLE, CnpRefusal } from './CnpLinesEditor';
@@ -61,8 +66,16 @@ export const LedgerEntryModal: React.FC<LedgerEntryModalProps> = ({ onClose, onD
 
   useEffect(() => {
     let alive = true;
-    Promise.all([dataService.getFinanceParties(), dataService.getCnpAccounts(false)])
-      .then(([p, a]) => { if (!alive) return; setParties(p || ({} as FinanceParties)); setAccounts(Array.isArray(a && a.accounts) ? a.accounts : []); })
+    // R48: the values of every kind (kinds=all); an older server without it gives the R47 accounts only
+    Promise.all([dataService.getFinanceParties(), dataService.getCnpDimensionValues(false).catch(() => dataService.getCnpAccounts(false))])
+      .then(([p, a]: any[]) => {
+        if (!alive) return;
+        setParties(p || ({} as FinanceParties));
+        const r47 = Array.isArray(a && a.accounts) ? a.accounts : [];
+        const more = (Array.isArray(a && a.values) ? a.values : []).filter((v: any) => v && ['CUSTOMER', 'SUPPLIER', 'MONEY', 'LEDGER', 'TAX', 'USER'].includes(v.kind) && v.id !== 'MONEY:UNASSIGNED')
+          .map((v: any) => ({ id: v.id, kind: v.kind, name: v.name, nameAr: v.nameAr, active: v.active !== false } as CnpAccount));
+        setAccounts([...r47, ...more]);
+      })
       .catch((e: any) => { if (alive) setLoadErr(refusalOf(e, isAr)); });
     return () => { alive = false; };
   }, []);
@@ -90,6 +103,9 @@ export const LedgerEntryModal: React.FC<LedgerEntryModalProps> = ({ onClose, onD
   const cnpOn = !!(plan && plan.ok && plan.cnpAllowed);
   const side = useMemo(() => sideOf(payer, receiver), [payer, receiver]);
   const partyEntry = !!(cnpOn && plan!.partySide && side);
+  // R48-D2: the automatic tags of this pair (cash box / bank, ledger account, user, customer, supplier) and the kinds they lock
+  const auto = useMemo(() => (payer && receiver) ? safe(() => entryAutoOfPair(payer, receiver), null as any) : null, [payer, receiver]);
+  const lockedKinds: string[] = (auto && auto.cnpAllowed && Array.isArray(auto.locked)) ? auto.locked : [];
   useEffect(() => { setNature(plan && plan.ok && plan.cnpAllowed ? (plan.defaultNature || null) : null); }, [plan]);   // default per pair (1.5); the user may switch after
   const amt = Number(amount);
   const amtOk = Number.isFinite(amt) && amt > 0;
@@ -101,6 +117,7 @@ export const LedgerEntryModal: React.FC<LedgerEntryModalProps> = ({ onClose, onD
   const pickable = useMemo(() => (accounts || []).filter(a => {
     if (a.active === false) return false;
     if (a.kind === 'CUSTOM') return true;
+    if (['CUSTOMER', 'SUPPLIER', 'MONEY', 'LEDGER', 'TAX', 'USER'].includes(a.kind)) return !lockedKinds.includes(a.kind);   // R48: free kinds only
     if (!partyEntry || !side) return a.kind === 'ORDER' || a.kind === 'PROJECT';
     const id = String(side.ref.id);
     if (a.kind === 'PARTY') return a.partyKind === side.party && String(a.partyId || '') === id;
@@ -110,7 +127,7 @@ export const LedgerEntryModal: React.FC<LedgerEntryModalProps> = ({ onClose, onD
       return a.kind === 'ORDER' || a.kind === 'PROJECT';
     }
     return a.kind === 'ORDER' && side.dir === 'out' && (a.supplierIds || []).map(String).includes(id);
-  }), [accounts, partyEntry, side]);
+  }), [accounts, partyEntry, side, lockedKinds.join('|')]);
   // lines whose account is no longer offered (the pair changed) are dropped; pick lines follow the entry kind
   useEffect(() => {
     if (!accounts) return;
@@ -122,7 +139,7 @@ export const LedgerEntryModal: React.FC<LedgerEntryModalProps> = ({ onClose, onD
     }));
   }, [pickable, partyEntry]);
 
-  const draftRefusal: CnpRefusal | null = useMemo(() => cnpOn && amtOk ? checkCnpDraft(lines, amt, pickable, partyEntry) : null, [cnpOn, amtOk, lines, amt, pickable, partyEntry]);
+  const draftRefusal: CnpRefusal | null = useMemo(() => cnpOn && amtOk ? checkCnpDraft(lines, amt, pickable, partyEntry, partyEntry ? lockedKinds.filter(k => !['ORDER', 'PROJECT', 'WALLET'].includes(k)) : lockedKinds) : null, [cnpOn, amtOk, lines, amt, pickable, partyEntry, lockedKinds.join('|')]);
   const incomplete = lines.some(l => !l.cnpId || (l.mode !== 'auto' && l.value === ''));
   // ordinary entries: the shared line rule (the server checks the same); null while shared/cnp.js is not ready
   const normalized = useMemo(() => {
@@ -146,6 +163,9 @@ export const LedgerEntryModal: React.FC<LedgerEntryModalProps> = ({ onClose, onD
   }, [previewKey, isAr]);
   const dest = preview.status === 'ok' && preview.data && preview.data.destination && preview.data.destination.ok ? preview.data.destination : null;
   const byId = useMemo(() => new Map((accounts || []).map(a => [a.id, a] as [string, CnpAccount])), [accounts]);
+  // the locked chips: names in the screen's language (values list), else the party's own name
+  const autoChips = useMemo(() => (auto && auto.cnpAllowed ? auto.tags : []).map((t: any) => { const v = byId.get(t.id); return { kind: t.kind, id: t.id, name: v ? ((isAr && v.nameAr) ? v.nameAr : v.name) : t.name }; })
+    .concat(partyEntry ? [{ kind: 'ORDER', id: 'PICKS', name: isAr ? 'الأوامر / المشروع / المحفظة: حسب اختيارك أدناه (أين تذهب الأموال)' : 'orders / project / wallet: by your picks below (where the money goes)' }] : []), [auto, byId, isAr, partyEntry]);
   const autoSummary = useMemo(() => {
     if (!partyEntry || !dest) return null;
     const pl = (preview.data && preview.data.lines && preview.data.lines.length ? preview.data.lines : dest.lines) || [];
@@ -270,7 +290,7 @@ export const LedgerEntryModal: React.FC<LedgerEntryModalProps> = ({ onClose, onD
         </div>
         {cnpOn && (
           <CnpLinesEditor lines={lines} onChange={setLines} accounts={pickable} allAccounts={accounts || []} amount={amtOk ? amt : 0} nature={nature}
-            partyEntry={partyEntry} autoSummary={autoSummary} note={cnpNote} />
+            partyEntry={partyEntry} autoSummary={autoSummary} note={cnpNote} locked={lockedKinds} autoTags={autoChips} />
         )}
         {cnpOn && draftRefusal && <div data-testid="cnp-lines-refusal" role="alert" className="mt-2 p-2 rounded-lg bg-rose-50 border border-rose-100 text-rose-700 text-[11px] font-bold">{isAr ? draftRefusal.ar : draftRefusal.en}</div>}
         {partyEntry && amtOk && (

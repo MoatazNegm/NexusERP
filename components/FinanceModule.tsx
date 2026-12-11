@@ -21,7 +21,9 @@ import { paymentLinks, ledgerRowMoneyAccount, shownCashSides, moneyAccountLabel,
 import { StatementModal } from './FinanceStatement';
 import { AccountMoveModal, AccountMovePicker } from './AccountMoveForm'; // R46
 import { cnpOfEntry, partyLabel, CNP_UNALLOCATED } from '../shared/cnp'; // R47 WP3: CnP columns, filter and Edit CnP on the Ledger
-import type { CnpAccount, CnpLine, CnpNature } from '../types'; // R47 WP3
+import type { CnpAccount, CnpLine, CnpNature, CnpLedgerTags } from '../types'; // R47 WP3; R48 release 2: CnpLedgerTags
+import { CnpTagChips, dimKindLabel } from './CnpLinesEditor'; // R48 release 2 (WP-D): Ledger list chips of every analysis kind
+import { kindOfValueId } from '../shared/cnp';
 import { CnpEntryEditModal, cnpAccountName } from './CnpEntryEditModal'; // R47 WP3
 import { LedgerEntryModal } from './LedgerEntryModal'; // R47 WP2: the new Ledger > Add entry popup (payer, receiver, CnP lines)
 import { CnpPositionsView } from './CnpPositionsView'; // R47 WP4: Finance > CnP positions
@@ -1219,7 +1221,28 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
     dataService.getCnpAccounts(true).then(r => { if (alive) setCnpAccountsR47(Array.isArray(r && r.accounts) ? r.accounts : []); }).catch(() => { if (alive) setCnpAccountsR47([]); });
     return () => { alive = false; };
   }, [cnpReloadR47, entries]);
-  const cnpAccById = useMemo(() => { const m = new Map<string, CnpAccount>(); cnpAccountsR47.forEach(a => { if (a && a.id) m.set(String(a.id), a); }); return m; }, [cnpAccountsR47]);
+  // R48 release 2 (WP-D): the tags of every row (from the document = locked, manual, derived) and the values of every kind (names of
+  // lines of the R48 kinds, the Edit CnP picker). Analysis only: nothing here changes a figure. Without them (older server, a role
+  // without CnP) the R47 chips stay as they were.
+  const [cnpTagsR48, setCnpTagsR48] = useState<Record<string, CnpLedgerTags> | null>(null);
+  const [cnpValuesR48, setCnpValuesR48] = useState<CnpAccount[]>([]);
+  useEffect(() => {
+    let alive = true;
+    dataService.getCnpLedgerTags(language === 'ar' ? 'ar' : 'en').then(r => { if (alive) setCnpTagsR48(r && r.rows ? r.rows : null); }).catch(() => { if (alive) setCnpTagsR48(null); });
+    dataService.getCnpDimensionValues(true).then(r => { if (alive) setCnpValuesR48(((r && r.values) || []).filter(v => v && ['CUSTOMER', 'SUPPLIER', 'MONEY', 'LEDGER', 'TAX', 'USER'].includes(v.kind) && v.id !== 'MONEY:UNASSIGNED').map(v => ({ id: v.id, kind: v.kind as any, name: v.name, nameAr: v.nameAr, active: v.active !== false }))); }).catch(() => { if (alive) setCnpValuesR48([]); });
+    return () => { alive = false; };
+  }, [cnpReloadR47, entries, language]);
+  const cnpAccById = useMemo(() => { const m = new Map<string, CnpAccount>(); [...cnpAccountsR47, ...cnpValuesR48].forEach(a => { if (a && a.id) m.set(String(a.id), a); }); return m; }, [cnpAccountsR47, cnpValuesR48]);
+  // the tags shown next to the R47 chips: every tag that is not one of the row's own lines (no chip twice)
+  const docTagsR48 = (id: string, lines: CnpLine[]) => { const tg = cnpTagsR48 && cnpTagsR48[id]; if (!tg) return []; const own = new Set(lines.map(l => String(l.cnpId))); return tg.tags.filter(x => !own.has(String(x.id))); };
+  // R48: a line of a locked kind (the order / project / wallet pick of a customer / supplier entry part: where the money went) shows a lock
+  const pickLockedR48 = (id: string, l: CnpLine) => { const tg = cnpTagsR48 && cnpTagsR48[id]; return !!tg && tg.locked.includes(kindOfValueId(String(l.cnpId)) as any) && !tg.lines.some(x => String(x.cnpId) === String(l.cnpId)); };
+  // Unallocated of each kind the row's lines use (R48-D1); one kind only = the R47 figure
+  const unallocByKindR48 = (amount: number, lines: CnpLine[]) => {
+    const by = new Map<string, number>();
+    lines.forEach(l => { const k = kindOfValueId(String(l.cnpId)); by.set(k, (by.get(k) || 0) + (Number(l && l.amount) || 0)); });
+    return Array.from(by.entries()).map(([kind, sum]) => ({ kind, amount: Math.round((amount - sum) * 100) / 100 })).filter(x => x.amount > 0.004);
+  };
   const ordersByIdR47 = useMemo(() => { const m = new Map<string, any>(); (orders || []).forEach((o: any) => { if (o && o.id) m.set(String(o.id), o); }); return m; }, [orders]);
   const entriesByIdR47 = useMemo(() => { const m = new Map<string, any>(); (entries || []).forEach((e: any) => { if (e && e.id) m.set(String(e.id), e); }); return m; }, [entries]);
   // operations-log direction of each db.ledger row (ops row id led_<ledger id>); move / opening / none carry no CnP
@@ -1228,6 +1251,10 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
     try {
       computeOperationsLog({ orders, ledger: entries, supplierPayments, ...(maListR39 ? { moneyAccounts: maListR39 } : {}) } as any, {})
         .forEach((r: any) => { const id = String((r && r.id) || ''); if (id.startsWith('led_')) m.set(id.slice(4), { direction: String(r.direction || ''), type: String(r.type || '') }); });
+      // R48 release 2 (WP-D): an order payment with its own ledger row (Receive Payment, the PO part of a customer entry) is the
+      // event pay_<order>_<i>; its ledger row now shows its CnP and Edit CnP too (the server counts it the same way)
+      computeOperationsLog({ orders, ledger: entries, supplierPayments, ...(maListR39 ? { moneyAccounts: maListR39 } : {}) } as any, {})
+        .forEach((r: any) => { const id = String((r && r.id) || ''); const lid = String((r && r.ledgerId) || ''); if (id.startsWith('pay_') && lid && !m.has(lid) && String(r.type || '').toUpperCase() !== 'PAYMENT_VOID') m.set(lid, { direction: String(r.direction || ''), type: String(r.type || '') }); });
     } catch { /* the Ledger still shows; rows without a known direction show no CnP */ }
     return m;
   }, [orders, entries, supplierPayments, maListR39]);
@@ -1237,6 +1264,7 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
     const id = String(l.cnpId || '');
     if (id.startsWith('ORDER:')) { const o: any = ordersByIdR47.get(id.slice(6)); return `PO ${o ? (o.internalOrderNumber || o.customerReferenceNumber || o.id) : id.slice(6)}`; }
     if (id.startsWith('PROJECT:')) { const parts = id.split(':'); try { return decodeURIComponent(parts.slice(2).join(':')); } catch { return parts.slice(2).join(':'); } }
+    for (const v of Object.values(cnpTagsR48 || {})) { const x = v.tags.find(t => t.id === id); if (x) return x.name; }   // R48: a removed value keeps its stored name
     return id;
   };
   const cnpOfRowR47 = useMemo(() => {
@@ -1283,17 +1311,29 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
   const cnpFilterOptionsR47 = useMemo(() => {
     const ids = new Set<string>();
     cnpOfRowR47.forEach(v => v.lines.forEach(l => { if (l && l.cnpId) ids.add(String(l.cnpId)); }));
-    return Array.from(ids).map(id => ({ id, name: cnpLineName({ cnpId: id, amount: 0, pct: 0 }) })).sort((a, b) => a.name.localeCompare(b.name));
+    Object.values(cnpTagsR48 || {}).forEach(v => v.tags.forEach(x => ids.add(String(x.id))));   // R48: every tag, named with its kind
+    const r48 = (id: string) => ['CUSTOMER', 'SUPPLIER', 'MONEY', 'LEDGER', 'TAX', 'USER', 'WALLET'].includes(kindOfValueId(id)) ? `${dimKindLabel(kindOfValueId(id), language === 'ar')}: ` : '';
+    return Array.from(ids).map(id => ({ id, name: r48(id) + cnpLineName({ cnpId: id, amount: 0, pct: 0 }) })).sort((a, b) => a.name.localeCompare(b.name));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cnpOfRowR47, cnpAccById, ordersByIdR47, language]);
-  const [cnpEditR47, setCnpEditR47] = useState<{ ledgerId: string; amount: number; description: string; nature: CnpNature | null; lines: CnpLine[]; derived: boolean } | null>(null);
+  }, [cnpOfRowR47, cnpAccById, ordersByIdR47, language, cnpTagsR48]);
+  const [cnpEditR47, setCnpEditR47] = useState<{ ledgerId: string; amount: number; description: string; nature: CnpNature | null; lines: CnpLine[]; derived: boolean; tags?: any[]; locked?: string[] } | null>(null);
   const natureLabelR47 = (n: CnpNature | null) => n === 'EXPENSE' ? (language === 'ar' ? 'مصروف' : 'Expense') : n === 'INCOME' ? (language === 'ar' ? 'دخل' : 'Income') : '-';
   const cnpTextR47 = (id: string): string => {
     const c = cnpOfRowR47.get(id);
     if (!c || !c.counted) return '-';
     const parts = c.lines.map(l => `${cnpLineName(l)}: ${numOf(l.amount).toLocaleString()}${c.derived ? (language === 'ar' ? ' (من الأمر)' : ' (from order)') : ''}`);
-    if (c.unallocated > 0.004) parts.push(`${language === 'ar' ? 'غير مخصص' : 'Unallocated'}: ${c.unallocated.toLocaleString()}`);
+    const uk = unallocByKindR48(c.amount, c.lines);
+    if (uk.length > 1 || new Set(c.lines.map(l => kindOfValueId(String(l.cnpId)))).size > 1) uk.forEach(u => parts.push(`${dimKindLabel(u.kind, language === 'ar')}: ${language === 'ar' ? 'غير مخصص' : 'Unallocated'} ${u.amount.toLocaleString()}`));
+    else if (c.unallocated > 0.004) parts.push(`${language === 'ar' ? 'غير مخصص' : 'Unallocated'}: ${c.unallocated.toLocaleString()}`);
     return parts.join('; ') || '-';
+  };
+  // R48 release 2: the row's other tags (from the document / derived; Print and Excel column "Analysis tags")
+  const cnpDocTextR48 = (id: string): string => {
+    const c = cnpOfRowR47.get(id);
+    if (!c || !c.counted) return '-';
+    const isAr = language === 'ar';
+    const ts = docTagsR48(id, c.lines);
+    return ts.map(x => `${dimKindLabel(x.kind, isAr)}: ${x.name} ${(Number(x.amount) || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} (${x.source === 'auto' ? (isAr ? 'من المستند' : 'from the document') : x.source === 'derived' ? (isAr ? 'مستنتج' : 'derived') : (isAr ? 'يدوي' : 'manual')})`).join('; ') || '-';
   };
 
   // R36 item B (finance user request 2026-11-28): date range and account filter on top of the search. A row is in the range when
@@ -1336,10 +1376,10 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
       const c = cnpOfRowR47.get(String(e.id || ''));
       if (!c || !c.counted) return false;
       if (glCnp === CNP_UNALLOCATED) { if (!(c.unallocated > 0.004)) return false; }
-      else if (!c.lines.some(l => String(l.cnpId) === glCnp)) return false;
+      else if (!c.lines.some(l => String(l.cnpId) === glCnp) && !docTagsR48(String(e.id || ''), c.lines).some(x => x.id === glCnp)) return false;   // R48: any tag of the row
     }
     return true;
-  }), [filteredEntries, glFrom, glTo, glAccount, glRangeError, glCnp, cnpOfRowR47]);
+  }), [filteredEntries, glFrom, glTo, glAccount, glRangeError, glCnp, cnpOfRowR47, cnpTagsR48]);
 
   const totals = useMemo(() => {
     return glFiltered.reduce((acc, curr) => {
@@ -1372,13 +1412,13 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
       range: (glFrom || glTo) && !glRangeError ? `${glFrom || '…'} → ${glTo || '…'}` : (isAr ? 'كل التواريخ' : 'All dates'),
       printedBy: currentUser?.username || '', isAr, lines,
     };
-    const blank = (label: string, v: number) => ['', label, '', '', '', '', '', '', v, '']; // R47 WP3: + Nature and CnP columns
+    const blank = (label: string, v: number) => ['', label, '', '', '', '', '', '', v, '', '']; // R47 WP3: + Nature and CnP columns; R48: + Analysis tags
     const table: ReportTable = {
       sheetName: isAr ? 'دفتر الأستاذ' : 'Ledger',
       columns: [{ label: isAr ? 'التاريخ' : 'Date' }, { label: isAr ? 'البيان' : 'Description' }, { label: isAr ? 'الدافع' : 'Payer' }, { label: isAr ? 'المستلم' : 'Receiver' },
         { label: isAr ? 'المصدر' : 'Source' }, { label: isAr ? 'النوع' : 'Type' }, { label: isAr ? 'الطبيعة' : 'Nature' }, { label: isAr ? 'حسابات التكلفة والربح' : 'CnP' },
-        { label: isAr ? 'المبلغ' : 'Amount', align: 'end' }, { label: isAr ? 'المستخدم' : 'User' }],
-      rows: glSorted.map((e: any) => { const c = cnpOfRowR47.get(String(e.id || '')); return [glDay(e.date) || String(e.date || ''), e.description || '', c ? c.payer : (e.fromAccount || e.category || '-'), c ? c.receiver : (e.toAccount || '-'), glSourceLabel(e.source), glTypeLabel(e.type) + (e.accountStatusOnly ? (isAr ? ' (عرض فقط)' : ' (display only)') : ''), c && c.counted ? natureLabelR47(c.nature) + (c.derived && c.nature ? (isAr ? ' (مستنتج)' : ' (derived)') : '') : '-', cnpTextR47(String(e.id || '')), Number(e.amount) || 0, e.user || '']; }),
+        { label: isAr ? 'المبلغ' : 'Amount', align: 'end' }, { label: isAr ? 'المستخدم' : 'User' }, { label: isAr ? 'وسوم التحليل (من المستند / مستنتج)' : 'Analysis tags (from the document / derived)' }],
+      rows: glSorted.map((e: any) => { const c = cnpOfRowR47.get(String(e.id || '')); return [glDay(e.date) || String(e.date || ''), e.description || '', c ? c.payer : (e.fromAccount || e.category || '-'), c ? c.receiver : (e.toAccount || '-'), glSourceLabel(e.source), glTypeLabel(e.type) + (e.accountStatusOnly ? (isAr ? ' (عرض فقط)' : ' (display only)') : ''), c && c.counted ? natureLabelR47(c.nature) + (c.derived && c.nature ? (isAr ? ' (مستنتج)' : ' (derived)') : '') : '-', cnpTextR47(String(e.id || '')), Number(e.amount) || 0, e.user || '', cnpDocTextR48(String(e.id || ''))]; }),
       footer: [blank(isAr ? 'إجمالي الإضافات' : 'Total additions', totals.additions), blank(isAr ? 'إجمالي التكاليف' : 'Total costs', totals.costs), blank(isAr ? 'الصافي' : 'Net balance', totals.additions - totals.costs)],
       emptyText: isAr ? 'لا توجد قيود' : 'No records',
     };
@@ -1921,17 +1961,31 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
                     <div className="flex flex-wrap gap-1 max-w-[16rem]">
                       {c.lines.map(l => (
                         <span key={String(l.cnpId)} data-testid="ledger-cnp-chip" data-cnp-id={String(l.cnpId)} data-derived={c.derived ? 'true' : 'false'}
+                          data-locked={pickLockedR48(String(entry.id || ''), l) ? 'true' : 'false'}
                           className={`inline-block whitespace-nowrap px-2 py-0.5 rounded text-[9px] font-bold border bg-indigo-50 text-indigo-700 border-indigo-100 ${c.derived ? 'italic opacity-70' : ''}`}>
+                          {pickLockedR48(String(entry.id || ''), l) ? <i className="fa-solid fa-lock text-[8px] me-1" aria-label={language === 'ar' ? 'مقفل: أين ذهبت الأموال' : 'locked: where the money went'} /> : null}
                           {cnpLineName(l)} {numOf(l.amount).toLocaleString()}{c.derived ? ` ${t('finance.ledger.cnpFromOrder')}` : ''}
                         </span>
                       ))}
-                      {c.unallocated > 0.004 && c.lines.length > 0 && (
-                        <span data-testid="ledger-cnp-unallocated" className="inline-block whitespace-nowrap px-2 py-0.5 rounded text-[9px] font-bold border border-dashed bg-white text-slate-400 border-slate-300">
-                          {t('finance.ledger.cnpUnallocated')} {c.unallocated.toLocaleString()}
-                        </span>
-                      )}
-                      {c.lines.length === 0 && <span data-testid="ledger-cnp-empty" className="text-xs text-slate-300">-</span>}
+                      {(() => {
+                        // R48-D1: one Unallocated per kind when the lines use several kinds; one kind only = the R47 chip
+                        const uk = unallocByKindR48(c.amount, c.lines);
+                        const multi = new Set(c.lines.map(l => kindOfValueId(String(l.cnpId)))).size > 1;
+                        if (multi) return uk.map(u => (
+                          <span key={u.kind} data-testid="ledger-cnp-unallocated" data-kind={u.kind} className="inline-block whitespace-nowrap px-2 py-0.5 rounded text-[9px] font-bold border border-dashed bg-white text-slate-400 border-slate-300">
+                            {dimKindLabel(u.kind, language === 'ar')}: {t('finance.ledger.cnpUnallocated')} {u.amount.toLocaleString()}
+                          </span>));
+                        return c.unallocated > 0.004 && c.lines.length > 0 ? (
+                          <span data-testid="ledger-cnp-unallocated" className="inline-block whitespace-nowrap px-2 py-0.5 rounded text-[9px] font-bold border border-dashed bg-white text-slate-400 border-slate-300">
+                            {t('finance.ledger.cnpUnallocated')} {c.unallocated.toLocaleString()}
+                          </span>) : null;
+                      })()}
+                      {c.lines.length === 0 && docTagsR48(String(entry.id || ''), c.lines).length === 0 && <span data-testid="ledger-cnp-empty" className="text-xs text-slate-300">-</span>}
+                      {/* R48 release 2: the row's other tags (from the document = locked, derived for an older row) */}
+                      <CnpTagChips tags={docTagsR48(String(entry.id || ''), c.lines)} testId="ledger-cnp-tag" />
                     </div>
+                  ) : c && c.counted && docTagsR48(String(entry.id || ''), c.lines).length ? (
+                    <div className="flex flex-wrap gap-1 max-w-[16rem]"><CnpTagChips tags={docTagsR48(String(entry.id || ''), c.lines)} testId="ledger-cnp-tag" /></div>
                   ) : <span data-testid="ledger-cnp-empty" className="text-xs text-slate-300">-</span>}
                 </td>
                 </>); })()}
@@ -1956,9 +2010,15 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
                     </div>
                   )}
                   {/* R47 WP3 (3.2 / 3.3): Edit CnP on a company money event's ledger row, finance / management / admin */}
-                  {canFixLedger && (() => { const c = cnpOfRowR47.get(String(entry.id || '')); return c && c.editId ? (
+                  {canFixLedger && (() => {
+                    // R48 release 2: Edit CnP on every row that carries CnP and has its own ledger row (the server's tags say which;
+                    // customer / supplier entry rows included); without the tags, the R47 rule
+                    const c = cnpOfRowR47.get(String(entry.id || ''));
+                    const tg = cnpTagsR48 ? cnpTagsR48[String(entry.id || '')] : undefined;
+                    const editId = cnpTagsR48 ? (c && c.counted && tg ? tg.editId : null) : (c ? c.editId : null);
+                    return c && editId ? (
                     <div className="flex gap-1 mt-1">
-                      <button data-testid="ledger-cnp-edit" data-ledger-id={c.editId} onClick={() => setCnpEditR47({ ledgerId: c.editId!, amount: c.amount, description: plainText(entry.description) || '', nature: c.nature, lines: c.lines, derived: c.derived })}
+                      <button data-testid="ledger-cnp-edit" data-ledger-id={editId} onClick={() => setCnpEditR47({ ledgerId: editId, amount: c.amount, description: plainText(entry.description) || '', nature: c.nature, lines: tg ? tg.lines : c.lines, derived: c.derived, tags: tg ? tg.tags : [], locked: tg ? tg.locked : [] })}
                         className="px-2 py-1 rounded-lg text-[9px] font-black uppercase border bg-violet-50 text-violet-700 border-violet-200 hover:bg-violet-100">{t('finance.ledger.editCnp')}</button>
                     </div>
                   ) : null; })()}
@@ -2020,7 +2080,7 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
       )}
       {cnpEditR47 && (
         <CnpEntryEditModal ledgerId={cnpEditR47.ledgerId} amount={cnpEditR47.amount} description={cnpEditR47.description} nature={cnpEditR47.nature}
-          lines={cnpEditR47.lines} derived={cnpEditR47.derived} accounts={cnpAccountsR47}
+          lines={cnpEditR47.lines} derived={cnpEditR47.derived} accounts={[...cnpAccountsR47, ...cnpValuesR48]} tags={cnpEditR47.tags || []} locked={cnpEditR47.locked || []}
           onClose={() => setCnpEditR47(null)} onDone={() => onRefresh()} />
       )}
     </div>

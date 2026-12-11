@@ -286,7 +286,7 @@ export interface CnpAccount {
   // custom: 'cnp_<ts>_<rand>'; derived: 'ORDER:<orderId>' | 'PROJECT:<customerId>:<encodeURIComponent(project)>' (A1) |
   // 'PARTY:customer:<id>' / 'PARTY:supplier:<id>' = that party's general wallet (A2: "customer / supplier name only")
   id: string;
-  kind: 'CUSTOM' | 'ORDER' | 'PROJECT' | 'PARTY';
+  kind: 'CUSTOM' | 'ORDER' | 'PROJECT' | 'PARTY' | 'CUSTOMER' | 'SUPPLIER' | 'MONEY' | 'LEDGER' | 'TAX' | 'USER';   // R48 release 2: the other analysis kinds as pickable values
   name: string; nameAr?: string; note?: string;
   active: boolean;
   orderId?: string; poNumber?: string; orderDate?: string; customerName?: string; customerId?: string; projectName?: string;
@@ -309,7 +309,10 @@ export interface CnpBooking { target: 'WALLET' | 'ORDER' | 'PROJECT'; party: 'cu
 export interface CnpDestination { ok: true; bookings: CnpBooking[]; fills: CnpOrderFill[]; lines: CnpLine[]; warning: { en: string; ar: string } | null; effect: { en: string; ar: string } }
 export interface CnpDestinationRefusal { ok: false; refusal: { en: string; ar: string } }
 export interface CnpPartyEntryBody { payer: PartyRef; receiver: PartyRef; amount: number; description: string; nature: CnpNature; cnp: CnpLineInput[]; date?: string; }
-export interface CnpPreview { cnpAllowed: boolean; partySide: boolean; defaultNature: CnpNature | null; effect?: { en: string; ar: string }; lines: CnpLine[]; destination?: CnpDestination; }
+export interface CnpPreview { cnpAllowed: boolean; partySide: boolean; defaultNature: CnpNature | null; effect?: { en: string; ar: string }; lines: CnpLine[]; destination?: CnpDestination;
+  autoTags?: { kind: CnpDimensionKind; id: string; name: string }[]; lockedKinds?: CnpDimensionKind[]; extraLines?: CnpLine[]; }   // R48 release 2
+// R48 release 2 (WP-D): the analysis tags of one row of the Ledger list (GET /api/v1/finance/cnp/ledger-tags)
+export interface CnpLedgerTags { eventId: string; amount: number; direction: 'in' | 'out'; nature: CnpNature; derived: boolean; tags: CnpTag[]; lines: CnpLine[]; locked: CnpDimensionKind[]; editId: string | null; }
 export interface CnpStamp { payer?: PartyRef; receiver?: PartyRef; nature?: CnpNature; cnp?: CnpLineInput[]; }
 export interface FinanceParties {
   customers: { id: string; name: string }[];

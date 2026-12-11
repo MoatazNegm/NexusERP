@@ -389,7 +389,9 @@ const countedEvents = (db, { from, to, tzMin, asoLeftOut } = {}) => {
     if (!(amount > 0)) return;
     const row = ledgerRowOf(ev, ledgerById);
     const c = cnpOfEntry(row || {}, ordersById, ev);
-    let lines = c.lines;
+    // R48 release 2: the "CnP accounts" view (no kind) counts the R47 kinds only; a line of an R48 kind (customer, supplier, cash box,
+    // ledger account, tax, user) is analysed under its own kind and never takes part of this view's Unallocated
+    let lines = c.lines.filter((l) => R47_LINE_KINDS.includes(kindOfValueId(l.cnpId)));
     if (!c.derived && row) {
       const rowAmt = r2(Math.abs(Number(row.amount) || 0));
       if (rowAmt > 0 && Math.abs(rowAmt - amount) > 0.004) lines = lines.map((l) => ({ ...l, amount: r2(l.amount * amount / rowAmt) }));
@@ -833,6 +835,7 @@ const rowOfEvent = (ev, ctx) => {
   if (vr && vr.v.payId) return ctx.payRowByPayId.get(`${vr.o.id}|${vr.v.payId}`) || null;
   return null;
 };
+export const cnpRowOfEvent = (ev, ctx) => rowOfEvent(ev, ctx); // R48 release 2: the ledger row of an event (Ledger list chips)
 // tagsOfEvent: { nature, tags: [{ kind, id, name, amount, source: 'auto' | 'manual' | 'derived', byAllocation? }] }, amounts of the
 // event (stored amounts re-scaled to the event amount). Per kind: the entry's stored lines of that kind win (manual tags, and the
 // A1 / A2 lines of a party row), else its stamped automatic tags, else the read-time derivation.
@@ -1018,6 +1021,44 @@ export const cnpDimensionEntries = (db, opts = {}) => {
       tags: tags.map((x) => ({ kind: x.kind, id: x.id, name: valueNameOf(ctx, x.id, x.name, false), nameAr: valueNameOf(ctx, x.id, x.name, true), amount: x.amount, source: x.source, ...(x.byAllocation ? { byAllocation: true } : {}) })) });
   });
   return { kind, cnpId, slice: slice || null, rows: rows.sort((a, b) => String(b.date).localeCompare(String(a.date))) };
+};
+
+// R48 release 2 (WP-D): the kinds R47 knew (the no-kind "CnP accounts" view counts only these); every other kind is R48 analysis
+export const R47_LINE_KINDS = ['CUSTOM', 'ORDER', 'PROJECT', 'WALLET'];
+export const R48_ONLY_KINDS = ['CUSTOMER', 'SUPPLIER', 'MONEY', 'LEDGER', 'TAX', 'USER'];
+// The automatic tags of an entry PLANNED in Ledger > Add entry (before it is written), from its payer and receiver: the cash box /
+// bank, the ledger account or system user, the customer or supplier. They are what the server stamps when the entry is written
+// (cnpAutoOfRow), so their kinds are locked for manual lines (R48-D2). A customer / supplier entry (A1 / A2) also fixes the order,
+// project and wallet kinds: its picks decide where the money goes. { cnpAllowed, partySide, tags: [{ kind, id, name }], locked }
+export const entryAutoOfPair = (payer, receiver) => {
+  const plan = planEntry(payer, receiver);
+  if (!plan.ok || !plan.cnpAllowed) return { cnpAllowed: false, partySide: false, tags: [], locked: [] };
+  const tags = [];
+  [payer, receiver].forEach((p) => {
+    if (!isObj(p) || !txt(p.id)) return;
+    const id = txt(p.id), name = txt(p.name) || id;
+    if (p.kind === 'money') tags.push({ kind: 'MONEY', id: moneyCnpId(id), name });
+    else if (p.kind === 'ledger') tags.push({ kind: 'LEDGER', id: ledgerCnpId(id), name: id });
+    else if (p.kind === 'user') tags.push({ kind: 'USER', id: userCnpId(id), name: id });
+    else if (p.kind === 'customer') tags.push({ kind: 'CUSTOMER', id: customerCnpId(id), name });
+    else if (p.kind === 'supplier') tags.push({ kind: 'SUPPLIER', id: supplierCnpId(id), name });
+  });
+  const locked = new Set(tags.map((t) => t.kind));
+  if (plan.partySide) ['ORDER', 'PROJECT', 'WALLET'].forEach((k) => locked.add(k));
+  return { cnpAllowed: true, partySide: Boolean(plan.partySide), tags, locked: DIMENSION_KINDS.filter((k) => locked.has(k)) };
+};
+// R48 release 2: lines of one entry split over the booked parts of a customer / supplier entry (each part gets the same percent;
+// the last part takes the rounding rest, never more than its own amount)
+export const spreadLinesOverParts = (lines, partAmounts, total) => {
+  const tot = r2(total);
+  return arr(partAmounts).map((pa, i, all) => arr(lines).map((l) => {
+    const a = r2(pa);
+    let amount;
+    if (i === all.length - 1) amount = r2(Number(l.amount) - all.slice(0, -1).reduce((s, x) => s + r2(Number(l.amount) * r2(x) / (tot || 1)), 0));
+    else amount = r2(Number(l.amount) * a / (tot || 1));
+    amount = Math.max(0, Math.min(a, amount));
+    return { cnpId: l.cnpId, amount, pct: a > 0 ? r2(amount / a * 100) : 0 };
+  }).filter((l) => l.amount > 0));
 };
 
 // Edit CnP (R48): the kinds an entry's document fixes (auto tags; R48-D2: locked) and the entry's manual tags

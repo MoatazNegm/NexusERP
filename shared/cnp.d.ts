@@ -6,7 +6,7 @@ export type PartyKind = 'customer' | 'supplier' | 'user' | 'money' | 'ledger';
 export interface PartyRef { kind: PartyKind; id: string; name: string; }
 export interface CnpAccount {
   id: string;            // 'cnp_<ts>_<rand>' | 'ORDER:<orderId>' | 'PROJECT:<customerId>:<encodeURIComponent(project)>' | 'PARTY:customer|supplier:<id>'
-  kind: 'CUSTOM' | 'ORDER' | 'PROJECT' | 'PARTY';
+  kind: 'CUSTOM' | 'ORDER' | 'PROJECT' | 'PARTY' | 'CUSTOMER' | 'SUPPLIER' | 'MONEY' | 'LEDGER' | 'TAX' | 'USER';   // R48 release 2: values of the other kinds as pickable accounts
   name: string; nameAr?: string; note?: string;
   active: boolean;
   orderId?: string; poNumber?: string; orderDate?: string; customerName?: string; customerId?: string; projectName?: string;
@@ -109,3 +109,9 @@ export declare const computeCnpDimension: (db: any, opts: { kind: CnpDimensionKi
 export declare const cnpDimensionEntries: (db: any, opts: { kind: CnpDimensionKind; cnpId: string; slice?: string; from?: string; to?: string; tzMin?: number; asoLeftOut?: string[] | Set<string> }) => any;
 export declare const lockedKindsOf: (db: any, row: any, ev?: any) => { ctx: any; locked: Set<CnpDimensionKind>; tags: CnpTag[] };
 export declare const cnpDimensionCounts: (db: any) => { countedEvents: number; stampedRows: number; perKind: Record<CnpDimensionKind, { events: number; auto: number; manual: number; derived: number }>; totalsEqualForAllKinds: boolean; totalNet: number };
+// R48 release 2 (WP-D): Ledger > Add entry with every analysis kind; locked kinds of a planned entry; Ledger list chips
+export declare const R47_LINE_KINDS: CnpDimensionKind[];
+export declare const R48_ONLY_KINDS: CnpDimensionKind[];
+export declare const entryAutoOfPair: (payer: PartyRef | null | undefined, receiver: PartyRef | null | undefined) => { cnpAllowed: boolean; partySide: boolean; tags: { kind: CnpDimensionKind; id: string; name: string }[]; locked: CnpDimensionKind[] };
+export declare const spreadLinesOverParts: (lines: CnpLine[], partAmounts: number[], total: number) => CnpLine[][];
+export declare const cnpRowOfEvent: (ev: any, ctx: any) => any;

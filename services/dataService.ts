@@ -30,6 +30,7 @@ import {
   CnpLineInput,
   CnpPartyEntryBody,
   CnpPreview,
+  CnpLedgerTags,
   AuthEnvironment,
   AdminSandboxInfo,
   ApiKey,
@@ -578,6 +579,10 @@ class DataService {
   // A1 + A2: an entry with a customer or supplier against a cash box / bank; the server books every part all or nothing
   async postCnpPartyEntry(body: CnpPartyEntryBody): Promise<{ cnpEntryId: string; ledgerIds: string[]; warning?: { en: string; ar: string } | null; destination: any }> {
     return this.cnpSend('POST', `/api/v1/finance/cnp/party-entry`, body);
+  }
+  // R48 release 2 (WP-D): the tags (from the document / manual / derived) of every row of the Ledger list, keyed by row id
+  async getCnpLedgerTags(lang?: string): Promise<{ rows: Record<string, CnpLedgerTags> }> {
+    return this.cnpGet(`/api/v1/finance/cnp/ledger-tags${lang ? `?lang=${encodeURIComponent(lang)}` : ''}`, 'the CnP tags of the ledger');
   }
   async updateEntryCnp(ledgerId: string, body: { nature: CnpNature; cnp: CnpLineInput[]; reason: string }): Promise<{ entry: LedgerEntry }> {
     return this.cnpSend('PUT', `/api/v1/finance/cnp/entries/${encodeURIComponent(ledgerId)}`, body);

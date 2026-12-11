@@ -13,7 +13,8 @@
 //     drill-down (analytics).
 import { cnpAccountList, cnpNameRefusal, normalizeCnpLines, planEntry, planPartyDestination, partySideOf, partyStoredLabel,
   cnpOfEntry, computeCnpPositions, cnpEntriesOf, USER_LABEL_PREFIX,
-  DIMENSION_KINDS, DIMENSION_LABELS, allDimensionValues, dimensionValues, kindOfValueId, isDimensionKind, computeCnpDimension, cnpDimensionEntries, lockedKindsOf } from './cnp.js';
+  DIMENSION_KINDS, DIMENSION_LABELS, allDimensionValues, dimensionValues, kindOfValueId, isDimensionKind, computeCnpDimension, cnpDimensionEntries, lockedKindsOf,
+  entryAutoOfPair, spreadLinesOverParts, R48_ONLY_KINDS, R47_LINE_KINDS, dimContext, tagsOfEvent, valueNameOf, isPartyRow, cnpRowOfEvent } from './cnp.js';
 import { canonName, partyOfLedgerLabel } from './accountMoves.js';
 import { findMoneyAccount } from './moneyAccounts.js';
 import { computeOperationsLog } from './operationsLog.js';
@@ -118,17 +119,41 @@ export const registerCnpRoutes = (app, deps) => {
     const nt = natureOf(b.nature, plan); if (nt.refusal) return { refusal: nt.refusal };
     if (b.cnp !== undefined && b.cnp !== null && !Array.isArray(b.cnp)) return { refusal: R('the CnP lines must be a list.', 'بنود التكلفة والربح يجب أن تكون قائمة.') };
     const accounts = accountsOf(db, true); // disabled ones included so the refusal says "disabled"
+    // R48 release 2 (WP-D): every analysis kind may be linked on an entry (customers, suppliers, orders, projects, cash boxes / banks,
+    // ledger accounts, tax, users, CnP accounts; wallets only on a customer / supplier entry, A2). The kinds the payer and receiver fix
+    // (R48-D2) are filled automatically: a line of such a kind is accepted only as that same value (it is already there, 100 %, and
+    // is not stored twice); another value of a locked kind is refused. Each kind may carry up to the entry amount (R48-D1).
+    const auto = entryAutoOfPair(pa.ref, re.ref);
+    const sent = arr(b.cnp);
+    const kept = [];
+    for (const l of sent) {
+      const k = isObj(l) ? kindOfValueId(txt(l.cnpId)) : '';
+      const pick = plan.partySide && ['ORDER', 'PROJECT', 'WALLET'].includes(k);
+      if (!isObj(l) || pick || !auto.locked.includes(k)) { kept.push(l); continue; }
+      if (auto.tags.some((x) => x.id === txt(l.cnpId))) continue;
+      const lb = DIMENSION_LABELS[k] || T(k, k);
+      const fact = auto.tags.filter((x) => x.kind === k).map((x) => x.name).join(', ') || (k === 'ORDER' || k === 'PROJECT' || k === 'WALLET' ? 'where the money goes' : k);
+      return { refusal: R(`the ${lb.en} of this entry comes from its payer / receiver (${fact}) and is filled automatically (100 %). Remove that line or pick a value of another kind.`,
+        `${lb.ar} في هذا القيد يأتي من الدافع / المستلم (${fact}) ويُملأ تلقائياً (100 %). احذف هذا البند أو اختر قيمة من نوع آخر.`) };
+    }
+    const values = R48_ONLY_KINDS.flatMap((k) => dimensionValues(db, k, { includeInactive: true }));
     if (plan.partySide) {
       const side = partySideOf(pa.ref, re.ref);
-      const dest = planPartyDestination(pa.ref, re.ref, amount, arr(b.cnp), accounts, duesOf(db, side, b.cnp));
+      const r47 = kept.filter((l) => !isObj(l) || R47_LINE_KINDS.includes(kindOfValueId(txt(l.cnpId))));
+      const extraIn = kept.filter((l) => isObj(l) && !R47_LINE_KINDS.includes(kindOfValueId(txt(l.cnpId))));
+      if (r47.length + extraIn.length > 20) return { refusal: R(`an entry has at most 20 CnP lines (${r47.length + extraIn.length} sent).`, `القيد له 20 بنداً على الأكثر (أُرسل ${r47.length + extraIn.length}).`) };
+      const dest = planPartyDestination(pa.ref, re.ref, amount, r47, accounts, duesOf(db, side, r47));
       if (!dest.ok) return { refusal: dest.refusal };
-      return { payer: pa.ref, receiver: re.ref, plan, nature: nt.nature, lines: dest.lines, amount, destination: dest, side };
+      // analysis lines of the other kinds: never part of where the money goes (planPartyDestination does not see them)
+      const ex = normalizeCnpLines(extraIn, amount, values);
+      if (!ex.ok) return { refusal: ex.refusal };
+      return { payer: pa.ref, receiver: re.ref, plan, nature: nt.nature, lines: dest.lines, extra: ex.lines, amount, destination: dest, side, auto };
     }
-    const nl = normalizeCnpLines(arr(b.cnp), amount, accounts);
+    const nl = normalizeCnpLines(kept, amount, [...accounts, ...values]);
     if (!nl.ok) return { refusal: nl.refusal };
-    return { payer: pa.ref, receiver: re.ref, plan, nature: nt.nature, lines: nl.lines, amount };
+    return { payer: pa.ref, receiver: re.ref, plan, nature: nt.nature, lines: nl.lines, extra: [], amount, auto };
   };
-  const stampOf = (c, extra = {}) => ({ payer: c.payer, receiver: c.receiver, nature: c.nature, cnp: c.lines, cnpVersion: 1, ...extra });
+  const stampOf = (c, extra = {}) => ({ payer: c.payer, receiver: c.receiver, nature: c.nature, cnp: [...c.lines, ...arr(c.extra)], cnpVersion: 1, ...extra });
 
   // --- 1. gate on the five money routes (direct use with a CnP stamp) ---
   // The body's own money fields must be the parties' (the route books them); a party pick that would send money to an order or
@@ -272,7 +297,9 @@ export const registerCnpRoutes = (app, deps) => {
     const c = checkEntry(db, b);
     if (c.refusal) return refuse(res, c.refusal);
     return res.json({ cnpAllowed: c.plan.cnpAllowed, partySide: c.plan.partySide, defaultNature: c.plan.defaultNature || null, nature: c.nature, effect: c.destination ? c.destination.effect : c.plan.effect,
-      lines: c.lines, ...(c.destination ? { destination: c.destination } : {}) });
+      lines: c.lines, ...(c.destination ? { destination: c.destination } : {}),
+      // R48 release 2: the automatic tags the entry will carry (locked kinds) and the analysis lines of the other kinds
+      autoTags: (c.auto ? c.auto.tags : []), lockedKinds: (c.auto ? c.auto.locked : []), extraLines: arr(c.extra) });
   });
 
   // --- 3. party entry (A1 + A2) ---
@@ -326,9 +353,12 @@ export const registerCnpRoutes = (app, deps) => {
     const date = txt(b.date) || undefined;
     const results = [];
     let lastMs = 0;
+    // R48 release 2: analysis lines of the other kinds go on every booked part with the same percent (they never decide where the
+    // money goes)
+    const spread = spreadLinesOverParts(arr(c.extra), dest.bookings.map((x) => x.amount), c.amount);
     const outcome = tx(req, () => {
-      for (const bk of dest.bookings) {
-        const stamp = stampOf(c, { cnp: bk.lines, cnpEntryId });
+      for (const [bi, bk] of dest.bookings.entries()) {
+        const stamp = stampOf(c, { cnp: [...bk.lines, ...(spread[bi] || [])], cnpEntryId });
         let path, params = {}, body;
         if (side.party === 'customer' && side.dir === 'in' && bk.target === 'ORDER') {
           const o = ordersById.get(String(bk.orderId));
@@ -403,9 +433,9 @@ export const registerCnpRoutes = (app, deps) => {
     const amount = r2(Math.abs(Number(row.amount) || 0));
     const accounts = accountsOf(db, true);
     const ordersById = new Map(arr(db.orders).filter(isObj).map((o) => [o.id, o]));
-    // fix1: a row booked by a customer / supplier party entry (cnpEntryId) is never re-tagged, the same rule as the screen (its
-    // lines chose where the money went); the screen offers no Edit CnP on it and the server now refuses it too
-    if (row.cnpEntryId) return refuse(res, R('this row is part of a customer or supplier party entry; its CnP lines chose where the money went and cannot be changed afterwards.', 'هذا القيد جزء من قيد عميل أو مورد؛ بنوده حددت وجهة المال ولا تُغيَّر بعد ذلك.'));
+    // R48 release 2 (replaces R47 fix1): a row booked by a customer / supplier party entry (cnpEntryId) may be re-tagged in the
+    // kinds its document does not fix; its order / project / wallet lines (where the money went), customer or supplier and cash box
+    // stay as they are (locked kinds below; the fixed lines are kept). Nothing here moves money.
     const old = cnpOfEntry(row, ordersById, ev);
     // R48-D2: the kinds the entry's document fixes (customer who paid, order, project, wallet, cash box / bank, ledger account, tax,
     // user) are locked: a line of a locked kind is accepted only as that same automatic value (passed through, unchanged); any other
@@ -444,6 +474,43 @@ export const registerCnpRoutes = (app, deps) => {
     row.logs = [...arr(row.logs), { timestamp: now, user: userOf(req), message: `CnP changed from ${oldTxt} to ${newTxt} (${reason})` }];
     if (!saveDb(req, db)) return res.status(503).json({ error: 'Refused: the database cannot be written now (read-only); nothing was recorded.', errorAr: 'مرفوض: لا يمكن الكتابة في قاعدة البيانات الآن؛ لم يُسجَّل شيء.' });
     return res.json({ entry: row });
+  });
+
+  // R48 release 2 (WP-D): the analysis tags of the rows the Ledger list shows (chips: from the document / manual / derived), keyed by
+  // ledger row id, supp_<supplier payment id> and cust_<order id>_<index> (an older order payment without a ledger row). editId = the
+  // ledger row Edit CnP may change (a company money event with its own ledger row; never a payment void or an opening).
+  app.get('/api/v1/finance/cnp/ledger-tags', (req, res) => {
+    const g = finGate(req, 'CnP'); if (g) return refuse(res, g, 403);
+    const db = getDb(req);
+    const isAr = String(req.query.lang || '') === 'ar';
+    const ops = computeOperationsLog(db, { asoLeftOut: asoLeftOutOf(db) });
+    const ctx = dimContext(db);
+    const ordersById = new Map(arr(db.orders).filter(isObj).map((o) => [o.id, o]));
+    const NOT = ['OPENING', 'INVOICE', 'WALLET_TRANSFER', 'WALLET_MOVE', 'DIRECT_PAYMENT'];
+    const rows = {};
+    ops.forEach((ev) => {
+      if (!ev || (ev.direction !== 'in' && ev.direction !== 'out')) return;
+      const t = String(ev.type || '').toUpperCase();
+      if (NOT.includes(t)) return;
+      const amount = r2(Math.abs(Number(ev.amount) || 0));
+      if (!(amount > 0)) return;
+      const row = cnpRowOfEvent(ev, ctx);
+      const r = tagsOfEvent(ev, row, ctx);
+      const eid = String(ev.id || '');
+      const own = row && t !== 'PAYMENT_VOID' && (String(ev.ledgerId || '') === String(row.id) || eid === `led_${row.id}` || (eid.startsWith('sp_') && String(row.id) === `sp_ledg_${eid.slice(3)}`));
+      const typ = row ? String(row.type || '').toUpperCase() : '';
+      const editable = own && !(typ === 'OPENING' || typ === 'TRANSFER' || row.accountStatusOnly || row.directPayment || row.walletTransfer || row.voidOfPayment || row.voidRecorded || row.isOpening);
+      const party = row ? isPartyRow(row) : false;
+      const lines = row && row.cnpVersion === 1 ? cnpOfEntry(row, ordersById, ev).lines.filter((l) => !(party && ['ORDER', 'PROJECT', 'WALLET'].includes(kindOfValueId(l.cnpId)))) : [];
+      const item = { eventId: eid, amount, direction: ev.direction, nature: r.nature, derived: !(row && row.cnpVersion === 1),
+        tags: r.tags.map((x) => ({ kind: x.kind, id: x.id, name: valueNameOf(ctx, x.id, x.name, isAr), amount: x.amount, source: x.source, ...(x.byAllocation ? { byAllocation: true } : {}) })),
+        lines, locked: DIMENSION_KINDS.filter((k) => r.tags.some((x) => x.kind === k && x.source !== 'manual')), editId: editable ? String(row.id) : null };
+      if (row && t !== 'PAYMENT_VOID' && (own || !rows[String(row.id)])) rows[String(row.id)] = item;
+      if (eid.startsWith('sp_')) rows[`supp_${eid.slice(3)}`] = item;
+      const pm = eid.match(/^pay_(.+)_(\d+)$/);
+      if (pm) rows[`cust_${pm[1]}_${pm[2]}`] = item;
+    });
+    return res.json({ rows });
   });
 
   // --- analytics ---
