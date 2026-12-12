@@ -1,0 +1,90 @@
+// FB3710 (round 1334 critical batch: ERP-MFG-COMPLETE-UNBOUGHT-PARTS + ERP-MFG-RELEASE-PO-AP-DROP) made-up data only.
+// usage: node seed.mjs <db.json> [stale]   ('stale' adds the section C orders whose parts an older version already set to 'Manufactured')
+// Three suppliers, made-up orders in production and their stock; the check scripts drive production through the app. Mail off.
+//  Section A (parts never bought on an order whose production completes):
+//   ORD-A1 (Alpha Co, MANUFACTURING, line ia1 1 x 5,000 MANUFACTURING), every part at 14 percent:
+//     a_new  NEW 1 x 300 of Beta Metals (supb)                 -> no PO: no AP (was 342 to Beta Metals once 'Manufactured')
+//     a_can  CANCELLED 1 x 400 of Alpha Parts, PO-A1-9 cancelled -> no AP (was 456 again)
+//     a_rfp  RFP_SENT 1 x 50 of Beta Metals                    -> no AP (was 57)
+//     a_pend PENDING_OFFER 1 x 100, no supplier                 -> no AP (was 'Unknown' 114)
+//     a_awd  AWARDED 1 x 200 of Alpha Parts                      -> no AP (was 228)
+//     a_buy  RECEIVED 2 x 100 of Alpha Parts on PO-A1-1 (stock inA, 2 reserved) -> bought: AP 228, becomes Manufactured
+//     a_stk  own stock 1 x 100 (stock inS, no supplier, no PO)   -> consumed, becomes Manufactured, no AP
+//   ORD-A2 (Beta Ltd, MANUFACTURING, line ia2 2 x 1,000): a2_new NEW 1 x 500 of Beta Metals; a2_buy ORDERED 1 x 150 of Beta Metals on
+//     PO-A2-1 (bought, not delivered: AP 171) -> finished by 'finish-production'
+//   ORD-A3 (Beta Ltd, WAITING_SUPPLIERS, TRADING line ia3 1 x 900): a3_rec RECEIVED 1 x 100 of Alpha Parts on PO-A3-1 (AP 114), a3_new NEW
+//     1 x 60 of Beta Metals, a3_can CANCELLED 1 x 40 (PO-A3-9) -> the trading move to the hub must leave a3_new / a3_can as they are
+//   AP before production (section A): Alpha Parts 228 + 114 + Beta Metals 171 = 513. Report cost of ORD-A1 = 200 + 100 = 300.
+//  Section B (bought PO lot partly used, the rest released to free stock):
+//   ORD-B1 (Alpha Co, MANUFACTURING, line ib1 2 x 3,000): b1 RECEIVED 4 x 250 of Alpha Parts on PO-B1-1 (stock inB1 4, 4 reserved), unpaid -> AP 1,140
+//   ORD-B2 (Beta Ltd, MANUFACTURING, line ib2 1 x 2,000): b2 RECEIVED 2 x 300 of Beta Metals on PO-B2-1 (stock inB2 2, 2 reserved) -> AP 684
+//   ORD-B3 (Alpha Co, MANUFACTURING, line ib3 1 x 1,500): b3 RECEIVED 3 x 100 of Gamma Tools on PO-B3-1 (stock inB3 3, 3 reserved), paid 342
+//     in full by supplier payment sp_b3 -> AP 0
+//   ORD-B4 (Beta Ltd, MANUFACTURING, line ib4 1 x 800): b4 own stock 4 x 50 (stock inB4 10, 4 reserved), no supplier, no PO -> no AP
+//   AP before production (section B): Alpha Parts 1,140 + Beta Metals 684 = 1,824 (Gamma Tools 0).
+//  Section C ('stale', older data): ORD-C1 parts already 'Manufactured' by an older version although never bought (c_new no PO, c_can
+//   cancelled PO-C1-9, nothing received), next to a bought part c_buy (PO-C1-1, received) that is rightly 'Manufactured'.
+import fs from 'node:fs';
+const [, , dbPath, variant] = process.argv;
+const u = (id, username, roles) => ({ id, username, name: username.toUpperCase() + ' Made', email: `${username}@example.invalid`, roles, groupIds: [], sandboxAccess: false });
+const SUP = { supa: 'Alpha Parts', supb: 'Beta Metals', supc: 'Gamma Tools' };
+const S = (id) => ({ supplierId: id, supplierName: SUP[id] });
+const part = (id, desc, qty, cost, o = {}) => ({ id, description: desc, componentNumber: 'CMP-' + id, quantity: qty, unit: 'pcs', unitCost: cost, taxPercent: 14, ...o });
+const line = (id, desc, qty, price, comps, o = {}) => ({ id, orderNumber: '1', description: desc, quantity: qty, unit: 'pcs', pricePerUnit: price, taxPercent: 14, productionType: 'MANUFACTURING', manufacturedQty: 0, components: comps, ...o });
+const order = (id, po, cust, status, items, o = {}) => ({ id, internalOrderNumber: po, customerReferenceNumber: 'REF-' + po, customerName: cust, orderDate: '2026-12-05T09:00:00.000Z', status, items, payments: [], logs: [], ...o });
+const inv = (id, sku, desc, qty, reserved, cost, o = {}) => ({ id, sku, description: desc, unit: 'pcs', quantityInStock: qty, quantityReserved: reserved, lastCost: cost, logs: [], ...o });
+const rec = (po, invId, qty, o = {}) => ({ source: 'PROCUREMENT', poNumber: po, status: 'RECEIVED', receivedQty: qty, inventoryItemId: invId, stockBooked: qty, procurementStartedAt: '2026-12-01T09:00:00.000Z', ...o });
+const db = {
+  settings: [{ id: 'system_settings', dbSchemaVersion: 11, companyName: 'Made Up Factory', ledgerAccounts: ['Office Rent'], emailAlertsEnabled: false, emailConfig: { smtpServer: '', smtpPort: 0 } }],
+  users: [u('u1', 'adm1', ['admin']), u('u2', 'mgr1', ['management']), u('u3', 'fin1', ['finance']), u('u4', 'sales1', ['sales'])],
+  userGroups: [], modules: [], notifications: [], contracts: [], apiKeys: [],
+  inventory: [
+    inv('inA', 'SKU-A-BUY', 'bought bracket', 2, 2, 100, { poNumber: 'PO-A1-1', orderRef: 'ORD-A1' }),
+    inv('inS', 'SKU-STK', 'stock washer', 10, 1, 100),
+    inv('inB1', 'SKU-B1', 'bought plate', 4, 4, 250, { poNumber: 'PO-B1-1', orderRef: 'ORD-B1' }),
+    inv('inB2', 'SKU-B2', 'bought shaft', 2, 2, 300, { poNumber: 'PO-B2-1', orderRef: 'ORD-B2' }),
+    inv('inB3', 'SKU-B3', 'bought gear', 3, 3, 100, { poNumber: 'PO-B3-1', orderRef: 'ORD-B3' }),
+    inv('inB4', 'SKU-B4', 'stock spring', 10, 4, 50),
+  ],
+  supplierPayments: [
+    { id: 'sp_b3', supplierId: 'supc', supplierName: SUP.supc, amount: 342, date: '2026-12-06T10:00:00.000Z', moneyAccount: 'ma_bank', user: 'fin1', unallocatedAdvance: 0,
+      allocations: [{ orderId: 'ob3', orderNumber: 'ORD-B3', componentId: 'b3', amount: 342 }] },
+  ],
+  ledger: [],
+  moneyAccounts: [{ id: 'ma_cash', name: 'Main Cash', nameAr: 'الخزينة الرئيسية', kind: 'cash', active: true }, { id: 'ma_bank', name: 'Bank A', nameAr: 'بنك أ', kind: 'bank', active: true }],
+  customers: [{ id: 'cu1', name: 'Alpha Co', walletBalances: {}, walletBalance: 0, logs: [] }, { id: 'cu2', name: 'Beta Ltd', walletBalances: {}, walletBalance: 0, logs: [] }],
+  suppliers: Object.entries(SUP).map(([id, name]) => ({ id, name, priceList: [], logs: [] })),
+  orders: [
+    order('oa1', 'ORD-A1', 'Alpha Co', 'MANUFACTURING', [line('ia1', 'line A1', 1, 5000, [
+      part('a_new', 'not bought, supplier picked', 1, 300, { source: 'PROCUREMENT', status: 'NEW', ...S('supb') }),
+      part('a_can', 'cancelled PO part', 1, 400, { source: 'PROCUREMENT', status: 'CANCELLED', poNumber: 'PO-A1-9', ...S('supa') }),
+      part('a_rfp', 'asked for offers', 1, 50, { source: 'PROCUREMENT', status: 'RFP_SENT', ...S('supb') }),
+      part('a_pend', 'waiting for an offer, no supplier', 1, 100, { source: 'PROCUREMENT', status: 'PENDING_OFFER' }),
+      part('a_awd', 'awarded, no PO issued', 1, 200, { source: 'PROCUREMENT', status: 'AWARDED', ...S('supa') }),
+      part('a_buy', 'bought bracket', 2, 100, { ...rec('PO-A1-1', 'inA', 2), ...S('supa') }),
+      part('a_stk', 'stock washer', 1, 100, { source: 'STOCK', inventoryItemId: 'inS', status: 'RESERVED' }),
+    ])]),
+    order('oa2', 'ORD-A2', 'Beta Ltd', 'MANUFACTURING', [line('ia2', 'line A2', 2, 1000, [
+      part('a2_new', 'not bought yet', 1, 500, { source: 'PROCUREMENT', status: 'NEW', ...S('supb') }),
+      part('a2_buy', 'ordered rod', 1, 150, { source: 'PROCUREMENT', status: 'ORDERED', poNumber: 'PO-A2-1', procurementStartedAt: '2026-12-02T09:00:00.000Z', ...S('supb') }),
+    ])]),
+    order('oa3', 'ORD-A3', 'Beta Ltd', 'WAITING_SUPPLIERS', [line('ia3', 'line A3', 1, 900, [
+      part('a3_rec', 'received cable', 1, 100, { ...rec('PO-A3-1', null, 1), inventoryItemId: undefined, ...S('supa') }),
+      part('a3_new', 'not bought clip', 1, 60, { source: 'PROCUREMENT', status: 'NEW', ...S('supb') }),
+      part('a3_can', 'cancelled PO tape', 1, 40, { source: 'PROCUREMENT', status: 'CANCELLED', poNumber: 'PO-A3-9', ...S('supb') }),
+    ], { productionType: 'TRADING' })]),
+    order('ob1', 'ORD-B1', 'Alpha Co', 'MANUFACTURING', [line('ib1', 'line B1', 2, 3000, [part('b1', 'bought plate', 4, 250, { ...rec('PO-B1-1', 'inB1', 4), ...S('supa') })])]),
+    order('ob2', 'ORD-B2', 'Beta Ltd', 'MANUFACTURING', [line('ib2', 'line B2', 1, 2000, [part('b2', 'bought shaft', 2, 300, { ...rec('PO-B2-1', 'inB2', 2), ...S('supb') })])]),
+    order('ob3', 'ORD-B3', 'Alpha Co', 'MANUFACTURING', [line('ib3', 'line B3', 1, 1500, [part('b3', 'bought gear', 3, 100, { ...rec('PO-B3-1', 'inB3', 3), ...S('supc') })])]),
+    order('ob4', 'ORD-B4', 'Beta Ltd', 'MANUFACTURING', [line('ib4', 'line B4', 1, 800, [part('b4', 'stock spring', 4, 50, { source: 'STOCK', inventoryItemId: 'inB4', status: 'RESERVED' })])]),
+  ],
+};
+if (variant === 'stale') {
+  db.orders.push(order('oc1', 'ORD-C1', 'Alpha Co', 'MANUFACTURING_COMPLETED', [line('ic1', 'line C1', 1, 4000, [
+    part('c_new', 'never bought', 1, 300, { source: 'PROCUREMENT', status: 'Manufactured', ...S('supb') }),
+    part('c_can', 'cancelled PO part', 1, 400, { source: 'PROCUREMENT', status: 'Manufactured', poNumber: 'PO-C1-9', ...S('supa') }),
+    part('c_buy', 'bought bracket', 2, 100, { ...rec('PO-C1-1', 'inA', 2), status: 'Manufactured', ...S('supa') }),
+    part('c_stk', 'stock washer', 1, 100, { source: 'CONSUMED', inventoryItemId: 'inS', consumedQty: 1, status: 'Manufactured' }),
+  ], { manufacturedQty: 1, status: 'Manufactured' })], { logs: [{ id: 'l1', timestamp: '2026-12-03T09:00:00.000Z', message: 'Supplier PO PO-C1-9 cancelled for: cancelled PO part', status: 'MANUFACTURING', user: 'adm1' }] }));
+}
+fs.writeFileSync(dbPath, JSON.stringify(db, null, 1));

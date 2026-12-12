@@ -1,0 +1,191 @@
+[
+  {
+    "step_number": "1",
+    "description": "[FB3701 section A: A1 NEW part with a supplier picked, at production completion] Version: v1.0001334 or later. Fixes (1) ERP-MFG-COMPLETE-UNBOUGHT-PARTS: when production completed, the automatic step set EVERY part to Manufactured, also parts never bought (NEW, PENDING_OFFER, RFP_SENT, AWARDED) and CANCELLED parts, which then counted in AP, the supplier ledger and statement, supplier payment allocation, input VAT and the report cost; (2) ERP-MFG-RELEASE-PO-AP-DROP: releasing the unused units of a bought, received PO lot to stock after production cut the part quantity and with it the AP and supplier ledger (PO 4 x 250 delivered, 2 used: 1,140 owed fell to 570). Private test copy only, made-up data (scripts/fb3710/seed.mjs), Turso, Dropbox and mail off, loopback only. Users: adm1 (admin), mgr1 (management), fin1 (finance), sales1 (sales). Suppliers Alpha Parts (supa), Beta Metals (supb), Gamma Tools (supc); customers Alpha Co, Beta Ltd; money accounts Main Cash, Bank A; every part at 14 percent. Section A orders: ORD-A1 (Alpha Co, MANUFACTURING, line ia1 1 x 5,000) with parts a_new NEW 1 x 300 of Beta Metals, a_can CANCELLED 1 x 400 of Alpha Parts (PO-A1-9 cancelled), a_rfp RFP_SENT 1 x 50 of Beta Metals, a_pend PENDING_OFFER 1 x 100 with no supplier, a_awd AWARDED 1 x 200 of Alpha Parts, a_buy 'bought bracket' RECEIVED 2 x 100 of Alpha Parts on PO-A1-1 (stock inA), a_stk own stock 'stock washer' 1 x 100 (stock inS 10); ORD-A2 (Beta Ltd, MANUFACTURING, line ia2 2 x 1,000): a2_new NEW 1 x 500 of Beta Metals, a2_buy 'ordered rod' ORDERED 1 x 150 of Beta Metals on PO-A2-1; ORD-A3 (Beta Ltd, WAITING_SUPPLIERS, TRADING line ia3 1 x 900): a3_rec 'received cable' RECEIVED 1 x 100 of Alpha Parts on PO-A3-1, a3_new NEW 1 x 60 of Beta Metals, a3_can CANCELLED 1 x 40 (PO-A3-9). Section B orders: ORD-B1 (Alpha Co, MANUFACTURING, line ib1 2 x 3,000): b1 'bought plate' RECEIVED 4 x 250 of Alpha Parts on PO-B1-1 (stock inB1 4, 4 reserved), unpaid; ORD-B2 (Beta Ltd, line ib2 1 x 2,000): b2 'bought shaft' RECEIVED 2 x 300 of Beta Metals on PO-B2-1 (stock inB2 2); ORD-B3 (Alpha Co, line ib3 1 x 1,500): b3 'bought gear' RECEIVED 3 x 100 of Gamma Tools on PO-B3-1 (stock inB3 3), paid 342 in full by supplier payment sp_b3; ORD-B4 (Beta Ltd, line ib4 1 x 800): b4 own stock 'stock spring' 4 x 50 (stock inB4 10, 4 reserved), no supplier, no PO. Hand figures before production: AP 2,337 = Alpha Parts 1,482 (228 + 114 + 1,140) + Beta Metals 855 (171 + 684) + Gamma Tools 0. Production is driven through the app as adm1 (POST /api/v1/orders/<id>/dispatch-action: register-manufacturing, finish-production, consume-factory-component, add-component, update-component). Each request is sent as the named user (x-user on the private copy; on a signed-in server, sign in as that user). As fin1 read GET /api/v1/ap. As adm1 register manufacturing on ORD-A1 (line ia1, qty 1 = 1 of 1). Read the order (GET /api/v1/orders), /api/v1/ap and GET /api/v1/supplier-ledger/supb.",
+    "success_symptom": "ORD-A1 is MANUFACTURING_COMPLETED; a_new is still NEW; no AP row of Beta Metals on ORD-A1; Beta Metals payable 855 before and after; a_new and a_rfp are not in the Beta Metals supplier ledger. Before the fix: a_new 'Manufactured', Beta Metals 1,254 (+ 342 + 57).",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "2",
+    "description": "[FB3702 section A: A2 CANCELLED PO part, at production completion] Same data after step 1: read a_can, the Alpha Parts payable in /api/v1/ap and GET /api/v1/supplier-ledger/supa.",
+    "success_symptom": "a_can stays CANCELLED; Alpha Parts payable 1,482 before and after; a_can and a_awd are not in the Alpha Parts ledger. Before the fix: 'Manufactured', Alpha Parts 2,166 (+ 456 + 228).",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "3",
+    "description": "[FB3703 section A: A3 RFP_SENT part and PENDING_OFFER part with no supplier] Same data: read a_rfp, a_pend, /api/v1/ap (bySupplier, byOrderSupplier) and GET /api/v1/finance/position (summary.payables).",
+    "success_symptom": "a_rfp RFP_SENT, a_pend PENDING_OFFER; no 'Unknown' supplier; /api/v1/ap total 2,337 before and after = summary payables 2,337. Before the fix: 'Unknown' 114, AP 3,420 against summary payables 3,306.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "4",
+    "description": "[FB3704 section A: A4 AWARDED part with no PO issued] Same data: read a_awd and the /api/v1/ap rows of ORD-A1.",
+    "success_symptom": "a_awd stays AWARDED; ORD-A1 has exactly one AP row: Alpha Parts committed 228 (the bought bracket). Before the fix: Alpha Parts 912, Beta Metals 399 and Unknown 114 on ORD-A1.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "5",
+    "description": "[FB3705 section A: A5 bought part and own-stock part still become Manufactured] Same data: read a_buy, a_stk, GET /api/v1/inventory (inS) and the ORD-A1 AP row.",
+    "success_symptom": "a_buy and a_stk are 'Manufactured'; a_stk source CONSUMED, stock inS 10 -> 9; the bracket stays payable 228 to Alpha Parts; no 'Unknown'.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "6",
+    "description": "[FB3706 section A: A6 order log line, written once] Read the ORD-A1 log. As adm1 send update-component on ORD-A1 / a_buy with updates {notes: 'checked after completion'} (another pass over the completed order) and read the log again.",
+    "success_symptom": "Exactly one log line '[AUTO] 5 part(s) with no issued supplier PO (not bought) or cancelled keep their status and are not marked Manufactured (no supplier payable, no cost): ...' naming 'not bought, supplier picked (NEW)', 'cancelled PO part (CANCELLED)', 'asked for offers (RFP_SENT)', 'waiting for an offer, no supplier (PENDING_OFFER)', 'awarded, no PO issued (AWARDED)' and not the bracket; still one line after the second pass (update 200).",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "7",
+    "description": "[FB3707 section A: A7 report cost and Net VAT] Compare GET /api/v1/reports/orders (ORD-A1 totalRealCost) and the finance position summary.taxes from before step 1 with now.",
+    "success_symptom": "ORD-A1 report cost 300 before and after (bracket 200 + washer 100); summary taxes the same before and after. Before the fix: report cost 1,350, taxes -357 -> -504.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "8",
+    "description": "[FB3708 section A: A8 'finish-production'] As adm1 send finish-production on ORD-A2 (MANUFACTURING -> MANUFACTURING_COMPLETED). Read a2_new, a2_buy and /api/v1/ap.",
+    "success_symptom": "a2_new stays NEW; a2_buy 'Manufactured', its AP row ORD-A2 committed 171; Beta Metals payable 855, AP total 2,337. Before the fix: a2_new 'Manufactured', Beta Metals 1,425.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "9",
+    "description": "[FB3709 section A: A9 part added after completion] As adm1 send add-component on ORD-A2 / line ia2 with {description: 'added after completion', quantity 1, unitCost 80, taxPercent 14, source PROCUREMENT, supplierId supb, supplierName 'Beta Metals'}. Read the part and /api/v1/ap.",
+    "success_symptom": "The added part has status NEW; Beta Metals payable 855, AP total 2,337; a2_new still NEW. Before the fix: the added part 'Manufactured', Beta Metals + 91.20.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "10",
+    "description": "[FB3710 section A: A10 trading line moving to the hub] As adm1 send update-component on ORD-A3 / a3_rec with updates {notes: 'cable checked'} (the order is evaluated: its received cable lets the trading line move to the hub). Read ORD-A3 and /api/v1/ap.",
+    "success_symptom": "ORD-A3 IN_PRODUCT_HUB; a3_rec 'Manufactured' with its AP row Alpha Parts 114; a3_new stays NEW, a3_can stays CANCELLED; no Beta Metals AP row on ORD-A3; AP total 2,337. Before the fix: a3_new and a3_can 'Manufactured', + 68.40 + 45.60.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "11",
+    "description": "[FB3711 section A: A11 supplier payment naming the order] As fin1 POST /api/v1/supplierPayments {supplierId supb, amount 342, orderId oa1, moneyAccount ma_bank}.",
+    "success_symptom": "200; no allocation on ORD-A1 (none to a_new or a_rfp); allocated + unallocatedAdvance = 342 (the money goes to Beta Metals' open POs elsewhere or stays as advance). Before the fix: all 342 allocated to a_new 'not bought, supplier picked'.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "12",
+    "description": "[FB3712 section A: A12 role variant] As mgr1, adm1 and fin1 GET /api/v1/ap; as mgr1 the finance position; as sales1 the finance position and the Beta Metals supplier statement.",
+    "success_symptom": "The same AP total for mgr1, adm1 and fin1, no 'Unknown'; mgr1 summary payables = that total; sales1 403 on both (as before).",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "13",
+    "description": "[FB3713 section A: A13 neighbours (AR, Cash / Bank, statements, summary payables)] Compare GET /api/v1/ar (total) from before step 1 with now; read the finance position accounts BANK, AP:supa, AP:supb, AP:supc and summary.payables; the supplier statements of Alpha Parts and Beta Metals (kind=supplier, from 2026-01-01 to 2026-12-31).",
+    "success_symptom": "AR total unchanged (no invoice); BANK -684 (seeded 342 + the 342 payment); summary payables = /api/v1/ap total = AP:supa + AP:supb + AP:supc; each statement current balance = its AP account.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "14",
+    "description": "[FB3716 section B: B1 partly used PO lot released to stock] Version: v1.0001334 or later. Fixes (1) ERP-MFG-COMPLETE-UNBOUGHT-PARTS: when production completed, the automatic step set EVERY part to Manufactured, also parts never bought (NEW, PENDING_OFFER, RFP_SENT, AWARDED) and CANCELLED parts, which then counted in AP, the supplier ledger and statement, supplier payment allocation, input VAT and the report cost; (2) ERP-MFG-RELEASE-PO-AP-DROP: releasing the unused units of a bought, received PO lot to stock after production cut the part quantity and with it the AP and supplier ledger (PO 4 x 250 delivered, 2 used: 1,140 owed fell to 570). Private test copy only, made-up data (scripts/fb3710/seed.mjs), Turso, Dropbox and mail off, loopback only. Users: adm1 (admin), mgr1 (management), fin1 (finance), sales1 (sales). Suppliers Alpha Parts (supa), Beta Metals (supb), Gamma Tools (supc); customers Alpha Co, Beta Ltd; money accounts Main Cash, Bank A; every part at 14 percent. Section A orders: ORD-A1 (Alpha Co, MANUFACTURING, line ia1 1 x 5,000) with parts a_new NEW 1 x 300 of Beta Metals, a_can CANCELLED 1 x 400 of Alpha Parts (PO-A1-9 cancelled), a_rfp RFP_SENT 1 x 50 of Beta Metals, a_pend PENDING_OFFER 1 x 100 with no supplier, a_awd AWARDED 1 x 200 of Alpha Parts, a_buy 'bought bracket' RECEIVED 2 x 100 of Alpha Parts on PO-A1-1 (stock inA), a_stk own stock 'stock washer' 1 x 100 (stock inS 10); ORD-A2 (Beta Ltd, MANUFACTURING, line ia2 2 x 1,000): a2_new NEW 1 x 500 of Beta Metals, a2_buy 'ordered rod' ORDERED 1 x 150 of Beta Metals on PO-A2-1; ORD-A3 (Beta Ltd, WAITING_SUPPLIERS, TRADING line ia3 1 x 900): a3_rec 'received cable' RECEIVED 1 x 100 of Alpha Parts on PO-A3-1, a3_new NEW 1 x 60 of Beta Metals, a3_can CANCELLED 1 x 40 (PO-A3-9). Section B orders: ORD-B1 (Alpha Co, MANUFACTURING, line ib1 2 x 3,000): b1 'bought plate' RECEIVED 4 x 250 of Alpha Parts on PO-B1-1 (stock inB1 4, 4 reserved), unpaid; ORD-B2 (Beta Ltd, line ib2 1 x 2,000): b2 'bought shaft' RECEIVED 2 x 300 of Beta Metals on PO-B2-1 (stock inB2 2); ORD-B3 (Alpha Co, line ib3 1 x 1,500): b3 'bought gear' RECEIVED 3 x 100 of Gamma Tools on PO-B3-1 (stock inB3 3), paid 342 in full by supplier payment sp_b3; ORD-B4 (Beta Ltd, line ib4 1 x 800): b4 own stock 'stock spring' 4 x 50 (stock inB4 10, 4 reserved), no supplier, no PO. Hand figures before production: AP 2,337 = Alpha Parts 1,482 (228 + 114 + 1,140) + Beta Metals 855 (171 + 684) + Gamma Tools 0. Production is driven through the app as adm1 (POST /api/v1/orders/<id>/dispatch-action: register-manufacturing, finish-production, consume-factory-component, add-component, update-component). Each request is sent as the named user (x-user on the private copy; on a signed-in server, sign in as that user). From the seed data (own private server). As adm1: consume-factory-component on ORD-B1 / ib1 / b1 qty 2 (used by hand); then register-manufacturing on ORD-B1 / ib1 qty 2 with confirmRelease true (2 of 2, the unused 2 released to stock). Read b1 and /api/v1/ap.",
+    "success_symptom": "b1 quantity 2, consumed 2, cost basis 4 (the factory view as before); ORD-B1 AP row committed 1,140, paid 0; Alpha Parts payable 1,482 and AP total 2,337 before and after. Before the fix: committed 570, Alpha Parts 912, AP 1,767.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "15",
+    "description": "[FB3717 section B: B2 supplier ledger and statement of the released lot] Same data: GET /api/v1/supplier-ledger/supa (part b1), the Alpha Parts supplier statement and the finance position AP:supa.",
+    "success_symptom": "Ledger part b1 total 1,140 with pending 0 (4 delivered of 4); statement current balance 1,482 = AP:supa 1,482. Before the fix: ledger 570, statement 912.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "16",
+    "description": "[FB3718 section B: B3 stock and order cost unchanged] Same data: GET /api/v1/inventory (inB1) and GET /api/v1/reports/orders (ORD-B1 totalRealCost, before step 14 and now).",
+    "success_symptom": "inB1 2 in stock, 0 reserved (the 2 released units are free stock, as before); ORD-B1 report cost 1,000 before and after (cost basis 4 x 250).",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "17",
+    "description": "[FB3719 section B: B4 fully used PO lot] As adm1 register-manufacturing on ORD-B2 / ib2 qty 1 with confirmRelease true (1 of 1). Read b2, inventory inB2, /api/v1/ap and the Beta Metals ledger part b2.",
+    "success_symptom": "b2 quantity 2, consumed 2, no released units recorded; inB2 0 in stock; Beta Metals still owes 684 for it (ledger 684), payable 855 as before.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "18",
+    "description": "[FB3720 section B: B5 PO lot paid in full before the release] As adm1 consume-factory-component on ORD-B3 / b3 qty 1, then register-manufacturing ORD-B3 / ib3 qty 1 with confirmRelease true. Read /api/v1/ap, the Gamma Tools ledger part b3, the Gamma Tools statement and supplier payment sp_b3 (GET /api/v1/supplierPayments).",
+    "success_symptom": "Gamma Tools AP 0; ledger part b3 total 342 = paid; statement 0; sp_b3 keeps 342 allocated to b3 and no advance. Before the fix: ledger 114, so 228 of the payment was paid for nothing.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "19",
+    "description": "[FB3721 section B: B6 own stock part released] As adm1 consume-factory-component on ORD-B4 / b4 qty 1, then register-manufacturing ORD-B4 / ib4 qty 1 with confirmRelease true. Read b4, inventory inB4 and /api/v1/ap.",
+    "success_symptom": "b4 quantity 1, no released PO units recorded; no AP row for ORD-B4 and no 'Unknown'; inB4 10 -> 9 in stock, 4 -> 0 reserved; AP total 2,337.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "20",
+    "description": "[FB3722 section B: B7 released units are server-owned] As adm1: update-component on ORD-B1 / b1 with updates {notes: 'release checked', poReleasedQty: 0}; PUT /api/v1/orders/ob1 with the stored order but b1 poReleasedQty 0; PUT /api/v1/orders/ob1/items/ib1 with the stored line but b1 poReleasedQty 9. Read b1 and /api/v1/ap.",
+    "success_symptom": "Each write answers (no 5xx); b1 keeps poReleasedQty 2 and the note 'release checked'; Alpha Parts payable 1,482.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "21",
+    "description": "[FB3723 section B: B8 paying the released lot in full] As fin1 POST /api/v1/supplierPayments {supplierId supa, amount 1,140, poNumber PO-B1-1, moneyAccount ma_bank}. Read the payment, the ORD-B1 AP row and the Alpha Parts payable.",
+    "success_symptom": "All 1,140 allocated to b1 (one allocation), no advance; ORD-B1 paid 1,140, payable 0; Alpha Parts payable 342. Before the fix: 570 to b1, the rest to other POs or advance.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "22",
+    "description": "[FB3724 section B: B9 role variant] As mgr1, adm1 and fin1 GET /api/v1/ap; as mgr1 GET /api/v1/supplier-ledger/supa; as sales1 the finance position and the Alpha Parts statement.",
+    "success_symptom": "AP total 1,197 for all three; mgr1 ledger part b1 1,140; sales1 403 on both (as before).",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "23",
+    "description": "[FB3725 section B: B10 neighbours] Compare GET /api/v1/ar (total) from before step 14 with now; read the finance position accounts BANK, AP:supa, AP:supb, AP:supc and summary.payables.",
+    "success_symptom": "AR total unchanged; BANK -1,482 (seeded 342 + 1,140); summary payables 1,197 = AP:supa 342 + AP:supb 855 + AP:supc 0.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "24",
+    "description": "[FB3726 section B: B11 shared functions (shared/arap.js, shared/allocHeld.js)] Call computePayables on one order with a part 4 x 250 at 14 percent, 2 used, 2 released (poReleasedQty 2, source CONSUMED, PO-X-1 of Made Supplier) and on the same part without released units; poReleasedQty and heldAwayQty of an own-stock part carrying poReleasedQty 3; keptDeliveredPoCostByOrder of the released lot kept on a cancelled order; ownRowAllocIndex / heldAwayQty for a stock part (3 left, 2 allocated) and an in-transit allocation entry released after production (quantity 1, poReleasedQty 1).",
+    "success_symptom": "AP 1,140 with the released units (570 without); own-stock part 0 and 0; kept PO 1,140; the entry holds 1 more (its PO 2) and the stock part 0 more (its PO 3): 5 units of PO-S counted once, not 6.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "25",
+    "description": "[FB3728 section C: C1 read-only report on a copy of older data] Version: v1.0001334 or later. Fixes (1) ERP-MFG-COMPLETE-UNBOUGHT-PARTS: when production completed, the automatic step set EVERY part to Manufactured, also parts never bought (NEW, PENDING_OFFER, RFP_SENT, AWARDED) and CANCELLED parts, which then counted in AP, the supplier ledger and statement, supplier payment allocation, input VAT and the report cost; (2) ERP-MFG-RELEASE-PO-AP-DROP: releasing the unused units of a bought, received PO lot to stock after production cut the part quantity and with it the AP and supplier ledger (PO 4 x 250 delivered, 2 used: 1,140 owed fell to 570). Private test copy only, made-up data (scripts/fb3710/seed.mjs), Turso, Dropbox and mail off, loopback only. Users: adm1 (admin), mgr1 (management), fin1 (finance), sales1 (sales). Suppliers Alpha Parts (supa), Beta Metals (supb), Gamma Tools (supc); customers Alpha Co, Beta Ltd; money accounts Main Cash, Bank A; every part at 14 percent. Section A orders: ORD-A1 (Alpha Co, MANUFACTURING, line ia1 1 x 5,000) with parts a_new NEW 1 x 300 of Beta Metals, a_can CANCELLED 1 x 400 of Alpha Parts (PO-A1-9 cancelled), a_rfp RFP_SENT 1 x 50 of Beta Metals, a_pend PENDING_OFFER 1 x 100 with no supplier, a_awd AWARDED 1 x 200 of Alpha Parts, a_buy 'bought bracket' RECEIVED 2 x 100 of Alpha Parts on PO-A1-1 (stock inA), a_stk own stock 'stock washer' 1 x 100 (stock inS 10); ORD-A2 (Beta Ltd, MANUFACTURING, line ia2 2 x 1,000): a2_new NEW 1 x 500 of Beta Metals, a2_buy 'ordered rod' ORDERED 1 x 150 of Beta Metals on PO-A2-1; ORD-A3 (Beta Ltd, WAITING_SUPPLIERS, TRADING line ia3 1 x 900): a3_rec 'received cable' RECEIVED 1 x 100 of Alpha Parts on PO-A3-1, a3_new NEW 1 x 60 of Beta Metals, a3_can CANCELLED 1 x 40 (PO-A3-9). Section B orders: ORD-B1 (Alpha Co, MANUFACTURING, line ib1 2 x 3,000): b1 'bought plate' RECEIVED 4 x 250 of Alpha Parts on PO-B1-1 (stock inB1 4, 4 reserved), unpaid; ORD-B2 (Beta Ltd, line ib2 1 x 2,000): b2 'bought shaft' RECEIVED 2 x 300 of Beta Metals on PO-B2-1 (stock inB2 2); ORD-B3 (Alpha Co, line ib3 1 x 1,500): b3 'bought gear' RECEIVED 3 x 100 of Gamma Tools on PO-B3-1 (stock inB3 3), paid 342 in full by supplier payment sp_b3; ORD-B4 (Beta Ltd, line ib4 1 x 800): b4 own stock 'stock spring' 4 x 50 (stock inB4 10, 4 reserved), no supplier, no PO. Hand figures before production: AP 2,337 = Alpha Parts 1,482 (228 + 114 + 1,140) + Beta Metals 855 (171 + 684) + Gamma Tools 0. Production is driven through the app as adm1 (POST /api/v1/orders/<id>/dispatch-action: register-manufacturing, finish-production, consume-factory-component, add-component, update-component). Each request is sent as the named user (x-user on the private copy; on a signed-in server, sign in as that user). Section C data: the section A/B data plus ORD-C1 (Alpha Co, MANUFACTURING_COMPLETED, line ic1 1 x 4,000) as an older version left it: c_new 'never bought' 1 x 300 of Beta Metals (no PO) and c_can 'cancelled PO part' 1 x 400 of Alpha Parts (PO-C1-9, nothing received, the order log says 'Supplier PO PO-C1-9 cancelled') both stored as 'Manufactured', next to c_buy 'bought bracket' 2 x 100 on PO-C1-1 (received) and c_stk own stock 1 x 100 (consumed), both rightly 'Manufactured'. The report script /home/erp/runners/fb3700/report-stale-manufactured.mjs reads a COPY of the data file only; it is never run on the live data. From the section C data on its own private server: copy the data file to a private folder and run node /home/erp/runners/fb3700/report-stale-manufactured.mjs <copy> --json.",
+    "success_symptom": "Exit 0; it lists exactly c_new ('no PO') and c_can ('PO, cancelled') on ORD-C1 (1 order); totals AP impact 798 (342 + 456), report cost 700, input VAT 98; c_buy, c_stk and the parts of the other orders are not listed.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "26",
+    "description": "[FB3729 section C: C2 report guards] Run the report again in text form on the copy; run it with STALE_REPORT_REFUSE=<the copy folder> (a made-up refused folder, the same rule that refuses the live folder /home/erp/data); run it with no file. Compare the md5 of the copy before and after.",
+    "success_symptom": "The copy is unchanged (same md5); the text names '2 part(s) on 1 order' and 'AP impact 798'; the refused folder gives exit 3 'refused' (nothing read); no file gives exit 2 (usage). The live data is never given to the script.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "27",
+    "description": "[FB3730 section C: C3 no data repair by the fix] As adm1 send update-component on ORD-C1 / c_buy with updates {notes: 'looked at after the fix'}; read ORD-C1 and /api/v1/ap before and after.",
+    "success_symptom": "c_new and c_can stay 'Manufactured' as stored; AP total, Beta Metals and Alpha Parts payables the same before and after (a repair needs the user's decision, made from the report).",
+    "points": 1,
+    "record": "status"
+  }
+]
