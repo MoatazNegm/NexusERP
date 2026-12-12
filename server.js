@@ -282,11 +282,27 @@ const mirrorToSandboxIfApplicable = (req, subDir, filePath) => {
 
 // R25 (CX18): uploads larger than 10 MB are refused by the server too (the form checks it in the browser only).
 const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
-const limitedUpload = (storage) => {
-    const m = multer({ storage, limits: { fileSize: MAX_UPLOAD_BYTES } });
+// ERP-UPLOAD-TYPE-CHECK (v1.0001330): every upload route takes only the file types its screen offers (the file picker's accept list);
+// the type is the file name's extension (case ignored). Any other type (.html, .svg, .js, .txt, no extension, ...) is refused 400 in
+// English and Arabic before anything is written (multer fileFilter). Files are served back by /uploads with nosniff, and only PDF and
+// plain images inline (setUploadServeHeaders).
+const UPLOAD_TYPES_DOC_IMAGE = ['.pdf', '.jpg', '.jpeg', '.png']; // POD, e-invoice, WHT certificate (accept=".pdf,.jpg,.jpeg,.png")
+const UPLOAD_TYPES_RECEIPT = ['.pdf', '.jpg', '.jpeg', '.png', '.gif', '.webp', '.bmp', '.heic', '.heif']; // supplier receipt (accept="image/*,application/pdf"; no SVG)
+const UPLOAD_TYPES_COST_SHEET = ['.xlsx', '.xls', '.csv', '.pdf', '.doc', '.docx']; // cost sheet (accept=".xlsx,.xls,.csv,.pdf,.doc,.docx")
+const uploadTypeFilter = (exts) => (req, file, cb) => {
+    const ext = path.extname(String((file && file.originalname) || '')).toLowerCase();
+    if (exts.includes(ext)) return cb(null, true);
+    const e = new Error('UPLOAD_TYPE'); e.code = 'UPLOAD_TYPE'; e.ext = ext || '(none)'; e.exts = exts;
+    return cb(e);
+};
+const limitedUpload = (storage, exts, maxBytes = MAX_UPLOAD_BYTES) => {
+    const m = multer({ storage, ...(maxBytes ? { limits: { fileSize: maxBytes } } : {}), ...(exts ? { fileFilter: uploadTypeFilter(exts) } : {}) });
     return { single: (field) => (req, res, next) => m.single(field)(req, res, (err) => {
         if (!err) return next();
         if (err.code === 'LIMIT_FILE_SIZE') return res.status(400).json({ success: false, error: 'File exceeds the 10 MB limit' });
+        if (err.code === 'UPLOAD_TYPE') return res.status(400).json({ success: false, code: 'UPLOAD_TYPE',
+            error: `Refused: a "${err.ext}" file is not accepted here; allowed file types: ${err.exts.join(', ')}. Nothing was saved.`,
+            errorAr: `مرفوض: لا يُقبل ملف من النوع "${err.ext}" هنا؛ الأنواع المسموح بها: ${err.exts.join('، ')}. لم يُحفظ شيء.` });
         return res.status(400).json({ success: false, error: 'Upload failed: ' + err.message });
     }) };
 };
@@ -307,7 +323,7 @@ const podStorage = multer.diskStorage({
         cb(null, 'pod-' + uniqueSuffix + path.extname(file.originalname));
     }
 });
-const uploadPod = limitedUpload(podStorage);
+const uploadPod = limitedUpload(podStorage, UPLOAD_TYPES_DOC_IMAGE);
 
 const einvoiceStorage = multer.diskStorage({
     destination: function (req, file, cb) {
@@ -318,7 +334,7 @@ const einvoiceStorage = multer.diskStorage({
         cb(null, 'einvoice-' + uniqueSuffix + path.extname(file.originalname));
     }
 });
-const uploadEInvoice = limitedUpload(einvoiceStorage);
+const uploadEInvoice = limitedUpload(einvoiceStorage, UPLOAD_TYPES_DOC_IMAGE);
 
 const whtStorage = multer.diskStorage({
     destination: function (req, file, cb) {
@@ -329,7 +345,7 @@ const whtStorage = multer.diskStorage({
         cb(null, 'wht-' + uniqueSuffix + path.extname(file.originalname));
     }
 });
-const uploadWht = limitedUpload(whtStorage);
+const uploadWht = limitedUpload(whtStorage, UPLOAD_TYPES_DOC_IMAGE);
 
 const costSheetStorage = multer.diskStorage({
     destination: function (req, file, cb) {
@@ -340,7 +356,7 @@ const costSheetStorage = multer.diskStorage({
         cb(null, 'cost-sheet-' + uniqueSuffix + path.extname(file.originalname));
     }
 });
-const uploadCostSheet = multer({ storage: costSheetStorage });
+const uploadCostSheet = limitedUpload(costSheetStorage, UPLOAD_TYPES_COST_SHEET, 0); // ERP-UPLOAD-TYPE-CHECK: types checked; no size limit (as before)
 
 const saveBase64CostSheetToFile = (base64String, req = null, opts = {}) => {
     if (!base64String || typeof base64String !== 'string' || !base64String.startsWith('data:')) {
@@ -404,7 +420,7 @@ const supplierReceiptStorage = multer.diskStorage({
         cb(null, 'supplier-receipt-' + uniqueSuffix + path.extname(file.originalname));
     }
 });
-const uploadSupplierReceipt = limitedUpload(supplierReceiptStorage);
+const uploadSupplierReceipt = limitedUpload(supplierReceiptStorage, UPLOAD_TYPES_RECEIPT);
 
 const uploadGoogleDriveFile = multer({ storage: multer.memoryStorage() });
 
@@ -5743,6 +5759,22 @@ const resolveUploadPath = (relPath) => {
     }
     return abs;
 };
+// ERP-UPLOAD-TYPE-CHECK (v1.0001330): up to v1.0001329 an uploaded .html / .svg / .js file was served back from /uploads as
+// text/html, image/svg+xml or text/javascript (a stored script in the app's own address). Every file /uploads sends now carries
+// X-Content-Type-Options: nosniff. Only PDF and plain images (UPLOAD_INLINE_TYPES) open in the browser; every other type is sent as a
+// download (Content-Disposition: attachment) with a sandbox Content-Security-Policy, and a type that is not an office / text file the
+// screens upload (e.g. .html, .svg, .js, .xml, files stored before this version) is sent as application/octet-stream.
+const UPLOAD_INLINE_TYPES = ['.pdf', '.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp'];
+const UPLOAD_DOWNLOAD_KEEP_TYPE = ['.xlsx', '.xls', '.csv', '.doc', '.docx', '.txt', '.heic', '.heif'];
+const setUploadServeHeaders = (res, filePath) => {
+    const ext = path.extname(String(filePath || '')).toLowerCase();
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    if (UPLOAD_INLINE_TYPES.includes(ext)) return;
+    const base = path.basename(String(filePath || 'file')).replace(/[^A-Za-z0-9._-]/g, '_') || 'file';
+    res.setHeader('Content-Disposition', `attachment; filename="${base}"`);
+    res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
+    if (!UPLOAD_DOWNLOAD_KEEP_TYPE.includes(ext)) res.setHeader('Content-Type', 'application/octet-stream');
+};
 app.use('/uploads', async (req, res, next) => {
     // v1.0001252: a path that cannot be decoded is refused (before: a 500 error page).
     let rawPath;
@@ -5759,6 +5791,7 @@ app.use('/uploads', async (req, res, next) => {
     const serveFromDisk = (absPath, relPath) => {
         if (fs.existsSync(absPath) && fs.statSync(absPath).isFile()) {
             if (STRICT_REMOTE.on && !dropboxKnown.has(dropboxRelKey(relPath))) { localOnlySeen = true; return false; }
+            setUploadServeHeaders(res, absPath); // ERP-UPLOAD-TYPE-CHECK (v1.0001330)
             res.sendFile(absPath);
             return true;
         }
@@ -5789,6 +5822,7 @@ app.use('/uploads', async (req, res, next) => {
                     else if (ext === '.docx') contentType = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 
                     res.setHeader('Content-Type', contentType);
+                    setUploadServeHeaders(res, localCachePath); // ERP-UPLOAD-TYPE-CHECK (v1.0001330)
                     try {
                         const cacheDir = path.dirname(localCachePath);
                         if (!fs.existsSync(cacheDir)) fs.mkdirSync(cacheDir, { recursive: true });
