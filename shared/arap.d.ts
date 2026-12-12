@@ -12,3 +12,4 @@ export declare function compTaxPctAP(comp: any, nullAs: number): number;
 export declare function taxPctLabel(rates: Iterable<number>, ar: boolean): string;
 export declare function poDocTotals(comps: any[]): { subtotal: number; tax: number; total: number; rates: number[]; label: string };
 export declare function taxPctOrDefault(v: any, dflt?: number): number;
+export declare function isSupplierPoPartAP(comp: any): boolean; // ERP-AP-CONSUMED-UNKNOWN (v1.0001333)

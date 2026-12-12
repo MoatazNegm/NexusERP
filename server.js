@@ -65,7 +65,7 @@ import { settingsSecretsWrapJson, prepareSettingsSave } from './shared/settingsS
 import { UNASSIGNED_MONEY_ACCOUNT, UNASSIGNED_LABEL, moneyAccountsOf, findMoneyAccount, isMoneyAccountLabel, moneyAccountMovements, computeTreasuryReport, lowestBalanceFrom } from './shared/moneyAccounts.js'; // R36 B3
 import { countsAsReportCost } from './shared/reportCost.js';
 import { orderCustomerKey, orderRefKey, duplicateOrderOf, whitespaceDuplicateOrderOf, duplicateOrderRefusal, CUSTOMER_REQUIRED, CUSTOMER_REQUIRED_AR, orderCustomerMissing } from './shared/orderInput.js'; // R38 B9
-import { computeReceivables, computePayables, orderPaidInLE, orderReceivableLE, closedContractCoverage, orderCommitmentGrossAP, orderWhtAmountAP, orderFxAP, figAP, compTaxPctAP, taxPctOrDefault } from './shared/arap.js';
+import { computeReceivables, computePayables, orderPaidInLE, orderReceivableLE, closedContractCoverage, orderCommitmentGrossAP, orderWhtAmountAP, orderFxAP, figAP, compTaxPctAP, taxPctOrDefault, isSupplierPoPartAP } from './shared/arap.js';
 import { isInternalStockOrder, isInternalStockMoneyOrder, isRenamedStockOrder, orderPaymentsLE, isRealizedSale, ownLinesAreSales, paymentLE, blanketRootOf, callOffsOfBlanket, trimRef, resolveBlanketLink, blanketLinkRefusal, blanketLinkMap, isRejectedStatus, sameCustomerName } from './shared/orderMoney.js';
 import { S3Client, ListBucketsCommand, CreateBucketCommand, PutObjectCommand } from '@aws-sdk/client-s3';
 
@@ -10752,7 +10752,7 @@ const computeStatement = (db, kind, id, from, to, tzMin) => {
             (o.keptSupplierPos || []).forEach(comp => { if (isKeptDeliveredPo(comp)) comps.push(comp); });
             comps.forEach(comp => {
                 if (!comp || comp.supplierId !== sup.id) return;
-                if (!(comp.source === 'PROCUREMENT' || comp.source === 'CONSUMED') || STMT_EXCLUDED_COMP.includes(comp.status)) return;
+                if (!isSupplierPoPartAP(comp) || STMT_EXCLUDED_COMP.includes(comp.status)) return; // ERP-AP-CONSUMED-UNKNOWN: own stock used by production is no PO
                 const tax = compTaxPctAP(comp, 14); // odd-tax fix: unreadable percent = 0 (was NaN); missing and null 14 as before
                 const qty = figAP(comp.quantity) + figAP(comp.allocatedQty); // odd-tax fix: added as numbers, never joined as text
                 compIds.add(comp.id);
@@ -17064,7 +17064,8 @@ app.get('/api/v1/supplier-ledger/:supplierId', (req, res) => {
             [{ components: orderPoComponents(order).map(x => x.comp) }].forEach(item => {  // v1.0001218: order lines + kept delivered POs of a reopened cancelled order
                 (item.components || []).forEach(comp => {
                     const matchesSupplier = isAll || selectedIds.includes(comp.supplierId);
-                    if (matchesSupplier && (comp.source === 'PROCUREMENT' || comp.source === 'CONSUMED') &&
+                    // ERP-AP-CONSUMED-UNKNOWN (v1.0001333): own stock used by production (CONSUMED, no PO) is no supplier PO ('Unknown' rows before)
+                    if (matchesSupplier && isSupplierPoPartAP(comp) &&
                         !['CANCELLED', 'NEW', 'PENDING_OFFER', 'RFP_SENT', 'AWARDED'].includes(comp.status)) {
                         // R21: the supplier ledger is on the GROSS basis (net + tax), because suppliers are paid gross.
                         // odd-tax fix: shared/arap.js readings (unreadable percent or figure = 0, never NaN or joined text); missing and null percent 14 as before
