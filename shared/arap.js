@@ -217,6 +217,13 @@ export const computeReceivables = (orders = [], ledger = null, customers = null)
     };
 };
 
+// ERP-AP-CONSUMED-UNKNOWN (v1.0001333, round 1333 critical batch): a part is owed to a supplier only when it was bought on a supplier PO:
+// source PROCUREMENT, or CONSUMED (production used it up) that still carries its PO number. A part taken from the company's own stock
+// (source STOCK, no PO) becomes CONSUMED when production uses it; it was never owed to any supplier, so it is no AP row (up to
+// v1.0001332 it was counted as payable to a supplier named 'Unknown': /api/v1/ap total and the Finance card above the summary payables,
+// the supplier master table and the supplier ledger). The same test as the supplier payment PO list, the CnP supplier list and the
+// allocation index (shared/allocHeld.js). Its cost stays a cost (Ledger 'Costs without a supplier payable', WIP, Profitability).
+export const isSupplierPoPartAP = (comp) => Boolean(comp) && (comp.source === 'PROCUREMENT' || (comp.source === 'CONSUMED' && Boolean(comp.poNumber)));
 // v1.0001218: a supplier PO kept by an order cancel because the supplier delivered on it (same test as isKeptDeliveredPo in server.js).
 const isKeptDeliveredPoAP = (comp) => Boolean(comp && comp.poNumber && (comp.keptOnOrderCancel || comp.lastAction === 'KEPT_ON_ORDER_CANCEL') && !['CANCELLED', 'NEW', 'PENDING_OFFER', 'RFP_SENT', 'AWARDED'].includes(String(comp.status || '').toUpperCase()));
 // v1.0001219 (validator pass 4, gap 2): the gross value (net + input VAT) of the supplier POs an order cancel kept because the supplier
@@ -230,7 +237,7 @@ export const keptDeliveredPoCostByOrder = (orders = []) => {
         (o.keptSupplierPos || []).forEach(comp => { if (isKeptDeliveredPoAP(comp)) comps.push(comp); });
         let v = 0;
         comps.forEach(comp => {
-            if (!(comp.source === 'PROCUREMENT' || comp.source === 'CONSUMED') || ['CANCELLED', 'NEW', 'PENDING_OFFER', 'RFP_SENT', 'AWARDED'].includes(comp.status)) return;
+            if (!isSupplierPoPartAP(comp) || ['CANCELLED', 'NEW', 'PENDING_OFFER', 'RFP_SENT', 'AWARDED'].includes(comp.status)) return;
             const mul = 1 + (compTaxPctAP(comp, 14) / 100); // odd-tax fix: an unreadable percent or figure counts 0 (was NaN / joined text)
             v += (figAP(comp.quantity) + figAP(comp.allocatedQty)) * figAP(comp.unitCost) * mul;
         });
@@ -259,7 +266,8 @@ export const computePayables = (db) => {
         const byOrderSupplier = new Map();
         comps.forEach(comp => {
             // ERP-NULL-PART (O1-money): a null part is no supplier PO (skipped, as a plain-value part already is)
-            if (!comp || !(comp.source === 'PROCUREMENT' || comp.source === 'CONSUMED') || ['CANCELLED', 'NEW', 'PENDING_OFFER', 'RFP_SENT', 'AWARDED'].includes(comp.status)) return;
+            // ERP-AP-CONSUMED-UNKNOWN (v1.0001333): a consumed part counts only when it was bought on a supplier PO (isSupplierPoPartAP)
+            if (!comp || !isSupplierPoPartAP(comp) || ['CANCELLED', 'NEW', 'PENDING_OFFER', 'RFP_SENT', 'AWARDED'].includes(comp.status)) return;
             const mul = 1 + (compTaxPctAP(comp, 14) / 100); // odd-tax fix: an unreadable percent or figure counts 0, so one odd row no longer makes the AP total NaN (dashboard 0.00)
             const committed = (figAP(comp.quantity) + figAP(comp.allocatedQty)) * figAP(comp.unitCost) * mul;
             const k = comp.supplierId || comp.supplierName || '';
