@@ -63,7 +63,7 @@ import { olderRecordMarks } from './shared/reviewMark.js'; // R36 round 3k: the 
 import { orderRateProblem, floorCents as walletFloorCents } from './shared/walletView.js'; // crit A: the screen's rate rule and cent cut
 import { settingsSecretsWrapJson, prepareSettingsSave } from './shared/settingsSecrets.js'; // ERP-R37-SETTINGSLEAK
 import { UNASSIGNED_MONEY_ACCOUNT, UNASSIGNED_LABEL, moneyAccountsOf, findMoneyAccount, isMoneyAccountLabel, moneyAccountMovements, computeTreasuryReport, lowestBalanceFrom } from './shared/moneyAccounts.js'; // R36 B3
-import { countsAsReportCost } from './shared/reportCost.js';
+import { countsAsReportCost, isUnboughtComponent } from './shared/reportCost.js';
 import { orderCustomerKey, orderRefKey, duplicateOrderOf, whitespaceDuplicateOrderOf, duplicateOrderRefusal, CUSTOMER_REQUIRED, CUSTOMER_REQUIRED_AR, orderCustomerMissing } from './shared/orderInput.js'; // R38 B9
 import { computeReceivables, computePayables, orderPaidInLE, orderReceivableLE, closedContractCoverage, orderCommitmentGrossAP, orderWhtAmountAP, orderFxAP, figAP, compTaxPctAP, taxPctOrDefault, isSupplierPoPartAP } from './shared/arap.js';
 import { isInternalStockOrder, isInternalStockMoneyOrder, isRenamedStockOrder, orderPaymentsLE, isRealizedSale, ownLinesAreSales, paymentLE, blanketRootOf, callOffsOfBlanket, trimRef, resolveBlanketLink, blanketLinkRefusal, blanketLinkMap, isRejectedStatus, sameCustomerName } from './shared/orderMoney.js';
@@ -4577,6 +4577,23 @@ const drainStatusSanitize = (snapshot, order, item) => {
     });
 };
 
+// v1.0001334 (ERP-MFG-COMPLETE-UNBOUGHT-PARTS, money, ruling 6 and the AP rules): when production completes (MANUFACTURING_COMPLETED,
+// by register-manufacturing reaching the target or by 'finish-production') or trading lines move to the hub, the automatic step set
+// EVERY part to 'Manufactured', also parts that were never bought (NEW, PENDING_OFFER, RFP_SENT, AWARDED: no issued supplier PO) and
+// CANCELLED parts. 'Manufactured' is no longer an unbought status, so from then on the AP, the supplier ledger and statement, the supplier
+// payment PO list, the input VAT and the report cost counted them (a NEW 1 x 300 part became payable 342; a PENDING_OFFER part with no
+// supplier 114 to 'Unknown'). Now such a part keeps its status (shared/reportCost.js isUnboughtComponent, the same test as AP and the
+// report cost, or CANCELLED) and the order log names it once; bought and own-stock parts become 'Manufactured' as before. Stored parts an
+// older version already set to 'Manufactured' are not changed (a repair needs the user's decision; read-only report:
+// /home/erp/runners/fb3700/report-stale-manufactured.mjs).
+const keepsStatusAtCompletion = (comp) => isUnboughtComponent(comp) || String((comp && comp.status) || '').toUpperCase() === 'CANCELLED';
+const logPartsLeftUnmanufactured = (order, parts) => {
+    if (!parts.length) return;
+    const msg = `[AUTO] ${parts.length} part(s) with no issued supplier PO (not bought) or cancelled keep their status and are not marked Manufactured (no supplier payable, no cost): ${parts.map(c => `${c.description || c.componentNumber || c.id} (${c.status})`).join(', ')}`;
+    if (!Array.isArray(order.logs)) order.logs = [];
+    if (!order.logs.some(l => l && l.message === msg)) order.logs.push(createAuditLog(msg, order.status, 'System'));
+};
+
 const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipStatusEval = false, keepSnapshot = null) => {
     // ERP-COMPKEEP: the order as it was before this request (a separate copy); callers that pass the same object as
     // oldOrder give that copy as keepSnapshot instead.
@@ -4957,12 +4974,14 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
                             order.status = OrderStatus.IN_PRODUCT_HUB;
 
                             // Mark trading items as manufactured and move to hub
+                            const tradingLeft = [];
                             tradingItems.forEach(item => {
                                 item.status = 'Manufactured';
                                 item.hubReceivedQty = getItemEffectiveQty(item);
                                 (item.components || []).forEach(comp => {
                                     if (!isPartObject(comp)) return; // ERP-NULL-PART (O1-money): a null part is skipped, stored as it is; v1.0001318 (ERP-TRADING-PLAINPART-400): a plain-value or list part too (a text part threw 400 "Cannot create property 'status' on string")
-                                    if (comp.status !== 'Manufactured') {
+                                    if (keepsStatusAtCompletion(comp)) { tradingLeft.push(comp); } // v1.0001334 (ERP-MFG-COMPLETE-UNBOUGHT-PARTS): not bought / cancelled keeps its status
+                                    else if (comp.status !== 'Manufactured') {
                                         comp.status = 'Manufactured';
                                         comp.statusUpdatedAt = new Date().toISOString();
                                     }
@@ -4983,6 +5002,7 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
                             });
 
                             order.logs.push(createAuditLog(`[AUTO] Trading items ready for delivery. Auto-transitioned to Ready for Invoicing`, order.status, 'System'));
+                            logPartsLeftUnmanufactured(order, tradingLeft);
                         }
                     }
                 } else if (statusDriver === 'outsourcing') {
@@ -5047,11 +5067,15 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
 
         // [AUTO] Manufacturing Complete Logic
         if (order.status === OrderStatus.MANUFACTURING_COMPLETED) {
+            const leftUnmanufactured = [];
             (order.items || []).forEach(item => {
                 item.status = 'Manufactured';
                 (item.components || []).forEach(comp => {
                     if (!isPartObject(comp)) return; // v1.0001318 (ERP-TRADING-PLAINPART-400 sweep): a null, plain-value or list part is skipped, stored as it is
-                    if (comp.status !== OrderStatus.MANUFACTURED) {
+                    // v1.0001334 (ERP-MFG-COMPLETE-UNBOUGHT-PARTS): a part never bought (no issued supplier PO) or CANCELLED keeps its status
+                    // (no AP, no supplier ledger, no input VAT, no report cost); the stock auto-consume below is unchanged
+                    if (keepsStatusAtCompletion(comp)) leftUnmanufactured.push(comp);
+                    else if (comp.status !== OrderStatus.MANUFACTURED) {
                         comp.status = 'Manufactured';
                         comp.statusUpdatedAt = new Date().toISOString();
                     }
@@ -5074,6 +5098,7 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
                     }
                 });
             });
+            logPartsLeftUnmanufactured(order, leftUnmanufactured);
         }
     }
 
