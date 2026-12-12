@@ -3,12 +3,21 @@ export const translations: Record<string, any> = {
     // R48 Finance > CnP positions: analysis kinds (design erp-cnp-r48-design.md 3.5); one label per kind, used by the CnP tab, print and Excel
     cnpDims: {
       kind: 'Analyse by', kinds: { CUSTOM: 'CnP accounts', CUSTOMER: 'Customers', SUPPLIER: 'Suppliers', ORDER: 'Orders (POs)', PROJECT: 'Projects', WALLET: 'Wallets',
-        MONEY: 'Cash boxes and banks', LEDGER: 'Ledger accounts', TAX: 'Tax', USER: 'Users' },
-      value: 'Value', unallocatedKind: 'Unallocated (this kind)', showZero: 'Show values with no movement', slice: 'Only entries tagged with', noSlice: 'No slice (all entries)',
+        MONEY: 'Cash boxes and banks', LEDGER: 'Ledger accounts', TAX: 'Tax', USER: 'Users', ALL: 'All accounts' },
+      value: 'Value', unallocatedKind: 'Not assigned to any account of this kind', showZero: 'Show values with no movement', slice: 'Only entries tagged with', noSlice: 'No slice (all entries)',
       sliceSearch: 'Find a value to slice by...', reconcile: 'Equals the operations log for the counted money of the range (in {{in}}, out {{out}})', yes: 'yes', no: 'no',
       page: 'Page {{page}} of {{pages}} ({{rows}} values)', prev: 'Previous', next: 'Next', moneyAccount: 'Cash box / bank', counterAccount: 'Counter account', order: 'Order', project: 'Project',
       tags: 'Tags', auto: 'from the document', manual: 'manual', derived: 'derived', openLedger: 'Open in Ledger', editCnp: 'Edit CnP', removed: 'removed', kindLine: 'Analysed by: {{kind}}', sliceLine: 'Only entries tagged with: {{slice}}',
       noValues: 'No values of this kind in this range', locked: 'Locked: comes from the document',
+      // UI CnP all accounts (1.0001332a)
+      accountCol: 'Account / value', valuesCol: 'Values', subtotals: 'Subtotals by kind',
+      noMatchSearch: 'No account matches the search text. Clear the search box to see them all.',
+      noCnp: 'No CnP accounts are defined, or none has a movement in this date range. CnP accounts are created in Settings > CnP accounts. The money of the range is shown below as "Not assigned to any account of this kind".',
+      noKind: 'No value of the kind "{{kind}}" has a movement in this date range. The money of the range is shown below as "Not assigned to any account of this kind".',
+      unallocHelp: 'Not assigned = the money entries of the date range that carry no account of the chosen kind. The accounts listed above plus this line equal the Total.',
+      allNote: 'One list of every account that had a movement in the date range: customers, suppliers, orders (POs), projects, wallets, cash boxes and banks, ledger accounts, tax, users and CnP accounts. Each money entry is tagged with several of them (for example a customer, a PO and a bank), so the kinds are different views of the same money: one entry appears under several rows, and the rows must not be added together. Pick one kind in "Analyse by" to see a list that adds up to a Total.',
+      zeroSliceNote: 'With a slice chosen only the values that have entries tagged with it are listed. Remove the slice to list values with no movement.', sliceNone: 'No value matches',
+      allRange: 'Money in {{in}} / out {{out}} in the date range (net {{net}}), from the operations log. This is not the sum of the rows above.',
       walletHelp: 'Using wallet money (paying a PO from a wallet, moving money between wallets) moves no cash, so it is not a money event and shows no CnP figure. Wallet values here show only money that entered or left through a counted money event, not wallet balances.',
       moneyHelp: 'Each cash box and bank shows the account Treasury shows for the same record, except two things the CnP analysis leaves out on purpose (cash basis): money transfers between accounts and opening balances. Treasury shows them, CnP does not, so a cash box or bank figure here can differ from Treasury by them. Four kinds of old rows have no matching Treasury row and are counted only under "Unassigned (older rows)", so the total still equals the operations log: a payment that exists only in an order\'s history (+), a payment row left after its payment was removed, with no void (+), an old void row with no payment row (-), and a Customer Advance ledger entry that names no existing order (+).' },
     common: {
@@ -645,12 +654,20 @@ export const translations: Record<string, any> = {
     // R48: أنواع التحليل في تبويب التكلفة والربح
     cnpDims: {
       kind: 'التحليل حسب', kinds: { CUSTOM: 'حسابات التكلفة والربح', CUSTOMER: 'العملاء', SUPPLIER: 'الموردون', ORDER: 'أوامر الشراء', PROJECT: 'المشاريع', WALLET: 'المحافظ',
-        MONEY: 'الخزائن والبنوك', LEDGER: 'حسابات الأستاذ', TAX: 'الضرائب', USER: 'المستخدمون' },
-      value: 'القيمة', unallocatedKind: 'غير مخصص (لهذا النوع)', showZero: 'إظهار القيم بدون حركة', slice: 'القيود المرتبطة فقط بـ', noSlice: 'بدون تصفية (كل القيود)',
+        MONEY: 'الخزائن والبنوك', LEDGER: 'حسابات الأستاذ', TAX: 'الضرائب', USER: 'المستخدمون', ALL: 'كل الحسابات' },
+      value: 'القيمة', unallocatedKind: 'غير مرتبط بأي حساب من هذا النوع', showZero: 'إظهار القيم بدون حركة', slice: 'القيود المرتبطة فقط بـ', noSlice: 'بدون تصفية (كل القيود)',
       sliceSearch: 'ابحث عن قيمة للتصفية...', reconcile: 'يساوي سجل العمليات للمال المحسوب في الفترة (داخل {{in}}، خارج {{out}})', yes: 'نعم', no: 'لا',
       page: 'صفحة {{page}} من {{pages}} ({{rows}} قيمة)', prev: 'السابق', next: 'التالي', moneyAccount: 'الخزينة / البنك', counterAccount: 'الحساب المقابل', order: 'أمر الشراء', project: 'المشروع',
       tags: 'الروابط', auto: 'من المستند', manual: 'يدوي', derived: 'مستنتج', openLedger: 'فتح في الأستاذ', editCnp: 'تعديل التكلفة والربح', removed: 'محذوف', kindLine: 'التحليل حسب: {{kind}}', sliceLine: 'القيود المرتبطة فقط بـ: {{slice}}',
       noValues: 'لا توجد قيم من هذا النوع في هذه الفترة', locked: 'ثابت: يأتي من المستند',
+      accountCol: 'الحساب / القيمة', valuesCol: 'عدد القيم', subtotals: 'المجاميع حسب النوع',
+      noMatchSearch: 'لا يوجد حساب يطابق نص البحث. امسح خانة البحث لعرض الكل.',
+      noCnp: 'لا توجد حسابات تكلفة وربح معرّفة، أو لا توجد لها حركة في هذه الفترة. تُنشأ حسابات التكلفة والربح من الإعدادات > حسابات التكلفة والربح. مال الفترة يظهر أدناه تحت "غير مرتبط بأي حساب من هذا النوع".',
+      noKind: 'لا توجد حركة لأي قيمة من النوع "{{kind}}" في هذه الفترة. مال الفترة يظهر أدناه تحت "غير مرتبط بأي حساب من هذا النوع".',
+      unallocHelp: 'غير مرتبط = قيود المال في الفترة التي لا تحمل أي حساب من النوع المختار. الحسابات المعروضة أعلاه مع هذا السطر تساوي الإجمالي.',
+      allNote: 'قائمة واحدة بكل حساب كانت له حركة في الفترة: العملاء والموردون وأوامر الشراء والمشاريع والمحافظ والخزائن والبنوك وحسابات الأستاذ والضرائب والمستخدمون وحسابات التكلفة والربح. كل قيد مال يحمل عدة روابط منها (مثلا عميل وأمر شراء وبنك)، لذلك الأنواع هي عروض مختلفة لنفس المال: القيد الواحد يظهر في أكثر من سطر ولا يجوز جمع السطور معا. اختر نوعا واحدا في "التحليل حسب" لترى قائمة مجموعها يساوي الإجمالي.',
+      zeroSliceNote: 'عند اختيار تصفية تظهر فقط القيم التي لها قيود مرتبطة بها. أزل التصفية لعرض القيم بدون حركة.', sliceNone: 'لا توجد قيمة مطابقة',
+      allRange: 'المال الداخل {{in}} / الخارج {{out}} في الفترة (الصافي {{net}}) من سجل العمليات. هذا ليس مجموع السطور أعلاه.',
       walletHelp: 'استخدام أموال المحفظة (دفع أمر شراء من المحفظة أو نقل المال بين المحافظ) لا يحرك نقدية، فهو ليس حركة مال ولا يظهر له رقم في التكلفة والربح. قيم المحافظ هنا تعرض فقط المال الذي دخل أو خرج بحركة مال محسوبة، وليست أرصدة المحافظ.',
       moneyHelp: 'كل خزينة وبنك يعرض الحساب الذي تعرضه الخزينة لنفس القيد، ما عدا شيئين يتركهما تحليل CnP عمدا (أساس نقدي): تحويلات المال بين الحسابات والأرصدة الافتتاحية. الخزينة تعرضهما وCnP لا يعرضهما، لذلك قد يختلف رقم الخزينة أو البنك هنا عن الخزينة بسببهما. أربعة أنواع من القيود القديمة ليس لها سطر مطابق في الخزينة وتحسب فقط تحت "غير محدد (قيود قديمة)" ليبقى الإجمالي مساويا لسجل العمليات: دفعة موجودة فقط في سجل أمر الشراء (+)، وقيد دفعة بقي بعد حذف دفعته بلا إلغاء (+)، وقيد إلغاء قديم بلا قيد دفعة (-)، وقيد "دفعة مقدمة من العميل" في دفتر الأستاذ لا يذكر أمرا موجودا (+).' },
     common: {
