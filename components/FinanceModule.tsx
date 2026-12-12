@@ -893,6 +893,11 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
         if (salesLines) (it.components || []).forEach(c => {
           const cNet = numOf(c.quantity) * numOf(c.unitCost);
           netCost += cNet;
+          // ERP-LEDGER-VAT-UNBOUGHT (v1.0001331, user ruling 6): a part not bought (no issued supplier PO yet) or CANCELLED gives no input
+          // VAT, the same test as the server Net VAT (finVatBase) and the order cards (shared/reportCost.js). Its net cost stays in the
+          // cost / WIP lines as before, so 'costs without payable' only loses the input VAT the Net Tax Liability no longer subtracts
+          // and the equation stays balanced.
+          if (!countsAsReportCost(c)) return;
           const cTax = compTaxPctAP(c, 0);
           orderInputTax += cNet * (cTax / 100);
         });
