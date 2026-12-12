@@ -1619,8 +1619,9 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
       setIsNewCustomerCreated(true);
       setShowAddCustomerModal(false);
       setMessage({ type: 'success', text: 'New Customer Entity Registered.' });
-    } catch (e) {
-      setMessage({ type: 'error', text: 'Failed to register customer.' });
+    } catch (e: any) {
+      // ERP-CUST-CREATE-NOGATE (v1.0001330): the server's reason is shown (e.g. a role that may not create customers, a duplicate name)
+      setMessage({ type: 'error', text: (e && e.message) ? `Failed to register customer: ${String(e.message)}` : 'Failed to register customer.' });
     }
   };
 

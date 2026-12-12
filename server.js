@@ -6518,6 +6518,7 @@ const addToCollection = (col) => (req, res) => {
     // R36 round 3 (validation 2, V2-G2 / V2-G5): the ledger type is stored in upper case (trimmed) before any gate, so the role gate,
     // the order payment booking, Cash / Bank and the operations log all read the same type; other types are refused in ledgerCreateRefusal.
     if (col === 'ledger' && req.body && typeof req.body.type === 'string') req.body.type = req.body.type.trim().toUpperCase();
+    if (col === 'customers') { const cc = customerCreateRefusal(req, getDb(req)); if (cc) return res.status(403).json(typeof cc === 'string' ? { error: cc } : cc); } // ERP-CUST-CREATE-NOGATE (v1.0001330)
     { const gm = genericMoneyWriteGate(req, col, null, req.body); if (gm) return res.status(403).json({ error: gm }); }
     // CREATE-LOCK (supervisor ruling 2026-12-09): the order create obeys the order lock of the save. A caller the lock would refuse on a
     // save of an order in the status this create would store gets the same 403 and text, right after the money gate and before any
@@ -7868,6 +7869,37 @@ const customerMoneyGate = (req, what, roles = CUSTOMER_MONEY_ROLES) => {
         return `refused: wrong role: ${what} is for ${order.join(' / ')}; ${who} (role ${r.join(', ')}) is refused`;
     }
     return null;
+};
+// ERP-CUST-CREATE-NOGATE (v1.0001330): a new customer (POST /api/v1/customers) is made only from the screens that offer it: CRM
+// Contacts (Add customer) and Order Management (new customer on the order form and the order scan). Allowed: an admin (also through a
+// live group), management (may do every gated action, as in the other customer gates), a user holding a role one of those two screens
+// is shown to (settings roleMappings.crm, default ['crm']; roleMappings.orders, default ['order_management']; roles from the user's
+// own groups count, as on the screen menu) and the order-taking role 'sales'. Every other role (finance, planning, shipment,
+// procurement, inventory, ...) is refused 403 in English and Arabic, nothing stored; a known user with no role gets the no-role text.
+// The same for an API key (the key's own roles).
+const customerCreateRefusal = (req, db) => {
+    const r = finRolesOf(req);
+    { const nr = noRoleRefusal(req, r); if (nr) return nr; }
+    if (!r.length) return null; // no identity at all (writes without one are refused before this; only gate-off test copies get here)
+    if (isAdminUser(req)) return null;
+    const have = new Set(r);
+    const name = String(req.headers['x-user'] || '').trim().toLowerCase();
+    if (name) {
+        const live = readDb(DB_PATH);
+        const find = (d) => ((d && d.users) || []).find(u => sameUserName(u && u.username, name));
+        const u = find(live) || find(db);
+        const groups = (live.userGroups && live.userGroups.length) ? live.userGroups : ((db && db.userGroups) || []);
+        if (u) groups.forEach(g => { if (g && (u.groupIds || []).includes(g.id)) (g.roles || []).forEach(x => have.add(x)); });
+    }
+    const maps = ((resolveSettings(db, isSandbox(req)) || {}).roleMappings) || {};
+    const pick = (m, d) => (Array.isArray(m) && m.length ? m : d);
+    const allowed = Array.from(new Set(['admin', 'management', ...pick(maps.crm, ['crm']), ...pick(maps.orders, ['order_management']), 'sales']));
+    if (allowed.some(x => have.has(x))) return null;
+    const who = callerName(req) || 'this user';
+    return {
+        error: `Refused: creating a customer is for the CRM and order roles (${allowed.join(', ')}); ${who} (role ${r.join(', ')}) is refused. Nothing was saved.`,
+        errorAr: `مرفوض: إنشاء عميل جديد لأدوار العملاء والطلبات (${allowed.join(', ')})؛ المستخدم ${who} (الدور ${r.join(', ')}) غير مسموح له. لم يُحفظ شيء.`,
+    };
 };
 const PAYMENT_MONEY_ROLES = ['admin', 'management', 'finance'];
 // ERP-OLDER-GUARD-GAPS (v1.0001328): a plain supplier refund (money back from a supplier into a cash box / bank) had no role gate at
