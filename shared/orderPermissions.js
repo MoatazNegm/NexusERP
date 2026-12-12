@@ -247,7 +247,10 @@ export const idlessIssuedPoPairs = (storedOrder, newItems, orders) => {
 // without id: among the parts without id) that repeats most of its stored fields (ties: same place, then the first); (3) a stored part with
 // an id not found in its own line (a part moved to another line): the best such sent part not yet paired, on any line. Every sent entry
 // not paired (a duplicate, a copy in the wrong line, a new one) gets none of the five fields. Mutates newItems.
-export const EXEMPT_FLAG_FIELDS = ['allocatedQty', 'isExtension', 'forStock', 'originalQuantity', 'splitFromExtensionPo'];
+// v1.0001334 (ERP-MFG-RELEASE-PO-AP-DROP): poReleasedQty (units of a supplier PO part released to free stock after production, still owed
+// to the supplier; written only by register-manufacturing with confirmRelease) is server-owned the same way: a client write keeps the
+// stored value, a new part or a copy gets none, add-component / update-component / the line edit drop a sent one.
+export const EXEMPT_FLAG_FIELDS = ['allocatedQty', 'isExtension', 'forStock', 'originalQuantity', 'splitFromExtensionPo', 'poReleasedQty'];
 const ownPF = (o, f) => Object.prototype.hasOwnProperty.call(o, f);
 // The pairing of the sent lines / parts to the stored ones described above; skip: the fields the score leaves out. Returns
 // { sentLines, lineOf: Map(sent line -> stored line), partOf: Map(sent part -> stored part), entries }.

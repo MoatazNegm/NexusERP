@@ -51,7 +51,7 @@ import { ORDER_CANCEL_ROLES, ROLLBACK_TO_LOGGED_DENIED, rollbackToLoggedStateRef
 import { mergeBackgroundChanges } from './shared/backgroundMerge.js';
 import { AI_PROVIDERS, CLAUDE_MODELS, CLAUDE_MODEL_IDS, DEFAULT_CLAUDE_MODEL, AI_MODEL_NAME_RE, MAX_AI_MODELS, normalizeModelList, effectiveOpenAiModels, isOpenRouterUrl, modelListInputError } from './shared/aiModels.js';
 import { computeStockValue } from './shared/stockValue.js';
-import { ownRowAllocIndex, heldAwayQty } from './shared/allocHeld.js'; // ERP-ALLOC-DUPBLOCK: the PO a stock part keeps after allocations
+import { ownRowAllocIndex, heldAwayQty, poReleasedQty } from './shared/allocHeld.js'; // ERP-ALLOC-DUPBLOCK: the PO a stock part keeps after allocations
 import { safeMailError, mailSentWith } from './shared/mailError.js';
 import { computeCashBank, cashBankMovements, legacyVoidOrigin, legacyVoidGroups, isLegacyVoidReversal } from './shared/cashBank.js';
 import { accountMatches } from './shared/accountSearch.js';
@@ -6489,7 +6489,7 @@ const isKeptDeliveredPo = (comp) => Boolean(comp && comp.poNumber && (comp.keptO
 // gross value of a supplier PO component = what the supplier ledger commits for it (net x (1 + tax), quantity + quantity allocated away)
 const supplierPoGrossValue = (comp) => {
     const mul = 1 + ((comp.taxPercent !== undefined && comp.taxPercent !== null ? Number(comp.taxPercent) : 14) / 100);
-    return Math.round(((Number(comp.quantity) || 0) + (Number(comp.allocatedQty) || 0)) * (Number(comp.unitCost) || 0) * mul * 100) / 100;
+    return Math.round(((Number(comp.quantity) || 0) + (Number(comp.allocatedQty) || 0) + poReleasedQty(comp)) * (Number(comp.unitCost) || 0) * mul * 100) / 100; // v1.0001334: + units released after production
 };
 // R35 round 2 (validator 1 G2): every LATER change of a supplier payment's allocations (allocate, auto-cover of a later PO, release on a
 // cancel / reopen / PO revert, put back onto a kept PO) is recorded as a dated move on the payment (sp.allocationMoves). Metadata only:
@@ -10779,7 +10779,7 @@ const computeStatement = (db, kind, id, from, to, tzMin) => {
                 if (!comp || comp.supplierId !== sup.id) return;
                 if (!isSupplierPoPartAP(comp) || STMT_EXCLUDED_COMP.includes(comp.status)) return; // ERP-AP-CONSUMED-UNKNOWN: own stock used by production is no PO
                 const tax = compTaxPctAP(comp, 14); // odd-tax fix: unreadable percent = 0 (was NaN); missing and null 14 as before
-                const qty = figAP(comp.quantity) + figAP(comp.allocatedQty); // odd-tax fix: added as numbers, never joined as text
+                const qty = figAP(comp.quantity) + figAP(comp.allocatedQty) + poReleasedQty(comp); // odd-tax fix: added as numbers, never joined as text; v1.0001334 (ERP-MFG-RELEASE-PO-AP-DROP): + units released to stock after production
                 compIds.add(comp.id);
                 add(comp.procurementStartedAt || comp.statusUpdatedAt || o.orderDate || '', qty * figAP(comp.unitCost) * (1 + tax / 100),
                     `Supplier PO ${comp.poNumber || ''} - ${comp.description || comp.name || 'item'} (${qty} x ${figAP(comp.unitCost).toFixed(2)} + VAT ${tax}%) - order ${o.internalOrderNumber || o.id}`, comp.id, { kind: 'PO' });
@@ -14248,6 +14248,11 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                             if (releasedHere) {
                                 // R31 (2026-10-22): order cost is everything dedicated to the order, consumed or reserved in stock for the same PO
                                 if (!comp.costBasisQty) comp.costBasisQty = allocated;
+                                // v1.0001334 (ERP-MFG-RELEASE-PO-AP-DROP, money): the quantity goes down to what was consumed (stock reservation and
+                                // consumption as before), but a part bought on a supplier PO keeps its whole PO: the released units are recorded in
+                                // poReleasedQty, which the AP, the supplier ledger and statement and the supplier payment PO list add back
+                                // (shared/allocHeld.js). Before, PO-6-1 delivered 4 x 250 with 2 used: AP and supplier ledger fell from 1,140 to 570.
+                                if (comp.source === 'PROCUREMENT') comp.poReleasedQty = Number(((Number(comp.poReleasedQty) || 0) + remaining).toFixed(3));
                                 comp.quantity = consumed;
                                 order.logs.push(createAuditLog(`[Factory] Released ${remaining.toFixed(2)} units of ${comp.description} back to stock.`, order.status, user));
                             }
@@ -17097,7 +17102,8 @@ app.get('/api/v1/supplier-ledger/:supplierId', (req, res) => {
                         const ledgerTaxMul = 1 + (compTaxPctAP(comp, 14) / 100);
                         const grossUnitCost = figAP(comp.unitCost) * ledgerTaxMul;
                         // The quantity allocated away to another order is still owed to / received from the supplier.
-                        const ledgerQty = figAP(comp.quantity) + figAP(comp.allocatedQty);
+                        // v1.0001334 (ERP-MFG-RELEASE-PO-AP-DROP): and the units production did not use and released to free stock (poReleasedQty)
+                        const ledgerQty = figAP(comp.quantity) + figAP(comp.allocatedQty) + poReleasedQty(comp);
                         const totalCost = ledgerQty * grossUnitCost;
                         const receivedQty = figAP(comp.receivedQty) + figAP(comp.releasedToStockQty);
                         const deliveredValue = (comp.receivedValueNet !== undefined && comp.receivedValueNet !== null) ? figAP(comp.receivedValueNet) * ledgerTaxMul : receivedQty * grossUnitCost;

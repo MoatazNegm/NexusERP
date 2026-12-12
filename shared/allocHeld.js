@@ -23,6 +23,13 @@ const countsAsOwnPoRow = (c) => isObj(c) && Boolean(c.allocatedFromStockOrderId)
     (c.source === 'PROCUREMENT' || (c.source === 'CONSUMED' && c.poNumber)) &&
     !NOT_COMMITTED.includes(String(c.status || '').toUpperCase());
 
+// v1.0001334 (ERP-MFG-RELEASE-PO-AP-DROP, money): units of a supplier PO part that production did not use and that the factory released
+// to free stock (register-manufacturing with confirmRelease). The release lowers the part's quantity to what was consumed (stock and
+// consumption figures), but the supplier delivered the whole PO: those units stay in the PO commitment (AP, supplier ledger, statement,
+// supplier payment PO list), the same way heldAwayQty keeps units allocated away. 0 for a part never released, and for an own-stock part
+// or an entry taken from received stock (no PO of its own), so every other part reads exactly as before.
+export const poReleasedQty = (comp) => (isObj(comp) && !isTakenFromStockEntry(comp) && comp.source !== 'STOCK') ? Math.max(0, num(comp.poReleasedQty)) : 0;
+
 // index: "<stock order id>::<stock part id>" -> units that in-transit entries of not-cancelled orders count on their own
 export const ownRowAllocIndex = (orders) => {
     const m = new Map();
@@ -32,7 +39,7 @@ export const ownRowAllocIndex = (orders) => {
             (isObj(it) && Array.isArray(it.components) ? it.components : []).forEach(c => {
                 if (!countsAsOwnPoRow(c)) return;
                 const k = `${c.allocatedFromStockOrderId}::${c.allocatedFromStockCompId}`;
-                m.set(k, (m.get(k) || 0) + Math.max(0, num(c.quantity)));
+                m.set(k, (m.get(k) || 0) + Math.max(0, num(c.quantity)) + poReleasedQty(c)); // v1.0001334: + units released after production (still its own PO row)
             });
         });
     });
@@ -40,10 +47,13 @@ export const ownRowAllocIndex = (orders) => {
 };
 
 // units of the part's PO that left it through allocations and that no other PO row counts (0 for a part never allocated)
+// v1.0001334 (ERP-MFG-RELEASE-PO-AP-DROP): plus the units released to free stock after production (poReleasedQty), so the PO view, the
+// supplier PO cards and the supplier payment PO list keep the whole PO the way the AP and the supplier ledger do
 export const heldAwayQty = (index, order, comp) => {
     if (!isObj(comp) || isTakenFromStockEntry(comp)) return 0;
+    const rel = poReleasedQty(comp);
     const a = num(comp.allocatedQty);
-    if (!(a > 0)) return 0;
+    if (!(a > 0)) return rel;
     const own = (index && isObj(order) && index.get(`${order.id}::${comp.id}`)) || 0;
-    return Math.max(0, Number((a - own).toFixed(3)));
+    return Math.max(0, Number((a - own).toFixed(3))) + rel;
 };
