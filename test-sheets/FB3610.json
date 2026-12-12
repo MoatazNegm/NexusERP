@@ -1,0 +1,163 @@
+[
+  {
+    "step_number": "1",
+    "description": "[FB3610 section A: A1 CRM and order roles create] Version: v1.0001330 or later (fixes ERP-CUST-CREATE-NOGATE, ERP-PODOC-VAT0, ERP-FIN-AWARD-AP, ERP-UPLOAD-TYPE-CHECK). Private test copy only, made-up data (scripts/fb3610/seed.mjs), Turso, Dropbox and mail off, loopback only. Users: adm1 (admin), mgr1 (management), crm1 (crm), om1 (order_management), sales1 (sales), fin1 (finance), ship1 (shipment), tech1 (planning), proc1 (procurement), inv1 (inventory), norole1 (roles []), norole2 (no roles field), gcrm1 (inventory + group \"CRM team\" with role crm), gadm1 (planning + group \"Admins\"), gfin1 (shipment + group \"Finance team\" with role finance). Suppliers Zero Vat Supplies, Five Pct Supplies, Full Vat Supplies, Old Data Supplies; customers Alpha Co, Beta Ltd (minimum margin 10 percent); company minimum margin 10 percent. Orders: ORD-B1 (POs PO-B1-ZERO 1 x 2,000 at 0 percent, PO-B1-FIVE 4 x 800 at 5, PO-B1-FULL 2 x 500 at 14, PO-B1-OLD two parts 1 x 100 with no stored percent and with a null percent); ORD-B2 (a part 3 x 400 stored at 0 percent, RFP sent to Zero Vat Supplies); ORD-C1 (line 10 x 1,000 at 14; part AWARDED 10 x 500 with no supplier PO, part ORDERED 2 x 1,000 at 14 on PO-C1-1); ORD-C2 (Beta Ltd, line 1 x 10,000; parts AWARDED 6,000 at 14 and 3,500 at 0); ORD-C3 (line 1 x 20,000; parts NEW 100, PENDING_OFFER 200, RFP_SENT 300, CANCELLED 400, STOCK NEW 500, ORDERED 600, RECEIVED 700, all 14 percent); ORD-C4 (INVOICED INV-C4, line 1 x 5,000; part AWARDED 1,000, part RECEIVED 2,000). Each request is sent as the named user (x-user on the private copy; on a signed-in server, sign in as that user). A refusal is judged by HTTP status, the English error and the Arabic errorAr. As crm1, om1 and sales1, each POST /api/v1/customers with a new made-up name (A1 Cust <user>). Read the customers.",
+    "success_symptom": "Each answer 201 and the three customers are stored. (Normal path, the same before and after the fix.)",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "2",
+    "description": "[FB3611 section A: A2 admin, management, admin through a group] As adm1, mgr1 and gadm1 (own role planning, admin only through the Admins group), each POST /api/v1/customers with a new name.",
+    "success_symptom": "Each answer 201, the three customers are stored.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "3",
+    "description": "[FB3612 section A: A3 other roles refused] As fin1, ship1, tech1, proc1 and inv1, each POST /api/v1/customers with a new name. Count the customers before and after.",
+    "success_symptom": "Each answer 403 with \"Refused: creating a customer is for the CRM and order roles (admin, management, crm, order_management, sales); <user> (role <role>) is refused. Nothing was saved.\" and an Arabic errorAr; no customer is added. Before the fix: 201 for every one of them.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "4",
+    "description": "[FB3613 section A: A4 user without a role] As norole1 (roles []) and norole2 (no roles field), each POST /api/v1/customers with a new name.",
+    "success_symptom": "Each answer 403 \"Refused: your user <name> has no role assigned, so it may not do this. Ask an admin ...\"; nothing stored. Before the fix: 201.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "5",
+    "description": "[FB3614 section A: A5 roles from a group count as on the menu] As gcrm1 (own role inventory, group CRM team with role crm) and as gfin1 (own role shipment, group Finance team with role finance), each POST /api/v1/customers with a new name.",
+    "success_symptom": "gcrm1 gets 201 (the CRM screen is shown to it through its group); gfin1 gets 403 with the role refusal; only gcrm1's customer is stored.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "6",
+    "description": "[FB3615 section A: A6 API keys carry their owner's roles] As adm1, POST /api/v1/api-keys {name, username: fin1, allowLive: true} and the same for crm1. With each key (x-api-key, no x-user) POST /api/v1/customers with a new name.",
+    "success_symptom": "The fin1 key is refused 403 (role refusal), nothing stored; the crm1 key gets 201. Before the fix: both 201.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "7",
+    "description": "[FB3616 section A: A7 neighbours unchanged] As crm1 POST a customer named \"  a1 cust CRM1 \" (same as A1 Cust crm1 up to case and spaces); as om1 POST a blank name \"   \"; as crm1 POST \"A7 Wallet Try\" with walletBalance 500 and walletBalances {X: 5}; as fin1 PUT /api/v1/customers/cu1 {phone}; as fin1 POST /api/v1/customers/merge {primaryId: cu1, secondaryIds: [cu1]}.",
+    "success_symptom": "Duplicate name 400 (\"duplicate name\"), blank name 400, the wallet create 201 with wallet 0 (figures dropped as before), fin1's customer edit 200 (editing is not changed by this fix), the merge reaches its own 400 self-merge refusal (fin1 passes the merge role gate as before).",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "8",
+    "description": "[FB3620 section B: B1 PO document of a 0 percent supplier] As adm1 open Procurement, on ORD-B1 click Download PO, choose Grouped by Supplier and download the combined PO of Zero Vat Supplies (PO-B1-ZERO). Read the totals box of the PO document.",
+    "success_symptom": "SUBTOTAL 2,000 LE, TAX (0%) 0 LE, TOTAL 2,000 LE. Before the fix: TAX (14%) 280 LE, TOTAL 2,280 LE.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "9",
+    "description": "[FB3621 section B: B2 PO document of a 5 percent supplier] Same as B1 for Five Pct Supplies (PO-B1-FIVE, 4 x 800 at 5 percent).",
+    "success_symptom": "SUBTOTAL 3,200 LE, TAX (5%) 160 LE, TOTAL 3,360 LE. Before the fix the figures were the same but the label read TAX (14%).",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "10",
+    "description": "[FB3622 section B: B3 14 percent and old data unchanged] Same as B1 for Full Vat Supplies (PO-B1-FULL, 2 x 500 at 14) and for Old Data Supplies (PO-B1-OLD: one part with no stored percent, one with a null percent, 1 x 100 each).",
+    "success_symptom": "Full Vat: SUBTOTAL 1,000, TAX (14%) 140, TOTAL 1,140. Old Data: SUBTOTAL 200, TAX (14%) 28, TOTAL 228 (a missing or null percent keeps the document's 14 percent, as before).",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "11",
+    "description": "[FB3623 section B: B4 award dialog keeps a stored 0 percent] In Procurement click Expand All, then Award Tender on the ORD-B2 part (stored at 0 percent, RFP sent to Zero Vat Supplies). Read the tax line of the award dialog. Close it without saving.",
+    "success_symptom": "The dialog opens at 0 percent (\"Tax Amount (0%)\"). Before the fix it opened at 14 percent, so an award saved without retyping stored 14.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "12",
+    "description": "[FB3624 section B: B5 new parts made by the server keep a 0 percent line] As om1 POST /api/v1/orders (customer Alpha Co, ORD-B5) with three OUTSOURCING lines, no parts: line 1 taxPercent 0, line 2 taxPercent 5, line 3 no taxPercent. Read the parts the server made.",
+    "success_symptom": "The parts carry 0, 5 and 14 percent. Before the fix: 14, 5, 14 (the 0 turned into 14).",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "13",
+    "description": "[FB3640 section C: C1 parts only AWARDED are no WIP and no supplier AP] As fin1 open Finance Operations > Orders and read the ORD-C2 card (both parts AWARDED, no supplier PO). Read GET /api/v1/ap (the Suppliers AP figures).",
+    "success_symptom": "Card WIP 0 and Supp. AP 0; the AP figures hold nothing for ORD-C2. Before the fix: WIP 9,500 and Supp. AP 10,340.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "14",
+    "description": "[FB3641 section C: C2 one bought part beside an AWARDED part] Read the ORD-C1 card and the ORD-C1 AP figure.",
+    "success_symptom": "WIP 2,000 and Supp. AP 2,280, equal to the AP figure 2,280 (the AWARDED 10 x 500 part is not counted). Before the fix: WIP 7,000, Supp. AP 7,980.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "15",
+    "description": "[FB3642 section C: C3 every part status side by side] Read the ORD-C3 card.",
+    "success_symptom": "WIP 1,800 (STOCK 500 + ORDERED 600 + RECEIVED 700; NEW, PENDING_OFFER, RFP_SENT and CANCELLED are not counted) and Supp. AP 2,052 (1,800 x 1.14). Before the fix: WIP 2,800.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "16",
+    "description": "[FB3643 section C: C4 summary tiles] Read the summary tiles WIP Inventory Asset and Committed Supplier AP (Active orders).",
+    "success_symptom": "WIP Inventory Asset 10,200 and Committed Supplier AP 13,326. Before the fix: 26,900 and 32,846.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "17",
+    "description": "[FB3644 section C: C5 invoiced order (COGS and profit)] Read the ORD-C4 card (INVOICED; one part AWARDED 1,000, one part RECEIVED 2,000) and its AP figure.",
+    "success_symptom": "Profit 3,000 L.E. (5,000 - 2,000), Markup 150.0%, Supp. AP 2,280 equal to the AP figure. Before the fix: profit 2,000, markup 66.7%, Supp. AP 3,420.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "18",
+    "description": "[FB3645 section C: C6 minimum-margin alert keeps the planned cost] Read the markup badge of the ORD-C2 card (Beta Ltd minimum 10 percent; planned cost 9,500 on 10,000 = 5.3 percent) and of the other cards.",
+    "success_symptom": "ORD-C2 still shows the red alert (data-breach yes, the only one) while its markup reads 100.0% on the bought cost 0, as the Profitability screen does; the other cards show no alert.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "19",
+    "description": "[FB3630 section D: D1 the screen file types are accepted] As fin1 upload a made-up PDF to each of /api/upload-pod (podFile, \"doc.PDF\"), /api/upload-einvoice, /api/upload-wht-certificate, /api/upload-supplier-receipt and /api/upload-cost-sheet (\"sheet.pdf\"); a PNG to the WHT route and a WEBP to the supplier receipt route. GET each stored file back.",
+    "success_symptom": "Every upload 200; every file served 200 with its type (application/pdf, image/png, image/webp), X-Content-Type-Options nosniff, no attachment header (opens in the browser as before), body unchanged.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "20",
+    "description": "[FB3631 section D: D2 script types refused on every route] Upload x.html, x.svg (with a script), x.js, x.htm and x.xhtml to each of the five upload routes. List the uploads folder before and after.",
+    "success_symptom": "Each answer 400 with code UPLOAD_TYPE, \"Refused: a \\\".html\\\" file is not accepted here; allowed file types: ... Nothing was saved.\" and an Arabic errorAr; no file is written. Before the fix: 200 and the file was served back as text/html, image/svg+xml or text/javascript (a stored script in the app's address).",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "21",
+    "description": "[FB3632 section D: D3 name tricks and types the screen does not offer] Upload cert.pdf.html (WHT), proof.HTML (POD), a name with no extension (e-invoice), notes.txt (WHT), logo.svg (supplier receipt), sheet.xml (cost sheet), \"scan.pdf \" with a trailing space (POD); then cost.xlsx (cost sheet) and GET it.",
+    "success_symptom": "The seven are refused 400 UPLOAD_TYPE; cost.xlsx 200 and is served as a download (Content-Disposition attachment) with nosniff, body unchanged.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "22",
+    "description": "[FB3633 section D: D4 files stored before this version] Put made-up files straight into the uploads folder (wht_certificates/old-wht.html, pod/old-pod.svg, supplier_receipts/old.js, einvoices/old.txt) and GET each through /uploads.",
+    "success_symptom": "The .html, .svg and .js files are served 200 as application/octet-stream with Content-Disposition attachment, nosniff and Content-Security-Policy \"default-src 'none'; sandbox\" (never as a page or script); old.txt keeps text/plain, as an attachment; bodies unchanged.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "23",
+    "description": "[FB3634 section D: D5 neighbours unchanged] GET /uploads/%2e%2e%2fdb.json and /uploads/..%2fdb.json; GET /uploads/pod/missing.pdf; upload an 11 MB file big.pdf to the WHT route.",
+    "success_symptom": "The two path tricks 400, the missing file 404 with a JSON body, the 11 MB file 400 \"File exceeds the 10 MB limit\" (as before).",
+    "points": 1,
+    "record": "status"
+  }
+]

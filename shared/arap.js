@@ -29,6 +29,32 @@ export const compTaxPctAP = (comp, nullAs) => {
     if (v === null) return nullAs;
     return figAP(v);
 };
+// odd-tax fix (point b), shared since v1.0001330: the percent named in a "Tax (14%)" label is the percent the figures under it use.
+// No rows, or every row at 14: "14%" (as before); one other percent: that percent ("0%", "5%"); several: the distinct percents,
+// lowest first ("0% / 14%"), at most three, else "mixed %" / "نسب مختلفة".
+export const taxPctLabel = (rates, ar) => {
+    const set = Array.from(new Set(Array.from(rates || []).map(r => Math.round(r * 100) / 100))).sort((a, b) => a - b);
+    if (set.length === 0 || (set.length === 1 && set[0] === 14)) return '14%';
+    if (set.length <= 3) return set.map(r => `${r.toLocaleString('en-US')}%`).join(' / ');
+    return ar ? 'نسب مختلفة' : 'mixed %';
+};
+// ERP-PODOC-VAT0 (v1.0001330): the totals of a supplier PO document (Procurement > Download PO). Each part's percent through
+// compTaxPctAP: a stored number is used as stored (0 stays 0, 5 stays 5); no stored percent (old data) = 14, the percent the server
+// applies when it records supplier money; a stored null keeps the document's old reading 14. Up to v1.0001329 the document took
+// (taxPercent || 14), so a 0 percent supplier was printed with 14 percent tax, under a fixed label "TAX (14%)".
+export const poDocTotals = (comps) => {
+    let subtotal = 0, tax = 0; const rates = [];
+    (comps || []).forEach(c => {
+        if (!c) return;
+        const base = figAP(c.quantity) * figAP(c.unitCost);
+        const pct = compTaxPctAP(c, 14);
+        subtotal += base; tax += base * (pct / 100); rates.push(pct);
+    });
+    return { subtotal, tax, total: subtotal + tax, rates, label: taxPctLabel(rates, false) };
+};
+// ERP-PODOC-VAT0 (v1.0001330): the percent a new part or a prefilled award takes from a stored percent: a stored number (0 too) as
+// stored, a missing / null / empty value = 14 (the app's default percent); replaces `x.taxPercent || 14`, which turned a stored 0 into 14.
+export const taxPctOrDefault = (v, dflt = 14) => (v === undefined || v === null || v === '' || !Number.isFinite(Number(v))) ? dflt : Number(v);
 const effQtyAP = (item) => {
     const qty = (item && item.alteredQty !== undefined && item.alteredQty !== null) ? item.alteredQty : (item && item.quantity);
     return qty || 1;

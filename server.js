@@ -65,7 +65,7 @@ import { settingsSecretsWrapJson, prepareSettingsSave } from './shared/settingsS
 import { UNASSIGNED_MONEY_ACCOUNT, UNASSIGNED_LABEL, moneyAccountsOf, findMoneyAccount, isMoneyAccountLabel, moneyAccountMovements, computeTreasuryReport, lowestBalanceFrom } from './shared/moneyAccounts.js'; // R36 B3
 import { countsAsReportCost } from './shared/reportCost.js';
 import { orderCustomerKey, orderRefKey, duplicateOrderOf, whitespaceDuplicateOrderOf, duplicateOrderRefusal, CUSTOMER_REQUIRED, CUSTOMER_REQUIRED_AR, orderCustomerMissing } from './shared/orderInput.js'; // R38 B9
-import { computeReceivables, computePayables, orderPaidInLE, orderReceivableLE, closedContractCoverage, orderCommitmentGrossAP, orderWhtAmountAP, orderFxAP, figAP, compTaxPctAP } from './shared/arap.js';
+import { computeReceivables, computePayables, orderPaidInLE, orderReceivableLE, closedContractCoverage, orderCommitmentGrossAP, orderWhtAmountAP, orderFxAP, figAP, compTaxPctAP, taxPctOrDefault } from './shared/arap.js';
 import { isInternalStockOrder, isInternalStockMoneyOrder, isRenamedStockOrder, orderPaymentsLE, isRealizedSale, ownLinesAreSales, paymentLE, blanketRootOf, callOffsOfBlanket, trimRef, resolveBlanketLink, blanketLinkRefusal, blanketLinkMap, isRejectedStatus, sameCustomerName } from './shared/orderMoney.js';
 import { S3Client, ListBucketsCommand, CreateBucketCommand, PutObjectCommand } from '@aws-sdk/client-s3';
 
@@ -282,11 +282,27 @@ const mirrorToSandboxIfApplicable = (req, subDir, filePath) => {
 
 // R25 (CX18): uploads larger than 10 MB are refused by the server too (the form checks it in the browser only).
 const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
-const limitedUpload = (storage) => {
-    const m = multer({ storage, limits: { fileSize: MAX_UPLOAD_BYTES } });
+// ERP-UPLOAD-TYPE-CHECK (v1.0001330): every upload route takes only the file types its screen offers (the file picker's accept list);
+// the type is the file name's extension (case ignored). Any other type (.html, .svg, .js, .txt, no extension, ...) is refused 400 in
+// English and Arabic before anything is written (multer fileFilter). Files are served back by /uploads with nosniff, and only PDF and
+// plain images inline (setUploadServeHeaders).
+const UPLOAD_TYPES_DOC_IMAGE = ['.pdf', '.jpg', '.jpeg', '.png']; // POD, e-invoice, WHT certificate (accept=".pdf,.jpg,.jpeg,.png")
+const UPLOAD_TYPES_RECEIPT = ['.pdf', '.jpg', '.jpeg', '.png', '.gif', '.webp', '.bmp', '.heic', '.heif']; // supplier receipt (accept="image/*,application/pdf"; no SVG)
+const UPLOAD_TYPES_COST_SHEET = ['.xlsx', '.xls', '.csv', '.pdf', '.doc', '.docx']; // cost sheet (accept=".xlsx,.xls,.csv,.pdf,.doc,.docx")
+const uploadTypeFilter = (exts) => (req, file, cb) => {
+    const ext = path.extname(String((file && file.originalname) || '')).toLowerCase();
+    if (exts.includes(ext)) return cb(null, true);
+    const e = new Error('UPLOAD_TYPE'); e.code = 'UPLOAD_TYPE'; e.ext = ext || '(none)'; e.exts = exts;
+    return cb(e);
+};
+const limitedUpload = (storage, exts, maxBytes = MAX_UPLOAD_BYTES) => {
+    const m = multer({ storage, ...(maxBytes ? { limits: { fileSize: maxBytes } } : {}), ...(exts ? { fileFilter: uploadTypeFilter(exts) } : {}) });
     return { single: (field) => (req, res, next) => m.single(field)(req, res, (err) => {
         if (!err) return next();
         if (err.code === 'LIMIT_FILE_SIZE') return res.status(400).json({ success: false, error: 'File exceeds the 10 MB limit' });
+        if (err.code === 'UPLOAD_TYPE') return res.status(400).json({ success: false, code: 'UPLOAD_TYPE',
+            error: `Refused: a "${err.ext}" file is not accepted here; allowed file types: ${err.exts.join(', ')}. Nothing was saved.`,
+            errorAr: `مرفوض: لا يُقبل ملف من النوع "${err.ext}" هنا؛ الأنواع المسموح بها: ${err.exts.join('، ')}. لم يُحفظ شيء.` });
         return res.status(400).json({ success: false, error: 'Upload failed: ' + err.message });
     }) };
 };
@@ -307,7 +323,7 @@ const podStorage = multer.diskStorage({
         cb(null, 'pod-' + uniqueSuffix + path.extname(file.originalname));
     }
 });
-const uploadPod = limitedUpload(podStorage);
+const uploadPod = limitedUpload(podStorage, UPLOAD_TYPES_DOC_IMAGE);
 
 const einvoiceStorage = multer.diskStorage({
     destination: function (req, file, cb) {
@@ -318,7 +334,7 @@ const einvoiceStorage = multer.diskStorage({
         cb(null, 'einvoice-' + uniqueSuffix + path.extname(file.originalname));
     }
 });
-const uploadEInvoice = limitedUpload(einvoiceStorage);
+const uploadEInvoice = limitedUpload(einvoiceStorage, UPLOAD_TYPES_DOC_IMAGE);
 
 const whtStorage = multer.diskStorage({
     destination: function (req, file, cb) {
@@ -329,7 +345,7 @@ const whtStorage = multer.diskStorage({
         cb(null, 'wht-' + uniqueSuffix + path.extname(file.originalname));
     }
 });
-const uploadWht = limitedUpload(whtStorage);
+const uploadWht = limitedUpload(whtStorage, UPLOAD_TYPES_DOC_IMAGE);
 
 const costSheetStorage = multer.diskStorage({
     destination: function (req, file, cb) {
@@ -340,7 +356,7 @@ const costSheetStorage = multer.diskStorage({
         cb(null, 'cost-sheet-' + uniqueSuffix + path.extname(file.originalname));
     }
 });
-const uploadCostSheet = multer({ storage: costSheetStorage });
+const uploadCostSheet = limitedUpload(costSheetStorage, UPLOAD_TYPES_COST_SHEET, 0); // ERP-UPLOAD-TYPE-CHECK: types checked; no size limit (as before)
 
 const saveBase64CostSheetToFile = (base64String, req = null, opts = {}) => {
     if (!base64String || typeof base64String !== 'string' || !base64String.startsWith('data:')) {
@@ -404,7 +420,7 @@ const supplierReceiptStorage = multer.diskStorage({
         cb(null, 'supplier-receipt-' + uniqueSuffix + path.extname(file.originalname));
     }
 });
-const uploadSupplierReceipt = limitedUpload(supplierReceiptStorage);
+const uploadSupplierReceipt = limitedUpload(supplierReceiptStorage, UPLOAD_TYPES_RECEIPT);
 
 const uploadGoogleDriveFile = multer({ storage: multer.memoryStorage() });
 
@@ -4812,7 +4828,7 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
                         quantity: getItemEffectiveQty(item),
                         unit: item.unit || 'pcs',
                         unitCost: 0,
-                        taxPercent: item.taxPercent || 14,
+                        taxPercent: taxPctOrDefault(item.taxPercent), // ERP-PODOC-VAT0 (v1.0001330): a stored 0 stays 0 (was `|| 14`)
                         source: 'PROCUREMENT',
                         status: isOrderApproved ? 'RUNNING_OUTSOURCING_CONTRACT' : 'NEW',
                         noRfpNeeded: true,
@@ -5743,6 +5759,22 @@ const resolveUploadPath = (relPath) => {
     }
     return abs;
 };
+// ERP-UPLOAD-TYPE-CHECK (v1.0001330): up to v1.0001329 an uploaded .html / .svg / .js file was served back from /uploads as
+// text/html, image/svg+xml or text/javascript (a stored script in the app's own address). Every file /uploads sends now carries
+// X-Content-Type-Options: nosniff. Only PDF and plain images (UPLOAD_INLINE_TYPES) open in the browser; every other type is sent as a
+// download (Content-Disposition: attachment) with a sandbox Content-Security-Policy, and a type that is not an office / text file the
+// screens upload (e.g. .html, .svg, .js, .xml, files stored before this version) is sent as application/octet-stream.
+const UPLOAD_INLINE_TYPES = ['.pdf', '.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp'];
+const UPLOAD_DOWNLOAD_KEEP_TYPE = ['.xlsx', '.xls', '.csv', '.doc', '.docx', '.txt', '.heic', '.heif'];
+const setUploadServeHeaders = (res, filePath) => {
+    const ext = path.extname(String(filePath || '')).toLowerCase();
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    if (UPLOAD_INLINE_TYPES.includes(ext)) return;
+    const base = path.basename(String(filePath || 'file')).replace(/[^A-Za-z0-9._-]/g, '_') || 'file';
+    res.setHeader('Content-Disposition', `attachment; filename="${base}"`);
+    res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
+    if (!UPLOAD_DOWNLOAD_KEEP_TYPE.includes(ext)) res.setHeader('Content-Type', 'application/octet-stream');
+};
 app.use('/uploads', async (req, res, next) => {
     // v1.0001252: a path that cannot be decoded is refused (before: a 500 error page).
     let rawPath;
@@ -5759,6 +5791,7 @@ app.use('/uploads', async (req, res, next) => {
     const serveFromDisk = (absPath, relPath) => {
         if (fs.existsSync(absPath) && fs.statSync(absPath).isFile()) {
             if (STRICT_REMOTE.on && !dropboxKnown.has(dropboxRelKey(relPath))) { localOnlySeen = true; return false; }
+            setUploadServeHeaders(res, absPath); // ERP-UPLOAD-TYPE-CHECK (v1.0001330)
             res.sendFile(absPath);
             return true;
         }
@@ -5789,6 +5822,7 @@ app.use('/uploads', async (req, res, next) => {
                     else if (ext === '.docx') contentType = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 
                     res.setHeader('Content-Type', contentType);
+                    setUploadServeHeaders(res, localCachePath); // ERP-UPLOAD-TYPE-CHECK (v1.0001330)
                     try {
                         const cacheDir = path.dirname(localCachePath);
                         if (!fs.existsSync(cacheDir)) fs.mkdirSync(cacheDir, { recursive: true });
@@ -6518,6 +6552,7 @@ const addToCollection = (col) => (req, res) => {
     // R36 round 3 (validation 2, V2-G2 / V2-G5): the ledger type is stored in upper case (trimmed) before any gate, so the role gate,
     // the order payment booking, Cash / Bank and the operations log all read the same type; other types are refused in ledgerCreateRefusal.
     if (col === 'ledger' && req.body && typeof req.body.type === 'string') req.body.type = req.body.type.trim().toUpperCase();
+    if (col === 'customers') { const cc = customerCreateRefusal(req, getDb(req)); if (cc) return res.status(403).json(typeof cc === 'string' ? { error: cc } : cc); } // ERP-CUST-CREATE-NOGATE (v1.0001330)
     { const gm = genericMoneyWriteGate(req, col, null, req.body); if (gm) return res.status(403).json({ error: gm }); }
     // CREATE-LOCK (supervisor ruling 2026-12-09): the order create obeys the order lock of the save. A caller the lock would refuse on a
     // save of an order in the status this create would store gets the same 403 and text, right after the money gate and before any
@@ -7868,6 +7903,37 @@ const customerMoneyGate = (req, what, roles = CUSTOMER_MONEY_ROLES) => {
         return `refused: wrong role: ${what} is for ${order.join(' / ')}; ${who} (role ${r.join(', ')}) is refused`;
     }
     return null;
+};
+// ERP-CUST-CREATE-NOGATE (v1.0001330): a new customer (POST /api/v1/customers) is made only from the screens that offer it: CRM
+// Contacts (Add customer) and Order Management (new customer on the order form and the order scan). Allowed: an admin (also through a
+// live group), management (may do every gated action, as in the other customer gates), a user holding a role one of those two screens
+// is shown to (settings roleMappings.crm, default ['crm']; roleMappings.orders, default ['order_management']; roles from the user's
+// own groups count, as on the screen menu) and the order-taking role 'sales'. Every other role (finance, planning, shipment,
+// procurement, inventory, ...) is refused 403 in English and Arabic, nothing stored; a known user with no role gets the no-role text.
+// The same for an API key (the key's own roles).
+const customerCreateRefusal = (req, db) => {
+    const r = finRolesOf(req);
+    { const nr = noRoleRefusal(req, r); if (nr) return nr; }
+    if (!r.length) return null; // no identity at all (writes without one are refused before this; only gate-off test copies get here)
+    if (isAdminUser(req)) return null;
+    const have = new Set(r);
+    const name = String(req.headers['x-user'] || '').trim().toLowerCase();
+    if (name) {
+        const live = readDb(DB_PATH);
+        const find = (d) => ((d && d.users) || []).find(u => sameUserName(u && u.username, name));
+        const u = find(live) || find(db);
+        const groups = (live.userGroups && live.userGroups.length) ? live.userGroups : ((db && db.userGroups) || []);
+        if (u) groups.forEach(g => { if (g && (u.groupIds || []).includes(g.id)) (g.roles || []).forEach(x => have.add(x)); });
+    }
+    const maps = ((resolveSettings(db, isSandbox(req)) || {}).roleMappings) || {};
+    const pick = (m, d) => (Array.isArray(m) && m.length ? m : d);
+    const allowed = Array.from(new Set(['admin', 'management', ...pick(maps.crm, ['crm']), ...pick(maps.orders, ['order_management']), 'sales']));
+    if (allowed.some(x => have.has(x))) return null;
+    const who = callerName(req) || 'this user';
+    return {
+        error: `Refused: creating a customer is for the CRM and order roles (${allowed.join(', ')}); ${who} (role ${r.join(', ')}) is refused. Nothing was saved.`,
+        errorAr: `مرفوض: إنشاء عميل جديد لأدوار العملاء والطلبات (${allowed.join(', ')})؛ المستخدم ${who} (الدور ${r.join(', ')}) غير مسموح له. لم يُحفظ شيء.`,
+    };
 };
 const PAYMENT_MONEY_ROLES = ['admin', 'management', 'finance'];
 // ERP-OLDER-GUARD-GAPS (v1.0001328): a plain supplier refund (money back from a supplier into a cash box / bank) had no role gate at
@@ -11523,7 +11589,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                             quantity: getItemEffectiveQty(item),
                             unit: item.unit || 'pcs',
                             unitCost: metrics.realCost > 0 ? metrics.realCost : (item.pricePerUnit || 0),
-                            taxPercent: item.taxPercent || 14,
+                            taxPercent: taxPctOrDefault(item.taxPercent), // ERP-PODOC-VAT0 (v1.0001330): a stored 0 stays 0 (was `|| 14`)
                             source: 'PROCUREMENT',
                             status: isOutsourcing ? 'RUNNING_OUTSOURCING_CONTRACT' : 'PENDING_OFFER',
                             noRfpNeeded: isOutsourcing ? true : false,

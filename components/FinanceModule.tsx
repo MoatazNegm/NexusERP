@@ -6,7 +6,8 @@ import { getItemEffectiveQty, getOrderConversionRate, getOrderCurrency, getStatu
 import { isMarginBreach } from '../shared/margin';
 import { isTakenFromStockEntry, ownRowAllocIndex, heldAwayQty } from '../shared/allocHeld'; // ERP-ALLOC-DUPBLOCK
 import { computeCashBank, directPaymentIds, isDirectRecord } from '../shared/cashBank';
-import { computeReceivables, computePayables, orderPaidInAP, orderPaidInLE, orderWhtAmountAP, orderFxAP, keptDeliveredPoCostByOrder, compTaxPctAP } from '../shared/arap';
+import { computeReceivables, computePayables, orderPaidInAP, orderPaidInLE, orderWhtAmountAP, orderFxAP, keptDeliveredPoCostByOrder, compTaxPctAP, taxPctLabel } from '../shared/arap';
+import { countsAsReportCost } from '../shared/reportCost'; // ERP-FIN-AWARD-AP (v1.0001330): ruling 6, a part not bought is no cost
 import { paymentLE, orderPaymentsLE, isRealizedSale, ownLinesAreSales, isInternalStockOrder, isRenamedStockOrder } from '../shared/orderMoney';
 import { STATUS_CONFIG, getDynamicOrderStatusStyle } from '../constants';
 import { useLanguage, LanguageProvider } from '../contexts/LanguageContext';
@@ -61,12 +62,8 @@ const supplierApStatusRank = rankBy(['payment_due', 'committed', 'overpaid', 'se
 // odd-tax fix (point b): the percent named in a "Tax (14%)" / "Input VAT (14%)" label is the percent the figures under it really use.
 // rates = the percents applied to the rows counted there. No rows, or every row at 14: "14%" (the label reads exactly as before); one
 // other percent: that percent ("5%"); several: the distinct percents, lowest first ("0% / 14%"), at most three, else "mixed" in words.
-const pctLabel = (rates: Iterable<number>, ar: boolean): string => {
-  const set = Array.from(new Set(Array.from(rates).map(r => Math.round(r * 100) / 100))).sort((a, b) => a - b);
-  if (set.length === 0 || (set.length === 1 && set[0] === 14)) return '14%';
-  if (set.length <= 3) return set.map(r => `${r.toLocaleString('en-US')}%`).join(' / ');
-  return ar ? 'نسب مختلفة' : 'mixed %';
-};
+// v1.0001330: the same rule now lives in shared/arap.js taxPctLabel (also used by the Procurement PO document).
+const pctLabel = (rates: Iterable<number>, ar: boolean): string => taxPctLabel(rates, ar);
 
 // Converts SVG data URL to PNG data URL for html2canvas compatibility
 const rasterizeLogo = (logoDataUrl: string): Promise<string> => {
@@ -2590,6 +2587,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
     let outputTax = 0;
     let inputTax = 0;
     let grossSourcedCost = 0;
+    let plannedCost = 0; // ERP-FIN-AWARD-AP: every part's cost, bought or not (the minimum-margin alert keeps the planned cost, as Profitability)
 
     order.items.forEach(it => {
       // odd-tax fix (Finance Operations order cards and summary): stored figures read through numOf and the component percent through
@@ -2604,6 +2602,13 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
 
       (it.components || []).forEach(c => {
         const cNet = numOf(c.quantity) * numOf(c.unitCost);
+        plannedCost += cNet;
+        // ERP-FIN-AWARD-AP (v1.0001330, user ruling 6): a part that is not bought (NEW / PENDING_OFFER / RFP_SENT / AWARDED supplier
+        // part, no issued supplier PO) or CANCELLED is no cost, no input VAT and no supplier AP on the order card and in the summary
+        // (WIP, COGS, Supp. AP, Committed Supplier AP), the same test as Profitability (shared/reportCost.js) and the Suppliers AP tab
+        // (shared/arap.js). Up to v1.0001329 every part was added, so an order with parts only AWARDED showed WIP and Supplier AP while
+        // the AP tab, the supplier ledger and Dashboard AP said 0.
+        if (!countsAsReportCost(c)) return;
         cost += cNet;
         const cTaxRate = compTaxPctAP(c, 0);
         const cTax = cNet * (cTaxRate / 100);
@@ -2685,6 +2690,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
       grossRevenue,
       targetRev,
       cost,
+      plannedCost,
       costInOrderCurrency,
       costLE: cost,
       conversionRate: Number(order.conversionRate) > 0 ? Number(order.conversionRate) : 1,
@@ -7718,7 +7724,10 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                 const showBlanketBadge = isBlanketOrder && isOrderNoRfpNeeded(o);
                 // R34 round 8 (validator 7, observation): the customer's own minimum margin when set, else the company minimum (the server gate).
                 const custMinB = customers.find(c => c.name === o.customerName)?.minimumMarginPct;
-                const isBreach = !isBlanketOrder && isMarginBreach(pl.costInOrderCurrency ?? pl.cost, pl.markupPct, (custMinB !== undefined && custMinB !== null) ? Number(custMinB) : config.settings.minimumMarginPct);
+                // ERP-FIN-AWARD-AP (v1.0001330): the alert keeps the PLANNED cost of every part (a planning warning, as Profitability), while
+                // the card's cost, WIP and markup are on the bought cost (ruling 6).
+                const plannedMarkupB = pl.plannedCost > 0 ? ((pl.revenue - pl.plannedCost) / pl.plannedCost) * 100 : pl.markupPct;
+                const isBreach = !isBlanketOrder && isMarginBreach(pl.plannedCost, plannedMarkupB, (custMinB !== undefined && custMinB !== null) ? Number(custMinB) : config.settings.minimumMarginPct);
                 const showRow = activeTab === 'orders';
 
                 if (!showRow) return null;

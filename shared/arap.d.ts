@@ -9,3 +9,6 @@ export declare function orderReceivableLE(order: any, orders?: any[]): number; /
 export declare function keptDeliveredPoCostByOrder(orders?: any[]): Map<string, number>;
 export declare function figAP(v: unknown): number;
 export declare function compTaxPctAP(comp: any, nullAs: number): number;
+export declare function taxPctLabel(rates: Iterable<number>, ar: boolean): string;
+export declare function poDocTotals(comps: any[]): { subtotal: number; tax: number; total: number; rates: number[]; label: string };
+export declare function taxPctOrDefault(v: any, dflt?: number): number;
