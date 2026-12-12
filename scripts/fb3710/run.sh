@@ -1,5 +1,5 @@
 #!/bin/bash
-# FB3710 runner (round 1334 critical batch, sheet FB3701-FB3730): run.sh <app tree> <out dir> [A|B|C|all]
+# FB3710 runner (round 1334 critical batch, sheet FB3701-FB3743): run.sh <app tree> <out dir> [A|B|C|D|all]
 # Section A (server, 13 checks, ERP-MFG-COMPLETE-UNBOUGHT-PARTS): parts never bought (NEW, PENDING_OFFER with no supplier, RFP_SENT,
 #   AWARDED) and CANCELLED parts keep their status when production completes (register-manufacturing, finish-production, parts added
 #   later, trading lines moving to the hub); no AP / supplier ledger / payment allocation / input VAT / report cost for them; log line.
@@ -7,18 +7,23 @@
 #   the AP, supplier ledger and statement and the supplier payment PO list; stock, consumption and order cost as before; shared functions.
 # Section C (3 checks, older stored data): the read-only report /home/erp/runners/fb3700/report-stale-manufactured.mjs on a COPY of the
 #   private data, its guards, and no data repair by the fix.
+# Section D (round 2, 13 checks, ERP-MFG-RELEASE-PO-AP-DROP M1 + M2), two private servers: D1 (uiD.py, the real Finance screen in headless
+#   Chromium: order card Supp. AP = the order's AP row, per-order and summary check balanced, Ledger 'Costs without a supplier payable'
+#   not negative, paid lot, role variant) and D2 (apiD.mjs: a later quantity change of a released part on update-component, order save
+#   and line edit keeps quantity + released units = the PO lot, a raise above it refused, lowering, server-owned field, roles, shared
+#   functions). D1 needs PY (playwright venv) and CHROME (defaults below).
 # Every section runs on its own fresh private server (made-up data seed.mjs, Turso / Dropbox / mail off, loopback only, secret folders
 # hidden). Full detail goes to <out dir>/full-<section>.log; prints only the summary.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd); TREE=$(cd "${1:?app tree}" && pwd); OUT=${2:?out dir}; SEC=${3:-all}
-NODE=${NODE:-/root/.nvm/versions/node/v20.20.2/bin/node}
+NODE=${NODE:-/root/.nvm/versions/node/v20.20.2/bin/node}; PY=${PY:-/home/qlean/pw/venv/bin/python}; export PY
 mkdir -p "$OUT"; OUT=$(cd "$OUT" && pwd); export TMPDIR=${TMPDIR:-$OUT}; [ -d "$TMPDIR" ] || mkdir -p "$TMPDIR"; export NODE
-case "$SEC" in all) LIST="A B C";; *) LIST=$(echo "$SEC" | tr ',' ' ');; esac
+case "$SEC" in all) LIST="A B C D1 D2";; *) LIST=$(echo "$SEC" | tr ',' ' ' | sed 's/\bD\b/D1 D2/');; esac
 P=$((9500 + RANDOM % 400))
 : > "$OUT/summary.txt"
 for S in $LIST; do
   V=""
-  case "$S" in A) X=apiA.mjs;; B) X=apiB.mjs;; C) X=apiC.mjs; V=stale;; *) echo "unknown section $S"; exit 2;; esac
+  case "$S" in A) X=apiA.mjs;; B) X=apiB.mjs;; C) X=apiC.mjs; V=stale;; D1) X=uiD.py;; D2) X=apiD.mjs;; *) echo "unknown section $S"; exit 2;; esac
   P=$((P + 1))
   SEED_VARIANT=$V bash "$HERE/launch.sh" "$TREE" $P "$HERE/$X" "$S" > "$OUT/full-$S.log" 2>&1
   grep -E '^(PASS|FAIL) FB' "$OUT/full-$S.log" >> "$OUT/summary.txt"

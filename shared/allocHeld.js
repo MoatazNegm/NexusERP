@@ -30,6 +30,71 @@ const countsAsOwnPoRow = (c) => isObj(c) && Boolean(c.allocatedFromStockOrderId)
 // or an entry taken from received stock (no PO of its own), so every other part reads exactly as before.
 export const poReleasedQty = (comp) => (isObj(comp) && !isTakenFromStockEntry(comp) && comp.source !== 'STOCK') ? Math.max(0, num(comp.poReleasedQty)) : 0;
 
+// v1.0001334 round 2 (ERP-MFG-RELEASE-PO-AP-DROP, M2, money): once production released the unused units of a PO lot, the part's
+// quantity + poReleasedQty is the PO lot the supplier delivered and stays so: a later quantity change of that part moves units between
+// the two (a raise takes them back out of the released units first, a lowering adds them to the released units), so the AP, the supplier
+// ledger and statement keep the PO exactly once. Before: after the release of 2 of a PO of 4 (quantity 2, poReleasedQty 2), an
+// update-component / order save / line edit to quantity 4 was accepted and the AP counted 4 + 2 = 6 units (Alpha Parts payable 1,482 ->
+// 2,052; a paid lot 0 -> 228). ONE rule for every route: settleReleasedRaise runs at the end of the order processing (server.js
+// processedOrderInternal, which every order write and every dispatch action passes) against the order as stored before the request,
+// part by part id, always from the STORED figures, so a route that already set the field is never counted twice. poReleasedRaiseRefusal
+// (order save, line edit, update-component) refuses a quantity above the PO lot (those units were never bought on that PO). A part that
+// never had a release (no poReleasedQty field: the server writes it only at the release, and the field is server-owned) is unchanged.
+const r3 = (v) => Number(Number(v).toFixed(3));
+const carriesRel = (c) => isObj(c) && Object.prototype.hasOwnProperty.call(c, 'poReleasedQty') && !isTakenFromStockEntry(c) && c.source !== 'STOCK';
+const partsById = (items) => {
+    const m = new Map();
+    (Array.isArray(items) ? items : []).forEach(it => (isObj(it) && Array.isArray(it.components) ? it.components : []).forEach(c => {
+        if (isObj(c) && c.id !== undefined && c.id !== null && c.id !== '' && !m.has(String(c.id))) m.set(String(c.id), c);
+    }));
+    return m;
+};
+// { stored, lot, q, rel, over } for a stored released part and the quantity a write gives it (rel: the released units after the write,
+// over: units above the PO lot); null when the part had no release or the quantity is unchanged / not a number
+export const releasedLotAfter = (stored, newQty) => {
+    if (!carriesRel(stored)) return null;
+    const q = (typeof newQty === 'number' || (typeof newQty === 'string' && newQty.trim() !== '')) ? Number(newQty) : NaN;
+    if (!Number.isFinite(q)) return null;
+    const sq = num(stored.quantity);
+    if (r3(q) === r3(sq)) return null;
+    const lot = r3(sq + poReleasedQty(stored)), qq = Math.max(0, q);
+    return { stored, lot, q: r3(qq), rel: r3(Math.max(0, lot - qq)), over: r3(Math.max(0, qq - lot)) };
+};
+export const settleReleasedRaise = (storedOrder, order) => {
+    if (!isObj(storedOrder) || !isObj(order)) return 0;
+    const before = partsById(storedOrder.items);
+    let n = 0;
+    (Array.isArray(order.items) ? order.items : []).forEach(it => (isObj(it) && Array.isArray(it.components) ? it.components : []).forEach(c => {
+        if (!carriesRel(c) || c.id === undefined || c.id === null || c.id === '') return; // a copy or a new part carries no released units
+        const s = before.get(String(c.id));
+        const r = s ? releasedLotAfter(s, c.quantity) : null;
+        if (!r) return;
+        c.poReleasedQty = r.rel;
+        n += 1;
+    }));
+    return n;
+};
+export const poReleasedRaiseRefusal = (storedOrder, newItems) => {
+    if (!isObj(storedOrder)) return null;
+    const before = partsById(storedOrder.items);
+    const bad = [];
+    (Array.isArray(newItems) ? newItems : []).forEach(it => (isObj(it) && Array.isArray(it.components) ? it.components : []).forEach(c => {
+        if (!carriesRel(c) || c.id === undefined || c.id === null || c.id === '') return; // the part that carries the released units
+        const s = before.get(String(c.id));
+        const r = s ? releasedLotAfter(s, c.quantity) : null;
+        if (r && r.over > 0) bad.push(r);
+    }));
+    if (!bad.length) return null;
+    const ref = storedOrder.internalOrderNumber || storedOrder.customerReferenceNumber || storedOrder.id;
+    const po = (r) => r.stored.poNumber || 'PO without number';
+    const list = bad.slice(0, 3).map(r => `${r.stored.description || r.stored.id || 'part'} on ${po(r)} (PO lot ${r.lot}: ${num(r.stored.quantity)} on the order, ${poReleasedQty(r.stored)} released to free stock; asked ${r.q})`).join('; ') + (bad.length > 3 ? ` and ${bad.length - 3} more` : '');
+    const listAr = bad.slice(0, 3).map(r => `${po(r)} (كمية أمر الشراء ${r.lot}، المطلوب ${r.q})`).join('؛ ') + (bad.length > 3 ? ` و${bad.length - 3} أخرى` : '');
+    return {
+        error: `Refused: order ${ref} would raise a part bought on a supplier PO above that PO: ${list}. Production released the unused units of this PO to free stock; the part can come back up to the PO lot only. More units were never bought on this PO: award and issue a new supplier PO for them. Nothing was changed.`,
+        errorAr: `مرفوض: الطلب ${ref} سيرفع كمية مكوّن مشترى بأمر شراء مورد فوق كمية أمر الشراء: ${listAr}. أعاد الإنتاج الوحدات غير المستخدمة من أمر الشراء هذا إلى المخزون الحر، ويمكن أن ترتفع الكمية حتى كمية أمر الشراء فقط. الوحدات الزائدة لم تُشترَ بهذا الأمر: رسِّها وأصدر لها أمر شراء جديداً. لم يتغير شيء.`
+    };
+};
+
 // index: "<stock order id>::<stock part id>" -> units that in-transit entries of not-cancelled orders count on their own
 export const ownRowAllocIndex = (orders) => {
     const m = new Map();

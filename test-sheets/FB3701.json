@@ -187,5 +187,96 @@
     "success_symptom": "c_new and c_can stay 'Manufactured' as stored; AP total, Beta Metals and Alpha Parts payables the same before and after (a repair needs the user's decision, made from the report).",
     "points": 1,
     "record": "status"
+  },
+  {
+    "step_number": "28",
+    "description": "[FB3731 section D: D1 Finance screens before any release] Version: v1.0001334 or later. Fixes (1) ERP-MFG-COMPLETE-UNBOUGHT-PARTS: when production completed, the automatic step set EVERY part to Manufactured, also parts never bought (NEW, PENDING_OFFER, RFP_SENT, AWARDED) and CANCELLED parts, which then counted in AP, the supplier ledger and statement, supplier payment allocation, input VAT and the report cost; (2) ERP-MFG-RELEASE-PO-AP-DROP: releasing the unused units of a bought, received PO lot to stock after production cut the part quantity and with it the AP and supplier ledger (PO 4 x 250 delivered, 2 used: 1,140 owed fell to 570). Private test copy only, made-up data (scripts/fb3710/seed.mjs), Turso, Dropbox and mail off, loopback only. Users: adm1 (admin), mgr1 (management), fin1 (finance), sales1 (sales). Suppliers Alpha Parts (supa), Beta Metals (supb), Gamma Tools (supc); customers Alpha Co, Beta Ltd; money accounts Main Cash, Bank A; every part at 14 percent. Section A orders: ORD-A1 (Alpha Co, MANUFACTURING, line ia1 1 x 5,000) with parts a_new NEW 1 x 300 of Beta Metals, a_can CANCELLED 1 x 400 of Alpha Parts (PO-A1-9 cancelled), a_rfp RFP_SENT 1 x 50 of Beta Metals, a_pend PENDING_OFFER 1 x 100 with no supplier, a_awd AWARDED 1 x 200 of Alpha Parts, a_buy 'bought bracket' RECEIVED 2 x 100 of Alpha Parts on PO-A1-1 (stock inA), a_stk own stock 'stock washer' 1 x 100 (stock inS 10); ORD-A2 (Beta Ltd, MANUFACTURING, line ia2 2 x 1,000): a2_new NEW 1 x 500 of Beta Metals, a2_buy 'ordered rod' ORDERED 1 x 150 of Beta Metals on PO-A2-1; ORD-A3 (Beta Ltd, WAITING_SUPPLIERS, TRADING line ia3 1 x 900): a3_rec 'received cable' RECEIVED 1 x 100 of Alpha Parts on PO-A3-1, a3_new NEW 1 x 60 of Beta Metals, a3_can CANCELLED 1 x 40 (PO-A3-9). Section B orders: ORD-B1 (Alpha Co, MANUFACTURING, line ib1 2 x 3,000): b1 'bought plate' RECEIVED 4 x 250 of Alpha Parts on PO-B1-1 (stock inB1 4, 4 reserved), unpaid; ORD-B2 (Beta Ltd, line ib2 1 x 2,000): b2 'bought shaft' RECEIVED 2 x 300 of Beta Metals on PO-B2-1 (stock inB2 2); ORD-B3 (Alpha Co, line ib3 1 x 1,500): b3 'bought gear' RECEIVED 3 x 100 of Gamma Tools on PO-B3-1 (stock inB3 3), paid 342 in full by supplier payment sp_b3; ORD-B4 (Beta Ltd, line ib4 1 x 800): b4 own stock 'stock spring' 4 x 50 (stock inB4 10, 4 reserved), no supplier, no PO. Hand figures before production: AP 2,337 = Alpha Parts 1,482 (228 + 114 + 1,140) + Beta Metals 855 (171 + 684) + Gamma Tools 0. Production is driven through the app as adm1 (POST /api/v1/orders/<id>/dispatch-action: register-manufacturing, finish-production, consume-factory-component, add-component, update-component). Each request is sent as the named user (x-user on the private copy; on a signed-in server, sign in as that user). From the seed data (own private server). As fin1 open Finance Operations: read the order cards of ORD-B1, ORD-B3 and ORD-A1 ('Supp. AP:' and the 'Balanced' badge), the orders summary (Variance and 'N/N OK') and the Ledger tab ('Costs without a supplier payable' and 'Equation Balanced (...)'); read GET /api/v1/ap (ORD-B1 row).",
+    "success_symptom": "ORD-B1 card Supp. AP 1,140 = its /api/v1/ap row payable 1,140, with 'Balanced'; ORD-B3 card 0 with 'Balanced'; orders summary 0.00 Variance and 7/7 OK; Ledger 'Costs without a supplier payable' 342.00 L.E. and 'Equation Balanced'. Note the ORD-A1 card figure and the balanced total for steps 31 and 33.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "29",
+    "description": "[FB3732 section D: D2 order card after the PO lot release] As adm1: consume-factory-component on ORD-B1 / ib1 / b1 qty 2, then register-manufacturing on ORD-B1 / ib1 qty 2 with confirmRelease true (2 of the 4 delivered plates used, 2 released to free stock). As fin1 reload Finance Operations and read the ORD-B1 card, the orders summary and the ORD-B1 /api/v1/ap row.",
+    "success_symptom": "Both actions 200. ORD-B1 card Supp. AP 1,140 (the whole PO, = its AP row 1,140) with 'Balanced'; orders summary 0.00 Variance, 7/7 OK. Before the fix: card 570 against an AP row of 1,140, summary 228 Variance, 6/7 OK.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "30",
+    "description": "[FB3733 section D: D3 lot paid in full before its release] As adm1: consume-factory-component on ORD-B3 / ib3 / b3 qty 1, then register-manufacturing on ORD-B3 / ib3 qty 1 with confirmRelease true (PO-B3-1 3 x 100 of Gamma Tools, paid 342 before; 1 used, 2 released). As fin1 read the ORD-B3 card, the summary and the ORD-B3 /api/v1/ap row.",
+    "success_symptom": "Both actions 200. ORD-B3 card Supp. AP 0 = its AP row 0, with 'Balanced' (no per-order variance of 228; v1.0001333 showed that variance too); summary 0.00 Variance, 7/7 OK.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "31",
+    "description": "[FB3734 section D: D4 Ledger tab after both releases] Same data: as fin1 open Finance Operations > Ledger and read 'Costs without a supplier payable' and the equation line.",
+    "success_symptom": "'Costs without a supplier payable' 342.00 L.E. as in step 28 (never negative; before the fix -456.00 = ORD-B1 -570 and ORD-B3 -228); 'Equation Balanced' with the same total as in step 28.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "32",
+    "description": "[FB3735 section D: D5 paying the released lot] As fin1 POST /api/v1/supplierPayments {supplierId supa, amount 1140, poNumber PO-B1-1, moneyAccount ma_bank}. Reload Finance Operations: read the ORD-B1 card, the summary, the Ledger tab and the ORD-B1 /api/v1/ap row.",
+    "success_symptom": "200. ORD-B1 card Supp. AP 0 = its AP row 0, with 'Balanced'; orders summary 0.00 Variance and 7/7 OK (before the fix: 798 Variance, 5/7 OK, ORD-B1 out by 570); Ledger 'Costs without a supplier payable' 342.00 L.E. and 'Equation Balanced'.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "33",
+    "description": "[FB3736 section D: D6 role variant and neighbours on the screen] Open Finance Operations as mgr1 (management) and read the ORD-B1, ORD-B3 and ORD-A1 cards and the summary.",
+    "success_symptom": "mgr1 sees the same figures: ORD-B1 0 'Balanced', ORD-B3 0 'Balanced', 7/7 OK. ORD-A1 (parts never bought, ruling 6: not a cost) shows the same Supp. AP as in step 28: the fix changes nothing for parts without a release.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "34",
+    "description": "[FB3737 section D: D7 update-component raise inside the released units] From the seed data on a second private server. As adm1 release ORD-B1 as in step 29 (quantity 2, 2 released). Then update-component on ORD-B1 / ib1 / b1 with updates {quantity: 3}. Read b1 (quantity, poReleasedQty), /api/v1/ap and GET /api/v1/supplier-ledger/supa (part b1).",
+    "success_symptom": "200; b1 quantity 3 with 1 released unit left (quantity + released = the PO lot of 4); Alpha Parts payable 1,482 as before the change (before the fix 1,767); ledger part b1 total 1,140 with nothing pending.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "35",
+    "description": "[FB3738 section D: D8 order save raising the part to the PO lot] As adm1 PUT /api/v1/orders/ob1 with the stored order and b1 quantity 4. Read b1, /api/v1/ap and the Alpha Parts ledger part b1.",
+    "success_symptom": "200; b1 quantity 4, 0 released; Alpha Parts payable 1,482; ledger b1 total 1,140, nothing pending (before the fix: payable 2,052 and ledger 1,710 = 6 units with '2 pending' on a PO of 4 fully delivered).",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "36",
+    "description": "[FB3739 section D: D9 raise above the PO lot refused] As adm1 try three raises above the PO lot of 4: update-component on b1 {quantity: 5}; PUT /api/v1/orders/ob1 with b1 quantity 6; PUT /api/v1/orders/ob1/items/ib1 with b1 quantity 5. Read b1 and /api/v1/ap after each.",
+    "success_symptom": "Each answer is 400 with an English text starting 'Refused:' that names PO-B1-1 and says the part can come back up to the PO lot only, plus an Arabic text; nothing changed: b1 quantity 4, 0 released, Alpha Parts payable 1,482.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "37",
+    "description": "[FB3740 section D: D10 line edit raise on the paid lot] As adm1 release ORD-B3 as in step 30 (b3 quantity 1, 2 released). Then PUT /api/v1/orders/ob3/items/ib3 with b3 quantity 3. Read b3, /api/v1/ap (ORD-B3 row), the Gamma Tools ledger part b3 and the Gamma Tools supplier statement.",
+    "success_symptom": "200; b3 quantity 3, 0 released; Gamma Tools payable 0 (before the fix 228); ORD-B3 AP row committed 342 = paid 342; ledger b3 342; statement current balance 0.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "38",
+    "description": "[FB3741 section D: D11 lowering, raising back, server-owned field, a part never released] As adm1: update-component b1 {quantity: 3}; read b1 and /api/v1/ap. Line edit b1 back to quantity 4; read b1. PUT /api/v1/orders/ob1 with the stored order and b1 poReleasedQty 7; read b1 and /api/v1/ap. update-component on ORD-B2 / ib2 / b2 {notes: 'never released'}; read b2.",
+    "success_symptom": "Lowering: 200, b1 3 with 1 released, Alpha Parts payable stays 1,482 (the PO stays whole). Back to 4: 200, 4 with 0 released. The save with poReleasedQty 7: 200, b1 keeps 0 released (server-owned), payable 1,482. b2 (fully used, never released) gets no released-units field; its note is saved.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "39",
+    "description": "[FB3742 section D: D12 role variant] Read GET /api/v1/ap as mgr1, adm1 and fin1; GET /api/v1/supplier-ledger/supa as mgr1; the Alpha Parts statement as sales1. Send update-component on b1 {quantity: 9} as sales1 and as mgr1; read b1 and /api/v1/ap.",
+    "success_symptom": "The same AP total for mgr1, adm1 and fin1; mgr1 ledger part b1 1,140; sales1 refused the statement (403); both raises refused (not 2xx); b1 4 with 0 released and Alpha Parts payable 1,482 unchanged.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "40",
+    "description": "[FB3743 section D: D13 shared functions (shared/allocHeld.js)] Call releasedLotAfter, settleReleasedRaise and poReleasedRaiseRefusal on a made-up order: part p 2 used + 2 released (PO-X), part n 2 never released, own-stock part s; new versions with p as the text '3' plus a copy of p of 5, with p 1, 4 and 5, n 9 and 50, s 4.",
+    "success_symptom": "Text '3' leaves 1 released; 1 gives 3 released (lot 4 kept); the copy and the never-released part get no field; the own-stock part keeps its figure; 5 is 1 above the lot and refused, 4 is not; the same quantity or a text like 'abc' changes nothing; a part never released is never refused.",
+    "points": 1,
+    "record": "status"
   }
 ]

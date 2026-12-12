@@ -51,7 +51,7 @@ import { ORDER_CANCEL_ROLES, ROLLBACK_TO_LOGGED_DENIED, rollbackToLoggedStateRef
 import { mergeBackgroundChanges } from './shared/backgroundMerge.js';
 import { AI_PROVIDERS, CLAUDE_MODELS, CLAUDE_MODEL_IDS, DEFAULT_CLAUDE_MODEL, AI_MODEL_NAME_RE, MAX_AI_MODELS, normalizeModelList, effectiveOpenAiModels, isOpenRouterUrl, modelListInputError } from './shared/aiModels.js';
 import { computeStockValue } from './shared/stockValue.js';
-import { ownRowAllocIndex, heldAwayQty, poReleasedQty } from './shared/allocHeld.js'; // ERP-ALLOC-DUPBLOCK: the PO a stock part keeps after allocations
+import { ownRowAllocIndex, heldAwayQty, poReleasedQty, settleReleasedRaise, poReleasedRaiseRefusal } from './shared/allocHeld.js'; // ERP-ALLOC-DUPBLOCK: the PO a stock part keeps after allocations
 import { safeMailError, mailSentWith } from './shared/mailError.js';
 import { computeCashBank, cashBankMovements, legacyVoidOrigin, legacyVoidGroups, isLegacyVoidReversal } from './shared/cashBank.js';
 import { accountMatches } from './shared/accountSearch.js';
@@ -5103,6 +5103,10 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
     }
 
     keptOddQty.forEach(([it, q]) => { if (it.quantity !== 1) return; if (q === undefined) delete it.quantity; else it.quantity = q; }); // v1.0001318 (ERP-PUT-QTY0): only where this pass left the 1 it set
+    // v1.0001334 round 2 (ERP-MFG-RELEASE-PO-AP-DROP, M2, money): a quantity raise of a part whose unused PO units production released
+    // takes them back out of poReleasedQty (from the stored value), on every route that runs this pass (order save, line edit / add /
+    // delete, update-component and every other dispatch action), so the AP never counts the same PO units twice (shared/allocHeld.js)
+    if (compKeepBase) settleReleasedRaise(compKeepBase, order);
     return order;
 };
 
@@ -7071,6 +7075,9 @@ const updateInCollection = (col) => (req, res) => {
         // v1.0001320 (ERP-UPDATECOMP-COSTQTY): quantity, unit cost, tax and supplier of an issued PO part stay as issued
         const trS = poPartTermsRefusal(oldItem, Array.isArray(req.body.items) ? req.body.items : [], db.orders || []);
         if (trS) return res.status(400).json(trS);
+        // v1.0001334 round 2 (ERP-MFG-RELEASE-PO-AP-DROP, M2): a released PO lot may come back up by its released units only
+        const rrS = poReleasedRaiseRefusal(oldItem, Array.isArray(req.body.items) ? req.body.items : []);
+        if (rrS) return res.status(400).json(rrS);
         // v1.0001320 (ERP-ALLOC-PART-REAWARD, ERP-ALLOC-RAISE-DRAIN): a stock-allocation part keeps status / PO / source; a raise only by what the stock part holds
         const alS = allocPartClientRefusal(oldItem, Array.isArray(req.body.items) ? req.body.items : [], db.orders || []);
         if (alS) return res.status(400).json(alS);
@@ -8771,6 +8778,7 @@ app.put('/api/v1/orders/:id/items/:itemId', (req, res) => {
       const dupL = dupPartLinkRefusal(order, nextItems); if (dupL) return res.status(400).json(dupL); // v1.0001319 (validator 1319 round 2)
       const sdL = stockDupPartRefusal(order, nextItems, isStockOrder(order)); if (sdL) return res.status(400).json(sdL); // Round 1325 (ERP-STOCK-DUPPART-ALLOC)
       const trL = poPartTermsRefusal(order, nextItems, db.orders || []); if (trL) return res.status(400).json(trL); // v1.0001320 (ERP-UPDATECOMP-COSTQTY)
+      const rrL = poReleasedRaiseRefusal(order, nextItems); if (rrL) return res.status(400).json(rrL); // v1.0001334 round 2 (M2): a released PO lot comes back up by its released units only
       const alL = allocPartClientRefusal(order, nextItems, db.orders || []); if (alL) return res.status(400).json(alL); // v1.0001320 (ERP-ALLOC-RAISE-DRAIN, ERP-ALLOC-PART-REAWARD)
       const miL = tradingMirrorPoRefusal(order, nextItems, db.orders || []); if (miL) return res.status(400).json(miL); } // v1.0001320 round 2 (ERP-UPDATECOMP-COSTQTY (a))
     const compKeepSnap = JSON.parse(JSON.stringify(order)); // ERP-COMPKEEP: the order before this request
@@ -12696,6 +12704,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     // v1.0001320 (ERP-UPDATECOMP-COSTQTY, money): quantity, unit cost, tax and supplier of an issued PO part stay as issued (PO Extension & Amendment)
                     const ucItems = order.items.map(it => (it && Array.isArray(it.components) && it.components.includes(ucComp) ? { ...it, components: it.components.map(c => (c === ucComp ? ucNext : c)) } : it));
                     const trU = poPartTermsRefusal(order, ucItems, db.orders || []); if (trU) return res.status(400).json(trU);
+                    const rrU = poReleasedRaiseRefusal(order, ucItems); if (rrU) return res.status(400).json(rrU); // v1.0001334 round 2 (M2): released PO units only
                     // v1.0001320 (ERP-ALLOC-RAISE-DRAIN, ERP-ALLOC-PART-REAWARD): a stock-allocation part keeps status / PO / source; a raise only by what the stock part holds
                     const alU = allocPartClientRefusal(order, ucItems, db.orders || []); if (alU) return res.status(400).json(alU); }
                 Object.assign(ucComp, payload.updates);
