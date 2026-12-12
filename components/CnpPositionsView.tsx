@@ -65,7 +65,7 @@ export const cnpDimKindOf = (id: string): string => {
 export const cnpTagText = (tg: { name: string; nameAr?: string; amount: number; source: string }, isAr: boolean, src: Record<string, string>) =>
   `${isAr ? (tg.nameAr || tg.name) : tg.name} ${fmt(tg.amount)} (${src[tg.source] || tg.source})`;
 
-export const CnpPositionsView: React.FC<{ refreshKey?: number; companyName?: string; printedBy?: string; onOpenLedger?: (ledgerId: string) => void }> = ({ refreshKey, companyName, printedBy, onOpenLedger }) => {
+export const CnpPositionsView: React.FC<{ refreshKey?: number; companyName?: string; printedBy?: string; onOpenLedger?: (ledgerId: string) => void; lastMoveById?: Record<string, string> }> = ({ refreshKey, companyName, printedBy, onOpenLedger, lastMoveById }) => {
   const { language, t } = useLanguage();
   const isAr = language === 'ar';
   const cur = isAr ? 'ج.م' : 'L.E.';
@@ -86,7 +86,7 @@ export const CnpPositionsView: React.FC<{ refreshKey?: number; companyName?: str
   const [kind, setKind] = useState<string>('CUSTOM');
   const [slice, setSlice] = useState('');
   const [sliceFind, setSliceFind] = useState('');
-  const [includeZero, setIncludeZero] = useState(false);
+  const [includeZero, setIncludeZero] = useState(true);   // UI 1331ui: every account is listed, also one with no movement yet (untick to list only accounts with movements)
   const [page, setPage] = useState(1);
   const [qApplied, setQApplied] = useState('');
   const [values, setValues] = useState<{ accounts: CnpAccount[]; values: CnpDimensionValue[] } | null>(null);
@@ -150,6 +150,40 @@ export const CnpPositionsView: React.FC<{ refreshKey?: number; companyName?: str
 
   const rows = (data?.rows || []) as CnpPositionRow[];
   const shown = useMemo(() => filterCnpRows(rows, search), [rows, search]);
+  // UI 1331ui: sortable headers; default = Last movement, newest first. The sort only orders the rows the screen already has.
+  type SortKey = 'name' | 'kind' | 'income' | 'expense' | 'net' | 'count' | 'last';
+  const [sort, setSort] = useState<{ key: SortKey; dir: 'asc' | 'desc' }>({ key: 'last', dir: 'desc' });
+  const lastOf = (id: string): string => String((lastMoveById && lastMoveById[id]) || '');
+  const lastMs = (id: string): number => { const v = lastOf(id); if (!v) return NaN; const t0 = Date.parse(v); return Number.isFinite(t0) ? t0 : NaN; };
+  const lastText = (id: string): string => {
+    const v = lastOf(id); const t0 = lastMs(id);
+    if (!v || !Number.isFinite(t0)) return '-';
+    if (/^\d{4}-\d{2}-\d{2}$/.test(v)) return v;
+    const d = new Date(t0); const p2 = (n: number) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())}`;
+  };
+  const clickSort = (key: SortKey) => setSort(o => o.key === key ? { key, dir: o.dir === 'asc' ? 'desc' : 'asc' } : { key, dir: (key === 'name' || key === 'kind') ? 'asc' : 'desc' });
+  const sorted = useMemo(() => {
+    const k = sort.key, m = sort.dir === 'asc' ? 1 : -1;
+    const arr2 = shown.slice();
+    arr2.sort((a, b) => {
+      if (k === 'last') {
+        const x = lastMs(a.cnpId), y = lastMs(b.cnpId);
+        const nx = !Number.isFinite(x), ny = !Number.isFinite(y);
+        if (nx || ny) return nx && ny ? 0 : nx ? 1 : -1;   // accounts with no movement stay at the bottom either way
+        return (x - y) * m;
+      }
+      if (k === 'name') return m * cnpRowName(a, isAr).localeCompare(cnpRowName(b, isAr));
+      if (k === 'kind') return m * String(a.kind).localeCompare(String(b.kind));
+      return m * ((Number((a as any)[k]) || 0) - (Number((b as any)[k]) || 0));
+    });
+    return arr2;
+  }, [shown, sort, lastMoveById, isAr]); // eslint-disable-line react-hooks/exhaustive-deps
+  const sortArrow = (key: SortKey) => sort.key === key ? <i className={`fa-solid ${sort.dir === 'asc' ? 'fa-arrow-up' : 'fa-arrow-down'} text-[9px] ms-1`} data-testid={`cnp-pos-sort-ind-${key}`} data-dir={sort.dir}></i> : null;
+  const sortTh = (key: SortKey, label: React.ReactNode, end: boolean) => (
+    <th className={`px-4 py-3 ${end ? 'text-end' : 'text-start'} cursor-pointer select-none hover:text-slate-600`} onClick={() => clickSort(key)} data-testid={`cnp-pos-sort-${key}`}
+      aria-sort={sort.key === key ? (sort.dir === 'asc' ? 'ascending' : 'descending') : 'none'}>{label}{sortArrow(key)}</th>
+  );
   const hidden = rows.length - shown.length;
   const shownSum = useMemo(() => sumCnpRows(shown), [shown]);
   const un = data?.unallocated || { income: 0, expense: 0, net: 0, count: 0 };
@@ -186,14 +220,15 @@ export const CnpPositionsView: React.FC<{ refreshKey?: number; companyName?: str
   const metaFor = (title: string, account?: string): ReportMeta => ({ company: companyName || 'Nexus ERP', title, account, range: rangeText, printedBy: printedBy || '', isAr, ...(legacy ? {} : { lines: dimLines() }) });
   const listTable = (): ReportTable => {
     const footer: (string | number | null)[][] = [];
-    if (hidden > 0) footer.push([shownLabel, '', shownSum.income, shownSum.expense, shownSum.net, shownSum.count]);
-    footer.push([unLabel, '', un.income, un.expense, un.net, un.count]);
-    footer.push([totalLabel, '', tot.income, tot.expense, tot.net, null]);
+    if (hidden > 0) footer.push([shownLabel, '', shownSum.income, shownSum.expense, shownSum.net, shownSum.count, '']);
+    footer.push([unLabel, '', un.income, un.expense, un.net, un.count, '']);
+    footer.push([totalLabel, '', tot.income, tot.expense, tot.net, null, '']);
     return {
       sheetName: isAr ? 'المراكز' : 'Positions',
       columns: [{ label: valueHead }, { label: isAr ? 'النوع' : 'Kind' }, { label: isAr ? 'إيراد' : 'Income', align: 'end' },
-        { label: isAr ? 'مصروف' : 'Expense', align: 'end' }, { label: isAr ? 'الصافي' : 'Net', align: 'end' }, { label: isAr ? 'عدد القيود' : 'Entries', align: 'end', money: false }],
-      rows: shown.map(r => [cnpRowName(r, isAr) + (r.active === false ? (isAr ? ' (موقوف)' : ' (disabled)') : ''), kindCell(r.kind), r.income, r.expense, r.net, r.count]),
+        { label: isAr ? 'مصروف' : 'Expense', align: 'end' }, { label: isAr ? 'الصافي' : 'Net', align: 'end' }, { label: isAr ? 'عدد القيود' : 'Entries', align: 'end', money: false },
+        { label: isAr ? 'آخر حركة' : 'Last movement', money: false }],
+      rows: sorted.map(r => [cnpRowName(r, isAr) + (r.active === false ? (isAr ? ' (موقوف)' : ' (disabled)') : ''), kindCell(r.kind), r.income, r.expense, r.net, r.count, lastText(r.cnpId)]),
       footer,
       emptyText: isAr ? 'لا توجد حسابات مطابقة' : 'No matching CnP accounts',
     };
@@ -230,6 +265,27 @@ export const CnpPositionsView: React.FC<{ refreshKey?: number; companyName?: str
   });
   const drillTable = (): ReportTable | null => legacy ? (entries && open && entries.cnpId === open ? entriesTable(open, entries.rows) : null)
     : (dimEntries && open && dimEntries.cnpId === open ? dimTable(open, dimEntries.rows) : null);
+  // UI 1331ui: Print / Excel of ONE account's row: its position line and its movements of the applied range, as the drill-down shows them
+  const [rowBusy, setRowBusy] = useState<string | null>(null);
+  const rowPosTable = (r: CnpPositionRow): ReportTable => ({
+    sheetName: isAr ? 'المركز' : 'Position',
+    columns: [{ label: valueHead }, { label: isAr ? 'النوع' : 'Kind' }, { label: isAr ? 'إيراد' : 'Income', align: 'end' }, { label: isAr ? 'مصروف' : 'Expense', align: 'end' },
+      { label: isAr ? 'الصافي' : 'Net', align: 'end' }, { label: isAr ? 'عدد القيود' : 'Entries', align: 'end', money: false }, { label: isAr ? 'آخر حركة' : 'Last movement', money: false }],
+    rows: [[cnpRowName(r, isAr) + (r.active === false ? (isAr ? ' (موقوف)' : ' (disabled)') : ''), kindCell(r.kind), r.income, r.expense, r.net, r.count, lastText(r.cnpId)]],
+    footer: [], emptyText: '',
+  });
+  const rowReport = async (r: CnpPositionRow, mode: 'print' | 'excel') => {
+    setRowBusy(`${mode}:${r.cnpId}`);
+    try {
+      let et: ReportTable;
+      if (legacy) { const x = await dataService.getCnpEntries(applied.from, applied.to, r.cnpId); et = entriesTable(r.cnpId, x.rows || []); }
+      else { const x = await dataService.getCnpDimensionEntries(applied.from, applied.to, kind, r.cnpId, slice); et = dimTable(r.cnpId, x.rows || []); }
+      const nm0 = cnpRowName(r, isAr);
+      if (mode === 'print') printReport({ ...metaFor(entriesTitle, nm0), landscape: true }, [rowPosTable(r), et]);
+      else exportReportExcel(`cnp-account_${fileStamp(nm0)}_${fileStamp(rangeText)}.xlsx`, metaFor(entriesTitle, nm0), [rowPosTable(r), et]);
+    } catch (e: any) { setError(errText(e, isAr)); }
+    finally { setRowBusy(null); }
+  };
   const printList = () => printReport({ ...metaFor(listTitle), landscape: false }, [listTable()]);
   const excelList = () => {
     const tables = [listTable()];
@@ -304,7 +360,7 @@ export const CnpPositionsView: React.FC<{ refreshKey?: number; companyName?: str
     );
 
   const Drill: React.FC<{ id: string }> = ({ id }) => (
-    <tr data-testid={`cnp-pos-drill-${id}`}><td colSpan={6} className="px-4 py-4 bg-slate-50/60">
+    <tr data-testid={`cnp-pos-drill-${id}`}><td colSpan={8} className="px-4 py-4 bg-slate-50/60">
       {/* R48 round 2: the drill-down is as wide as the visible table area and scrolls inside itself (a phone never gets a wider page) */}
       <div className="sticky start-0 min-w-0" style={tableW > 0 ? { maxWidth: Math.max(240, tableW - 32) } : undefined} data-testid={`cnp-pos-drill-box-${id}`}>
       <div className="flex flex-wrap items-center gap-2 mb-2">
@@ -438,18 +494,20 @@ export const CnpPositionsView: React.FC<{ refreshKey?: number; companyName?: str
             <div className="p-10 text-center text-xs font-black text-slate-400 uppercase tracking-widest" data-testid="cnp-pos-empty">{legacy ? (isAr ? 'لا توجد قيود تكلفة وربح في هذه الفترة' : 'No CnP movements in this range') : t('cnpDims.noValues')}</div>
           ) : (
             <div className="overflow-x-auto" ref={tableWrap} data-testid="cnp-pos-table-wrap">
-              <table className="w-full text-start min-w-[720px] text-sm" data-testid="cnp-pos-table">
+              <table className="w-full text-start min-w-[960px] text-sm" data-testid="cnp-pos-table">
                 <thead className="bg-slate-50 text-[10px] font-black uppercase text-slate-400 tracking-widest"><tr>
-                  <th className="px-4 py-3 text-start">{valueHead}</th>
-                  <th className="px-4 py-3 text-start">{isAr ? 'النوع' : 'Kind'}</th>
-                  <th className="px-4 py-3 text-end">{isAr ? 'إيراد' : 'Income'}</th>
-                  <th className="px-4 py-3 text-end">{isAr ? 'مصروف' : 'Expense'}</th>
-                  <th className="px-4 py-3 text-end">{isAr ? 'الصافي (إيراد - مصروف)' : 'Net (income - expense)'}</th>
-                  <th className="px-4 py-3 text-end">{isAr ? 'القيود' : 'Entries'}</th>
+                  {sortTh('name', valueHead, false)}
+                  {sortTh('kind', isAr ? 'النوع' : 'Kind', false)}
+                  {sortTh('income', isAr ? 'إيراد' : 'Income', true)}
+                  {sortTh('expense', isAr ? 'مصروف' : 'Expense', true)}
+                  {sortTh('net', isAr ? 'الصافي (إيراد - مصروف)' : 'Net (income - expense)', true)}
+                  {sortTh('count', isAr ? 'القيود' : 'Entries', true)}
+                  {sortTh('last', isAr ? 'آخر حركة' : 'Last movement', false)}
+                  <th className="px-4 py-3 text-end">{isAr ? 'طباعة / تصدير' : 'Print / Excel'}</th>
                 </tr></thead>
                 <tbody>
-                  {shown.length === 0 && <tr><td colSpan={6} className="px-4 py-4 text-xs font-bold text-slate-400 italic" data-testid="cnp-pos-nomatch">{isAr ? 'لا توجد حسابات مطابقة' : 'No matching CnP accounts'}</td></tr>}
-                  {shown.map(r => (
+                  {shown.length === 0 && <tr><td colSpan={8} className="px-4 py-4 text-xs font-bold text-slate-400 italic" data-testid="cnp-pos-nomatch">{isAr ? 'لا توجد حسابات مطابقة' : 'No matching CnP accounts'}</td></tr>}
+                  {sorted.map(r => (
                     <React.Fragment key={r.cnpId}>
                       <tr className={`border-t cursor-pointer hover:bg-slate-50 ${open === r.cnpId ? 'bg-violet-50/50' : ''}`} onClick={() => toggleOpen(r.cnpId)} data-testid={`cnp-pos-row-${r.cnpId}`}>
                         <td className="px-4 py-3 font-black text-slate-700">
@@ -459,6 +517,13 @@ export const CnpPositionsView: React.FC<{ refreshKey?: number; companyName?: str
                         <td className="px-4 py-3 text-xs font-bold text-slate-500">{kindCell(r.kind)}</td>
                         {numCells(r)}
                         <td className="px-4 py-3 text-end font-bold text-slate-500">{r.count}</td>
+                        <td className="px-4 py-3 text-xs font-bold text-slate-500 whitespace-nowrap" data-testid={`cnp-pos-last-${r.cnpId}`}>{lastText(r.cnpId)}</td>
+                        <td className="px-4 py-3 text-end whitespace-nowrap" onClick={e => e.stopPropagation()}>
+                          <button onClick={() => rowReport(r, 'print')} disabled={!!rowBusy} data-testid={`cnp-pos-row-print-${r.cnpId}`} title={isAr ? 'طباعة هذا الحساب' : 'Print this account'}
+                            className="px-3 py-2 min-h-[36px] rounded-xl text-[10px] font-black uppercase bg-slate-900 text-white hover:bg-black disabled:opacity-40 me-1"><i className="fa-solid fa-print"></i></button>
+                          <button onClick={() => rowReport(r, 'excel')} disabled={!!rowBusy} data-testid={`cnp-pos-row-excel-${r.cnpId}`} title={isAr ? 'تصدير هذا الحساب إلى Excel' : 'Export this account to Excel'}
+                            className="px-3 py-2 min-h-[36px] rounded-xl text-[10px] font-black uppercase bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-40"><i className="fa-solid fa-file-excel"></i></button>
+                        </td>
                       </tr>
                       {open === r.cnpId && <Drill id={r.cnpId} />}
                     </React.Fragment>
@@ -470,6 +535,7 @@ export const CnpPositionsView: React.FC<{ refreshKey?: number; companyName?: str
                       <td className="px-4 py-3 text-xs font-black text-slate-500" colSpan={2}>{shownLabel}</td>
                       {numCells(shownSum)}
                       <td className="px-4 py-3 text-end font-bold text-slate-500">{shownSum.count}</td>
+                      <td colSpan={2}></td>
                     </tr>
                   )}
                   <tr className={`cursor-pointer hover:bg-slate-50 ${open === CNP_UNALLOCATED_ID ? 'bg-violet-50/50' : ''}`} onClick={() => toggleOpen(CNP_UNALLOCATED_ID)} data-testid="cnp-pos-row-UNALLOCATED">
@@ -478,6 +544,7 @@ export const CnpPositionsView: React.FC<{ refreshKey?: number; companyName?: str
                     </td>
                     {numCells(un)}
                     <td className="px-4 py-3 text-end font-bold text-slate-500">{un.count}</td>
+                    <td colSpan={2}></td>
                   </tr>
                   {open === CNP_UNALLOCATED_ID && <Drill id={CNP_UNALLOCATED_ID} />}
                   <tr className="bg-slate-900 text-white" data-testid="cnp-pos-total">
@@ -485,7 +552,7 @@ export const CnpPositionsView: React.FC<{ refreshKey?: number; companyName?: str
                     <td className="px-4 py-3 text-end font-black whitespace-nowrap">{fmt(tot.income)} {cur}</td>
                     <td className="px-4 py-3 text-end font-black whitespace-nowrap">{fmt(tot.expense)} {cur}</td>
                     <td className={`px-4 py-3 text-end font-black whitespace-nowrap ${Number(tot.net) < 0 ? 'text-rose-300' : ''}`}>{fmt(tot.net)} {cur}</td>
-                    <td className="px-4 py-3"></td>
+                    <td className="px-4 py-3" colSpan={3}></td>
                   </tr>
                 </tfoot>
               </table>

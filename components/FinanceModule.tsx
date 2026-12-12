@@ -21,7 +21,7 @@ import { TreasuryBankView, MoneyAccountSelect, moneyAccountMissingText, useMoney
 import { paymentLinks, ledgerRowMoneyAccount, shownCashSides, moneyAccountLabel, findMoneyAccount, UNASSIGNED_MONEY_ACCOUNT } from '../shared/moneyAccounts'; // R39
 import { StatementModal } from './FinanceStatement';
 import { AccountMoveModal, AccountMovePicker } from './AccountMoveForm'; // R46
-import { cnpOfEntry, partyLabel, CNP_UNALLOCATED } from '../shared/cnp'; // R47 WP3: CnP columns, filter and Edit CnP on the Ledger
+import { cnpOfEntry, partyLabel, CNP_UNALLOCATED, dimContext, tagsOfEvent, cnpRowOfEvent } from '../shared/cnp'; // R47 WP3: CnP columns, filter and Edit CnP on the Ledger
 import type { CnpAccount, CnpLine, CnpNature, CnpLedgerTags } from '../types'; // R47 WP3; R48 release 2: CnpLedgerTags
 import { CnpTagChips, dimKindLabel } from './CnpLinesEditor'; // R48 release 2 (WP-D): Ledger list chips of every analysis kind
 import { kindOfValueId } from '../shared/cnp';
@@ -2126,6 +2126,27 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
   const [ledgerEntries, setLedgerEntries] = useState<any[]>([]);
   const [supplierPayments, setSupplierPayments] = useState<any[]>([]);
   const [contracts, setContracts] = useState<any[]>([]);
+  // UI 1331ui: the latest date-time of every CnP value (account, customer, supplier, order, cash box...) found in the rows this screen
+  // has already loaded (orders, ledger, supplier payments), tagged with the same shared rule the server uses; shown as "Last movement" on
+  // Finance > CnP positions. Display only: nothing is written and no figure changes.
+  const cnpLastMoveUi1331 = useMemo(() => {
+    const best = new Map<string, { ms: number; raw: string }>();
+    try {
+      const db: any = { orders, customers, suppliers, ledger: ledgerEntries, supplierPayments, ...(maListInnerR39 ? { moneyAccounts: maListInnerR39 } : {}) };
+      const ctx = dimContext(db);
+      computeOperationsLog(db, {}).forEach((ev: any) => {
+        if (!ev || (ev.direction !== 'in' && ev.direction !== 'out')) return;
+        const raw = String(ev.date || ''); const ms = Date.parse(raw);
+        if (!raw || !Number.isFinite(ms)) return;
+        let tags: any[] = [];
+        try { tags = tagsOfEvent(ev, cnpRowOfEvent(ev, ctx), ctx).tags || []; } catch { /* an event the rule cannot tag is skipped */ }
+        tags.forEach((x: any) => { if (!x || !x.id) return; const o = best.get(String(x.id)); if (!o || ms > o.ms) best.set(String(x.id), { ms, raw }); });
+      });
+    } catch { /* no last movement shown */ }
+    const out: Record<string, string> = {};
+    best.forEach((v, k) => { out[k] = v.raw; });
+    return out;
+  }, [orders, customers, suppliers, ledgerEntries, supplierPayments, maListInnerR39]);
   const [contractSearch, setContractSearch] = useState('');
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
@@ -7385,7 +7406,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
       ) : activeTab === 'account_status' ? (
         <AccountStatusView refreshKey={refreshKey} companyName={config.settings.companyName} printedBy={currentUser?.username} />
       ) : activeTab === 'cnp' ? (
-        canSeeCnpR47 ? <CnpPositionsView refreshKey={refreshKey} companyName={config.settings.companyName} printedBy={currentUser?.username}
+        canSeeCnpR47 ? <CnpPositionsView lastMoveById={cnpLastMoveUi1331} refreshKey={refreshKey} companyName={config.settings.companyName} printedBy={currentUser?.username}
           onOpenLedger={(ledgerId) => { setActiveTab('ledger'); setSearch(ledgerId.startsWith('sp_ledg_') ? `supp_${ledgerId.slice(8)}` : ledgerId); }} /> : null
       ) : activeTab === 'treasury_bank' ? (
         <TreasuryBankView onOtherMove={() => setMoveModal({ mode: 'transfer' })} refreshKey={refreshKey} companyName={config.settings.companyName} printedBy={currentUser?.username} roles={(currentUser?.roles || []) as string[]} />

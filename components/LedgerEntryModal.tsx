@@ -230,6 +230,12 @@ export const LedgerEntryModal: React.FC<LedgerEntryModalProps> = ({ onClose, onD
   };
 
   const saveDisabled = busy || !plan || !plan.ok || !!draftRefusal || (cnpOn && !nature) || (partyEntry && amtOk && preview.status !== 'ok');
+  // UI 1331ui: when the payer is a CUSTOMER the receiver choices are the cash boxes / banks only (the screen filter; the request keeps its shape)
+  const receiverMoneyOnly = !!(payer && payer.kind === 'customer');
+  const receiverGroups: PickGroup[] = useMemo(() => receiverMoneyOnly
+    ? pickGroups.filter(g => g.key === 'settings').map(g => ({ ...g, options: [], subgroups: (g.subgroups || []).filter(s => s.key === 'money') }))
+    : pickGroups, [pickGroups, receiverMoneyOnly]);
+  useEffect(() => { if (receiverMoneyOnly && receiver && receiver.kind !== 'money') setReceiver(null); }, [receiverMoneyOnly, receiver]);
   const partyPicker = (role: 'payer' | 'receiver') => {
     const v = role === 'payer' ? payer : receiver;
     return (
@@ -237,7 +243,7 @@ export const LedgerEntryModal: React.FC<LedgerEntryModalProps> = ({ onClose, onD
         valueLabel={v ? labelOf(v, isAr) : null} valueSub={v ? groupLabelOf(v) : undefined}
         placeholder={isAr ? 'اختر: عميل، خزينة أو بنك، حساب أستاذ، مورد، مستخدم...' : 'Choose: customer, cash box or bank, ledger account, supplier, user...'}
         searchPlaceholder={isAr ? 'بحث بأي جزء من الاسم...' : 'Search any part of the name...'}
-        groups={pickGroups} disabled={!parties}
+        groups={role === 'receiver' ? receiverGroups : pickGroups} disabled={!parties}
         onPick={k => { const p = byKey.get(k) || null; role === 'payer' ? setPayer(p) : setReceiver(p); setErr(null); }} />
     );
   };
