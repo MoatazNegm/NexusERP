@@ -76,9 +76,33 @@ export const issuedPoPartsOf = (order, orders) => {
     });
     return out;
 };
+// v1.0001334 round 3 (C-NEW, money): a part bought on a supplier PO that production used up has source CONSUMED and keeps its PO number;
+// the AP, the supplier ledger and statement still count it as owed (shared/arap.js isSupplierPoPartAP: CONSUMED with a PO number, not
+// CANCELLED / NEW / PENDING_OFFER / RFP_SENT / AWARDED). issuedPoPartsOf counts only source PROCUREMENT (its quantity rules depend on
+// that and stay as they are), so such a part was not protected: remove-component, line delete, order save or line edit without it, and
+// set-production-type / rollback to Logged (which clear the parts) answered 200, the part was gone and its payable with it (fb3710 made-up
+// data: ORD-B1 PO-B1-1 4 x 250 unpaid, 2 consumed, 2 released: Alpha Parts payable 1,482 -> 342, the supplier ledger row gone). This
+// lists those parts for the 'it would be removed' check ONLY (poPartsDropRefusal), set-production-type and the rollback lock. A real
+// stock allocation is excepted as in issuedPoPartsOf (Remove gives its units back to the stock order, which keeps the PO). An own-stock
+// part consumed by production has no PO number and stays removable as before.
+const NOT_OWED_STATUSES = ['CANCELLED', 'NEW', 'PENDING_OFFER', 'RFP_SENT', 'AWARDED'];
+export const consumedPoPartsOf = (order, orders) => {
+    const out = [];
+    (order && Array.isArray(order.items) ? order.items : []).forEach(it => {
+        (it && Array.isArray(it.components) ? it.components : []).forEach(c => {
+            if (!isObjPart(c)) return;
+            if (String(c.source || '').trim().toUpperCase() !== 'CONSUMED') return;
+            if (String(c.poNumber ?? '').trim() === '') return;
+            if (c.allocatedFromStockOrderId && isRealStockAllocation(order, c, orders)) return;
+            if (NOT_OWED_STATUSES.includes(canonStatus(c.status))) return;
+            out.push(c);
+        });
+    });
+    return out;
+};
 export const rollbackToLoggedPoRefusal = (order, orders) => {
     if (!order || canonStatus(order.status) === 'REJECTED') return null;
-    const parts = issuedPoPartsOf(order, orders);
+    const parts = [...issuedPoPartsOf(order, orders), ...consumedPoPartsOf(order, orders)]; // v1.0001334 round 3 (C-NEW): + consumed PO parts
     if (!parts.length) return null;
     const num = order.internalOrderNumber || order.customerReferenceNumber || order.id;
     const n = parts.length, many = n > 1;
@@ -136,10 +160,13 @@ const partPlaces = (items) => { // part object -> { lk: line key, n: n-th copy o
     return m;
 };
 // v1.0001320 (ERP-UPDATECOMP-COSTQTY): the matching below is shared by poPartsDropRefusal and poPartTermsRefusal (one pairing rule).
-const matchIssuedPoParts = (storedOrder, newItems, orders) => {
+// v1.0001334 round 3 (C-NEW): opts.withConsumed (poPartsDropRefusal only) also pairs the consumed PO parts (consumedPoPartsOf), AFTER every
+// issued PO part has been paired and from the request parts left over, so the pairing of the issued parts is exactly as before.
+const matchIssuedPoParts = (storedOrder, newItems, orders, opts = {}) => {
     if (!storedOrder || canonStatus(storedOrder.status) === 'REJECTED') return null;
     const issued = issuedPoPartsOf(storedOrder, orders);
-    if (!issued.length) return null;
+    const consumed = opts.withConsumed ? consumedPoPartsOf(storedOrder, orders).filter(c => !issued.includes(c)) : [];
+    if (!issued.length && !consumed.length) return null;
     const sent = [];
     (Array.isArray(newItems) ? newItems : []).forEach(it => {
         if (it && typeof it === 'object' && Array.isArray(it.components)) it.components.forEach(c => { if (isObjPart(c)) sent.push(c); });
@@ -152,27 +179,31 @@ const matchIssuedPoParts = (storedOrder, newItems, orders) => {
     const samePo = (p, c) => String(c.poNumber ?? '') === String(p.poNumber ?? '');
     const used = new Set();
     const match = new Map(); // issued part -> index in sent
-    const pass = (test) => issued.forEach(p => {
-        if (match.has(p)) return;
-        const k = sent.findIndex((c, i) => !used.has(i) && test(p, c));
-        if (k >= 0) { used.add(k); match.set(p, k); }
-    });
     const sameId = (p, c) => { const pk = partIdKey(p); return !!pk && partIdKey(c) === pk; };
     const hasPo = (p) => String(p.poNumber ?? '') !== '';
-    // (1) same id and same PO number: same line first, then any line; a part without an id: same PO number and description
-    pass((p, c) => sameId(p, c) && hasPo(p) && samePo(p, c) && (sentPl.get(c) || {}).lk === (storedPl.get(p) || {}).lk);
-    pass((p, c) => sameId(p, c) && hasPo(p) && samePo(p, c));
-    pass((p, c) => !partIdKey(p) && !partIdKey(c) && samePo(p, c) && String(c.description ?? '') === String(p.description ?? ''));
-    // (2) same id at the same place; (3) any other part of that id, a part holding a PO number first
-    pass((p, c) => { const a = sentPl.get(c), b = storedPl.get(p); return sameId(p, c) && !!a && !!b && a.lk === b.lk && a.n === b.n; });
-    pass((p, c) => sameId(p, c) && String(c.poNumber ?? '') !== '');
-    pass((p, c) => sameId(p, c));
-    return { issued, sent, match, storedIdCount, sentIdCount, hasPo };
+    const pairAll = (list) => {
+        const pass = (test) => list.forEach(p => {
+            if (match.has(p)) return;
+            const k = sent.findIndex((c, i) => !used.has(i) && test(p, c));
+            if (k >= 0) { used.add(k); match.set(p, k); }
+        });
+        // (1) same id and same PO number: same line first, then any line; a part without an id: same PO number and description
+        pass((p, c) => sameId(p, c) && hasPo(p) && samePo(p, c) && (sentPl.get(c) || {}).lk === (storedPl.get(p) || {}).lk);
+        pass((p, c) => sameId(p, c) && hasPo(p) && samePo(p, c));
+        pass((p, c) => !partIdKey(p) && !partIdKey(c) && samePo(p, c) && String(c.description ?? '') === String(p.description ?? ''));
+        // (2) same id at the same place; (3) any other part of that id, a part holding a PO number first
+        pass((p, c) => { const a = sentPl.get(c), b = storedPl.get(p); return sameId(p, c) && !!a && !!b && a.lk === b.lk && a.n === b.n; });
+        pass((p, c) => sameId(p, c) && String(c.poNumber ?? '') !== '');
+        pass((p, c) => sameId(p, c));
+    };
+    pairAll(issued);
+    pairAll(consumed);
+    return { issued, consumed, sent, match, storedIdCount, sentIdCount, hasPo };
 };
 export const poPartsDropRefusal = (storedOrder, newItems, orders) => {
-    const m = matchIssuedPoParts(storedOrder, newItems, orders);
+    const m = matchIssuedPoParts(storedOrder, newItems, orders, { withConsumed: true });
     if (!m) return null;
-    const { issued, sent, match, storedIdCount, sentIdCount, hasPo } = m;
+    const { issued, consumed, sent, match, storedIdCount, sentIdCount, hasPo } = m;
     const bad = [];
     issued.forEach(p => {
         const removed = { en: 'it would be removed', ar: 'سيُحذف' };
@@ -185,6 +216,15 @@ export const poPartsDropRefusal = (storedOrder, newItems, orders) => {
         const pk = partIdKey(p);
         if (pk && hasPo(p) && !hasPo(c) && (sentIdCount.get(pk) || 0) < (storedIdCount.get(pk) || 0)) { bad.push({ p, why: removed }); return; }
         bad.push({ p, why });
+    });
+    // v1.0001334 round 3 (C-NEW): a consumed PO part is checked for the 'it would be removed' case only (left out, or its PO copy replaced
+    // by a copy without a PO while the request holds fewer copies of its id); its other fields follow the existing rules of each route
+    consumed.forEach(p => {
+        const removed = { en: 'it would be removed', ar: 'سيُحذف' };
+        if (!match.has(p)) { bad.push({ p, why: removed }); return; }
+        const c = sent[match.get(p)];
+        const pk = partIdKey(p);
+        if (pk && hasPo(p) && !hasPo(c) && (sentIdCount.get(pk) || 0) < (storedIdCount.get(pk) || 0)) bad.push({ p, why: removed });
     });
     if (!bad.length) return null;
     const num = storedOrder.internalOrderNumber || storedOrder.customerReferenceNumber || storedOrder.id;
