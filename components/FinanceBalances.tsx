@@ -837,7 +837,7 @@ export const AccountStatusView: React.FC<{ refreshKey?: number; companyName?: st
             </p>
           </div>
         </div>
-        <div className="flex flex-col md:flex-row md:items-end gap-3 md:gap-4">
+        <div className="flex flex-col md:flex-row md:items-end gap-3 md:gap-4 flex-wrap">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 min-w-0">
             {dateInput(from, setFrom, isAr ? 'من' : 'From', 'as-from')}
             {dateInput(to, setTo, isAr ? 'إلى' : 'To', 'as-to')}
@@ -859,8 +859,8 @@ export const AccountStatusView: React.FC<{ refreshKey?: number; companyName?: st
             className="px-5 py-3 min-h-[44px] bg-emerald-600 text-white rounded-2xl text-[10px] font-black uppercase tracking-widest hover:bg-emerald-700 transition-all inline-flex items-center justify-center gap-2 shrink-0 disabled:opacity-40">
             <i className="fa-solid fa-file-excel"></i> Excel
           </button>
-          <div className="md:ml-auto w-full md:w-auto" data-testid="as-search-wrap">
-            <div className="relative w-full xl:w-96">
+          <div className="md:ml-auto w-full md:w-80 min-w-0" data-testid="as-search-wrap">
+            <div className="relative w-full">
               <input type="text" data-testid="as-search" value={search} onChange={e => setSearch(e.target.value)}
                 placeholder={isAr ? 'ابحث بأي جزء من اسم الحساب...' : 'Search any part of the account name...'}
                 className="w-full px-5 py-3 pl-12 bg-white border-2 border-slate-100 rounded-2xl outline-none focus:border-blue-500 font-bold transition-all shadow-sm" />
