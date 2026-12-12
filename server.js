@@ -9448,7 +9448,10 @@ const finVatBase = (db) => {
             // odd-tax fix: shared/arap.js compTaxPctAP (missing = 14, null = 0 as before, unreadable = 0) and figAP (unreadable figure = 0), so one odd
             // component no longer turns the TAXES figure into NaN (dashboard 0.00); for every number the app stores the figure is unchanged
             // ERP-NULL-PART (O1-money): a null part (odd stored data) counts 0, as a plain-value part already does
-            if (salesLines) partListOf(it).forEach(c => { if (!c) return; oIn += (figAP(c.quantity) * figAP(c.unitCost)) * (compTaxPctAP(c, 0) / 100); });
+            // ERP-LEDGER-VAT-UNBOUGHT (v1.0001332, user ruling 6): a part that is not bought (NEW / PENDING_OFFER / RFP_SENT / AWARDED supplier
+            // part, no issued supplier PO) or CANCELLED gives no input VAT, the same test as Profitability, the AP figures and the Finance
+            // order cards (shared/reportCost.js countsAsReportCost); STOCK and bought parts count as before. Up to v1.0001330 every part did.
+            if (salesLines) partListOf(it).forEach(c => { if (!c || !countsAsReportCost(c)) return; oIn +=(figAP(c.quantity) * figAP(c.unitCost)) * (compTaxPctAP(c, 0) / 100); });
         });
         // R34 round 4 (validator 3, D3): the output VAT of a foreign-currency order is converted at the order rate (prices are in the
         // order currency); procurement costs and their input VAT are already in L.E. (ruling R22 C23), they are not converted.

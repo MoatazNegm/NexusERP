@@ -2,6 +2,7 @@ import React, { useState, useMemo } from 'react';
 import { isInternalStockOrder } from '../shared/orderMoney';
 import { plainText, numOf } from '../utils'; // blank page gap fix: a stored line / component description shows as text only
 import { compTaxPctAP } from '../shared/arap'; // Tax Clearances NaN fix: the same percent reading as the Ledger tab and the server VAT
+import { countsAsReportCost } from '../shared/reportCost'; // ERP-LEDGER-VAT-UNBOUGHT (v1.0001332): input VAT only from bought parts
 import { CustomerOrder, Customer, Supplier, LedgerEntry, OrderStatus } from '../types';
 import { dataService } from '../services/dataService';
 import { MoneyAccountSelect, useMoneyAccounts, moneyAccountMissingText } from './TreasuryBankView'; // R36 B3
@@ -178,6 +179,9 @@ export const TaxClearancesView: React.FC<TaxClearancesViewProps> = ({
           const cCost = Number(c.unitCost) || 0;
           const cNet = cQty * cCost;
           netCost += cNet;
+          // ERP-LEDGER-VAT-UNBOUGHT (v1.0001332, user ruling 6): a part not bought (no issued supplier PO yet) or CANCELLED gives no
+          // input VAT, the same test as Finance > Ledger and the server Net VAT (shared/reportCost.js); STOCK and bought parts count.
+          if (!countsAsReportCost(c)) return;
           const cTaxRate = compTaxPctAP(c, 0);
           inputTax += cNet * (cTaxRate / 100);
         });
@@ -1101,8 +1105,9 @@ export const TaxClearancesView: React.FC<TaxClearancesViewProps> = ({
                                   {language === 'ar' ? 'مكونات الشراء وضريبة المدخلات' : 'Sourced Input VAT Credit'}
                                 </div>
                                 <div className="space-y-1">
-                                  {(co.order.items || []).flatMap(it => it.components || []).length > 0 ? (
-                                    (co.order.items || []).flatMap(it => it.components || []).slice(0, 5).map((comp, cIdx) => {
+                                  {/* ERP-LEDGER-VAT-UNBOUGHT (v1.0001332): only the parts whose input VAT is credited (bought, received, STOCK) */}
+                                  {(co.order.items || []).flatMap(it => it.components || []).filter(countsAsReportCost).length > 0 ? (
+                                    (co.order.items || []).flatMap(it => it.components || []).filter(countsAsReportCost).slice(0, 5).map((comp, cIdx) => {
                                       const cQty = Number(comp.quantity) || 0;
                                       const cCost = Number(comp.unitCost) || 0;
                                       const cNet = cQty * cCost;

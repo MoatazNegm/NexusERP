@@ -35,6 +35,14 @@ import { voidRefusalText } from '../shared/refusalAr';
 import { ledgerRowSource, ledgerReverseRefusal, correctionText } from '../shared/ledgerCorrection'; // R36 batch B2
 import { isWalletAccountLabel, isWalletLedgerEntry, paymentIsWalletOnly, walletCreditElsewhere, customerCreditTotal, walletAccountsIndex, walletDataFingerprint, spendableWalletCredit, customerProjectWallet, customerMoneyReceivedLE, walletCreditInOrderCurrency, walletPayBooking, walletRateKey, isBlanketLinkedOrder, isRealProjectName, projectKey, sameProject, GENERAL_WALLET_KEY, WalletAccountsIndex } from '../shared/walletView'; // R38 B7
 
+// Statuses of a supplier part that is not on an issued supplier PO, or whose PO was cancelled: the same list as the server AP
+// (shared/arap.js computePayables) and the Supplier PO Orders list.
+const NOT_ISSUED_PO_STATUSES = ['CANCELLED', 'NEW', 'PENDING_OFFER', 'RFP_SENT', 'AWARDED'];
+// v1.0001219 (validator pass 4, item 3): a supplier PO that an order cancel kept because the supplier delivered on it: on a cancelled order
+// its kept components are still on the lines (keptOnOrderCancel), on a reopened order they sit in order.keptSupplierPos. Same test as the
+// server / shared/arap.js (kept = amended to the delivered quantity, so it is all received).
+const isKeptPo = (c: any) => Boolean(c && c.poNumber && (c.keptOnOrderCancel || c.lastAction === 'KEPT_ON_ORDER_CANCEL') && !NOT_ISSUED_PO_STATUSES.includes(String(c.status || '').toUpperCase()));
+
 // v1.0001245: status columns sort by the rank of the shown label (workflow order), not by the raw code text.
 // Unknown codes go after the known ones; an empty status stays last (sortRows keeps empty values last).
 const rankBy = (order: string[]) => {
@@ -891,6 +899,13 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
         // R34 round 7 (validator 6, defect 6): the BoM of a closed blanket contract's own lines is no realized cost (its call-offs carry
         // the real components), the same rule as the server VAT: no cost, no input VAT from it.
         if (salesLines) (it.components || []).forEach(c => {
+          // ERP-LEDGER-VAT-UNBOUGHT (v1.0001332, user ruling 6): a part not bought (no issued supplier PO yet) or CANCELLED is no cost and
+          // gives no input VAT, the same test as the server Net VAT (finVatBase), the order cards and Profitability (shared/reportCost.js).
+          // Round 2 (M2): the test now comes BEFORE the net cost is added, so WIP, Company Realized Profit, Pipeline Projected and 'Costs
+          // without a supplier payable' no longer count such a part either (round 1 only left out its input VAT). STOCK and bought parts
+          // count as before; the equation stays balanced (WIP, or Realized Profit on an invoiced order, moves by the same amount as that
+          // cost line).
+          if (!countsAsReportCost(c)) return;
           const cNet = numOf(c.quantity) * numOf(c.unitCost);
           netCost += cNet;
           const cTax = compTaxPctAP(c, 0);
@@ -2845,28 +2860,35 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
     const compBySupplier: Record<string, { totalCommitted: number; totalDelivered: number; inputTax: number; compCount: number; rates?: number[] }> = {};
     const allocOwnRows = ownRowAllocIndex(orders || []); // ERP-ALLOC-DUPBLOCK
     (orders || []).forEach(o => {
-      (o.items || []).forEach(it => {
-        (it.components || []).forEach(c => {
-          if (!c.supplierId && !c.supplierName) return;
-          if (isTakenFromStockEntry(c)) return; // ERP-ALLOC-DUPBLOCK: counted on its stock part (heldAwayQty), as in the PO view
-          const sKey = lowerText(c.supplierId) || lowerText(c.supplierName) || 'unknown';
-          if (!compBySupplier[sKey]) {
-            compBySupplier[sKey] = { totalCommitted: 0, totalDelivered: 0, inputTax: 0, compCount: 0 };
-          }
-          const net = (numOf(c.quantity) + heldAwayQty(allocOwnRows, o, c)) * numOf(c.unitCost); // NaN leftovers: an unreadable figure counts as 0; ERP-ALLOC-DUPBLOCK: + units allocated away
-          const taxRate = compTaxPctAP(c, 0); // odd-tax fix: a missing percent = 14 (was 0 here, 14 in the PO table and the server AP); null 0 as before
-          const tax = net * (taxRate / 100);
-          const gross = net + tax;
-          const recQty = numOf(c.receivedQty);
-          const delNet = recQty * numOf(c.unitCost);
-          const delGross = delNet * (1 + (taxRate / 100));
+      // ERP-FIN-AP-MASTER (v1.0001332 round 2, M1, user ruling 6 'a part not bought is no cost'): only parts on an issued supplier PO are owed,
+      // the same filter as the Supplier PO Orders list below and the server AP (/api/v1/ap): a part not bought yet (NEW, PENDING_OFFER,
+      // RFP_SENT, AWARDED) or CANCELLED is skipped, and a cancelled (REJECTED) order counts only the POs its cancel kept (plus the kept POs
+      // of a reopened order). Up to round 1 every part of every order counted here (Committed, Total Open AP, Input VAT, Components, status).
+      const rejected = o.status === OrderStatus.REJECTED;
+      const parts: any[] = [];
+      (o.items || []).forEach(it => (it.components || []).forEach((c: any) => { if (!rejected || isKeptPo(c)) parts.push(c); }));
+      ((o as any).keptSupplierPos || []).forEach((c: any) => { if (isKeptPo(c)) parts.push(c); });
+      parts.forEach(c => {
+        if (!c.supplierId && !c.supplierName) return;
+        if (NOT_ISSUED_PO_STATUSES.includes(c.status)) return;
+        if (isTakenFromStockEntry(c)) return; // ERP-ALLOC-DUPBLOCK: counted on its stock part (heldAwayQty), as in the PO view
+        const sKey = lowerText(c.supplierId) || lowerText(c.supplierName) || 'unknown';
+        if (!compBySupplier[sKey]) {
+          compBySupplier[sKey] = { totalCommitted: 0, totalDelivered: 0, inputTax: 0, compCount: 0 };
+        }
+        const net = (numOf(c.quantity) + heldAwayQty(allocOwnRows, o, c)) * numOf(c.unitCost); // NaN leftovers: an unreadable figure counts as 0; ERP-ALLOC-DUPBLOCK: + units allocated away
+        const taxRate = compTaxPctAP(c, 0); // odd-tax fix: a missing percent = 14 (was 0 here, 14 in the PO table and the server AP); null 0 as before
+        const tax = net * (taxRate / 100);
+        const gross = net + tax;
+        const recQty = numOf(c.receivedQty);
+        const delNet = recQty * numOf(c.unitCost);
+        const delGross = delNet * (1 + (taxRate / 100));
 
-          compBySupplier[sKey].totalCommitted += gross;
-          compBySupplier[sKey].totalDelivered += delGross;
-          compBySupplier[sKey].inputTax += tax;
-          compBySupplier[sKey].compCount += 1;
-          (compBySupplier[sKey].rates = compBySupplier[sKey].rates || []).push(taxRate); // odd-tax fix (point b): for the Input VAT header
-        });
+        compBySupplier[sKey].totalCommitted += gross;
+        compBySupplier[sKey].totalDelivered += delGross;
+        compBySupplier[sKey].inputTax += tax;
+        compBySupplier[sKey].compCount += 1;
+        (compBySupplier[sKey].rates = compBySupplier[sKey].rates || []).push(taxRate); // odd-tax fix (point b): for the Input VAT header
       });
     });
 
@@ -2943,9 +2965,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
     }>();
 
     // v1.0001219 (validator pass 4, item 3): a supplier PO that an order cancel kept because the supplier delivered on it is listed too
-    // (read-only): on a cancelled order its kept components are still on the lines (keptOnOrderCancel), on a reopened order they sit in
-    // order.keptSupplierPos. Same test as the server / shared/arap.js (kept = amended to the delivered quantity, so it is all received).
-    const isKeptPo = (c: any) => Boolean(c && c.poNumber && (c.keptOnOrderCancel || c.lastAction === 'KEPT_ON_ORDER_CANCEL') && !['CANCELLED', 'NEW', 'PENDING_OFFER', 'RFP_SENT', 'AWARDED'].includes(String(c.status || '').toUpperCase()));
+    // (read-only), isKeptPo (module level, shared with the AP master table since v1.0001332 round 2)
     const allocOwnRows = ownRowAllocIndex(orders || []); // ERP-ALLOC-DUPBLOCK
     (orders || []).forEach(o => {
       const rejected = o.status === OrderStatus.REJECTED;
