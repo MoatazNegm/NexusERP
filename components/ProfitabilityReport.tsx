@@ -5,6 +5,12 @@ import { getItemEffectiveQty, getOrderCurrency, getOrderConversionRate, plainTex
 import { isMarginBreach } from '../shared/margin';
 import { orderFxRate, isBlanketRootOrder, blanketRootOf, isInternalStockOrder, isRealizedSale } from '../shared/orderMoney';
 import { countsAsReportCost, isUnboughtComponent } from '../shared/reportCost';
+// v1.0001334 round 3 (M3, money, ruling R31 2026-10-22: order cost is everything dedicated to the order): a supplier PO part whose unused
+// units production released to free stock (register-manufacturing with confirmRelease) keeps its whole PO lot as order cost: quantity +
+// poReleasedQty, the same figure as the Finance card, the Ledger tab and the server report (costBasisQty). Before: ORD-B1 (PO lot 4 x 250,
+// 2 used, 2 released) showed cost 500 and margin 91.7 % here (portfolio margin 15,550 -> 16,050) while the Finance card said 1,000. An
+// own-stock part and a part taken from received stock have no released PO units (poReleasedQty 0), so they read exactly as before.
+import { poReleasedQty } from '../shared/allocHeld';
 import { STATUS_CONFIG, getDynamicOrderStatusStyle } from '../constants';
 import { dataService } from '../services/dataService';
 import { exportReportExcel, ReportMeta, ReportTable, fileStamp, Cell } from '../utils/reportExport';
@@ -103,7 +109,7 @@ export const ProfitabilityReport: React.FC<ProfitabilityReportProps> = ({ orders
         item.components?.forEach(comp => {
           const componentTotal = comp.quantity * (comp.unitCost || 0);
           plannedCost += componentTotal;
-          if (countsAsReportCost(comp)) cost += componentTotal;
+          if (countsAsReportCost(comp)) cost += ((Number(comp.quantity) || 0) + poReleasedQty(comp)) * (comp.unitCost || 0); // v1.0001334 round 3 (M3): + released PO units
           if ((comp.unitCost === 0 && comp.source === 'PROCUREMENT') || isUnboughtComponent(comp)) hasPendingCosts = true;
         });
       });
@@ -199,7 +205,7 @@ export const ProfitabilityReport: React.FC<ProfitabilityReportProps> = ({ orders
       if (!counts) return;
       revenueExclTax += (getItemEffectiveQty(item) * item.pricePerUnit);
       item.components?.forEach(comp => {
-        if (countsAsReportCost(comp)) totalCostNet += ((comp.quantity || 0) * (comp.unitCost || 0)); // R38 B6: ruling 6
+        if (countsAsReportCost(comp)) totalCostNet += (((Number(comp.quantity) || 0) + poReleasedQty(comp)) * (comp.unitCost || 0)); // R38 B6: ruling 6; v1.0001334 round 3 (M3): + released PO units
       });
     });
     // R34 round 7 (O-c): no 1% withholding cut (revenue = NET line values, as in Finance > Ledger)
