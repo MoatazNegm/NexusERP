@@ -55,6 +55,8 @@ const errText = (e: any, isAr: boolean) => (isAr && e && e.errorAr) ? e.errorAr 
 
 // R48: the kinds of the "Analyse by" list, in this order; CUSTOM is the default and shows the R47 list (R48-D8)
 export const CNP_DIM_KINDS = ['CUSTOM', 'CUSTOMER', 'SUPPLIER', 'ORDER', 'PROJECT', 'WALLET', 'MONEY', 'LEDGER', 'TAX', 'USER'] as const;
+// UI CnP all accounts: the extra analysis choice 'All accounts' (the default): the screen asks the server once per kind above and merges the rows
+export const CNP_ALL_KIND = 'ALL';
 export const cnpDimKindOf = (id: string): string => {
   const s = String(id || '');
   if (s.startsWith('PARTY:')) return 'WALLET';
@@ -83,10 +85,19 @@ export const CnpPositionsView: React.FC<{ refreshKey?: number; companyName?: str
   const [entriesError, setEntriesError] = useState<string | null>(null);
   const [entriesLoading, setEntriesLoading] = useState(false);
   // R48 state
-  const [kind, setKind] = useState<string>('CUSTOM');
+  const [kind, setKind] = useState<string>(CNP_ALL_KIND);   // UI CnP all accounts: 'All accounts' is the default
+  const isAll = kind === CNP_ALL_KIND;
+  const [allParts, setAllParts] = useState<{ kind: string; part: CnpDimensionPositions }[]>([]);
   const [slice, setSlice] = useState('');
   const [sliceFind, setSliceFind] = useState('');
-  const [includeZero, setIncludeZero] = useState(true);   // UI 1331ui: every account is listed, also one with no movement yet (untick to list only accounts with movements)
+  // UI slice typeahead: matches of the already loaded values update while typing (debounce 120 ms), up to 12, Up/Down/Enter/Escape, click applies the slice
+  const [sliceQ, setSliceQ] = useState('');
+  const [sliceOpen, setSliceOpen] = useState(false);
+  const [sliceHi, setSliceHi] = useState(0);
+  useEffect(() => { const h = setTimeout(() => setSliceQ(sliceFind), 120); return () => clearTimeout(h); }, [sliceFind]);
+  const [includeZeroPick, setIncludeZero] = useState(true);   // UI 1331ui: every account is listed, also one with no movement yet (untick to list only accounts with movements)
+  // UI slice fix: with a slice chosen only values that have entries tagged with it are listed; 'Show values with no movement' is for the unsliced view
+  const includeZero = includeZeroPick && !slice;
   const [page, setPage] = useState(1);
   const [qApplied, setQApplied] = useState('');
   const [values, setValues] = useState<{ accounts: CnpAccount[]; values: CnpDimensionValue[] } | null>(null);
@@ -95,19 +106,35 @@ export const CnpPositionsView: React.FC<{ refreshKey?: number; companyName?: str
   const [reload, setReload] = useState(0);
   // the R47 list (no kind sent) unless another kind, a slice or "show values with no movement" is chosen
   const legacy = kind === 'CUSTOM' && !slice && !includeZero;
+  // the poll key of the app changes every 5 s; the merged view asks the server ten times, so it follows that key at most every 30 s
+  const slowKey = useMemo(() => Math.floor(Date.now() / 30000), [refreshKey]); // eslint-disable-line react-hooks/exhaustive-deps
   // the visible width of the positions table area (the drill-down row is kept to it)
   const tableWrap = useRef<HTMLDivElement | null>(null);
   const [tableW, setTableW] = useState(0);
   const kindLabel = (k: string) => t(`cnpDims.kinds.${k}`);
   const srcText: Record<string, string> = { auto: t('cnpDims.auto'), manual: t('cnpDims.manual'), derived: t('cnpDims.derived') };
   const loadValues = () => { if (!values) dataService.getCnpDimensionValues(true).then(r => setValues({ accounts: r.accounts || [], values: r.values || [] })).catch(() => setValues({ accounts: [], values: [] })); };
+  const sliceMatches = useMemo(() => {
+    const q = canonName(sliceQ);
+    if (!q) return [] as CnpDimensionValue[];
+    const grpKind = isAll ? '' : kind;
+    return (values?.values || []).filter(v => v.kind !== grpKind && [v.name, v.nameAr, v.id, kindLabel(v.kind)].some(x => canonName(x).includes(q))).slice(0, 12);
+  }, [sliceQ, values, kind, isAll, language]); // eslint-disable-line react-hooks/exhaustive-deps
+  const pickSlice = (id: string) => { setSlice(id); setSliceFind(''); setSliceQ(''); setSliceOpen(false); setSliceHi(0); };
+  const onSliceKey = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'ArrowDown') { e.preventDefault(); setSliceOpen(true); setSliceHi(h => Math.min(sliceMatches.length - 1, h + 1)); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); setSliceHi(h => Math.max(0, h - 1)); }
+    else if (e.key === 'Enter') { if (sliceOpen && sliceMatches[sliceHi]) { e.preventDefault(); pickSlice(sliceMatches[sliceHi].id); } }
+    else if (e.key === 'Escape') { setSliceOpen(false); }
+  };
   // the server searches only while every value is listed (paged by 200); otherwise the search filters the rows shown, as before
   useEffect(() => {
-    if (!includeZero || legacy) { setQApplied(''); return; }
-    const h = setTimeout(() => { setQApplied(search.trim()); setPage(1); }, 350);
+    if (!includeZero || legacy || isAll) { setQApplied(''); return; }
+    const h = setTimeout(() => { setQApplied(search.trim()); setPage(1); }, 150);
     return () => clearTimeout(h);
-  }, [search, includeZero, legacy]);
+  }, [search, includeZero, legacy, isAll]);
   useEffect(() => { setPage(1); }, [kind, slice, includeZero, applied]);
+  useEffect(() => { if (isAll) setPage(1); }, [search]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (!legacy) loadValues(); }, [legacy]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const rangeError = !from || !to
@@ -117,6 +144,7 @@ export const CnpPositionsView: React.FC<{ refreshKey?: number; companyName?: str
   const applyRange = () => { if (!rangeError) setApplied({ from, to }); };
 
   useEffect(() => {
+    if (isAll) return;
     let alive = true;
     setLoading(true);
     (legacy ? dataService.getCnpPositions(applied.from, applied.to, includeInactive)
@@ -126,6 +154,33 @@ export const CnpPositionsView: React.FC<{ refreshKey?: number; companyName?: str
       .finally(() => { if (alive) setLoading(false); });
     return () => { alive = false; };
   }, [applied, includeInactive, refreshKey, legacy, kind, slice, includeZero, qApplied, page, reload]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // UI CnP all accounts: 'All accounts' = the existing read function asked once per kind (CnP accounts, customers, suppliers, orders, projects,
+  // wallets, cash boxes and banks, ledger accounts, tax, users) and the rows merged on this screen. No new API: the figures are the server's.
+  useEffect(() => {
+    if (!isAll) return;
+    let alive = true;
+    setLoading(true);
+    const skipKind = slice ? cnpDimKindOf(slice) : '';   // the server refuses a slice of the kind it groups by
+    const one = async (k: string) => {
+      const o = { kind: k, slice, includeZero, includeInactive, lang: isAr ? 'ar' : 'en' };
+      const first = await dataService.getCnpDimension(applied.from, applied.to, o);
+      const rowsAll = (first.rows || []).slice();
+      for (let p = 2; p <= Math.min(first.pages || 1, 25); p++) { const nx = await dataService.getCnpDimension(applied.from, applied.to, { ...o, page: p }); rowsAll.push(...(nx.rows || [])); }
+      return { kind: k, part: { ...first, rows: rowsAll } as CnpDimensionPositions };
+    };
+    Promise.all((CNP_DIM_KINDS as readonly string[]).filter(k => k !== skipKind).map(one))
+      .then(parts => {
+        if (!alive) return;
+        const f = parts[0].part;
+        setAllParts(parts);
+        setData({ from: f.from, to: f.to, kind: 'ALL' as any, rows: parts.flatMap(x => x.part.rows), unallocated: f.unallocated, totals: f.totals, reconcile: f.reconcile, page: 1, pages: 1, totalRows: parts.reduce((n, x) => n + x.part.rows.length, 0) } as any);
+        setError(null);
+      })
+      .catch(e => { if (alive) { setData(null); setAllParts([]); setError(errText(e, isAr)); } })
+      .finally(() => { if (alive) setLoading(false); });
+    return () => { alive = false; };
+  }, [applied, includeInactive, slowKey, isAll, slice, includeZero, reload]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // the open drill-down follows the applied range; it is closed when the range or the include-disabled choice changes.
   // R47 integration: not on refreshKey - the Finance tab passes the app's 5-second poll key, which closed the drill-down every 5 s.
@@ -140,7 +195,7 @@ export const CnpPositionsView: React.FC<{ refreshKey?: number; companyName?: str
         .catch(e => { if (alive) { setEntries(null); setEntriesError(errText(e, isAr)); } })
         .finally(() => { if (alive) setEntriesLoading(false); });
     } else {
-      dataService.getCnpDimensionEntries(applied.from, applied.to, kind, open, slice)
+      dataService.getCnpDimensionEntries(applied.from, applied.to, isAll ? ((data?.rows || []).find((x: any) => x.cnpId === open) as any)?.kind || kind : kind, open, slice)
         .then(r => { if (alive) setDimEntries({ cnpId: open, rows: r.rows || [] }); })
         .catch(e => { if (alive) { setDimEntries(null); setEntriesError(errText(e, isAr)); } })
         .finally(() => { if (alive) setEntriesLoading(false); });
@@ -148,8 +203,14 @@ export const CnpPositionsView: React.FC<{ refreshKey?: number; companyName?: str
     return () => { alive = false; };
   }, [open, reload]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const rows = (data?.rows || []) as CnpPositionRow[];
-  const shown = useMemo(() => filterCnpRows(rows, search), [rows, search]);
+  const rows = ((data?.rows || []) as CnpPositionRow[]).filter(r => !slice || (Number(r.count) || 0) > 0 || Math.abs(Number(r.income) || 0) + Math.abs(Number(r.expense) || 0) > 0.004);
+  // 'All accounts': the search also matches the kind name (Customers, Suppliers...)
+  const shown = useMemo(() => {
+    if (!isAll) return filterCnpRows(rows, search);
+    const q = canonName(search);
+    if (!q) return rows;
+    return rows.filter(r => [r.name, r.nameAr, t(`cnpDims.kinds.${r.kind}`)].some(v => canonName(v).includes(q)));
+  }, [rows, search, isAll, language]); // eslint-disable-line react-hooks/exhaustive-deps
   // UI 1331ui: sortable headers; default = Last movement, newest first. The sort only orders the rows the screen already has.
   type SortKey = 'name' | 'kind' | 'income' | 'expense' | 'net' | 'count' | 'last';
   const [sort, setSort] = useState<{ key: SortKey; dir: 'asc' | 'desc' }>({ key: 'last', dir: 'desc' });
@@ -174,11 +235,17 @@ export const CnpPositionsView: React.FC<{ refreshKey?: number; companyName?: str
         return (x - y) * m;
       }
       if (k === 'name') return m * cnpRowName(a, isAr).localeCompare(cnpRowName(b, isAr));
-      if (k === 'kind') return m * String(a.kind).localeCompare(String(b.kind));
+      if (k === 'kind') return m * (isAll ? kindLabel(String(a.kind)).localeCompare(kindLabel(String(b.kind))) : String(a.kind).localeCompare(String(b.kind)));
       return m * ((Number((a as any)[k]) || 0) - (Number((b as any)[k]) || 0));
     });
     return arr2;
-  }, [shown, sort, lastMoveById, isAr]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [shown, sort, lastMoveById, isAr, isAll]); // eslint-disable-line react-hooks/exhaustive-deps
+  // 'All accounts': every value is on the screen already, so the 200-per-page paging is done here (print and Excel carry all rows)
+  const ALL_PAGE = 200;
+  const allPages = Math.max(1, Math.ceil(sorted.length / ALL_PAGE));
+  const allPage = Math.min(Math.max(1, page), allPages);
+  const pageRows = isAll ? sorted.slice((allPage - 1) * ALL_PAGE, allPage * ALL_PAGE) : sorted;
+  const pgNow = isAll ? allPage : (data?.page || 1), pgMax = isAll ? allPages : (data?.pages || 1), pgRows = isAll ? sorted.length : (data?.totalRows || 0);
   const sortArrow = (key: SortKey) => sort.key === key ? <i className={`fa-solid ${sort.dir === 'asc' ? 'fa-arrow-up' : 'fa-arrow-down'} text-[9px] ms-1`} data-testid={`cnp-pos-sort-ind-${key}`} data-dir={sort.dir}></i> : null;
   const sortTh = (key: SortKey, label: React.ReactNode, end: boolean) => (
     <th className={`px-4 py-3 ${end ? 'text-end' : 'text-start'} cursor-pointer select-none hover:text-slate-600`} onClick={() => clickSort(key)} data-testid={`cnp-pos-sort-${key}`}
@@ -190,7 +257,7 @@ export const CnpPositionsView: React.FC<{ refreshKey?: number; companyName?: str
   const tot = data?.totals || { income: 0, expense: 0, net: 0 };
   // R47 integration: the server Total also counts disabled accounts the list hides (include disabled unticked), so the empty text
   // shows only when the Total is zero too; otherwise the table keeps the Total line with the server figure.
-  const isEmpty = !!data && rows.length === 0 && !(Number(un.count) || 0)
+  const isEmpty = !!data && rows.length === 0 && (isAll || !(Number(un.count) || 0))
     && !(Math.abs(Number(tot.income) || 0) > 0.004 || Math.abs(Number(tot.expense) || 0) > 0.004);
   useEffect(() => {
     const el = tableWrap.current;
@@ -201,17 +268,21 @@ export const CnpPositionsView: React.FC<{ refreshKey?: number; companyName?: str
     const ro = new ResizeObserver(measure); ro.observe(el);
     return () => ro.disconnect();
   }, [data, isEmpty]);
-  const unLabel = legacy ? (isAr ? 'غير مخصص' : 'Unallocated') : t('cnpDims.unallocatedKind');
+  const unLabel = t('cnpDims.unallocatedKind');   // UI CnP all accounts: the same clear label in the R47 list and in every kind
   const kindCell = (k: string) => legacy ? cnpKindText(k, isAr) : kindLabel(k);
   const rec = data?.reconcile;
+  const allRangeText = rec ? t('cnpDims.allRange', { in: `${fmt(rec.totalIn)} ${cur}`, out: `${fmt(rec.totalOut)} ${cur}`, net: `${fmt(rec.net)} ${cur}` }) : '';
   const recText = rec ? `${t('cnpDims.reconcile', { in: `${fmt(rec.totalIn)} ${cur}`, out: `${fmt(rec.totalOut)} ${cur}` })}: ${rec.equal ? t('cnpDims.yes') : t('cnpDims.no')}` : '';
   const sliceName = (id: string) => { const v = (values?.values || []).find(x => x.id === id); return v ? `${kindLabel(v.kind)}: ${isAr ? (v.nameAr || v.name) : v.name}` : id; };
   // the header lines of print and Excel in the R48 views (kind, slice, reconcile); the R47 list prints exactly as before
-  const dimLines = (): string[] => legacy ? [] : [t('cnpDims.kindLine', { kind: kindLabel(kind) }), ...(slice ? [t('cnpDims.sliceLine', { slice: sliceName(slice) })] : []), ...(recText ? [recText] : [])];
+  const dimLines = (): string[] => legacy ? [] : [t('cnpDims.kindLine', { kind: kindLabel(kind) }), ...(isAll ? [t('cnpDims.allNote')] : []), ...(slice ? [t('cnpDims.sliceLine', { slice: sliceName(slice) })] : []), ...(recText ? [recText] : [])];
   const totalLabel = isAr ? 'الإجمالي' : 'Total';
   const shownLabel = isAr ? `مجموع الحسابات المعروضة (${shown.length})` : `Sum of the accounts shown (${shown.length})`;
   const nameOf = (id: string) => id === CNP_UNALLOCATED_ID ? unLabel : (() => { const r = rows.find(x => x.cnpId === id); return r ? cnpRowName(r, isAr) : id; })();
-  const valueHead = legacy ? (isAr ? 'حساب التكلفة والربح' : 'CnP account') : t('cnpDims.value');
+  const valueHead = legacy ? (isAr ? 'حساب التكلفة والربح' : 'CnP account') : isAll ? t('cnpDims.accountCol') : t('cnpDims.value');
+  // UI CnP all accounts: a clear sentence instead of 'No matching CnP accounts' (a search with no hit is told apart from nothing defined / no movement)
+  const noMatchText = (rows.length > 0 || search.trim()) ? t('cnpDims.noMatchSearch')
+    : (legacy || kind === 'CUSTOM') ? t('cnpDims.noCnp') : t('cnpDims.noKind', { kind: kindLabel(kind) });
 
   // print and Excel: the screen figures, same header style as Account Status
   const rangeText = data ? `${data.from} → ${data.to}` : `${applied.from} → ${applied.to}`;
@@ -220,9 +291,14 @@ export const CnpPositionsView: React.FC<{ refreshKey?: number; companyName?: str
   const metaFor = (title: string, account?: string): ReportMeta => ({ company: companyName || 'Nexus ERP', title, account, range: rangeText, printedBy: printedBy || '', isAr, ...(legacy ? {} : { lines: dimLines() }) });
   const listTable = (): ReportTable => {
     const footer: (string | number | null)[][] = [];
+    if (isAll) {
+      // 'All accounts': one entry sits under several kinds, so no Total of the rows; the money in / out of the range comes from the operations log
+      if (rec) footer.push([allRangeText, '', null, null, null, null, '']);
+    } else {
     if (hidden > 0) footer.push([shownLabel, '', shownSum.income, shownSum.expense, shownSum.net, shownSum.count, '']);
     footer.push([unLabel, '', un.income, un.expense, un.net, un.count, '']);
     footer.push([totalLabel, '', tot.income, tot.expense, tot.net, null, '']);
+    }
     return {
       sheetName: isAr ? 'المراكز' : 'Positions',
       columns: [{ label: valueHead }, { label: isAr ? 'النوع' : 'Kind' }, { label: isAr ? 'إيراد' : 'Income', align: 'end' },
@@ -230,9 +306,21 @@ export const CnpPositionsView: React.FC<{ refreshKey?: number; companyName?: str
         { label: isAr ? 'آخر حركة' : 'Last movement', money: false }],
       rows: sorted.map(r => [cnpRowName(r, isAr) + (r.active === false ? (isAr ? ' (موقوف)' : ' (disabled)') : ''), kindCell(r.kind), r.income, r.expense, r.net, r.count, lastText(r.cnpId)]),
       footer,
-      emptyText: isAr ? 'لا توجد حسابات مطابقة' : 'No matching CnP accounts',
+      emptyText: noMatchText,
     };
   };
+  // 'All accounts': the per-kind subtotals (also printed and exported under the list)
+  const kindSummary = allParts.map(({ kind: k, part }) => {
+    const s0 = sumCnpRows(part.rows);
+    return { kind: k, values: part.rows.length, income: s0.income, expense: s0.expense, net: s0.net, un: part.unallocated };
+  });
+  const kindSummaryTable = (): ReportTable => ({
+    sheetName: isAr ? 'المجاميع حسب النوع' : 'Subtotals by kind',
+    columns: [{ label: t('cnpDims.kind') }, { label: t('cnpDims.valuesCol'), align: 'end', money: false }, { label: isAr ? 'إيراد' : 'Income', align: 'end' }, { label: isAr ? 'مصروف' : 'Expense', align: 'end' },
+      { label: isAr ? 'الصافي' : 'Net', align: 'end' }, { label: t('cnpDims.unallocatedKind'), align: 'end' }],
+    rows: kindSummary.map(x => [kindLabel(x.kind), x.values, x.income, x.expense, x.net, x.un.net]),
+    footer: [], emptyText: '',
+  });
   const entryColumns = [{ label: isAr ? 'التاريخ' : 'Date' }, { label: isAr ? 'البيان' : 'Description' }, { label: isAr ? 'الدافع' : 'Payer' }, { label: isAr ? 'المستلم' : 'Receiver' },
     { label: isAr ? 'الطبيعة' : 'Nature' }, { label: isAr ? 'مبلغ القيد' : 'Entry amount', align: 'end' as const }, { label: isAr ? 'المبلغ المحسوب' : 'Counted', align: 'end' as const },
     { label: isAr ? 'المصدر' : 'Source', money: false }];
@@ -279,16 +367,16 @@ export const CnpPositionsView: React.FC<{ refreshKey?: number; companyName?: str
     try {
       let et: ReportTable;
       if (legacy) { const x = await dataService.getCnpEntries(applied.from, applied.to, r.cnpId); et = entriesTable(r.cnpId, x.rows || []); }
-      else { const x = await dataService.getCnpDimensionEntries(applied.from, applied.to, kind, r.cnpId, slice); et = dimTable(r.cnpId, x.rows || []); }
+      else { const x = await dataService.getCnpDimensionEntries(applied.from, applied.to, isAll ? String(r.kind) : kind, r.cnpId, slice); et = dimTable(r.cnpId, x.rows || []); }
       const nm0 = cnpRowName(r, isAr);
       if (mode === 'print') printReport({ ...metaFor(entriesTitle, nm0), landscape: true }, [rowPosTable(r), et]);
       else exportReportExcel(`cnp-account_${fileStamp(nm0)}_${fileStamp(rangeText)}.xlsx`, metaFor(entriesTitle, nm0), [rowPosTable(r), et]);
     } catch (e: any) { setError(errText(e, isAr)); }
     finally { setRowBusy(null); }
   };
-  const printList = () => printReport({ ...metaFor(listTitle), landscape: false }, [listTable()]);
+  const printList = () => printReport({ ...metaFor(listTitle), landscape: false }, isAll ? [listTable(), kindSummaryTable()] : [listTable()]);
   const excelList = () => {
-    const tables = [listTable()];
+    const tables = [listTable()]; if (isAll) tables.push(kindSummaryTable());
     const dt = drillTable(); if (dt) tables.push(dt);
     exportReportExcel(legacy ? `cnp-positions_${fileStamp(rangeText)}.xlsx` : `cnp-${fileStamp(kindLabel(kind))}_${fileStamp(rangeText)}.xlsx`, metaFor(listTitle), tables);
   };
@@ -359,7 +447,9 @@ export const CnpPositionsView: React.FC<{ refreshKey?: number; companyName?: str
       </div>
     );
 
-  const Drill: React.FC<{ id: string }> = ({ id }) => (
+  // UI scroll fix: a plain function (not a component defined inside the render): as a component it was a new type on every refresh of the app
+  // (every 5 s), so React remounted the drill-down and its table jumped back to the left
+  const drillRow = (id: string) => (
     <tr data-testid={`cnp-pos-drill-${id}`}><td colSpan={8} className="px-4 py-4 bg-slate-50/60">
       {/* R48 round 2: the drill-down is as wide as the visible table area and scrolls inside itself (a phone never gets a wider page) */}
       <div className="sticky start-0 min-w-0" style={tableW > 0 ? { maxWidth: Math.max(240, tableW - 32) } : undefined} data-testid={`cnp-pos-drill-box-${id}`}>
@@ -451,18 +541,34 @@ export const CnpPositionsView: React.FC<{ refreshKey?: number; companyName?: str
             <span className="text-[10px] font-black text-slate-500 uppercase tracking-widest ms-1">{t('cnpDims.kind')}</span>
             <select value={kind} onChange={e => { setKind(e.target.value); if (slice && cnpDimKindOf(slice) === e.target.value) setSlice(''); }} data-testid="cnp-dim-kind"
               className="w-full sm:w-56 px-4 py-3 min-h-[44px] bg-white border-2 border-slate-100 rounded-2xl outline-none focus:border-blue-500 font-bold shadow-sm text-sm">
-              {CNP_DIM_KINDS.map(k => <option key={k} value={k}>{kindLabel(k)}</option>)}
+              {[CNP_ALL_KIND, ...CNP_DIM_KINDS].map(k => <option key={k} value={k}>{kindLabel(k)}</option>)}
             </select>
           </label>
           <label className="inline-flex items-center gap-2 text-[11px] font-black text-slate-500 shrink-0 min-h-[44px]">
-            <input type="checkbox" checked={includeZero} onChange={e => setIncludeZero(e.target.checked)} data-testid="cnp-dim-zero" />
+            <input type="checkbox" checked={includeZeroPick} disabled={!!slice} title={slice ? t('cnpDims.zeroSliceNote') : undefined} onChange={e => setIncludeZero(e.target.checked)} data-testid="cnp-dim-zero" />
             {t('cnpDims.showZero')}
           </label>
           <div className="flex flex-col gap-1 min-w-0 w-full md:w-auto">
             <span className="text-[10px] font-black text-slate-500 uppercase tracking-widest ms-1">{t('cnpDims.slice')}</span>
             <div className="flex flex-col sm:flex-row gap-2 min-w-0">
-              <input type="text" value={sliceFind} onFocus={loadValues} onChange={e => setSliceFind(e.target.value)} placeholder={t('cnpDims.sliceSearch')} data-testid="cnp-dim-slice-search"
-                className="w-full sm:w-48 px-4 py-3 min-h-[44px] bg-white border-2 border-slate-100 rounded-2xl outline-none focus:border-blue-500 font-bold shadow-sm text-sm" />
+              <div className="relative w-full sm:w-48" data-testid="cnp-dim-slice-box">
+                <input type="text" value={sliceFind} onFocus={() => { loadValues(); setSliceOpen(true); }} onChange={e => { setSliceFind(e.target.value); setSliceOpen(true); setSliceHi(0); }} placeholder={t('cnpDims.sliceSearch')} data-testid="cnp-dim-slice-search"
+                  role="combobox" aria-expanded={sliceOpen && sliceMatches.length > 0} aria-autocomplete="list" autoComplete="off"
+                  onBlur={() => setTimeout(() => setSliceOpen(false), 150)} onKeyDown={onSliceKey}
+                  className="w-full px-4 py-3 min-h-[44px] bg-white border-2 border-slate-100 rounded-2xl outline-none focus:border-blue-500 font-bold shadow-sm text-sm" />
+                {sliceOpen && sliceQ.trim() && (
+                  <ul role="listbox" className="absolute z-30 start-0 mt-1 w-72 max-h-72 overflow-y-auto bg-white border border-slate-200 rounded-2xl shadow-xl py-1" data-testid="cnp-dim-slice-suggest">
+                    {sliceMatches.length === 0 && <li className="px-4 py-2 text-xs font-bold text-slate-400 italic" data-testid="cnp-dim-slice-nomatch">{t('cnpDims.sliceNone')}</li>}
+                    {sliceMatches.map((v, i) => (
+                      <li key={v.id} role="option" aria-selected={i === sliceHi} data-testid="cnp-dim-slice-opt" data-id={v.id}
+                        onMouseDown={e => { e.preventDefault(); pickSlice(v.id); }} onMouseEnter={() => setSliceHi(i)}
+                        className={`px-4 py-2 text-xs font-bold cursor-pointer flex items-center gap-2 ${i === sliceHi ? 'bg-blue-50 text-blue-700' : 'text-slate-700'}`}>
+                        <span className="px-2 py-0.5 rounded-lg bg-slate-100 text-slate-500 text-[10px] shrink-0">{kindLabel(v.kind)}</span>
+                        <span className="break-words min-w-0">{isAr ? (v.nameAr || v.name) : v.name}{v.active === false ? ` (${isAr ? 'موقوف' : 'disabled'})` : ''}</span>
+                      </li>))}
+                  </ul>
+                )}
+              </div>
               <select value={slice} onFocus={loadValues} onMouseDown={loadValues} onChange={e => setSlice(e.target.value)} data-testid="cnp-dim-slice"
                 className="w-full sm:w-72 px-4 py-3 min-h-[44px] bg-white border-2 border-slate-100 rounded-2xl outline-none focus:border-blue-500 font-bold shadow-sm text-sm">
                 <option value="">{t('cnpDims.noSlice')}</option>
@@ -481,6 +587,7 @@ export const CnpPositionsView: React.FC<{ refreshKey?: number; companyName?: str
               className="w-full px-5 py-3 bg-white border-2 border-slate-100 rounded-2xl outline-none focus:border-blue-500 font-bold transition-all shadow-sm" />
           </div>
         </div>
+        {isAll && <div className="text-[11px] font-bold text-slate-500 break-words" data-testid="cnp-dim-all-help"><i className="fa-solid fa-circle-info me-1"></i>{t('cnpDims.allNote')}</div>}
         {kind === 'WALLET' && <div className="text-[11px] font-bold text-slate-500 break-words" data-testid="cnp-dim-wallet-help"><i className="fa-solid fa-circle-info me-1"></i>{t('cnpDims.walletHelp')}</div>}
         {kind === 'MONEY' && <div className="text-[11px] font-bold text-slate-500 break-words" data-testid="cnp-dim-money-help"><i className="fa-solid fa-circle-info me-1"></i>{t('cnpDims.moneyHelp')}</div>}
         {rangeError && <div className="text-xs font-bold text-rose-600" data-testid="cnp-pos-range-error">{rangeError}</div>}
@@ -506,9 +613,9 @@ export const CnpPositionsView: React.FC<{ refreshKey?: number; companyName?: str
                   <th className="px-4 py-3 text-end">{isAr ? 'طباعة / تصدير' : 'Print / Excel'}</th>
                 </tr></thead>
                 <tbody>
-                  {shown.length === 0 && <tr><td colSpan={8} className="px-4 py-4 text-xs font-bold text-slate-400 italic" data-testid="cnp-pos-nomatch">{isAr ? 'لا توجد حسابات مطابقة' : 'No matching CnP accounts'}</td></tr>}
-                  {sorted.map(r => (
-                    <React.Fragment key={r.cnpId}>
+                  {shown.length === 0 && <tr><td colSpan={8} className="px-4 py-4 text-xs font-bold text-slate-400 italic break-words whitespace-normal" data-testid="cnp-pos-nomatch">{noMatchText}</td></tr>}
+                  {pageRows.map(r => (
+                    <React.Fragment key={`${r.kind}|${r.cnpId}`}>
                       <tr className={`border-t cursor-pointer hover:bg-slate-50 ${open === r.cnpId ? 'bg-violet-50/50' : ''}`} onClick={() => toggleOpen(r.cnpId)} data-testid={`cnp-pos-row-${r.cnpId}`}>
                         <td className="px-4 py-3 font-black text-slate-700">
                           <i className={`fa-solid ${open === r.cnpId ? 'fa-chevron-down' : (isAr ? 'fa-chevron-left' : 'fa-chevron-right')} text-[10px] text-slate-400 me-2`}></i>
@@ -525,45 +632,76 @@ export const CnpPositionsView: React.FC<{ refreshKey?: number; companyName?: str
                             className="px-3 py-2 min-h-[36px] rounded-xl text-[10px] font-black uppercase bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-40"><i className="fa-solid fa-file-excel"></i></button>
                         </td>
                       </tr>
-                      {open === r.cnpId && <Drill id={r.cnpId} />}
+                      {open === r.cnpId && drillRow(r.cnpId)}
                     </React.Fragment>
                   ))}
                 </tbody>
-                <tfoot className="border-t-2 border-slate-200">
-                  {hidden > 0 && (
-                    <tr className="bg-slate-50/50" data-testid="cnp-pos-shown-sum">
-                      <td className="px-4 py-3 text-xs font-black text-slate-500" colSpan={2}>{shownLabel}</td>
-                      {numCells(shownSum)}
-                      <td className="px-4 py-3 text-end font-bold text-slate-500">{shownSum.count}</td>
+                {isAll ? (
+                  <tfoot className="border-t-2 border-slate-200">
+                    {rec && (
+                      <tr className="bg-slate-900 text-white" data-testid="cnp-all-range-money">
+                        <td className="px-4 py-3 font-black break-words whitespace-normal" colSpan={8}>{allRangeText}</td>
+                      </tr>
+                    )}
+                  </tfoot>
+                ) : (
+                  <tfoot className="border-t-2 border-slate-200">
+                    {hidden > 0 && (
+                      <tr className="bg-slate-50/50" data-testid="cnp-pos-shown-sum">
+                        <td className="px-4 py-3 text-xs font-black text-slate-500" colSpan={2}>{shownLabel}</td>
+                        {numCells(shownSum)}
+                        <td className="px-4 py-3 text-end font-bold text-slate-500">{shownSum.count}</td>
+                        <td colSpan={2}></td>
+                      </tr>
+                    )}
+                    <tr className={`cursor-pointer hover:bg-slate-50 ${open === CNP_UNALLOCATED_ID ? 'bg-violet-50/50' : ''}`} onClick={() => toggleOpen(CNP_UNALLOCATED_ID)} data-testid="cnp-pos-row-UNALLOCATED">
+                      <td className="px-4 py-3 font-black text-slate-500 italic" colSpan={2} title={t('cnpDims.unallocHelp')}>
+                        <i className={`fa-solid ${open === CNP_UNALLOCATED_ID ? 'fa-chevron-down' : (isAr ? 'fa-chevron-left' : 'fa-chevron-right')} text-[10px] text-slate-400 me-2`}></i>{unLabel}
+                      </td>
+                      {numCells(un)}
+                      <td className="px-4 py-3 text-end font-bold text-slate-500">{un.count}</td>
                       <td colSpan={2}></td>
                     </tr>
-                  )}
-                  <tr className={`cursor-pointer hover:bg-slate-50 ${open === CNP_UNALLOCATED_ID ? 'bg-violet-50/50' : ''}`} onClick={() => toggleOpen(CNP_UNALLOCATED_ID)} data-testid="cnp-pos-row-UNALLOCATED">
-                    <td className="px-4 py-3 font-black text-slate-500 italic" colSpan={2}>
-                      <i className={`fa-solid ${open === CNP_UNALLOCATED_ID ? 'fa-chevron-down' : (isAr ? 'fa-chevron-left' : 'fa-chevron-right')} text-[10px] text-slate-400 me-2`}></i>{unLabel}
-                    </td>
-                    {numCells(un)}
-                    <td className="px-4 py-3 text-end font-bold text-slate-500">{un.count}</td>
-                    <td colSpan={2}></td>
-                  </tr>
-                  {open === CNP_UNALLOCATED_ID && <Drill id={CNP_UNALLOCATED_ID} />}
-                  <tr className="bg-slate-900 text-white" data-testid="cnp-pos-total">
-                    <td className="px-4 py-3 font-black uppercase tracking-widest" colSpan={2}>{totalLabel}{hidden > 0 && <span className="ms-2 text-[10px] font-bold normal-case text-slate-300">{isAr ? '(كل الحسابات، بما فيها المخفية بالبحث)' : '(all accounts, including those the search hides)'}</span>}</td>
-                    <td className="px-4 py-3 text-end font-black whitespace-nowrap">{fmt(tot.income)} {cur}</td>
-                    <td className="px-4 py-3 text-end font-black whitespace-nowrap">{fmt(tot.expense)} {cur}</td>
-                    <td className={`px-4 py-3 text-end font-black whitespace-nowrap ${Number(tot.net) < 0 ? 'text-rose-300' : ''}`}>{fmt(tot.net)} {cur}</td>
-                    <td className="px-4 py-3" colSpan={3}></td>
-                  </tr>
-                </tfoot>
+                    {open === CNP_UNALLOCATED_ID && drillRow(CNP_UNALLOCATED_ID)}
+                    <tr className="bg-slate-900 text-white" data-testid="cnp-pos-total">
+                      <td className="px-4 py-3 font-black uppercase tracking-widest" colSpan={2}>{totalLabel}{hidden > 0 && <span className="ms-2 text-[10px] font-bold normal-case text-slate-300">{isAr ? '(كل الحسابات، بما فيها المخفية بالبحث)' : '(all accounts, including those the search hides)'}</span>}</td>
+                      <td className="px-4 py-3 text-end font-black whitespace-nowrap">{fmt(tot.income)} {cur}</td>
+                      <td className="px-4 py-3 text-end font-black whitespace-nowrap">{fmt(tot.expense)} {cur}</td>
+                      <td className={`px-4 py-3 text-end font-black whitespace-nowrap ${Number(tot.net) < 0 ? 'text-rose-300' : ''}`}>{fmt(tot.net)} {cur}</td>
+                      <td className="px-4 py-3" colSpan={3}></td>
+                    </tr>
+                  </tfoot>
+                )}
               </table>
             </div>
           )}
-          {!legacy && (data.pages || 1) > 1 && (
+          {!legacy && pgMax > 1 && (
             <div className="flex flex-wrap items-center gap-3 px-4 py-3 border-t" data-testid="cnp-dim-paging">
-              <button onClick={() => setPage(p => Math.max(1, p - 1))} disabled={page <= 1} data-testid="cnp-dim-prev" className={`${actBtn} !py-2 !min-h-[36px] bg-slate-100 text-slate-600`}>{t('cnpDims.prev')}</button>
-              <span className="text-xs font-bold text-slate-500" data-testid="cnp-dim-page">{t('cnpDims.page', { page: String(data.page || 1), pages: String(data.pages || 1), rows: String(data.totalRows || 0) })}</span>
-              <button onClick={() => setPage(p => Math.min(data.pages || 1, p + 1))} disabled={page >= (data.pages || 1)} data-testid="cnp-dim-next" className={`${actBtn} !py-2 !min-h-[36px] bg-slate-100 text-slate-600`}>{t('cnpDims.next')}</button>
+              <button onClick={() => setPage(p => Math.max(1, Math.min(p, pgMax) - 1))} disabled={pgNow <= 1} data-testid="cnp-dim-prev" className={`${actBtn} !py-2 !min-h-[36px] bg-slate-100 text-slate-600`}>{t('cnpDims.prev')}</button>
+              <span className="text-xs font-bold text-slate-500" data-testid="cnp-dim-page">{t('cnpDims.page', { page: String(pgNow), pages: String(pgMax), rows: String(pgRows) })}</span>
+              <button onClick={() => setPage(p => Math.min(pgMax, Math.min(p, pgMax) + 1))} disabled={pgNow >= pgMax} data-testid="cnp-dim-next" className={`${actBtn} !py-2 !min-h-[36px] bg-slate-100 text-slate-600`}>{t('cnpDims.next')}</button>
             </div>
+          )}
+          {!isAll && !isEmpty && <div className="px-4 py-3 border-t text-[11px] font-bold text-slate-500 break-words" data-testid="cnp-dim-unalloc-help"><i className="fa-solid fa-circle-info me-1"></i>{t('cnpDims.unallocHelp')}</div>}
+          {isAll && !isEmpty && kindSummary.length > 0 && (
+            <details className="px-4 py-3 border-t" data-testid="cnp-all-subtotals">
+              <summary className="cursor-pointer text-[11px] font-black uppercase tracking-widest text-slate-500">{t('cnpDims.subtotals')}</summary>
+              <div className="overflow-x-auto mt-2">
+                <table className="w-full text-start text-xs min-w-[640px]" dir={isAr ? 'rtl' : 'ltr'}>
+                  <thead className="text-[10px] font-black uppercase text-slate-400 tracking-widest"><tr>
+                    <th className="px-3 py-2 text-start">{t('cnpDims.kind')}</th><th className="px-3 py-2 text-end">{t('cnpDims.valuesCol')}</th>
+                    <th className="px-3 py-2 text-end">{isAr ? 'إيراد' : 'Income'}</th><th className="px-3 py-2 text-end">{isAr ? 'مصروف' : 'Expense'}</th>
+                    <th className="px-3 py-2 text-end">{isAr ? 'الصافي' : 'Net'}</th><th className="px-3 py-2 text-end">{t('cnpDims.unallocatedKind')}</th>
+                  </tr></thead>
+                  <tbody>{kindSummary.map(x => (
+                    <tr key={x.kind} className="border-t" data-testid={`cnp-all-sub-${x.kind}`}>
+                      <td className="px-3 py-2 font-black">{kindLabel(x.kind)}</td><td className="px-3 py-2 text-end">{x.values}</td>
+                      <td className="px-3 py-2 text-end whitespace-nowrap">{money(x.income, 'text-emerald-700')}</td><td className="px-3 py-2 text-end whitespace-nowrap">{money(x.expense, 'text-slate-700')}</td>
+                      <td className="px-3 py-2 text-end whitespace-nowrap font-black">{money(x.net)}</td><td className="px-3 py-2 text-end whitespace-nowrap">{money(x.un.net)} ({x.un.count})</td>
+                    </tr>))}</tbody>
+                </table>
+              </div>
+            </details>
           )}
           {rec && <div className={`px-4 py-3 border-t text-[11px] font-bold ${rec.equal ? 'text-emerald-700' : 'text-rose-600'}`} data-testid="cnp-pos-reconcile" data-equal={rec.equal ? 'yes' : 'no'}>{recText}</div>}
         </div>
