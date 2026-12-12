@@ -1,6 +1,6 @@
 #!/bin/bash
 # FB3650 launcher: ONE private test server on made-up data (scripts/fb3650/seed.mjs), then one check script against it.
-# usage: TMPDIR=<folder under /home> NODE=<node> [PY=<python with playwright>] launch.sh <app tree> <port> <script.mjs|script.py> [section]
+# usage: TMPDIR=<folder under /home> NODE=<node> [PY=<python with playwright>] [SEED_VARIANT=B] launch.sh <app tree> <port> <script.mjs|script.py> [section]
 # It copies <app tree> into a throwaway folder (identity gate line commented out there only), seeds made-up data, starts the server
 # with Turso off, no Dropbox, mail off, loopback only (as root: unshare -m -n, the secret key folders hidden from this server only),
 # runs the script with BASE / OUT_DIR / APP_DIR / SECTION, stops that server by its own PID and leaves the throwaway folder.
@@ -18,7 +18,7 @@ mkdir -p "$W/app/scripts/fb3650"; cp "$HERE/entry.tsx" "$HERE/page.html" "$W/app
 ln -sfn "$APP/node_modules" "$W/app/node_modules" 2>/dev/null
 [ -e "$W/app/node_modules/esbuild" ] || ln -sfn /home/erp/NexusERP/node_modules "$W/app/node_modules"
 sed -i 's|^app.use(createIdentityGate(|// throwaway copy: identity gate off // app.use(createIdentityGate(|' "$W/app/server.js"
-"$NODE" "$HERE/seed.mjs" "$W/data/db.json" || exit 3
+"$NODE" "$HERE/seed.mjs" "$W/data/db.json" ${SEED_VARIANT:-} || exit 3 # SEED_VARIANT=B: the section B second data set
 ISO=""; [ "$(id -u)" = 0 ] && command -v unshare >/dev/null && ISO="unshare -m -n --propagation private"
 $ISO bash -c '
 if [ -n "'"$ISO"'" ]; then ip link set lo up; for d in /root/.erp-keys /home/erp/secrets; do [ -d "$d" ] && mount -t tmpfs tmpfs "$d"; done; fi

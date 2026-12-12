@@ -10,9 +10,10 @@
 //   ORD-V6 REJECTED: nothing (as before)
 //   output 2,100; input 697 (base 2,097); tax paid 100 -> Net VAT 1,303 (base -97)
 import fs from 'node:fs';
-const [, , dbPath] = process.argv;
+const [, , dbPath, variant] = process.argv; // variant 'B' (section B, second server): the data below plus ORD-V7..V9 and three more suppliers
 const u = (id, username, roles) => ({ id, username, name: username.toUpperCase() + ' Made', email: `${username}@example.invalid`, roles, groupIds: [], sandboxAccess: false });
 const SUP = { sup14: 'Full Vat Supplies', sup5: 'Five Pct Supplies', sup0: 'Zero Vat Supplies' };
+if (variant === 'B') Object.assign(SUP, { suprej: 'Rejected Only Supplies', supkept: 'Kept Po Supplies', supcan: 'Cancelled Only Supplies' });
 const comp = (id, sup, qty, cost, tax, status, o = {}) => ({ id, description: 'part ' + id, componentNumber: 'CMP-' + id, source: 'PROCUREMENT', supplierId: sup, supplierName: SUP[sup], quantity: qty, unit: 'pcs', unitCost: cost, taxPercent: tax, status, ...o });
 const line = (id, desc, qty, price, comps, o = {}) => ({ id, orderNumber: '1', description: desc, quantity: qty, unit: 'pcs', pricePerUnit: price, taxPercent: 14, productionType: 'TRADING', components: comps, ...o });
 const order = (id, po, cust, status, items, o = {}) => ({ id, internalOrderNumber: po, customerReferenceNumber: 'REF-' + po, customerName: cust, orderDate: '2026-12-05T09:00:00.000Z', status, items, payments: [], logs: [], ...o });
@@ -48,4 +49,16 @@ const db = {
     order('ov6', 'ORD-V6', 'Beta Ltd', 'REJECTED', [line('iv6', 'line V6', 1, 3000, [comp('cv6o', 'sup14', 1, 1000, 14, 'ORDERED', { poNumber: 'PO-V6-1' })])]),
   ],
 };
+// Section B data variant (round 1331 round 2, M1 supplier AP master table and M2 Ledger cost lines), on top of the data above:
+//   ORD-V7 REJECTED (cancelled order, nothing kept): ORDERED 1 x 800 at 14 on PO-V7-1 (Rejected Only Supplies) -> no AP, no cost
+//   ORD-V8 REJECTED, its cancel KEPT the delivered PO-V8-1 (RECEIVED 1 x 1,000 at 14, Kept Po Supplies) -> AP 1,140, kept PO cost 1,140
+//   ORD-V9 open (WAITING_SUPPLIERS, line 1 x 3,000): CANCELLED 1 x 900 at 14 on PO-V9-X and AWARDED 1 x 400 at 14 (Cancelled Only
+//   Supplies) -> no AP, no cost (WIP stays 1,800; Pipeline Projected + 3,000)
+if (variant === 'B') db.orders.push(
+  order('ov7', 'ORD-V7', 'Beta Ltd', 'REJECTED', [line('iv7', 'line V7', 1, 4000, [comp('cv7o', 'suprej', 1, 800, 14, 'ORDERED', { poNumber: 'PO-V7-1' })])]),
+  order('ov8', 'ORD-V8', 'Beta Ltd', 'REJECTED', [line('iv8', 'line V8', 1, 2000, [comp('cv8k', 'supkept', 1, 1000, 14, 'RECEIVED', { poNumber: 'PO-V8-1', receivedQty: 1, keptOnOrderCancel: true })])]),
+  order('ov9', 'ORD-V9', 'Alpha Co', 'WAITING_SUPPLIERS', [line('iv9', 'line V9', 1, 3000, [
+    comp('cv9x', 'supcan', 1, 900, 14, 'CANCELLED', { poNumber: 'PO-V9-X' }), comp('cv9a', 'supcan', 1, 400, 14, 'AWARDED'),
+  ])]),
+);
 fs.writeFileSync(dbPath, JSON.stringify(db, null, 1));

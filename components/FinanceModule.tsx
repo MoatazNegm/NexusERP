@@ -899,13 +899,15 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
         // R34 round 7 (validator 6, defect 6): the BoM of a closed blanket contract's own lines is no realized cost (its call-offs carry
         // the real components), the same rule as the server VAT: no cost, no input VAT from it.
         if (salesLines) (it.components || []).forEach(c => {
+          // ERP-LEDGER-VAT-UNBOUGHT (v1.0001331, user ruling 6): a part not bought (no issued supplier PO yet) or CANCELLED is no cost and
+          // gives no input VAT, the same test as the server Net VAT (finVatBase), the order cards and Profitability (shared/reportCost.js).
+          // Round 2 (M2): the test now comes BEFORE the net cost is added, so WIP, Company Realized Profit, Pipeline Projected and 'Costs
+          // without a supplier payable' no longer count such a part either (round 1 only left out its input VAT). STOCK and bought parts
+          // count as before; the equation stays balanced (WIP, or Realized Profit on an invoiced order, moves by the same amount as that
+          // cost line).
+          if (!countsAsReportCost(c)) return;
           const cNet = numOf(c.quantity) * numOf(c.unitCost);
           netCost += cNet;
-          // ERP-LEDGER-VAT-UNBOUGHT (v1.0001331, user ruling 6): a part not bought (no issued supplier PO yet) or CANCELLED gives no input
-          // VAT, the same test as the server Net VAT (finVatBase) and the order cards (shared/reportCost.js). Its net cost stays in the
-          // cost / WIP lines as before, so 'costs without payable' only loses the input VAT the Net Tax Liability no longer subtracts
-          // and the equation stays balanced.
-          if (!countsAsReportCost(c)) return;
           const cTax = compTaxPctAP(c, 0);
           orderInputTax += cNet * (cTax / 100);
         });
