@@ -65,7 +65,7 @@ import { settingsSecretsWrapJson, prepareSettingsSave } from './shared/settingsS
 import { UNASSIGNED_MONEY_ACCOUNT, UNASSIGNED_LABEL, moneyAccountsOf, findMoneyAccount, isMoneyAccountLabel, moneyAccountMovements, computeTreasuryReport, lowestBalanceFrom } from './shared/moneyAccounts.js'; // R36 B3
 import { countsAsReportCost } from './shared/reportCost.js';
 import { orderCustomerKey, orderRefKey, duplicateOrderOf, whitespaceDuplicateOrderOf, duplicateOrderRefusal, CUSTOMER_REQUIRED, CUSTOMER_REQUIRED_AR, orderCustomerMissing } from './shared/orderInput.js'; // R38 B9
-import { computeReceivables, computePayables, orderPaidInLE, orderReceivableLE, closedContractCoverage, orderCommitmentGrossAP, orderWhtAmountAP, orderFxAP, figAP, compTaxPctAP } from './shared/arap.js';
+import { computeReceivables, computePayables, orderPaidInLE, orderReceivableLE, closedContractCoverage, orderCommitmentGrossAP, orderWhtAmountAP, orderFxAP, figAP, compTaxPctAP, taxPctOrDefault } from './shared/arap.js';
 import { isInternalStockOrder, isInternalStockMoneyOrder, isRenamedStockOrder, orderPaymentsLE, isRealizedSale, ownLinesAreSales, paymentLE, blanketRootOf, callOffsOfBlanket, trimRef, resolveBlanketLink, blanketLinkRefusal, blanketLinkMap, isRejectedStatus, sameCustomerName } from './shared/orderMoney.js';
 import { S3Client, ListBucketsCommand, CreateBucketCommand, PutObjectCommand } from '@aws-sdk/client-s3';
 
@@ -4812,7 +4812,7 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
                         quantity: getItemEffectiveQty(item),
                         unit: item.unit || 'pcs',
                         unitCost: 0,
-                        taxPercent: item.taxPercent || 14,
+                        taxPercent: taxPctOrDefault(item.taxPercent), // ERP-PODOC-VAT0 (v1.0001330): a stored 0 stays 0 (was `|| 14`)
                         source: 'PROCUREMENT',
                         status: isOrderApproved ? 'RUNNING_OUTSOURCING_CONTRACT' : 'NEW',
                         noRfpNeeded: true,
@@ -11555,7 +11555,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                             quantity: getItemEffectiveQty(item),
                             unit: item.unit || 'pcs',
                             unitCost: metrics.realCost > 0 ? metrics.realCost : (item.pricePerUnit || 0),
-                            taxPercent: item.taxPercent || 14,
+                            taxPercent: taxPctOrDefault(item.taxPercent), // ERP-PODOC-VAT0 (v1.0001330): a stored 0 stays 0 (was `|| 14`)
                             source: 'PROCUREMENT',
                             status: isOutsourcing ? 'RUNNING_OUTSOURCING_CONTRACT' : 'PENDING_OFFER',
                             noRfpNeeded: isOutsourcing ? true : false,

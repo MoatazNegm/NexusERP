@@ -9,6 +9,7 @@ import { LanguageToggle } from './LanguageToggle';
 import { getItemEffectiveQty, getOrderPoType, getPoTypeConfig, safeHtml2Canvas, plainText, lowerText, numOf, asList, objList } from '../utils';
 import { getDynamicOrderStatusStyle } from '../constants';
 import { canRollbackToLogged, ROLLBACK_TO_LOGGED_DENIED, rollbackToLoggedStateRefusal } from '../shared/orderPermissions';
+import { poDocTotals, taxPctOrDefault } from '../shared/arap';
 
 // Converts SVG data URL to PNG data URL for html2canvas compatibility
 const rasterizeLogo = (logoDataUrl: string): Promise<string> => {
@@ -1438,7 +1439,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
               quantity: getItemEffectiveQty(i),
               unit: i.unit || 'pcs',
               unitCost: 0,
-              taxPercent: i.taxPercent || 14,
+              taxPercent: taxPctOrDefault(i.taxPercent), // ERP-PODOC-VAT0: a stored 0 stays 0
               source: 'PROCUREMENT',
               status: 'PENDING_OFFER',
               componentNumber: i.supplierPartNumber || `CMP-${o.internalOrderNumber || 'ORD'}-${idx + 1}-1`
@@ -1496,7 +1497,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
               quantity: getItemEffectiveQty(i),
               unit: i.unit || 'pcs',
               unitCost: 0,
-              taxPercent: i.taxPercent || 14,
+              taxPercent: taxPctOrDefault(i.taxPercent), // ERP-PODOC-VAT0: a stored 0 stays 0
               source: 'PROCUREMENT',
               status: 'PENDING_OFFER',
               componentNumber: i.supplierPartNumber || `CMP-${o.internalOrderNumber || 'ORD'}-${idx + 1}-1`,
@@ -2908,28 +2909,25 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                   }
                 })()}
 
-                {/* Totals Section */}
+                {/* Totals Section (ERP-PODOC-VAT0, v1.0001330: shared/arap.js poDocTotals, each part at its stored percent; label = those percents) */}
                 <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: '30px' }}>
                   <div style={{ width: '280px', border: '2px solid #0f172a' }}>
                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', borderBottom: '1px solid #0f172a' }}>
                       <div style={{ padding: '10px 8px', fontSize: '10px', fontWeight: 900, backgroundColor: '#f8fafc', borderRight: '1px solid #0f172a' }}>SUBTOTAL</div>
                       <div style={{ padding: '10px 8px', fontSize: '10px', fontWeight: 700, textAlign: 'right' }}>
-                        {poPrintData.items.reduce((sum, { comp }) => sum + (comp.quantity * comp.unitCost), 0).toLocaleString('en-US')} LE
+                        {poDocTotals(poPrintData.items.map(x => x.comp)).subtotal.toLocaleString('en-US')} LE
                       </div>
                     </div>
                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', borderBottom: '1px solid #0f172a' }}>
-                      <div style={{ padding: '10px 8px', fontSize: '10px', fontWeight: 900, backgroundColor: '#f8fafc', borderRight: '1px solid #0f172a' }}>TAX (14%)</div>
+                      <div style={{ padding: '10px 8px', fontSize: '10px', fontWeight: 900, backgroundColor: '#f8fafc', borderRight: '1px solid #0f172a' }}>TAX ({poDocTotals(poPrintData.items.map(x => x.comp)).label})</div>
                       <div style={{ padding: '10px 8px', fontSize: '10px', fontWeight: 700, textAlign: 'right' }}>
-                        {poPrintData.items.reduce((sum, { comp }) => sum + ((comp.quantity * comp.unitCost) * ((comp.taxPercent || 14) / 100)), 0).toLocaleString('en-US')} LE
+                        {poDocTotals(poPrintData.items.map(x => x.comp)).tax.toLocaleString('en-US')} LE
                       </div>
                     </div>
                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', backgroundColor: '#0f172a', color: '#ffffff' }}>
                       <div style={{ padding: '12px 8px', fontSize: '11px', fontWeight: 900, borderRight: '1px solid #ffffff' }}>TOTAL</div>
                       <div style={{ padding: '12px 8px', fontSize: '14px', fontWeight: 900, textAlign: 'right' }}>
-                        {poPrintData.items.reduce((sum, { comp }) => {
-                          const base = comp.quantity * comp.unitCost;
-                          return sum + base + (base * ((comp.taxPercent || 14) / 100));
-                        }, 0).toLocaleString('en-US')} LE
+                        {poDocTotals(poPrintData.items.map(x => x.comp)).total.toLocaleString('en-US')} LE
                       </div>
                     </div>
                   </div>
@@ -4104,7 +4102,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                                         const initialRfpSuppliers = asList<string>(c.rfpSupplierIds || (sameRfp.length > 0 ? sameRfp.find(x => x.comp.rfpSupplierIds?.length)?.comp.rfpSupplierIds : []));
                                         setAwardSupplierId(c.supplierId || (initialRfpSuppliers?.length === 1 ? initialRfpSuppliers[0] : ''));
                                         setAwardCosts(Object.fromEntries(displayComps.map(x => [x.comp.id!, (x.comp.unitCost || 0).toString()])));
-                                        setAwardTaxPercent((c.taxPercent || 14).toString());
+                                        setAwardTaxPercent(String(taxPctOrDefault(c.taxPercent))); // ERP-PODOC-VAT0: a part stored at 0 percent is offered 0
                                       }}
                                         className="px-4 py-2 bg-amber-600 text-white rounded-lg text-[9px] font-black uppercase shadow-sm hover:bg-amber-700 transition-all"
                                       >{t('procurement.rfp.awardTender')}</button>
