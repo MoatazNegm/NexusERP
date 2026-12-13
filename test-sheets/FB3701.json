@@ -785,15 +785,15 @@
   },
   {
     "step_number": "113",
-    "description": "[FB3822 section J: C5-3 delivery counts: made units are not lost] Same data. As adm1 register-manufacturing {itemId: ih1, qty: 2} on ORD-H1. As sales1 line edit of ih1 with deliveredQty 2 and dispatchedQty 2. As adm1 order save of ORD-H1 with line ih1 deliveredQty 2, shippedQty 2, approvedForDispatchQty 2 and manufacturedQty 0. Read the line. As sales1 reject-order; read rows named 'line H1'.",
-    "success_symptom": "All 200; the line keeps made 2 and stores no dispatch / delivery count; the cancel puts the 2 made units into free stock (row 'line H1' 2 / 0; before the fix they vanished).",
+    "description": "[FB3822 section J: C5-3 delivery counts: made units are not lost] Same data. As adm1 register-manufacturing {itemId: ih1, qty: 2} on ORD-H1. As sales1 line edit of ih1 with deliveredQty 2 and dispatchedQty 2 (v1.0001338: refused by the order lock), then the same line edit as fin1. As adm1 order save of ORD-H1 with line ih1 deliveredQty 2, shippedQty 2, approvedForDispatchQty 2 and manufacturedQty 0. Read the line. As sales1 reject-order; read rows named 'line H1'.",
+    "success_symptom": "sales1 line edit 403 order lock (v1.0001338, nothing changed); the other requests 200; the line keeps made 2 and stores no dispatch / delivery count; the cancel puts the 2 made units into free stock (row 'line H1' 2 / 0; before the fix they vanished).",
     "points": 1,
     "record": "status"
   },
   {
     "step_number": "114",
-    "description": "[FB3823 section J: C5-4 stricter and looser: the real receipt writes the count, the client cannot lower or raise it] Same data. Read the total stock. As adm1 receive-component {itemId: il2, compId: l2, qty: 2} on ORD-L2; read the line and the total. Order save with hubReceivedQty 0; line edit (sales1) with 5; order save without the field; read the line after each. reject-order; read the total.",
-    "success_symptom": "Receipt 200, hub count 2 written by the server, total +2; the three writes 200 and the hub count stays 2 each time; cancel 200 and the total stays (the 2 received bulbs counted once, no phantom).",
+    "description": "[FB3823 section J: C5-4 stricter and looser: the real receipt writes the count, the client cannot lower or raise it] Same data. Read the total stock. As adm1 receive-component {itemId: il2, compId: l2, qty: 2} on ORD-L2; read the line and the total. Order save with hubReceivedQty 0; line edit with 5 as sales1 (v1.0001338: refused by the order lock), then as fin1; order save without the field; read the line after each. reject-order; read the total.",
+    "success_symptom": "Receipt 200, hub count 2 written by the server, total +2; the sales1 line edit 403 order lock; the three other writes 200 and the hub count stays 2 each time; cancel 200 and the total stays (the 2 received bulbs counted once, no phantom).",
     "points": 1,
     "record": "status"
   },
@@ -899,6 +899,146 @@
     "step_number": "129",
     "description": "[FB3839 section K: DUPLINE-9 neighbours] Same data. As adm1 register-manufacturing {itemId: iv2, qty: 1} on ORD-V2; as mgr1 an unchanged save of ORD-V2; read it. As fin1 add-line on ORD-V3 with id iv2 (the id of the ORD-V2 line, not on ORD-V3); read ORD-V3. As sales1 an unchanged save of ORD-V4 (MANUFACTURING). As fin1 a line edit of iv4 renaming it; read ORD-V4.",
     "success_symptom": "ORD-V2: 200 and one line with 1 made; add-line on ORD-V3 201 (two lines, the second iv2); the ORD-V4 save by sales1 403 order lock (unchanged); the line edit 200, ORD-V4 one line 'line V4 renamed'.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "130",
+    "description": "[FB3840 section L: OLDER-1 the reported case: own-stock trading line at the hub, cancel and reopen] Version: v1.0001334 or later. Fixes (1) ERP-MFG-COMPLETE-UNBOUGHT-PARTS: when production completed, the automatic step set EVERY part to Manufactured, also parts never bought (NEW, PENDING_OFFER, RFP_SENT, AWARDED) and CANCELLED parts, which then counted in AP, the supplier ledger and statement, supplier payment allocation, input VAT and the report cost; (2) ERP-MFG-RELEASE-PO-AP-DROP: releasing the unused units of a bought, received PO lot to stock after production cut the part quantity and with it the AP and supplier ledger (PO 4 x 250 delivered, 2 used: 1,140 owed fell to 570). Private test copy only, made-up data (scripts/fb3710/seed.mjs), Turso, Dropbox and mail off, loopback only. Users: adm1 (admin), mgr1 (management), fin1 (finance), sales1 (sales). Suppliers Alpha Parts (supa), Beta Metals (supb), Gamma Tools (supc); customers Alpha Co, Beta Ltd; money accounts Main Cash, Bank A; every part at 14 percent. Section A orders: ORD-A1 (Alpha Co, MANUFACTURING, line ia1 1 x 5,000) with parts a_new NEW 1 x 300 of Beta Metals, a_can CANCELLED 1 x 400 of Alpha Parts (PO-A1-9 cancelled), a_rfp RFP_SENT 1 x 50 of Beta Metals, a_pend PENDING_OFFER 1 x 100 with no supplier, a_awd AWARDED 1 x 200 of Alpha Parts, a_buy 'bought bracket' RECEIVED 2 x 100 of Alpha Parts on PO-A1-1 (stock inA), a_stk own stock 'stock washer' 1 x 100 (stock inS 10); ORD-A2 (Beta Ltd, MANUFACTURING, line ia2 2 x 1,000): a2_new NEW 1 x 500 of Beta Metals, a2_buy 'ordered rod' ORDERED 1 x 150 of Beta Metals on PO-A2-1; ORD-A3 (Beta Ltd, WAITING_SUPPLIERS, TRADING line ia3 1 x 900): a3_rec 'received cable' RECEIVED 1 x 100 of Alpha Parts on PO-A3-1, a3_new NEW 1 x 60 of Beta Metals, a3_can CANCELLED 1 x 40 (PO-A3-9). Section B orders: ORD-B1 (Alpha Co, MANUFACTURING, line ib1 2 x 3,000): b1 'bought plate' RECEIVED 4 x 250 of Alpha Parts on PO-B1-1 (stock inB1 4, 4 reserved), unpaid; ORD-B2 (Beta Ltd, line ib2 1 x 2,000): b2 'bought shaft' RECEIVED 2 x 300 of Beta Metals on PO-B2-1 (stock inB2 2); ORD-B3 (Alpha Co, line ib3 1 x 1,500): b3 'bought gear' RECEIVED 3 x 100 of Gamma Tools on PO-B3-1 (stock inB3 3), paid 342 in full by supplier payment sp_b3; ORD-B4 (Beta Ltd, line ib4 1 x 800): b4 own stock 'stock spring' 4 x 50 (stock inB4 10, 4 reserved), no supplier, no PO. Hand figures before production: AP 2,337 = Alpha Parts 1,482 (228 + 114 + 1,140) + Beta Metals 855 (171 + 684) + Gamma Tools 0. Production is driven through the app as adm1 (POST /api/v1/orders/<id>/dispatch-action: register-manufacturing, finish-production, consume-factory-component, add-component, update-component). Each request is sent as the named user (x-user on the private copy; on a signed-in server, sign in as that user). Section L (round 1338, v1.0001338 or later; older faults found by the 1337 validator and coder). ERP-1338-OLDER (stored stock): the order cancel or rollback-to-logged of a TRADING line whose hub units are own stock (an own-stock part moved to the hub, status Manufactured) put those units into free stock a second time as a new stock row named after the line (the units never left their own stock row; delivered units were counted too) and kept the own-stock part reserved for the cancelled order (stock gear 6 / 3 instead of 6 / 1); a revert-po of a part received through the warehouse, then the cancel, made the same extra row. ERP-1338-LOCK (permissions): the order lock of the order save (a caller whose roles are all Order Management / Sales, an order past Technical Review: 403 'This order is locked: it has passed Technical Review and can no longer be edited.' with Arabic) was not applied by the line edit PUT /api/v1/orders/:id/items/:itemId, the line delete DELETE /api/v1/orders/:id/items/:itemId and the dispatch actions add-component, update-component, remove-component, alter-line-item-qty and set-production-type. ERP-1338-MINOR (stored stock): the line edit could give a line the id of another line of the order; an order save, line edit, add-line or order create could hold a copy of an own-stock part with the same id (its stock row reserved twice: 10 in stock, 12 reserved); on older data holding one line or part id twice the used-units refusal compared every stored entry with the first sent entry of that id, and an order save dropping the first copy gave the other copy its counts. Section L data (seed variant l): the section K data plus user salfin (sales + finance) and own-stock trading pairs on their own stock rows (6 in stock, 3 reserved): ORD-X1 / X2 stock gear (inX), ORD-Y1 / Y2 stock cam (inY), ORD-Q1 / Q2 stock lens (inQ), ORD-W1 / W2 stock knob (inW) (ORD-<k>1 WAITING_SUPPLIERS, TRADING line i<k>1 2 x 500 with own-stock part <k>1_stk 2 RESERVED; ORD-<k>2 MANUFACTURING with own-stock part <k>2_stk 1); ORD-D5 IN_PRODUCT_HUB, TRADING line id5 2 x 300 without parts, 2 units at the hub (older data shape); ORD-LM (MANUFACTURING), ORD-LG (LOGGED), ORD-LH (IN_HOLD), ORD-LT (TECHNICAL_REVIEW), two lines each (i<x>1 with own-stock part <x>_stk 1 on stock pad inLP 20 / 4, i<x>2 without parts); ORD-N1 (line in1 3 with 2 made, line in1b 1); ORD-N3 (line in3 with own-stock part n3_stk 4 on stock plug inNP 10 / 4, line in3b); older data ORD-N4 and ORD-N6 (line id iu / iw twice: the first 3 nothing made, the older copy 2 with 2 made) and ORD-N5 (part id pu twice on stock clip inNU 8 / 4: 3 nothing used, older copy 3 with 2 used). The delivery flow below is: as fin1 approve-dispatch-receipt 2, as adm1 release-delivery 2, ship-items 2, confirm-delivery 1 with a signed note. Section L data. Read the total stock. As adm1 PUT /api/v1/orders/ox1 with the stored order and a note (the own-stock trading line moves to the hub). Read ORD-X1 and stock gear inX. As sales1 reject-order on ORD-X1; read inX, the total stock and the stock rows named 'line X1' / SKU-X1. As sales1 rollback-to-logged; read inX and the total. Read x2_stk of ORD-X2.",
+    "success_symptom": "Save 200, IN_PRODUCT_HUB, hub 2, x1_stk Manufactured, inX 6 / 3; cancel 200: inX 6 / 1, total stock unchanged, no 'line X1' row with units (before: inX stayed 6 / 3 and a new row of 2 appeared); reopen 200: inX 6 / 1, total unchanged; x2_stk RESERVED 1 on inX.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "131",
+    "description": "[FB3841 section L: OLDER-2 cancel after a partial delivery] Same data. As adm1 save ORD-Y1 (moves to the hub), then the delivery flow on line iy1. Read the line counts, y1_stk and stock cam inY. Read the total; as adm1 reject-order; read inY, the total and the rows named 'line Y1'. Read y2_stk.",
+    "success_symptom": "Flow all 200; counts hub 2 / approved 2 / released 2 / shipped 2 / delivered 1; y1_stk used 1; inY 5 / 2. Cancel 200: inY 5 / 1 (the shipped, not delivered unit is free again, as on a line received through the warehouse), total unchanged, no 'line Y1' row with units (before: inY 5 / 2 and +2). y2_stk RESERVED 1.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "132",
+    "description": "[FB3842 section L: OLDER-3 rollback-to-logged after a partial delivery] Same data. As adm1 save ORD-Q1, the delivery flow on iq1; read stock lens inQ. Read the total; as adm1 rollback-to-logged; read the order status, inQ, the total and the rows named 'line Q1'. Read q2_stk.",
+    "success_symptom": "inQ 5 / 2 before; rollback 200, ORD-Q1 LOGGED, inQ 5 / 1, total unchanged, no 'line Q1' row with units (before: +2); q2_stk RESERVED 1.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "133",
+    "description": "[FB3843 section L: OLDER-4 older trading line without parts: delivered units are not put back] Same data. The delivery flow on ORD-D5 line id5; read the line. Read the total and the rows named 'line D5'; as adm1 reject-order; read them again.",
+    "success_symptom": "Flow 200, counts hub 2 / 2 / 2 / 2 / delivered 1. Cancel 200: the 'line D5' rows hold 1 unit (the shipped, not delivered one), total +1 (before: +2, the delivered unit came back too).",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "134",
+    "description": "[FB3844 section L: OLDER-5 neighbours and roles] Same data. Read stock knob inW; as wh1 reject-order on ORD-W1, read inW; as mgr1 reject-order on ORD-W1, read inW and w2_stk. As adm1 save ORD-J1 (moves to the hub), the delivery flow on ij1, read trading lamp inJ and the total; as sales1 reject-order; read inJ, the total and rows named 'line J1'. As adm1 register-manufacturing {itemId: ih2, qty: 2} on ORD-H2; read the total; reject-order; read the total and rows named 'line H2'.",
+    "success_symptom": "inW 6 / 3; wh1 403 and inW unchanged; mgr1 200, inW 6 / 1, w2_stk RESERVED 1. ORD-J1 IN_PRODUCT_HUB, flow 200, inJ 4 / 3; cancel 200, inJ 4 / 3, total unchanged, no 'line J1' row. ORD-H2: 200, cancel 200, 'line H2' holds 2 finished units, total +2 (as before).",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "135",
+    "description": "[FB3845 section L: OLDER-6 sibling route: revert-po then cancel] Same data. Read the total. As adm1 receive-component {itemId: il2, compId: l2, qty: 2} on ORD-L2; read the total and the status. revert-po {itemId: il2, componentId: l2, reason}; read the total. reject-order; read the total and rows named 'line L2' / SKU-L2.",
+    "success_symptom": "Receipt 200, total +2, IN_PRODUCT_HUB; revert-po 200, total unchanged; cancel 200, total unchanged, no 'line L2' row with units (before: +2 phantom units).",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "136",
+    "description": "[FB3850 section L: LOCK-1 line edit] Same data. PUT /api/v1/orders/olm/items/ilm2 with the stored line and a new description as sales1, om1, fin1, mgr1, adm1 and salfin in turn. Read the line.",
+    "success_symptom": "sales1 and om1: 403 with the order lock text in English and Arabic, nothing changed; fin1, mgr1, adm1, salfin 200; the line reads 'LM2 edited by salfin' (before: sales1 and om1 200).",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "137",
+    "description": "[FB3851 section L: LOCK-2 line delete] Same data. DELETE /api/v1/orders/olm/items/ilm2 as sales1, then om1; read ORD-LM. Then as mgr1.",
+    "success_symptom": "sales1 and om1 403 order lock (English and Arabic), still 2 lines; mgr1 200, 1 line left (before: sales1 deleted it).",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "138",
+    "description": "[FB3852 section L: LOCK-3 part and line actions] Same data. Read stock pad inLP and lm_stk. As sales1 and as om1 send add-component (a stock pad part 1, own stock inLP), update-component {compId: lm_stk, updates: {quantity: 2}}, remove-component lm_stk, alter-line-item-qty {itemId: ilm1, newQty: 2, reason} and set-production-type {itemId: ilm1, type: TRADING} on ORD-LM. Read inLP and the parts. As fin1 add-component (stock pad extra 1), as fin1 update-component lm_stk to 2, as mgr1 remove-component lm_stk; read inLP after each.",
+    "success_symptom": "Each sales1 / om1 request 403 order lock in English and Arabic, nothing changed (inLP 20 / 4, lm_stk RESERVED 1, one part); fin1 add 200 (20 / 5), fin1 update 200 (20 / 6), mgr1 remove 200 (20 / 4).",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "139",
+    "description": "[FB3853 section L: LOCK-4 looser: editable statuses] Same data. As sales1 a line edit of ilg2 on ORD-LG (LOGGED); read ORD-LG. As sales1 add-component on ilg2 and an order save of ORD-LG. As om1 a line edit of ilh2 on ORD-LH (IN_HOLD); as sales1 add-component on ilh2; as om1 DELETE ilh1; read ORD-LH.",
+    "success_symptom": "LOGGED line edit 200, stored, and the workflow moves ORD-LG to TECHNICAL_REVIEW as after any change, so the next sales1 add-component and save both answer the same 403 order lock; IN_HOLD: om1 edit 200 (stored), sales1 add-component 200 (2 parts), om1 delete 200 (1 line), ORD-LH stays IN_HOLD.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "140",
+    "description": "[FB3854 section L: LOCK-5 Technical Review status, mixed roles] Same data. On ORD-LT (TECHNICAL_REVIEW): sales1 line edit of ilt2, om1 add-component on ilt2, sales1 DELETE ilt2, sales1 order save; salfin (sales + finance) line edit; mgr1 add-component on ilt2; read the parts.",
+    "success_symptom": "sales1 / om1 requests each 403 order lock (as the order save); salfin 200 (not all roles Order Management / Sales); mgr1 200, 2 parts.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "141",
+    "description": "[FB3855 section L: LOCK-6 the lock answers first] Same data. As sales1 a line edit of ilm1 with quantity 1.5; as om1 DELETE of a missing line 'nope' on ORD-LM; as sales1 a line edit of in1b on ORD-N1 with id in1; as sales1 add-component on a missing line of ORD-LM. As adm1 the same 1.5 edit.",
+    "success_symptom": "The four requests each 403 order lock (not the data refusal or 404); adm1 400 whole units only.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "142",
+    "description": "[FB3860 section L: IDS-1 the reported case: line edit renaming a line to another line's id] Same data. Read ORD-N1. As adm1 PUT /api/v1/orders/on1/items/in1b {id: in1, description 'renamed', quantity 1, unit pcs, price 10}; as fin1 a line edit of in1b with id in1. Read ORD-N1; an unchanged save; read it. Read the total; reject-order; read the total.",
+    "success_symptom": "Both 400 in English and Arabic naming the line id in1, nothing changed (lines in1 with 2 made and in1b); save 200, same lines; the cancel puts 2 finished units into free stock (before: 200, then 4).",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "143",
+    "description": "[FB3861 section L: IDS-2 looser: renames to a free id, edits without or with the own id] Same data. As adm1 register-manufacturing {itemId: iv5, qty: 1} on ORD-V5; add-line {id: iv5b, description 'line V5b'}. As fin1 rename iv5b to iv5c; as fin1 PUT items/iv5 {description 'line V5 renamed'} (no id); as mgr1 line edit of iv5 sending its own id; as adm1 rename iv5c back to iv5b. Read ORD-V5.",
+    "success_symptom": "add 201, the four edits 200; lines iv5 (1 made, 'line V5 again') and iv5b.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "144",
+    "description": "[FB3862 section L: IDS-3 older data with one line id twice] Same data. Read ORD-K3 (ik3 twice, 2 / 1 made). As fin1 a line edit of ik3 (description); as adm1 give that line the free id ik3x; read; then give it ik3 again; read.",
+    "success_symptom": "200, 200 (lines ik3x 'line K3 edited' 2 made, ik3 1 made); the rename back 400 English and Arabic, nothing changed.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "145",
+    "description": "[FB3863 section L: IDS-4 the reported case: a copy of an own-stock part with the same id] Same data. Read stock plug inNP and ORD-N3. As adm1 an order save with a copy of n3_stk on line in3b; as fin1 a save with a copy on line in3; as fin1 a line edit of in3b holding the copy; as adm1 add-line with the copy as its part; as adm1 POST /api/v1/orders (ORD-NC, one line with two own-stock parts of id zz). Read inNP, ORD-N3 and the order count.",
+    "success_symptom": "Each 400 in English and Arabic naming the own-stock part and its id, nothing changed: one part on ORD-N3, inNP 10 / 4, no order ORD-NC (before: all accepted, inNP 10 / 24).",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "146",
+    "description": "[FB3864 section L: IDS-5 looser: new part ids, add-component, older duplicate part, bought part copy] Same data. As adm1 a save adding own-stock part n3_new 2 on in3b (copy of n3_stk with the new id); read inNP. add-component on in3b with a copy of n3_stk (quantity 1); read inNP and the part ids. As fin1 an unchanged save of ORD-K4; read inKD. As adm1 a save of ORD-J3 with a copy of j3_buy on its line; read inK.",
+    "success_symptom": "200, inNP 10 / 6; 200 with a new part id (3 distinct ids), inNP 10 / 7; ORD-K4 200, inKD 5 / 1; ORD-J3 200 as before, inK unchanged.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "147",
+    "description": "[FB3865 section L: IDS-6 used-units refusal on older duplicate lines] Same data. As adm1 a save of ORD-N4 lowering 'older copy U B' to 1; read the quantities. As mgr1 a save lowering 'line U A' to 1. As adm1 DELETE items/iu (the first line). As fin1 a line edit lowering the remaining iu to 1; as adm1 DELETE items/iu again; read ORD-N4.",
+    "success_symptom": "400 (not below its 2 made units), quantities 3 / 2; 200 (1 / 2); delete 200, one line 'older copy U B' with 2 made; the edit 400; the delete 400; the line stays (before: the first save 200).",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "148",
+    "description": "[FB3866 section L: IDS-7 used-units refusal on an older duplicate part] Same data. Read ORD-N5 and stock clip inNU. As adm1 a save lowering 'stock clip older copy' to 1; as mgr1 lowering the first pu to 2; read inNU; as fin1 an unchanged save; read the parts.",
+    "success_symptom": "400 (not below its 2 used units), nothing changed; 200, inNU 8 / 3; 200, used units 0 / 2 kept (before: the first save 200).",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "149",
+    "description": "[FB3867 section L: IDS-8 stored counts go to the right copy] Same data. Read ORD-N6. As mgr1 an order save that keeps only 'older copy W B'; read; an unchanged save; read. Read the total; reject-order; read the total.",
+    "success_symptom": "200 and 'older copy W B' keeps its 2 made units; 200, still 2; the cancel puts 2 finished units into free stock (before: the save gave it the dropped line's 0 made units and the cancel put none).",
     "points": 1,
     "record": "status"
   }
