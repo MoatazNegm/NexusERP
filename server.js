@@ -7184,6 +7184,11 @@ const updateInCollection = (col) => (req, res) => {
         // v1.0001334 round 2 (ERP-MFG-RELEASE-PO-AP-DROP, M2): a released PO lot may come back up by its released units only
         const rrS = poReleasedRaiseRefusal(oldItem, Array.isArray(req.body.items) ? req.body.items : []);
         if (rrS) return res.status(400).json(rrS);
+        // v1.0001335 (ERP-P1-LINE-LOWER-STOCK, stored stock): manufactured / used figures are server-owned; no line below its manufactured
+        // units, no line with manufactured units dropped, no part below the units production used
+        if (Array.isArray(req.body.items)) madeUsedKeepStored(oldItem.items, req.body.items);
+        const ubS = usedLowerRefusal(oldItem, req.body.items); // not a list: the line-list refusals below answer it
+        if (ubS) return res.status(400).json(ubS);
         // v1.0001320 (ERP-ALLOC-PART-REAWARD, ERP-ALLOC-RAISE-DRAIN): a stock-allocation part keeps status / PO / source; a raise only by what the stock part holds
         const alS = allocPartClientRefusal(oldItem, Array.isArray(req.body.items) ? req.body.items : [], db.orders || []);
         if (alS) return res.status(400).json(alS);
@@ -8878,6 +8883,8 @@ app.put('/api/v1/orders/:id/items/:itemId', (req, res) => {
         if (Array.isArray(req.body.components)) poDroppedL = poFieldsKeepStored([oldItem], [{ id: oldItem.id, components: req.body.components }]); // Round 1325 round 3 (money)
         if (Array.isArray(req.body.components)) newPartsServerFields([oldItem], [{ id: oldItem.id, components: req.body.components }], { out: rcvOutL }); // Round 1326 (ERP-PART-RECEIVED-CLIENT (1))
         EXEMPT_FLAG_FIELDS.forEach(f => { delete req.body[f]; });
+        // v1.0001335 (ERP-P1-LINE-LOWER-STOCK): manufacturedQty / consumedQty are server-owned (the line and its stored parts keep theirs)
+        { const lineB = { ...req.body, id: oldItem.id }; madeUsedKeepStored([oldItem], [lineB]); if (Object.prototype.hasOwnProperty.call(lineB, 'manufacturedQty')) req.body.manufacturedQty = lineB.manufacturedQty; else delete req.body.manufacturedQty; }
     }
     // v1.0001319 (ERP-ITEMS-PUT-NOLOCK, money): the line edit may not drop or replace a part holding an issued supplier PO (Cancel PO first).
     { const nextItems = order.items.map((it, k) => (k === itemIdx ? { ...oldItem, ...req.body } : it)); const poL = poPartsDropRefusal(order, nextItems, db.orders || []); if (poL) return res.status(400).json(poL);
@@ -8885,6 +8892,7 @@ app.put('/api/v1/orders/:id/items/:itemId', (req, res) => {
       const sdL = stockDupPartRefusal(order, nextItems, isStockOrder(order)); if (sdL) return res.status(400).json(sdL); // Round 1325 (ERP-STOCK-DUPPART-ALLOC)
       const trL = poPartTermsRefusal(order, nextItems, db.orders || []); if (trL) return res.status(400).json(trL); // v1.0001320 (ERP-UPDATECOMP-COSTQTY)
       const rrL = poReleasedRaiseRefusal(order, nextItems); if (rrL) return res.status(400).json(rrL); // v1.0001334 round 2 (M2): a released PO lot comes back up by its released units only
+      const ubL = usedLowerRefusal(order, nextItems.map((it, k) => (k === itemIdx ? { ...it, id: oldItem.id } : it))); if (ubL) return res.status(400).json(ubL); // v1.0001335 (ERP-P1-LINE-LOWER-STOCK)
       const alL = allocPartClientRefusal(order, nextItems, db.orders || []); if (alL) return res.status(400).json(alL); // v1.0001320 (ERP-ALLOC-RAISE-DRAIN, ERP-ALLOC-PART-REAWARD)
       const miL = tradingMirrorPoRefusal(order, nextItems, db.orders || []); if (miL) return res.status(400).json(miL); } // v1.0001320 round 2 (ERP-UPDATECOMP-COSTQTY (a))
     const compKeepSnap = JSON.parse(JSON.stringify(order)); // ERP-COMPKEEP: the order before this request
@@ -8923,6 +8931,8 @@ app.delete('/api/v1/orders/:id/items/:itemId', (req, res) => {
 
     // v1.0001319 (ERP-ITEMS-PUT-NOLOCK, money): a line holding a part with an issued supplier PO cannot be removed (Cancel PO first).
     { const poD = poPartsDropRefusal(order, order.items.filter((_, k) => k !== itemIdx), db.orders || []); if (poD) return res.status(400).json(poD); }
+    // v1.0001335 (ERP-P1-LINE-LOWER-STOCK, stored stock): a line with manufactured units cannot be removed
+    { const ubD = usedLowerRefusal(order, order.items.filter((_, k) => k !== itemIdx)); if (ubD) return res.status(400).json(ubD); }
     const compKeepSnap = JSON.parse(JSON.stringify(order)); // ERP-COMPKEEP: the order before this request
     const removed = order.items.splice(itemIdx, 1)[0];
     order.logs = order.logs || [];
@@ -12819,6 +12829,8 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                         if (ucExtra > ucFree) throw new Error(`Rejected: insufficient free stock: only ${ucFree} free (${ucInv.quantityInStock} in stock, ${ucInv.quantityReserved || 0} reserved), ${ucExtra} more needed`);
                     }
                 }
+                // v1.0001335 (ERP-P1-LINE-LOWER-STOCK): the used count is server-owned (consume / production only); an update keeps the stored one
+                if (payload.updates && typeof payload.updates === 'object' && Object.prototype.hasOwnProperty.call(payload.updates, 'consumedQty')) delete payload.updates.consumedQty;
                 // v1.0001319 (ERP-ITEMS-PUT-NOLOCK, money): an update may not take an issued PO part off its PO (PO number, source, status back
                 // to before the PO or CANCELLED without Cancel PO, a stock-allocation link)
                 if (payload.updates && typeof payload.updates === 'object') { const ucNext = { ...ucComp, ...payload.updates }; const poU = poPartsDropRefusal(order, order.items.map(it => (it && Array.isArray(it.components) && it.components.includes(ucComp) ? { ...it, components: it.components.map(c => (c === ucComp ? ucNext : c)) } : it)), db.orders || []); if (poU) return res.status(400).json(poU);
@@ -12826,6 +12838,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     const ucItems = order.items.map(it => (it && Array.isArray(it.components) && it.components.includes(ucComp) ? { ...it, components: it.components.map(c => (c === ucComp ? ucNext : c)) } : it));
                     const trU = poPartTermsRefusal(order, ucItems, db.orders || []); if (trU) return res.status(400).json(trU);
                     const rrU = poReleasedRaiseRefusal(order, ucItems); if (rrU) return res.status(400).json(rrU); // v1.0001334 round 2 (M2): released PO units only
+                    const ubU = usedLowerRefusal(order, ucItems); if (ubU) return res.status(400).json(ubU); // v1.0001335 (ERP-P1-LINE-LOWER-STOCK): not below the used units
                     // v1.0001320 (ERP-ALLOC-RAISE-DRAIN, ERP-ALLOC-PART-REAWARD): a stock-allocation part keeps status / PO / source; a raise only by what the stock part holds
                     const alU = allocPartClientRefusal(order, ucItems, db.orders || []); if (alU) return res.status(400).json(alU); }
                 Object.assign(ucComp, payload.updates);
