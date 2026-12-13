@@ -65,22 +65,24 @@ check('FB3770', 'G3 role variant: alter-line-item-qty ORD-B2 ib2 1 -> 0 as mgr1,
   Object.values(r3).every(r => r.s === 400 || r.s === 403) && r3.mgr1.s === 400 && refused(r3.mgr1, 'PO-B2-1') && same(b2a, b2c) && ap3.Bm === 855 && ap3.A === 1482,
   { r3: Object.fromEntries(Object.entries(r3).map(([k, r]) => [k, brief(r)])), b2c, ap3 });
 
-// G4: released lots still work: ORD-B1 ib1 2 -> 1 (b1 2 used + 2 released, unpaid) and, as mgr1, ORD-B3 ib3 1 -> 0 (b3 paid in full)
+// G4: released lots: ORD-B1 ib1 2 -> 1 (b1 2 used + 2 released, unpaid) and, as mgr1, ORD-B3 ib3 1 -> 0 (b3 paid in full).
+// v1.0001335 (ERP-P1-LINE-LOWER-STOCK): both lines have units manufactured (2 and 1), so both are refused now (before: 200, and the used
+// units went back to free stock: inB1 2 -> 3, inB3 2 -> 3); nothing moves, the PO lots and payables stay.
 const r4a = await alter('ob1', 'ib1', 1);
 const b14 = await part('ob1', 'b1'); const ap4a = await ap(); const lb1 = await slc('supa', 'b1');
 const r4b = await alter('ob3', 'ib3', 0, 'mgr1');
 const b34 = await part('ob3', 'b3'); const ap4 = await ap(); const lb3 = await slc('supc', 'b3');
-check('FB3771', 'G4 released PO lots still move: ORD-B1 ib1 2 -> 1 200 (b1 1 used + 3 released = the lot of 4, Alpha Parts 1,482, ledger b1 1,140); as mgr1 ORD-B3 ib3 1 -> 0 200 (b3 0 + 3 released, paid lot: Gamma Tools payable unchanged, ledger b3 342)',
-  r4a.s === 200 && b14 && b14.quantity === 1 && b14.poReleasedQty === 3 && b14.poNumber === 'PO-B1-1' && ap4a.A === 1482 && lb1 === 1140 &&
-  r4b.s === 200 && b34 && b34.quantity === 0 && b34.poReleasedQty === 3 && b34.poNumber === 'PO-B3-1' && ap4.G === ap0.G && lb3 === 342 && ap4.Bm === 855,
+check('FB3771', 'G4 released PO lots below the made units (v1.0001335): ORD-B1 ib1 2 -> 1 (2 made) refused 400 (b1 stays 2 used + 2 released = the lot of 4, Alpha Parts 1,482, ledger b1 1,140); as mgr1 ORD-B3 ib3 1 -> 0 (1 made) refused 400 (b3 stays 1 used + 2 released, paid lot: Gamma Tools payable unchanged, ledger b3 342)',
+  refused(r4a, '2 units manufactured') && b14 && b14.quantity === 2 && b14.poReleasedQty === 2 && b14.poNumber === 'PO-B1-1' && ap4a.A === 1482 && lb1 === 1140 &&
+  refused(r4b, '1 units manufactured') && b34 && b34.quantity === 1 && b34.poReleasedQty === 2 && b34.poNumber === 'PO-B3-1' && ap4.G === ap0.G && lb3 === 342 && ap4.Bm === 855,
   { r4a: brief(r4a), b14: sh(b14), ap4a, lb1, r4b: brief(r4b), b34: sh(b34), ap4, lb3 });
 
 // G5: neighbours keep their old rules: issued not consumed a2_buy (ORDERED) refused as before; part-used a8_buy (PROCUREMENT) refused as
-// before; own-stock part b4 used whole (no PO) still follows the line (200)
+// before; own-stock part b4 used whole by hand (no PO): v1.0001335 refuses the line below the 4 used units (before: 200, b4 4 -> 0)
 const r5a = await alter('oa2', 'ia2', 0); const r5b = await alter('oa8', 'ia8', 0); const r5c = await alter('ob4', 'ib4', 0);
 const a8 = sh(await part('oa8', 'a8_buy')); const b45 = await part('ob4', 'b4'); const ap5 = await ap();
-check('FB3772', 'G5 neighbours: ORD-A2 ia2 2 -> 0 with a2_buy ORDERED on PO-A2-1 refused 400 as before; ORD-A8 ia8 1 -> 0 with a8_buy used 1 of 3 (PO-A8-1) refused 400 as before; ORD-B4 ib4 1 -> 0 with own-stock b4 used whole (no PO) 200, b4 0; payables unchanged (Alpha 1,482, Beta 855, Gamma as before)',
-  refused(r5a, 'PO-A2-1') && refused(r5b, 'PO-A8-1') && r5c.s === 200 && b45 && b45.quantity === 0 && !b45.poNumber && a8 && a8[2] === 3 && a8[6] === 'PO-A8-1' && ap5.A === 1482 && ap5.Bm === 855 && ap5.G === ap0.G,
+check('FB3772', 'G5 neighbours: ORD-A2 ia2 2 -> 0 with a2_buy ORDERED on PO-A2-1 refused 400 as before; ORD-A8 ia8 1 -> 0 with a8_buy used 1 of 3 (PO-A8-1) refused 400 as before; ORD-B4 ib4 1 -> 0 with own-stock b4 used whole by hand (no PO) refused 400 (4 units already used by production, v1.0001335), b4 stays 4; payables unchanged (Alpha 1,482, Beta 855, Gamma as before)',
+  refused(r5a, 'PO-A2-1') && refused(r5b, 'PO-A8-1') && refused(r5c, '4 units already used by production') && b45 && b45.quantity === 4 && !b45.poNumber && a8 && a8[2] === 3 && a8[6] === 'PO-A8-1' && ap5.A === 1482 && ap5.Bm === 855 && ap5.G === ap0.G,
   { r5a: brief(r5a), r5b: brief(r5b), r5c: brief(r5c), a8, b45: sh(b45), ap5 });
 
 // G6: edge: the same quantity sent back (1 -> 1, a restore) passes and changes nothing; a text quantity is refused as before
@@ -115,12 +117,12 @@ check('FB3776', 'G9 as fin1 reject-order ORD-B2 (b2 consumed whole, Manufactured
   r9.s === 200 && b29 && b29.poNumber === 'PO-B2-1' && b29.supplierId === 'supb' && b29.keptOnOrderCancel === true && b29.source === 'CONSUMED' && ap9.Bm === 855 && l29 === 684 && same(iB9a, iB9),
   { r9: brief(r9), b29: sh(b29), ap9, l29, iB9a, iB9 });
 
-// G10: role variant sales1: reject-order ORD-B1 (b1 1 used + 3 released after G4): kept, payable unchanged, the released units stay free stock
+// G10: role variant sales1: reject-order ORD-B1 (b1 2 used + 2 released; G4 is refused since v1.0001335): kept, payable unchanged, the released units stay free stock
 const iB10a = await inv('inB1');
 const r10 = await act('ob1', 'reject-order', { reason: 'made-up cancel' }, 'sales1');
 const b110 = await part('ob1', 'b1'); const ap10 = await ap(); const l110 = await slc('supa', 'b1'); const iB10 = await inv('inB1');
-check('FB3777', 'G10 as sales1 reject-order ORD-B1 (b1 1 used + 3 released): 200; b1 keeps PO-B1-1, kept, lot 1 + 3; Alpha Parts payable 1,482, ledger row b1 1,140; stock row inB1 unchanged',
-  r10.s === 200 && b110 && b110.poNumber === 'PO-B1-1' && b110.keptOnOrderCancel === true && b110.quantity === 1 && b110.poReleasedQty === 3 && ap10.A === 1482 && l110 === 1140 && same(iB10a, iB10),
+check('FB3777', 'G10 as sales1 reject-order ORD-B1 (b1 2 used + 2 released): 200; b1 keeps PO-B1-1, kept, lot 2 + 2; Alpha Parts payable 1,482, ledger row b1 1,140; stock row inB1 unchanged',
+  r10.s === 200 && b110 && b110.poNumber === 'PO-B1-1' && b110.keptOnOrderCancel === true && b110.quantity === 2 && b110.poReleasedQty === 2 && ap10.A === 1482 && l110 === 1140 && same(iB10a, iB10),
   { r10: brief(r10), b110: sh(b110), ap10, l110, iB10a, iB10 });
 
 // G11: role variant mgr1: reject-order ORD-A8 (a8_buy used 1 of 3, source PROCUREMENT): PO kept as before; the 2 unused units leave the

@@ -92,7 +92,7 @@ if (variant === 'stale') {
 // released the consumed bracket's units a second time would show on another order's reservation; and ORD-A8 (Gamma Co, MANUFACTURING,
 // line ia8 1 x 900) with a8_buy 'bought bolt' RECEIVED 3 x 100 of Gamma Tools on PO-A8-1 (stock inG 3, 3 reserved), unpaid -> AP 342,
 // for a part used in part only (its source stays PROCUREMENT).
-if (variant === 'g') {
+if (variant === 'g' || variant === 'h') { // section H ('h', round 1335) starts from the same data
   const a = db.inventory.find(i => i.id === 'inA'); a.quantityInStock = 3; a.quantityReserved = 3;
   db.inventory.push(inv('inG', 'SKU-G', 'bought bolt', 3, 3, 100, { poNumber: 'PO-A8-1', orderRef: 'ORD-A8' }));
   db.customers.push({ id: 'cu3', name: 'Gamma Co', walletBalances: {}, walletBalance: 0, logs: [] });
@@ -100,5 +100,19 @@ if (variant === 'g') {
     part('a9_stk', 'bought bracket from stock', 1, 100, { source: 'STOCK', inventoryItemId: 'inA', status: 'RESERVED' })])]));
   db.orders.push(order('oa8', 'ORD-A8', 'Gamma Co', 'MANUFACTURING', [line('ia8', 'line A8', 1, 900, [
     part('a8_buy', 'bought bolt', 3, 100, { ...rec('PO-A8-1', 'inG', 3), ...S('supc') })])]));
+}
+// Section H ('h', round 1335, ERP-P1-LINE-LOWER-STOCK): the variant g data plus ORD-H1 (Gamma Co, MANUFACTURING, line ih1 3 x 1,000) with
+// own-stock part h_stk 'stock bolt' 6 x 50 RESERVED on stock row inH (10 in stock, 6 reserved); ORD-H2 (Gamma Co, MANUFACTURING, line
+// ih2 2 x 500) with own-stock part h2_stk 'stock nut' 4 x 50 RESERVED on stock row inH2 (10 in stock, 4 reserved); ORD-H3 (Gamma Co,
+// MANUFACTURING_COMPLETED, line ih3) as an older version left it: line quantity 1 although 2 units were made, part h3_stk 'stock pin'
+// 2 x 50 used whole (source CONSUMED) on stock row inH3 (5 in stock, 0 reserved).
+if (variant === 'h') {
+  db.inventory.push(inv('inH', 'SKU-H', 'stock bolt', 10, 6, 50), inv('inH2', 'SKU-H2', 'stock nut', 10, 4, 50), inv('inH3', 'SKU-H3', 'stock pin', 5, 0, 50));
+  db.orders.push(order('oh1', 'ORD-H1', 'Gamma Co', 'MANUFACTURING', [line('ih1', 'line H1', 3, 1000, [
+    part('h_stk', 'stock bolt', 6, 50, { source: 'STOCK', inventoryItemId: 'inH', status: 'RESERVED' })])]));
+  db.orders.push(order('oh2', 'ORD-H2', 'Gamma Co', 'MANUFACTURING', [line('ih2', 'line H2', 2, 500, [
+    part('h2_stk', 'stock nut', 4, 50, { source: 'STOCK', inventoryItemId: 'inH2', status: 'RESERVED' })])]));
+  db.orders.push(order('oh3', 'ORD-H3', 'Gamma Co', 'MANUFACTURING_COMPLETED', [line('ih3', 'line H3', 1, 900, [
+    part('h3_stk', 'stock pin', 2, 50, { source: 'CONSUMED', inventoryItemId: 'inH3', status: 'Manufactured', consumedQty: 2 })], { manufacturedQty: 2, status: 'Manufactured' })]));
 }
 fs.writeFileSync(dbPath, JSON.stringify(db, null, 1));
