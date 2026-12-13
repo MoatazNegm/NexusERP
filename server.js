@@ -47,11 +47,11 @@ import { registerAccountMoveGuards } from './shared/accountMovesRoutes.js'; // R
 import { registerCnpRoutes } from './shared/cnpRoutes.js'; // R47: CnP (Cost & Profit) accounts
 import { cnpOfEntry, cnpAccountList, normalizeCnpLines, cnpAutoOfRow, cnpAutoOfSupplierRecord, cnpAutoCopyOf, cnpValueAccountList, lockedKindsOf, kindOfValueId, DIMENSION_LABELS, correctedPartiesOf } from './shared/cnp.js'; // R47: reverse / correct carry the CnP; R48: automatic analysis tags
 import { poDueLE } from './shared/accountMoves.js'; // R47 A2: what a PO still owes (party entry order fill)
-import { ORDER_CANCEL_ROLES, ROLLBACK_TO_LOGGED_DENIED, rollbackToLoggedStateRefusal, rollbackToLoggedPoRefusal, poPartsDropRefusal, dupPartLinkRefusal, poPartTermsRefusal, allocPartClientRefusal, isRealStockAllocation, allocPartActionRefusal, rfpAwardStateRefusal, issuedPoPartsOf, idlessIssuedPoPairs, exemptFlagsKeepStored, EXEMPT_FLAG_FIELDS, poFieldsKeepStored, newPartsServerFields, addedPartServerFields, receiptFieldsRefusal, lineReceiptRefusal, droppedFieldsLogText, reallyDroppedCount, PO_OWNED_FIELDS, stockCopyHoldsPo, stockDupFree, stockDupText, stockDupPartRefusal, stockPartBaseOf, stockIdCopies, primaryStockCopy } from './shared/orderPermissions.js';
+import { ORDER_CANCEL_ROLES, ROLLBACK_TO_LOGGED_DENIED, rollbackToLoggedStateRefusal, rollbackToLoggedPoRefusal, poPartsDropRefusal, dupPartLinkRefusal, poPartTermsRefusal, allocPartClientRefusal, isRealStockAllocation, allocPartActionRefusal, rfpAwardStateRefusal, issuedPoPartsOf, consumedPoPartsOf, consumedPoQtyHeld, idlessIssuedPoPairs, exemptFlagsKeepStored, EXEMPT_FLAG_FIELDS, poFieldsKeepStored, newPartsServerFields, addedPartServerFields, receiptFieldsRefusal, lineReceiptRefusal, droppedFieldsLogText, reallyDroppedCount, PO_OWNED_FIELDS, stockCopyHoldsPo, stockDupFree, stockDupText, stockDupPartRefusal, stockPartBaseOf, stockIdCopies, primaryStockCopy } from './shared/orderPermissions.js';
 import { mergeBackgroundChanges } from './shared/backgroundMerge.js';
 import { AI_PROVIDERS, CLAUDE_MODELS, CLAUDE_MODEL_IDS, DEFAULT_CLAUDE_MODEL, AI_MODEL_NAME_RE, MAX_AI_MODELS, normalizeModelList, effectiveOpenAiModels, isOpenRouterUrl, modelListInputError } from './shared/aiModels.js';
 import { computeStockValue } from './shared/stockValue.js';
-import { ownRowAllocIndex, heldAwayQty } from './shared/allocHeld.js'; // ERP-ALLOC-DUPBLOCK: the PO a stock part keeps after allocations
+import { ownRowAllocIndex, heldAwayQty, poReleasedQty, settleReleasedRaise, poReleasedRaiseRefusal } from './shared/allocHeld.js'; // ERP-ALLOC-DUPBLOCK: the PO a stock part keeps after allocations
 import { safeMailError, mailSentWith } from './shared/mailError.js';
 import { computeCashBank, cashBankMovements, legacyVoidOrigin, legacyVoidGroups, isLegacyVoidReversal } from './shared/cashBank.js';
 import { accountMatches } from './shared/accountSearch.js';
@@ -63,7 +63,7 @@ import { olderRecordMarks } from './shared/reviewMark.js'; // R36 round 3k: the 
 import { orderRateProblem, floorCents as walletFloorCents } from './shared/walletView.js'; // crit A: the screen's rate rule and cent cut
 import { settingsSecretsWrapJson, prepareSettingsSave } from './shared/settingsSecrets.js'; // ERP-R37-SETTINGSLEAK
 import { UNASSIGNED_MONEY_ACCOUNT, UNASSIGNED_LABEL, moneyAccountsOf, findMoneyAccount, isMoneyAccountLabel, moneyAccountMovements, computeTreasuryReport, lowestBalanceFrom } from './shared/moneyAccounts.js'; // R36 B3
-import { countsAsReportCost } from './shared/reportCost.js';
+import { countsAsReportCost, isUnboughtComponent } from './shared/reportCost.js';
 import { orderCustomerKey, orderRefKey, duplicateOrderOf, whitespaceDuplicateOrderOf, duplicateOrderRefusal, CUSTOMER_REQUIRED, CUSTOMER_REQUIRED_AR, orderCustomerMissing } from './shared/orderInput.js'; // R38 B9
 import { computeReceivables, computePayables, orderPaidInLE, orderReceivableLE, closedContractCoverage, orderCommitmentGrossAP, orderWhtAmountAP, orderFxAP, figAP, compTaxPctAP, taxPctOrDefault, isSupplierPoPartAP } from './shared/arap.js';
 import { isInternalStockOrder, isInternalStockMoneyOrder, isRenamedStockOrder, orderPaymentsLE, isRealizedSale, ownLinesAreSales, paymentLE, blanketRootOf, callOffsOfBlanket, trimRef, resolveBlanketLink, blanketLinkRefusal, blanketLinkMap, isRejectedStatus, sameCustomerName } from './shared/orderMoney.js';
@@ -3649,6 +3649,10 @@ const tradingMirrorPoRefusal = (storedOrder, newItems, orders) => {
     if (String(storedOrder.status || '').trim().toUpperCase() === 'REJECTED') return null;
     const issued = new Map();
     issuedPoPartsOf(storedOrder, orders).forEach(c => { if (c.id !== undefined && c.id !== null && c.id !== '') issued.set(String(c.id), c); });
+    // v1.0001334 round 4 (ERP-CNEW2-CONSUMED-PO-EDIT, money): a consumed PO part (bought on a supplier PO, used up by production, still
+    // owed in the AP) is held the same way. Before: a line edit switching a manufacturing line to TRADING (or changing a TRADING line's
+    // quantity) mirrored the line quantity into it and the AP followed (Beta Metals 855 -> 513 / 1,881 / 2,565).
+    consumedPoPartsOf(storedOrder, orders).forEach(c => { if (c.id !== undefined && c.id !== null && c.id !== '' && !issued.has(String(c.id))) issued.set(String(c.id), c); });
     // Round 1324 (ERP-IDLESS-PO-PART): an issued PO part stored without an id is paired by PO number, description and place
     const idlPairs = idlessIssuedPoPairs(storedOrder, newItems, orders);
     if (!issued.size && !idlPairs.size) return null;
@@ -3724,7 +3728,12 @@ const alterLineQtyPlan = (order, item, newQty, orders) => {
     const comps = Array.isArray(item.components) ? item.components : [];
     const objs = comps.filter(compIsObj);
     const isAlloc = (c) => Boolean(c.allocatedFromStockOrderId) && isRealStockAllocation(order, c, orders);
-    const isPo = (c) => !isAlloc(c) && issuedPoPartsOf({ id: order.id, items: [{ components: [c] }] }, orders).length > 0;
+    // v1.0001334 round 5 (C-NEW-3, ERP-CNEW3-ALTERQTY-CONSUMED, money): a consumed PO part (bought on a supplier PO, used up by production,
+    // still owed: consumedPoPartsOf) is held as well. issuedPoPartsOf counts only source PROCUREMENT, so before, ORD-B2 line 1 -> 0 took its
+    // consumed part 2 -> 0 (Beta Metals payable 855 -> 171, the 2 used units back in stock) and ORD-A1 1 -> 0 its bracket still RECEIVED
+    // (Alpha Parts 1,482 -> 1,254). A released PO lot (poReleasedQty) still moves units from used to released (consumedPoQtyHeld false).
+    const isCons = (c) => !isAlloc(c) && consumedPoQtyHeld(order, c, orders);
+    const isPo = (c) => !isAlloc(c) && (issuedPoPartsOf({ id: order.id, items: [{ components: [c] }] }, orders).length > 0 || isCons(c));
     const isProt = (c) => isAlloc(c) || isPo(c);
     const num = (v) => Number(v) || 0;
     const ratio = currentQty > 0 ? newQty / currentQty : 1;
@@ -3769,8 +3778,8 @@ const alterLineQtyPlan = (order, item, newQty, orders) => {
     const ordNum = order.internalOrderNumber || order.customerReferenceNumber || order.id;
     const lineNo = (order.items || []).indexOf(item) + 1;
     const nm = (c) => String(c.description || c.id || 'part').slice(0, 60);
-    const who = (c) => isAlloc(c) ? `the stock allocation from stock order ${c.allocatedFromStockOrderRef || c.allocatedFromStockOrderId} (${nm(c)})` : `the part on PO ${c.poNumber || 'without number'} (${nm(c)}, ${c.status})`;
-    const whoAr = (c) => isAlloc(c) ? `التخصيص من أمر المخزون ${c.allocatedFromStockOrderRef || c.allocatedFromStockOrderId}` : `المكوّن على أمر الشراء ${c.poNumber || 'بدون رقم'}`;
+    const who = (c) => isAlloc(c) ? `the stock allocation from stock order ${c.allocatedFromStockOrderRef || c.allocatedFromStockOrderId} (${nm(c)})` : `the part on PO ${c.poNumber || 'without number'} (${nm(c)}, ${c.status}${isCons(c) ? ', used by production' : ''})`;
+    const whoAr = (c) => isAlloc(c) ? `التخصيص من أمر المخزون ${c.allocatedFromStockOrderRef || c.allocatedFromStockOrderId}` : `المكوّن على أمر الشراء ${c.poNumber || 'بدون رقم'}${isCons(c) ? ' (استخدمه الإنتاج)' : ''}`;
     const en = [], ar = [];
     moved.forEach(([c, t]) => { en.push(`${who(c)}: ${c.quantity} -> ${t}`); ar.push(`${whoAr(c)}: ${c.quantity} -> ${t}`); });
     failed.forEach(f => {
@@ -3779,16 +3788,18 @@ const alterLineQtyPlan = (order, item, newQty, orders) => {
         ar.push(f.up ? `${nm(f.group[0])}: ${f.T - f.G} وحدة إضافية وكل مكوّناته محجوزة (${prot.map(whoAr).join('، ')})` : `${nm(f.group[0])}: يلزم خفض ${f.G - f.T} وحدة والمكوّنات بدون أمر شراء أو تخصيص لا تحمل إلا ${f.freeQty} (الباقي محجوز: ${prot.map(whoAr).join('، ')})`);
     });
     const all = [...moved.map(m => m[0]), ...failed.flatMap(f => f.group.filter(isProt))];
-    const hasPo = all.some(isPo), hasAl = all.some(isAlloc);
+    const hasCo = all.some(isCons), hasPo = all.some(c => isPo(c) && !isCons(c)), hasAl = all.some(isAlloc);
     return { targets, refusal: {
         error: `Refused: in order ${ordNum} changing line ${lineNo} (${String(item.description || '').slice(0, 60)}) from ${getItemEffectiveQty(item)} to ${newQty} units would change ${en.slice(0, 4).join('; ')}.` +
             (hasPo ? ' The quantity of a part with an issued supplier PO changes only through the PO Extension & Amendment workflow (amend-po-extension), or by Cancel PO on that part (nothing received or paid) and a new award.' : '') +
             (hasAl ? ' A part taken from a stock order keeps its whole units until Remove on that part (remove-component) gives them back to the stock order.' : '') +
-            ' Do that first, then change the line quantity again; the parts without a PO or stock allocation follow the line in whole units. Nothing was changed.',
+            (hasCo ? ' A part bought on a supplier PO and used by production keeps its quantity: the supplier delivered it and the PO stays owed (AP, supplier ledger); only units production released to free stock move between used and released inside the PO lot.' : '') +
+            ((hasPo || hasAl) ? ' Do that first, then change the line quantity again;' : ' Lower the line by its other parts only;') + ' the parts without a PO or stock allocation follow the line in whole units. Nothing was changed.',
         errorAr: `مرفوض: في الطلب ${ordNum} تغيير كمية البند ${lineNo} من ${getItemEffectiveQty(item)} إلى ${newQty} وحدة سيغيّر ${ar.slice(0, 4).join('؛ ')}.` +
             (hasPo ? ' لا تتغير كمية مكوّن عليه أمر شراء مورد صادر إلا عبر مسار تمديد وتعديل أمر الشراء، أو بإلغاء أمر الشراء من المكوّن (دون استلام أو دفع) ثم ترسية جديدة.' : '') +
             (hasAl ? ' المكوّن المأخوذ من أمر مخزون يحتفظ بوحداته كاملة حتى يعيدها "حذف" على هذا المكوّن (remove-component) إلى أمر المخزون.' : '') +
-            ' نفّذ ذلك أولاً ثم غيّر كمية البند مرة أخرى؛ المكوّنات بدون أمر شراء أو تخصيص تتبع البند بوحدات كاملة. لم يتم تغيير أي شيء.'
+            (hasCo ? ' المكوّن المشترى بأمر شراء مورد والذي استخدمه الإنتاج يحتفظ بكميته: سلّمه المورد ويبقى أمر الشراء مستحقاً (الذمم الدائنة ودفتر المورد)؛ ولا تنتقل إلا الوحدات التي أعادها الإنتاج إلى المخزون الحر بين المستخدم والمعاد داخل كمية أمر الشراء.' : '') +
+            ((hasPo || hasAl) ? ' نفّذ ذلك أولاً ثم غيّر كمية البند مرة أخرى؛' : ' اخفض البند بمكوّناته الأخرى فقط؛') + ' المكوّنات بدون أمر شراء أو تخصيص تتبع البند بوحدات كاملة. لم يتم تغيير أي شيء.'
     } };
 };
 const capStoredPoKeys = (snap) => {
@@ -4577,6 +4588,23 @@ const drainStatusSanitize = (snapshot, order, item) => {
     });
 };
 
+// v1.0001334 (ERP-MFG-COMPLETE-UNBOUGHT-PARTS, money, ruling 6 and the AP rules): when production completes (MANUFACTURING_COMPLETED,
+// by register-manufacturing reaching the target or by 'finish-production') or trading lines move to the hub, the automatic step set
+// EVERY part to 'Manufactured', also parts that were never bought (NEW, PENDING_OFFER, RFP_SENT, AWARDED: no issued supplier PO) and
+// CANCELLED parts. 'Manufactured' is no longer an unbought status, so from then on the AP, the supplier ledger and statement, the supplier
+// payment PO list, the input VAT and the report cost counted them (a NEW 1 x 300 part became payable 342; a PENDING_OFFER part with no
+// supplier 114 to 'Unknown'). Now such a part keeps its status (shared/reportCost.js isUnboughtComponent, the same test as AP and the
+// report cost, or CANCELLED) and the order log names it once; bought and own-stock parts become 'Manufactured' as before. Stored parts an
+// older version already set to 'Manufactured' are not changed (a repair needs the user's decision; read-only report:
+// /home/erp/runners/fb3700/report-stale-manufactured.mjs).
+const keepsStatusAtCompletion = (comp) => isUnboughtComponent(comp) || String((comp && comp.status) || '').toUpperCase() === 'CANCELLED';
+const logPartsLeftUnmanufactured = (order, parts) => {
+    if (!parts.length) return;
+    const msg = `[AUTO] ${parts.length} part(s) with no issued supplier PO (not bought) or cancelled keep their status and are not marked Manufactured (no supplier payable, no cost): ${parts.map(c => `${c.description || c.componentNumber || c.id} (${c.status})`).join(', ')}`;
+    if (!Array.isArray(order.logs)) order.logs = [];
+    if (!order.logs.some(l => l && l.message === msg)) order.logs.push(createAuditLog(msg, order.status, 'System'));
+};
+
 const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipStatusEval = false, keepSnapshot = null) => {
     // ERP-COMPKEEP: the order as it was before this request (a separate copy); callers that pass the same object as
     // oldOrder give that copy as keepSnapshot instead.
@@ -4592,14 +4620,15 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
     // and a new award), which set the part themselves. Before: older data with line 3 and PO part 2 moved the part to 3 on a save without
     // changes, update-component {notes}, toggle-hold or record-payment; a request-supplied allocatedQty re-derived it. Stock orders keep
     // their allocation drain (their parts are the stock the allocations take from).
-    const storedIssuedPo = (compKeepBase && !isStockOrder(order)) ? new Map(issuedPoPartsOf(compKeepBase, db.orders || [])
+    // v1.0001334 round 4 (ERP-CNEW2-CONSUMED-PO-EDIT): a stored consumed PO part (consumedPoPartsOf) keeps its quantity the same way
+    const storedIssuedPo = (compKeepBase && !isStockOrder(order)) ? new Map([...issuedPoPartsOf(compKeepBase, db.orders || []), ...consumedPoPartsOf(compKeepBase, db.orders || [])]
         .filter(c => c.id !== undefined && c.id !== null && c.id !== '').map(c => [String(c.id), c])) : null;
     // Round 1324 (ERP-IDLESS-PO-PART): a stored issued PO part without an id (older or hand-made data) is kept as well; it is paired with
     // the part of this request that stands for it (idlessIssuedPoPairs: PO number and description, then place; stored values only)
     const storedIssuedIdless = (compKeepBase && !isStockOrder(order)) ? idlessIssuedPoPairs(compKeepBase, order.items, db.orders || []) : null;
     const storedIssuedPoOf = (comp) => (!compIsObj(comp) ? null : ((comp.id !== undefined && comp.id !== null && comp.id !== '')
         ? ((storedIssuedPo && storedIssuedPo.get(String(comp.id))) || null) : ((storedIssuedIdless && storedIssuedIdless.get(comp)) || null)));
-    const keepIssuedPoQty = (comp) => Boolean(storedIssuedPoOf(comp) && issuedPoPartsOf({ items: [{ components: [comp] }] }).length > 0);
+    const keepIssuedPoQty = (comp) => Boolean(storedIssuedPoOf(comp) && (issuedPoPartsOf({ items: [{ components: [comp] }] }).length > 0 || consumedPoPartsOf({ items: [{ components: [comp] }] }).length > 0));
     const keptOddQty = []; // v1.0001318 (ERP-PUT-QTY0): [line, stored odd quantity] put back at the end of this pass
     // v1.0001318 recheck: the same exact exemption as the refusal (computed before ids are given to new lines)
     const oddQtyExempt = ORDER_SAVE_KEEPS_ODD_QTY.has(order) && compKeepBase && Array.isArray(compKeepBase.items) && Array.isArray(order.items)
@@ -4957,12 +4986,14 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
                             order.status = OrderStatus.IN_PRODUCT_HUB;
 
                             // Mark trading items as manufactured and move to hub
+                            const tradingLeft = [];
                             tradingItems.forEach(item => {
                                 item.status = 'Manufactured';
                                 item.hubReceivedQty = getItemEffectiveQty(item);
                                 (item.components || []).forEach(comp => {
                                     if (!isPartObject(comp)) return; // ERP-NULL-PART (O1-money): a null part is skipped, stored as it is; v1.0001318 (ERP-TRADING-PLAINPART-400): a plain-value or list part too (a text part threw 400 "Cannot create property 'status' on string")
-                                    if (comp.status !== 'Manufactured') {
+                                    if (keepsStatusAtCompletion(comp)) { tradingLeft.push(comp); } // v1.0001334 (ERP-MFG-COMPLETE-UNBOUGHT-PARTS): not bought / cancelled keeps its status
+                                    else if (comp.status !== 'Manufactured') {
                                         comp.status = 'Manufactured';
                                         comp.statusUpdatedAt = new Date().toISOString();
                                     }
@@ -4983,6 +5014,7 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
                             });
 
                             order.logs.push(createAuditLog(`[AUTO] Trading items ready for delivery. Auto-transitioned to Ready for Invoicing`, order.status, 'System'));
+                            logPartsLeftUnmanufactured(order, tradingLeft);
                         }
                     }
                 } else if (statusDriver === 'outsourcing') {
@@ -5047,11 +5079,15 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
 
         // [AUTO] Manufacturing Complete Logic
         if (order.status === OrderStatus.MANUFACTURING_COMPLETED) {
+            const leftUnmanufactured = [];
             (order.items || []).forEach(item => {
                 item.status = 'Manufactured';
                 (item.components || []).forEach(comp => {
                     if (!isPartObject(comp)) return; // v1.0001318 (ERP-TRADING-PLAINPART-400 sweep): a null, plain-value or list part is skipped, stored as it is
-                    if (comp.status !== OrderStatus.MANUFACTURED) {
+                    // v1.0001334 (ERP-MFG-COMPLETE-UNBOUGHT-PARTS): a part never bought (no issued supplier PO) or CANCELLED keeps its status
+                    // (no AP, no supplier ledger, no input VAT, no report cost); the stock auto-consume below is unchanged
+                    if (keepsStatusAtCompletion(comp)) leftUnmanufactured.push(comp);
+                    else if (comp.status !== OrderStatus.MANUFACTURED) {
                         comp.status = 'Manufactured';
                         comp.statusUpdatedAt = new Date().toISOString();
                     }
@@ -5074,10 +5110,15 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
                     }
                 });
             });
+            logPartsLeftUnmanufactured(order, leftUnmanufactured);
         }
     }
 
     keptOddQty.forEach(([it, q]) => { if (it.quantity !== 1) return; if (q === undefined) delete it.quantity; else it.quantity = q; }); // v1.0001318 (ERP-PUT-QTY0): only where this pass left the 1 it set
+    // v1.0001334 round 2 (ERP-MFG-RELEASE-PO-AP-DROP, M2, money): a quantity raise of a part whose unused PO units production released
+    // takes them back out of poReleasedQty (from the stored value), on every route that runs this pass (order save, line edit / add /
+    // delete, update-component and every other dispatch action), so the AP never counts the same PO units twice (shared/allocHeld.js)
+    if (compKeepBase) settleReleasedRaise(compKeepBase, order);
     return order;
 };
 
@@ -6464,7 +6505,7 @@ const isKeptDeliveredPo = (comp) => Boolean(comp && comp.poNumber && (comp.keptO
 // gross value of a supplier PO component = what the supplier ledger commits for it (net x (1 + tax), quantity + quantity allocated away)
 const supplierPoGrossValue = (comp) => {
     const mul = 1 + ((comp.taxPercent !== undefined && comp.taxPercent !== null ? Number(comp.taxPercent) : 14) / 100);
-    return Math.round(((Number(comp.quantity) || 0) + (Number(comp.allocatedQty) || 0)) * (Number(comp.unitCost) || 0) * mul * 100) / 100;
+    return Math.round(((Number(comp.quantity) || 0) + (Number(comp.allocatedQty) || 0) + poReleasedQty(comp)) * (Number(comp.unitCost) || 0) * mul * 100) / 100; // v1.0001334: + units released after production
 };
 // R35 round 2 (validator 1 G2): every LATER change of a supplier payment's allocations (allocate, auto-cover of a later PO, release on a
 // cancel / reopen / PO revert, put back onto a kept PO) is recorded as a dated move on the payment (sp.allocationMoves). Metadata only:
@@ -7046,6 +7087,9 @@ const updateInCollection = (col) => (req, res) => {
         // v1.0001320 (ERP-UPDATECOMP-COSTQTY): quantity, unit cost, tax and supplier of an issued PO part stay as issued
         const trS = poPartTermsRefusal(oldItem, Array.isArray(req.body.items) ? req.body.items : [], db.orders || []);
         if (trS) return res.status(400).json(trS);
+        // v1.0001334 round 2 (ERP-MFG-RELEASE-PO-AP-DROP, M2): a released PO lot may come back up by its released units only
+        const rrS = poReleasedRaiseRefusal(oldItem, Array.isArray(req.body.items) ? req.body.items : []);
+        if (rrS) return res.status(400).json(rrS);
         // v1.0001320 (ERP-ALLOC-PART-REAWARD, ERP-ALLOC-RAISE-DRAIN): a stock-allocation part keeps status / PO / source; a raise only by what the stock part holds
         const alS = allocPartClientRefusal(oldItem, Array.isArray(req.body.items) ? req.body.items : [], db.orders || []);
         if (alS) return res.status(400).json(alS);
@@ -8746,6 +8790,7 @@ app.put('/api/v1/orders/:id/items/:itemId', (req, res) => {
       const dupL = dupPartLinkRefusal(order, nextItems); if (dupL) return res.status(400).json(dupL); // v1.0001319 (validator 1319 round 2)
       const sdL = stockDupPartRefusal(order, nextItems, isStockOrder(order)); if (sdL) return res.status(400).json(sdL); // Round 1325 (ERP-STOCK-DUPPART-ALLOC)
       const trL = poPartTermsRefusal(order, nextItems, db.orders || []); if (trL) return res.status(400).json(trL); // v1.0001320 (ERP-UPDATECOMP-COSTQTY)
+      const rrL = poReleasedRaiseRefusal(order, nextItems); if (rrL) return res.status(400).json(rrL); // v1.0001334 round 2 (M2): a released PO lot comes back up by its released units only
       const alL = allocPartClientRefusal(order, nextItems, db.orders || []); if (alL) return res.status(400).json(alL); // v1.0001320 (ERP-ALLOC-RAISE-DRAIN, ERP-ALLOC-PART-REAWARD)
       const miL = tradingMirrorPoRefusal(order, nextItems, db.orders || []); if (miL) return res.status(400).json(miL); } // v1.0001320 round 2 (ERP-UPDATECOMP-COSTQTY (a))
     const compKeepSnap = JSON.parse(JSON.stringify(order)); // ERP-COMPKEEP: the order before this request
@@ -10754,7 +10799,7 @@ const computeStatement = (db, kind, id, from, to, tzMin) => {
                 if (!comp || comp.supplierId !== sup.id) return;
                 if (!isSupplierPoPartAP(comp) || STMT_EXCLUDED_COMP.includes(comp.status)) return; // ERP-AP-CONSUMED-UNKNOWN: own stock used by production is no PO
                 const tax = compTaxPctAP(comp, 14); // odd-tax fix: unreadable percent = 0 (was NaN); missing and null 14 as before
-                const qty = figAP(comp.quantity) + figAP(comp.allocatedQty); // odd-tax fix: added as numbers, never joined as text
+                const qty = figAP(comp.quantity) + figAP(comp.allocatedQty) + poReleasedQty(comp); // odd-tax fix: added as numbers, never joined as text; v1.0001334 (ERP-MFG-RELEASE-PO-AP-DROP): + units released to stock after production
                 compIds.add(comp.id);
                 add(comp.procurementStartedAt || comp.statusUpdatedAt || o.orderDate || '', qty * figAP(comp.unitCost) * (1 + tax / 100),
                     `Supplier PO ${comp.poNumber || ''} - ${comp.description || comp.name || 'item'} (${qty} x ${figAP(comp.unitCost).toFixed(2)} + VAT ${tax}%) - order ${o.internalOrderNumber || o.id}`, comp.id, { kind: 'PO' });
@@ -11299,6 +11344,12 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
             (item.components || []).forEach(comp => {
                 if (comp == null) return; // ERP-NULL-PART (O1-money): a null part holds no received stock
                 if (specificCompId && comp.id !== specificCompId) return;
+                // v1.0001334 round 5 (C-NEW-4, ERP-CNEW4-REJECT-CONSUMED, money / stock): a consumed PO part (bought on a supplier PO, used up by
+                // production, still owed: consumedPoPartsOf) has no unit in stock and none reserved (reconcileInventory reserves nothing for a
+                // CONSUMED part; units production released went to free stock at the release). Nothing of it is released here: before, an order
+                // cancel (or the reopen after it) took its received quantity off the stock row's reservation a second time (another order's
+                // reserved units on the same row fell) and moved it to releasedToStockQty. Its receipt figures stay as they are.
+                if (consumedPoPartsOf({ id: order.id, items: [{ components: [comp] }] }, db.orders || []).length) return;
 
                 const receivedQty = Number(comp.receivedQty) || (['RECEIVED', 'STOCKED', 'RESERVED'].includes(comp.status) ? Number(comp.quantity) || 0 : 0);
                 // v1.0001217 (CX06): a received outsourced service (procurement part of an Outsourcing line) never entered the warehouse
@@ -11991,6 +12042,12 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 const rjReleased = releaseSupplierAllocationsOfOrder(db, order);
                 // CX16: a rejected order cannot be rejected again.
                 if (order.status === OrderStatus.REJECTED) throw new Error('Refused: order already rejected');
+                // v1.0001334 round 5 (C-NEW-4, ERP-CNEW4-REJECT-CONSUMED, money): the consumed PO parts (bought on a supplier PO, used up by
+                // production, still owed: consumedPoPartsOf), taken BEFORE the cancel changes anything. Each keeps its PO number, supplier,
+                // status and figures and is marked kept (keptOnOrderCancel), like a consumed part already 'Manufactured'. Before: a part
+                // consumed by hand before register-manufacturing was still RECEIVED / RESERVED / STOCKED, so the release below set it IN_STOCK
+                // and deleted its PO number and supplier (it is not source PROCUREMENT): ORD-A1 cancel, Alpha Parts payable 1,482 -> 1,254.
+                const rjConsumedPo = new Set(consumedPoPartsOf(order, db.orders || []));
                 const today = new Date().toISOString().split('T')[0];
                 const oldInternal = order.internalOrderNumber || '';
                 const oldCustRef = order.customerReferenceNumber || '';
@@ -12043,6 +12100,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 order.items.forEach(item => {
                     (item.components || []).forEach(comp => {
                         if (comp == null) return; // ERP-NULL-PART (O1-money)
+                        if (rjConsumedPo.has(comp)) return; // v1.0001334 round 5 (C-NEW-4): used by production, nothing to release, PO kept
                         if (['RESERVED', 'RECEIVED', 'STOCKED'].includes(comp.status)) {
                             if (!isStockOrder(order) || comp.source === 'STOCK') updateInventoryItem(db, comp, 'RELEASE', order);
                             comp.status = 'IN_STOCK'; // Or specific status indicating released
@@ -12059,6 +12117,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     if (comp != null && (comp.source === 'PROCUREMENT' || comp.source === 'CONSUMED') && comp.poNumber && (comp.supplierId || comp.supplierName)
                         && !['CANCELLED', 'NEW', 'PENDING_OFFER', 'RFP_SENT', 'AWARDED'].includes(String(comp.status || '').toUpperCase())
                         && ((deliveredBeforeCancel[comp.id] || 0) > 0 || comp.source === 'CONSUMED')) comp.keptOnOrderCancel = true;
+                    if (comp != null && rjConsumedPo.has(comp)) comp.keptOnOrderCancel = true; // v1.0001334 round 5 (C-NEW-4): also one stored without a supplier name
                 }));
                 reattachKeptSupplierAllocations(db, order, rjReleased);
                 // R23 (C17): money the customer paid on a cancelled order becomes credit in the customer GENERAL wallet.
@@ -12131,7 +12190,8 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 // not leave the order that way: before, any role (sales too) on WAITING_SUPPLIERS dropped the ORDERED part with no Cancel PO
                 // record and a rollback to Logged was then allowed. Refused (400 EN/AR, nothing changed); way out: Cancel PO on the part first.
                 if (!order.blanketOrder && (newType === 'TRADING' || oldType === 'TRADING')) {
-                    const sptHeld = issuedPoPartsOf({ ...order, items: [sptItem] }, db.orders || []);
+                    // v1.0001334 round 3 (C-NEW, money): + a part bought on a PO that production consumed (it keeps its PO number and is still owed)
+                    const sptHeld = [...issuedPoPartsOf({ ...order, items: [sptItem] }, db.orders || []), ...consumedPoPartsOf({ ...order, items: [sptItem] }, db.orders || [])];
                     if (sptHeld.length) {
                         const num = order.internalOrderNumber || order.customerReferenceNumber || order.id;
                         const list = sptHeld.slice(0, 3).map(c => `${c.poNumber || 'PO without number'} (${c.description || c.id}, ${c.status})`).join(', ');
@@ -12671,6 +12731,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     // v1.0001320 (ERP-UPDATECOMP-COSTQTY, money): quantity, unit cost, tax and supplier of an issued PO part stay as issued (PO Extension & Amendment)
                     const ucItems = order.items.map(it => (it && Array.isArray(it.components) && it.components.includes(ucComp) ? { ...it, components: it.components.map(c => (c === ucComp ? ucNext : c)) } : it));
                     const trU = poPartTermsRefusal(order, ucItems, db.orders || []); if (trU) return res.status(400).json(trU);
+                    const rrU = poReleasedRaiseRefusal(order, ucItems); if (rrU) return res.status(400).json(rrU); // v1.0001334 round 2 (M2): released PO units only
                     // v1.0001320 (ERP-ALLOC-RAISE-DRAIN, ERP-ALLOC-PART-REAWARD): a stock-allocation part keeps status / PO / source; a raise only by what the stock part holds
                     const alU = allocPartClientRefusal(order, ucItems, db.orders || []); if (alU) return res.status(400).json(alU); }
                 Object.assign(ucComp, payload.updates);
@@ -12989,6 +13050,16 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 if (!comp) throw new Error("Component not found");
                 // v1.0001320 round 2 (ERP-ALLOC-PART-REAWARD): never on a real stock-allocation part (its PO is the stock order's)
                 { const r = allocPartActionRefusal(order, [comp], 'Revert PO to award (revert-po)', db.orders || []); if (r) { const e = new Error(r.error); e.errorAr = r.errorAr; throw e; } }
+                // v1.0001334 round 4 (ERP-CNEW2-CONSUMED-PO-EDIT, money): a part bought on a supplier PO and consumed by production
+                // (consumedPoPartsOf) cannot go back to award: the supplier delivered and production used the units, so the PO stays owed.
+                // Before: revert-po on a RECEIVED consumed part answered 200, cleared its PO number and received units and Alpha Parts payable
+                // fell 1,482 -> 1,254 (228 owed lost).
+                if (consumedPoPartsOf({ ...order, items: [{ components: [comp] }] }, db.orders || []).length) {
+                    const num = order.internalOrderNumber || order.customerReferenceNumber || order.id;
+                    const e = new Error(`Refused: Revert PO to award (revert-po) on order ${num} cannot act on ${comp.description || comp.id} (id ${comp.id}, PO ${comp.poNumber}): production consumed this part, so the supplier PO stays owed. A part already used cannot go back to award.`);
+                    e.errorAr = `مرفوض: لا يمكن إرجاع أمر الشراء ${comp.poNumber} للمكوّن ${comp.id} في الطلب ${num} إلى الترسية: استهلك الإنتاج هذا المكوّن، فيبقى أمر الشراء مستحقاً للمورد.`;
+                    throw e;
+                }
                 if (!['ORDERED', 'WAITING_CONTRACT_START', 'RUNNING_CONTRACT', 'RECEIVED', 'STOCKED', 'RESERVED'].includes(comp.status)) {
                     throw new Error("Component is not in a PO or received status");
                 }
@@ -14223,6 +14294,11 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                             if (releasedHere) {
                                 // R31 (2026-10-22): order cost is everything dedicated to the order, consumed or reserved in stock for the same PO
                                 if (!comp.costBasisQty) comp.costBasisQty = allocated;
+                                // v1.0001334 (ERP-MFG-RELEASE-PO-AP-DROP, money): the quantity goes down to what was consumed (stock reservation and
+                                // consumption as before), but a part bought on a supplier PO keeps its whole PO: the released units are recorded in
+                                // poReleasedQty, which the AP, the supplier ledger and statement and the supplier payment PO list add back
+                                // (shared/allocHeld.js). Before, PO-6-1 delivered 4 x 250 with 2 used: AP and supplier ledger fell from 1,140 to 570.
+                                if (comp.source === 'PROCUREMENT') comp.poReleasedQty = Number(((Number(comp.poReleasedQty) || 0) + remaining).toFixed(3));
                                 comp.quantity = consumed;
                                 order.logs.push(createAuditLog(`[Factory] Released ${remaining.toFixed(2)} units of ${comp.description} back to stock.`, order.status, user));
                             }
@@ -17072,7 +17148,8 @@ app.get('/api/v1/supplier-ledger/:supplierId', (req, res) => {
                         const ledgerTaxMul = 1 + (compTaxPctAP(comp, 14) / 100);
                         const grossUnitCost = figAP(comp.unitCost) * ledgerTaxMul;
                         // The quantity allocated away to another order is still owed to / received from the supplier.
-                        const ledgerQty = figAP(comp.quantity) + figAP(comp.allocatedQty);
+                        // v1.0001334 (ERP-MFG-RELEASE-PO-AP-DROP): and the units production did not use and released to free stock (poReleasedQty)
+                        const ledgerQty = figAP(comp.quantity) + figAP(comp.allocatedQty) + poReleasedQty(comp);
                         const totalCost = ledgerQty * grossUnitCost;
                         const receivedQty = figAP(comp.receivedQty) + figAP(comp.releasedToStockQty);
                         const deliveredValue = (comp.receivedValueNet !== undefined && comp.receivedValueNet !== null) ? figAP(comp.receivedValueNet) * ledgerTaxMul : receivedQty * grossUnitCost;

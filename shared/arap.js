@@ -8,6 +8,7 @@
 //      its cancel kept because the supplier delivered on them (v1.0001218).
 
 import { isInternalStockOrder, orderFxRate, orderPaymentsLE, blanketRootOf, isClosedBlanketRoot, callOffsOfBlanket, sameCustomerName } from './orderMoney.js';
+import { poReleasedQty } from './allocHeld.js'; // v1.0001334 (ERP-MFG-RELEASE-PO-AP-DROP)
 
 const REJECTED = 'REJECTED';
 const r2w = x => Math.round((Number(x) + Number.EPSILON) * 100) / 100;
@@ -239,7 +240,7 @@ export const keptDeliveredPoCostByOrder = (orders = []) => {
         comps.forEach(comp => {
             if (!isSupplierPoPartAP(comp) || ['CANCELLED', 'NEW', 'PENDING_OFFER', 'RFP_SENT', 'AWARDED'].includes(comp.status)) return;
             const mul = 1 + (compTaxPctAP(comp, 14) / 100); // odd-tax fix: an unreadable percent or figure counts 0 (was NaN / joined text)
-            v += (figAP(comp.quantity) + figAP(comp.allocatedQty)) * figAP(comp.unitCost) * mul;
+            v += (figAP(comp.quantity) + figAP(comp.allocatedQty) + poReleasedQty(comp)) * figAP(comp.unitCost) * mul; // v1.0001334: + units released after production
         });
         if (v > 0.004) out.set(o.id, r2w(v));
     });
@@ -269,7 +270,7 @@ export const computePayables = (db) => {
             // ERP-AP-CONSUMED-UNKNOWN (v1.0001333): a consumed part counts only when it was bought on a supplier PO (isSupplierPoPartAP)
             if (!comp || !isSupplierPoPartAP(comp) || ['CANCELLED', 'NEW', 'PENDING_OFFER', 'RFP_SENT', 'AWARDED'].includes(comp.status)) return;
             const mul = 1 + (compTaxPctAP(comp, 14) / 100); // odd-tax fix: an unreadable percent or figure counts 0, so one odd row no longer makes the AP total NaN (dashboard 0.00)
-            const committed = (figAP(comp.quantity) + figAP(comp.allocatedQty)) * figAP(comp.unitCost) * mul;
+            const committed = (figAP(comp.quantity) + figAP(comp.allocatedQty) + poReleasedQty(comp)) * figAP(comp.unitCost) * mul; // v1.0001334 (ERP-MFG-RELEASE-PO-AP-DROP): + units released to stock after production, still owed
             const k = comp.supplierId || comp.supplierName || '';
             if (!byOrderSupplier.has(k)) byOrderSupplier.set(k, { supplierId: comp.supplierId, supplierName: comp.supplierId ? supName(comp.supplierId) : (comp.supplierName || 'Unknown'), committed: 0, paid: 0 });
             const e = byOrderSupplier.get(k); e.committed += committed; e.paid += Math.min(committed, allocPerComp[comp.id] || 0);

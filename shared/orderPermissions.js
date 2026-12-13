@@ -2,6 +2,8 @@
 // Rolling an order back to LOGGED (Rollback to Logged; reopen of a cancelled order) is allowed only for the roles that
 // may cancel the order: the reject-order roles below, plus admin and management (who may do every gated order action).
 import { blanketRootOf } from './orderMoney.js';
+import { isSupplierPoPartAP } from './arap.js'; // v1.0001334 round 4 (C-NEW-2): the consumed PO part test is the AP's own test
+import { isTakenFromStockEntry } from './allocHeld.js'; // v1.0001334 round 4 (C-NEW-2): the PO lot of a released part
 export const ORDER_CANCEL_ROLES = ['order_management', 'planning', 'sales', 'finance'];
 export const ROLLBACK_TO_LOGGED_DENIED = 'no permission to roll the order back to Logged; only the roles that may cancel the order may do it (order management, planning, sales, finance, management, admin)';
 export const canCancelOrder = (roles) => {
@@ -76,9 +78,35 @@ export const issuedPoPartsOf = (order, orders) => {
     });
     return out;
 };
+// v1.0001334 round 3 (C-NEW, money): a part bought on a supplier PO that production used up has source CONSUMED and keeps its PO number;
+// the AP, the supplier ledger and statement still count it as owed (shared/arap.js isSupplierPoPartAP: CONSUMED with a PO number, not
+// CANCELLED / NEW / PENDING_OFFER / RFP_SENT / AWARDED). issuedPoPartsOf counts only source PROCUREMENT (its quantity rules depend on
+// that and stay as they are), so such a part was not protected: remove-component, line delete, order save or line edit without it, and
+// set-production-type / rollback to Logged (which clear the parts) answered 200, the part was gone and its payable with it (fb3710 made-up
+// data: ORD-B1 PO-B1-1 4 x 250 unpaid, 2 consumed, 2 released: Alpha Parts payable 1,482 -> 342, the supplier ledger row gone). This
+// lists those parts for the 'it would be removed' check ONLY (poPartsDropRefusal), set-production-type and the rollback lock. A real
+// stock allocation is excepted as in issuedPoPartsOf (Remove gives its units back to the stock order, which keeps the PO). An own-stock
+// part consumed by production has no PO number and stays removable as before.
+const NOT_OWED_STATUSES = ['CANCELLED', 'NEW', 'PENDING_OFFER', 'RFP_SENT', 'AWARDED'];
+// v1.0001334 round 4 (validator edge case): the test is now exactly the AP's (shared/arap.js isSupplierPoPartAP and its status filter):
+// source 'CONSUMED' as stored, any PO number, status not one of the five as stored. Before, the guard ignored case and trimmed spaces
+// while the AP did not, so a PO number of spaces or a lower-case 'cancelled' status counted as owed in the AP but was not protected
+// (and a lower-case 'consumed' part, which the AP does not count, was locked).
+export const isOwedConsumedPoPart = (c) => isObjPart(c) && c.source === 'CONSUMED' && isSupplierPoPartAP(c) && !NOT_OWED_STATUSES.includes(c.status);
+export const consumedPoPartsOf = (order, orders) => {
+    const out = [];
+    (order && Array.isArray(order.items) ? order.items : []).forEach(it => {
+        (it && Array.isArray(it.components) ? it.components : []).forEach(c => {
+            if (!isOwedConsumedPoPart(c)) return;
+            if (c.allocatedFromStockOrderId && isRealStockAllocation(order, c, orders)) return;
+            out.push(c);
+        });
+    });
+    return out;
+};
 export const rollbackToLoggedPoRefusal = (order, orders) => {
     if (!order || canonStatus(order.status) === 'REJECTED') return null;
-    const parts = issuedPoPartsOf(order, orders);
+    const parts = [...issuedPoPartsOf(order, orders), ...consumedPoPartsOf(order, orders)]; // v1.0001334 round 3 (C-NEW): + consumed PO parts
     if (!parts.length) return null;
     const num = order.internalOrderNumber || order.customerReferenceNumber || order.id;
     const n = parts.length, many = n > 1;
@@ -112,6 +140,20 @@ const poPartChangeWhy = (p, c) => {
     if (!p.allocatedFromStockOrderId && c.allocatedFromStockOrderId) return { en: 'it was marked as a stock allocation', ar: 'عُلّم كتخصيص من المخزون' };
     return null;
 };
+// v1.0001334 round 4 (C-NEW-2, money): the same fields of a consumed PO part (consumedPoPartsOf: bought on a supplier PO, used up by
+// production, still owed in the AP, the supplier ledger and statement) stay as stored. Source and PO number are compared exactly as
+// stored (the AP reads them so: a part sent back as 'consumed' or with another PO number text would leave the AP); a status may move
+// forward but not back to empty, NEW, PENDING_OFFER, RFP_SENT, AWARDED or CANCELLED (a status sent back unchanged always passes, also an
+// older record without a status). Description, notes, dates and other fields stay editable.
+const consumedPartChangeWhy = (p, c) => {
+    if (String(c.source ?? '') !== String(p.source ?? '')) return { en: 'its source changed', ar: 'تغيّر مصدره', stale: true };
+    if (String(c.poNumber ?? '') !== String(p.poNumber ?? '')) return { en: 'its PO number changed', ar: 'تغيّر رقم أمر الشراء' };
+    if (p.sendPoId !== undefined && p.sendPoId !== null && p.sendPoId !== '' && String(c.sendPoId ?? '') !== String(p.sendPoId)) return { en: 'its PO group changed', ar: 'تغيّرت مجموعة أمر الشراء' };
+    const st = canonStatus(c.status);
+    if (String(c.status ?? '') !== String(p.status ?? '') && PRE_PO_STATUSES.includes(st)) return { en: `its status set back to ${st || 'empty'}`, ar: 'أُعيدت حالته إلى ما قبل أمر الشراء', stale: true };
+    if (!p.allocatedFromStockOrderId && c.allocatedFromStockOrderId) return { en: 'it was marked as a stock allocation', ar: 'عُلّم كتخصيص من المخزون' };
+    return null;
+};
 // validator 1319 round 3 (must-fix): older order data can hold one part id twice in a line, e.g. [P AWARDED, Q, P ORDERED on SPO-PD]
 // (no stock link) or the shape the old copy hole left [XL AWARDED linked, PL, XL ORDERED on the stock PO]. Matching each issued PO part to
 // the FIRST request part of its id paired the PO part with the copy without a PO, so an unchanged save, a line rename or update-component
@@ -136,10 +178,13 @@ const partPlaces = (items) => { // part object -> { lk: line key, n: n-th copy o
     return m;
 };
 // v1.0001320 (ERP-UPDATECOMP-COSTQTY): the matching below is shared by poPartsDropRefusal and poPartTermsRefusal (one pairing rule).
-const matchIssuedPoParts = (storedOrder, newItems, orders) => {
+// v1.0001334 round 3 (C-NEW): opts.withConsumed (poPartsDropRefusal; round 4 also poPartTermsRefusal) also pairs the consumed PO parts (consumedPoPartsOf), AFTER every
+// issued PO part has been paired and from the request parts left over, so the pairing of the issued parts is exactly as before.
+const matchIssuedPoParts = (storedOrder, newItems, orders, opts = {}) => {
     if (!storedOrder || canonStatus(storedOrder.status) === 'REJECTED') return null;
     const issued = issuedPoPartsOf(storedOrder, orders);
-    if (!issued.length) return null;
+    const consumed = opts.withConsumed ? consumedPoPartsOf(storedOrder, orders).filter(c => !issued.includes(c)) : [];
+    if (!issued.length && !consumed.length) return null;
     const sent = [];
     (Array.isArray(newItems) ? newItems : []).forEach(it => {
         if (it && typeof it === 'object' && Array.isArray(it.components)) it.components.forEach(c => { if (isObjPart(c)) sent.push(c); });
@@ -152,27 +197,31 @@ const matchIssuedPoParts = (storedOrder, newItems, orders) => {
     const samePo = (p, c) => String(c.poNumber ?? '') === String(p.poNumber ?? '');
     const used = new Set();
     const match = new Map(); // issued part -> index in sent
-    const pass = (test) => issued.forEach(p => {
-        if (match.has(p)) return;
-        const k = sent.findIndex((c, i) => !used.has(i) && test(p, c));
-        if (k >= 0) { used.add(k); match.set(p, k); }
-    });
     const sameId = (p, c) => { const pk = partIdKey(p); return !!pk && partIdKey(c) === pk; };
     const hasPo = (p) => String(p.poNumber ?? '') !== '';
-    // (1) same id and same PO number: same line first, then any line; a part without an id: same PO number and description
-    pass((p, c) => sameId(p, c) && hasPo(p) && samePo(p, c) && (sentPl.get(c) || {}).lk === (storedPl.get(p) || {}).lk);
-    pass((p, c) => sameId(p, c) && hasPo(p) && samePo(p, c));
-    pass((p, c) => !partIdKey(p) && !partIdKey(c) && samePo(p, c) && String(c.description ?? '') === String(p.description ?? ''));
-    // (2) same id at the same place; (3) any other part of that id, a part holding a PO number first
-    pass((p, c) => { const a = sentPl.get(c), b = storedPl.get(p); return sameId(p, c) && !!a && !!b && a.lk === b.lk && a.n === b.n; });
-    pass((p, c) => sameId(p, c) && String(c.poNumber ?? '') !== '');
-    pass((p, c) => sameId(p, c));
-    return { issued, sent, match, storedIdCount, sentIdCount, hasPo };
+    const pairAll = (list) => {
+        const pass = (test) => list.forEach(p => {
+            if (match.has(p)) return;
+            const k = sent.findIndex((c, i) => !used.has(i) && test(p, c));
+            if (k >= 0) { used.add(k); match.set(p, k); }
+        });
+        // (1) same id and same PO number: same line first, then any line; a part without an id: same PO number and description
+        pass((p, c) => sameId(p, c) && hasPo(p) && samePo(p, c) && (sentPl.get(c) || {}).lk === (storedPl.get(p) || {}).lk);
+        pass((p, c) => sameId(p, c) && hasPo(p) && samePo(p, c));
+        pass((p, c) => !partIdKey(p) && !partIdKey(c) && samePo(p, c) && String(c.description ?? '') === String(p.description ?? ''));
+        // (2) same id at the same place; (3) any other part of that id, a part holding a PO number first
+        pass((p, c) => { const a = sentPl.get(c), b = storedPl.get(p); return sameId(p, c) && !!a && !!b && a.lk === b.lk && a.n === b.n; });
+        pass((p, c) => sameId(p, c) && String(c.poNumber ?? '') !== '');
+        pass((p, c) => sameId(p, c));
+    };
+    pairAll(issued);
+    pairAll(consumed);
+    return { issued, consumed, sent, match, storedIdCount, sentIdCount, hasPo };
 };
 export const poPartsDropRefusal = (storedOrder, newItems, orders) => {
-    const m = matchIssuedPoParts(storedOrder, newItems, orders);
+    const m = matchIssuedPoParts(storedOrder, newItems, orders, { withConsumed: true });
     if (!m) return null;
-    const { issued, sent, match, storedIdCount, sentIdCount, hasPo } = m;
+    const { issued, consumed, sent, match, storedIdCount, sentIdCount, hasPo } = m;
     const bad = [];
     issued.forEach(p => {
         const removed = { en: 'it would be removed', ar: 'سيُحذف' };
@@ -182,6 +231,21 @@ export const poPartsDropRefusal = (storedOrder, newItems, orders) => {
         if (!why) return;
         // a copy of the id without a PO number took the place of the PO copy while the request holds fewer copies of the id than stored:
         // the PO copy was left out
+        const pk = partIdKey(p);
+        if (pk && hasPo(p) && !hasPo(c) && (sentIdCount.get(pk) || 0) < (storedIdCount.get(pk) || 0)) { bad.push({ p, why: removed }); return; }
+        bad.push({ p, why });
+    });
+    // v1.0001334 round 3 (C-NEW): a consumed PO part is checked for the 'it would be removed' case only (left out, or its PO copy replaced
+    // by a copy without a PO while the request holds fewer copies of its id); its other fields follow the existing rules of each route
+    // v1.0001334 round 4 (C-NEW-2): and, like an issued PO part (poPartChangeWhy), its PO number, PO group, status, source and stock link
+    // stay as stored (consumedPartChangeWhy). Before, update-component / order save / line edit with {poNumber: ''}, {status: 'CANCELLED'}
+    // or {source: 'STOCK'} answered 200 and the part left the AP (Beta Metals 855 -> 171).
+    consumed.forEach(p => {
+        const removed = { en: 'it would be removed', ar: 'سيُحذف' };
+        if (!match.has(p)) { bad.push({ p, why: removed }); return; }
+        const c = sent[match.get(p)];
+        const why = consumedPartChangeWhy(p, c);
+        if (!why) return;
         const pk = partIdKey(p);
         if (pk && hasPo(p) && !hasPo(c) && (sentIdCount.get(pk) || 0) < (storedIdCount.get(pk) || 0)) { bad.push({ p, why: removed }); return; }
         bad.push({ p, why });
@@ -247,7 +311,10 @@ export const idlessIssuedPoPairs = (storedOrder, newItems, orders) => {
 // without id: among the parts without id) that repeats most of its stored fields (ties: same place, then the first); (3) a stored part with
 // an id not found in its own line (a part moved to another line): the best such sent part not yet paired, on any line. Every sent entry
 // not paired (a duplicate, a copy in the wrong line, a new one) gets none of the five fields. Mutates newItems.
-export const EXEMPT_FLAG_FIELDS = ['allocatedQty', 'isExtension', 'forStock', 'originalQuantity', 'splitFromExtensionPo'];
+// v1.0001334 (ERP-MFG-RELEASE-PO-AP-DROP): poReleasedQty (units of a supplier PO part released to free stock after production, still owed
+// to the supplier; written only by register-manufacturing with confirmRelease) is server-owned the same way: a client write keeps the
+// stored value, a new part or a copy gets none, add-component / update-component / the line edit drop a sent one.
+export const EXEMPT_FLAG_FIELDS = ['allocatedQty', 'isExtension', 'forStock', 'originalQuantity', 'splitFromExtensionPo', 'poReleasedQty'];
 const ownPF = (o, f) => Object.prototype.hasOwnProperty.call(o, f);
 // The pairing of the sent lines / parts to the stored ones described above; skip: the fields the score leaves out. Returns
 // { sentLines, lineOf: Map(sent line -> stored line), partOf: Map(sent part -> stored part), entries }.
@@ -648,14 +715,46 @@ const sameTerm = (a, b) => {
     return JSON.stringify(a) === JSON.stringify(b);
 };
 const showV = (v) => (emptyV(v) ? 'empty' : (typeof v === 'object' ? JSON.stringify(v) : String(v))).slice(0, 40);
+// v1.0001334 round 4 (C-NEW-2, money): the same terms of a consumed PO part (consumedPoPartsOf) stay as stored. Before: update-component
+// {unitCost: 0} answered 200 (Alpha Parts payable 1,482 -> 342), {quantity: 1} on a part used whole (855 -> 513), {supplierId: 'supa'}
+// moved the debt to another supplier. Its QUANTITY follows the PO lot instead: a part whose unused units production released
+// (poReleasedQty, shared/allocHeld.js) may move units between used and released (quantity + released units stay the PO lot; a raise
+// above the lot is refused by poReleasedRaiseRefusal with its own text); any other change of its quantity (a part used whole, a part
+// without id or not the one the released-units rule follows, a value that is not a number of 0 or more) is refused here.
+const firstOfId = (items) => { const m = new Map(); (Array.isArray(items) ? items : []).forEach(it => (it && Array.isArray(it.components) ? it.components : []).forEach(c => { const k = isObjPart(c) && partIdKey(c); if (k && !m.has(k)) m.set(k, c); })); return m; };
+const releasedLotMove = (p, c, first) => {
+    if (!Object.prototype.hasOwnProperty.call(p, 'poReleasedQty') || isTakenFromStockEntry(p) || p.source === 'STOCK') return false; // never released
+    const pk = partIdKey(p);
+    if (!pk || partIdKey(c) !== pk || first.get(pk) !== p) return false; // the released-units rule (settleReleasedRaise) follows the first part of the id
+    const q = (typeof c.quantity === 'number' || (typeof c.quantity === 'string' && c.quantity.trim() !== '')) ? Number(c.quantity) : NaN;
+    return Number.isFinite(q) && q >= 0 && Number.isFinite(Number(p.quantity));
+};
+// v1.0001334 round 5 (C-NEW-3, money): the same quantity rule for a route that sets a part's quantity itself (alter-line-item-qty,
+// server.js alterLineQtyPlan). True when the STORED part c of the STORED order is a consumed PO part (consumedPoPartsOf: bought on a
+// supplier PO, used up by production, still owed) whose quantity must stay as it is: a part used whole, or a part that is not the one
+// the released-units rule follows. False for every other part, and for a released PO lot (poReleasedQty stored, the first part of its
+// id), whose lowering moves units from used to released inside the lot (settleReleasedRaise), so the payable stays.
+export const consumedPoQtyHeld = (order, c, orders) => {
+    if (!consumedPoPartsOf({ id: order && order.id, items: [{ components: [c] }] }, orders).length) return false;
+    if (!Object.prototype.hasOwnProperty.call(c, 'poReleasedQty') || isTakenFromStockEntry(c) || c.source === 'STOCK') return true;
+    const k = partIdKey(c);
+    return !k || firstOfId(order && order.items).get(k) !== c;
+};
 export const poPartTermsRefusal = (storedOrder, newItems, orders) => {
-    const m = matchIssuedPoParts(storedOrder, newItems, orders);
+    const m = matchIssuedPoParts(storedOrder, newItems, orders, { withConsumed: true });
     if (!m) return null;
     const bad = [];
     m.issued.forEach(p => {
         if (!m.match.has(p)) return; // a dropped part is poPartsDropRefusal's case
         const c = m.sent[m.match.get(p)];
         const ch = PO_TERM_FIELDS.filter(([f]) => !sameTerm(p[f], c[f]));
+        if (ch.length) bad.push({ p, ch: ch.map(([f, en, ar]) => ({ en: `${en} ${showV(p[f])} -> ${showV(c[f])}`, ar })) });
+    });
+    const first = m.consumed.length ? firstOfId(storedOrder.items) : null;
+    m.consumed.forEach(p => {
+        if (!m.match.has(p)) return;
+        const c = m.sent[m.match.get(p)];
+        const ch = PO_TERM_FIELDS.filter(([f]) => !sameTerm(p[f], c[f]) && !(f === 'quantity' && releasedLotMove(p, c, first)));
         if (ch.length) bad.push({ p, ch: ch.map(([f, en, ar]) => ({ en: `${en} ${showV(p[f])} -> ${showV(c[f])}`, ar })) });
     });
     if (!bad.length) return null;

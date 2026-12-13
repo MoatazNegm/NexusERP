@@ -7,6 +7,7 @@ export declare function rollbackToLoggedStateRefusal(order: any, orders?: readon
 export declare function canRollbackToLoggedState(order: any, orders?: readonly any[] | null): boolean;
 export declare function isRealStockAllocation(order: any, part: any, orders?: readonly any[] | null): boolean;
 export declare function issuedPoPartsOf(order: any, orders?: readonly any[] | null): any[];
+export declare function consumedPoPartsOf(order: any, orders?: readonly any[] | null): any[];
 export declare function rollbackToLoggedPoRefusal(order: any, orders?: readonly any[] | null): { error: string; errorAr: string } | null;
 export declare function poPartsDropRefusal(storedOrder: any, newItems: any, orders?: readonly any[] | null): { error: string; errorAr: string } | null;
 export declare function stockPartBaseOf(item: any, part: any): number;
