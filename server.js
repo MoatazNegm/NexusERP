@@ -11344,6 +11344,12 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
             (item.components || []).forEach(comp => {
                 if (comp == null) return; // ERP-NULL-PART (O1-money): a null part holds no received stock
                 if (specificCompId && comp.id !== specificCompId) return;
+                // v1.0001334 round 5 (C-NEW-4, ERP-CNEW4-REJECT-CONSUMED, money / stock): a consumed PO part (bought on a supplier PO, used up by
+                // production, still owed: consumedPoPartsOf) has no unit in stock and none reserved (reconcileInventory reserves nothing for a
+                // CONSUMED part; units production released went to free stock at the release). Nothing of it is released here: before, an order
+                // cancel (or the reopen after it) took its received quantity off the stock row's reservation a second time (another order's
+                // reserved units on the same row fell) and moved it to releasedToStockQty. Its receipt figures stay as they are.
+                if (consumedPoPartsOf({ id: order.id, items: [{ components: [comp] }] }, db.orders || []).length) return;
 
                 const receivedQty = Number(comp.receivedQty) || (['RECEIVED', 'STOCKED', 'RESERVED'].includes(comp.status) ? Number(comp.quantity) || 0 : 0);
                 // v1.0001217 (CX06): a received outsourced service (procurement part of an Outsourcing line) never entered the warehouse
@@ -12036,6 +12042,12 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 const rjReleased = releaseSupplierAllocationsOfOrder(db, order);
                 // CX16: a rejected order cannot be rejected again.
                 if (order.status === OrderStatus.REJECTED) throw new Error('Refused: order already rejected');
+                // v1.0001334 round 5 (C-NEW-4, ERP-CNEW4-REJECT-CONSUMED, money): the consumed PO parts (bought on a supplier PO, used up by
+                // production, still owed: consumedPoPartsOf), taken BEFORE the cancel changes anything. Each keeps its PO number, supplier,
+                // status and figures and is marked kept (keptOnOrderCancel), like a consumed part already 'Manufactured'. Before: a part
+                // consumed by hand before register-manufacturing was still RECEIVED / RESERVED / STOCKED, so the release below set it IN_STOCK
+                // and deleted its PO number and supplier (it is not source PROCUREMENT): ORD-A1 cancel, Alpha Parts payable 1,482 -> 1,254.
+                const rjConsumedPo = new Set(consumedPoPartsOf(order, db.orders || []));
                 const today = new Date().toISOString().split('T')[0];
                 const oldInternal = order.internalOrderNumber || '';
                 const oldCustRef = order.customerReferenceNumber || '';
@@ -12088,6 +12100,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 order.items.forEach(item => {
                     (item.components || []).forEach(comp => {
                         if (comp == null) return; // ERP-NULL-PART (O1-money)
+                        if (rjConsumedPo.has(comp)) return; // v1.0001334 round 5 (C-NEW-4): used by production, nothing to release, PO kept
                         if (['RESERVED', 'RECEIVED', 'STOCKED'].includes(comp.status)) {
                             if (!isStockOrder(order) || comp.source === 'STOCK') updateInventoryItem(db, comp, 'RELEASE', order);
                             comp.status = 'IN_STOCK'; // Or specific status indicating released
@@ -12104,6 +12117,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     if (comp != null && (comp.source === 'PROCUREMENT' || comp.source === 'CONSUMED') && comp.poNumber && (comp.supplierId || comp.supplierName)
                         && !['CANCELLED', 'NEW', 'PENDING_OFFER', 'RFP_SENT', 'AWARDED'].includes(String(comp.status || '').toUpperCase())
                         && ((deliveredBeforeCancel[comp.id] || 0) > 0 || comp.source === 'CONSUMED')) comp.keptOnOrderCancel = true;
+                    if (comp != null && rjConsumedPo.has(comp)) comp.keptOnOrderCancel = true; // v1.0001334 round 5 (C-NEW-4): also one stored without a supplier name
                 }));
                 reattachKeptSupplierAllocations(db, order, rjReleased);
                 // R23 (C17): money the customer paid on a cancelled order becomes credit in the customer GENERAL wallet.
