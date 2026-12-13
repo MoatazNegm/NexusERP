@@ -47,7 +47,7 @@ import { registerAccountMoveGuards } from './shared/accountMovesRoutes.js'; // R
 import { registerCnpRoutes } from './shared/cnpRoutes.js'; // R47: CnP (Cost & Profit) accounts
 import { cnpOfEntry, cnpAccountList, normalizeCnpLines, cnpAutoOfRow, cnpAutoOfSupplierRecord, cnpAutoCopyOf, cnpValueAccountList, lockedKindsOf, kindOfValueId, DIMENSION_LABELS, correctedPartiesOf } from './shared/cnp.js'; // R47: reverse / correct carry the CnP; R48: automatic analysis tags
 import { poDueLE } from './shared/accountMoves.js'; // R47 A2: what a PO still owes (party entry order fill)
-import { ORDER_CANCEL_ROLES, ROLLBACK_TO_LOGGED_DENIED, rollbackToLoggedStateRefusal, rollbackToLoggedPoRefusal, poPartsDropRefusal, dupPartLinkRefusal, poPartTermsRefusal, allocPartClientRefusal, isRealStockAllocation, allocPartActionRefusal, rfpAwardStateRefusal, issuedPoPartsOf, consumedPoPartsOf, consumedPoQtyHeld, idlessIssuedPoPairs, exemptFlagsKeepStored, EXEMPT_FLAG_FIELDS, poFieldsKeepStored, newPartsServerFields, newLinesServerCounts, droppedLineCountsLogText, addedPartServerFields, receiptFieldsRefusal, lineReceiptRefusal, droppedFieldsLogText, reallyDroppedCount, PO_OWNED_FIELDS, stockCopyHoldsPo, stockDupFree, stockDupText, stockDupPartRefusal, stockPartBaseOf, stockIdCopies, primaryStockCopy } from './shared/orderPermissions.js';
+import { ORDER_CANCEL_ROLES, ROLLBACK_TO_LOGGED_DENIED, rollbackToLoggedStateRefusal, rollbackToLoggedPoRefusal, poPartsDropRefusal, dupPartLinkRefusal, poPartTermsRefusal, allocPartClientRefusal, isRealStockAllocation, allocPartActionRefusal, rfpAwardStateRefusal, issuedPoPartsOf, consumedPoPartsOf, consumedPoQtyHeld, idlessIssuedPoPairs, exemptFlagsKeepStored, EXEMPT_FLAG_FIELDS, poFieldsKeepStored, newPartsServerFields, newLinesServerCounts, droppedLineCountsLogText, LINE_PROGRESS_COUNTS, addedPartServerFields, receiptFieldsRefusal, lineReceiptRefusal, droppedFieldsLogText, reallyDroppedCount, PO_OWNED_FIELDS, stockCopyHoldsPo, stockDupFree, stockDupText, stockDupPartRefusal, stockPartBaseOf, stockIdCopies, primaryStockCopy } from './shared/orderPermissions.js';
 import { mergeBackgroundChanges } from './shared/backgroundMerge.js';
 import { AI_PROVIDERS, CLAUDE_MODELS, CLAUDE_MODEL_IDS, DEFAULT_CLAUDE_MODEL, AI_MODEL_NAME_RE, MAX_AI_MODELS, normalizeModelList, effectiveOpenAiModels, isOpenRouterUrl, modelListInputError } from './shared/aiModels.js';
 import { computeStockValue } from './shared/stockValue.js';
@@ -3849,6 +3849,9 @@ const alterBelowUsedRefusal = (order, item, newQty, targets) => {
 // manufacturedQty (line) and consumedQty (part) are server-owned on the order save, the line edit and update-component: written only by
 // register-manufacturing, consume-factory-component, production completion and the order cancel. A stored line / part keeps its stored
 // figure (no client value, and no loss when the client leaves the field out); a new line or part is not touched here.
+// v1.0001337 (ERP-1337-C5, stored stock): a stored line keeps ALL its progress counts (LINE_PROGRESS_COUNTS, shared/orderPermissions.js:
+// made, hub-received, approved for dispatch, dispatched, shipped, delivered), not only manufacturedQty: a client hubReceivedQty /
+// deliveredQty on a stored line changed what an order cancel puts into free stock.
 const madeUsedKeepStored = (storedItems, newItems) => {
     const sl = new Map(), sp = new Map();
     (Array.isArray(storedItems) ? storedItems : []).forEach(it => {
@@ -3860,7 +3863,7 @@ const madeUsedKeepStored = (storedItems, newItems) => {
     (Array.isArray(newItems) ? newItems : []).forEach(it => {
         if (!it || typeof it !== 'object' || Array.isArray(it)) return;
         const s = (it.id !== undefined && it.id !== null && it.id !== '') ? sl.get(String(it.id)) : undefined;
-        if (s) keep(it, s, 'manufacturedQty');
+        if (s) LINE_PROGRESS_COUNTS.forEach(f => keep(it, s, f));
         (Array.isArray(it.components) ? it.components : []).forEach(c => {
             if (!c || typeof c !== 'object' || Array.isArray(c) || c.id === undefined || c.id === null || c.id === '') return;
             const sc = sp.get(String(c.id)); if (sc) keep(c, sc, 'consumedQty');
@@ -9002,7 +9005,7 @@ app.put('/api/v1/orders/:id/items/:itemId', (req, res) => {
         if (Array.isArray(req.body.components)) newPartsServerFields([oldItem], [{ id: oldItem.id, components: req.body.components }], { out: rcvOutL }); // Round 1326 (ERP-PART-RECEIVED-CLIENT (1))
         EXEMPT_FLAG_FIELDS.forEach(f => { delete req.body[f]; });
         // v1.0001335 (ERP-P1-LINE-LOWER-STOCK): manufacturedQty / consumedQty are server-owned (the line and its stored parts keep theirs)
-        { const lineB = { ...req.body, id: oldItem.id }; madeUsedKeepStored([oldItem], [lineB]); if (Object.prototype.hasOwnProperty.call(lineB, 'manufacturedQty')) req.body.manufacturedQty = lineB.manufacturedQty; else delete req.body.manufacturedQty; }
+        { const lineB = { ...req.body, id: oldItem.id }; madeUsedKeepStored([oldItem], [lineB]); LINE_PROGRESS_COUNTS.forEach(f => { if (Object.prototype.hasOwnProperty.call(lineB, f)) req.body[f] = lineB[f]; else delete req.body[f]; }); } // v1.0001337 (ERP-1337-C5): all line progress counts
     }
     // v1.0001319 (ERP-ITEMS-PUT-NOLOCK, money): the line edit may not drop or replace a part holding an issued supplier PO (Cancel PO first).
     { const nextItems = order.items.map((it, k) => (k === itemIdx ? { ...oldItem, ...req.body } : it)); const poL = poPartsDropRefusal(order, nextItems, db.orders || []); if (poL) return res.status(400).json(poL);

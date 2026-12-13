@@ -526,14 +526,22 @@ export const reallyDroppedCount = (recs, finalItems) => {
         return false;
     }).length;
 };
-// v1.0001336 (ERP-1336-C2, stored stock): the made / hub-received counts of an order line (manufacturedQty, hubReceivedQty) are
-// SERVER-owned: only register-manufacturing, finish-production, the hub receipts and the cancel / rollback write them. Before: POST
-// /api/v1/orders kept a client manufacturedQty (sales1 created a LOGGED order with 3 units 'made' of nothing; cancelling it put 3
-// finished units into free stock), and a NEW line sent in an order save kept it too. Now a new order's lines, and every sent line of
-// an order save that stands for no stored line (a new line, a copy of a stored line id), get none of them; a sent line that stands
-// for a stored line WITHOUT an id keeps the stored manufacturedQty (lines with an id: madeUsedKeepStored, as before). Mutates
-// newItems; returns how many lines lost a sent non-zero count.
-export const NEW_LINE_SERVER_COUNTS = ['manufacturedQty', 'hubReceivedQty'];
+// v1.0001336 (ERP-1336-C2) / v1.0001337 (ERP-1337-C5), stored stock: the progress counts of an order line (LINE_PROGRESS_COUNTS: made
+// manufacturedQty, hub-received hubReceivedQty, approvedForDispatchQty, dispatchedQty, shippedQty, deliveredQty) are SERVER-owned on
+// every client write of an order: only register-manufacturing / finish-production (made), the hub receipts (receive-component of a
+// trading part, receive-hub), the dispatch actions (approve-dispatch-receipt, release-delivery, ship-items, confirm-delivery) and the
+// cancel / rollback write them. The client never sets them (it only shows them), but the stock depends on them: an order cancel puts
+// the hub-received units of a TRADING line (hubReceivedQty) and the made units not delivered (manufacturedQty - deliveredQty) into free
+// stock. v1.0001336 covered only order create and new lines; a STORED line kept a client hubReceivedQty / deliveredQty on the order save
+// and the line edit (sales1: ORD-Q7 LOGGED trading line hub 0 -> 3 on a save, cancel: 3 lamps of nothing in free stock; ORD-H1 2 made,
+// deliveredQty 0 -> 2 on a line edit, cancel: the 2 made units vanished). Now:
+//   - a stored line (by id) keeps every stored count on the order save and the line edit, and loses a sent one it does not store
+//     (madeUsedKeepStored in server.js, which also keeps a stored part's consumedQty);
+//   - a new order's lines, and every sent line of an order save that stands for no stored line (a new line, a copy of a stored line id),
+//     get none of them; a sent line that stands for a stored line WITHOUT an id keeps the stored counts (newLinesServerCounts below).
+// Mutates newItems; returns how many lines lost a sent non-zero count.
+export const LINE_PROGRESS_COUNTS = ['manufacturedQty', 'hubReceivedQty', 'approvedForDispatchQty', 'dispatchedQty', 'shippedQty', 'deliveredQty'];
+export const NEW_LINE_SERVER_COUNTS = LINE_PROGRESS_COUNTS;
 export const newLinesServerCounts = (storedItems, newItems) => {
     if (!Array.isArray(newItems)) return 0;
     const { sentLines, lineOf } = pairSentToStored(storedItems, newItems, [...EXEMPT_FLAG_FIELDS, ...PO_OWNED_FIELDS, ...NEW_LINE_SERVER_COUNTS]);
@@ -541,7 +549,7 @@ export const newLinesServerCounts = (storedItems, newItems) => {
     sentLines.forEach(({ x }) => {
         const s = lineOf.get(x);
         if (s) {
-            if (s.id === undefined || s.id === null || s.id === '') { if (ownPF(s, 'manufacturedQty')) x.manufacturedQty = s.manufacturedQty; else delete x.manufacturedQty; }
+            if (s.id === undefined || s.id === null || s.id === '') LINE_PROGRESS_COUNTS.forEach(f => { if (ownPF(s, f)) x[f] = s[f]; else delete x[f]; });
             return;
         }
         let lost = false;
@@ -551,7 +559,7 @@ export const newLinesServerCounts = (storedItems, newItems) => {
     return n;
 };
 export const droppedLineCountsLogText = (n) => n > 0
-    ? `Server-owned line counts sent by the client were not stored: made / hub-received count on ${n} new line${n > 1 ? 's' : ''} (only production, the hub receipts and the order processing set them).`
+    ? `Server-owned line counts sent by the client were not stored: made / hub / dispatch / delivery count on ${n} new line${n > 1 ? 's' : ''} (only production, the hub receipts, the dispatch actions and the order processing set them).`
     : null;
 // Round 1326 (ERP-PART-RECEIVED-CLIENT (3)): the order log line written when a client write sent server-owned part fields that were not
 // stored (counts only; no values, no secrets)
