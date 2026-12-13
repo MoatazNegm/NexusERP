@@ -269,7 +269,8 @@ export const LedgerEntryModal: React.FC<LedgerEntryModalProps> = ({ onClose, onD
             <CnpNatureSelector value={nature} onChange={n => setNature(n)} />
           </div>
         )}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        {/* UI 1335a: payer first, then receiver, each on its own full-width line (long company names stay readable) */}
+        <div className="grid grid-cols-1 gap-4">
           {partyPicker('payer')}
           {partyPicker('receiver')}
         </div>
