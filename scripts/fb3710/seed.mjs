@@ -26,7 +26,7 @@
 //   cancelled PO-C1-9, nothing received), next to a bought part c_buy (PO-C1-1, received) that is rightly 'Manufactured'.
 import fs from 'node:fs';
 const [, , dbPath, variantArg] = process.argv;
-const variant = (variantArg === 'k' || variantArg === 'l') ? 'j' : variantArg; // sections K ('k', round 1337 round 2) and L ('l', round 1338) start from the variant j data
+const variant = (variantArg === 'k' || variantArg === 'l' || variantArg === 'm') ? 'j' : variantArg; // sections K ('k', round 1337 round 2), L ('l', round 1338) and M ('m', round 1339) start from the variant j data
 const u = (id, username, roles) => ({ id, username, name: username.toUpperCase() + ' Made', email: `${username}@example.invalid`, roles, groupIds: [], sandboxAccess: false });
 const SUP = { supa: 'Alpha Parts', supb: 'Beta Metals', supc: 'Gamma Tools' };
 const S = (id) => ({ supplierId: id, supplierName: SUP[id] });
@@ -179,7 +179,7 @@ if (variant === 'j') {
 //   ORD-K4 (Gamma Co, MANUFACTURING, line ik4 'line K4' 2 x 500): part kp 'stock disc' 2 x 20 used whole (CONSUMED, consumedQty 2) and an
 //     older copy kp 'stock disc' 1 x 20 own stock RESERVED (no consumedQty) on stock row inKD (5 in stock, 1 reserved);
 //   ORD-K5 (Gamma Co, LOGGED, TRADING line ik5 'line K5' 2 x 100, no parts): an editable order for the normal add-line / save flows.
-if (variantArg === 'k' || variantArg === 'l') { // section L ('l') = the variant k data + the block below
+if (variantArg === 'k' || variantArg === 'l' || variantArg === 'm') { // section L ('l') = the variant k data + the block below (section M ('m') = the variant l data + its own block)
   db.users.push(u('u6', 'om1', ['order_management']));
   db.inventory.push(inv('inKD', 'SKU-KD', 'stock disc', 5, 1, 20));
   db.orders.push(order('ok1', 'ORD-K1', 'Gamma Co', 'MANUFACTURING', [line('ik1', 'line K1', 2, 500, [], { manufacturedQty: 2 }), line('ik1', 'older copy K1', 1, 500, [])]));
@@ -205,7 +205,7 @@ if (variantArg === 'k' || variantArg === 'l') { // section L ('l') = the variant
 //     ORD-N6 (older data, MANUFACTURING): the same shape as ORD-N4 with line id iw ('line W A' nothing made, 'older copy W B' 2 made);
 //     ORD-N5 (older data, MANUFACTURING, line in5 3 x 500): part id pu twice on stock row inNU 'stock clip' (8 in stock, 4 reserved):
 //     'stock clip' 3 own stock RESERVED nothing used, 'stock clip older copy' 3 own stock RESERVED with 2 used.
-if (variantArg === 'l') {
+if (variantArg === 'l' || variantArg === 'm') {
   db.users.push(u('u7', 'salfin', ['sales', 'finance']));
   const stk = (pid, desc, q, row, o = {}) => part(pid, desc, q, 20, { source: 'STOCK', inventoryItemId: row, status: 'RESERVED', ...o });
   for (const [k, desc] of [['X', 'stock gear'], ['Y', 'stock cam'], ['Q', 'stock lens'], ['W', 'stock knob']]) {
@@ -226,5 +226,25 @@ if (variantArg === 'l') {
   db.orders.push(order('on6', 'ORD-N6', 'Gamma Co', 'MANUFACTURING', [line('iw', 'line W A', 3, 500, []), line('iw', 'older copy W B', 2, 500, [], { manufacturedQty: 2 })]));
   db.orders.push(order('on5', 'ORD-N5', 'Gamma Co', 'MANUFACTURING', [line('in5', 'line N5', 3, 500, [
     stk('pu', 'stock clip', 3, 'inNU'), stk('pu', 'stock clip older copy', 3, 'inNU', { consumedQty: 2 })])]));
+}
+// Section M ('m', round 1339: ERP-1339-O1, stored stock): the variant l data plus made-up users proc1 (procurement), src1 (sourcing) and
+// inv1 (inventory) and:
+//   ORD-RV1 .. ORD-RV8 (Gamma Co, WAITING_SUPPLIERS, TRADING line irv<k> 'line RV<k>' 2 x 300, orderNumber SKU-RV<k>): part rv<k>
+//     'trading valve <k>' 2 x 30 of Beta Metals ORDERED on PO-RV<k>-1 (no stock row yet; the receipt books it through the warehouse);
+//   ORD-RVK (WAITING_SUPPLIERS, TRADING line irvk 2 x 300): own-stock part rvk_stk 'stock seal rvk' 2 RESERVED on stock row inRVK (4 in
+//     stock, 2 reserved) + bought part rvk 'trading valve k' 2 ORDERED on PO-RVK-1;
+//   ORD-RVY (older mixed order at the hub, IN_PRODUCT_HUB): TRADING line irvy 2 x 300 whose part rvy 'trading valve y' 2 was received
+//     through the warehouse (viaWarehouse, RESERVED, 2 received, PO-RVY-1, stock row inRVY 2 / 2, hub 2) + MANUFACTURING line irvy2 1 x 500
+//     with 1 made and 1 at the hub;
+//   ORD-RVT (WAITING_SUPPLIERS, TRADING line irvt 'line RVT' 2 x 300, SKU-RVT, no parts): target of a stock allocation (with ORD-SJ / ORD-V11).
+if (variantArg === 'm') {
+  db.users.push(u('u8', 'proc1', ['procurement']), u('u9', 'src1', ['sourcing']), u('u10', 'inv1', ['inventory']));
+  const bp = (pid, desc, po) => part(pid, desc, 2, 30, { source: 'PROCUREMENT', status: 'ORDERED', poNumber: po, procurementStartedAt: '2026-12-02T09:00:00.000Z', ...S('supb') });
+  for (let k = 1; k <= 8; k++) db.orders.push(order('mrv' + k, 'ORD-RV' + k, 'Gamma Co', 'WAITING_SUPPLIERS', [line('irv' + k, 'line RV' + k, 2, 300, [bp('rv' + k, 'trading valve ' + k, 'PO-RV' + k + '-1')], { productionType: 'TRADING', orderNumber: 'SKU-RV' + k })]));
+  db.inventory.push(inv('inRVK', 'SKU-RVKS', 'stock seal rvk', 4, 2, 20), inv('inRVY', 'CMP-rvy', 'trading valve y', 2, 2, 30));
+  db.orders.push(order('mrvk', 'ORD-RVK', 'Gamma Co', 'WAITING_SUPPLIERS', [line('irvk', 'line RVK', 2, 300, [part('rvk_stk', 'stock seal rvk', 2, 20, { source: 'STOCK', inventoryItemId: 'inRVK', status: 'RESERVED' }), bp('rvk', 'trading valve k', 'PO-RVK-1')], { productionType: 'TRADING', orderNumber: 'SKU-RVK' })]));
+  db.orders.push(order('mrvy', 'ORD-RVY', 'Gamma Co', 'IN_PRODUCT_HUB', [line('irvy', 'line RVY', 2, 300, [part('rvy', 'trading valve y', 2, 30, { ...rec('PO-RVY-1', 'inRVY', 2), status: 'RESERVED', viaWarehouse: true, ...S('supb') })], { productionType: 'TRADING', orderNumber: 'SKU-RVY', hubReceivedQty: 2 }),
+    line('irvy2', 'line RVY2', 1, 500, [], { manufacturedQty: 1, hubReceivedQty: 1 })]));
+  db.orders.push(order('mrvt', 'ORD-RVT', 'Gamma Co', 'WAITING_SUPPLIERS', [line('irvt', 'line RVT', 2, 300, [], { productionType: 'TRADING', orderNumber: 'SKU-RVT' })]));
 }
 fs.writeFileSync(dbPath, JSON.stringify(db, null, 1));

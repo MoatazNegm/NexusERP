@@ -13371,9 +13371,37 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 const oldStatus = comp.status;
                 const oldPoNumber = comp.poNumber || 'N/A';
                 const revertReason = (payload.reason || '').trim() || 'Reverted to award by user';
+                // v1.0001339 (ERP-1339-O1, stored stock): the units a part received through the warehouse (viaWarehouse) on a TRADING line of a
+                // customer order were also counted on the line's hub (receive-component adds them to hubReceivedQty and moves the order to
+                // IN_PRODUCT_HUB). The revert below sends them to free stock, so they come off the hub too (rvHub), the finance clearance for
+                // dispatch is no higher than what is left at the hub, and an all-trading order at the hub goes back to WAITING_SUPPLIERS (the
+                // part is AWARDED and must be bought again), as a factory-stage order already did. Before: the order stayed IN_PRODUCT_HUB with
+                // hub 2 and the dispatch flow delivered those 2 units while they also stayed free stock (made-up ORD-L2: total stock +2).
+                // Refused (nothing changed) when units of that line already left the hub (shipped / delivered, or taken off this part's
+                // stock row by a delivery): they cannot go back to free stock and their PO stays owed, as for a part production used up.
+                const rvItem = order.items[itemIdx];
+                const rvTrading = !isStockOrder(order) && rvItem.productionType === 'TRADING' && comp.source !== 'STOCK';
+                const rvHub = (rvTrading && comp.viaWarehouse) ? Math.max(0, Number(comp.receivedQty) || 0) : 0;
+                const rvHubLeft = Math.max(0, (Number(rvItem.hubReceivedQty) || 0) - rvHub);
+                const rvGone = Math.max(Number(rvItem.dispatchedQty) || 0, Number(rvItem.deliveredQty) || 0);
+                if (rvTrading && ((Number(comp.consumedQty) || 0) > 0 || (rvHub > 0 && rvGone > rvHubLeft))) {
+                    const num = order.internalOrderNumber || order.customerReferenceNumber || order.id;
+                    const lineNo = itemIdx + 1;
+                    const gone = rvGone || Number(comp.consumedQty) || 0;
+                    const e = new Error(`Refused: Revert PO to award (revert-po) on order ${num} cannot act on ${comp.description || comp.id} (id ${comp.id}, PO ${comp.poNumber || 'without number'}): ${gone} unit(s) of line ${lineNo} already left the hub (shipped or delivered to the customer), so the received units cannot go back to free stock and the PO stays owed to the supplier. Use PO Extension & Amendment to change the PO. Nothing was changed.`);
+                    e.errorAr = `مرفوض: لا يمكن إرجاع أمر الشراء ${comp.poNumber || ''} للمكوّن ${comp.id} في الطلب ${num} إلى الترسية: خرجت ${gone} وحدة من البند ${lineNo} من مركز المنتجات (شُحنت أو سُلّمت للعميل)، فلا تعود الوحدات المستلمة إلى المخزون الحر ويبقى أمر الشراء مستحقاً للمورد. استخدم مسار تمديد وتعديل أمر الشراء. لم يتم تغيير أي شيء.`;
+                    throw e;
+                }
 
                 // Release any received quantity to free warehouse stock
                 transferReceivedItemsToFreeStock(order, db, `PO Revert to Award: ${revertReason}`, user, comp.id);
+                if (rvHub > 0) {
+                    const hubBefore = Number(rvItem.hubReceivedQty) || 0;
+                    rvItem.hubReceivedQty = Math.max(0, hubBefore - rvHub);
+                    const apBefore = Number(rvItem.approvedForDispatchQty) || 0;
+                    if (apBefore > rvItem.hubReceivedQty) rvItem.approvedForDispatchQty = rvItem.hubReceivedQty;
+                    order.logs.push(createAuditLog(`[AUTO] PO revert: ${rvHub} ${rvItem.unit || 'pcs'} of ${comp.description || comp.id} received through the warehouse went back to free stock, so they left the Product Hub of line ${itemIdx + 1} (${rvItem.description || rvItem.id}): hub ${hubBefore} -> ${rvItem.hubReceivedQty}${apBefore > rvItem.hubReceivedQty ? `, cleared for dispatch ${apBefore} -> ${rvItem.approvedForDispatchQty}` : ''}.`, order.status, 'System'));
+                }
 
                 // The PO is void: what was allocated to it goes back to the supplier general wallet as an unallocated advance (no refund action; finance may allocate it again).
                 (db.supplierPayments || []).forEach(sp => {
@@ -13396,7 +13424,9 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 delete comp.contractStartDate;
                 delete comp.contractNumber;
                 order.logs.push(createAuditLog(`Reverted PO for component ${comp.description} (PO: ${oldPoNumber}) from ${oldStatus} back to AWARDED. Reason: ${revertReason}.`, 'REVERTED_TO_AWARD', user));
-                if ([OrderStatus.WAITING_FACTORY, OrderStatus.MANUFACTURING, OrderStatus.READY_FOR_PRODUCTION].includes(order.status)) {
+                if ([OrderStatus.WAITING_FACTORY, OrderStatus.MANUFACTURING, OrderStatus.READY_FOR_PRODUCTION].includes(order.status)
+                    // v1.0001339 (ERP-1339-O1): an all-trading order the receipt moved to the hub (receive-component: no MANUFACTURING line)
+                    || (rvHub > 0 && order.status === OrderStatus.IN_PRODUCT_HUB && !order.items.some(i => i && i.productionType === 'MANUFACTURING'))) {
                     const oldOrdStatus = order.status;
                     order.status = OrderStatus.WAITING_SUPPLIERS;
                     order.logs.push(createAuditLog(`[AUTO] Order reverted from ${oldOrdStatus} to WAITING_SUPPLIERS: component returned to AWARDED status.`, order.status, 'System'));
