@@ -8928,6 +8928,9 @@ app.post('/api/v1/orders/:id/items', (req, res) => {
     const user = req.headers['x-user'] || 'System';
     const order = (db.orders || []).find(o => o.id === req.params.id);
     if (!order) return res.status(404).json({ error: "Order not found" });
+    // v1.0001337 round 2 (validator 1337 V10, lock): add-line obeys the order lock of the order save (an Order Management / Sales-only
+    // caller may not add a line to an order past Technical Review: same 403 and text, before any data refusal); other roles unchanged.
+    { const lk = ORDER_EDIT_LOCKED_REASON(req, order); if (lk) return res.status(403).json({ error: lk }); }
 
     { const rootN = closedRootOfCallOff(order, db.orders || []); if (rootN) return res.status(400).json({ error: `Refused: order ${order.internalOrderNumber} is a call-off of the closed blanket contract ${rootN.internalOrderNumber}; the closed settlement is final - no line can be added.` }); }
     const item = req.body;
