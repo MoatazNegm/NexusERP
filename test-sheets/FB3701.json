@@ -1251,5 +1251,89 @@
     "success_symptom": "convert 200, receipt 200: the 2 units are free stock (total +2, one row of the part 2 / 0) and the line's hub stays 0 (before the fix: hub 2, the same 2 units also counted at the hub).",
     "points": 1,
     "record": "status"
+  },
+  {
+    "step_number": "180",
+    "description": "[FB3920 section O: G1-1 the reported case: siblings both delivered in full, paid in full, revert a then b] Version: v1.0001334 or later. Fixes (1) ERP-MFG-COMPLETE-UNBOUGHT-PARTS: when production completed, the automatic step set EVERY part to Manufactured, also parts never bought (NEW, PENDING_OFFER, RFP_SENT, AWARDED) and CANCELLED parts, which then counted in AP, the supplier ledger and statement, supplier payment allocation, input VAT and the report cost; (2) ERP-MFG-RELEASE-PO-AP-DROP: releasing the unused units of a bought, received PO lot to stock after production cut the part quantity and with it the AP and supplier ledger (PO 4 x 250 delivered, 2 used: 1,140 owed fell to 570). Private test copy only, made-up data (scripts/fb3710/seed.mjs), Turso, Dropbox and mail off, loopback only. Users: adm1 (admin), mgr1 (management), fin1 (finance), sales1 (sales). Suppliers Alpha Parts (supa), Beta Metals (supb), Gamma Tools (supc); customers Alpha Co, Beta Ltd; money accounts Main Cash, Bank A; every part at 14 percent. Section A orders: ORD-A1 (Alpha Co, MANUFACTURING, line ia1 1 x 5,000) with parts a_new NEW 1 x 300 of Beta Metals, a_can CANCELLED 1 x 400 of Alpha Parts (PO-A1-9 cancelled), a_rfp RFP_SENT 1 x 50 of Beta Metals, a_pend PENDING_OFFER 1 x 100 with no supplier, a_awd AWARDED 1 x 200 of Alpha Parts, a_buy 'bought bracket' RECEIVED 2 x 100 of Alpha Parts on PO-A1-1 (stock inA), a_stk own stock 'stock washer' 1 x 100 (stock inS 10); ORD-A2 (Beta Ltd, MANUFACTURING, line ia2 2 x 1,000): a2_new NEW 1 x 500 of Beta Metals, a2_buy 'ordered rod' ORDERED 1 x 150 of Beta Metals on PO-A2-1; ORD-A3 (Beta Ltd, WAITING_SUPPLIERS, TRADING line ia3 1 x 900): a3_rec 'received cable' RECEIVED 1 x 100 of Alpha Parts on PO-A3-1, a3_new NEW 1 x 60 of Beta Metals, a3_can CANCELLED 1 x 40 (PO-A3-9). Section B orders: ORD-B1 (Alpha Co, MANUFACTURING, line ib1 2 x 3,000): b1 'bought plate' RECEIVED 4 x 250 of Alpha Parts on PO-B1-1 (stock inB1 4, 4 reserved), unpaid; ORD-B2 (Beta Ltd, line ib2 1 x 2,000): b2 'bought shaft' RECEIVED 2 x 300 of Beta Metals on PO-B2-1 (stock inB2 2); ORD-B3 (Alpha Co, line ib3 1 x 1,500): b3 'bought gear' RECEIVED 3 x 100 of Gamma Tools on PO-B3-1 (stock inB3 3), paid 342 in full by supplier payment sp_b3; ORD-B4 (Beta Ltd, line ib4 1 x 800): b4 own stock 'stock spring' 4 x 50 (stock inB4 10, 4 reserved), no supplier, no PO. Hand figures before production: AP 2,337 = Alpha Parts 1,482 (228 + 114 + 1,140) + Beta Metals 855 (171 + 684) + Gamma Tools 0. Production is driven through the app as adm1 (POST /api/v1/orders/<id>/dispatch-action: register-manufacturing, finish-production, consume-factory-component, add-component, update-component). Each request is sent as the named user (x-user on the private copy; on a signed-in server, sign in as that user). Section O (round 1340 round 2, v1.0001340 or later; validator V1340-G1, money, new in the round 1340 fix ERP-1340-F1). One supplier PO holding two parts of the same order (siblings), the PO paid, both parts received, both reverted with revert-po: the second revert put the released money onto the record the first revert had kept, although that record was already fully covered (made-up PO with 2 parts x 68.40 paid 136.80: first kept record 136.80, second 0, the supplier payable 68.40 higher, the Ledger out by 68.40). Cause: the put-back onto kept PO records started every kept record at its full gross value and did not subtract the money payments already allocate to it (cancel / reopen / reject / rollback release every allocation first, revert-po only the reverted part). Now a kept record takes at most its gross value minus what payments already allocate to it, the record kept from the same part first, then its PO siblings; only the excess stays in the supplier general wallet (unallocated advance of the payment). Section O data (seed variant o = the section N data plus; all Gamma Co, supplier Beta Metals supb, parts x 30 at 14 % = 68.40 per 2 units, TRADING lines 2 x 300, line id i + order id): ORD-OS1 .. ORD-OS5 and ORD-OS7 (ids oos1 ..): two parts os<k>a 'o valve a<k>' 2 and os<k>b 'o nut b<k>' 2 ORDERED on ONE PO PO-OS<k>-1; ORD-OS6: three parts os6a / os6b / os6c 2 each on PO-OS6-1; ORD-OR1: part or1 2 on PO-OR1-1; ORD-OD1 / ORD-OD2: parts od1 / od2 2 each, both on the same PO number PO-OD-1. Payments: POST /api/v1/supplierPayments as fin1 {supplierId: supb, amount, moneyAccount: ma_bank, orderId}; receipts receive-component as inv1; revert-po as proc1 unless said otherwise. Money views as fin1: GET /api/v1/supplierPayments (allocations, unallocatedAdvance), GET /api/v1/ap (bySupplier Beta Metals, byOrderSupplier row of the order: committed / paid / payable), GET /api/v1/supplier-ledger/supb. Section O data. Pay 136.80 on ORD-OS1; receipt of 2 on os1a and on os1b. Read the payment, the Beta Metals AP and the supplier ledger. revert-po os1a, read the payment; revert-po os1b; read the payment, the AP, the ledger and the ORD-OS1 AP row.",
+    "success_symptom": "Payment before: os1a 68.40, os1b 68.40. After the first revert: os1a__kept_rv1 68.40 + os1b 68.40. After the second: os1a__kept_rv1 68.40 and os1b__kept_rv1 68.40, nothing unallocated (before the fix: os1a__kept_rv1 136.80, os1b__kept_rv1 0). ORD-OS1 AP row 136.80 / 136.80 / 0; Beta Metals AP and supplier ledger balance unchanged by the reverts (before the fix: payable 68.40 higher).",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "181",
+    "description": "[FB3921 section O: G1-2 partial receipt of the second sibling, revert a then b] Same data. Pay 136.80 on ORD-OS2; receipt of 2 on os2a and 1 on os2b. Read the Beta Metals AP and the unallocated advances of Beta Metals. revert-po os2a, then os2b; read the payment, the AP, the advances and the ORD-OS2 AP row.",
+    "success_symptom": "os2a__kept_rv1 68.40, os2b__kept_rv1 34.20 (1 unit kept), 34.20 unallocated in the supplier general wallet (before the fix: a 136.80, b 0, wallet 0). AP row 102.60 / 102.60 / 0; Beta Metals payable unchanged (committed and paid each 34.20 lower: the undelivered unit is no longer owed and its money is back in the wallet).",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "182",
+    "description": "[FB3922 section O: G1-3 reverse revert order, other roles that may revert] Same data. Pay 136.80 on ORD-OS3; receipt of 2 on os3a and 1 on os3b. revert-po os3b as src1; read the payment. revert-po os3a as mgr1; read the payment, the AP and the ORD-OS3 AP row.",
+    "success_symptom": "200 each. After the first revert: os3a 68.40, os3b__kept_rv1 34.20, 34.20 unallocated. After the second: os3a__kept_rv1 68.40 (not 34.20), os3b__kept_rv1 34.20 (not 68.40), 34.20 unallocated. AP row 102.60 / 102.60 / 0; Beta Metals payable unchanged.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "183",
+    "description": "[FB3923 section O: G1-4 partial payment, revert b then a] Same data. Pay 100 on ORD-OS4 (it covers os4a 68.40 and os4b 31.60); receipt of 2 on each. revert-po os4b, then os4a; read the payment, the AP and the ORD-OS4 AP row.",
+    "success_symptom": "os4b__kept_rv1 31.60 and os4a__kept_rv1 68.40 (each part's money stays with its own kept record), nothing unallocated; AP row 136.80 / 100 / 36.80; Beta Metals AP unchanged.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "184",
+    "description": "[FB3924 section O: G1-5 unpaid siblings: no money moves] Same data. Receipt of 2 on os5a and os5b of ORD-OS5 (not paid). Read the AP and the sum of the Beta Metals unallocated advances. revert-po os5a, then os5b; read again, the ORD-OS5 AP row, the allocations of ORD-OS5 and the order's kept records.",
+    "success_symptom": "Two kept records (os5a__kept_rv1, os5b__kept_rv1, PO-OS5-1, 2 units each); no payment allocation on ORD-OS5 and the advances unchanged (no money taken from the wallet onto the kept records); AP row 136.80 / 0 / 136.80; Beta Metals AP unchanged.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "185",
+    "description": "[FB3925 section O: G1-6 three siblings: the third revert] Same data. Pay 205.20 on ORD-OS6; receipt of 2 on os6a, os6b, os6c. revert-po a, b, c; read the payment, the AP and the ORD-OS6 AP row.",
+    "success_symptom": "200 each; 68.40 on each kept record (os6a__kept_rv1, os6b__kept_rv1, os6c__kept_rv1), nothing unallocated (before the fix: the first kept record took the money of the next reverts); AP row 205.20 / 205.20 / 0; Beta Metals AP unchanged.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "186",
+    "description": "[FB3926 section O: G1-7 overpaid PO] Same data. Pay 150 on ORD-OS7 (136.80 on PO-OS7-1, the 13.20 excess covers another open Beta Metals PO); receipt of 2 on each part; read the payment and the AP. revert-po os7a, then os7b; read again and the ORD-OS7 AP row.",
+    "success_symptom": "os7a__kept_rv1 68.40, os7b__kept_rv1 68.40, the 13.20 on the other PO unchanged, nothing unallocated; AP row 136.80 / 136.80 / 0; Beta Metals AP unchanged.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "187",
+    "description": "[FB3927 section O: G1-8 re-buy on the same PO number and revert again] Same data. Pay 68.40 on ORD-OR1, receipt of 2, revert-po or1. As proc1 issue-po-batch {components: [or1], poNumber: 'PO-OR1-1'} (the same number); receipt of 2; pay 68.40 on ORD-OR1 (it covers or1); read the AP; revert-po or1 again. Read both payments, the AP, the ORD-OR1 AP row and the kept records.",
+    "success_symptom": "All 200. Two kept records of or1 on PO-OR1-1 (rv1 and rv2, 2 units each); the first payment stays on or1__kept_rv1 68.40, the second goes to or1__kept_rv2 68.40 (before the fix: rv1 136.80, rv2 0), nothing unallocated; AP row 136.80 / 136.80 / 0; Beta Metals AP unchanged by the second revert.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "188",
+    "description": "[FB3928 section O: G1-9 the same PO number in two orders] Same data. Pay 68.40 on ORD-OD1 and 68.40 on ORD-OD2; receipt of 2 on od1 and on od2 (both on PO-OD-1). revert-po od1 on ORD-OD1, then od2 on ORD-OD2; read both payments and both AP rows.",
+    "success_symptom": "od1__kept_rv1 68.40 from the ORD-OD1 payment, od2__kept_rv1 68.40 from the ORD-OD2 payment (no money crosses to the other order's kept record), nothing unallocated; AP rows 68.40 / 68.40 / 0 each.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "189",
+    "description": "[FB3929 section O: G1-10 order cancel and reopen after the reverts] Same data after step FB3921 (ORD-OS2). Read the payment, the AP and the ORD-OS2 AP row. As adm1 reject-order on ORD-OS2; read the payment and the AP. rollback-to-logged; read the payment, the AP, the AP row and the status.",
+    "success_symptom": "Both 200, ORD-OS2 LOGGED. The payment keeps exactly os2a__kept_rv1 68.40, os2b__kept_rv1 34.20 and 34.20 unallocated after each step (the revert already left the figures the order cancel rule gives); Beta Metals AP and the AP row unchanged.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "190",
+    "description": "[FB3930 section O: G1-11 roles: no money moves on a refused revert] Run inside step FB3920, after both receipts and before its reverts: revert-po of os1a on ORD-OS1 as sales1, wh1, fin1, inv1 and om1. Read the payment, the AP and os1a.",
+    "success_symptom": "403 for each (procurement role required); the payment (os1a 68.40, os1b 68.40) and the Beta Metals AP unchanged; os1a stays RESERVED on PO-OS1-1; no kept record.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "191",
+    "description": "[FB3931 section O: G1-12 invariant and Ledger wording] Same data after all section O steps. For every kept supplier PO record of every order (order.keptSupplierPos), add the payment allocations on it and compare with its gross value (quantity x unit cost x 1.14). Read the Ledger tab of Finance (or components/FinanceModule.tsx) for the kept-PO cost line.",
+    "success_symptom": "No kept record carries more money than its gross value (at least 18 kept records checked); the Ledger line reads 'Kept delivered POs of cancelled or reopened orders or reverted POs (cost)' (Arabic: ... أو لأوامر شراء مُرجَعة (تكلفة)), since the line also counts the POs revert-po kept.",
+    "points": 1,
+    "record": "status"
   }
 ]

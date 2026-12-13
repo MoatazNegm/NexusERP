@@ -26,7 +26,7 @@
 //   cancelled PO-C1-9, nothing received), next to a bought part c_buy (PO-C1-1, received) that is rightly 'Manufactured'.
 import fs from 'node:fs';
 const [, , dbPath, variantArg] = process.argv;
-const variant = (variantArg === 'k' || variantArg === 'l' || variantArg === 'm' || variantArg === 'n') ? 'j' : variantArg; // sections K ('k', round 1337 round 2), L ('l', round 1338), M ('m', round 1339) and N ('n', round 1340) start from the variant j data
+const variant = (variantArg === 'k' || variantArg === 'l' || variantArg === 'm' || variantArg === 'n' || variantArg === 'o') ? 'j' : variantArg; // sections K ('k', round 1337 round 2), L ('l', round 1338), M ('m', round 1339) and N ('n', round 1340) start from the variant j data
 const u = (id, username, roles) => ({ id, username, name: username.toUpperCase() + ' Made', email: `${username}@example.invalid`, roles, groupIds: [], sandboxAccess: false });
 const SUP = { supa: 'Alpha Parts', supb: 'Beta Metals', supc: 'Gamma Tools' };
 const S = (id) => ({ supplierId: id, supplierName: SUP[id] });
@@ -179,7 +179,7 @@ if (variant === 'j') {
 //   ORD-K4 (Gamma Co, MANUFACTURING, line ik4 'line K4' 2 x 500): part kp 'stock disc' 2 x 20 used whole (CONSUMED, consumedQty 2) and an
 //     older copy kp 'stock disc' 1 x 20 own stock RESERVED (no consumedQty) on stock row inKD (5 in stock, 1 reserved);
 //   ORD-K5 (Gamma Co, LOGGED, TRADING line ik5 'line K5' 2 x 100, no parts): an editable order for the normal add-line / save flows.
-if (variantArg === 'k' || variantArg === 'l' || variantArg === 'm' || variantArg === 'n') { // section L ('l') = the variant k data + the block below (section M ('m') = the variant l data + its own block)
+if (variantArg === 'k' || variantArg === 'l' || variantArg === 'm' || variantArg === 'n' || variantArg === 'o') { // section L ('l') = the variant k data + the block below (section M ('m') = the variant l data + its own block)
   db.users.push(u('u6', 'om1', ['order_management']));
   db.inventory.push(inv('inKD', 'SKU-KD', 'stock disc', 5, 1, 20));
   db.orders.push(order('ok1', 'ORD-K1', 'Gamma Co', 'MANUFACTURING', [line('ik1', 'line K1', 2, 500, [], { manufacturedQty: 2 }), line('ik1', 'older copy K1', 1, 500, [])]));
@@ -205,7 +205,7 @@ if (variantArg === 'k' || variantArg === 'l' || variantArg === 'm' || variantArg
 //     ORD-N6 (older data, MANUFACTURING): the same shape as ORD-N4 with line id iw ('line W A' nothing made, 'older copy W B' 2 made);
 //     ORD-N5 (older data, MANUFACTURING, line in5 3 x 500): part id pu twice on stock row inNU 'stock clip' (8 in stock, 4 reserved):
 //     'stock clip' 3 own stock RESERVED nothing used, 'stock clip older copy' 3 own stock RESERVED with 2 used.
-if (variantArg === 'l' || variantArg === 'm' || variantArg === 'n') {
+if (variantArg === 'l' || variantArg === 'm' || variantArg === 'n' || variantArg === 'o') {
   db.users.push(u('u7', 'salfin', ['sales', 'finance']));
   const stk = (pid, desc, q, row, o = {}) => part(pid, desc, q, 20, { source: 'STOCK', inventoryItemId: row, status: 'RESERVED', ...o });
   for (const [k, desc] of [['X', 'stock gear'], ['Y', 'stock cam'], ['Q', 'stock lens'], ['W', 'stock knob']]) {
@@ -237,7 +237,7 @@ if (variantArg === 'l' || variantArg === 'm' || variantArg === 'n') {
 //     through the warehouse (viaWarehouse, RESERVED, 2 received, PO-RVY-1, stock row inRVY 2 / 2, hub 2) + MANUFACTURING line irvy2 1 x 500
 //     with 1 made and 1 at the hub;
 //   ORD-RVT (WAITING_SUPPLIERS, TRADING line irvt 'line RVT' 2 x 300, SKU-RVT, no parts): target of a stock allocation (with ORD-SJ / ORD-V11).
-if (variantArg === 'm' || variantArg === 'n') {
+if (variantArg === 'm' || variantArg === 'n' || variantArg === 'o') {
   db.users.push(u('u8', 'proc1', ['procurement']), u('u9', 'src1', ['sourcing']), u('u10', 'inv1', ['inventory']));
   const bp = (pid, desc, po) => part(pid, desc, 2, 30, { source: 'PROCUREMENT', status: 'ORDERED', poNumber: po, procurementStartedAt: '2026-12-02T09:00:00.000Z', ...S('supb') });
   for (let k = 1; k <= 8; k++) db.orders.push(order('mrv' + k, 'ORD-RV' + k, 'Gamma Co', 'WAITING_SUPPLIERS', [line('irv' + k, 'line RV' + k, 2, 300, [bp('rv' + k, 'trading valve ' + k, 'PO-RV' + k + '-1')], { productionType: 'TRADING', orderNumber: 'SKU-RV' + k })]));
@@ -261,7 +261,7 @@ if (variantArg === 'm' || variantArg === 'n') {
 //   ORD-NC2 (TRADING line innc2 4 x 300): own-stock part nc2s 'n stock plate c2' 2 RESERVED on inNC2 (5 / 2) + part nc2b 2 ORDERED;
 //   ORD-NC3 (TRADING line innc3 2 x 300, kit): parts nc3a 'n bolt c3' 2 and nc3b 'n nut c3' 2 ORDERED; ORD-NC6 (TRADING line innc6 2 x 300):
 //     part nc6 'n valve c6' 2 ORDERED on PO-NC6-1.
-if (variantArg === 'n') {
+if (variantArg === 'n' || variantArg === 'o') {
   const nb = (pid, desc, q, po, o = {}) => part(pid, desc, q, 30, { source: 'PROCUREMENT', status: 'ORDERED', poNumber: po, procurementStartedAt: '2026-12-02T09:00:00.000Z', ...S('supb'), ...o });
   const tl = (iid, desc, q, comps, o = {}) => line(iid, desc, q, 300, comps, { productionType: 'TRADING', orderNumber: 'SKU-' + desc.replace(/^line /, ''), ...o });
   const one = (oid, k, kind) => order(oid, 'ORD-' + k, 'Gamma Co', 'WAITING_SUPPLIERS', [tl('i' + oid, 'line ' + k, 2, [nb(oid.slice(1), 'n valve ' + kind, 2, 'PO-' + k + '-1')])]);
@@ -280,5 +280,19 @@ if (variantArg === 'n') {
   db.orders.push(order('nnc2', 'ORD-NC2', 'Gamma Co', 'WAITING_SUPPLIERS', [tl('innc2', 'line NC2', 4, [part('nc2s', 'n stock plate c2', 2, 30, { source: 'STOCK', status: 'RESERVED', inventoryItemId: 'inNC2' }), nb('nc2b', 'n valve c2', 2, 'PO-NC2-1')])]));
   db.orders.push(order('nnc3', 'ORD-NC3', 'Gamma Co', 'WAITING_SUPPLIERS', [tl('innc3', 'line NC3', 2, [nb('nc3a', 'n bolt c3', 2, 'PO-NC3-1'), nb('nc3b', 'n nut c3', 2, 'PO-NC3-2')])]));
   db.orders.push(order('nnc6', 'ORD-NC6', 'Gamma Co', 'WAITING_SUPPLIERS', [tl('innc6', 'line NC6', 2, [nb('nc6', 'n valve c6', 2, 'PO-NC6-1')])]));
+}
+// Section O ('o', round 1340 round 2: validator V1340-G1, money): the variant n data plus (all Gamma Co, supplier Beta Metals supb, parts
+// x 30 at 14 %, 2 units = 68.40, TRADING lines 2 x 300):
+//   ORD-OS1 .. ORD-OS5, ORD-OS7: line ioos<k> 'line OS<k>' with TWO parts of ONE PO (siblings) os<k>a 'o valve a<k>' 2 and os<k>b 'o nut b<k>' 2
+//     ORDERED on PO-OS<k>-1; ORD-OS6: three siblings os6a / os6b / os6c 2 each on PO-OS6-1;
+//   ORD-OR1: one part or1 'o valve r1' 2 ORDERED on PO-OR1-1 (re-buy and revert again);
+//   ORD-OD1 / ORD-OD2: one part od1 / od2 'o valve d1 / d2' 2 ORDERED, both on the SAME PO number PO-OD-1 (same supplier, two orders).
+if (variantArg === 'o') {
+  const ob = (pid, desc, q, po) => part(pid, desc, q, 30, { source: 'PROCUREMENT', status: 'ORDERED', poNumber: po, procurementStartedAt: '2026-12-02T09:00:00.000Z', ...S('supb') });
+  const ol = (oid, k, comps) => order(oid, 'ORD-' + k, 'Gamma Co', 'WAITING_SUPPLIERS', [line('i' + oid, 'line ' + k, 2, 300, comps, { productionType: 'TRADING', orderNumber: 'SKU-' + k })]);
+  for (const k of [1, 2, 3, 4, 5, 7]) db.orders.push(ol('oos' + k, 'OS' + k, [ob('os' + k + 'a', 'o valve a' + k, 2, 'PO-OS' + k + '-1'), ob('os' + k + 'b', 'o nut b' + k, 2, 'PO-OS' + k + '-1')]));
+  db.orders.push(ol('oos6', 'OS6', ['a', 'b', 'c'].map(x => ob('os6' + x, 'o part ' + x + '6', 2, 'PO-OS6-1'))));
+  db.orders.push(ol('oor1', 'OR1', [ob('or1', 'o valve r1', 2, 'PO-OR1-1')]));
+  for (const k of [1, 2]) db.orders.push(ol('ood' + k, 'OD' + k, [ob('od' + k, 'o valve d' + k, 2, 'PO-OD-1')]));
 }
 fs.writeFileSync(dbPath, JSON.stringify(db, null, 1));
