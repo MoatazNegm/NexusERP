@@ -3802,6 +3802,100 @@ const alterLineQtyPlan = (order, item, newQty, orders) => {
             ((hasPo || hasAl) ? ' نفّذ ذلك أولاً ثم غيّر كمية البند مرة أخرى؛' : ' اخفض البند بمكوّناته الأخرى فقط؛') + ' المكوّنات بدون أمر شراء أو تخصيص تتبع البند بوحدات كاملة. لم يتم تغيير أي شيء.'
     } };
 };
+// v1.0001335 (ERP-P1-LINE-LOWER-STOCK, stored stock): units already manufactured, and the units of a part that production already used
+// (consumedQty), are final. Before: alter-line-item-qty on ORD-B1 line 1 (2 made from 2 of 4 bought plates, the other 2 released to free
+// stock after production) 2 -> 0 set the plate's used count 2 -> 0 and gave the 2 used plates back to free stock (stock 2 -> 4, 500 L.E.
+// of plates that do not exist); restoring the line to 2 did not take them back; an own-stock part (4 springs used for 1 made unit) 1 -> 0
+// gave all 4 back (stock 6 -> 10). Now: a line cannot go below the units already manufactured on it and a part cannot go below the units
+// production used (400 English and Arabic, nothing changed), on alter-line-item-qty and on the other routes that change a line or a part
+// (line edit, line delete, order save, update-component); used units never go back to free stock by a quantity change. Only units
+// production did not use are released (register-manufacturing with confirmRelease, as before). A line or part that already stood below
+// (older data) may be sent back unchanged or raised.
+const usedNum = (v) => { const n = Number(v); return Number.isFinite(n) && n > 0 ? Number(n.toFixed(3)) : 0; };
+const lineEffQtyRaw = (it) => { const v = (it && it.alteredQty !== undefined && it.alteredQty !== null) ? it.alteredQty : (it && it.quantity); const n = (typeof v === 'number' || (typeof v === 'string' && v.trim() !== '')) ? Number(v) : NaN; return Number.isFinite(n) ? n : NaN; };
+const lineMadeRefusal = (order, lineNo, item, made, asked) => {
+    const ref = (order && (order.internalOrderNumber || order.customerReferenceNumber || order.id)) || '';
+    const d = String((item && item.description) || '').slice(0, 60);
+    const removed = asked === null;
+    return {
+        error: removed
+            ? `Refused: in order ${ref} line ${lineNo} (${d}) cannot be removed: ${made} units of it are already manufactured. Units already made, and the parts production used for them, cannot be undone or given back to free stock by a line change. Nothing was changed.`
+            : `Refused: in order ${ref} line ${lineNo} (${d}) already has ${made} units manufactured; its quantity cannot go below ${made} (asked ${asked}). Units already made, and the parts production used for them, cannot be undone or given back to free stock by a line change. Nothing was changed.`,
+        errorAr: removed
+            ? `مرفوض: في الطلب ${ref} لا يمكن حذف البند ${lineNo} (${d}): تم تصنيع ${made} وحدة منه بالفعل. لا يمكن التراجع عن الوحدات المصنّعة ولا إعادة المكوّنات التي استخدمها الإنتاج إلى المخزون الحر بتعديل البند. لم يتم تغيير أي شيء.`
+            : `مرفوض: في الطلب ${ref} البند ${lineNo} (${d}) تم تصنيع ${made} وحدة منه بالفعل؛ لا يمكن خفض كميته إلى أقل من ${made} (المطلوب ${asked}). لا يمكن التراجع عن الوحدات المصنّعة ولا إعادة المكوّنات التي استخدمها الإنتاج إلى المخزون الحر بتعديل البند. لم يتم تغيير أي شيء.`
+    };
+};
+const partUsedRefusal = (order, lineNo, comp, used, asked) => {
+    const ref = (order && (order.internalOrderNumber || order.customerReferenceNumber || order.id)) || '';
+    const d = String((comp && (comp.description || comp.id)) || 'part').slice(0, 60);
+    const po = comp && comp.poNumber ? ` on PO ${comp.poNumber}` : '';
+    return {
+        error: `Refused: in order ${ref} line ${lineNo}, part ${d}${po} has ${used} units already used by production; its quantity cannot go below ${used} (asked ${asked}). Used units cannot go back to free stock. Nothing was changed.`,
+        errorAr: `مرفوض: في الطلب ${ref} البند ${lineNo}، المكوّن ${d}${comp && comp.poNumber ? ` على أمر الشراء ${comp.poNumber}` : ''} استخدم الإنتاج منه ${used} وحدة بالفعل؛ لا يمكن خفض كميته إلى أقل من ${used} (المطلوب ${asked}). لا تعود الوحدات المستخدمة إلى المخزون الحر. لم يتم تغيير أي شيء.`
+    };
+};
+// alter-line-item-qty: the line's new quantity and the new quantity of each part the plan changes (targets: Map(part -> quantity))
+const alterBelowUsedRefusal = (order, item, newQty, targets) => {
+    const lineNo = (order.items || []).indexOf(item) + 1;
+    const made = usedNum(item.manufacturedQty), effNow = lineEffQtyRaw(item);
+    if (made > 0 && newQty < made && !(Number.isFinite(effNow) && newQty >= effNow)) return lineMadeRefusal(order, lineNo, item, made, newQty);
+    for (const [c, t] of (targets || new Map())) {
+        const used = usedNum(c && c.consumedQty), tq = Number(t), sq = Number(c && c.quantity);
+        if (used > 0 && Number.isFinite(tq) && tq < used && !(Number.isFinite(sq) && tq >= sq)) return partUsedRefusal(order, lineNo, c, used, tq);
+    }
+    return null;
+};
+// manufacturedQty (line) and consumedQty (part) are server-owned on the order save, the line edit and update-component: written only by
+// register-manufacturing, consume-factory-component, production completion and the order cancel. A stored line / part keeps its stored
+// figure (no client value, and no loss when the client leaves the field out); a new line or part is not touched here.
+const madeUsedKeepStored = (storedItems, newItems) => {
+    const sl = new Map(), sp = new Map();
+    (Array.isArray(storedItems) ? storedItems : []).forEach(it => {
+        if (!it || typeof it !== 'object') return;
+        if (it.id !== undefined && it.id !== null && it.id !== '' && !sl.has(String(it.id))) sl.set(String(it.id), it);
+        (Array.isArray(it.components) ? it.components : []).forEach(c => { if (c && typeof c === 'object' && !Array.isArray(c) && c.id !== undefined && c.id !== null && c.id !== '' && !sp.has(String(c.id))) sp.set(String(c.id), c); });
+    });
+    const keep = (dst, src, f) => { if (Object.prototype.hasOwnProperty.call(src, f)) dst[f] = src[f]; else delete dst[f]; };
+    (Array.isArray(newItems) ? newItems : []).forEach(it => {
+        if (!it || typeof it !== 'object' || Array.isArray(it)) return;
+        const s = (it.id !== undefined && it.id !== null && it.id !== '') ? sl.get(String(it.id)) : undefined;
+        if (s) keep(it, s, 'manufacturedQty');
+        (Array.isArray(it.components) ? it.components : []).forEach(c => {
+            if (!c || typeof c !== 'object' || Array.isArray(c) || c.id === undefined || c.id === null || c.id === '') return;
+            const sc = sp.get(String(c.id)); if (sc) keep(c, sc, 'consumedQty');
+        });
+    });
+};
+// order save / line edit / line delete / update-component: the stored order against the lines it would hold after the request
+const usedLowerRefusal = (storedOrder, newItems) => {
+    if (!storedOrder || !Array.isArray(storedOrder.items) || !Array.isArray(newItems)) return null;
+    const byId = new Map(), partAt = new Map();
+    newItems.forEach((it, k) => {
+        if (!it || typeof it !== 'object' || Array.isArray(it)) return;
+        if (it.id !== undefined && it.id !== null && it.id !== '' && !byId.has(String(it.id))) byId.set(String(it.id), it);
+        (Array.isArray(it.components) ? it.components : []).forEach(c => { if (c && typeof c === 'object' && !Array.isArray(c) && c.id !== undefined && c.id !== null && c.id !== '' && !partAt.has(String(c.id))) partAt.set(String(c.id), { c, lineNo: k + 1 }); });
+    });
+    for (let i = 0; i < storedOrder.items.length; i++) {
+        const s = storedOrder.items[i];
+        if (!s || typeof s !== 'object' || Array.isArray(s)) continue;
+        const made = usedNum(s.manufacturedQty);
+        if (made > 0 && s.id !== undefined && s.id !== null && s.id !== '') {
+            const n = byId.get(String(s.id));
+            if (!n) return lineMadeRefusal(storedOrder, i + 1, s, made, null);
+            const ne = lineEffQtyRaw(n), se = lineEffQtyRaw(s);
+            if (Number.isFinite(ne) && ne < made && !(Number.isFinite(se) && ne >= se)) return lineMadeRefusal(storedOrder, i + 1, s, made, ne);
+        }
+        for (const sc of (Array.isArray(s.components) ? s.components : [])) {
+            if (!sc || typeof sc !== 'object' || Array.isArray(sc) || sc.id === undefined || sc.id === null || sc.id === '') continue;
+            const used = usedNum(sc.consumedQty); if (!(used > 0)) continue;
+            const hit = partAt.get(String(sc.id)); if (!hit) continue; // a part that leaves the order keeps its own rules (poPartsDropRefusal)
+            const nv = hit.c.quantity, nq = (typeof nv === 'number' || (typeof nv === 'string' && nv.trim() !== '')) ? Number(nv) : NaN, sq = Number(sc.quantity);
+            if (Number.isFinite(nq) && nq < used && !(Number.isFinite(sq) && nq >= sq)) return partUsedRefusal(storedOrder, hit.lineNo, sc, used, nq);
+        }
+    }
+    return null;
+};
 const capStoredPoKeys = (snap) => {
     const s = new Set();
     (snap && Array.isArray(snap.items) ? snap.items : []).forEach(it => (it && Array.isArray(it.components) ? it.components : []).forEach(c => { const k = capPoKey(c); if (k) s.add(k); }));
@@ -13977,6 +14071,8 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 // stock allocation that would get another quantity refuses the whole action (nothing changed, the way out named)
                 const altPlan = alterLineQtyPlan(order, targetItem, newQty, db.orders || []);
                 if (altPlan.refusal) { const e = new Error(altPlan.refusal.error); e.errorAr = altPlan.refusal.errorAr; throw e; }
+                // v1.0001335 (ERP-P1-LINE-LOWER-STOCK, stored stock): not below the units already manufactured, no part below what production used
+                { const ub = alterBelowUsedRefusal(order, targetItem, newQty, altPlan.targets); if (ub) { const e = new Error(ub.error); e.errorAr = ub.errorAr; throw e; } }
                 const altApply = () => altPlan.targets.forEach((newCompQty, comp) => {
                     const oldCompQty = comp.quantity || 0;
                     const qtyDelta = oldCompQty - newCompQty;
@@ -13988,11 +14084,9 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                             if (comp.status === 'RESERVED' || comp.status === 'AVAILABLE') {
                                 // R24: reconcileInventory lowers the reservation when comp.quantity drops; a direct decrement here released it twice (negative reserved).
                             } else if (['RECEIVED', 'STOCKED', 'IN_STOCK', 'CONSUMED', 'Manufactured'].includes(comp.status)) {
-                                if (comp.consumedQty && comp.consumedQty > 0) {
-                                    const overConsumed = Math.min(qtyDelta, comp.consumedQty);
-                                    comp.consumedQty = Math.max(0, (comp.consumedQty || 0) - overConsumed);
-                                    invItem.quantityInStock = (invItem.quantityInStock || 0) + overConsumed;
-                                }
+                                // v1.0001335 (ERP-P1-LINE-LOWER-STOCK): the units production used (consumedQty) stay used and are never put
+                                // back in free stock here (before: consumedQty went down by the lowering and the same units were added to
+                                // quantityInStock, stock that does not exist); alterBelowUsedRefusal keeps every part at or above what was used.
                                 if (comp.receivedQty && comp.receivedQty > 0) {
                                     const overReceived = Math.min(qtyDelta, comp.receivedQty);
                                     comp.receivedQty = Math.max(0, (comp.receivedQty || 0) - overReceived);
