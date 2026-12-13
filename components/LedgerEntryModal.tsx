@@ -29,6 +29,15 @@ const safe = <T,>(fn: () => T, fallback: T): T => { try { return fn(); } catch {
 const pkey = (p: PartyRef) => `${p.kind}:${p.id}`;
 const refusalOf = (e: any, isAr: boolean) => (isAr && e && e.errorAr) ? e.errorAr : (e && e.message) || 'Refused';
 const twoDec = (v: number) => Math.abs(Math.round(v * 100) - v * 100) < 1e-6;
+// UI 1335a: does this ORDER / PROJECT account belong to that customer (its own orders and projects) or supplier (orders it has a PO component on)?
+const ownsOrderOrProject = (a: CnpAccount, p: PartyRef): boolean => {
+  if (p.kind === 'customer') {
+    if (a.kind !== 'ORDER' && a.kind !== 'PROJECT') return false;
+    return a.customerId ? String(a.customerId) === String(p.id) : canonName(a.customerName || '') === canonName(p.name);
+  }
+  if (p.kind === 'supplier') return a.kind === 'ORDER' && (a.supplierIds || []).map(String).includes(String(p.id));
+  return false;
+};
 // which side of a party entry: the customer / supplier, and whether money comes in (it pays us) or goes out (we pay it)
 type Side = { party: 'customer' | 'supplier'; dir: 'in' | 'out'; ref: PartyRef };
 const sideOf = (payer: PartyRef | null, receiver: PartyRef | null): Side | null => {
@@ -118,16 +127,20 @@ export const LedgerEntryModal: React.FC<LedgerEntryModalProps> = ({ onClose, onD
     if (a.active === false) return false;
     if (a.kind === 'CUSTOM') return true;
     if (['CUSTOMER', 'SUPPLIER', 'MONEY', 'LEDGER', 'TAX', 'USER'].includes(a.kind)) return !lockedKinds.includes(a.kind);   // R48: free kinds only
-    if (!partyEntry || !side) return a.kind === 'ORDER' || a.kind === 'PROJECT';
+    // UI 1335a: only the orders / projects of the customer or supplier on the entry are offered, never another party's
+    if (!partyEntry || !side) {
+      if (a.kind !== 'ORDER' && a.kind !== 'PROJECT') return false;
+      const named = [payer, receiver].filter(p => p && (p.kind === 'customer' || p.kind === 'supplier')) as PartyRef[];
+      return named.length === 0 || named.some(p => ownsOrderOrProject(a, p));
+    }
     const id = String(side.ref.id);
     if (a.kind === 'PARTY') return a.partyKind === side.party && String(a.partyId || '') === id;
     if (side.party === 'customer') {
-      const mine = a.customerId ? String(a.customerId) === id : canonName(a.customerName || '') === canonName(side.ref.name);
-      if (!mine || side.dir === 'out') return false;
-      return a.kind === 'ORDER' || a.kind === 'PROJECT';
+      if (side.dir === 'out') return false;
+      return (a.kind === 'ORDER' || a.kind === 'PROJECT') && ownsOrderOrProject(a, side.ref);
     }
-    return a.kind === 'ORDER' && side.dir === 'out' && (a.supplierIds || []).map(String).includes(id);
-  }), [accounts, partyEntry, side, lockedKinds.join('|')]);
+    return a.kind === 'ORDER' && side.dir === 'out' && ownsOrderOrProject(a, side.ref);
+  }), [accounts, partyEntry, side, payer, receiver, lockedKinds.join('|')]);
   // lines whose account is no longer offered (the pair changed) are dropped; pick lines follow the entry kind
   useEffect(() => {
     if (!accounts) return;
