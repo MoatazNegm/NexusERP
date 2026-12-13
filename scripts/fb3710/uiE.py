@@ -100,10 +100,14 @@ u5a = read_ui(); p5a = part('ob1', 'b1')
 r5.append(call('POST', '/api/v1/orders/ob1/dispatch-action', {'action': 'update-component', 'payload': {'itemId': 'ib1', 'compId': 'b1', 'updates': {'quantity': 3}}})[0])
 u5b = read_ui(); p5b = part('ob1', 'b1')
 r5.append(call('POST', '/api/v1/orders/ob1/dispatch-action', {'action': 'update-component', 'payload': {'itemId': 'ib1', 'compId': 'b1', 'updates': {'quantity': 5}}})[0])
-u5c = read_ui(); p5c = part('ob1', 'b1'); s5 = server_cost()
-check('FB3749', 'E6 lower and raise the released part (update-component quantity 1, then 3, then 5): 200 (1 with 3 released), 200 (3 with 1 released), 400 (above the PO lot 4); ORD-B1 cost stays 1,000 on both tabs after each step = the server report; portfolio margin stays 15,650 (the figure after step E5)',
-      r5 == [200, 200, 400] and p5a == [1, 3] and p5b == [3, 1] and p5c == [3, 1] and all(u['cost']['ob1'] == 1000 and u['ca']['ob1'] == 1000 for u in (u5a, u5b, u5c)) and s5.get('ob1') == 1000 and all(u['portfolio_margin'] == 15650 for u in (u5a, u5b, u5c)),
-      {'r': r5, 'p': [p5a, p5b, p5c], 'cost': [(u['cost']['ob1'], u['ca']['ob1']) for u in (u5a, u5b, u5c)], 'server': s5, 'pm': [u['portfolio_margin'] for u in (u5a, u5b, u5c)]})
+u5c = read_ui(); p5c = part('ob1', 'b1')
+# v1.0001335 (ERP-P1-LINE-LOWER-STOCK): b1 has 2 units used by production, so quantity 1 is refused now (before: 200, 1 with 3 released,
+# one used unit counted as released to free stock); lowering back to the 2 used units still passes
+r5.append(call('POST', '/api/v1/orders/ob1/dispatch-action', {'action': 'update-component', 'payload': {'itemId': 'ib1', 'compId': 'b1', 'updates': {'quantity': 2}}})[0])
+u5d = read_ui(); p5d = part('ob1', 'b1'); s5 = server_cost()
+check('FB3749', 'E6 lower and raise the released part (update-component quantity 1, then 3, then 5, then 2): 400 (1 is below the 2 used units, nothing changed: 2 with 2 released), 200 (3 with 1 released), 400 (above the PO lot 4), 200 (2 with 2 released); ORD-B1 cost stays 1,000 on both tabs after each step = the server report; portfolio margin stays 15,650 (the figure after step E5)',
+      r5 == [400, 200, 400, 200] and p5a == [2, 2] and p5b == [3, 1] and p5c == [3, 1] and p5d == [2, 2] and all(u['cost']['ob1'] == 1000 and u['ca']['ob1'] == 1000 for u in (u5a, u5b, u5c, u5d)) and s5.get('ob1') == 1000 and all(u['portfolio_margin'] == 15650 for u in (u5a, u5b, u5c, u5d)),
+      {'r': r5, 'p': [p5a, p5b, p5c, p5d], 'cost': [(u['cost']['ob1'], u['ca']['ob1']) for u in (u5a, u5b, u5c, u5d)], 'server': s5, 'pm': [u['portfolio_margin'] for u in (u5a, u5b, u5c, u5d)]})
 u6 = read_ui('mgr1', 'u2')
 check('FB3750', 'E7 role variant: mgr1 (management) sees the same Profitability figures as fin1 (ORD-B1 1,000, ORD-B3 300, portfolio margin 15,650 on Financial Audit; Customer Performance ORD-B1 1,000); the minimum-margin alert flag of ORD-B1 is the same as before the release (planned cost kept as before)',
       u6['cost'] == u5c['cost'] and u6['ca'] == u5c['ca'] and u6['portfolio_margin'] == 15650 and u6['cost']['ob1'] == 1000 and u6['breach']['ob1'] == u0['breach']['ob1'], {'mgr': u6, 'fin': u5c, 'breach0': u0['breach']})

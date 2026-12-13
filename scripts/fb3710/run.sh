@@ -1,5 +1,5 @@
 #!/bin/bash
-# FB3710 runner (round 1334 critical batch, sheet FB3701-FB3767): run.sh <app tree> <out dir> [A|B|C|D|E|F|all]
+# FB3710 runner (round 1334 critical batch + round 1335, sheet FB3701-FB3788): run.sh <app tree> <out dir> [A|B|C|D|E|F|G|H|all]
 # Section A (server, 13 checks, ERP-MFG-COMPLETE-UNBOUGHT-PARTS): parts never bought (NEW, PENDING_OFFER with no supplier, RFP_SENT,
 #   AWARDED) and CANCELLED parts keep their status when production completes (register-manufacturing, finish-production, parts added
 #   later, trading lines moving to the hub); no AP / supplier ledger / payment allocation / input VAT / report cost for them; log line.
@@ -24,18 +24,23 @@
 # Section G (round 5, 12 checks, ERP-CNEW3-ALTERQTY-CONSUMED + ERP-CNEW4-REJECT-CONSUMED, apiG.mjs, seed variant g): alter-line-item-qty
 #   refuses to lower a consumed PO part (released lots still move used -> released); reject-order keeps a consumed PO part that was still
 #   RECEIVED / RESERVED / STOCKED with its PO, supplier and status, marked kept, nothing back to stock; reopen; roles; neighbours.
+#   (v1.0001335: G4 / G5 / G10 and E6 follow ERP-P1-LINE-LOWER-STOCK: no line below its made units, no part below its used units.)
+# Section H (round 1335, 9 checks, ERP-P1-LINE-LOWER-STOCK, apiH.mjs, seed variant h): a production line cannot go below the units already
+#   manufactured and a part cannot go below the units production used (alter-line-item-qty, line edit, line delete, order save,
+#   update-component; manufacturedQty / consumedQty server-owned); no used unit back to free stock; lowering down to the made units,
+#   older data sent back unchanged, roles, neighbours.
 # Every section runs on its own fresh private server (made-up data seed.mjs, Turso / Dropbox / mail off, loopback only, secret folders
 # hidden). Full detail goes to <out dir>/full-<section>.log; prints only the summary.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd); TREE=$(cd "${1:?app tree}" && pwd); OUT=${2:?out dir}; SEC=${3:-all}
 NODE=${NODE:-/root/.nvm/versions/node/v20.20.2/bin/node}; PY=${PY:-/home/qlean/pw/venv/bin/python}; export PY
 mkdir -p "$OUT"; OUT=$(cd "$OUT" && pwd); export TMPDIR=${TMPDIR:-$OUT}; [ -d "$TMPDIR" ] || mkdir -p "$TMPDIR"; export NODE
-case "$SEC" in all) LIST="A B C D1 D2 E1 E2 F G";; *) LIST=$(echo "$SEC" | tr ',' ' ' | sed 's/\bD\b/D1 D2/; s/\bE\b/E1 E2/');; esac
+case "$SEC" in all) LIST="A B C D1 D2 E1 E2 F G H";; *) LIST=$(echo "$SEC" | tr ',' ' ' | sed 's/\bD\b/D1 D2/; s/\bE\b/E1 E2/');; esac
 P=$((9500 + RANDOM % 400))
 : > "$OUT/summary.txt"
 for S in $LIST; do
   V=""
-  case "$S" in A) X=apiA.mjs;; B) X=apiB.mjs;; C) X=apiC.mjs; V=stale;; D1) X=uiD.py;; D2) X=apiD.mjs;; E1) X=uiE.py;; E2) X=apiE.mjs;; F) X=apiF.mjs;; G) X=apiG.mjs; V=g;; *) echo "unknown section $S"; exit 2;; esac
+  case "$S" in A) X=apiA.mjs;; B) X=apiB.mjs;; C) X=apiC.mjs; V=stale;; D1) X=uiD.py;; D2) X=apiD.mjs;; E1) X=uiE.py;; E2) X=apiE.mjs;; F) X=apiF.mjs;; G) X=apiG.mjs; V=g;; H) X=apiH.mjs; V=h;; *) echo "unknown section $S"; exit 2;; esac
   P=$((P + 1))
   SEED_VARIANT=$V bash "$HERE/launch.sh" "$TREE" $P "$HERE/$X" "$S" > "$OUT/full-$S.log" 2>&1
   grep -E '^(PASS|FAIL) FB' "$OUT/full-$S.log" >> "$OUT/summary.txt"
