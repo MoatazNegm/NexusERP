@@ -6801,13 +6801,26 @@ function supplierPoKey(comp, sp) {
     const sup = comp.supplierId || (sp && sp.supplierId) || comp.supplierName || '';
     return `${sup}|${String(comp.poNumber).trim()}`;
 }
+// v1.0001340 round 2 (validator V1340-G1, money): a kept record starts at its gross value MINUS the money supplier payments already allocate
+// to it. Cancel / reopen / reject / rollback release every allocation of the order first (so nothing is subtracted there), but revert-po
+// releases only the reverted part's money, and a sibling of the same PO kept by an earlier revert is already covered: before, the second
+// revert put the released money onto that full record again (made-up PO-VX1-1, 2 parts x 68.40, paid 136.80: a kept 136.80, b kept 0,
+// payable 8,025.60 -> 8,094.00). Money also goes first to the record kept from the same part (keptFromComponentId), then to siblings.
+function keptAllocatedSoFar(db, order, compId) {
+    let t = 0;
+    (db.supplierPayments || []).forEach(sp => (sp.allocations || []).forEach(x => {
+        if (x && x.componentId === compId && (!x.orderId || !order || x.orderId === order.id)) t += Number(x.amount) || 0;
+    }));
+    return Math.round(t * 100) / 100;
+}
 function reattachKeptSupplierAllocations(db, order, released) {
     const keptByPo = {};
     orderPoComponents(order).forEach(({ comp }) => {
         if (!comp.id || !isKeptDeliveredPo(comp)) return;
         const key = supplierPoKey(comp);
         if (!key) return;
-        (keptByPo[key] = keptByPo[key] || []).push({ comp, capLeft: supplierPoGrossValue(comp) });
+        const capLeft = Math.max(0, Math.round((supplierPoGrossValue(comp) - keptAllocatedSoFar(db, order, comp.id)) * 100) / 100);
+        (keptByPo[key] = keptByPo[key] || []).push({ comp, capLeft });
     });
     const dateOf = (sp) => { const t = Date.parse(sp && sp.date); return Number.isFinite(t) ? t : 0; };
     const ordered = (released || []).map((r, i) => ({ ...r, i })).sort((a, b) => (dateOf(a.sp) - dateOf(b.sp)) || (a.i - b.i));
@@ -6817,7 +6830,8 @@ function reattachKeptSupplierAllocations(db, order, released) {
         // a payment to one supplier never lands on another supplier's PO
         if (sp.supplierId && kept[0].comp.supplierId && sp.supplierId !== kept[0].comp.supplierId) return;
         let left = Math.round(Math.min(Number(alloc.amount) || 0, Number(sp.unallocatedAdvance) || 0) * 100) / 100;
-        const targets = kept.filter(k => k.comp.id === alloc.componentId).concat(kept.filter(k => k.comp.id !== alloc.componentId));
+        const own = (k) => k.comp.id === alloc.componentId ? 0 : (k.comp.keptFromComponentId && k.comp.keptFromComponentId === alloc.componentId ? 1 : 2);
+        const targets = kept.map((k, i) => ({ k, i })).sort((a, b) => (own(a.k) - own(b.k)) || (a.i - b.i)).map(x => x.k);
         targets.forEach(k => {
             if (!(left > 0.004) || !(k.capLeft > 0.004)) return;
             const take = Math.round(Math.min(left, k.capLeft) * 100) / 100;

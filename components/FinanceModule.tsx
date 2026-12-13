@@ -1802,7 +1802,7 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
                 language === 'ar' ? 'تكاليف بدون مستحق لمورد' : 'Costs without a supplier payable',
                 language === 'ar' ? 'تكلفة مكونات ليست على أمر شراء صادر بعد أو مأخوذة من المخزون' : 'Component cost not on an issued supplier PO yet, or taken from stock')}
               {ledgerLine('ledger-kept-po-cost', -companyFinancials.keptPoCost, 'fa-file-circle-xmark', 'bg-orange-500/20 text-orange-400', 'text-orange-300',
-                language === 'ar' ? 'أوامر شراء مُسلَّمة محتفظ بها لطلبات ملغاة أو أعيد فتحها (تكلفة)' : 'Kept delivered POs of cancelled or reopened orders (cost)',
+                language === 'ar' ? 'أوامر شراء مُسلَّمة محتفظ بها لطلبات ملغاة أو أعيد فتحها أو لأوامر شراء مُرجَعة (تكلفة)' : 'Kept delivered POs of cancelled or reopened orders or reverted POs (cost)',
                 language === 'ar' ? 'ما سلّمه المورد على طلب ملغى (صافي + ضريبة المدخلات): تكلفة على الشركة، في الذمم الدائنة حتى يُدفع' : 'What a supplier delivered on a cancelled order (net + input VAT): a company cost, in payables until paid')}
               <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-2 p-3 rounded-2xl bg-violet-500/10 border border-violet-500/20 hover:bg-violet-500/20 transition-colors">
                 <div className="flex items-center gap-3 min-w-0">
