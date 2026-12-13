@@ -6726,7 +6726,8 @@ const orderPoComponents = (order) => {
 };
 // v1.0001218: a supplier PO component that an order cancel kept because the supplier delivered on it (amended to the delivered quantity,
 // or kept as issued when everything was delivered). Older cancels (v1.0001217) only set lastAction.
-const isKeptDeliveredPo = (comp) => Boolean(comp && comp.poNumber && (comp.keptOnOrderCancel || comp.lastAction === 'KEPT_ON_ORDER_CANCEL') && !['CANCELLED', 'NEW', 'PENDING_OFFER', 'RFP_SENT', 'AWARDED'].includes(String(comp.status || '').toUpperCase()));
+// v1.0001340 (ERP-1340-F1): also the delivered part of a PO that revert-po kept (keptOnPoRevert, in order.keptSupplierPos).
+const isKeptDeliveredPo = (comp) => Boolean(comp && comp.poNumber && (comp.keptOnOrderCancel || comp.keptOnPoRevert || comp.lastAction === 'KEPT_ON_ORDER_CANCEL') && !['CANCELLED', 'NEW', 'PENDING_OFFER', 'RFP_SENT', 'AWARDED'].includes(String(comp.status || '').toUpperCase()));
 // gross value of a supplier PO component = what the supplier ledger commits for it (net x (1 + tax), quantity + quantity allocated away)
 const supplierPoGrossValue = (comp) => {
     const mul = 1 + ((comp.taxPercent !== undefined && comp.taxPercent !== null ? Number(comp.taxPercent) : 14) / 100);
@@ -13392,6 +13393,30 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     e.errorAr = `مرفوض: لا يمكن إرجاع أمر الشراء ${comp.poNumber || ''} للمكوّن ${comp.id} في الطلب ${num} إلى الترسية: خرجت ${gone} وحدة من البند ${lineNo} من مركز المنتجات (شُحنت أو سُلّمت للعميل)، فلا تعود الوحدات المستلمة إلى المخزون الحر ويبقى أمر الشراء مستحقاً للمورد. استخدم مسار تمديد وتعديل أمر الشراء. لم يتم تغيير أي شيء.`;
                     throw e;
                 }
+                // v1.0001340 (ERP-1340-F1, money): the units the supplier already delivered on this PO stay owed. Before: the revert set the part
+                // to AWARDED without PO, so the AP, the supplier ledger and statement dropped the whole PO while the delivered units stayed in
+                // free stock (made-up ORD-VA: Beta Metals payable 4,366.20 -> 4,297.80 = 2 x 30 x 1.14 gone; after buying again and delivering,
+                // 4 units received and 2 owed), and money paid on the PO went back to the supplier general wallet as if nothing was delivered.
+                // Cancel PO already refuses a PO with received units and the order cancel / reopen keep a delivered PO owed (keptSupplierPos).
+                // Now the revert keeps the delivered part of the PO the same way: a kept PO record (quantity = units delivered on this PO,
+                // keptOnPoRevert) moves to order.keptSupplierPos, which the AP, the supplier ledger / statement and the payment allocation
+                // read (isKeptDeliveredPo); money paid on the PO goes back onto it up to its value (reattachKeptSupplierAllocations, the order
+                // cancel rule); only the excess stays in the supplier general wallet. The part itself goes back to AWARDED as before, for the
+                // whole quantity (the delivered units went to free stock), and a new PO for it is a new purchase. Refused (nothing changed) when
+                // the delivered units cannot go back to free stock: an outsourced service with received periods (a delivered service is used,
+                // not stock) and a stock-order part whose units were already allocated to customer orders (allocatedQty): use PO Extension &
+                // Amendment, which keeps what was delivered on the PO.
+                const rvDelivered = (comp.source === 'PROCUREMENT' && comp.poNumber)
+                    ? Math.max(0, Number(comp.receivedQty) || (['RECEIVED', 'STOCKED', 'RESERVED'].includes(comp.status) ? Number(comp.quantity) || 0 : 0)) : 0;
+                if (rvDelivered > 0 && ((!isStockOrder(order) && rvItem.productionType === 'OUTSOURCING') || (Number(comp.allocatedQty) || 0) > 0)) {
+                    const num = order.internalOrderNumber || order.customerReferenceNumber || order.id;
+                    const svc = !isStockOrder(order) && rvItem.productionType === 'OUTSOURCING';
+                    const why = svc ? `${rvDelivered} ${comp.unit || 'period'}(s) of this service were already delivered (a delivered service cannot go back to stock)` : `${Number(comp.allocatedQty) || 0} unit(s) of this stock purchase were already allocated to customer orders`;
+                    const whyAr = svc ? `تم تنفيذ ${rvDelivered} من فترات هذه الخدمة بالفعل (الخدمة المنفذة لا تعود إلى المخزون)` : `تم تخصيص ${Number(comp.allocatedQty) || 0} وحدة من هذا الشراء المخزني لطلبات عملاء`;
+                    const e = new Error(`Refused: Revert PO to award (revert-po) on order ${num} cannot act on ${comp.description || comp.id} (id ${comp.id}, PO ${comp.poNumber}): ${why}, so the PO stays owed to the supplier. Use PO Extension & Amendment to change the PO. Nothing was changed.`);
+                    e.errorAr = `مرفوض: لا يمكن إرجاع أمر الشراء ${comp.poNumber} للمكوّن ${comp.id} في الطلب ${num} إلى الترسية: ${whyAr}، فيبقى أمر الشراء مستحقاً للمورد. استخدم مسار تمديد وتعديل أمر الشراء. لم يتم تغيير أي شيء.`;
+                    throw e;
+                }
 
                 // Release any received quantity to free warehouse stock
                 transferReceivedItemsToFreeStock(order, db, `PO Revert to Award: ${revertReason}`, user, comp.id);
@@ -13404,6 +13429,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 }
 
                 // The PO is void: what was allocated to it goes back to the supplier general wallet as an unallocated advance (no refund action; finance may allocate it again).
+                const rvReleased = []; // v1.0001340 (ERP-1340-F1): what was released, for the put-back onto the kept delivered part below
                 (db.supplierPayments || []).forEach(sp => {
                     const mine = (sp.allocations || []).filter(x => x.componentId === comp.id);
                     if (!mine.length) return;
@@ -13411,7 +13437,25 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     sp.allocations = sp.allocations.filter(x => x.componentId !== comp.id);
                     sp.unallocatedAdvance = Math.round(((Number(sp.unallocatedAdvance) || 0) + back) * 100) / 100;
                     mine.forEach(x => spRecordMove(sp, Number(x.amount) || 0, { kind: 'RELEASE', orderId: x.orderId, orderNumber: x.orderNumber, componentId: x.componentId })); // R35 round 2 (G2)
+                    mine.forEach(alloc => rvReleased.push({ sp, alloc, poKey: supplierPoKey(comp, sp) }));
                 });
+                if (rvDelivered > 0) {
+                    // v1.0001340 (ERP-1340-F1): the delivered part of the PO stays owed (kept PO record, see above)
+                    const nowKept = new Date().toISOString();
+                    const nKept = (order.keptSupplierPos || []).filter(k => k && k.keptFromComponentId === comp.id).length + 1;
+                    const keptRec = { ...comp };
+                    ['inventoryItemId', 'viaWarehouse', 'consumedQty', 'releasedToStockQty', 'allocatedQty', 'poReleasedQty', 'reservedQty', 'cancellationReason', 'revertedPoNumber', 'revertReason'].forEach(f => { delete keptRec[f]; });
+                    Object.assign(keptRec, {
+                        id: `${comp.id}__kept_rv${nKept}`,
+                        quantity: rvDelivered, receivedQty: rvDelivered, status: 'IN_STOCK', statusUpdatedAt: nowKept,
+                        keptOnPoRevert: true, lastAction: 'KEPT_ON_PO_REVERT', lastActionComment: revertReason,
+                        keptFromItemId: rvItem.id, keptFromItemDescription: rvItem.description, keptFromComponentId: comp.id, movedOffOrderLinesAt: nowKept
+                    });
+                    if ((Number(comp.quantity) || 0) !== rvDelivered) keptRec.originalPoQuantity = Number(comp.quantity) || 0;
+                    order.keptSupplierPos = (order.keptSupplierPos || []).concat([keptRec]);
+                    reattachKeptSupplierAllocations(db, order, rvReleased);
+                    order.logs.push(createAuditLog(`Delivered supplier PO ${comp.poNumber} kept on revert: ${rvDelivered} ${comp.unit || 'pcs'} of ${comp.description || comp.id} were delivered on it (now free stock), so that part of the PO stays with the supplier ledger and payables; the part goes back to AWARDED for a new purchase.`, order.status, user));
+                }
                 comp.status = 'AWARDED';
                 comp.statusUpdatedAt = new Date().toISOString();
                 comp.revertedPoNumber = oldPoNumber;
