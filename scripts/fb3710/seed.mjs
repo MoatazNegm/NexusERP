@@ -25,7 +25,8 @@
 //  Section C ('stale', older data): ORD-C1 parts already 'Manufactured' by an older version although never bought (c_new no PO, c_can
 //   cancelled PO-C1-9, nothing received), next to a bought part c_buy (PO-C1-1, received) that is rightly 'Manufactured'.
 import fs from 'node:fs';
-const [, , dbPath, variant] = process.argv;
+const [, , dbPath, variantArg] = process.argv;
+const variant = variantArg === 'k' ? 'j' : variantArg; // section K ('k', round 1337 round 2) starts from the variant j data
 const u = (id, username, roles) => ({ id, username, name: username.toUpperCase() + ' Made', email: `${username}@example.invalid`, roles, groupIds: [], sandboxAccess: false });
 const SUP = { supa: 'Alpha Parts', supb: 'Beta Metals', supc: 'Gamma Tools' };
 const S = (id) => ({ supplierId: id, supplierName: SUP[id] });
@@ -170,5 +171,22 @@ if (variant === 'j') {
     part('l2', 'trading bulb', 2, 30, { source: 'PROCUREMENT', status: 'ORDERED', poNumber: 'PO-L2-1', procurementStartedAt: '2026-12-02T09:00:00.000Z', ...S('supb') })], { productionType: 'TRADING', orderNumber: 'SKU-L2' })]));
   db.orders.push(order('osj', 'ORD-SJ', 'Internal Stock', 'WAITING_SUPPLIERS', [line('isj', 'stock tubes', 5, 0, [
     part('sj', 'stock tube', 5, 40, { source: 'PROCUREMENT', status: 'ORDERED', poNumber: 'PO-SJ-1', procurementStartedAt: '2026-12-02T09:00:00.000Z', ...S('supb') })], { productionType: 'TRADING' })], { customerReferenceNumber: 'STOCK-OSJ' }));
+}
+// Section K ('k', round 1337 round 2, ERP-1337-DUPLINE / ERP-1337-ADDLINE-LOCK): the variant j data plus one more made-up user om1
+// (order_management role only) and older data that already holds one line id twice (as the old add-line / save hole left it):
+//   ORD-K1 (Gamma Co, MANUFACTURING): line ik1 'line K1' 2 x 500 with 2 made, and a second line ik1 'older copy K1' 1 x 500 with 0 made;
+//   ORD-K3 (Gamma Co, MANUFACTURING): line ik3 'line K3' 3 x 500 with 2 made, and a second line ik3 'older copy K3' 2 x 500 with 1 made;
+//   ORD-K4 (Gamma Co, MANUFACTURING, line ik4 'line K4' 2 x 500): part kp 'stock disc' 2 x 20 used whole (CONSUMED, consumedQty 2) and an
+//     older copy kp 'stock disc' 1 x 20 own stock RESERVED (no consumedQty) on stock row inKD (5 in stock, 1 reserved);
+//   ORD-K5 (Gamma Co, LOGGED, TRADING line ik5 'line K5' 2 x 100, no parts): an editable order for the normal add-line / save flows.
+if (variantArg === 'k') {
+  db.users.push(u('u6', 'om1', ['order_management']));
+  db.inventory.push(inv('inKD', 'SKU-KD', 'stock disc', 5, 1, 20));
+  db.orders.push(order('ok1', 'ORD-K1', 'Gamma Co', 'MANUFACTURING', [line('ik1', 'line K1', 2, 500, [], { manufacturedQty: 2 }), line('ik1', 'older copy K1', 1, 500, [])]));
+  db.orders.push(order('ok3', 'ORD-K3', 'Gamma Co', 'MANUFACTURING', [line('ik3', 'line K3', 3, 500, [], { manufacturedQty: 2 }), line('ik3', 'older copy K3', 2, 500, [], { manufacturedQty: 1 })]));
+  db.orders.push(order('ok4', 'ORD-K4', 'Gamma Co', 'MANUFACTURING', [line('ik4', 'line K4', 2, 500, [
+    part('kp', 'stock disc', 2, 20, { source: 'CONSUMED', inventoryItemId: 'inKD', status: 'Manufactured', consumedQty: 2 }),
+    part('kp', 'stock disc', 1, 20, { source: 'STOCK', inventoryItemId: 'inKD', status: 'RESERVED' })])]));
+  db.orders.push(order('ok5', 'ORD-K5', 'Gamma Co', 'LOGGED', [line('ik5', 'line K5', 2, 100, [], { productionType: 'TRADING' })]));
 }
 fs.writeFileSync(dbPath, JSON.stringify(db, null, 1));
