@@ -142,23 +142,28 @@ const editLine = async (oid, iid, f, u = 'adm1') => { const l = JSON.parse(JSON.
 // must still put the 2 made units into free stock
 {
   const g = await act('oh1', 'register-manufacturing', { itemId: 'ih1', qty: 2 });
-  const e = await editLine('oh1', 'ih1', l => { l.deliveredQty = 2; l.dispatchedQty = 2; }, 'sales1');
+  // v1.0001338 (ERP-1338-LOCK): the line edit obeys the order lock, so sales1 (Sales only) now gets 403 on this MANUFACTURING order; the
+  // count check runs as fin1 (a role the lock does not concern), and the sales1 request must change nothing
+  const eS = await editLine('oh1', 'ih1', l => { l.deliveredQty = 2; l.dispatchedQty = 2; }, 'sales1');
+  const e = await editLine('oh1', 'ih1', l => { l.deliveredQty = 2; l.dispatchedQty = 2; }, 'fin1');
   const s = await saveWith('oh1', x => { Object.assign(x.items[0], { deliveredQty: 2, shippedQty: 2, approvedForDispatchQty: 2, manufacturedQty: 0 }); }, 'adm1');
   const l = (await order('oh1')).items[0]; const c = await act('oh1', 'reject-order', { reason: 'made-up cancel' }, 'sales1'); const f = await fg('line H1');
-  check('FB3822', 'K3 ORD-H1 makes 2 units (register-manufacturing); sales1 line edit deliveredQty 2 / dispatchedQty 2 and adm1 order save deliveredQty 2 / shippedQty 2 / approvedForDispatchQty 2 / manufacturedQty 0: both 200, made stays 2 and no dispatch / delivery count is stored; cancel: the 2 made units go to free stock (line H1 row 2 / 0), not lost',
-    g.s === 200 && e.s === 200 && s.s === 200 && cnt(l)[0] === 2 && cnt(l).slice(2).every(zeroish) && c.s === 200 && same(f, [[2, 0]]),
-    { g: brief(g), e: brief(e), s: brief(s), cnt: cnt(l), c: brief(c), f });
+  check('FB3822', 'K3 ORD-H1 makes 2 units (register-manufacturing); sales1 line edit deliveredQty 2 / dispatchedQty 2: 403 order lock (v1.0001338); fin1 line edit deliveredQty 2 / dispatchedQty 2 and adm1 order save deliveredQty 2 / shippedQty 2 / approvedForDispatchQty 2 / manufacturedQty 0: both 200, made stays 2 and no dispatch / delivery count is stored; cancel: the 2 made units go to free stock (line H1 row 2 / 0), not lost',
+    g.s === 200 && eS.s === 403 && e.s === 200 && s.s === 200 && cnt(l)[0] === 2 && cnt(l).slice(2).every(zeroish) && c.s === 200 && same(f, [[2, 0]]),
+    { g: brief(g), eS: brief(eS), e: brief(e), s: brief(s), cnt: cnt(l), c: brief(c), f });
 }
 // K4 (stricter + looser): real receipt writes the hub count; client lowering / raising / leaving it out keeps the stored 2; cancel adds nothing
 {
   const t0 = await tot(); const rc = await act('ol2', 'receive-component', { itemId: 'il2', compId: 'l2', qty: 2 }); const h1 = cnt((await order('ol2')).items[0])[1]; const t1 = await tot();
   const s1 = await saveWith('ol2', x => { x.items[0].hubReceivedQty = 0; }); const h2 = cnt((await order('ol2')).items[0])[1];
-  const s2 = await editLine('ol2', 'il2', l => { l.hubReceivedQty = 5; }, 'sales1'); const h3 = cnt((await order('ol2')).items[0])[1];
+  // v1.0001338 (ERP-1338-LOCK): sales1 is now refused by the order lock (IN_PRODUCT_HUB); the count check runs as fin1
+  const s2S = await editLine('ol2', 'il2', l => { l.hubReceivedQty = 5; }, 'sales1');
+  const s2 = await editLine('ol2', 'il2', l => { l.hubReceivedQty = 5; }, 'fin1'); const h3 = cnt((await order('ol2')).items[0])[1];
   const s3 = await saveWith('ol2', x => { delete x.items[0].hubReceivedQty; }); const h4 = cnt((await order('ol2')).items[0])[1];
   const c = await act('ol2', 'reject-order', { reason: 'made-up cancel' }); const t2 = await tot();
-  check('FB3823', 'K4 receive-component of ORD-L2 trading bulbs (2): 200, hub count 2 written by the server, +2 in stock; order save with hub 0, line edit (sales1) with 5, order save without the field: all 200, hub count stays 2; cancel: total stock unchanged (the 2 received bulbs counted once, no phantom)',
-    rc.s === 200 && h1 === 2 && t1 === t0 + 2 && s1.s === 200 && h2 === 2 && s2.s === 200 && h3 === 2 && s3.s === 200 && h4 === 2 && c.s === 200 && t2 === t1,
-    { rc: brief(rc), h1, t0, t1, s1: brief(s1), h2, s2: brief(s2), h3, s3: brief(s3), h4, c: brief(c), t2 });
+  check('FB3823', 'K4 receive-component of ORD-L2 trading bulbs (2): 200, hub count 2 written by the server, +2 in stock; order save with hub 0, line edit (fin1) with 5, order save without the field: all 200, hub count stays 2 (the same line edit by sales1: 403 order lock, v1.0001338); cancel: total stock unchanged (the 2 received bulbs counted once, no phantom)',
+    rc.s === 200 && h1 === 2 && t1 === t0 + 2 && s1.s === 200 && h2 === 2 && s2S.s === 403 && s2.s === 200 && h3 === 2 && s3.s === 200 && h4 === 2 && c.s === 200 && t2 === t1,
+    { rc: brief(rc), h1, t0, t1, s1: brief(s1), h2, s2S: brief(s2S), s2: brief(s2), h3, s3: brief(s3), h4, c: brief(c), t2 });
 }
 // K5 (looser): other line edits still apply; the stored counts sent back unchanged pass
 {

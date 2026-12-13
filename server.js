@@ -7080,6 +7080,8 @@ const addToCollection = (col) => (req, res) => {
 // Orders that have passed Technical Review cannot be edited from Order Management (items/prices).
 // Enforced only for callers whose roles are known and are all Order Management roles; other modules keep their own edits.
 const ORDER_EDIT_EDITABLE_STATUSES = ['LOGGED', 'NEGATIVE_MARGIN', 'IN_HOLD', 'REJECTED'];
+// v1.0001338 (ERP-1338-LOCK): the dispatch actions that change an order's lines / parts and so obey the same lock
+const ORDER_LINE_LOCK_ACTIONS = ['add-component', 'update-component', 'remove-component', 'alter-line-item-qty', 'set-production-type'];
 const ORDER_EDIT_LOCKED_REASON = (req, order) => {
     const roles = req.roles || [];
     if (roles.length === 0 || !roles.every(r => r === 'order_management' || r === 'sales')) return null;
@@ -8990,6 +8992,10 @@ app.put('/api/v1/orders/:id/items/:itemId', (req, res) => {
     const user = req.headers['x-user'] || 'System';
     const order = (db.orders || []).find(o => o.id === req.params.id);
     if (!order) return res.status(404).json({ error: "Order not found" });
+    // v1.0001338 (ERP-1338-LOCK, permissions): the line edit obeys the order lock of the order save and add-line (an Order Management /
+    // Sales-only caller may not change a line of an order past Technical Review: same 403 and text, before any data refusal); before,
+    // sales1 changed a line of an IN_PRODUCT_HUB order (200). Other roles and the editable statuses are unchanged.
+    { const lk = ORDER_EDIT_LOCKED_REASON(req, order); if (lk) return res.status(403).json({ error: lk }); }
 
     order.items = order.items || [];
     const itemIdx = order.items.findIndex(it => it.id === req.params.itemId);
@@ -9063,6 +9069,8 @@ app.delete('/api/v1/orders/:id/items/:itemId', (req, res) => {
     const user = req.headers['x-user'] || 'System';
     const order = (db.orders || []).find(o => o.id === req.params.id);
     if (!order) return res.status(404).json({ error: "Order not found" });
+    // v1.0001338 (ERP-1338-LOCK, permissions): the line delete obeys the order lock too (same roles, statuses, 403 and text)
+    { const lk = ORDER_EDIT_LOCKED_REASON(req, order); if (lk) return res.status(403).json({ error: lk }); }
 
     order.items = order.items || [];
     const itemIdx = order.items.findIndex(it => it.id === req.params.itemId);
@@ -11855,6 +11863,11 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
             throw new Error('Refused: receive-component is not possible on a cancelled (REJECTED) order; its supplier POs keep only what was delivered before the cancel.');
         }
         { const denied = actionRoleDenied(req, action); if (denied) return res.status(403).json({ error: denied }); }
+        // v1.0001338 (ERP-1338-LOCK, permissions): the actions that change an order's lines or parts obey the order lock of the order save
+        // (an Order Management / Sales-only caller, order past Technical Review: 403, same text, before any data refusal); before, sales1
+        // added, changed and removed parts and changed a line's quantity or type on a locked order (200). Other roles, the editable
+        // statuses and all other actions (cancel, rollback, receipts, dispatch steps) are unchanged.
+        if (ORDER_LINE_LOCK_ACTIONS.includes(action)) { const lk = ORDER_EDIT_LOCKED_REASON(req, order); if (lk) return res.status(403).json({ error: lk }); }
         switch (action) {
             case 'finalize-study':
                 if (order.items.some(it => !it.isAccepted)) throw new Error("All items must be accepted before finalizing study");
