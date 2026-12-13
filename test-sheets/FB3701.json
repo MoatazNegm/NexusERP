@@ -593,5 +593,110 @@
     "success_symptom": "Line edit 200 and order save 200 (the stored figures are sent back unchanged); alter: 400 'Refused' (2 units manufactured, Arabic text). The line is renamed, keeps quantity 1 and 2 made; h3_stk 2 used; inH3 5 in stock / 0 reserved, unchanged.",
     "points": 1,
     "record": "status"
+  },
+  {
+    "step_number": "86",
+    "description": "[FB3790 section I: I1 the reported case: rollback-to-logged after the allocated units were used] Version: v1.0001334 or later. Fixes (1) ERP-MFG-COMPLETE-UNBOUGHT-PARTS: when production completed, the automatic step set EVERY part to Manufactured, also parts never bought (NEW, PENDING_OFFER, RFP_SENT, AWARDED) and CANCELLED parts, which then counted in AP, the supplier ledger and statement, supplier payment allocation, input VAT and the report cost; (2) ERP-MFG-RELEASE-PO-AP-DROP: releasing the unused units of a bought, received PO lot to stock after production cut the part quantity and with it the AP and supplier ledger (PO 4 x 250 delivered, 2 used: 1,140 owed fell to 570). Private test copy only, made-up data (scripts/fb3710/seed.mjs), Turso, Dropbox and mail off, loopback only. Users: adm1 (admin), mgr1 (management), fin1 (finance), sales1 (sales). Suppliers Alpha Parts (supa), Beta Metals (supb), Gamma Tools (supc); customers Alpha Co, Beta Ltd; money accounts Main Cash, Bank A; every part at 14 percent. Section A orders: ORD-A1 (Alpha Co, MANUFACTURING, line ia1 1 x 5,000) with parts a_new NEW 1 x 300 of Beta Metals, a_can CANCELLED 1 x 400 of Alpha Parts (PO-A1-9 cancelled), a_rfp RFP_SENT 1 x 50 of Beta Metals, a_pend PENDING_OFFER 1 x 100 with no supplier, a_awd AWARDED 1 x 200 of Alpha Parts, a_buy 'bought bracket' RECEIVED 2 x 100 of Alpha Parts on PO-A1-1 (stock inA), a_stk own stock 'stock washer' 1 x 100 (stock inS 10); ORD-A2 (Beta Ltd, MANUFACTURING, line ia2 2 x 1,000): a2_new NEW 1 x 500 of Beta Metals, a2_buy 'ordered rod' ORDERED 1 x 150 of Beta Metals on PO-A2-1; ORD-A3 (Beta Ltd, WAITING_SUPPLIERS, TRADING line ia3 1 x 900): a3_rec 'received cable' RECEIVED 1 x 100 of Alpha Parts on PO-A3-1, a3_new NEW 1 x 60 of Beta Metals, a3_can CANCELLED 1 x 40 (PO-A3-9). Section B orders: ORD-B1 (Alpha Co, MANUFACTURING, line ib1 2 x 3,000): b1 'bought plate' RECEIVED 4 x 250 of Alpha Parts on PO-B1-1 (stock inB1 4, 4 reserved), unpaid; ORD-B2 (Beta Ltd, line ib2 1 x 2,000): b2 'bought shaft' RECEIVED 2 x 300 of Beta Metals on PO-B2-1 (stock inB2 2); ORD-B3 (Alpha Co, line ib3 1 x 1,500): b3 'bought gear' RECEIVED 3 x 100 of Gamma Tools on PO-B3-1 (stock inB3 3), paid 342 in full by supplier payment sp_b3; ORD-B4 (Beta Ltd, line ib4 1 x 800): b4 own stock 'stock spring' 4 x 50 (stock inB4 10, 4 reserved), no supplier, no PO. Hand figures before production: AP 2,337 = Alpha Parts 1,482 (228 + 114 + 1,140) + Beta Metals 855 (171 + 684) + Gamma Tools 0. Production is driven through the app as adm1 (POST /api/v1/orders/<id>/dispatch-action: register-manufacturing, finish-production, consume-factory-component, add-component, update-component). Each request is sent as the named user (x-user on the private copy; on a signed-in server, sign in as that user). Section I (round 1336, v1.0001336 or later; ERP-1336-C1 and ERP-1336-C2, stored stock). C1: units of a stock-order allocation that production already used went back to the stock order on rollback-to-logged, reject-order, line delete and remove-component (4 rods of ORD-S1 allocated to ORD-V1 and all used: ORD-S1 1 -> 5), so another order could allocate rods that do not exist. Now only the unused units go back; the used ones stay used (also when an order save or line edit drops the part); the stock part's base (originalQuantity) goes down by the used units once, the order keeps a server-owned record allocUsedKept; the admin hard delete stays a full revert (unchanged). C2: POST /api/v1/orders kept a client manufacturedQty (a LOGGED order made 3 of nothing; its cancel put 3 finished units into free stock); now made / hub-received line counts are server-owned on order create and on new lines of an order save. Seed variant i: the section H data plus stock orders ORD-S1 .. ORD-S5 (Internal Stock, refs STOCK-OS1 .., TRADING line is<k>) each with stock part s<k> 5 x 40 received on PO-S<k>-1 of Beta Metals (stock row inV<k>: 5 in stock, 5 reserved), orders ORD-V1 .. ORD-V12 (Gamma Co, MANUFACTURING, line iv<n> 2 x 1,000, no parts) and user wh1 (warehouse role only). 'Allocate q, use u, make m' = dispatch-action allocate-stock-component {itemId, stockOrderId, stockCompId, allocateQty: q}, consume-factory-component on the new part {qty: u}, register-manufacturing {qty: m}, as adm1. Stock order figures are read from GET /api/v1/orders (part s<k>: quantity, originalQuantity, status); stock rows from GET /api/v1/inventory. Seed variant i. Allocate 4 rods of ORD-S1 to ORD-V1 (line iv1), use 4, make 2. Read s1 and inV1. As adm1 dispatch-action rollback-to-logged on ORD-V1 {reason: 'made-up rollback'}. Read s1, inV1 and the ORD-S1 log. Then allocate 4 rods of ORD-S1 to ORD-V2 (line iv2). Read the ORD-V2 allocated part and s1.",
+    "success_symptom": "Before the rollback s1 holds 1. Rollback 200; s1 stays 1 and its base goes 5 -> 1 (not back to 5); inV1 unchanged; the ORD-S1 log says the 4 rods allocated to Order ORD-V1 were already used by production and are not returned (stock order quantity 5 -> 1). ORD-V2's allocation answers 200 but its allocated part holds 1 rod (the only one that exists); s1 is 0.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "87",
+    "description": "[FB3791 section I: I2 order cancel, then reopen] Same data. Allocate 4 rods of ORD-S2 to ORD-V3, use 4, make 2. As adm1 reject-order on ORD-V3 {reason: 'made-up cancel'}; read s2. Then rollback-to-logged on ORD-V3 (the reopen); read s2. Then allocate 4 rods of ORD-S2 to ORD-V4; read its part and s2.",
+    "success_symptom": "Cancel 200, s2 stays 1 (not 5); reopen 200, s2 still 1; ORD-V4's allocation 200 with 1 rod on its part; s2 0.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "88",
+    "description": "[FB3792 section I: I3 line delete, nothing made] Same data. Allocate 4 rods of ORD-S3 to ORD-V5, use 4, make nothing. Read inV3. As adm1 DELETE /api/v1/orders/ov5/items/iv5. Read s3, inV3 and the ORD-V5 log.",
+    "success_symptom": "200; s3 stays 1 with base 1 (not 5); inV3 unchanged; the ORD-V5 log says the 4 rods were already used by production and stay used.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "89",
+    "description": "[FB3793 section I: I4 looser case: remove-component of a part used in part] Same data. Allocate 4 rods of ORD-S4 to ORD-V6, use 1. Read s4 and inV4. As adm1 remove-component on ORD-V6 {itemId: iv6, compId: the allocated part}. Read s4, inV4 and the ORD-S4 log.",
+    "success_symptom": "Before: s4 1, inV4 4 in stock / 8 reserved. 200; the 3 unused rods go back (s4 1 -> 4, base 5 -> 4), the used one does not; inV4 4 / 5 (the 3 rods' reservation freed); the ORD-S4 log line 'Returned ... due to component removal in Order ORD-V6. Remaining in Stock Order: 4 (1 used by production stay used)'.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "90",
+    "description": "[FB3794 section I: I5 neighbour: nothing used, everything goes back as before] Same data. Allocate 3 rods of ORD-S5 to ORD-V7, use none; remove-component it; read s5 and inV5. Allocate 2 rods to ORD-V7 again; rollback-to-logged ORD-V7; read s5 and ORD-V7.",
+    "success_symptom": "After the allocation s5 2; the remove gives all 3 back (s5 5) and inV5 5 / 5; after the second allocation s5 3; the rollback gives both back (s5 5, base 5); ORD-V7 has no allocUsedKept record.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "91",
+    "description": "[FB3795 section I: I6 sibling routes: order save and line edit without the used part] Same data (s4 4). Allocate 2 rods of ORD-S4 to ORD-V9, use 2. As adm1 PUT /api/v1/orders/ov9 with the stored order but no parts on line iv9. Read s4 and ORD-V9. Then allocate 1 rod of ORD-S4 to ORD-V10, use 1; PUT /api/v1/orders/ov10/items/iv10 with the stored line and components []. Read s4 and ORD-V10.",
+    "success_symptom": "Each write is either refused (400, the used part still there) or stored without the part; in no case does a used rod go back: s4 4 -> 2 after the first allocation, still 2 after the save; 1 after the second allocation, still 1 after the line edit.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "92",
+    "description": "[FB3796 section I: I7 two orders on one stock part, repeated reads, record server-owned] Same data (s5 5). Allocate 2 rods of ORD-S5 to ORD-V8, use 2, make 1; allocate 2 rods of ORD-S5 to ORD-V11, use none (s5 1). Rollback-to-logged ORD-V8; read s5. Remove-component the ORD-V11 part; read s5. Read GET /api/v1/orders twice more; read s5. Read ORD-V8 allocUsedKept. As adm1 PUT /api/v1/orders/ov8 with the stored order, a note and allocUsedKept [{stockOrderId: os5, stockItemId: is5, stockPartId: s5, qty: 99}]; then PUT it again without allocUsedKept. Read ORD-V8 allocUsedKept and s5.",
+    "success_symptom": "s5 1 after both allocations; the rollback keeps 1 (the 2 used rods stay off, ORD-V11 still holds 2); the remove gives ORD-V11's 2 back: 3; repeated reads keep 3 (base 3); ORD-V8 allocUsedKept holds one record of 2 units; both saves 200 and the record is stored exactly as before (not 99, not removed); s5 stays 3.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "93",
+    "description": "[FB3797 section I: I8 role variant] Same data (s3 1). Allocate 1 rod of ORD-S3 to ORD-V12, use 1 (s3 0). As wh1 (warehouse) dispatch-action rollback-to-logged and reject-order on ORD-V12. Read s3, the ORD-V12 part and status. As fin1 reject-order on ORD-V12 {reason: 'made-up cancel'}; read s3. As sales1 rollback-to-logged on ORD-V12 (reopen); read s3.",
+    "success_symptom": "wh1: both 403, nothing changed (s3 0, part as before, ORD-V12 MANUFACTURING); fin1 cancel 200, s3 stays 0; sales1 reopen 200, s3 stays 0 (the used rod never comes back).",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "94",
+    "description": "[FB3798 section I: I9 admin hard delete unchanged (full revert)] Same data (after I3 and I8: s3 0; ORD-V5 lost its line in I3 and keeps the record of its 4 used rods). Read s3 and inV3. As mgr1 dispatch-action hard-delete-order on ORD-V5; read s3. As adm1 hard-delete-order on ORD-V5. Read ORD-V5, s3 and inV3.",
+    "success_symptom": "mgr1 403, s3 unchanged; adm1 200, ORD-V5 gone, its 4 used rods come back to ORD-S3 (s3 0 -> 4, base 4) as the hard delete always did (deliberate full revert), ORD-V12's used rod stays off; inV3 unchanged.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "95",
+    "description": "[FB3800 section I: J1 the reported case: order create with a made count] Same data. As sales1 POST /api/v1/orders {internalOrderNumber: ORD-N1, customerName: Gamma Co, status: LOGGED, items: [line in1 'line N1 made-up', 3 pcs x 100, MANUFACTURING, manufacturedQty: 3, no parts]}. Read the new order (line and log). As sales1 reject-order on it. Read GET /api/v1/inventory rows with description 'line N1 made-up'.",
+    "success_symptom": "201; the stored line has no made units (manufacturedQty absent or 0); the order log says 'Server-owned line counts sent by the client were not stored: made / hub-received count on 1 new line'; the cancel answers 200 and puts no finished unit of the line into stock (no such row, or 0 in stock).",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "96",
+    "description": "[FB3801 section I: J2 create with made, used and hub-received counts] Same data. Read inH3. As adm1 POST /api/v1/orders ORD-N2 status MANUFACTURING with line in2a (MANUFACTURING, manufacturedQty 3, part n2p 'stock pin' 3 x 50 STOCK on inH3, RESERVED, consumedQty 3) and line in2b (TRADING, 2 pcs, hubReceivedQty 2). Read the order and inH3. As adm1 reject-order on it. Read inH3 and the inventory rows 'line N2a made-up' / 'line N2b made-up'.",
+    "success_symptom": "201; no made, hub-received or used count stored (in2a no manufacturedQty, in2b no hubReceivedQty, n2p no consumedQty); inH3 in stock unchanged and 3 more reserved; the cancel 200 frees them (inH3 back as before); no finished or hub unit put into stock.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "97",
+    "description": "[FB3802 section I: J3 looser case: zero, null and no made count] Same data. As sales1 POST /api/v1/orders ORD-N3 LOGGED with three lines: manufacturedQty 0, manufacturedQty null and none. Read the order.",
+    "success_symptom": "201; three lines, none with made units; no 'Server-owned line counts' log line (nothing was taken away).",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "98",
+    "description": "[FB3803 section I: J4 order save: a new line with counts, the stored line with a made count] Same data. As adm1 PUT /api/v1/orders/oh2 with the stored ORD-H2, line ih2 manufacturedQty 5, plus a new line ih2new ('line H2 new made-up', 1 pc, manufacturedQty 2, hubReceivedQty 2). Read ORD-H2.",
+    "success_symptom": "200; ih2new stored without made / hub-received count; ih2 keeps its stored made count 0; the log says the counts on 1 new line were not stored.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "99",
+    "description": "[FB3804 section I: J5 neighbour: made units still come from production] Same data. As adm1 POST /api/v1/orders ORD-N5 MANUFACTURING with line in5 (2 pcs, manufacturedQty 9, part n5p 'stock pin' 2 x 50 STOCK on inH3 RESERVED). Read the line. register-manufacturing {itemId: in5, qty: 1}; read the line. PUT /api/v1/orders/<id> with the stored order and line manufacturedQty 0; read the line.",
+    "success_symptom": "201 with no made units; register-manufacturing 200 and made 1; the save 200 keeps made 1 (server-owned, as before).",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "100",
+    "description": "[FB3805 section I: J6 stricter values and role variant] Same data. As mgr1 POST /api/v1/orders ORD-N6 LOGGED with lines manufacturedQty '3' (text), -1, {n: 3} and true (the last TRADING with hubReceivedQty '2'). Read the order. Then as adm1 PUT /api/v1/orders/oh1 with the stored ORD-H1 plus a copy of line ih1 (same id) with manufacturedQty 4 and no parts. Read ORD-H1.",
+    "success_symptom": "Create 201: no line stores a made or hub-received count; the log names 4 new lines. The save with the copy is either refused (400, ORD-H1 keeps one ih1 line) or stored with no made count on the copy (at most one ih1 line with made units).",
+    "points": 1,
+    "record": "status"
   }
 ]
