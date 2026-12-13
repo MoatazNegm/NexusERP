@@ -3649,6 +3649,10 @@ const tradingMirrorPoRefusal = (storedOrder, newItems, orders) => {
     if (String(storedOrder.status || '').trim().toUpperCase() === 'REJECTED') return null;
     const issued = new Map();
     issuedPoPartsOf(storedOrder, orders).forEach(c => { if (c.id !== undefined && c.id !== null && c.id !== '') issued.set(String(c.id), c); });
+    // v1.0001334 round 4 (ERP-CNEW2-CONSUMED-PO-EDIT, money): a consumed PO part (bought on a supplier PO, used up by production, still
+    // owed in the AP) is held the same way. Before: a line edit switching a manufacturing line to TRADING (or changing a TRADING line's
+    // quantity) mirrored the line quantity into it and the AP followed (Beta Metals 855 -> 513 / 1,881 / 2,565).
+    consumedPoPartsOf(storedOrder, orders).forEach(c => { if (c.id !== undefined && c.id !== null && c.id !== '' && !issued.has(String(c.id))) issued.set(String(c.id), c); });
     // Round 1324 (ERP-IDLESS-PO-PART): an issued PO part stored without an id is paired by PO number, description and place
     const idlPairs = idlessIssuedPoPairs(storedOrder, newItems, orders);
     if (!issued.size && !idlPairs.size) return null;
@@ -4609,14 +4613,15 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
     // and a new award), which set the part themselves. Before: older data with line 3 and PO part 2 moved the part to 3 on a save without
     // changes, update-component {notes}, toggle-hold or record-payment; a request-supplied allocatedQty re-derived it. Stock orders keep
     // their allocation drain (their parts are the stock the allocations take from).
-    const storedIssuedPo = (compKeepBase && !isStockOrder(order)) ? new Map(issuedPoPartsOf(compKeepBase, db.orders || [])
+    // v1.0001334 round 4 (ERP-CNEW2-CONSUMED-PO-EDIT): a stored consumed PO part (consumedPoPartsOf) keeps its quantity the same way
+    const storedIssuedPo = (compKeepBase && !isStockOrder(order)) ? new Map([...issuedPoPartsOf(compKeepBase, db.orders || []), ...consumedPoPartsOf(compKeepBase, db.orders || [])]
         .filter(c => c.id !== undefined && c.id !== null && c.id !== '').map(c => [String(c.id), c])) : null;
     // Round 1324 (ERP-IDLESS-PO-PART): a stored issued PO part without an id (older or hand-made data) is kept as well; it is paired with
     // the part of this request that stands for it (idlessIssuedPoPairs: PO number and description, then place; stored values only)
     const storedIssuedIdless = (compKeepBase && !isStockOrder(order)) ? idlessIssuedPoPairs(compKeepBase, order.items, db.orders || []) : null;
     const storedIssuedPoOf = (comp) => (!compIsObj(comp) ? null : ((comp.id !== undefined && comp.id !== null && comp.id !== '')
         ? ((storedIssuedPo && storedIssuedPo.get(String(comp.id))) || null) : ((storedIssuedIdless && storedIssuedIdless.get(comp)) || null)));
-    const keepIssuedPoQty = (comp) => Boolean(storedIssuedPoOf(comp) && issuedPoPartsOf({ items: [{ components: [comp] }] }).length > 0);
+    const keepIssuedPoQty = (comp) => Boolean(storedIssuedPoOf(comp) && (issuedPoPartsOf({ items: [{ components: [comp] }] }).length > 0 || consumedPoPartsOf({ items: [{ components: [comp] }] }).length > 0));
     const keptOddQty = []; // v1.0001318 (ERP-PUT-QTY0): [line, stored odd quantity] put back at the end of this pass
     // v1.0001318 recheck: the same exact exemption as the refusal (computed before ids are given to new lines)
     const oddQtyExempt = ORDER_SAVE_KEEPS_ODD_QTY.has(order) && compKeepBase && Array.isArray(compKeepBase.items) && Array.isArray(order.items)
