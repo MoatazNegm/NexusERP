@@ -87,4 +87,18 @@ if (variant === 'stale') {
     part('c_stk', 'stock washer', 1, 100, { source: 'CONSUMED', inventoryItemId: 'inS', consumedQty: 1, status: 'Manufactured' }),
   ], { manufacturedQty: 1, status: 'Manufactured' })], { logs: [{ id: 'l1', timestamp: '2026-12-03T09:00:00.000Z', message: 'Supplier PO PO-C1-9 cancelled for: cancelled PO part', status: 'MANUFACTURING', user: 'adm1' }] }));
 }
+// Section G ('g', round 5): one more made-up order ORD-A9 (Gamma Co, MANUFACTURING, line ia9 1 x 700) with an own-stock part a9_stk
+// 'bought bracket from stock' 1 unit RESERVED on the same stock row inA (inA becomes 3 in stock, 3 reserved), so a cancel of ORD-A1 that
+// released the consumed bracket's units a second time would show on another order's reservation; and ORD-A8 (Gamma Co, MANUFACTURING,
+// line ia8 1 x 900) with a8_buy 'bought bolt' RECEIVED 3 x 100 of Gamma Tools on PO-A8-1 (stock inG 3, 3 reserved), unpaid -> AP 342,
+// for a part used in part only (its source stays PROCUREMENT).
+if (variant === 'g') {
+  const a = db.inventory.find(i => i.id === 'inA'); a.quantityInStock = 3; a.quantityReserved = 3;
+  db.inventory.push(inv('inG', 'SKU-G', 'bought bolt', 3, 3, 100, { poNumber: 'PO-A8-1', orderRef: 'ORD-A8' }));
+  db.customers.push({ id: 'cu3', name: 'Gamma Co', walletBalances: {}, walletBalance: 0, logs: [] });
+  db.orders.push(order('oa9', 'ORD-A9', 'Gamma Co', 'MANUFACTURING', [line('ia9', 'line A9', 1, 700, [
+    part('a9_stk', 'bought bracket from stock', 1, 100, { source: 'STOCK', inventoryItemId: 'inA', status: 'RESERVED' })])]));
+  db.orders.push(order('oa8', 'ORD-A8', 'Gamma Co', 'MANUFACTURING', [line('ia8', 'line A8', 1, 900, [
+    part('a8_buy', 'bought bolt', 3, 100, { ...rec('PO-A8-1', 'inG', 3), ...S('supc') })])]));
+}
 fs.writeFileSync(dbPath, JSON.stringify(db, null, 1));

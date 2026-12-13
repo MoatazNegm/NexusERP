@@ -446,5 +446,89 @@
     "success_symptom": "b4: 200 and renamed; a_new: 200, unit cost 350 and quantity 2 stored; a2_buy unit cost 0: 400 as before; Beta Metals still 855 and Alpha Parts 1,482. revert-po on a2_buy: 200 as before, a2_buy AWARDED without PO number, Beta Metals 855 -> 684; Alpha Parts 1,482 throughout.",
     "points": 1,
     "record": "status"
+  },
+  {
+    "step_number": "65",
+    "description": "[FB3768 section G: G1 alter-line-item-qty lowers a PO part consumed whole] Version: v1.0001334 or later. Fixes (1) ERP-MFG-COMPLETE-UNBOUGHT-PARTS: when production completed, the automatic step set EVERY part to Manufactured, also parts never bought (NEW, PENDING_OFFER, RFP_SENT, AWARDED) and CANCELLED parts, which then counted in AP, the supplier ledger and statement, supplier payment allocation, input VAT and the report cost; (2) ERP-MFG-RELEASE-PO-AP-DROP: releasing the unused units of a bought, received PO lot to stock after production cut the part quantity and with it the AP and supplier ledger (PO 4 x 250 delivered, 2 used: 1,140 owed fell to 570). Private test copy only, made-up data (scripts/fb3710/seed.mjs), Turso, Dropbox and mail off, loopback only. Users: adm1 (admin), mgr1 (management), fin1 (finance), sales1 (sales). Suppliers Alpha Parts (supa), Beta Metals (supb), Gamma Tools (supc); customers Alpha Co, Beta Ltd; money accounts Main Cash, Bank A; every part at 14 percent. Section A orders: ORD-A1 (Alpha Co, MANUFACTURING, line ia1 1 x 5,000) with parts a_new NEW 1 x 300 of Beta Metals, a_can CANCELLED 1 x 400 of Alpha Parts (PO-A1-9 cancelled), a_rfp RFP_SENT 1 x 50 of Beta Metals, a_pend PENDING_OFFER 1 x 100 with no supplier, a_awd AWARDED 1 x 200 of Alpha Parts, a_buy 'bought bracket' RECEIVED 2 x 100 of Alpha Parts on PO-A1-1 (stock inA), a_stk own stock 'stock washer' 1 x 100 (stock inS 10); ORD-A2 (Beta Ltd, MANUFACTURING, line ia2 2 x 1,000): a2_new NEW 1 x 500 of Beta Metals, a2_buy 'ordered rod' ORDERED 1 x 150 of Beta Metals on PO-A2-1; ORD-A3 (Beta Ltd, WAITING_SUPPLIERS, TRADING line ia3 1 x 900): a3_rec 'received cable' RECEIVED 1 x 100 of Alpha Parts on PO-A3-1, a3_new NEW 1 x 60 of Beta Metals, a3_can CANCELLED 1 x 40 (PO-A3-9). Section B orders: ORD-B1 (Alpha Co, MANUFACTURING, line ib1 2 x 3,000): b1 'bought plate' RECEIVED 4 x 250 of Alpha Parts on PO-B1-1 (stock inB1 4, 4 reserved), unpaid; ORD-B2 (Beta Ltd, line ib2 1 x 2,000): b2 'bought shaft' RECEIVED 2 x 300 of Beta Metals on PO-B2-1 (stock inB2 2); ORD-B3 (Alpha Co, line ib3 1 x 1,500): b3 'bought gear' RECEIVED 3 x 100 of Gamma Tools on PO-B3-1 (stock inB3 3), paid 342 in full by supplier payment sp_b3; ORD-B4 (Beta Ltd, line ib4 1 x 800): b4 own stock 'stock spring' 4 x 50 (stock inB4 10, 4 reserved), no supplier, no PO. Hand figures before production: AP 2,337 = Alpha Parts 1,482 (228 + 114 + 1,140) + Beta Metals 855 (171 + 684) + Gamma Tools 0. Production is driven through the app as adm1 (POST /api/v1/orders/<id>/dispatch-action: register-manufacturing, finish-production, consume-factory-component, add-component, update-component). Each request is sent as the named user (x-user on the private copy; on a signed-in server, sign in as that user). From the seed data with variant g (scripts/fb3710/seed.mjs g: + ORD-A9 (Gamma Co, line ia9 1 x 700) with own-stock part a9_stk 1 RESERVED on stock row inA (inA 3 in stock, 3 reserved), + ORD-A8 (Gamma Co, line ia8 1 x 900) with a8_buy 'bought bolt' RECEIVED 3 x 100 of Gamma Tools on PO-A8-1 (stock inG 3, 3 reserved), unpaid, AP 342) on its own private server (G). As adm1 drive production: consume 2 of b1 and register-manufacturing ORD-B1 ib1 qty 2 with confirmRelease; consume 2 of b2 and register ORD-B2 ib2 qty 1 with confirmRelease; consume 1 of b3 and register ORD-B3 ib3 qty 1 with confirmRelease; consume 4 of b4 (ORD-B4, own stock); consume 2 of a_buy (ORD-A1, it stays RECEIVED); consume 1 of a8_buy (ORD-A8, used in part). Read /api/v1/ap (Alpha Parts 1,482, Beta Metals 855, Gamma Tools 342), b2, GET /api/v1/supplier-ledger/supb (row b2) and GET /api/v1/inventory (inB2). Then as adm1 dispatch-action alter-line-item-qty on ORD-B2 {itemId: ib2, newQty: 0, reason: 'made-up alteration'} and read them again.",
+    "success_symptom": "400, text starts 'Refused', names PO-B2-1 and says the part used by production keeps its quantity, with an Arabic text (errorAr); b2 unchanged (CONSUMED, Manufactured, 2, 2 used, PO-B2-1, Beta Metals); line ib2 has no alteredQty; Beta Metals payable 855, ledger row b2 684; stock row inB2 unchanged. Before the fix: 200, b2 2 -> 0, Beta Metals 855 -> 171, ledger b2 684 -> 0 and the 2 used units back in stock (inB2 0 -> 2).",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "66",
+    "description": "[FB3769 section G: G2 alter-line-item-qty on a part consumed by hand, still RECEIVED] Same data. Read ORD-A1 (every part of line ia1) and inA. As adm1 alter-line-item-qty on ORD-A1 {itemId: ia1, newQty: 0}. Read ORD-A1, /api/v1/ap, the supplier ledger of supa (row a_buy) and inA.",
+    "success_symptom": "400 'Refused' naming PO-A1-1, Arabic text; every part of line ia1 unchanged (a_buy 2 on PO-A1-1, a_new, a_can, a_rfp, a_pend, a_awd, a_stk as before); Alpha Parts payable 1,482, ledger row a_buy 228; stock row inA unchanged. Before the fix: 200, a_buy 2 -> 0, Alpha Parts 1,482 -> 1,254.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "67",
+    "description": "[FB3770 section G: G3 role variant] Same data. Send the same alter-line-item-qty on ORD-B2 {itemId: ib2, newQty: 0} as mgr1 (management), fin1 (finance) and sales1 (sales). Read b2 and /api/v1/ap.",
+    "success_symptom": "No answer is 200: mgr1 400 'Refused' naming PO-B2-1; fin1 and sales1 400 or 403 (role gate); b2 unchanged; Beta Metals 855, Alpha Parts 1,482.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "68",
+    "description": "[FB3771 section G: G4 released PO lots still move between used and released] Same data. As adm1 alter-line-item-qty ORD-B1 {itemId: ib1, newQty: 1} (b1: 2 used + 2 released of PO-B1-1 4 x 250, unpaid). Read b1, /api/v1/ap and the supa ledger row b1. Then as mgr1 alter-line-item-qty ORD-B3 {itemId: ib3, newQty: 0} (b3: 1 used + 2 released of PO-B3-1, paid 342 in full). Read b3, /api/v1/ap and GET /api/v1/supplier-ledger/supc (row b3).",
+    "success_symptom": "Both 200. b1 quantity 1 and poReleasedQty 3 (the lot of 4 kept), PO-B1-1; Alpha Parts payable 1,482, ledger row b1 1,140. b3 quantity 0 and poReleasedQty 3, PO-B3-1; Gamma Tools payable unchanged, ledger row b3 342; Beta Metals 855.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "69",
+    "description": "[FB3772 section G: G5 neighbours keep their old rules] Same data. As adm1 alter-line-item-qty ORD-A2 {itemId: ia2, newQty: 0} (a2_buy ORDERED on PO-A2-1, issued, not consumed); ORD-A8 {itemId: ia8, newQty: 0} (a8_buy used 1 of 3, source still PROCUREMENT); ORD-B4 {itemId: ib4, newQty: 0} (own-stock b4 used whole, no PO). Read a8_buy, b4 and /api/v1/ap.",
+    "success_symptom": "ORD-A2: 400 'Refused' naming PO-A2-1 (as before); ORD-A8: 400 'Refused' naming PO-A8-1 (as before), a8_buy still 3; ORD-B4: 200, b4 quantity 0, no PO (as before). Alpha Parts 1,482, Beta Metals 855, Gamma Tools as before.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "70",
+    "description": "[FB3773 section G: G6 edge: same quantity and a text quantity] Same data. As adm1 alter-line-item-qty ORD-B2 {itemId: ib2, newQty: 1} (the line's own quantity, a restore), then {itemId: ib2, newQty: 'abc'}. Read b2 and /api/v1/ap.",
+    "success_symptom": "newQty 1: 200 and b2 unchanged; 'abc': 400 (whole number refusal, as before); Beta Metals 855, Alpha Parts 1,482.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "71",
+    "description": "[FB3774 section G: G7 order cancel with a part consumed by hand, still RECEIVED] Same data. Read a_buy (CONSUMED, RECEIVED, 2 used, PO-A1-1) and inA (ORD-A9 holds 1 reserved unit on it). As adm1 dispatch-action reject-order on ORD-A1 {reason: 'made-up cancel'}. Read ORD-A1, a_buy, /api/v1/ap, the supa ledger row a_buy and inA.",
+    "success_symptom": "200, ORD-A1 REJECTED; a_buy keeps PO-A1-1, supplierId supa and supplier name Alpha Parts, source CONSUMED, status RECEIVED, 2 used, and keptOnOrderCancel true; Alpha Parts payable 1,482, ledger row a_buy 228; stock row inA unchanged (in stock and reserved; ORD-A9 keeps its reserved unit). Before the fix: a_buy IN_STOCK with PO number and supplier deleted, Alpha Parts 1,482 -> 1,254, ledger row gone.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "72",
+    "description": "[FB3775 section G: G8 reopen of the cancelled order] Same data. As adm1 dispatch-action rollback-to-logged on ORD-A1 {reason: 'made-up reopen'} (reopens the cancelled order). Read ORD-A1 keptSupplierPos, /api/v1/ap, the supa ledger row a_buy and inA.",
+    "success_symptom": "200; keptSupplierPos holds a_buy with PO-A1-1 and supplier supa; Alpha Parts payable 1,482, ledger row a_buy 228; stock row inA unchanged.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "73",
+    "description": "[FB3776 section G: G9 role variant fin1: cancel with a part consumed whole (Manufactured)] Same data. Read inB2. As fin1 dispatch-action reject-order on ORD-B2 {reason: 'made-up cancel'}. Read b2, /api/v1/ap, the supb ledger row b2 and inB2.",
+    "success_symptom": "200; b2 keeps PO-B2-1 and supplier supb, source CONSUMED, keptOnOrderCancel true; Beta Metals payable 855, ledger row b2 684; stock row inB2 unchanged.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "74",
+    "description": "[FB3777 section G: G10 role variant sales1: cancel with a released PO lot] Same data (after G4: b1 1 used + 3 released). Read inB1. As sales1 dispatch-action reject-order on ORD-B1 {reason: 'made-up cancel'}. Read b1, /api/v1/ap, the supa ledger row b1 and inB1.",
+    "success_symptom": "200; b1 keeps PO-B1-1, keptOnOrderCancel true, quantity 1 and poReleasedQty 3; Alpha Parts payable 1,482, ledger row b1 1,140; stock row inB1 unchanged.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "75",
+    "description": "[FB3778 section G: G11 role variant mgr1: cancel with a PO part used in part] Same data. Read inG (2 in stock, 2 reserved after 1 of 3 used). As mgr1 dispatch-action reject-order on ORD-A8 {reason: 'made-up cancel'}. Read a8_buy, /api/v1/ap, GET /api/v1/supplier-ledger/supc (row a8_buy) and inG.",
+    "success_symptom": "200; a8_buy keeps PO-A8-1 (Gamma Tools), keptOnOrderCancel true (as before); Gamma Tools payable unchanged, ledger row a8_buy 342; inG: in stock stays 2 (the used unit does not come back), reserved 2 -> 0 (the 2 unused units are free stock).",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "76",
+    "description": "[FB3779 section G: G12 own-stock part used whole (no PO)] Same data. Read inB4. As adm1 dispatch-action reject-order on ORD-B4 {reason: 'made-up cancel'}. Read b4, /api/v1/ap and inB4.",
+    "success_symptom": "200; b4 has no PO number and no supplier (as before); Alpha Parts 1,482, Beta Metals 855, Gamma Tools unchanged; inB4 in stock not raised by the cancel.",
+    "points": 1,
+    "record": "status"
   }
 ]
