@@ -11543,7 +11543,20 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
         (order.items || []).forEach(item => {
             // 1. Customer Trading Items received to Product Hub (move from Product Stock to Component Stock)
             const isTrading = item.productionType === 'TRADING';
-            const hubQty = Math.max(0, (Number(item.hubReceivedQty) || 0) - (item.components || []).filter(c => c != null && c.viaWarehouse && (!specificCompId || c.id === specificCompId)).reduce((a, c) => a + Math.max(0, (Number(c.receivedQty) || 0)), 0));
+            // v1.0001338 (ERP-1338-OLDER (a), stored stock): only hub units that sit on NO stock row go to free stock here. Units of a part
+            // received through the warehouse (viaWarehouse: its received units, and the units an earlier revert-po / PO cancel already
+            // released to free stock) and units of an own-stock part (source STOCK, its quantity) never left their stock row; the units
+            // the customer received (deliveredQty) beyond what the delivery took off those parts' rows (consumedQty) left the hub. Before,
+            // only the received units of warehouse parts (and with specificCompId only that part's) were taken off, so the cancel or
+            // rollback of an own-stock trading line at the hub made a second stock row 'line <x>' with the units still on their own row
+            // (made-up ORD-X1: total stock 142 -> 144), a delivered unit counted too, and a revert-po then the cancel did the same.
+            // Shipped but not delivered units still return to free stock as before (model question, unchanged).
+            const hubParts = (item.components || []).filter(c => isPartObject(c));
+            const onStockRow = hubParts.reduce((a, c) => a + (c.viaWarehouse ? Math.max(0, Number(c.receivedQty) || 0) + Math.max(0, Number(c.releasedToStockQty) || 0)
+                : (c.source === 'STOCK' ? Math.max(0, Number(c.quantity) || 0) : 0)), 0);
+            const takenFromRows = hubParts.reduce((a, c) => a + ((c.viaWarehouse || c.source === 'STOCK') ? Math.max(0, Number(c.consumedQty) || 0) : 0), 0);
+            const deliveredOffHub = Math.max(0, (Number(item.deliveredQty) || 0) - takenFromRows);
+            const hubQty = Math.max(0, (Number(item.hubReceivedQty) || 0) - onStockRow - deliveredOffHub);
             if (isTrading && hubQty > 0 && (!specificCompId || (item.components || []).some(c => c != null && c.id === specificCompId))) {
                 const sku = item.orderNumber || (item.components && item.components[0]?.componentNumber) || (item.components && item.components[0]?.supplierPartNumber) || `SKU-${Date.now()}`;
                 const desc = item.description || (item.components && item.components[0]?.description) || 'Trading Item';
@@ -11596,7 +11609,13 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 // reserved units on the same row fell) and moved it to releasedToStockQty. Its receipt figures stay as they are.
                 if (consumedPoPartsOf({ id: order.id, items: [{ components: [comp] }] }, db.orders || []).length) return;
 
-                const receivedQty = Number(comp.receivedQty) || (['RECEIVED', 'STOCKED', 'RESERVED'].includes(comp.status) ? Number(comp.quantity) || 0 : 0);
+                let receivedQty = Number(comp.receivedQty) || (['RECEIVED', 'STOCKED', 'RESERVED'].includes(comp.status) ? Number(comp.quantity) || 0 : 0);
+                // v1.0001338 (ERP-1338-OLDER (b), stored stock): an own-stock part (source STOCK, linked to its stock row) reserves its
+                // quantity less the used units whatever its status (reconcileInventory), so it is let go here in any status: before, an
+                // own-stock part of a trading line moved to the hub ('Manufactured') kept its link, so the order cancel / rollback left its
+                // units reserved for a cancelled order (made-up ORD-X1: stock gear 6 / 3 instead of 6 / 1; 5 / 2 instead of 5 / 1 after a
+                // delivery), also after the reopen. Released once, by reconcileInventory after the action (ERP-1337-C4).
+                if (!receivedQty && !specificCompId && comp.source === 'STOCK' && comp.inventoryItemId) receivedQty = Math.max(0, (Number(comp.quantity) || 0) - (Number(comp.consumedQty) || 0));
                 // v1.0001217 (CX06): a received outsourced service (procurement part of an Outsourcing line) never entered the warehouse
                 // (receive-component books no inventory for it), so it is not released to stock either: no inventory row, no stock
                 // movement; its received quantity stays on the component (the supplier ledger keeps the delivered value).
