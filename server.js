@@ -3514,7 +3514,31 @@ const setTradingDefaultPart = (item, comp) => { if (!partsOnlyEmpty(item)) { ite
 // ERP-NULL-PART (odd-parts gaps G1/G2): a part is a plain object (not null, not a plain value, not a list); a part's text field that is
 // not text reads as text when it is a number and as empty otherwise (the stored value is never changed).
 const isPartObject = (c) => c != null && typeof c === 'object' && !Array.isArray(c);
-const isPartText = (v) => typeof v === 'string' || (typeof v === 'number' && Number.isFinite(v));
+// v1.0001340 (ERP-1340-F3, stored stock): the Product Hub count a TRADING line gets when its parts are all ready (receive-component, and
+// the automatic move to IN_PRODUCT_HUB in processedOrderInternal) follows the units that really came: a bought part counts its received
+// units (an older record without a received count and a received / reserved status: its quantity, e.g. a stock allocation), an own-stock
+// part (source STOCK / CONSUMED) its quantity, a part ordered for stock (ORDERED_FOR_STOCK / STOCKED / forStock: its goods go to free stock)
+// and a part never bought or cancelled 0; the line quantity stays the top (a kit of bolt 2 + nut 2 on a line of 2 is 2). Never below what
+// was already cleared, dispatched or delivered. A line without part objects keeps the line quantity (nothing to count), as before. Before:
+// the hub was set to the full line quantity, so a line of 4 with one bought part of 2 showed 4 at the hub after a 2-unit receipt; the
+// dispatch could hand out 2 units that never existed and a revert or cancel put them into free stock as a 'line' row (made-up ORD-VF:
+// total stock +4 from a 2-unit receipt).
+const tradingHubQtyWhenReady = (item) => {
+    const eff = getItemEffectiveQty(item);
+    const parts = (item && Array.isArray(item.components) ? item.components : []).filter(c => isPartObject(c));
+    if (!parts.length) return eff;
+    const there = parts.reduce((a, c) => {
+        const st = String(c.status || '').toUpperCase(), src = String(c.source || '').toUpperCase();
+        if (src === 'STOCK' || src === 'CONSUMED') return a + Math.max(0, Number(c.quantity) || 0);
+        if (c.forStock || st === 'ORDERED_FOR_STOCK' || st === 'STOCKED') return a;
+        const got = Math.max(0, Number(c.receivedQty) || 0);
+        if (got > 0) return a + got;
+        return a + (['RECEIVED', 'RESERVED', 'MANUFACTURED', 'IN_STOCK'].includes(st) ? Math.max(0, Number(c.quantity) || 0) : 0);
+    }, 0);
+    const used = Math.max(Number(item.approvedForDispatchQty) || 0, Number(item.dispatchedQty) || 0, Number(item.deliveredQty) || 0);
+    return Math.max(Math.min(eff, there), Math.min(eff, used));
+};
+const isPartText =(v) => typeof v === 'string' || (typeof v === 'number' && Number.isFinite(v));
 const partText = (v) => (typeof v === 'string' ? v : isPartText(v) ? String(v) : '');
 // ERP-NULL-PART (odd-parts gap G6): a request that writes line parts (order create, order save, line add, line edit) may not bring
 // parts that are not a list (an object, text, number or true) or a list entry that is not a part (text, number, true/false or a
@@ -5223,7 +5247,7 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
                             const tradingLeft = [];
                             tradingItems.forEach(item => {
                                 item.status = 'Manufactured';
-                                item.hubReceivedQty = getItemEffectiveQty(item);
+                                item.hubReceivedQty = tradingHubQtyWhenReady(item); // v1.0001340 (ERP-1340-F3): the units that came, not the full line
                                 (item.components || []).forEach(comp => {
                                     if (!isPartObject(comp)) return; // ERP-NULL-PART (O1-money): a null part is skipped, stored as it is; v1.0001318 (ERP-TRADING-PLAINPART-400): a plain-value or list part too (a text part threw 400 "Cannot create property 'status' on string")
                                     if (keepsStatusAtCompletion(comp)) { tradingLeft.push(comp); } // v1.0001334 (ERP-MFG-COMPLETE-UNBOUGHT-PARTS): not bought / cancelled keeps its status
@@ -12784,9 +12808,11 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     const allTradingCompsReceived = item.components?.every(compReady) || false;
                     const allTradingItemsReady = order.items.filter(i => i.productionType === 'TRADING').every(i => (i.components || []).every(compReady));
                     if (allTradingCompsReceived && allTradingItemsReady) {
-                        order.items.filter(i => i.productionType === 'TRADING').forEach(i => { i.hubReceivedQty = getItemEffectiveQty(i); });
+                        order.items.filter(i => i.productionType === 'TRADING').forEach(i => { i.hubReceivedQty = tradingHubQtyWhenReady(i); }); // v1.0001340 (ERP-1340-F3): the units that came, not the full line
                     }
-                    if (allTradingCompsReceived && allTradingItemsReady && item.hubReceivedQty >= getItemEffectiveQty(item)) {
+                    // v1.0001340 (ERP-1340-F3): the hub count above may now stay below the line quantity (only the units that came); the move to
+                    // the hub keeps its old condition (all parts of all trading lines ready), which the full-line hub count always met before
+                    if (allTradingCompsReceived && allTradingItemsReady) {
                         // Transition order status if appropriate
                         if (order.status === 'WAITING_SUPPLIERS') {
                             // Check if all driving items are ready
