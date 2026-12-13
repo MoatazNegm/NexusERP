@@ -558,6 +558,38 @@ export const newLinesServerCounts = (storedItems, newItems) => {
     });
     return n;
 };
+// v1.0001337 round 2 (validator 1337, V9-V11, stored stock): the same one-to-one pairing of the sent lines / parts to the stored ones,
+// for madeUsedKeepStored in server.js (the stored progress counts / used units go to the paired sent entry only; a copy gets none).
+export const pairLinesAndParts = (storedItems, newItems) => {
+    const { lineOf, partOf } = pairSentToStored(storedItems, newItems, [...EXEMPT_FLAG_FIELDS, ...PO_OWNED_FIELDS, ...NEW_LINE_SERVER_COUNTS, 'consumedQty']);
+    return { lineOf, partOf };
+};
+// v1.0001337 round 2 (validator 1337, V9-V11, stored stock): one line id per order line. Before: add-line (POST /orders/:id/items) with
+// the id of a line already on the order answered 201 (also on a locked order), and an order save holding a copy of a stored line with the
+// same id answered 200; the next unchanged save gave the copy the counts of the first line of that id (made / hub-received) and the
+// cancel put those units into free stock a second time (phantom stock). Now add-line, the order save and the order create refuse a line
+// id that is already on the order or twice in the request (400, English and Arabic, nothing changed). Older data that already holds one
+// line id N times may still be sent back with N lines of that id (an unchanged save passes); one more copy of it is refused.
+// storedOrder: the stored order (null on create); newItems: the lines the write would store; num: order number for the text.
+const lineIdOf = (it) => (it && typeof it === 'object' && !Array.isArray(it) && it.id !== undefined && it.id !== null && it.id !== '') ? String(it.id) : null;
+export const dupLineIdRefusal = (storedOrder, newItems, num) => {
+    if (!Array.isArray(newItems)) return null;
+    const stored = new Map();
+    (storedOrder && Array.isArray(storedOrder.items) ? storedOrder.items : []).forEach(it => { const k = lineIdOf(it); if (k !== null) stored.set(k, (stored.get(k) || 0) + 1); });
+    const seen = new Map();
+    for (let i = 0; i < newItems.length; i++) {
+        const k = lineIdOf(newItems[i]); if (k === null) continue;
+        const n = (seen.get(k) || 0) + 1; seen.set(k, n);
+        if (n <= Math.max(1, stored.get(k) || 0)) continue;
+        const ref = String(num || (storedOrder && (storedOrder.internalOrderNumber || storedOrder.id)) || '').slice(0, 60);
+        const idT = k.slice(0, 60), on = ref ? ` of order ${ref}` : '', onAr = ref ? ` في الطلب ${ref}` : '';
+        return {
+            error: `Refused: line ${i + 1}${on} uses the line id ${idT}, which another line of this order already has; each line of an order needs its own id (send a new line without an id). Nothing was changed.`,
+            errorAr: `مرفوض: البند ${i + 1}${onAr} يستخدم معرّف البند ${idT} الموجود بالفعل لبند آخر في هذا الطلب؛ يجب أن يكون لكل بند في الطلب معرّف خاص به (أرسل البند الجديد بدون معرّف). لم يتم تغيير أي شيء.`
+        };
+    }
+    return null;
+};
 export const droppedLineCountsLogText = (n) => n > 0
     ? `Server-owned line counts sent by the client were not stored: made / hub / dispatch / delivery count on ${n} new line${n > 1 ? 's' : ''} (only production, the hub receipts, the dispatch actions and the order processing set them).`
     : null;
