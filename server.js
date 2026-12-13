@@ -47,7 +47,7 @@ import { registerAccountMoveGuards } from './shared/accountMovesRoutes.js'; // R
 import { registerCnpRoutes } from './shared/cnpRoutes.js'; // R47: CnP (Cost & Profit) accounts
 import { cnpOfEntry, cnpAccountList, normalizeCnpLines, cnpAutoOfRow, cnpAutoOfSupplierRecord, cnpAutoCopyOf, cnpValueAccountList, lockedKindsOf, kindOfValueId, DIMENSION_LABELS, correctedPartiesOf } from './shared/cnp.js'; // R47: reverse / correct carry the CnP; R48: automatic analysis tags
 import { poDueLE } from './shared/accountMoves.js'; // R47 A2: what a PO still owes (party entry order fill)
-import { ORDER_CANCEL_ROLES, ROLLBACK_TO_LOGGED_DENIED, rollbackToLoggedStateRefusal, rollbackToLoggedPoRefusal, poPartsDropRefusal, dupPartLinkRefusal, poPartTermsRefusal, allocPartClientRefusal, isRealStockAllocation, allocPartActionRefusal, rfpAwardStateRefusal, issuedPoPartsOf, consumedPoPartsOf, consumedPoQtyHeld, idlessIssuedPoPairs, exemptFlagsKeepStored, EXEMPT_FLAG_FIELDS, poFieldsKeepStored, newPartsServerFields, newLinesServerCounts, droppedLineCountsLogText, LINE_PROGRESS_COUNTS, addedPartServerFields, receiptFieldsRefusal, lineReceiptRefusal, droppedFieldsLogText, reallyDroppedCount, PO_OWNED_FIELDS, stockCopyHoldsPo, stockDupFree, stockDupText, stockDupPartRefusal, stockPartBaseOf, stockIdCopies, primaryStockCopy, dupLineIdRefusal, pairLinesAndParts } from './shared/orderPermissions.js';
+import { ORDER_CANCEL_ROLES, ROLLBACK_TO_LOGGED_DENIED, rollbackToLoggedStateRefusal, rollbackToLoggedPoRefusal, poPartsDropRefusal, dupPartLinkRefusal, poPartTermsRefusal, allocPartClientRefusal, isRealStockAllocation, allocPartActionRefusal, rfpAwardStateRefusal, issuedPoPartsOf, consumedPoPartsOf, consumedPoQtyHeld, idlessIssuedPoPairs, exemptFlagsKeepStored, EXEMPT_FLAG_FIELDS, poFieldsKeepStored, newPartsServerFields, newLinesServerCounts, droppedLineCountsLogText, LINE_PROGRESS_COUNTS, addedPartServerFields, receiptFieldsRefusal, lineReceiptRefusal, droppedFieldsLogText, reallyDroppedCount, PO_OWNED_FIELDS, stockCopyHoldsPo, stockDupFree, stockDupText, stockDupPartRefusal, stockPartBaseOf, stockIdCopies, primaryStockCopy, dupLineIdRefusal, pairLinesAndParts, ownStockDupPartRefusal } from './shared/orderPermissions.js';
 import { mergeBackgroundChanges } from './shared/backgroundMerge.js';
 import { AI_PROVIDERS, CLAUDE_MODELS, CLAUDE_MODEL_IDS, DEFAULT_CLAUDE_MODEL, AI_MODEL_NAME_RE, MAX_AI_MODELS, normalizeModelList, effectiveOpenAiModels, isOpenRouterUrl, modelListInputError } from './shared/aiModels.js';
 import { computeStockValue } from './shared/stockValue.js';
@@ -3884,18 +3884,23 @@ const madeUsedKeepStored = (storedItems, newItems) => {
 // order save / line edit / line delete / update-component: the stored order against the lines it would hold after the request
 const usedLowerRefusal = (storedOrder, newItems) => {
     if (!storedOrder || !Array.isArray(storedOrder.items) || !Array.isArray(newItems)) return null;
-    const byId = new Map(), partAt = new Map();
+    // v1.0001338 (ERP-1338-MINOR (f), stored stock): each stored line / part is compared with the ONE sent entry paired to it
+    // (pairLinesAndParts, the pairing madeUsedKeepStored uses: same id, the entry that repeats most of its stored fields, then the stored
+    // place). Before, the first sent entry of the id stood for every stored entry of it, so on older data holding one id twice a line
+    // with 2 made units (or a part with 2 used units) could be lowered to 1 while the first entry of that id kept its quantity (200).
+    const { lineOf: sentLinePair, partOf: sentPartPair } = pairLinesAndParts(storedOrder.items, newItems);
+    const byStored = new Map(), partAt = new Map();
+    sentLinePair.forEach((s, x) => byStored.set(s, x));
     newItems.forEach((it, k) => {
         if (!it || typeof it !== 'object' || Array.isArray(it)) return;
-        if (it.id !== undefined && it.id !== null && it.id !== '' && !byId.has(String(it.id))) byId.set(String(it.id), it);
-        (Array.isArray(it.components) ? it.components : []).forEach(c => { if (c && typeof c === 'object' && !Array.isArray(c) && c.id !== undefined && c.id !== null && c.id !== '' && !partAt.has(String(c.id))) partAt.set(String(c.id), { c, lineNo: k + 1 }); });
+        (Array.isArray(it.components) ? it.components : []).forEach(c => { const sp = sentPartPair.get(c); if (sp) partAt.set(sp, { c, lineNo: k + 1 }); });
     });
     for (let i = 0; i < storedOrder.items.length; i++) {
         const s = storedOrder.items[i];
         if (!s || typeof s !== 'object' || Array.isArray(s)) continue;
         const made = usedNum(s.manufacturedQty);
         if (made > 0 && s.id !== undefined && s.id !== null && s.id !== '') {
-            const n = byId.get(String(s.id));
+            const n = byStored.get(s);
             if (!n) return lineMadeRefusal(storedOrder, i + 1, s, made, null);
             const ne = lineEffQtyRaw(n), se = lineEffQtyRaw(s);
             if (Number.isFinite(ne) && ne < made && !(Number.isFinite(se) && ne >= se)) return lineMadeRefusal(storedOrder, i + 1, s, made, ne);
@@ -3903,7 +3908,7 @@ const usedLowerRefusal = (storedOrder, newItems) => {
         for (const sc of (Array.isArray(s.components) ? s.components : [])) {
             if (!sc || typeof sc !== 'object' || Array.isArray(sc) || sc.id === undefined || sc.id === null || sc.id === '') continue;
             const used = usedNum(sc.consumedQty); if (!(used > 0)) continue;
-            const hit = partAt.get(String(sc.id)); if (!hit) continue; // a part that leaves the order keeps its own rules (poPartsDropRefusal)
+            const hit = partAt.get(sc); if (!hit) continue; // a part that leaves the order keeps its own rules (poPartsDropRefusal)
             const nv = hit.c.quantity, nq = (typeof nv === 'number' || (typeof nv === 'string' && nv.trim() !== '')) ? Number(nv) : NaN, sq = Number(sc.quantity);
             if (Number.isFinite(nq) && nq < used && !(Number.isFinite(sq) && nq >= sq)) return partUsedRefusal(storedOrder, hit.lineNo, sc, used, nq);
         }
@@ -6841,7 +6846,8 @@ const addToCollection = (col) => (req, res) => {
     if (col === 'settings') { relayWrapJson(req, res); const rs = relaySaveCheck(req, null, req.body); if (rs.error) return res.status(rs.status).json({ error: rs.error, ...(rs.code ? { code: rs.code } : {}) }); req.body = rs.body; }
     if (col === 'orders') { const fq_ = orderFraction(req.body || {}); if (fq_ !== undefined) return res.status(400).json({ error: `Rejected: fraction ${fq_} is not allowed (whole units only).` }); }
     // v1.0001337 round 2 (validator 1337, stored stock): a new order holds each line id once
-    if (col === 'orders' && req.body && Array.isArray(req.body.items)) { const dl = dupLineIdRefusal(null, req.body.items, req.body.internalOrderNumber); if (dl) return res.status(400).json(dl); }
+    if (col === 'orders' && req.body && Array.isArray(req.body.items)) { const dl = dupLineIdRefusal(null, req.body.items, req.body.internalOrderNumber); if (dl) return res.status(400).json(dl);
+        const os = ownStockDupPartRefusal(null, req.body.items, req.body.internalOrderNumber); if (os) return res.status(400).json(os); } // v1.0001338 (ERP-1338-MINOR (e)): one own-stock part per part id
     // R34 round 10 (validator 9, defect 2): a blanket contract is closed only by the finance close action; the generic create cannot
     // make an order that is already closed (no settlement would have run).
     if (col === 'orders' && req.body && ((req.body.contractClosed !== undefined && Boolean(req.body.contractClosed) && req.body.contractClosed !== 'false') || (req.body.closedDeliveredGross !== undefined && req.body.closedDeliveredGross !== null && req.body.closedDeliveredGross !== ''))) {
@@ -7294,6 +7300,8 @@ const updateInCollection = (col) => (req, res) => {
         if (le) return res.status(400).json(le);
         // v1.0001337 round 2 (validator 1337 V10 / V11, stored stock): no second line with an id already on the order (a copy of a stored line)
         { const dl = dupLineIdRefusal(oldItem, req.body.items, oldItem.internalOrderNumber || oldItem.id); if (dl) return res.status(400).json(dl); }
+        // v1.0001338 (ERP-1338-MINOR (e), stored stock): no copy of an own-stock part with the same id (it would reserve the same stock again)
+        { const os = ownStockDupPartRefusal(oldItem, req.body.items, oldItem.internalOrderNumber || oldItem.id); if (os) return res.status(400).json(os); }
         // Round 1324 (ERP-IDLESS-PO-PART): the mirror / PO-lock exemption fields (allocatedQty, isExtension, forStock, originalQuantity,
         // splitFromExtensionPo) are server-owned: each line and part keeps them exactly as stored, a new one gets none
         if (Array.isArray(req.body.items)) exemptFlagsKeepStored(oldItem.items, req.body.items);
@@ -8958,6 +8966,8 @@ app.post('/api/v1/orders/:id/items', (req, res) => {
     };
     // v1.0001337 round 2 (validator 1337 V9 / V10, stored stock): the new line may not take the id of a line already on the order
     { const dl = dupLineIdRefusal(order, [...(order.items || []), newItem], order.internalOrderNumber || order.id); if (dl) return res.status(400).json(dl); }
+    // v1.0001338 (ERP-1338-MINOR (e)): the new line may not carry a copy of an own-stock part already on the order (same id)
+    { const os = ownStockDupPartRefusal(order, [...(order.items || []), newItem], order.internalOrderNumber || order.id); if (os) return res.status(400).json(os); }
 
     exemptFlagsKeepStored([], [newItem]); // Round 1324 (ERP-IDLESS-PO-PART): a new line's parts get no client exemption field
     const poDroppedA = poFieldsKeepStored([], [newItem]); // Round 1325 round 3 (validator 2 must-fix, money): nor a client PO number / PO group (a copy with FAKE-H1)
@@ -9034,7 +9044,13 @@ app.put('/api/v1/orders/:id/items/:itemId', (req, res) => {
         { const lineB = { ...req.body, id: oldItem.id }; madeUsedKeepStored([oldItem], [lineB]); LINE_PROGRESS_COUNTS.forEach(f => { if (Object.prototype.hasOwnProperty.call(lineB, f)) req.body[f] = lineB[f]; else delete req.body[f]; }); } // v1.0001337 (ERP-1337-C5): all line progress counts
     }
     // v1.0001319 (ERP-ITEMS-PUT-NOLOCK, money): the line edit may not drop or replace a part holding an issued supplier PO (Cancel PO first).
-    { const nextItems = order.items.map((it, k) => (k === itemIdx ? { ...oldItem, ...req.body } : it)); const poL = poPartsDropRefusal(order, nextItems, db.orders || []); if (poL) return res.status(400).json(poL);
+    { const nextItems = order.items.map((it, k) => (k === itemIdx ? { ...oldItem, ...req.body } : it));
+      // v1.0001338 (ERP-1338-MINOR (d), stored stock): the line edit may not give the line the id of another line of the order (the
+      // add-line / order save refusal, dupLineIdRefusal); before, a rename to a stored id answered 200 and the next save gave the copy the
+      // first line's made units (cancel: 4 finished units instead of 2). Older data holding one id twice may still edit those lines.
+      { const dlL = dupLineIdRefusal(order, nextItems, order.internalOrderNumber || order.id); if (dlL) return res.status(400).json(dlL); }
+      { const osL = ownStockDupPartRefusal(order, nextItems, order.internalOrderNumber || order.id); if (osL) return res.status(400).json(osL); } // v1.0001338 (ERP-1338-MINOR (e))
+      const poL = poPartsDropRefusal(order, nextItems, db.orders || []); if (poL) return res.status(400).json(poL);
       const dupL = dupPartLinkRefusal(order, nextItems); if (dupL) return res.status(400).json(dupL); // v1.0001319 (validator 1319 round 2)
       const sdL = stockDupPartRefusal(order, nextItems, isStockOrder(order)); if (sdL) return res.status(400).json(sdL); // Round 1325 (ERP-STOCK-DUPPART-ALLOC)
       const trL = poPartTermsRefusal(order, nextItems, db.orders || []); if (trL) return res.status(400).json(trL); // v1.0001320 (ERP-UPDATECOMP-COSTQTY)
