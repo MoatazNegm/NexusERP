@@ -47,7 +47,7 @@ import { registerAccountMoveGuards } from './shared/accountMovesRoutes.js'; // R
 import { registerCnpRoutes } from './shared/cnpRoutes.js'; // R47: CnP (Cost & Profit) accounts
 import { cnpOfEntry, cnpAccountList, normalizeCnpLines, cnpAutoOfRow, cnpAutoOfSupplierRecord, cnpAutoCopyOf, cnpValueAccountList, lockedKindsOf, kindOfValueId, DIMENSION_LABELS, correctedPartiesOf } from './shared/cnp.js'; // R47: reverse / correct carry the CnP; R48: automatic analysis tags
 import { poDueLE } from './shared/accountMoves.js'; // R47 A2: what a PO still owes (party entry order fill)
-import { ORDER_CANCEL_ROLES, ROLLBACK_TO_LOGGED_DENIED, rollbackToLoggedStateRefusal, rollbackToLoggedPoRefusal, poPartsDropRefusal, dupPartLinkRefusal, poPartTermsRefusal, allocPartClientRefusal, isRealStockAllocation, allocPartActionRefusal, rfpAwardStateRefusal, issuedPoPartsOf, consumedPoPartsOf, consumedPoQtyHeld, idlessIssuedPoPairs, exemptFlagsKeepStored, EXEMPT_FLAG_FIELDS, poFieldsKeepStored, newPartsServerFields, newLinesServerCounts, droppedLineCountsLogText, addedPartServerFields, receiptFieldsRefusal, lineReceiptRefusal, droppedFieldsLogText, reallyDroppedCount, PO_OWNED_FIELDS, stockCopyHoldsPo, stockDupFree, stockDupText, stockDupPartRefusal, stockPartBaseOf, stockIdCopies, primaryStockCopy } from './shared/orderPermissions.js';
+import { ORDER_CANCEL_ROLES, ROLLBACK_TO_LOGGED_DENIED, rollbackToLoggedStateRefusal, rollbackToLoggedPoRefusal, poPartsDropRefusal, dupPartLinkRefusal, poPartTermsRefusal, allocPartClientRefusal, isRealStockAllocation, allocPartActionRefusal, rfpAwardStateRefusal, issuedPoPartsOf, consumedPoPartsOf, consumedPoQtyHeld, idlessIssuedPoPairs, exemptFlagsKeepStored, EXEMPT_FLAG_FIELDS, poFieldsKeepStored, newPartsServerFields, newLinesServerCounts, droppedLineCountsLogText, LINE_PROGRESS_COUNTS, addedPartServerFields, receiptFieldsRefusal, lineReceiptRefusal, droppedFieldsLogText, reallyDroppedCount, PO_OWNED_FIELDS, stockCopyHoldsPo, stockDupFree, stockDupText, stockDupPartRefusal, stockPartBaseOf, stockIdCopies, primaryStockCopy, dupLineIdRefusal, pairLinesAndParts } from './shared/orderPermissions.js';
 import { mergeBackgroundChanges } from './shared/backgroundMerge.js';
 import { AI_PROVIDERS, CLAUDE_MODELS, CLAUDE_MODEL_IDS, DEFAULT_CLAUDE_MODEL, AI_MODEL_NAME_RE, MAX_AI_MODELS, normalizeModelList, effectiveOpenAiModels, isOpenRouterUrl, modelListInputError } from './shared/aiModels.js';
 import { computeStockValue } from './shared/stockValue.js';
@@ -3849,21 +3849,35 @@ const alterBelowUsedRefusal = (order, item, newQty, targets) => {
 // manufacturedQty (line) and consumedQty (part) are server-owned on the order save, the line edit and update-component: written only by
 // register-manufacturing, consume-factory-component, production completion and the order cancel. A stored line / part keeps its stored
 // figure (no client value, and no loss when the client leaves the field out); a new line or part is not touched here.
+// v1.0001337 (ERP-1337-C5, stored stock): a stored line keeps ALL its progress counts (LINE_PROGRESS_COUNTS, shared/orderPermissions.js:
+// made, hub-received, approved for dispatch, dispatched, shipped, delivered), not only manufacturedQty: a client hubReceivedQty /
+// deliveredQty on a stored line changed what an order cancel puts into free stock.
+// v1.0001337 round 2 (validator 1337, V9-V11, stored stock): each stored line / part gives its figures to ONE sent entry only, the one
+// paired to it (pairLinesAndParts, shared/orderPermissions.js: same id, the sent entry that repeats most of its stored fields, then the
+// stored place, then the first; the same pairing as newLinesServerCounts); a further sent copy of that id gets none. Before, every sent
+// line of an id got the first stored line's counts, so a copy (same id) on an order save took the first line's made / hub-received
+// units and the cancel put them into free stock a second time; older data holding one line id twice keeps each line's own counts.
 const madeUsedKeepStored = (storedItems, newItems) => {
-    const sl = new Map(), sp = new Map();
+    if (!Array.isArray(newItems)) return;
+    const idOk = (x) => x.id !== undefined && x.id !== null && x.id !== '';
+    const obj = (x) => !!x && typeof x === 'object' && !Array.isArray(x);
+    const lineIds = new Set(), partIds = new Set(); // ids the stored order holds
     (Array.isArray(storedItems) ? storedItems : []).forEach(it => {
-        if (!it || typeof it !== 'object') return;
-        if (it.id !== undefined && it.id !== null && it.id !== '' && !sl.has(String(it.id))) sl.set(String(it.id), it);
-        (Array.isArray(it.components) ? it.components : []).forEach(c => { if (c && typeof c === 'object' && !Array.isArray(c) && c.id !== undefined && c.id !== null && c.id !== '' && !sp.has(String(c.id))) sp.set(String(c.id), c); });
+        if (!obj(it)) return;
+        if (idOk(it)) lineIds.add(String(it.id));
+        (Array.isArray(it.components) ? it.components : []).forEach(c => { if (obj(c) && idOk(c)) partIds.add(String(c.id)); });
     });
+    const { lineOf, partOf } = pairLinesAndParts(storedItems, newItems);
     const keep = (dst, src, f) => { if (Object.prototype.hasOwnProperty.call(src, f)) dst[f] = src[f]; else delete dst[f]; };
-    (Array.isArray(newItems) ? newItems : []).forEach(it => {
-        if (!it || typeof it !== 'object' || Array.isArray(it)) return;
-        const s = (it.id !== undefined && it.id !== null && it.id !== '') ? sl.get(String(it.id)) : undefined;
-        if (s) keep(it, s, 'manufacturedQty');
+    newItems.forEach(it => {
+        if (!obj(it)) return;
+        const s = lineOf.get(it);
+        if (s && idOk(s)) LINE_PROGRESS_COUNTS.forEach(f => keep(it, s, f));
+        else if (!s && idOk(it) && lineIds.has(String(it.id))) LINE_PROGRESS_COUNTS.forEach(f => { delete it[f]; }); // a copy of a stored line id
         (Array.isArray(it.components) ? it.components : []).forEach(c => {
-            if (!c || typeof c !== 'object' || Array.isArray(c) || c.id === undefined || c.id === null || c.id === '') return;
-            const sc = sp.get(String(c.id)); if (sc) keep(c, sc, 'consumedQty');
+            if (!obj(c) || !idOk(c)) return;
+            const sc = partOf.get(c);
+            if (sc) keep(c, sc, 'consumedQty'); else if (partIds.has(String(c.id))) delete c.consumedQty; // a copy of a stored part id
         });
     });
 };
@@ -5210,18 +5224,12 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
                                         comp.statusUpdatedAt = new Date().toISOString();
                                     }
 
-                                    // Update inventory: Remove from reserved since item is now committed to order
-                                    // CX03: warehouse stock allocated to the line stays reserved until the delivery consumes it (it must not look free while it waits in the hub).
-                                    if (comp.inventoryItemId && db.inventory && comp.source !== 'STOCK') {
-                                        const invItem = db.inventory.find(inv => inv.id === comp.inventoryItemId);
-                                        if (invItem) {
-                                            const qtyToUnreserve = comp.quantity || 0;
-                                            invItem.quantityReserved = Math.max(0, (invItem.quantityReserved || 0) - qtyToUnreserve);
-                                            invItem.lastUpdated = new Date().toISOString();
-
-                                            console.log(`[Inventory] [TRADING_HUB_TRANSFER] Unreserved ${qtyToUnreserve} of ${invItem.sku}. New Reserved: ${invItem.quantityReserved}`);
-                                        }
-                                    }
+                                    // v1.0001337 (ERP-1337-C4, stored stock): the stock row reservation of a part that becomes 'Manufactured' here is
+                                    // released ONCE, by reconcileInventory (every caller of processedOrderInternal runs it with the order as it was
+                                    // before: a 'Manufactured' part reserves nothing there). The direct release that stood here took the units off a
+                                    // second time, so another order's reserved units on the same row became free stock (made-up ORD-J1 hub move:
+                                    // inJ 5 / 5 -> 5 / 1 instead of 5 / 3, ORD-J2's 3 reserved lamps freed). CX03 unchanged: own-stock (STOCK) parts
+                                    // keep their status and stay reserved until the delivery consumes them.
                                 });
                             });
 
@@ -6832,6 +6840,8 @@ const addToCollection = (col) => (req, res) => {
     // R37: relay settings on create: admin only when they differ, replies masked.
     if (col === 'settings') { relayWrapJson(req, res); const rs = relaySaveCheck(req, null, req.body); if (rs.error) return res.status(rs.status).json({ error: rs.error, ...(rs.code ? { code: rs.code } : {}) }); req.body = rs.body; }
     if (col === 'orders') { const fq_ = orderFraction(req.body || {}); if (fq_ !== undefined) return res.status(400).json({ error: `Rejected: fraction ${fq_} is not allowed (whole units only).` }); }
+    // v1.0001337 round 2 (validator 1337, stored stock): a new order holds each line id once
+    if (col === 'orders' && req.body && Array.isArray(req.body.items)) { const dl = dupLineIdRefusal(null, req.body.items, req.body.internalOrderNumber); if (dl) return res.status(400).json(dl); }
     // R34 round 10 (validator 9, defect 2): a blanket contract is closed only by the finance close action; the generic create cannot
     // make an order that is already closed (no settlement would have run).
     if (col === 'orders' && req.body && ((req.body.contractClosed !== undefined && Boolean(req.body.contractClosed) && req.body.contractClosed !== 'false') || (req.body.closedDeliveredGross !== undefined && req.body.closedDeliveredGross !== null && req.body.closedDeliveredGross !== ''))) {
@@ -7280,6 +7290,8 @@ const updateInCollection = (col) => (req, res) => {
     if (col === 'orders' && req.body.items !== undefined) {
         const le = oddLineEntryRefusal(req.body.items); // v1.0001319 (ERP-ITEMS-QTY-STORE1): a null or text entry in the lines
         if (le) return res.status(400).json(le);
+        // v1.0001337 round 2 (validator 1337 V10 / V11, stored stock): no second line with an id already on the order (a copy of a stored line)
+        { const dl = dupLineIdRefusal(oldItem, req.body.items, oldItem.internalOrderNumber || oldItem.id); if (dl) return res.status(400).json(dl); }
         // Round 1324 (ERP-IDLESS-PO-PART): the mirror / PO-lock exemption fields (allocatedQty, isExtension, forStock, originalQuantity,
         // splitFromExtensionPo) are server-owned: each line and part keeps them exactly as stored, a new one gets none
         if (Array.isArray(req.body.items)) exemptFlagsKeepStored(oldItem.items, req.body.items);
@@ -8916,6 +8928,9 @@ app.post('/api/v1/orders/:id/items', (req, res) => {
     const user = req.headers['x-user'] || 'System';
     const order = (db.orders || []).find(o => o.id === req.params.id);
     if (!order) return res.status(404).json({ error: "Order not found" });
+    // v1.0001337 round 2 (validator 1337 V10, lock): add-line obeys the order lock of the order save (an Order Management / Sales-only
+    // caller may not add a line to an order past Technical Review: same 403 and text, before any data refusal); other roles unchanged.
+    { const lk = ORDER_EDIT_LOCKED_REASON(req, order); if (lk) return res.status(403).json({ error: lk }); }
 
     { const rootN = closedRootOfCallOff(order, db.orders || []); if (rootN) return res.status(400).json({ error: `Refused: order ${order.internalOrderNumber} is a call-off of the closed blanket contract ${rootN.internalOrderNumber}; the closed settlement is final - no line can be added.` }); }
     const item = req.body;
@@ -8939,6 +8954,8 @@ app.post('/api/v1/orders/:id/items', (req, res) => {
         productionType: item.productionType || 'MANUFACTURED',
         isAccepted: item.isAccepted !== undefined ? item.isAccepted : false
     };
+    // v1.0001337 round 2 (validator 1337 V9 / V10, stored stock): the new line may not take the id of a line already on the order
+    { const dl = dupLineIdRefusal(order, [...(order.items || []), newItem], order.internalOrderNumber || order.id); if (dl) return res.status(400).json(dl); }
 
     exemptFlagsKeepStored([], [newItem]); // Round 1324 (ERP-IDLESS-PO-PART): a new line's parts get no client exemption field
     const poDroppedA = poFieldsKeepStored([], [newItem]); // Round 1325 round 3 (validator 2 must-fix, money): nor a client PO number / PO group (a copy with FAKE-H1)
@@ -9008,7 +9025,7 @@ app.put('/api/v1/orders/:id/items/:itemId', (req, res) => {
         if (Array.isArray(req.body.components)) newPartsServerFields([oldItem], [{ id: oldItem.id, components: req.body.components }], { out: rcvOutL }); // Round 1326 (ERP-PART-RECEIVED-CLIENT (1))
         EXEMPT_FLAG_FIELDS.forEach(f => { delete req.body[f]; });
         // v1.0001335 (ERP-P1-LINE-LOWER-STOCK): manufacturedQty / consumedQty are server-owned (the line and its stored parts keep theirs)
-        { const lineB = { ...req.body, id: oldItem.id }; madeUsedKeepStored([oldItem], [lineB]); if (Object.prototype.hasOwnProperty.call(lineB, 'manufacturedQty')) req.body.manufacturedQty = lineB.manufacturedQty; else delete req.body.manufacturedQty; }
+        { const lineB = { ...req.body, id: oldItem.id }; madeUsedKeepStored([oldItem], [lineB]); LINE_PROGRESS_COUNTS.forEach(f => { if (Object.prototype.hasOwnProperty.call(lineB, f)) req.body[f] = lineB[f]; else delete req.body[f]; }); } // v1.0001337 (ERP-1337-C5): all line progress counts
     }
     // v1.0001319 (ERP-ITEMS-PUT-NOLOCK, money): the line edit may not drop or replace a part holding an issued supplier PO (Cancel PO first).
     { const nextItems = order.items.map((it, k) => (k === itemIdx ? { ...oldItem, ...req.body } : it)); const poL = poPartsDropRefusal(order, nextItems, db.orders || []); if (poL) return res.status(400).json(poL);
@@ -11595,8 +11612,13 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     }
 
                     if (invItem) {
-                        // Release customer reservation
-                        if (!isStockOrder(order) || comp.source === 'STOCK') invItem.quantityReserved = Math.max(0, (invItem.quantityReserved || 0) - receivedQty);
+                        // v1.0001337 (ERP-1337-C4, stored stock): the customer reservation is NOT taken off here. reconcileInventory (run
+                        // by every dispatch action after the switch, with the order as it was before the action) releases exactly what the
+                        // part held reserved, once: this part loses its stock link below, so it reserves nothing afterwards. Before, this
+                        // line released it too (and reject-order a third time when the part named the row by description), so a rollback,
+                        // a cancel or a PO revert freed units another order still held reserved on the same row (made-up ORD-A9 rollback:
+                        // inA 3 / 3 -> 3 / 0, ORD-A1's 2 received brackets became free stock). It also released units that were never
+                        // reserved (a part found only by description, a part bought for stock, units production already used).
                         invItem.lastCost = comp.unitCost || invItem.lastCost || 0;
                         invItem.lastUpdated = new Date().toISOString();
                         // Unlink from customer order
@@ -12085,7 +12107,10 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 delete order.invoiceTotal;
                 delete order.noRfpNeeded;
 
-                reconcileInventory(rollbackOld, order, db);
+                // v1.0001337 (ERP-1337-C4, stored stock): the stock row reservations are released once, by the reconcileInventory after the
+                // switch (same order before / after). A reconcile here released them a second time (with the direct release above, a third).
+                // The used stock-allocation units (ERP-1336-C1) are still settled at this point, as before (applied once: allocUsedKept).
+                keepUsedAllocUnits(rollbackOld, order, db);
                 reattachKeptSupplierAllocations(db, order, rbReleased);
                 // v1.0001220 (N1): reopening a cancelled order takes the paid money its cancel moved to the customer general wallet (R23 C17)
                 // back onto the order, so the customer money is counted once (before: general wallet AND PO wallet, Ledger variance = the
@@ -12334,7 +12359,8 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                         if (comp == null) return; // ERP-NULL-PART (O1-money)
                         if (rjConsumedPo.has(comp)) return; // v1.0001334 round 5 (C-NEW-4): used by production, nothing to release, PO kept
                         if (['RESERVED', 'RECEIVED', 'STOCKED'].includes(comp.status)) {
-                            if (!isStockOrder(order) || comp.source === 'STOCK') updateInventoryItem(db, comp, 'RELEASE', order);
+                            // v1.0001337 (ERP-1337-C4): no direct release here (it was the second or third release of the same units): the
+                            // reservation is released once by reconcileInventory after the switch
                             comp.status = 'IN_STOCK'; // Or specific status indicating released
                             // v1.0001217: a supplier PO that was delivered keeps its PO number and supplier, so the supplier ledger keeps the delivered value.
                             if (comp.source !== 'PROCUREMENT' || !((deliveredBeforeCancel[comp.id] || 0) > 0)) { delete comp.poNumber; delete comp.supplierId; delete comp.supplierName; }
@@ -12443,16 +12469,10 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 }
                 
                 if (newType === 'TRADING') {
-                    // Release any existing reservations before clearing for Trading
-                    (sptItem.components || []).forEach(comp => {
-                        if (comp.source === 'STOCK' && comp.inventoryItemId && ['RESERVED', 'AVAILABLE'].includes(comp.status)) {
-                            const invItem = (db.inventory || []).find(i => i.id === comp.inventoryItemId);
-                            if (invItem) {
-                                invItem.quantityReserved = Math.max(0, (invItem.quantityReserved || 0) - comp.quantity);
-                                invItem.lastUpdated = new Date().toISOString();
-                            }
-                        }
-                    });
+                    // v1.0001337 (ERP-1337-C4, stored stock): the reservations of the parts cleared below are released once, by the
+                    // reconcileInventory after the switch (before: also released here first, so another order's reserved units on the same
+                    // row became free stock; made-up ORD-A9: inA 3 / 3 -> 3 / 1 instead of 3 / 2). A blanket line keeps its parts, and so
+                    // their reservations.
                     if (order.blanketOrder) {
                         if (!sptItem.components) sptItem.components = [];
                         order.logs.push(createAuditLog(`Item ${sptItemIdx + 1} set to TRADING (Blanket Order). Trade components sourcing enabled.`, order.status, user));
