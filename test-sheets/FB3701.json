@@ -698,5 +698,138 @@
     "success_symptom": "Create 201: no line stores a made or hub-received count; the log names 4 new lines. The save with the copy is either refused (400, ORD-H1 keeps one ih1 line) or stored with no made count on the copy (at most one ih1 line with made units).",
     "points": 1,
     "record": "status"
+  },
+  {
+    "step_number": "101",
+    "description": "[FB3810 section J: C4-1 the reported case: rollback-to-logged] Version: v1.0001334 or later. Fixes (1) ERP-MFG-COMPLETE-UNBOUGHT-PARTS: when production completed, the automatic step set EVERY part to Manufactured, also parts never bought (NEW, PENDING_OFFER, RFP_SENT, AWARDED) and CANCELLED parts, which then counted in AP, the supplier ledger and statement, supplier payment allocation, input VAT and the report cost; (2) ERP-MFG-RELEASE-PO-AP-DROP: releasing the unused units of a bought, received PO lot to stock after production cut the part quantity and with it the AP and supplier ledger (PO 4 x 250 delivered, 2 used: 1,140 owed fell to 570). Private test copy only, made-up data (scripts/fb3710/seed.mjs), Turso, Dropbox and mail off, loopback only. Users: adm1 (admin), mgr1 (management), fin1 (finance), sales1 (sales). Suppliers Alpha Parts (supa), Beta Metals (supb), Gamma Tools (supc); customers Alpha Co, Beta Ltd; money accounts Main Cash, Bank A; every part at 14 percent. Section A orders: ORD-A1 (Alpha Co, MANUFACTURING, line ia1 1 x 5,000) with parts a_new NEW 1 x 300 of Beta Metals, a_can CANCELLED 1 x 400 of Alpha Parts (PO-A1-9 cancelled), a_rfp RFP_SENT 1 x 50 of Beta Metals, a_pend PENDING_OFFER 1 x 100 with no supplier, a_awd AWARDED 1 x 200 of Alpha Parts, a_buy 'bought bracket' RECEIVED 2 x 100 of Alpha Parts on PO-A1-1 (stock inA), a_stk own stock 'stock washer' 1 x 100 (stock inS 10); ORD-A2 (Beta Ltd, MANUFACTURING, line ia2 2 x 1,000): a2_new NEW 1 x 500 of Beta Metals, a2_buy 'ordered rod' ORDERED 1 x 150 of Beta Metals on PO-A2-1; ORD-A3 (Beta Ltd, WAITING_SUPPLIERS, TRADING line ia3 1 x 900): a3_rec 'received cable' RECEIVED 1 x 100 of Alpha Parts on PO-A3-1, a3_new NEW 1 x 60 of Beta Metals, a3_can CANCELLED 1 x 40 (PO-A3-9). Section B orders: ORD-B1 (Alpha Co, MANUFACTURING, line ib1 2 x 3,000): b1 'bought plate' RECEIVED 4 x 250 of Alpha Parts on PO-B1-1 (stock inB1 4, 4 reserved), unpaid; ORD-B2 (Beta Ltd, line ib2 1 x 2,000): b2 'bought shaft' RECEIVED 2 x 300 of Beta Metals on PO-B2-1 (stock inB2 2); ORD-B3 (Alpha Co, line ib3 1 x 1,500): b3 'bought gear' RECEIVED 3 x 100 of Gamma Tools on PO-B3-1 (stock inB3 3), paid 342 in full by supplier payment sp_b3; ORD-B4 (Beta Ltd, line ib4 1 x 800): b4 own stock 'stock spring' 4 x 50 (stock inB4 10, 4 reserved), no supplier, no PO. Hand figures before production: AP 2,337 = Alpha Parts 1,482 (228 + 114 + 1,140) + Beta Metals 855 (171 + 684) + Gamma Tools 0. Production is driven through the app as adm1 (POST /api/v1/orders/<id>/dispatch-action: register-manufacturing, finish-production, consume-factory-component, add-component, update-component). Each request is sent as the named user (x-user on the private copy; on a signed-in server, sign in as that user). Section J (round 1337, v1.0001337 or later; ERP-1337-C4 and ERP-1337-C5, stored stock). C4: a stock row reservation was released two or three times (rollback-to-logged: the release of received items, a reconcile inside the action and the reconcile after it; reject-order: the same plus a direct release when the part names the stock row by description; revert-po, set-production-type to TRADING and the trading move to the hub: a direct release plus the reconcile), so another order's reserved units on the same row became free stock (ORD-A9 rollback: inA 3 / 3 -> 3 / 0). Now each reservation is released once. C5: a stored order line kept a client hub-received / delivered count (order save, line edit), so a cancel put phantom units into free stock (85 -> 88) or lost made units. Now every line progress count (made, hub-received, approved for dispatch, dispatched, shipped, delivered) is server-owned. Data: seed variant j = the section I data plus ORD-J1 (TRADING, WAITING_SUPPLIERS, part j1a 2 'trading lamp' received through the warehouse, RESERVED on row inJ) and ORD-J2 (own-stock j2_stk 3 'trading lamp' RESERVED on inJ; inJ 5 / 5); ORD-J3 (j3_buy 2 'bought hinge' RECEIVED on PO-J3-1, row inK) and ORD-J4 (own-stock j4_stk 1 on inK; inK 3 / 3); ORD-SJ (Internal Stock, STOCK-OSJ, part sj 5 'stock tube' ORDERED on PO-SJ-1; row inSJ 0 / 0); pairs on one row each, one part per order: inM 'stock clamp' 5 / 3 (ORD-M1 own stock 2, ORD-M2 own stock 1), inR 'bought pin' 3 / 3 (ORD-R1 r1_buy RECEIVED 2 on PO-R1-1, ORD-R2 own stock 1), inT 'stock ring' 6 / 4 (ORD-T1 own stock 2, ORD-T2 own stock 2), inU 'bought cog' 4 / 4 (ORD-U1 u1_buy RECEIVED 3 on PO-U1-1, ORD-U2 own stock 1); ORD-L1 (LOGGED, TRADING line stored WITHOUT an id, no counts); ORD-L2 (WAITING_SUPPLIERS, TRADING line il2, part l2 2 'trading bulb' ORDERED on PO-L2-1). Stock rows are read as [in stock, reserved] from GET /api/v1/inventory; 'total stock' = the sum of quantityInStock over all rows. Section J data. Read row inA. As adm1 POST /api/v1/orders/oa9/dispatch-action rollback-to-logged {reason}. Read inA, ORD-A1 part a_buy and ORD-A9. Send the rollback again; read inA.",
+    "success_symptom": "inA 3 / 3 before; rollback 200; inA 3 / 2 (ORD-A1's 2 received brackets stay reserved; not 3 / 0); a_buy RECEIVED 2 on inA; ORD-A9 LOGGED with no parts; the second rollback refused (4xx) and inA stays 3 / 2.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "102",
+    "description": "[FB3811 section J: C4-2 reject-order, then the reopen] Same data, in order. As sales1 reject-order of ORD-M1 (om1). Read inM. As sales1 rollback-to-logged of the cancelled ORD-M1 (reopen). Read inM and ORD-M2 part m2_stk.",
+    "success_symptom": "inM 5 / 3 before; reject 200 and inM 5 / 1 (not 5 / 0); reopen 200 and inM stays 5 / 1; m2_stk RESERVED 1 on inM.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "103",
+    "description": "[FB3812 section J: C4-3 reject-order where the part also names the row by description] Same data. As fin1 reject-order of ORD-J3 (its received 'bought hinge' part has the same description as row inK). Read inK and ORD-J4 part j4_stk. As adm1 reject-order of ORD-J4. Read inK.",
+    "success_symptom": "inK 3 / 3 before; first cancel 200 and inK 3 / 1 (not 3 / 0), in stock unchanged; j4_stk RESERVED 1; second cancel 200 and inK 3 / 0 (released once).",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "104",
+    "description": "[FB3813 section J: C4-4 revert-po of a received part] Same data. As adm1 revert-po {itemId: ir1, componentId: r1_buy, reason} on ORD-R1. Read inR, r1_buy and ORD-R2 part r2_stk.",
+    "success_symptom": "inR 3 / 3 before; revert 200, r1_buy AWARDED; inR 3 / 1 (not 3 / 0), in stock unchanged; r2_stk RESERVED 1.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "105",
+    "description": "[FB3814 section J: C4-5 set-production-type to TRADING and back] Same data. As adm1 set-production-type {itemId: it1, type: TRADING} on ORD-T1. Read inT. Then set-production-type {itemId: it1, type: MANUFACTURING}. Read inT and ORD-T2 part t2_stk.",
+    "success_symptom": "inT 6 / 4 before; TRADING 200 and inT 6 / 2 (not 6 / 0); MANUFACTURING 200 and inT stays 6 / 2; t2_stk RESERVED 2.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "106",
+    "description": "[FB3815 section J: C4-6 the trading move to the hub] Same data. As adm1 PUT /api/v1/orders/oj1 with the stored ORD-J1 and a new note (its lamps are all received, so the order processing moves it to the hub). Read ORD-J1 and inJ. Save again with another note; read inJ. Then reject-order of ORD-J2; read inJ.",
+    "success_symptom": "inJ 5 / 5 before; save 200, ORD-J1 IN_PRODUCT_HUB, its part Manufactured, inJ 5 / 3 (ORD-J2 keeps 3; not 5 / 1); second save keeps 5 / 3; the cancel of ORD-J2 200 and inJ 5 / 0.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "107",
+    "description": "[FB3816 section J: C4-7 stricter: a received part used in part, then the cancel] Same data. As adm1 consume-factory-component {itemId: iu1, compId: u1_buy, qty: 1} on ORD-U1. Read inU. As sales1 reject-order of ORD-U1. Read inU and ORD-U2 part u2_stk.",
+    "success_symptom": "inU 4 / 4 before; consume 200 and inU 3 / 3; cancel 200 and inU 3 / 1 (the 2 unused cogs free, ORD-U2 keeps its 1; not 3 / 0); u2_stk RESERVED 1.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "108",
+    "description": "[FB3817 section J: C4-8 roles] Same data, after the steps above. As wh1 (warehouse only) reject-order of ORD-M2 and rollback-to-logged of ORD-R2. Read inM. As sales1 reject-order of ORD-R2; read inR. As mgr1 rollback-to-logged of ORD-M2; read inM.",
+    "success_symptom": "wh1 refused twice (403), inM stays 5 / 1; sales1 cancel 200 and inR 3 / 1 -> 3 / 0; mgr1 rollback 200 and inM 5 / 1 -> 5 / 0 (each order's own reservation released once).",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "109",
+    "description": "[FB3818 section J: C4-9 neighbours: a save that keeps the part, reads, admin hard delete] Same data. As adm1 PUT /api/v1/orders/ot2 with the stored ORD-T2 and a new note; read the orders twice; read inT. As adm1 hard-delete-order of ORD-T2; read inT.",
+    "success_symptom": "Save 200 and inT stays 6 / 2; hard delete 200 (unchanged, user ruling), ORD-T2 gone, inT 6 / 0 (released once, not below 0).",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "110",
+    "description": "[FB3819 section J: C4-10 a stock order receipt reserves nothing (the round 1336 observation)] Same data. As adm1 receive-component {itemId: isj, compId: sj, qty: 5} on ORD-SJ; read inSJ. allocate-stock-component {itemId: iv12, stockOrderId: osj, stockCompId: sj, allocateQty: 4} on ORD-V12; read inSJ. consume-factory-component of 3 of the allocated tubes on ORD-V12; read inSJ.",
+    "success_symptom": "inSJ 0 / 0 -> 5 / 0 after the receipt (a stock order reserves nothing on its row) -> 5 / 4 after the allocation -> 2 / 1 after 3 are used (no unit counted twice; the 2 / 6 seen in round 1336 came from section I's made-up rows that were seeded 5 reserved).",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "111",
+    "description": "[FB3820 section J: C5-1 the reported case: order save raises the hub count] Same data. As sales1 POST /api/v1/orders ORD-K1 (Gamma Co, LOGGED, TRADING line k1 'K1 trading line' 3 pcs, no parts). Read the total stock. As sales1 PUT /api/v1/orders/<id> with the stored order and hubReceivedQty 3 on line k1. Read the line. As sales1 reject-order; read the total stock and rows named 'K1 trading line'.",
+    "success_symptom": "Create 201; save 200 but no hub count stored; cancel 200; total stock unchanged (before the fix 85 -> 88 style: 3 phantom units), no row with units for the line.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "112",
+    "description": "[FB3821 section J: C5-2 the line edit route] Same data. As sales1 create ORD-K2 like ORD-K1 (line k2). PUT /api/v1/orders/<id>/items/k2 with the stored line and hubReceivedQty 3. Read the line; cancel; read the total stock.",
+    "success_symptom": "Create 201; line edit 200 but no hub count stored; cancel 200; total stock unchanged.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "113",
+    "description": "[FB3822 section J: C5-3 delivery counts: made units are not lost] Same data. As adm1 register-manufacturing {itemId: ih1, qty: 2} on ORD-H1. As sales1 line edit of ih1 with deliveredQty 2 and dispatchedQty 2. As adm1 order save of ORD-H1 with line ih1 deliveredQty 2, shippedQty 2, approvedForDispatchQty 2 and manufacturedQty 0. Read the line. As sales1 reject-order; read rows named 'line H1'.",
+    "success_symptom": "All 200; the line keeps made 2 and stores no dispatch / delivery count; the cancel puts the 2 made units into free stock (row 'line H1' 2 / 0; before the fix they vanished).",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "114",
+    "description": "[FB3823 section J: C5-4 stricter and looser: the real receipt writes the count, the client cannot lower or raise it] Same data. Read the total stock. As adm1 receive-component {itemId: il2, compId: l2, qty: 2} on ORD-L2; read the line and the total. Order save with hubReceivedQty 0; line edit (sales1) with 5; order save without the field; read the line after each. reject-order; read the total.",
+    "success_symptom": "Receipt 200, hub count 2 written by the server, total +2; the three writes 200 and the hub count stays 2 each time; cancel 200 and the total stays (the 2 received bulbs counted once, no phantom).",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "115",
+    "description": "[FB3824 section J: C5-5 looser: other line changes still apply] Same data. As sales1 create ORD-K5 (line k5). Line edit of k5 with a new description and price 120; order save with the stored line and a note. Read the order.",
+    "success_symptom": "Create 201, both writes 200; the new description, price 120 and the note are stored; no count on the line.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "116",
+    "description": "[FB3825 section J: C5-6 a stored line without an id (older data)] Same data. Read the total stock. As adm1 PUT /api/v1/orders/ol1 with the stored ORD-L1 and, on its id-less line, hubReceivedQty 3, dispatchedQty 2, deliveredQty 1. Read the line; reject-order; read the total.",
+    "success_symptom": "Save 200, no count stored on the id-less line; cancel 200; total stock unchanged.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "117",
+    "description": "[FB3826 section J: C5-7 order create with dispatch / delivery counts] Same data. As sales1 POST /api/v1/orders ORD-K7 with one TRADING line carrying approvedForDispatchQty 2, dispatchedQty 2, shippedQty 1, deliveredQty 1, hubReceivedQty 0. Read the order and its log. Check the shared list LINE_PROGRESS_COUNTS in shared/orderPermissions.js.",
+    "success_symptom": "201; no count stored; one log line 'Server-owned line counts sent by the client were not stored: made / hub / dispatch / delivery count on 1 new line ...'; LINE_PROGRESS_COUNTS = manufacturedQty, hubReceivedQty, approvedForDispatchQty, dispatchedQty, shippedQty, deliveredQty and is the new-line list.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "118",
+    "description": "[FB3827 section J: C5-8 odd values on a stored line] Same data. As sales1 create ORD-K8 (line k8). Line edit of k8 five times with hubReceivedQty and deliveredQty both '3' (text), [3], {a: 1}, true and -1. Read the line after each.",
+    "success_symptom": "Every request 200 (no 500); no count is ever stored.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "119",
+    "description": "[FB3828 section J: C5-9 roles] Same data. As sales1 create ORD-K9 (line k9). Then as adm1, mgr1, fin1 and sales1 in turn: line edit of k9 with hubReceivedQty 4 and deliveredQty 4, and an order save with hubReceivedQty 4 and dispatchedQty 4. Read the line after each role.",
+    "success_symptom": "Each request 200 or refused (403), at least one line edit 200, and no count is stored for any role.",
+    "points": 1,
+    "record": "status"
   }
 ]

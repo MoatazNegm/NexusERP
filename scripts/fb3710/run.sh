@@ -1,5 +1,5 @@
 #!/bin/bash
-# FB3710 runner (round 1334 critical batch + rounds 1335 / 1336, sheet FB3701-FB3805): run.sh <app tree> <out dir> [A|B|C|D|E|F|G|H|I|all]
+# FB3710 runner (round 1334 critical batch + rounds 1335 / 1336 / 1337, sheet FB3701-FB3828): run.sh <app tree> <out dir> [A|B|C|D|E|F|G|H|I|J|all]
 # Section A (server, 13 checks, ERP-MFG-COMPLETE-UNBOUGHT-PARTS): parts never bought (NEW, PENDING_OFFER with no supplier, RFP_SENT,
 #   AWARDED) and CANCELLED parts keep their status when production completes (register-manufacturing, finish-production, parts added
 #   later, trading lines moving to the hub); no AP / supplier ledger / payment allocation / input VAT / report cost for them; log line.
@@ -33,18 +33,23 @@
 #   go back to the stock order (rollback, cancel + reopen, line delete, remove-component used in part, nothing used, order save / line
 #   edit, two orders + repeated reads + server-owned record, roles, admin hard delete unchanged); C2 (FB3800-FB3805) made / hub-received
 #   line counts are server-owned on order create and on new lines of an order save.
+# Section J (round 1337, 19 checks, ERP-1337-C4 + ERP-1337-C5, apiJ.mjs, seed variant j): C4 (FB3810-FB3819) a stock row reservation is
+#   released once (rollback-to-logged, reject-order, revert-po, set-production-type TRADING, the trading move to the hub, a part used in part,
+#   roles, neighbours incl. the admin hard delete, a stock order receipt reserving nothing); C5 (FB3820-FB3828) every line progress count
+#   (made, hub-received, approved, dispatched, shipped, delivered) is server-owned on stored lines too (order save, line edit, id-less
+#   stored line, create, odd values, roles); the cancel puts no phantom units into free stock and loses no made units.
 # Every section runs on its own fresh private server (made-up data seed.mjs, Turso / Dropbox / mail off, loopback only, secret folders
 # hidden). Full detail goes to <out dir>/full-<section>.log; prints only the summary.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd); TREE=$(cd "${1:?app tree}" && pwd); OUT=${2:?out dir}; SEC=${3:-all}
 NODE=${NODE:-/root/.nvm/versions/node/v20.20.2/bin/node}; PY=${PY:-/home/qlean/pw/venv/bin/python}; export PY
 mkdir -p "$OUT"; OUT=$(cd "$OUT" && pwd); export TMPDIR=${TMPDIR:-$OUT}; [ -d "$TMPDIR" ] || mkdir -p "$TMPDIR"; export NODE
-case "$SEC" in all) LIST="A B C D1 D2 E1 E2 F G H I";; *) LIST=$(echo "$SEC" | tr ',' ' ' | sed 's/\bD\b/D1 D2/; s/\bE\b/E1 E2/');; esac
+case "$SEC" in all) LIST="A B C D1 D2 E1 E2 F G H I J";; *) LIST=$(echo "$SEC" | tr ',' ' ' | sed 's/\bD\b/D1 D2/; s/\bE\b/E1 E2/');; esac
 P=$((9500 + RANDOM % 400))
 : > "$OUT/summary.txt"
 for S in $LIST; do
   V=""
-  case "$S" in A) X=apiA.mjs;; B) X=apiB.mjs;; C) X=apiC.mjs; V=stale;; D1) X=uiD.py;; D2) X=apiD.mjs;; E1) X=uiE.py;; E2) X=apiE.mjs;; F) X=apiF.mjs;; G) X=apiG.mjs; V=g;; H) X=apiH.mjs; V=h;; I) X=apiI.mjs; V=i;; *) echo "unknown section $S"; exit 2;; esac
+  case "$S" in A) X=apiA.mjs;; B) X=apiB.mjs;; C) X=apiC.mjs; V=stale;; D1) X=uiD.py;; D2) X=apiD.mjs;; E1) X=uiE.py;; E2) X=apiE.mjs;; F) X=apiF.mjs;; G) X=apiG.mjs; V=g;; H) X=apiH.mjs; V=h;; I) X=apiI.mjs; V=i;; J) X=apiJ.mjs; V=j;; *) echo "unknown section $S"; exit 2;; esac
   P=$((P + 1))
   SEED_VARIANT=$V bash "$HERE/launch.sh" "$TREE" $P "$HERE/$X" "$S" > "$OUT/full-$S.log" 2>&1
   grep -E '^(PASS|FAIL) FB' "$OUT/full-$S.log" >> "$OUT/summary.txt"
