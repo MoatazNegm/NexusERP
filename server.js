@@ -13029,6 +13029,16 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 if (!comp) throw new Error("Component not found");
                 // v1.0001320 round 2 (ERP-ALLOC-PART-REAWARD): never on a real stock-allocation part (its PO is the stock order's)
                 { const r = allocPartActionRefusal(order, [comp], 'Revert PO to award (revert-po)', db.orders || []); if (r) { const e = new Error(r.error); e.errorAr = r.errorAr; throw e; } }
+                // v1.0001334 round 4 (ERP-CNEW2-CONSUMED-PO-EDIT, money): a part bought on a supplier PO and consumed by production
+                // (consumedPoPartsOf) cannot go back to award: the supplier delivered and production used the units, so the PO stays owed.
+                // Before: revert-po on a RECEIVED consumed part answered 200, cleared its PO number and received units and Alpha Parts payable
+                // fell 1,482 -> 1,254 (228 owed lost).
+                if (consumedPoPartsOf({ ...order, items: [{ components: [comp] }] }, db.orders || []).length) {
+                    const num = order.internalOrderNumber || order.customerReferenceNumber || order.id;
+                    const e = new Error(`Refused: Revert PO to award (revert-po) on order ${num} cannot act on ${comp.description || comp.id} (id ${comp.id}, PO ${comp.poNumber}): production consumed this part, so the supplier PO stays owed. A part already used cannot go back to award.`);
+                    e.errorAr = `مرفوض: لا يمكن إرجاع أمر الشراء ${comp.poNumber} للمكوّن ${comp.id} في الطلب ${num} إلى الترسية: استهلك الإنتاج هذا المكوّن، فيبقى أمر الشراء مستحقاً للمورد.`;
+                    throw e;
+                }
                 if (!['ORDERED', 'WAITING_CONTRACT_START', 'RUNNING_CONTRACT', 'RECEIVED', 'STOCKED', 'RESERVED'].includes(comp.status)) {
                     throw new Error("Component is not in a PO or received status");
                 }
