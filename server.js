@@ -1909,6 +1909,9 @@ const ACTION_ROLE_GATES = {
   'cancel-po-batch': { roles: ['procurement', 'sourcing', 'order_management', 'planning', 'sales', 'finance'], msg: 'no permission to cancel a supplier PO' },
   'amend-po-extension': { roles: ['procurement', 'sourcing', 'order_management', 'planning', 'sales', 'finance'], msg: 'no permission to cancel a supplier PO' },
   'revert-po': { roles: ['procurement', 'sourcing'], msg: 'procurement role required' },
+  // v1.0001340 (ERP-1340-F2): convert-to-stock-order was ungated (any role could switch a part); the screens use it next to Cancel PO in the
+  // rollback dialogs (Technical Review, Procurement), so it takes the Cancel PO roles.
+  'convert-to-stock-order': { roles: ['procurement', 'sourcing', 'order_management', 'planning', 'sales', 'finance'], msg: 'no permission to change a supplier PO' },
   'receive-component': { roles: ['inventory', 'warehouse', 'sourcing', 'logistics'], msg: 'reception is for inv1' },
   'receive-hub-partial': { roles: ['inventory', 'warehouse', 'sourcing', 'logistics'], msg: 'reception is for inv1' },
   'issue-invoice': { roles: ['finance'], msg: 'invoicing is finance' },
@@ -12828,6 +12831,28 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 if (ctsCompIdx === -1) throw new Error("Component not found");
 
                 const ctsComp = order.items[ctsItemIdx].components[ctsCompIdx];
+                // v1.0001340 (ERP-1340-F2, stored stock): only for a part whose goods have NOT arrived yet (the purpose above: an outstanding
+                // PO, or a part not bought yet, is marked so that its receipt goes to free warehouse stock instead of the order). Before, any
+                // part was accepted: on a trading part already received through the warehouse (2 on a stock row reserved for the order and
+                // 2 at the hub) the switch let go of the reservation while the hub kept the 2 units, so another order could reserve the same
+                // 2 units and the delivery then took them off the row (made-up ORD-VN: row 2 / 2 -> 2 / 0 -> 0 / 2). Refused now (400,
+                // English and Arabic, nothing changed): a part with received or used units, a part in a received / stock / hub status and
+                // own stock (source STOCK / CONSUMED); a real stock-allocation part as on the other PO actions. The units of a received part
+                // go to free stock by revert-po (the delivered part of the PO stays owed) or the order cancel / rollback.
+                { const r = allocPartActionRefusal(order, [ctsComp], 'Convert to stock order (convert-to-stock-order)', db.orders || []); if (r) { const e = new Error(r.error); e.errorAr = r.errorAr; throw e; } }
+                {
+                    const ctsGot = Math.max(Number(ctsComp.receivedQty) || 0, Number(ctsComp.consumedQty) || 0);
+                    const ctsSt = String(ctsComp.status || '');
+                    const ctsOwn = ['STOCK', 'CONSUMED'].includes(String(ctsComp.source || '').toUpperCase());
+                    if (ctsGot > 0 || ctsOwn || ['RECEIVED', 'STOCKED', 'RESERVED', 'MANUFACTURED', 'IN_STOCK', 'DELIVERED', 'CONSUMED'].includes(ctsSt.toUpperCase())) {
+                        const num = order.internalOrderNumber || order.customerReferenceNumber || order.id;
+                        const why = ctsOwn ? 'it is taken from own stock, not bought on a supplier PO' : (ctsGot > 0 ? `${ctsGot} unit(s) of it were already received` : `it is already ${ctsSt}`);
+                        const whyAr = ctsOwn ? 'فهو مأخوذ من المخزون الخاص وليس مشترى بأمر شراء' : (ctsGot > 0 ? `تم استلام ${ctsGot} وحدة منه بالفعل` : `حالته بالفعل ${ctsSt}`);
+                        const e = new Error(`Refused: Convert to stock order (convert-to-stock-order) on order ${num} cannot act on ${ctsComp.description || ctsComp.id} (id ${ctsComp.id}): ${why}. It is only for a part whose goods have not arrived yet. Nothing was changed.`);
+                        e.errorAr = `مرفوض: لا يمكن تحويل المكوّن ${ctsComp.id} في الطلب ${num} إلى أمر مخزون: ${whyAr}. هذا الإجراء فقط لمكوّن لم تصل بضاعته بعد. لم يتم تغيير أي شيء.`;
+                        throw e;
+                    }
+                }
                 ctsComp.status = 'ORDERED_FOR_STOCK';
                 ctsComp.statusUpdatedAt = new Date().toISOString();
                 order.logs.push(createAuditLog(`Component "${ctsComp.description}" converted to stock order (PO: ${ctsComp.poNumber || 'N/A'}) â€” awaiting supplier delivery via Reception`, order.status, user));
