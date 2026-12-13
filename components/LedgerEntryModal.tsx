@@ -195,6 +195,18 @@ export const LedgerEntryModal: React.FC<LedgerEntryModalProps> = ({ onClose, onD
       ? `${isAr ? 'محفظة المورد' : 'Supplier wallet of'} ${who}`
       : `${isAr ? 'المحفظة العامة لـ' : 'General wallet of'} ${who}`;
   };
+  // UI 1335a: when we pay a supplier with its orders picked, say whether each order will be paid in full (a status, not a warning)
+  const supplierOrderStatus = useMemo(() => {
+    if (!dest || !side || side.dir !== 'out' || side.party !== 'supplier') return null;
+    const fl = (dest.fills || []).filter(f => f.skipped !== 'PAID');
+    if (!fl.length) return null;
+    const open = fl.filter(f => !f.closed);
+    const po = (f: any) => f.poNumber || f.orderId;
+    if (!open.length) return { all: true, text: isAr ? `سيُسدَّد بالكامل: ${fl.map(po).join('، ')}.` : `Will be paid in full: ${fl.map(po).join(', ')}.` };
+    const done = fl.filter(f => f.closed);
+    const notTxt = open.map(f => isAr ? `${po(f)} (${fmtLE(f.amount)} من ${fmtLE(f.due)})` : `${po(f)} (${fmtLE(f.amount)} of ${fmtLE(f.due)})`).join(isAr ? '، ' : ', ');
+    return { all: false, text: (done.length ? (isAr ? `سيُسدَّد بالكامل: ${done.map(po).join('، ')}. ` : `Will be paid in full: ${done.map(po).join(', ')}. `) : '') + (isAr ? `لن يُسدَّد بالكامل: ${notTxt}.` : `Will not be paid in full: ${notTxt}.`) };
+  }, [dest, side, isAr]);
   const hasOrderPicks = lines.some(l => (byId.get(l.cnpId) || ({} as CnpAccount)).kind === 'ORDER');
 
   // ---- save ----
@@ -337,7 +349,9 @@ export const LedgerEntryModal: React.FC<LedgerEntryModalProps> = ({ onClose, onD
               </div>
             ))}
             {dest && dest.effect && <div data-testid="cnp-destination-effect" className="text-[10px] text-indigo-700">{isAr ? dest.effect.ar : dest.effect.en}</div>}
-            {dest && dest.warning && <div data-testid="cnp-destination-warning" role="status" className="p-2 rounded-lg bg-amber-50 border border-amber-200 text-amber-800">{isAr ? dest.warning.ar : dest.warning.en}</div>}
+            {/* UI 1335a: the "money does not cover the orders" warning belongs to money coming IN from a customer only. When WE pay a supplier the same facts are shown as a plain status line. */}
+            {dest && dest.warning && side && side.dir === 'in' && <div data-testid="cnp-destination-warning" role="status" className="p-2 rounded-lg bg-amber-50 border border-amber-200 text-amber-800">{isAr ? dest.warning.ar : dest.warning.en}</div>}
+            {dest && side && side.dir === 'out' && side.party === 'supplier' && supplierOrderStatus && <div data-testid="cnp-supplier-fulfilment" data-state={supplierOrderStatus.all ? 'ALL' : 'SOME'} role="status" className="p-2 rounded-lg bg-white/70 border border-indigo-200 text-indigo-900">{supplierOrderStatus.text}</div>}
             {preview.status === 'refused' && <div data-testid="cnp-destination-refusal" className="text-rose-700">{preview.refusal}</div>}
             {preview.status === 'loading' && <div data-testid="cnp-destination-loading" className="text-indigo-500">{isAr ? 'جارٍ حساب المعاينة...' : 'Working out the preview...'}</div>}
             {preview.status === 'idle' && <div data-testid="cnp-destination-pending" className="text-indigo-500">{draftRefusal ? (isAr ? 'صحح السطور لعرض المعاينة.' : 'Correct the lines to see the preview.') : (isAr ? 'أكمل المبلغ والسطور لعرض المعاينة.' : 'Complete the amount and the lines to see the preview.')}</div>}
