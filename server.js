@@ -5210,18 +5210,12 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
                                         comp.statusUpdatedAt = new Date().toISOString();
                                     }
 
-                                    // Update inventory: Remove from reserved since item is now committed to order
-                                    // CX03: warehouse stock allocated to the line stays reserved until the delivery consumes it (it must not look free while it waits in the hub).
-                                    if (comp.inventoryItemId && db.inventory && comp.source !== 'STOCK') {
-                                        const invItem = db.inventory.find(inv => inv.id === comp.inventoryItemId);
-                                        if (invItem) {
-                                            const qtyToUnreserve = comp.quantity || 0;
-                                            invItem.quantityReserved = Math.max(0, (invItem.quantityReserved || 0) - qtyToUnreserve);
-                                            invItem.lastUpdated = new Date().toISOString();
-
-                                            console.log(`[Inventory] [TRADING_HUB_TRANSFER] Unreserved ${qtyToUnreserve} of ${invItem.sku}. New Reserved: ${invItem.quantityReserved}`);
-                                        }
-                                    }
+                                    // v1.0001337 (ERP-1337-C4, stored stock): the stock row reservation of a part that becomes 'Manufactured' here is
+                                    // released ONCE, by reconcileInventory (every caller of processedOrderInternal runs it with the order as it was
+                                    // before: a 'Manufactured' part reserves nothing there). The direct release that stood here took the units off a
+                                    // second time, so another order's reserved units on the same row became free stock (made-up ORD-J1 hub move:
+                                    // inJ 5 / 5 -> 5 / 1 instead of 5 / 3, ORD-J2's 3 reserved lamps freed). CX03 unchanged: own-stock (STOCK) parts
+                                    // keep their status and stay reserved until the delivery consumes them.
                                 });
                             });
 
@@ -11595,8 +11589,13 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     }
 
                     if (invItem) {
-                        // Release customer reservation
-                        if (!isStockOrder(order) || comp.source === 'STOCK') invItem.quantityReserved = Math.max(0, (invItem.quantityReserved || 0) - receivedQty);
+                        // v1.0001337 (ERP-1337-C4, stored stock): the customer reservation is NOT taken off here. reconcileInventory (run
+                        // by every dispatch action after the switch, with the order as it was before the action) releases exactly what the
+                        // part held reserved, once: this part loses its stock link below, so it reserves nothing afterwards. Before, this
+                        // line released it too (and reject-order a third time when the part named the row by description), so a rollback,
+                        // a cancel or a PO revert freed units another order still held reserved on the same row (made-up ORD-A9 rollback:
+                        // inA 3 / 3 -> 3 / 0, ORD-A1's 2 received brackets became free stock). It also released units that were never
+                        // reserved (a part found only by description, a part bought for stock, units production already used).
                         invItem.lastCost = comp.unitCost || invItem.lastCost || 0;
                         invItem.lastUpdated = new Date().toISOString();
                         // Unlink from customer order
@@ -12085,7 +12084,10 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 delete order.invoiceTotal;
                 delete order.noRfpNeeded;
 
-                reconcileInventory(rollbackOld, order, db);
+                // v1.0001337 (ERP-1337-C4, stored stock): the stock row reservations are released once, by the reconcileInventory after the
+                // switch (same order before / after). A reconcile here released them a second time (with the direct release above, a third).
+                // The used stock-allocation units (ERP-1336-C1) are still settled at this point, as before (applied once: allocUsedKept).
+                keepUsedAllocUnits(rollbackOld, order, db);
                 reattachKeptSupplierAllocations(db, order, rbReleased);
                 // v1.0001220 (N1): reopening a cancelled order takes the paid money its cancel moved to the customer general wallet (R23 C17)
                 // back onto the order, so the customer money is counted once (before: general wallet AND PO wallet, Ledger variance = the
@@ -12334,7 +12336,8 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                         if (comp == null) return; // ERP-NULL-PART (O1-money)
                         if (rjConsumedPo.has(comp)) return; // v1.0001334 round 5 (C-NEW-4): used by production, nothing to release, PO kept
                         if (['RESERVED', 'RECEIVED', 'STOCKED'].includes(comp.status)) {
-                            if (!isStockOrder(order) || comp.source === 'STOCK') updateInventoryItem(db, comp, 'RELEASE', order);
+                            // v1.0001337 (ERP-1337-C4): no direct release here (it was the second or third release of the same units): the
+                            // reservation is released once by reconcileInventory after the switch
                             comp.status = 'IN_STOCK'; // Or specific status indicating released
                             // v1.0001217: a supplier PO that was delivered keeps its PO number and supplier, so the supplier ledger keeps the delivered value.
                             if (comp.source !== 'PROCUREMENT' || !((deliveredBeforeCancel[comp.id] || 0) > 0)) { delete comp.poNumber; delete comp.supplierId; delete comp.supplierName; }
@@ -12443,16 +12446,10 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 }
                 
                 if (newType === 'TRADING') {
-                    // Release any existing reservations before clearing for Trading
-                    (sptItem.components || []).forEach(comp => {
-                        if (comp.source === 'STOCK' && comp.inventoryItemId && ['RESERVED', 'AVAILABLE'].includes(comp.status)) {
-                            const invItem = (db.inventory || []).find(i => i.id === comp.inventoryItemId);
-                            if (invItem) {
-                                invItem.quantityReserved = Math.max(0, (invItem.quantityReserved || 0) - comp.quantity);
-                                invItem.lastUpdated = new Date().toISOString();
-                            }
-                        }
-                    });
+                    // v1.0001337 (ERP-1337-C4, stored stock): the reservations of the parts cleared below are released once, by the
+                    // reconcileInventory after the switch (before: also released here first, so another order's reserved units on the same
+                    // row became free stock; made-up ORD-A9: inA 3 / 3 -> 3 / 1 instead of 3 / 2). A blanket line keeps its parts, and so
+                    // their reservations.
                     if (order.blanketOrder) {
                         if (!sptItem.components) sptItem.components = [];
                         order.logs.push(createAuditLog(`Item ${sptItemIdx + 1} set to TRADING (Blanket Order). Trade components sourcing enabled.`, order.status, user));
