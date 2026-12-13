@@ -723,7 +723,7 @@
   {
     "step_number": "104",
     "description": "[FB3813 section J: C4-4 revert-po of a received part] Same data. As adm1 revert-po {itemId: ir1, componentId: r1_buy, reason} on ORD-R1. Read inR, r1_buy and ORD-R2 part r2_stk.",
-    "success_symptom": "inR 3 / 3 before; revert 200, r1_buy AWARDED; inR 3 / 1 (not 3 / 0), in stock unchanged; r2_stk RESERVED 1.",
+    "success_symptom": "inR 3 / 3 before; revert 200, r1_buy AWARDED; inR 3 / 1 (not 3 / 0), in stock unchanged; r2_stk RESERVED 1. (v1.0001340, ERP-1340-F1: the delivered part of the PO stays owed: a kept PO record in keptSupplierPos, AP and supplier ledger unchanged; checked in section N, not here)",
     "points": 1,
     "record": "status"
   },
@@ -940,7 +940,7 @@
   {
     "step_number": "135",
     "description": "[FB3845 section L: OLDER-6 sibling route: revert-po then cancel] Same data. Read the total. As adm1 receive-component {itemId: il2, compId: l2, qty: 2} on ORD-L2; read the total and the status. revert-po {itemId: il2, componentId: l2, reason}; read the total. reject-order; read the total and rows named 'line L2' / SKU-L2.",
-    "success_symptom": "Receipt 200, total +2, IN_PRODUCT_HUB; revert-po 200, total unchanged; cancel 200, total unchanged, no 'line L2' row with units (before: +2 phantom units).",
+    "success_symptom": "Receipt 200, total +2, IN_PRODUCT_HUB; revert-po 200, total unchanged; cancel 200, total unchanged, no 'line L2' row with units (before: +2 phantom units). (v1.0001340, ERP-1340-F1: the delivered part of the PO stays owed: a kept PO record in keptSupplierPos, AP and supplier ledger unchanged; checked in section N, not here)",
     "points": 1,
     "record": "status"
   },
@@ -1045,7 +1045,7 @@
   {
     "step_number": "150",
     "description": "[FB3870 section M: O1-1 the reported case: full receipt, revert, dispatch] Version: v1.0001334 or later. Fixes (1) ERP-MFG-COMPLETE-UNBOUGHT-PARTS: when production completed, the automatic step set EVERY part to Manufactured, also parts never bought (NEW, PENDING_OFFER, RFP_SENT, AWARDED) and CANCELLED parts, which then counted in AP, the supplier ledger and statement, supplier payment allocation, input VAT and the report cost; (2) ERP-MFG-RELEASE-PO-AP-DROP: releasing the unused units of a bought, received PO lot to stock after production cut the part quantity and with it the AP and supplier ledger (PO 4 x 250 delivered, 2 used: 1,140 owed fell to 570). Private test copy only, made-up data (scripts/fb3710/seed.mjs), Turso, Dropbox and mail off, loopback only. Users: adm1 (admin), mgr1 (management), fin1 (finance), sales1 (sales). Suppliers Alpha Parts (supa), Beta Metals (supb), Gamma Tools (supc); customers Alpha Co, Beta Ltd; money accounts Main Cash, Bank A; every part at 14 percent. Section A orders: ORD-A1 (Alpha Co, MANUFACTURING, line ia1 1 x 5,000) with parts a_new NEW 1 x 300 of Beta Metals, a_can CANCELLED 1 x 400 of Alpha Parts (PO-A1-9 cancelled), a_rfp RFP_SENT 1 x 50 of Beta Metals, a_pend PENDING_OFFER 1 x 100 with no supplier, a_awd AWARDED 1 x 200 of Alpha Parts, a_buy 'bought bracket' RECEIVED 2 x 100 of Alpha Parts on PO-A1-1 (stock inA), a_stk own stock 'stock washer' 1 x 100 (stock inS 10); ORD-A2 (Beta Ltd, MANUFACTURING, line ia2 2 x 1,000): a2_new NEW 1 x 500 of Beta Metals, a2_buy 'ordered rod' ORDERED 1 x 150 of Beta Metals on PO-A2-1; ORD-A3 (Beta Ltd, WAITING_SUPPLIERS, TRADING line ia3 1 x 900): a3_rec 'received cable' RECEIVED 1 x 100 of Alpha Parts on PO-A3-1, a3_new NEW 1 x 60 of Beta Metals, a3_can CANCELLED 1 x 40 (PO-A3-9). Section B orders: ORD-B1 (Alpha Co, MANUFACTURING, line ib1 2 x 3,000): b1 'bought plate' RECEIVED 4 x 250 of Alpha Parts on PO-B1-1 (stock inB1 4, 4 reserved), unpaid; ORD-B2 (Beta Ltd, line ib2 1 x 2,000): b2 'bought shaft' RECEIVED 2 x 300 of Beta Metals on PO-B2-1 (stock inB2 2); ORD-B3 (Alpha Co, line ib3 1 x 1,500): b3 'bought gear' RECEIVED 3 x 100 of Gamma Tools on PO-B3-1 (stock inB3 3), paid 342 in full by supplier payment sp_b3; ORD-B4 (Beta Ltd, line ib4 1 x 800): b4 own stock 'stock spring' 4 x 50 (stock inB4 10, 4 reserved), no supplier, no PO. Hand figures before production: AP 2,337 = Alpha Parts 1,482 (228 + 114 + 1,140) + Beta Metals 855 (171 + 684) + Gamma Tools 0. Production is driven through the app as adm1 (POST /api/v1/orders/<id>/dispatch-action: register-manufacturing, finish-production, consume-factory-component, add-component, update-component). Each request is sent as the named user (x-user on the private copy; on a signed-in server, sign in as that user). Section M (round 1339, v1.0001339 or later; ERP-1339-O1, stored stock, older fault found by the 1338 validator, also on v1.0001337). revert-po of a part received through the warehouse (receive-component on a TRADING line of a customer order: the units go onto a stock row reserved for the order AND onto the line's hub count, the order moves to IN_PRODUCT_HUB) sent the units to free stock but left them counted at the hub: the order stayed IN_PRODUCT_HUB with hub 2 and the dispatch flow delivered those 2 units while they also stayed free stock (made-up ORD-L2: total stock +2). Now the revert takes the part's received units off the line's hub, lowers the finance clearance for dispatch to what is left at the hub, moves an all-trading order at the hub back to WAITING_SUPPLIERS (as a factory-stage order already went back), and is refused (400, English and Arabic, nothing changed, way out: PO Extension & Amendment) when units of that line already left the hub (shipped or delivered). revert-po of a received part is still allowed as DEVELOPMENT.md rule 10 says (the units go to free stock); FB3813 and FB3845 are unchanged. Data: seed variant m = the section L data plus users proc1 (procurement), src1 (sourcing), inv1 (inventory); ORD-RV1 .. ORD-RV8 (Gamma Co, WAITING_SUPPLIERS, TRADING line irv<k> 'line RV<k>' 2 x 300, SKU-RV<k>) each with part rv<k> 'trading valve <k>' 2 x 30 of Beta Metals ORDERED on PO-RV<k>-1 (no stock row yet); ORD-RVK (TRADING line irvk 2 x 300: own-stock part rvk_stk 'stock seal rvk' 2 RESERVED on stock row inRVK 4 in stock / 2 reserved, and bought part rvk 'trading valve k' 2 ORDERED on PO-RVK-1); ORD-RVY (older mixed order, IN_PRODUCT_HUB: TRADING line irvy 2 x 300 whose part rvy 'trading valve y' 2 was received through the warehouse, RESERVED, PO-RVY-1, stock row inRVY 2 / 2, hub 2; MANUFACTURING line irvy2 1 x 500 with 1 made and 1 at the hub); ORD-RVT (WAITING_SUPPLIERS, TRADING line irvt 2 x 300 without parts). The dispatch flow = approve-dispatch-receipt as fin1, release-delivery as inv1, ship-items and confirm-delivery as adm1. M11 (FB3880) is a neighbour guard for ERP-1339-O2 (not changed in this round): on data the current version writes, a stock order receipt reserves nothing and an allocation reserves exactly what it takes, also when the trading line moves to the hub at once. Section M data. Read the total stock. As adm1 receive-component {itemId: irv1, compId: rv1, qty: 2} on ORD-RV1; read the order, its line counts and the total. As proc1 revert-po {itemId: irv1, componentId: rv1, reason}; read the order, the order log, the stock rows named 'trading valve 1' and the total. As fin1 approve-dispatch-receipt of 2 on irv1; as inv1 release-delivery of 2; read the order and the total.",
-    "success_symptom": "Receipt 200, IN_PRODUCT_HUB, hub 2, total +2. revert-po 200: rv1 AWARDED without PO number, received 0, released to stock 2; hub 2 -> 0, order back to WAITING_SUPPLIERS, a log line says the 2 units left the Product Hub of line 1 (hub 2 -> 0); row 'trading valve 1' 2 in stock / 0 reserved; total unchanged. Clearance 400 and release 400, the line still 0 at the hub / cleared / dispatched / delivered, total still +2 (before: hub 2, IN_PRODUCT_HUB, the 2 units delivered while still in free stock).",
+    "success_symptom": "Receipt 200, IN_PRODUCT_HUB, hub 2, total +2. revert-po 200: rv1 AWARDED without PO number, received 0, released to stock 2; hub 2 -> 0, order back to WAITING_SUPPLIERS, a log line says the 2 units left the Product Hub of line 1 (hub 2 -> 0); row 'trading valve 1' 2 in stock / 0 reserved; total unchanged. Clearance 400 and release 400, the line still 0 at the hub / cleared / dispatched / delivered, total still +2 (before: hub 2, IN_PRODUCT_HUB, the 2 units delivered while still in free stock). (v1.0001340, ERP-1340-F1: the delivered part of the PO stays owed: a kept PO record in keptSupplierPos, AP and supplier ledger unchanged; checked in section N, not here)",
     "points": 1,
     "record": "status"
   },
@@ -1080,7 +1080,7 @@
   {
     "step_number": "155",
     "description": "[FB3875 section M: O1-6 normal follow-on: buy again, receive, deliver] Same data. Read the total. On ORD-RV6: receipt of 2, revert-po, issue-po-batch {components: [rv6], poNumber: 'PO-RV6-2'}, receipt of 2 again; read the order. Clearance, release, ship and delivery of 2; read the order and the total.",
-    "success_symptom": "revert 200, new PO 200, second receipt 200: IN_PRODUCT_HUB with hub 2 (only the new units). The dispatch flow 200 each, DELIVERED, line 2 / 2 / 2 / 2. Total +2 against the start: the 2 first units stay free, the 2 delivered left the warehouse (no unit counted twice).",
+    "success_symptom": "revert 200, new PO 200, second receipt 200: IN_PRODUCT_HUB with hub 2 (only the new units). The dispatch flow 200 each, DELIVERED, line 2 / 2 / 2 / 2. Total +2 against the start: the 2 first units stay free, the 2 delivered left the warehouse (no unit counted twice). (v1.0001340, ERP-1340-F1: the delivered part of the PO stays owed: a kept PO record in keptSupplierPos, AP and supplier ledger unchanged; checked in section N, not here)",
     "points": 1,
     "record": "status"
   },
@@ -1116,6 +1116,139 @@
     "step_number": "160",
     "description": "[FB3880 section M: O2 neighbour guard: stock order receipt and allocations] Same data. As inv1 receive-component of 5 on ORD-SJ (isj / sj); read stock tube inSJ. As adm1 allocate-stock-component {itemId: irvt, stockOrderId: osj, stockCompId: sj, allocateQty: 2} on ORD-RVT; read ORD-RVT and inSJ. allocate 1 onto ORD-V11 (iv11); read inSJ. An unchanged save of ORD-SJ (PUT with the stored order and a note); read inSJ. reject-order on ORD-RVT; read inSJ.",
     "success_symptom": "inSJ 5 / 0 after the receipt (stock order stock is free stock). Allocation 200, ORD-RVT IN_PRODUCT_HUB at once, inSJ 5 / 2; second allocation 200, 5 / 3; unchanged save 200, 5 / 3; cancel 200, 5 / 1. (Same on v1.0001338: the reported 5 / 7 needs a stock row reserved by an older version for a RECEIVED stock order part, see DEVELOPMENT.md round 1339.)",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "161",
+    "description": "[FB3890 section N: F1-1 the reported case: full receipt, revert: the delivered PO stays owed] Version: v1.0001334 or later. Fixes (1) ERP-MFG-COMPLETE-UNBOUGHT-PARTS: when production completed, the automatic step set EVERY part to Manufactured, also parts never bought (NEW, PENDING_OFFER, RFP_SENT, AWARDED) and CANCELLED parts, which then counted in AP, the supplier ledger and statement, supplier payment allocation, input VAT and the report cost; (2) ERP-MFG-RELEASE-PO-AP-DROP: releasing the unused units of a bought, received PO lot to stock after production cut the part quantity and with it the AP and supplier ledger (PO 4 x 250 delivered, 2 used: 1,140 owed fell to 570). Private test copy only, made-up data (scripts/fb3710/seed.mjs), Turso, Dropbox and mail off, loopback only. Users: adm1 (admin), mgr1 (management), fin1 (finance), sales1 (sales). Suppliers Alpha Parts (supa), Beta Metals (supb), Gamma Tools (supc); customers Alpha Co, Beta Ltd; money accounts Main Cash, Bank A; every part at 14 percent. Section A orders: ORD-A1 (Alpha Co, MANUFACTURING, line ia1 1 x 5,000) with parts a_new NEW 1 x 300 of Beta Metals, a_can CANCELLED 1 x 400 of Alpha Parts (PO-A1-9 cancelled), a_rfp RFP_SENT 1 x 50 of Beta Metals, a_pend PENDING_OFFER 1 x 100 with no supplier, a_awd AWARDED 1 x 200 of Alpha Parts, a_buy 'bought bracket' RECEIVED 2 x 100 of Alpha Parts on PO-A1-1 (stock inA), a_stk own stock 'stock washer' 1 x 100 (stock inS 10); ORD-A2 (Beta Ltd, MANUFACTURING, line ia2 2 x 1,000): a2_new NEW 1 x 500 of Beta Metals, a2_buy 'ordered rod' ORDERED 1 x 150 of Beta Metals on PO-A2-1; ORD-A3 (Beta Ltd, WAITING_SUPPLIERS, TRADING line ia3 1 x 900): a3_rec 'received cable' RECEIVED 1 x 100 of Alpha Parts on PO-A3-1, a3_new NEW 1 x 60 of Beta Metals, a3_can CANCELLED 1 x 40 (PO-A3-9). Section B orders: ORD-B1 (Alpha Co, MANUFACTURING, line ib1 2 x 3,000): b1 'bought plate' RECEIVED 4 x 250 of Alpha Parts on PO-B1-1 (stock inB1 4, 4 reserved), unpaid; ORD-B2 (Beta Ltd, line ib2 1 x 2,000): b2 'bought shaft' RECEIVED 2 x 300 of Beta Metals on PO-B2-1 (stock inB2 2); ORD-B3 (Alpha Co, line ib3 1 x 1,500): b3 'bought gear' RECEIVED 3 x 100 of Gamma Tools on PO-B3-1 (stock inB3 3), paid 342 in full by supplier payment sp_b3; ORD-B4 (Beta Ltd, line ib4 1 x 800): b4 own stock 'stock spring' 4 x 50 (stock inB4 10, 4 reserved), no supplier, no PO. Hand figures before production: AP 2,337 = Alpha Parts 1,482 (228 + 114 + 1,140) + Beta Metals 855 (171 + 684) + Gamma Tools 0. Production is driven through the app as adm1 (POST /api/v1/orders/<id>/dispatch-action: register-manufacturing, finish-production, consume-factory-component, add-component, update-component). Each request is sent as the named user (x-user on the private copy; on a signed-in server, sign in as that user). Section N (round 1340, v1.0001340 or later; older faults found by the 1339 validator, also on v1.0001339). ERP-1340-F1 (money): revert-po of a part whose supplier already delivered units set the part to AWARDED without PO, so the AP, the supplier ledger and statement dropped the whole PO while the delivered units stayed in free stock (made-up ORD-VA: Beta Metals payable 4,366.20 -> 4,297.80; after buying again and delivering, 4 units received and 2 owed), and money paid on the PO went to the supplier general wallet. Now the delivered part of the PO stays owed: a kept PO record (quantity = units delivered on the PO, status IN_STOCK, keptOnPoRevert) moves to order.keptSupplierPos, which the AP, the supplier ledger / statement and the payment allocation read like the POs an order cancel keeps; money paid on the PO goes back onto it up to its value; the part goes back to AWARDED as before and a new PO is a new purchase. Refused (400, English and Arabic, nothing changed) for an outsourced service with delivered periods and a stock purchase whose units were already allocated to customer orders (way out: PO Extension & Amendment). ERP-1340-F2 (stored stock): convert-to-stock-order had no status check: on a trading part already received through the warehouse it let go of the stock row reservation while the hub kept the units, so another order could reserve them and the delivery took them off the row (row 2 / 2 -> 2 / 0 -> 0 / 2). Now refused (400, English and Arabic, nothing changed) for a part with received or used units, a received / stock / hub status, own stock and a real stock-allocation part; outstanding POs and parts not bought yet convert as before; the action takes the Cancel PO role gate. ERP-1340-F3 (stored stock): when all parts of the trading lines were ready, the hub count of each trading line was set to the full line quantity (a line of 4 with one bought part of 2 showed 4 after a 2-unit receipt; a revert or cancel then put 2 units that never existed into free stock as a 'line' row). Now it follows the units that came (bought parts' received units, own stock quantities, 0 for parts ordered for stock), capped at the line quantity. Data (seed variant n = the variant m data plus, all Gamma Co, supplier Beta Metals, parts 2 x 30 at 14 % = 68.40 per PO unless said otherwise): ORD-NA1 .. ORD-NA6 (TRADING line inna<k> 2 x 300, part na<k> 'n valve a<k>' 2 ORDERED on PO-NA<k>-1); ORD-NS1 (OUTSOURCING line ins1, service ns1 3 months x 500 RUNNING_CONTRACT on PO-NS1-1); stock orders ORD-NSX / ORD-NSY / ORD-NSZ (Internal Stock, parts nsx 5 / nsy 3 / nsz 3 'n tube x / y / z' x 40 ORDERED, rows inNSX / inNSY / inNSZ 0 / 0) with allocation targets ORD-NT1 / ORD-NT2 (TRADING line 2 x 300, no parts); ORD-NM1 (MANUFACTURING line, part nm1 2 ORDERED on PO-NM1-1); ORD-NB1 .. ORD-NB5 (TRADING, part nb<k> 2 ORDERED on PO-NB<k>-1), ORD-NB6 (MANUFACTURING, no parts); ORD-NC1 / NC4 / NC5 (TRADING line 4, ONE part nc<k> 2 ORDERED); ORD-NC2 (TRADING line 4: own-stock part nc2s 2 RESERVED on inNC2 5 / 2 + bought part nc2b 2); ORD-NC3 (TRADING line 2, kit: nc3a 2 + nc3b 2); ORD-NC6 (TRADING line 2, part nc6 2 ORDERED). Receipts are done by inv1 unless said otherwise. Section N data. Read the total stock, the Beta Metals row of GET /api/v1/ap and GET /api/v1/supplier-ledger/supb (as fin1). receive-component {itemId: inna1, compId: na1, qty: 2} on ORD-NA1; read the total and the AP. As proc1 revert-po {itemId: inna1, componentId: na1, reason}; read ORD-NA1 (part na1, keptSupplierPos, the log), the AP, the AP rows of ORD-NA1 (byOrderSupplier), the supplier ledger, the rows named 'n valve a1' and the total.",
+    "success_symptom": "Receipt 200, total +2. revert-po 200: na1 AWARDED without PO number; keptSupplierPos holds one record na1__kept_rv1: PO-NA1-1, 2 units, IN_STOCK, keptOnPoRevert; Beta Metals AP committed / paid / payable unchanged and the supplier ledger committed / balance unchanged, PO-NA1-1 still listed in it; the AP row of ORD-NA1 commits 68.40; 'n valve a1' 2 / 0 (free), total unchanged; a log line 'Delivered supplier PO PO-NA1-1 kept on revert'. Before the fix: payable and ledger 68.40 lower, no kept record.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "162",
+    "description": "[FB3891 section N: F1-2 follow-on: buy again, receive, deliver] Same data after step FB3890. Read the total and the AP. As proc1 issue-po-batch {components: [na1], poNumber: 'PO-NA1-2'}; read the AP. Receipt of 2, then approve-dispatch-receipt (fin1), release-delivery (inv1), ship-items and confirm-delivery of 2; read ORD-NA1, the AP, its AP rows and the total.",
+    "success_symptom": "New PO 200: Beta Metals committed and payable +68.40 and the same after the receipt and the dispatch flow (200 each); ORD-NA1 DELIVERED, line 2 / 2 / 2 / 2; its AP rows commit 136.80 (kept PO-NA1-1 + PO-NA1-2): 4 units received, 4 owed; one kept record; total unchanged against the step start (the first 2 units stay free, the 2 new ones left). Before the fix: 4 units received and only 2 owed.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "163",
+    "description": "[FB3892 section N: F1-3 edge: partial receipt, revert by sourcing] Same data. Read the AP. Receipt of 1 (of 2) on ORD-NA2 (inna2 / na2). As src1 revert-po on na2; read ORD-NA2, the AP and the rows named 'n valve a2'.",
+    "success_symptom": "revert 200: one kept record na2__kept_rv1 of 1 unit (PO-NA2-1, originalPoQuantity 2); na2 AWARDED with quantity 2; Beta Metals committed and payable 34.20 lower (the undelivered unit is no longer owed), not 68.40; 'n valve a2' 1 / 0.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "164",
+    "description": "[FB3893 section N: F1-4 paid PO: the paid money stays on the delivered PO] Same data. As fin1 POST /api/v1/supplierPayments {supplierId: supb, amount: 68.40, orderId: nna3, moneyAccount: ma_bank}. Read the AP and the supplier ledger. Receipt of 2 on ORD-NA3, revert-po on na3; read ORD-NA3, the payment (GET /api/v1/supplierPayments), the AP, the supplier ledger and GET /api/v1/finance/account-status?from=2026-01-01&to=2027-12-31 (account PO:nna3).",
+    "success_symptom": "Payment 200 (allocated to na3). After the revert the payment's allocation is on na3__kept_rv1 (68.40) and its unallocated advance is 0 (before the fix: 68.40 back in the supplier general wallet); Beta Metals committed / paid / payable and the supplier ledger unchanged; Account Status PO:nna3 closes at 0 (the kept PO money is a company cost, as for a PO an order cancel keeps).",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "165",
+    "description": "[FB3894 section N: F1-5 negative: delivered service, allocated stock purchase] Same data. Read the AP. Receipt of 2 (of 3 months) on ORD-NS1 (ins1 / ns1); revert-po on ns1; read ORD-NS1 and the AP. Receipt of 5 on ORD-NSX (insx / nsx); as adm1 allocate-stock-component {itemId: innt1, stockOrderId: nnsx, stockCompId: nsx, allocateQty: 2} on ORD-NT1; read ORD-NSX, inNSX and the AP; revert-po on nsx; read them again.",
+    "success_symptom": "Service revert 400: the English text says the 2 months were already delivered and names PO Extension & Amendment, Arabic errorAr; ns1 keeps RUNNING_CONTRACT, PO-NS1-1, 2 received, no kept record, AP unchanged. Stock purchase revert 400 naming the 2 allocated units (Arabic errorAr); nsx keeps its status, PO and counts, no kept record, inNSX and the AP unchanged. Before the fix: both 200 and the PO left the AP.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "166",
+    "description": "[FB3895 section N: F1-6 neighbours: not received; manufacturing part; stock purchase] Same data. Read the AP. revert-po on ORD-NA4 na4 (ORDERED, nothing received); read ORD-NA4 and the AP. Receipt of 2 and revert-po on ORD-NM1 nm1 (manufacturing line); read ORD-NM1 and the AP. Receipt of 3 and revert-po on ORD-NSY nsy (stock purchase, nothing allocated); read ORD-NSY, inNSY and the AP.",
+    "success_symptom": "ORD-NA4: 200, AWARDED, no kept record, Beta Metals committed and payable 68.40 lower (unchanged rule: nothing was delivered). ORD-NM1: 200, kept record nm1__kept_rv1 (PO-NM1-1, 2), AP unchanged. ORD-NSY: 200, kept record nsy__kept_rv1 (PO-NSY-1, 3), AP unchanged, inNSY 3 / 0.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "167",
+    "description": "[FB3896 section N: F1-7 roles and siblings: cancel, reopen, a second revert] Same data. Receipt of 2 on ORD-NA6; revert-po on na6 as sales1, wh1, fin1, inv1 and om1; read ORD-NA6 and the AP. Receipt of 2 and revert-po on ORD-NA5; reject-order (adm1); read ORD-NA5, the AP and its AP rows; rollback-to-logged (reopen, adm1); read them. On ORD-NA6: revert-po as mgr1, issue-po-batch PO-NA6-2, receipt of 2, revert-po again; read ORD-NA6 and the AP.",
+    "success_symptom": "The five refused callers get 403 and nothing changes (na6 RESERVED on PO-NA6-1, no kept record, AP same). ORD-NA5: revert, cancel (REJECTED) and reopen all 200, the AP unchanged at each step and ORD-NA5 commits 68.40 once (one kept record PO-NA5-1). ORD-NA6: all 200; two kept records na6__kept_rv1 (PO-NA6-1, 2) and na6__kept_rv2 (PO-NA6-2, 2); AP +68.40 against before the re-buy (4 units delivered, 4 owed).",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "168",
+    "description": "[FB3900 section N: F2-1 the reported case: convert a received trading part] Same data. Receipt of 2 on ORD-NB1 (innb1 / nb1); read nb1 and its stock row. As proc1 convert-to-stock-order {itemId: innb1, compId: nb1}; read nb1 and the row. As adm1 add-component on ORD-NB6 line innb6 of an own-stock part 'n valve b1' 2 on that row (RESERVED); read the row. Clearance, release, ship and delivery of 2 on ORD-NB1; read the order, the row and the total.",
+    "success_symptom": "convert 400: the English text says 2 units were already received and the action is only for goods not arrived, Arabic errorAr; nb1 unchanged (RESERVED on PO-NB1-1), row 2 / 2 before and after (before the fix: 2 / 0); the own-stock part on ORD-NB6 is refused (no free units), row 2 / 2; the dispatch flow 200 each, DELIVERED, row 0 / 0 (before the fix: 0 / 2), total back to the step start.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "169",
+    "description": "[FB3901 section N: F2-2 legitimate use: an outstanding PO] Same data. Read the total and the AP. As proc1 convert-to-stock-order on ORD-NB2 nb2 (ORDERED on PO-NB2-1, nothing received); read nb2, the log, the total and the AP.",
+    "success_symptom": "200: nb2 ORDERED_FOR_STOCK, PO-NB2-1 kept, a log line 'converted to stock order'; total stock and AP unchanged.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "170",
+    "description": "[FB3902 section N: F2-3 legitimate use: a part back at AWARDED] Same data. As proc1 revert-po on ORD-NB3 nb3 (ORDERED, nothing received); as om1 (order management, as the rollback dialog) convert-to-stock-order on nb3; read nb3.",
+    "success_symptom": "revert 200 (AWARDED), convert 200, nb3 ORDERED_FOR_STOCK.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "171",
+    "description": "[FB3903 section N: F2-4 negative: partial receipt, own stock] Same data. Receipt of 1 (of 2) on ORD-NB4; convert-to-stock-order on nb4; read nb4. Read inNC2; convert-to-stock-order on ORD-NC2 own-stock part nc2s; read nc2s and inNC2.",
+    "success_symptom": "nb4: 400 naming 1 unit received, Arabic errorAr, nb4 unchanged (ORDERED, 1 received). nc2s: 400 (taken from own stock, not bought), Arabic errorAr, nc2s stays RESERVED on inNC2, inNC2 5 / 2 before and after.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "172",
+    "description": "[FB3904 section N: F2-5 roles] Same data. convert-to-stock-order on ORD-NB5 nb5 (ORDERED) as wh1, then inv1; read nb5. Then as fin1; read nb5.",
+    "success_symptom": "wh1 and inv1: 403, nb5 stays ORDERED. fin1 (a Cancel PO role): 200, ORDERED_FOR_STOCK. (Before the fix the action was open to every role.)",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "173",
+    "description": "[FB3905 section N: F2-6 neighbours: received manufacturing part, received stock purchase] Same data. Read ORD-R1 r1_buy and inR; as adm1 convert-to-stock-order {itemId: ir1, compId: r1_buy}; read them. Receipt of 3 on ORD-NSZ (insz / nsz); convert-to-stock-order on nsz; read nsz.",
+    "success_symptom": "r1_buy (manufacturing line, RECEIVED 2): 400, r1_buy and inR unchanged (before the fix: 200 and inR 3 / 3 -> 3 / 1). nsz (STOCKED): 400, nsz unchanged.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "174",
+    "description": "[FB3910 section N: F3-1 the reported case: line of 4, one bought part of 2] Same data. Read the total. Receipt of 2 on ORD-NC1 (innc1 / nc1); read the order, the line counts, the total and the rows named 'n valve c1'. revert-po on nc1; read the order, the total and the rows named 'line NC1' or with SKU SKU-NC1.",
+    "success_symptom": "Receipt 200: IN_PRODUCT_HUB with hub 2 (before the fix: 4), total +2, 'n valve c1' 2 / 2. revert-po 200: hub 0, WAITING_SUPPLIERS, total unchanged, no 'line NC1' / SKU-NC1 row (before the fix: +2 units that never existed, total +4 from a 2-unit receipt).",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "175",
+    "description": "[FB3911 section N: F3-2 the cancel variant] Same data. Receipt of 2 on ORD-NC4; read the line. Read the total; reject-order (adm1); read the total and the rows named 'line NC4' and 'n valve c4'.",
+    "success_symptom": "Receipt 200, hub 2. Cancel 200: total unchanged, no 'line NC4' row, 'n valve c4' 2 / 0 (free).",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "176",
+    "description": "[FB3912 section N: F3-3 dispatch: only the real units] Same data. Receipt of 2 on ORD-NC5; read the total. As fin1 approve-dispatch-receipt of 4 on innc5; read the line. Clearance, release, ship and delivery of 2; read the line, the total and 'n valve c5'.",
+    "success_symptom": "Clearance of 4: 400, line 2 / 0 / 0 / 0. The 2-unit flow 200 each, line 2 / 2 / 2 / 2; total -2 (the 2 real units left), 'n valve c5' 0 / 0.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "177",
+    "description": "[FB3913 section N: F3-4 neighbours: own stock + bought part, a kit] Same data. Receipt of 2 on ORD-NC2 (bought part nc2b); read the order. Receipts of 2 on ORD-NC3 nc3a and nc3b; read the order.",
+    "success_symptom": "ORD-NC2 (own stock 2 + bought 2, line 4): IN_PRODUCT_HUB, hub 4. ORD-NC3 (kit bolt 2 + nut 2, line 2): IN_PRODUCT_HUB, hub 2 (the line quantity stays the top). Same as before the fix.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "178",
+    "description": "[FB3914 section N: F3-5 neighbour: an allocation from a stock order onto a trading line] Same data (ORD-NSZ received in step FB3905). Read inNSZ. As adm1 allocate-stock-component {itemId: innt2, stockOrderId: nnsz, stockCompId: nsz, allocateQty: 2} on ORD-NT2; read ORD-NT2 and inNSZ.",
+    "success_symptom": "200: ORD-NT2 IN_PRODUCT_HUB with hub 2 (the allocated units); inNSZ 3 / 0 -> 3 / 2. (On v1.0001339 this step reads differently only because step FB3905 converted nsz there.)",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "179",
+    "description": "[FB3915 section N: F3-6 sibling: a part converted to stock before its receipt] Same data. Read the total. convert-to-stock-order on ORD-NC6 nc6 (ORDERED); receipt of 2; read ORD-NC6, the total and the stock rows of that part (sku CMP-nc6).",
+    "success_symptom": "convert 200, receipt 200: the 2 units are free stock (total +2, one row of the part 2 / 0) and the line's hub stays 0 (before the fix: hub 2, the same 2 units also counted at the hub).",
     "points": 1,
     "record": "status"
   }
