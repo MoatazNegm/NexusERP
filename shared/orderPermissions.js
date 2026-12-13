@@ -325,20 +325,23 @@ const pairSentToStored = (storedItems, newItems, skip) => {
     const sameJ = (a, b) => a === b || (a !== null && b !== null && typeof a === 'object' && typeof b === 'object' && JSON.stringify(a) === JSON.stringify(b));
     // how many stored fields (other than the five and the parts) the sent entry repeats
     const score = (s, x) => Object.keys(s).reduce((n, f) => n + ((f !== 'components' && !skip.includes(f) && own(x, f) && sameJ(s[f], x[f])) ? 1 : 0), 0);
-    // the best sent entry not yet paired among cands ({ x, i }: entry and its place): most repeated fields, then the stored place, then the first
-    const pick = (s, cands, used, place) => {
-        let best = null, bv = -1;
-        cands.forEach(({ x, i }) => { if (used.has(x)) return; const v = score(s, x) * 2 + (i === place ? 1 : 0); if (v > bv) { bv = v; best = x; } });
-        return best;
-    };
     const entries = (arr) => (Array.isArray(arr) ? arr : []).map((x, i) => ({ x, i })).filter(e => isObjPart(e.x));
+    // v1.0001338 (ERP-1338-MINOR (f)): when one id is held by several stored entries, the pairs are made best first over ALL of them (most
+    // repeated fields, then the stored place, then the stored order, then the sent order), not stored entry by stored entry: before, the
+    // first stored entry of the id took the sent entry that best matched it even when that sent entry was the exact copy of a LATER stored
+    // entry (older data ORD-N4 holding line id iu twice, the first line deleted: the remaining line, with 2 made units, was paired to the
+    // deleted one, so the line delete was refused and an order save dropping the first line gave the other one its counts). With one
+    // stored entry per id (every normal order) the pairs are exactly as before.
+    const pickAll = (sList, candsOf, used, onPair) => {
+        const all = [];
+        sList.forEach(({ x: s, i: si }, so) => candsOf(s).forEach(({ x, i }) => { if (!used.has(x)) all.push({ s, x, v: score(s, x) * 2 + (i === si ? 1 : 0), so, xi: i }); }));
+        all.sort((a, b) => (b.v - a.v) || (a.so - b.so) || (a.xi - b.xi));
+        const done = new Set();
+        all.forEach(p => { if (done.has(p.s) || used.has(p.x)) return; done.add(p.s); used.add(p.x); onPair(p.x, p.s); });
+    };
     const sentLines = entries(newItems);
     const lineOf = new Map(), pairedLines = new Set(), usedSentLines = new Set();
-    sItems.forEach((sl, si) => {
-        if (!isObjPart(sl) || lineKey(sl) === null) return;
-        const x = pick(sl, sentLines.filter(e => lineKey(e.x) === lineKey(sl)), usedSentLines, si);
-        if (x) { usedSentLines.add(x); pairedLines.add(sl); lineOf.set(x, sl); }
-    });
+    pickAll(entries(sItems).filter(e => lineKey(e.x) !== null), (sl) => sentLines.filter(e => lineKey(e.x) === lineKey(sl)), usedSentLines, (x, sl) => { pairedLines.add(sl); lineOf.set(x, sl); });
     sentLines.forEach(({ x, i }) => {
         if (lineKey(x) !== null || lineOf.has(x)) return;
         const sl = sItems[i];
@@ -348,19 +351,11 @@ const pairSentToStored = (storedItems, newItems, skip) => {
     const pair = (x, sp) => { usedSentParts.add(x); pairedParts.add(sp); partOf.set(x, sp); };
     lineOf.forEach((sl, xl) => {
         const cands = entries(xl.components);
-        entries(sl.components).forEach(({ x: sp, i: si }) => {
-            const k = partIdKey(sp);
-            const x = pick(sp, cands.filter(e => (k ? partIdKey(e.x) === k : !partIdKey(e.x))), usedSentParts, si);
-            if (x) pair(x, sp);
-        });
+        pickAll(entries(sl.components), (sp) => { const k = partIdKey(sp); return cands.filter(e => (k ? partIdKey(e.x) === k : !partIdKey(e.x))); }, usedSentParts, pair);
     });
     const allSent = sentLines.flatMap(e => entries(e.x.components));
-    sItems.forEach(sl => entries(isObjPart(sl) ? sl.components : null).forEach(({ x: sp }) => {
-        const k = partIdKey(sp);
-        if (!k || pairedParts.has(sp)) return;
-        const x = pick(sp, allSent.filter(e => partIdKey(e.x) === k), usedSentParts, -1);
-        if (x) pair(x, sp);
-    }));
+    const leftStored = sItems.flatMap(sl => entries(isObjPart(sl) ? sl.components : null)).filter(({ x: sp }) => partIdKey(sp) && !pairedParts.has(sp)).map(({ x }) => ({ x, i: -1 }));
+    pickAll(leftStored, (sp) => allSent.filter(e => partIdKey(e.x) === partIdKey(sp)), usedSentParts, pair);
     return { sentLines, lineOf, partOf, entries };
 };
 export const exemptFlagsKeepStored = (storedItems, newItems) => {
@@ -586,6 +581,37 @@ export const dupLineIdRefusal = (storedOrder, newItems, num) => {
         return {
             error: `Refused: line ${i + 1}${on} uses the line id ${idT}, which another line of this order already has; each line of an order needs its own id (send a new line without an id). Nothing was changed.`,
             errorAr: `مرفوض: البند ${i + 1}${onAr} يستخدم معرّف البند ${idT} الموجود بالفعل لبند آخر في هذا الطلب؛ يجب أن يكون لكل بند في الطلب معرّف خاص به (أرسل البند الجديد بدون معرّف). لم يتم تغيير أي شيء.`
+        };
+    }
+    return null;
+};
+// v1.0001338 (ERP-1338-MINOR (e), stored stock): one own-stock part per part id. An own-stock part (source STOCK) reserves its quantity on
+// its stock row by its link, whatever its id, so a COPY of a stored own-stock part with the same id (order save on another line or the
+// same line, line edit, add-line, two in an order create) reserved the same stock again: made-up ORD-H1 stock bolt 10 in stock, 12
+// reserved (also the pairing of the stored figures to ONE sent part cannot tell the copies apart). Now a write whose parts hold a part
+// id more often than the stored order holds it (at least once allowed), where one of those parts is own stock, is refused 400 (English and
+// Arabic, nothing changed). Older data that already holds an id N times may be sent back with N parts of it; a part copied with a NEW id,
+// add-component (it gives the part a new id), and copies of parts that are not own stock (a bought part copy is stored as a new NEW part,
+// reserving nothing) are unchanged. storedOrder: null on create; newItems: the lines the write would store; num: order number for the text.
+export const ownStockDupPartRefusal = (storedOrder, newItems, num) => {
+    if (!Array.isArray(newItems)) return null;
+    const count = (items) => {
+        const m = new Map();
+        (Array.isArray(items) ? items : []).forEach(it => (isObjPart(it) && Array.isArray(it.components) ? it.components : []).forEach(c => {
+            const k = isObjPart(c) ? partIdKey(c) : null; if (!k) return;
+            const e = m.get(k) || { n: 0, own: false, c }; e.n++; if (c.source === 'STOCK') { e.own = true; e.c = c; } m.set(k, e);
+        }));
+        return m;
+    };
+    const stored = count(storedOrder && Array.isArray(storedOrder.items) ? storedOrder.items : []);
+    for (const [k, e] of count(newItems)) {
+        if (!e.own || e.n <= Math.max(1, (stored.get(k) || { n: 0 }).n)) continue;
+        const ref = String(num || (storedOrder && (storedOrder.internalOrderNumber || storedOrder.id)) || '').slice(0, 60);
+        const idT = String(e.c.id).slice(0, 60), d = String(e.c.description || 'part').slice(0, 80);
+        const on = ref ? `order ${ref}` : 'this order', onAr = ref ? `الطلب ${ref}` : 'هذا الطلب';
+        return {
+            error: `Refused: ${on} would hold the own-stock part ${d} (id ${idT}) ${e.n} times; an own-stock part reserves its stock by its id, so a copy with the same id would reserve the same stock again. Add another part through Add component (it gets its own id). Nothing was changed.`,
+            errorAr: `مرفوض: ${onAr} سيحتوي على مكوّن المخزون ${idT} ${e.n} مرات؛ مكوّن المخزون يحجز المخزون برقمه، فنسخة بالرقم نفسه تحجز المخزون نفسه مرة أخرى. أضف مكوّناً آخر عبر "إضافة مكوّن" (يأخذ رقماً خاصاً به). لم يتم تغيير أي شيء.`
         };
     }
     return null;

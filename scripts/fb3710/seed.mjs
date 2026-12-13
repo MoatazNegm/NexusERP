@@ -26,7 +26,7 @@
 //   cancelled PO-C1-9, nothing received), next to a bought part c_buy (PO-C1-1, received) that is rightly 'Manufactured'.
 import fs from 'node:fs';
 const [, , dbPath, variantArg] = process.argv;
-const variant = variantArg === 'k' ? 'j' : variantArg; // section K ('k', round 1337 round 2) starts from the variant j data
+const variant = (variantArg === 'k' || variantArg === 'l') ? 'j' : variantArg; // sections K ('k', round 1337 round 2) and L ('l', round 1338) start from the variant j data
 const u = (id, username, roles) => ({ id, username, name: username.toUpperCase() + ' Made', email: `${username}@example.invalid`, roles, groupIds: [], sandboxAccess: false });
 const SUP = { supa: 'Alpha Parts', supb: 'Beta Metals', supc: 'Gamma Tools' };
 const S = (id) => ({ supplierId: id, supplierName: SUP[id] });
@@ -179,7 +179,7 @@ if (variant === 'j') {
 //   ORD-K4 (Gamma Co, MANUFACTURING, line ik4 'line K4' 2 x 500): part kp 'stock disc' 2 x 20 used whole (CONSUMED, consumedQty 2) and an
 //     older copy kp 'stock disc' 1 x 20 own stock RESERVED (no consumedQty) on stock row inKD (5 in stock, 1 reserved);
 //   ORD-K5 (Gamma Co, LOGGED, TRADING line ik5 'line K5' 2 x 100, no parts): an editable order for the normal add-line / save flows.
-if (variantArg === 'k') {
+if (variantArg === 'k' || variantArg === 'l') { // section L ('l') = the variant k data + the block below
   db.users.push(u('u6', 'om1', ['order_management']));
   db.inventory.push(inv('inKD', 'SKU-KD', 'stock disc', 5, 1, 20));
   db.orders.push(order('ok1', 'ORD-K1', 'Gamma Co', 'MANUFACTURING', [line('ik1', 'line K1', 2, 500, [], { manufacturedQty: 2 }), line('ik1', 'older copy K1', 1, 500, [])]));
@@ -188,5 +188,43 @@ if (variantArg === 'k') {
     part('kp', 'stock disc', 2, 20, { source: 'CONSUMED', inventoryItemId: 'inKD', status: 'Manufactured', consumedQty: 2 }),
     part('kp', 'stock disc', 1, 20, { source: 'STOCK', inventoryItemId: 'inKD', status: 'RESERVED' })])]));
   db.orders.push(order('ok5', 'ORD-K5', 'Gamma Co', 'LOGGED', [line('ik5', 'line K5', 2, 100, [], { productionType: 'TRADING' })]));
+}
+// Section L ('l', round 1338: ERP-1338-OLDER, ERP-1338-LOCK, ERP-1338-MINOR): the variant k data plus one more made-up user salfin
+// (sales + finance) and:
+//   stock (A+B): four own-stock trading pairs, each on its own stock row (6 in stock, 3 reserved = 2 for the trading order + 1 for the
+//     other): ORD-X1 / X2 'stock gear' (inX), ORD-Y1 / Y2 'stock cam' (inY), ORD-Q1 / Q2 'stock lens' (inQ), ORD-W1 / W2 'stock knob'
+//     (inW). ORD-<k>1: Gamma Co, WAITING_SUPPLIERS, TRADING line i<k>1 'line <k>1' 2 x 500 (orderNumber SKU-<k>1) with own-stock part
+//     <k>1_stk 2 RESERVED; ORD-<k>2: MANUFACTURING, line i<k>2 1 x 500 with own-stock part <k>2_stk 1 RESERVED.
+//     ORD-D5 (older data shape): IN_PRODUCT_HUB, TRADING line id5 'line D5' 2 x 300 (SKU-D5) without parts, 2 units at the hub.
+//   lock (C): ORD-LM (MANUFACTURING), ORD-LG (LOGGED), ORD-LH (IN_HOLD), ORD-LT (TECHNICAL_REVIEW): two lines each (i<x>1 1 x 500 with
+//     own-stock part <x>_stk 1 RESERVED on stock row inLP 'stock pad' (20 in stock, 4 reserved), i<x>2 1 x 500 without parts).
+//   ids (D+E+F): ORD-N1 (MANUFACTURING): line in1 'line N1' 3 x 500 with 2 made, line in1b 'line N1b' 1 x 500;
+//     ORD-N3 (MANUFACTURING): line in3 'line N3' 2 x 500 with own-stock part n3_stk 'stock plug' 4 RESERVED (stock row inNP 10 / 4),
+//     line in3b 'line N3b' 1 x 500 without parts;
+//     ORD-N4 (older data, MANUFACTURING): line id iu twice: 'line U A' 3 x 500 nothing made, 'older copy U B' 2 x 500 with 2 made;
+//     ORD-N6 (older data, MANUFACTURING): the same shape as ORD-N4 with line id iw ('line W A' nothing made, 'older copy W B' 2 made);
+//     ORD-N5 (older data, MANUFACTURING, line in5 3 x 500): part id pu twice on stock row inNU 'stock clip' (8 in stock, 4 reserved):
+//     'stock clip' 3 own stock RESERVED nothing used, 'stock clip older copy' 3 own stock RESERVED with 2 used.
+if (variantArg === 'l') {
+  db.users.push(u('u7', 'salfin', ['sales', 'finance']));
+  const stk = (pid, desc, q, row, o = {}) => part(pid, desc, q, 20, { source: 'STOCK', inventoryItemId: row, status: 'RESERVED', ...o });
+  for (const [k, desc] of [['X', 'stock gear'], ['Y', 'stock cam'], ['Q', 'stock lens'], ['W', 'stock knob']]) {
+    const lk = k.toLowerCase();
+    db.inventory.push(inv('in' + k, 'SKU-' + k, desc, 6, 3, 20));
+    db.orders.push(order('o' + lk + '1', 'ORD-' + k + '1', 'Gamma Co', 'WAITING_SUPPLIERS', [line('i' + lk + '1', 'line ' + k + '1', 2, 500, [stk(lk + '1_stk', desc, 2, 'in' + k)], { productionType: 'TRADING', orderNumber: 'SKU-' + k + '1' })]));
+    db.orders.push(order('o' + lk + '2', 'ORD-' + k + '2', 'Gamma Co', 'MANUFACTURING', [line('i' + lk + '2', 'line ' + k + '2', 1, 500, [stk(lk + '2_stk', desc, 1, 'in' + k)])]));
+  }
+  db.orders.push(order('od5', 'ORD-D5', 'Gamma Co', 'IN_PRODUCT_HUB', [line('id5', 'line D5', 2, 300, [], { productionType: 'TRADING', orderNumber: 'SKU-D5', hubReceivedQty: 2, status: 'Manufactured' })]));
+  db.inventory.push(inv('inLP', 'SKU-LP', 'stock pad', 20, 4, 20));
+  for (const [x, st] of [['lm', 'MANUFACTURING'], ['lg', 'LOGGED'], ['lh', 'IN_HOLD'], ['lt', 'TECHNICAL_REVIEW']]) {
+    db.orders.push(order('o' + x, 'ORD-' + x.toUpperCase(), 'Gamma Co', st, [line('i' + x + '1', 'line ' + x.toUpperCase() + '1', 1, 500, [stk(x + '_stk', 'stock pad', 1, 'inLP')]), line('i' + x + '2', 'line ' + x.toUpperCase() + '2', 1, 500, [])], st === 'IN_HOLD' ? { statusBeforeHold: 'MANUFACTURING' } : {}));
+  }
+  db.orders.push(order('on1', 'ORD-N1', 'Gamma Co', 'MANUFACTURING', [line('in1', 'line N1', 3, 500, [], { manufacturedQty: 2 }), line('in1b', 'line N1b', 1, 500, [])]));
+  db.inventory.push(inv('inNP', 'SKU-NP', 'stock plug', 10, 4, 20), inv('inNU', 'SKU-NU', 'stock clip', 8, 4, 20));
+  db.orders.push(order('on3', 'ORD-N3', 'Gamma Co', 'MANUFACTURING', [line('in3', 'line N3', 2, 500, [stk('n3_stk', 'stock plug', 4, 'inNP')]), line('in3b', 'line N3b', 1, 500, [])]));
+  db.orders.push(order('on4', 'ORD-N4', 'Gamma Co', 'MANUFACTURING', [line('iu', 'line U A', 3, 500, []), line('iu', 'older copy U B', 2, 500, [], { manufacturedQty: 2 })]));
+  db.orders.push(order('on6', 'ORD-N6', 'Gamma Co', 'MANUFACTURING', [line('iw', 'line W A', 3, 500, []), line('iw', 'older copy W B', 2, 500, [], { manufacturedQty: 2 })]));
+  db.orders.push(order('on5', 'ORD-N5', 'Gamma Co', 'MANUFACTURING', [line('in5', 'line N5', 3, 500, [
+    stk('pu', 'stock clip', 3, 'inNU'), stk('pu', 'stock clip older copy', 3, 'inNU', { consumedQty: 2 })])]));
 }
 fs.writeFileSync(dbPath, JSON.stringify(db, null, 1));

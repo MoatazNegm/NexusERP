@@ -1,5 +1,5 @@
 #!/bin/bash
-# FB3710 runner (round 1334 critical batch + rounds 1335 / 1336 / 1337, sheet FB3701-FB3839): run.sh <app tree> <out dir> [A|B|C|D|E|F|G|H|I|J|K|all]
+# FB3710 runner (round 1334 critical batch + rounds 1335 / 1336 / 1337 / 1338, sheet FB3701-FB3867): run.sh <app tree> <out dir> [A|B|C|D|E|F|G|H|I|J|K|L|all]
 # Section A (server, 13 checks, ERP-MFG-COMPLETE-UNBOUGHT-PARTS): parts never bought (NEW, PENDING_OFFER with no supplier, RFP_SENT,
 #   AWARDED) and CANCELLED parts keep their status when production completes (register-manufacturing, finish-production, parts added
 #   later, trading lines moving to the hub); no AP / supplier ledger / payment allocation / input VAT / report cost for them; log line.
@@ -42,18 +42,26 @@
 #   the order create refuse a line id already on the order or twice in the request (400, English and Arabic); stored counts go to one sent
 #   line / part only (older data holding one id twice keeps each line's own counts; cancel without phantom units); add-line obeys the order
 #   lock for Order Management / Sales-only callers; normal adds and saves, roles, neighbours.
+#   (v1.0001338: J FB3822 / FB3823 run their line edit count checks as fin1; the sales1 line edit there now meets the order lock.)
+# Section L (round 1338, 20 checks, ERP-1338-OLDER + ERP-1338-LOCK + ERP-1338-MINOR, apiL.mjs, seed variant l): A+B (FB3840-FB3845) the cancel /
+#   rollback of an own-stock trading line at the hub (with and without a delivery) makes no phantom 'line' stock row and lets the own-stock
+#   reservation go; an older trading line without parts counts its delivered units; revert-po then cancel; neighbours, roles. C (FB3850-FB3855)
+#   the line edit, the line delete and add-component / update-component / remove-component / alter-line-item-qty / set-production-type obey
+#   the order lock (Order Management / Sales-only callers past Technical Review), other roles and editable statuses pass, the lock answers
+#   first. D+E+F (FB3860-FB3867) no line edit rename to another line's id, no copy of an own-stock part with the same id (save, line edit,
+#   add-line, create), the used-units refusal and the stored counts pair each stored line / part to its own sent entry on older data.
 # Every section runs on its own fresh private server (made-up data seed.mjs, Turso / Dropbox / mail off, loopback only, secret folders
 # hidden). Full detail goes to <out dir>/full-<section>.log; prints only the summary.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd); TREE=$(cd "${1:?app tree}" && pwd); OUT=${2:?out dir}; SEC=${3:-all}
 NODE=${NODE:-/root/.nvm/versions/node/v20.20.2/bin/node}; PY=${PY:-/home/qlean/pw/venv/bin/python}; export PY
 mkdir -p "$OUT"; OUT=$(cd "$OUT" && pwd); export TMPDIR=${TMPDIR:-$OUT}; [ -d "$TMPDIR" ] || mkdir -p "$TMPDIR"; export NODE
-case "$SEC" in all) LIST="A B C D1 D2 E1 E2 F G H I J K";; *) LIST=$(echo "$SEC" | tr ',' ' ' | sed 's/\bD\b/D1 D2/; s/\bE\b/E1 E2/');; esac
+case "$SEC" in all) LIST="A B C D1 D2 E1 E2 F G H I J K L";; *) LIST=$(echo "$SEC" | tr ',' ' ' | sed 's/\bD\b/D1 D2/; s/\bE\b/E1 E2/');; esac
 P=$((9500 + RANDOM % 400))
 : > "$OUT/summary.txt"
 for S in $LIST; do
   V=""
-  case "$S" in A) X=apiA.mjs;; B) X=apiB.mjs;; C) X=apiC.mjs; V=stale;; D1) X=uiD.py;; D2) X=apiD.mjs;; E1) X=uiE.py;; E2) X=apiE.mjs;; F) X=apiF.mjs;; G) X=apiG.mjs; V=g;; H) X=apiH.mjs; V=h;; I) X=apiI.mjs; V=i;; J) X=apiJ.mjs; V=j;; K) X=apiK.mjs; V=k;; *) echo "unknown section $S"; exit 2;; esac
+  case "$S" in A) X=apiA.mjs;; B) X=apiB.mjs;; C) X=apiC.mjs; V=stale;; D1) X=uiD.py;; D2) X=apiD.mjs;; E1) X=uiE.py;; E2) X=apiE.mjs;; F) X=apiF.mjs;; G) X=apiG.mjs; V=g;; H) X=apiH.mjs; V=h;; I) X=apiI.mjs; V=i;; J) X=apiJ.mjs; V=j;; K) X=apiK.mjs; V=k;; L) X=apiL.mjs; V=l;; *) echo "unknown section $S"; exit 2;; esac
   P=$((P + 1))
   SEED_VARIANT=$V bash "$HERE/launch.sh" "$TREE" $P "$HERE/$X" "$S" > "$OUT/full-$S.log" 2>&1
   grep -E '^(PASS|FAIL) FB' "$OUT/full-$S.log" >> "$OUT/summary.txt"
