@@ -47,7 +47,7 @@ import { registerAccountMoveGuards } from './shared/accountMovesRoutes.js'; // R
 import { registerCnpRoutes } from './shared/cnpRoutes.js'; // R47: CnP (Cost & Profit) accounts
 import { cnpOfEntry, cnpAccountList, normalizeCnpLines, cnpAutoOfRow, cnpAutoOfSupplierRecord, cnpAutoCopyOf, cnpValueAccountList, lockedKindsOf, kindOfValueId, DIMENSION_LABELS, correctedPartiesOf } from './shared/cnp.js'; // R47: reverse / correct carry the CnP; R48: automatic analysis tags
 import { poDueLE } from './shared/accountMoves.js'; // R47 A2: what a PO still owes (party entry order fill)
-import { ORDER_CANCEL_ROLES, ROLLBACK_TO_LOGGED_DENIED, rollbackToLoggedStateRefusal, rollbackToLoggedPoRefusal, poPartsDropRefusal, dupPartLinkRefusal, poPartTermsRefusal, allocPartClientRefusal, isRealStockAllocation, allocPartActionRefusal, rfpAwardStateRefusal, issuedPoPartsOf, consumedPoPartsOf, consumedPoQtyHeld, idlessIssuedPoPairs, exemptFlagsKeepStored, EXEMPT_FLAG_FIELDS, poFieldsKeepStored, newPartsServerFields, addedPartServerFields, receiptFieldsRefusal, lineReceiptRefusal, droppedFieldsLogText, reallyDroppedCount, PO_OWNED_FIELDS, stockCopyHoldsPo, stockDupFree, stockDupText, stockDupPartRefusal, stockPartBaseOf, stockIdCopies, primaryStockCopy } from './shared/orderPermissions.js';
+import { ORDER_CANCEL_ROLES, ROLLBACK_TO_LOGGED_DENIED, rollbackToLoggedStateRefusal, rollbackToLoggedPoRefusal, poPartsDropRefusal, dupPartLinkRefusal, poPartTermsRefusal, allocPartClientRefusal, isRealStockAllocation, allocPartActionRefusal, rfpAwardStateRefusal, issuedPoPartsOf, consumedPoPartsOf, consumedPoQtyHeld, idlessIssuedPoPairs, exemptFlagsKeepStored, EXEMPT_FLAG_FIELDS, poFieldsKeepStored, newPartsServerFields, newLinesServerCounts, droppedLineCountsLogText, addedPartServerFields, receiptFieldsRefusal, lineReceiptRefusal, droppedFieldsLogText, reallyDroppedCount, PO_OWNED_FIELDS, stockCopyHoldsPo, stockDupFree, stockDupText, stockDupPartRefusal, stockPartBaseOf, stockIdCopies, primaryStockCopy } from './shared/orderPermissions.js';
 import { mergeBackgroundChanges } from './shared/backgroundMerge.js';
 import { AI_PROVIDERS, CLAUDE_MODELS, CLAUDE_MODEL_IDS, DEFAULT_CLAUDE_MODEL, AI_MODEL_NAME_RE, MAX_AI_MODELS, normalizeModelList, effectiveOpenAiModels, isOpenRouterUrl, modelListInputError } from './shared/aiModels.js';
 import { computeStockValue } from './shared/stockValue.js';
@@ -4175,7 +4175,125 @@ const generateInternalOrderNumber = (db) => {
  * Reconciles inventory reservations based on order component changes.
  * Compares old and new versions of an order and adjusts quantityReserved in db.inventory.
  */
+// v1.0001336 (ERP-1336-C1, stored stock): units of a stock-order allocation that production already used (the allocated part's
+// consumedQty) are gone: they never go back to the stock order. Before: rollback-to-logged, reject-order, line delete, remove-component
+// (and an order save or line edit dropping the part) gave the WHOLE allocation back (the allocation reconcile counts only the allocations
+// still held by orders that are not cancelled), so 4 rods allocated to ORD-V1 and all used by production went back to stock order ORD-S1
+// (1 -> 5) and another order could allocate 4 rods that do not exist. Now, whenever an order stops holding used allocated units (part
+// removed, line removed, order cancelled, rollback, a save without the part), the stock part's base (originalQuantity, and its line's when
+// the line follows the part) goes down by those units, so every later figure (the reconcile, the returns, the next allocation) leaves
+// them out; only the unused units go back. The order keeps a server-owned record (ALLOC_USED_KEPT_F: stock order, line, part, units) so
+// the same change is never applied twice (reconcileInventory runs more than once on some routes), a cancelled order brought back with
+// its parts takes its units back from the base, and the admin hard delete (a deliberate full revert, unchanged) still gives them back.
+const ALLOC_USED_KEPT_F = 'allocUsedKept';
+const allocUsedNum = (c) => { const u = usedNum(c && c.consumedQty); const q = Number(c && c.quantity); return (Number.isFinite(q) && q >= 0) ? Math.min(u, Number(q.toFixed(3))) : u; };
+// the stock part an allocated part came from (the same match as the rollback / remove-component return); null for a cancelled stock order
+const stockPartForAlloc = (orders, entry) => {
+    if (!isPartObject(entry) || !entry.allocatedFromStockOrderId) return null;
+    const so = (Array.isArray(orders) ? orders : []).find(o => o && o.id === entry.allocatedFromStockOrderId);
+    if (!so || so.status === OrderStatus.REJECTED || so.status === 'REJECTED') return null;
+    const byId = stockPartOfEntry(so, entry);
+    if (byId) return { so, item: byId.item, comp: byId.comp };
+    let stockItem = null;
+    for (const sItem of (Array.isArray(so.items) ? so.items : [])) {
+        if (!compIsObj(sItem)) continue;
+        if (entry.allocatedFromStockItemId && sItem.id === entry.allocatedFromStockItemId) stockItem = sItem;
+        const m = (Array.isArray(sItem.components) ? sItem.components : []).find(c => compIsObj(c) &&
+            ((entry.allocatedFromStockCompId && c.id === entry.allocatedFromStockCompId) || c.description === entry.description));
+        if (m) return { so, item: stockItem || sItem, comp: m };
+    }
+    return null;
+};
+const allocKeptKey = (soId, item, comp) => `${soId}|${compIsObj(item) && item.id != null ? item.id : ''}|${compIsObj(comp) && comp.id != null ? comp.id : ''}`;
+// used allocated units an order holds, per stock part (Map(stock part -> { so, item, comp, used })); a cancelled order holds none
+const allocUsedByPart = (order, orders) => {
+    const m = new Map();
+    if (!order || typeof order !== 'object' || order.status === OrderStatus.REJECTED || order.status === 'REJECTED' || !Array.isArray(order.items)) return m;
+    order.items.forEach(it => (compIsObj(it) && Array.isArray(it.components) ? it.components : []).forEach(c => {
+        if (!isPartObject(c) || !c.allocatedFromStockOrderId) return;
+        const u = allocUsedNum(c); if (u <= 0) return;
+        const t = stockPartForAlloc(orders, c); if (!t) return;
+        const e = m.get(t.comp) || { ...t, used: 0 };
+        e.used = Number((e.used + u).toFixed(3)); m.set(t.comp, e);
+    }));
+    return m;
+};
+const allocKeptSum = (order, key) => (order && Array.isArray(order[ALLOC_USED_KEPT_F]) ? order[ALLOC_USED_KEPT_F] : [])
+    .reduce((s, r) => s + ((r && typeof r === 'object' && allocKeptKey(r.stockOrderId, { id: r.stockItemId }, { id: r.stockPartId }) === key) ? (Number(r.qty) || 0) : 0), 0);
+// moves the stock part's base by delta (negative: used units leave the stock order; positive: they come back) and its quantity no
+// higher than base less what is still allocated (stockReturnClamp; the reconcile sets the exact figure on the next read)
+const allocBaseMove = (t, delta) => {
+    const { item, comp } = t;
+    const lf = stockLineFollows(item, comp);
+    const num = (v) => (v !== undefined && v !== null && v !== '' && Number.isFinite(Number(v))) ? Number(v) : null;
+    const cb = num(comp.originalQuantity) !== null ? num(comp.originalQuantity)
+        : (lf && num(item.originalQuantity) !== null ? num(item.originalQuantity) : (Number(comp.quantity) || 0) + (Number(comp.allocatedQty) || 0));
+    const before = cb;
+    comp.originalQuantity = Math.max(0, Number((cb + delta).toFixed(3)));
+    if (lf) {
+        const ib = num(item.originalQuantity) !== null ? num(item.originalQuantity) : cb;
+        item.originalQuantity = Math.max(0, Number((ib + delta).toFixed(3)));
+    }
+    if (delta < 0) stockReturnClamp(item, comp, lf);
+    else {
+        const up = (o) => { const cap = Math.max(0, Number(((Number(o.originalQuantity) || 0) - (Number(o.allocatedQty) || 0)).toFixed(3))); if ((Number(o.quantity) || 0) < cap) o.quantity = cap; };
+        up(comp); if (lf) up(item);
+        if (comp.status === 'DEPLETED' && (Number(comp.quantity) || 0) > 0 && !drainRestore(comp, true, t.so)) comp.status = comp.source === 'STOCK' ? 'AVAILABLE' : 'PENDING_OFFER';
+    }
+    comp.statusUpdatedAt = new Date().toISOString();
+    return { before, after: comp.originalQuantity };
+};
+const keepUsedAllocUnits = (oldOrder, newOrder, db) => {
+    if (!db || !Array.isArray(db.orders) || !newOrder || typeof newOrder !== 'object' || Array.isArray(newOrder)) return;
+    const oldM = allocUsedByPart(oldOrder, db.orders), newM = allocUsedByPart(newOrder, db.orders);
+    if (oldM.size === 0 && newM.size === 0) return;
+    const parts = new Map();
+    [...oldM.values(), ...newM.values()].forEach(t => parts.set(t.comp, t));
+    const wasRej = !!(oldOrder && (oldOrder.status === OrderStatus.REJECTED || oldOrder.status === 'REJECTED'));
+    const isRej = newOrder.status === OrderStatus.REJECTED || newOrder.status === 'REJECTED';
+    const ref = newOrder.internalOrderNumber || newOrder.customerReferenceNumber || newOrder.id;
+    parts.forEach((t, comp) => {
+        const uOld = (oldM.get(comp) || {}).used || 0, uNew = (newM.get(comp) || {}).used || 0;
+        const key = allocKeptKey(t.so.id, t.item, comp);
+        const offOld = allocKeptSum(oldOrder, key), offNew = allocKeptSum(newOrder, key);
+        let want = 0;
+        if (uOld > uNew) want = uOld - uNew;
+        else if (wasRej && !isRej && uNew > 0 && offOld > 0) want = -Math.min(offOld, uNew);
+        const adj = Number((want - (offNew - offOld)).toFixed(3));
+        if (adj === 0) return;
+        const mv = allocBaseMove(t, -adj);
+        const at = new Date().toISOString();
+        if (!Array.isArray(newOrder[ALLOC_USED_KEPT_F])) newOrder[ALLOC_USED_KEPT_F] = [];
+        newOrder[ALLOC_USED_KEPT_F].push({ stockOrderId: t.so.id, stockItemId: compIsObj(t.item) && t.item.id != null ? t.item.id : '', stockPartId: comp.id != null ? comp.id : '', qty: adj, at });
+        const u = comp.unit || 'pcs', d = comp.description || comp.id;
+        const so = t.so; if (!Array.isArray(so.logs)) so.logs = [];
+        so.logs.push(createAuditLog(adj > 0
+            ? `${adj} ${u} of "${d}" allocated to Order ${ref} were already used by production: they are not returned to this Stock Order (stock order quantity ${mv.before} -> ${mv.after}).`
+            : `${-adj} ${u} of "${d}" used by production in Order ${ref} are held by that order again (stock order quantity ${mv.before} -> ${mv.after}).`, so.status, 'System'));
+        so.statusUpdatedAt = at;
+        if (!Array.isArray(newOrder.logs)) newOrder.logs = [];
+        newOrder.logs.push(createAuditLog(adj > 0
+            ? `${adj} ${u} of "${d}" taken from Stock Order ${so.internalOrderNumber || so.customerReferenceNumber || so.id} were already used by production: they stay used and are not returned to the stock order.`
+            : `${-adj} ${u} of "${d}" used by production are held by this order again (Stock Order ${so.internalOrderNumber || so.customerReferenceNumber || so.id}).`, newOrder.status, 'System'));
+    });
+};
+// admin hard delete (deliberate full revert, unchanged by v1.0001336): the used units this order kept off its stock orders come back
+const restoreUsedAllocUnits = (order, db) => {
+    const recs = order && Array.isArray(order[ALLOC_USED_KEPT_F]) ? order[ALLOC_USED_KEPT_F] : [];
+    const net = new Map();
+    recs.forEach(r => { if (!r || typeof r !== 'object') return; const k = allocKeptKey(r.stockOrderId, { id: r.stockItemId }, { id: r.stockPartId }); net.set(k, { r, q: Number((((net.get(k) || {}).q || 0) + (Number(r.qty) || 0)).toFixed(3)) }); });
+    net.forEach(({ r, q }) => {
+        if (!(q > 0)) return;
+        const t = stockPartForAlloc(db.orders, { allocatedFromStockOrderId: r.stockOrderId, allocatedFromStockCompId: r.stockPartId, allocatedFromStockItemId: r.stockItemId, description: undefined });
+        if (!t || (r.stockPartId !== '' && t.comp.id !== r.stockPartId)) return;
+        const mv = allocBaseMove(t, q);
+        if (!Array.isArray(t.so.logs)) t.so.logs = [];
+        t.so.logs.push(createAuditLog(`${q} ${t.comp.unit || 'pcs'} of "${t.comp.description || t.comp.id}" kept off this Stock Order for Order ${order.internalOrderNumber || order.customerReferenceNumber || order.id} come back with its hard delete (stock order quantity ${mv.before} -> ${mv.after}).`, t.so.status, 'System'));
+    });
+};
+
 const reconcileInventory = (oldOrder, newOrder, db) => {
+    keepUsedAllocUnits(oldOrder, newOrder, db); // v1.0001336 (ERP-1336-C1)
     const inventoryUpdates = new Map(); // inventoryId -> quantityDelta
 
     const getReservedMap = (order) => {
@@ -6726,10 +6844,12 @@ const addToCollection = (col) => (req, res) => {
     if (col === 'orders') { delete newItem.surplusAtSpread; delete newItem.surplusAtSpreadLE; } // v1.0001225: server-owned (validator 19 G3f)
     if (col === 'orders') delete newItem.voidedPayments; // R35 round 2 (G1): server-owned (cancel-payment only)
     if (col === 'orders') delete newItem.reopenHistory; // R36 round 2 (calc G5): server-owned (rollback-to-logged only)
+    if (col === 'orders') delete newItem[ALLOC_USED_KEPT_F]; // v1.0001336 (ERP-1336-C1): server-owned record of used allocated units
     if (col === 'orders' && Array.isArray(newItem.items)) exemptFlagsKeepStored([], newItem.items); // Round 1324 (ERP-IDLESS-PO-PART): server-owned exemption fields
     const poDroppedC = (col === 'orders' && Array.isArray(newItem.items)) ? poFieldsKeepStored([], newItem.items) : 0; // Round 1325 round 3 (money): a new part gets no client PO number / PO group
     const rcvOutC = []; // Round 1326 round 2 (validator 1326 M1, CR1): a new order's parts get no client receivedQty / receipt status (RECEIVED, STOCKED)
     if (col === 'orders' && Array.isArray(newItem.items)) newPartsServerFields([], newItem.items, { receiptOnly: true, out: rcvOutC });
+    const lineCntC = (col === 'orders' && Array.isArray(newItem.items)) ? newLinesServerCounts([], newItem.items) : 0; // v1.0001336 (ERP-1336-C2): no client made / hub-received count on a new order
     if (col === 'orders' && Array.isArray(newItem.items)) { const sdC = stockDupPartRefusal(null, newItem.items, isStockOrder(newItem)); if (sdC) return res.status(400).json(sdC); } // Round 1325 (ERP-STOCK-DUPPART-ALLOC)
     const user = req.headers['x-user'] || 'System';
     // R36 item P: audit trail of a generic ledger write (server-owned logs)
@@ -6829,6 +6949,7 @@ const addToCollection = (col) => (req, res) => {
         // R34 round 13 (validator 12, defect 1): a new order never moves an existing call-off to another contract (e.g. a new contract
         // whose internal number equals the customer reference another call-off is linked by).
         { const sh = blanketLinkShiftRefusal(blanketLinkMap(db.orders || []), [...(db.orders || []), newItem], newItem.id, true); if (sh) return res.status(400).json({ error: sh }); }
+        { const dlc = droppedLineCountsLogText(lineCntC); if (dlc) { newItem.logs = Array.isArray(newItem.logs) ? newItem.logs : []; newItem.logs.push(createAuditLog(dlc, newItem.status, user)); } } // v1.0001336 (ERP-1336-C2)
         { const dl = droppedFieldsLogText(poDroppedC, reallyDroppedCount(rcvOutC, newItem.items)); if (dl) { newItem.logs = Array.isArray(newItem.logs) ? newItem.logs : []; newItem.logs.push(createAuditLog(dl, newItem.status, user)); } } // Round 1326 (ERP-PART-RECEIVED-CLIENT (3))
         reconcileInventory(null, newItem, db);
     }
@@ -7060,7 +7181,7 @@ const callOffLinesChange = (oldItems, newItems) => {
     return null;
 };
 const updateInCollection = (col) => (req, res) => {
-    let poDroppedS = 0; const rcvOutS = []; // Round 1326 (ERP-PART-RECEIVED-CLIENT (3)): parts whose client-sent PO number / PO group was not stored
+    let poDroppedS = 0, lineCntS = 0; const rcvOutS = []; // Round 1326 (ERP-PART-RECEIVED-CLIENT (3)): parts whose client-sent PO number / PO group was not stored
     const db = getDb(req);
     if (!db[col]) db[col] = [];
     let index = db[col].findIndex(it => it.id === req.params.id);
@@ -7120,6 +7241,7 @@ const updateInCollection = (col) => (req, res) => {
     // R35 round 2 (G1): the voided payments (dated history for Finance > Account Status) are server-owned (cancel-payment only)
     if (col === 'orders') { if (oldItem.voidedPayments !== undefined) updated.voidedPayments = oldItem.voidedPayments; else delete updated.voidedPayments; }
     if (col === 'orders') { if (oldItem.reopenHistory !== undefined) updated.reopenHistory = oldItem.reopenHistory; else delete updated.reopenHistory; } // R36 round 2 (calc G5)
+    if (col === 'orders') { if (oldItem[ALLOC_USED_KEPT_F] !== undefined) updated[ALLOC_USED_KEPT_F] = JSON.parse(JSON.stringify(oldItem[ALLOC_USED_KEPT_F])); else delete updated[ALLOC_USED_KEPT_F]; } // v1.0001336 (ERP-1336-C1)
     if (col === 'orders' && req.body.orderDate !== undefined && req.body.orderDate !== null && req.body.orderDate !== '' && isNaN(new Date(req.body.orderDate).getTime())) {
         return res.status(400).json({ error: 'Invalid orderDate.' });
     }
@@ -7187,6 +7309,7 @@ const updateInCollection = (col) => (req, res) => {
         // v1.0001335 (ERP-P1-LINE-LOWER-STOCK, stored stock): manufactured / used figures are server-owned; no line below its manufactured
         // units, no line with manufactured units dropped, no part below the units production used
         if (Array.isArray(req.body.items)) madeUsedKeepStored(oldItem.items, req.body.items);
+        if (Array.isArray(req.body.items)) lineCntS = newLinesServerCounts(oldItem.items, req.body.items); // v1.0001336 (ERP-1336-C2): a new line or a line copy gets no client made / hub-received count
         const ubS = usedLowerRefusal(oldItem, req.body.items); // not a list: the line-list refusals below answer it
         if (ubS) return res.status(400).json(ubS);
         // v1.0001320 (ERP-ALLOC-PART-REAWARD, ERP-ALLOC-RAISE-DRAIN): a stock-allocation part keeps status / PO / source; a raise only by what the stock part holds
@@ -7552,6 +7675,7 @@ const updateInCollection = (col) => (req, res) => {
         // R38 B11 (row 41): a screen edit names each line change in the order log and in the line's own log (Line Item Activity): line
         // added, line removed, line updated (the fields that changed, old -> new). The plain "Order modified" line stays as before.
         if (Array.isArray(req.body.items)) lineChangeLogs(oldItem, updated, user).forEach(m => { updated.logs = updated.logs || []; updated.logs.push(createAuditLog(m, updated.status, user)); });
+        { const dlc = droppedLineCountsLogText(lineCntS); if (dlc) { updated.logs = updated.logs || []; updated.logs.push(createAuditLog(dlc, updated.status, user)); } } // v1.0001336 (ERP-1336-C2)
         { const dl = droppedFieldsLogText(poDroppedS, reallyDroppedCount(rcvOutS, updated.items)); if (dl) { updated.logs = updated.logs || []; updated.logs.push(createAuditLog(dl, updated.status, user)); } } // Round 1326 (ERP-PART-RECEIVED-CLIENT (3))
         if (!req.body.status) {
             updated.logs.push(createAuditLog('Order modified', updated.status, user));
@@ -11881,10 +12005,12 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                                 }
 
                                 if (stockComponent && stockItem) {
-                                    const returnQty = Number(oldComp.quantity) || 0;
+                                    // v1.0001336 (ERP-1336-C1): only the units production did not use go back; the used ones stay used (keepUsedAllocUnits)
+                                    const takenQty = Number(oldComp.quantity) || 0, usedKeptQty = allocUsedNum(oldComp);
+                                    const returnQty = Math.max(0, Number((takenQty - usedKeptQty).toFixed(3)));
                                     const lineFollowsRet = stockLineFollows(stockItem, stockComponent); // ERP-ALLOC-LINE (a)
-                                    stockComponent.allocatedQty = Math.max(0, (stockComponent.allocatedQty || 0) - returnQty);
-                                    if (lineFollowsRet) stockItem.allocatedQty = Math.max(0, (stockItem.allocatedQty || 0) - returnQty);
+                                    stockComponent.allocatedQty = Math.max(0, (stockComponent.allocatedQty || 0) - takenQty);
+                                    if (lineFollowsRet) stockItem.allocatedQty = Math.max(0, (stockItem.allocatedQty || 0) - takenQty);
                                     stockComponent.quantity = Number(((stockComponent.quantity || 0) + returnQty).toFixed(3));
                                     if (lineFollowsRet) stockItem.quantity = Number(((stockItem.quantity || 0) + returnQty).toFixed(3));
                                     stockReturnClamp(stockItem, stockComponent, lineFollowsRet); // v1.0001320 (ERP-ALLOC-RAISE-DRAIN): never more than was taken
@@ -11894,7 +12020,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                                     stockComponent.statusUpdatedAt = new Date().toISOString();
                                     if (!stockOrder.logs) stockOrder.logs = [];
                                     stockOrder.logs.push(createAuditLog(
-                                        `Returned ${returnQty} ${stockComponent.unit || 'pcs'} of "${stockComponent.description}" back to Stock Order due to rollback of Order ${order.internalOrderNumber || order.customerReferenceNumber || order.id}. Remaining in Stock Order: ${stockComponent.quantity}`,
+                                        `Returned ${returnQty} ${stockComponent.unit || 'pcs'} of "${stockComponent.description}" back to Stock Order due to rollback of Order ${order.internalOrderNumber || order.customerReferenceNumber || order.id}. Remaining in Stock Order: ${stockComponent.quantity}${usedKeptQty > 0 ? ` (${usedKeptQty} used by production stay used)` : ''}`,
                                         stockOrder.status,
                                         user
                                     ));
@@ -12131,6 +12257,8 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     });
                 }
 
+                // v1.0001336 (ERP-1336-C1): the full revert stays as it was: used allocated units this order kept off its stock orders come back
+                restoreUsedAllocUnits(order, db);
                 // 3. Delete order and related traces completely
                 db.orders = db.orders.filter(o => o.id !== order.id);
                 if (db.notifications) {
@@ -12768,10 +12896,12 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                         }
 
                         if (stockComponent && stockItem) {
-                            const returnQty = Number(rcComp.quantity) || 0;
+                            // v1.0001336 (ERP-1336-C1): only the units production did not use go back; the used ones stay used (keepUsedAllocUnits)
+                            const takenQty = Number(rcComp.quantity) || 0, usedKeptQty = allocUsedNum(rcComp);
+                            const returnQty = Math.max(0, Number((takenQty - usedKeptQty).toFixed(3)));
                             const lineFollowsRet = stockLineFollows(stockItem, stockComponent); // ERP-ALLOC-LINE (a)
-                            stockComponent.allocatedQty = Math.max(0, (stockComponent.allocatedQty || 0) - returnQty);
-                            if (lineFollowsRet) stockItem.allocatedQty = Math.max(0, (stockItem.allocatedQty || 0) - returnQty);
+                            stockComponent.allocatedQty = Math.max(0, (stockComponent.allocatedQty || 0) - takenQty);
+                            if (lineFollowsRet) stockItem.allocatedQty = Math.max(0, (stockItem.allocatedQty || 0) - takenQty);
                             stockComponent.quantity = Number(((stockComponent.quantity || 0) + returnQty).toFixed(3));
                             if (lineFollowsRet) stockItem.quantity = Number(((stockItem.quantity || 0) + returnQty).toFixed(3));
                             stockReturnClamp(stockItem, stockComponent, lineFollowsRet); // v1.0001320 (ERP-ALLOC-RAISE-DRAIN): never more than was taken
@@ -12781,7 +12911,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                             stockComponent.statusUpdatedAt = new Date().toISOString();
                             if (!stockOrder.logs) stockOrder.logs = [];
                             stockOrder.logs.push(createAuditLog(
-                                `Returned ${returnQty} ${stockComponent.unit || 'pcs'} of "${stockComponent.description}" back to Stock Order due to component removal in Order ${order.internalOrderNumber || order.customerReferenceNumber || order.id}. Remaining in Stock Order: ${stockComponent.quantity}`,
+                                `Returned ${returnQty} ${stockComponent.unit || 'pcs'} of "${stockComponent.description}" back to Stock Order due to component removal in Order ${order.internalOrderNumber || order.customerReferenceNumber || order.id}. Remaining in Stock Order: ${stockComponent.quantity}${usedKeptQty > 0 ? ` (${usedKeptQty} used by production stay used)` : ''}`,
                                 stockOrder.status,
                                 user
                             ));

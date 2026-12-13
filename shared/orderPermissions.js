@@ -526,6 +526,33 @@ export const reallyDroppedCount = (recs, finalItems) => {
         return false;
     }).length;
 };
+// v1.0001336 (ERP-1336-C2, stored stock): the made / hub-received counts of an order line (manufacturedQty, hubReceivedQty) are
+// SERVER-owned: only register-manufacturing, finish-production, the hub receipts and the cancel / rollback write them. Before: POST
+// /api/v1/orders kept a client manufacturedQty (sales1 created a LOGGED order with 3 units 'made' of nothing; cancelling it put 3
+// finished units into free stock), and a NEW line sent in an order save kept it too. Now a new order's lines, and every sent line of
+// an order save that stands for no stored line (a new line, a copy of a stored line id), get none of them; a sent line that stands
+// for a stored line WITHOUT an id keeps the stored manufacturedQty (lines with an id: madeUsedKeepStored, as before). Mutates
+// newItems; returns how many lines lost a sent non-zero count.
+export const NEW_LINE_SERVER_COUNTS = ['manufacturedQty', 'hubReceivedQty'];
+export const newLinesServerCounts = (storedItems, newItems) => {
+    if (!Array.isArray(newItems)) return 0;
+    const { sentLines, lineOf } = pairSentToStored(storedItems, newItems, [...EXEMPT_FLAG_FIELDS, ...PO_OWNED_FIELDS, ...NEW_LINE_SERVER_COUNTS]);
+    let n = 0;
+    sentLines.forEach(({ x }) => {
+        const s = lineOf.get(x);
+        if (s) {
+            if (s.id === undefined || s.id === null || s.id === '') { if (ownPF(s, 'manufacturedQty')) x.manufacturedQty = s.manufacturedQty; else delete x.manufacturedQty; }
+            return;
+        }
+        let lost = false;
+        NEW_LINE_SERVER_COUNTS.forEach(f => { if (ownPF(x, f)) { if (!emptyish(x[f])) lost = true; delete x[f]; } });
+        if (lost) n++;
+    });
+    return n;
+};
+export const droppedLineCountsLogText = (n) => n > 0
+    ? `Server-owned line counts sent by the client were not stored: made / hub-received count on ${n} new line${n > 1 ? 's' : ''} (only production, the hub receipts and the order processing set them).`
+    : null;
 // Round 1326 (ERP-PART-RECEIVED-CLIENT (3)): the order log line written when a client write sent server-owned part fields that were not
 // stored (counts only; no values, no secrets)
 export const droppedFieldsLogText = (nPo, nRcv) => {

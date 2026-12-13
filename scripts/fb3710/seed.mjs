@@ -92,7 +92,7 @@ if (variant === 'stale') {
 // released the consumed bracket's units a second time would show on another order's reservation; and ORD-A8 (Gamma Co, MANUFACTURING,
 // line ia8 1 x 900) with a8_buy 'bought bolt' RECEIVED 3 x 100 of Gamma Tools on PO-A8-1 (stock inG 3, 3 reserved), unpaid -> AP 342,
 // for a part used in part only (its source stays PROCUREMENT).
-if (variant === 'g' || variant === 'h') { // section H ('h', round 1335) starts from the same data
+if (variant === 'g' || variant === 'h' || variant === 'i') { // section H ('h', round 1335) and section I ('i', round 1336) start from the same data
   const a = db.inventory.find(i => i.id === 'inA'); a.quantityInStock = 3; a.quantityReserved = 3;
   db.inventory.push(inv('inG', 'SKU-G', 'bought bolt', 3, 3, 100, { poNumber: 'PO-A8-1', orderRef: 'ORD-A8' }));
   db.customers.push({ id: 'cu3', name: 'Gamma Co', walletBalances: {}, walletBalance: 0, logs: [] });
@@ -106,7 +106,7 @@ if (variant === 'g' || variant === 'h') { // section H ('h', round 1335) starts 
 // ih2 2 x 500) with own-stock part h2_stk 'stock nut' 4 x 50 RESERVED on stock row inH2 (10 in stock, 4 reserved); ORD-H3 (Gamma Co,
 // MANUFACTURING_COMPLETED, line ih3) as an older version left it: line quantity 1 although 2 units were made, part h3_stk 'stock pin'
 // 2 x 50 used whole (source CONSUMED) on stock row inH3 (5 in stock, 0 reserved).
-if (variant === 'h') {
+if (variant === 'h' || variant === 'i') {
   db.inventory.push(inv('inH', 'SKU-H', 'stock bolt', 10, 6, 50), inv('inH2', 'SKU-H2', 'stock nut', 10, 4, 50), inv('inH3', 'SKU-H3', 'stock pin', 5, 0, 50));
   db.orders.push(order('oh1', 'ORD-H1', 'Gamma Co', 'MANUFACTURING', [line('ih1', 'line H1', 3, 1000, [
     part('h_stk', 'stock bolt', 6, 50, { source: 'STOCK', inventoryItemId: 'inH', status: 'RESERVED' })])]));
@@ -114,5 +114,19 @@ if (variant === 'h') {
     part('h2_stk', 'stock nut', 4, 50, { source: 'STOCK', inventoryItemId: 'inH2', status: 'RESERVED' })])]));
   db.orders.push(order('oh3', 'ORD-H3', 'Gamma Co', 'MANUFACTURING_COMPLETED', [line('ih3', 'line H3', 1, 900, [
     part('h3_stk', 'stock pin', 2, 50, { source: 'CONSUMED', inventoryItemId: 'inH3', status: 'Manufactured', consumedQty: 2 })], { manufacturedQty: 2, status: 'Manufactured' })]));
+}
+// Section I ('i', round 1336, ERP-1336-C1 / C2): the variant h data plus five stock orders ORD-S1 .. ORD-S5 (Internal Stock, STOCK-OS1 ..,
+// TRADING line is<k>), each holding stock part s<k> 'stock rod <k>' 5 x 40 received on PO-S<k>-1 of Beta Metals (stock row inV<k>: 5 in
+// stock, 5 reserved by the stock order), and twelve made-up orders ORD-V1 .. ORD-V12 of Gamma Co (MANUFACTURING, line iv<n> 2 x 1,000, no
+// parts) that take allocations from them. One more made-up user wh1 (warehouse role only: may not cancel or roll back an order).
+if (variant === 'i') {
+  db.users.push(u('u5', 'wh1', ['warehouse']));
+  db.customers.push({ id: 'cu9', name: 'Internal Stock', walletBalances: {}, walletBalance: 0, logs: [] });
+  for (let k = 1; k <= 5; k++) {
+    db.inventory.push(inv('inV' + k, 'SKU-V' + k, 'stock rod ' + k, 5, 5, 40, { poNumber: `PO-S${k}-1`, orderRef: 'ORD-S' + k }));
+    db.orders.push(order('os' + k, 'ORD-S' + k, 'Internal Stock', 'WAITING_SUPPLIERS', [line('is' + k, 'stock rods ' + k, 5, 0, [
+      part('s' + k, 'stock rod ' + k, 5, 40, { ...rec(`PO-S${k}-1`, 'inV' + k, 5), ...S('supb') })], { productionType: 'TRADING' })], { customerReferenceNumber: 'STOCK-OS' + k }));
+  }
+  for (let n = 1; n <= 12; n++) db.orders.push(order('ov' + n, 'ORD-V' + n, 'Gamma Co', 'MANUFACTURING', [line('iv' + n, 'line V' + n, 2, 1000, [])]));
 }
 fs.writeFileSync(dbPath, JSON.stringify(db, null, 1));
