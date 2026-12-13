@@ -47,7 +47,7 @@ import { registerAccountMoveGuards } from './shared/accountMovesRoutes.js'; // R
 import { registerCnpRoutes } from './shared/cnpRoutes.js'; // R47: CnP (Cost & Profit) accounts
 import { cnpOfEntry, cnpAccountList, normalizeCnpLines, cnpAutoOfRow, cnpAutoOfSupplierRecord, cnpAutoCopyOf, cnpValueAccountList, lockedKindsOf, kindOfValueId, DIMENSION_LABELS, correctedPartiesOf } from './shared/cnp.js'; // R47: reverse / correct carry the CnP; R48: automatic analysis tags
 import { poDueLE } from './shared/accountMoves.js'; // R47 A2: what a PO still owes (party entry order fill)
-import { ORDER_CANCEL_ROLES, ROLLBACK_TO_LOGGED_DENIED, rollbackToLoggedStateRefusal, rollbackToLoggedPoRefusal, poPartsDropRefusal, dupPartLinkRefusal, poPartTermsRefusal, allocPartClientRefusal, isRealStockAllocation, allocPartActionRefusal, rfpAwardStateRefusal, issuedPoPartsOf, consumedPoPartsOf, idlessIssuedPoPairs, exemptFlagsKeepStored, EXEMPT_FLAG_FIELDS, poFieldsKeepStored, newPartsServerFields, addedPartServerFields, receiptFieldsRefusal, lineReceiptRefusal, droppedFieldsLogText, reallyDroppedCount, PO_OWNED_FIELDS, stockCopyHoldsPo, stockDupFree, stockDupText, stockDupPartRefusal, stockPartBaseOf, stockIdCopies, primaryStockCopy } from './shared/orderPermissions.js';
+import { ORDER_CANCEL_ROLES, ROLLBACK_TO_LOGGED_DENIED, rollbackToLoggedStateRefusal, rollbackToLoggedPoRefusal, poPartsDropRefusal, dupPartLinkRefusal, poPartTermsRefusal, allocPartClientRefusal, isRealStockAllocation, allocPartActionRefusal, rfpAwardStateRefusal, issuedPoPartsOf, consumedPoPartsOf, consumedPoQtyHeld, idlessIssuedPoPairs, exemptFlagsKeepStored, EXEMPT_FLAG_FIELDS, poFieldsKeepStored, newPartsServerFields, addedPartServerFields, receiptFieldsRefusal, lineReceiptRefusal, droppedFieldsLogText, reallyDroppedCount, PO_OWNED_FIELDS, stockCopyHoldsPo, stockDupFree, stockDupText, stockDupPartRefusal, stockPartBaseOf, stockIdCopies, primaryStockCopy } from './shared/orderPermissions.js';
 import { mergeBackgroundChanges } from './shared/backgroundMerge.js';
 import { AI_PROVIDERS, CLAUDE_MODELS, CLAUDE_MODEL_IDS, DEFAULT_CLAUDE_MODEL, AI_MODEL_NAME_RE, MAX_AI_MODELS, normalizeModelList, effectiveOpenAiModels, isOpenRouterUrl, modelListInputError } from './shared/aiModels.js';
 import { computeStockValue } from './shared/stockValue.js';
@@ -3728,7 +3728,12 @@ const alterLineQtyPlan = (order, item, newQty, orders) => {
     const comps = Array.isArray(item.components) ? item.components : [];
     const objs = comps.filter(compIsObj);
     const isAlloc = (c) => Boolean(c.allocatedFromStockOrderId) && isRealStockAllocation(order, c, orders);
-    const isPo = (c) => !isAlloc(c) && issuedPoPartsOf({ id: order.id, items: [{ components: [c] }] }, orders).length > 0;
+    // v1.0001334 round 5 (C-NEW-3, ERP-CNEW3-ALTERQTY-CONSUMED, money): a consumed PO part (bought on a supplier PO, used up by production,
+    // still owed: consumedPoPartsOf) is held as well. issuedPoPartsOf counts only source PROCUREMENT, so before, ORD-B2 line 1 -> 0 took its
+    // consumed part 2 -> 0 (Beta Metals payable 855 -> 171, the 2 used units back in stock) and ORD-A1 1 -> 0 its bracket still RECEIVED
+    // (Alpha Parts 1,482 -> 1,254). A released PO lot (poReleasedQty) still moves units from used to released (consumedPoQtyHeld false).
+    const isCons = (c) => !isAlloc(c) && consumedPoQtyHeld(order, c, orders);
+    const isPo = (c) => !isAlloc(c) && (issuedPoPartsOf({ id: order.id, items: [{ components: [c] }] }, orders).length > 0 || isCons(c));
     const isProt = (c) => isAlloc(c) || isPo(c);
     const num = (v) => Number(v) || 0;
     const ratio = currentQty > 0 ? newQty / currentQty : 1;
@@ -3773,8 +3778,8 @@ const alterLineQtyPlan = (order, item, newQty, orders) => {
     const ordNum = order.internalOrderNumber || order.customerReferenceNumber || order.id;
     const lineNo = (order.items || []).indexOf(item) + 1;
     const nm = (c) => String(c.description || c.id || 'part').slice(0, 60);
-    const who = (c) => isAlloc(c) ? `the stock allocation from stock order ${c.allocatedFromStockOrderRef || c.allocatedFromStockOrderId} (${nm(c)})` : `the part on PO ${c.poNumber || 'without number'} (${nm(c)}, ${c.status})`;
-    const whoAr = (c) => isAlloc(c) ? `التخصيص من أمر المخزون ${c.allocatedFromStockOrderRef || c.allocatedFromStockOrderId}` : `المكوّن على أمر الشراء ${c.poNumber || 'بدون رقم'}`;
+    const who = (c) => isAlloc(c) ? `the stock allocation from stock order ${c.allocatedFromStockOrderRef || c.allocatedFromStockOrderId} (${nm(c)})` : `the part on PO ${c.poNumber || 'without number'} (${nm(c)}, ${c.status}${isCons(c) ? ', used by production' : ''})`;
+    const whoAr = (c) => isAlloc(c) ? `التخصيص من أمر المخزون ${c.allocatedFromStockOrderRef || c.allocatedFromStockOrderId}` : `المكوّن على أمر الشراء ${c.poNumber || 'بدون رقم'}${isCons(c) ? ' (استخدمه الإنتاج)' : ''}`;
     const en = [], ar = [];
     moved.forEach(([c, t]) => { en.push(`${who(c)}: ${c.quantity} -> ${t}`); ar.push(`${whoAr(c)}: ${c.quantity} -> ${t}`); });
     failed.forEach(f => {
@@ -3783,16 +3788,18 @@ const alterLineQtyPlan = (order, item, newQty, orders) => {
         ar.push(f.up ? `${nm(f.group[0])}: ${f.T - f.G} وحدة إضافية وكل مكوّناته محجوزة (${prot.map(whoAr).join('، ')})` : `${nm(f.group[0])}: يلزم خفض ${f.G - f.T} وحدة والمكوّنات بدون أمر شراء أو تخصيص لا تحمل إلا ${f.freeQty} (الباقي محجوز: ${prot.map(whoAr).join('، ')})`);
     });
     const all = [...moved.map(m => m[0]), ...failed.flatMap(f => f.group.filter(isProt))];
-    const hasPo = all.some(isPo), hasAl = all.some(isAlloc);
+    const hasCo = all.some(isCons), hasPo = all.some(c => isPo(c) && !isCons(c)), hasAl = all.some(isAlloc);
     return { targets, refusal: {
         error: `Refused: in order ${ordNum} changing line ${lineNo} (${String(item.description || '').slice(0, 60)}) from ${getItemEffectiveQty(item)} to ${newQty} units would change ${en.slice(0, 4).join('; ')}.` +
             (hasPo ? ' The quantity of a part with an issued supplier PO changes only through the PO Extension & Amendment workflow (amend-po-extension), or by Cancel PO on that part (nothing received or paid) and a new award.' : '') +
             (hasAl ? ' A part taken from a stock order keeps its whole units until Remove on that part (remove-component) gives them back to the stock order.' : '') +
-            ' Do that first, then change the line quantity again; the parts without a PO or stock allocation follow the line in whole units. Nothing was changed.',
+            (hasCo ? ' A part bought on a supplier PO and used by production keeps its quantity: the supplier delivered it and the PO stays owed (AP, supplier ledger); only units production released to free stock move between used and released inside the PO lot.' : '') +
+            ((hasPo || hasAl) ? ' Do that first, then change the line quantity again;' : ' Lower the line by its other parts only;') + ' the parts without a PO or stock allocation follow the line in whole units. Nothing was changed.',
         errorAr: `مرفوض: في الطلب ${ordNum} تغيير كمية البند ${lineNo} من ${getItemEffectiveQty(item)} إلى ${newQty} وحدة سيغيّر ${ar.slice(0, 4).join('؛ ')}.` +
             (hasPo ? ' لا تتغير كمية مكوّن عليه أمر شراء مورد صادر إلا عبر مسار تمديد وتعديل أمر الشراء، أو بإلغاء أمر الشراء من المكوّن (دون استلام أو دفع) ثم ترسية جديدة.' : '') +
             (hasAl ? ' المكوّن المأخوذ من أمر مخزون يحتفظ بوحداته كاملة حتى يعيدها "حذف" على هذا المكوّن (remove-component) إلى أمر المخزون.' : '') +
-            ' نفّذ ذلك أولاً ثم غيّر كمية البند مرة أخرى؛ المكوّنات بدون أمر شراء أو تخصيص تتبع البند بوحدات كاملة. لم يتم تغيير أي شيء.'
+            (hasCo ? ' المكوّن المشترى بأمر شراء مورد والذي استخدمه الإنتاج يحتفظ بكميته: سلّمه المورد ويبقى أمر الشراء مستحقاً (الذمم الدائنة ودفتر المورد)؛ ولا تنتقل إلا الوحدات التي أعادها الإنتاج إلى المخزون الحر بين المستخدم والمعاد داخل كمية أمر الشراء.' : '') +
+            ((hasPo || hasAl) ? ' نفّذ ذلك أولاً ثم غيّر كمية البند مرة أخرى؛' : ' اخفض البند بمكوّناته الأخرى فقط؛') + ' المكوّنات بدون أمر شراء أو تخصيص تتبع البند بوحدات كاملة. لم يتم تغيير أي شيء.'
     } };
 };
 const capStoredPoKeys = (snap) => {

@@ -729,6 +729,17 @@ const releasedLotMove = (p, c, first) => {
     const q = (typeof c.quantity === 'number' || (typeof c.quantity === 'string' && c.quantity.trim() !== '')) ? Number(c.quantity) : NaN;
     return Number.isFinite(q) && q >= 0 && Number.isFinite(Number(p.quantity));
 };
+// v1.0001334 round 5 (C-NEW-3, money): the same quantity rule for a route that sets a part's quantity itself (alter-line-item-qty,
+// server.js alterLineQtyPlan). True when the STORED part c of the STORED order is a consumed PO part (consumedPoPartsOf: bought on a
+// supplier PO, used up by production, still owed) whose quantity must stay as it is: a part used whole, or a part that is not the one
+// the released-units rule follows. False for every other part, and for a released PO lot (poReleasedQty stored, the first part of its
+// id), whose lowering moves units from used to released inside the lot (settleReleasedRaise), so the payable stays.
+export const consumedPoQtyHeld = (order, c, orders) => {
+    if (!consumedPoPartsOf({ id: order && order.id, items: [{ components: [c] }] }, orders).length) return false;
+    if (!Object.prototype.hasOwnProperty.call(c, 'poReleasedQty') || isTakenFromStockEntry(c) || c.source === 'STOCK') return true;
+    const k = partIdKey(c);
+    return !k || firstOfId(order && order.items).get(k) !== c;
+};
 export const poPartTermsRefusal = (storedOrder, newItems, orders) => {
     const m = matchIssuedPoParts(storedOrder, newItems, orders, { withConsumed: true });
     if (!m) return null;
