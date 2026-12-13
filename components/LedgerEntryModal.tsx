@@ -20,7 +20,7 @@ import { useLanguage } from '../contexts/LanguageContext';
 import { canonName } from '../shared/accountMoves';
 import { planEntry, partyToMoveAccount, partyLabel, buildPartyGroups, normalizeCnpLines, entryAutoOfPair } from '../shared/cnp';
 import type { EntryPlan, PartyGroup } from '../shared/cnp';
-import type { CnpAccount, CnpBooking, CnpNature, CnpPreview, CnpStamp, FinanceParties, PartyRef } from '../types';
+import type { CnpAccount, CnpBooking, CnpLineInput, CnpNature, CnpPreview, CnpStamp, FinanceParties, PartyRef } from '../types';
 import { CnpLinesEditor, CnpNatureSelector, SearchPicker, PickGroup, CnpDraftLine, cnpDraftToInput, checkCnpDraft, isPickKind, round2, fmtLE, CnpRefusal } from './CnpLinesEditor';
 
 const localToday = () => { const d = new Date(); const p = (n: number) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`; };
@@ -72,6 +72,9 @@ export const LedgerEntryModal: React.FC<LedgerEntryModalProps> = ({ onClose, onD
   const [busy, setBusy] = useState(false);
   const [preview, setPreview] = useState<PreviewState>({ status: 'idle' });
   const previewSeq = useRef(0);
+  // UI 1335a: the user's own amounts per picked order (text by order id); null = the automatic oldest-first default of the server preview
+  const [orderAmts, setOrderAmts] = useState<Record<string, string> | null>(null);
+  const [partialDone, setPartialDone] = useState(false);
 
   useEffect(() => {
     let alive = true;
@@ -174,6 +177,7 @@ export const LedgerEntryModal: React.FC<LedgerEntryModalProps> = ({ onClose, onD
     }, 300);
     return () => clearTimeout(t);
   }, [previewKey, isAr]);
+  useEffect(() => { setOrderAmts(null); }, [previewKey]);   // a new amount / pair / pick starts again from the automatic default
   const dest = preview.status === 'ok' && preview.data && preview.data.destination && preview.data.destination.ok ? preview.data.destination : null;
   const byId = useMemo(() => new Map((accounts || []).map(a => [a.id, a] as [string, CnpAccount])), [accounts]);
   // the locked chips: names in the screen's language (values list), else the party's own name
@@ -195,18 +199,38 @@ export const LedgerEntryModal: React.FC<LedgerEntryModalProps> = ({ onClose, onD
       ? `${isAr ? 'محفظة المورد' : 'Supplier wallet of'} ${who}`
       : `${isAr ? 'المحفظة العامة لـ' : 'General wallet of'} ${who}`;
   };
-  // UI 1335a: when we pay a supplier with its orders picked, say whether each order will be paid in full (a status, not a warning)
-  const supplierOrderStatus = useMemo(() => {
-    if (!dest || !side || side.dir !== 'out' || side.party !== 'supplier') return null;
-    const fl = (dest.fills || []).filter(f => f.skipped !== 'PAID');
-    if (!fl.length) return null;
-    const open = fl.filter(f => !f.closed);
-    const po = (f: any) => f.poNumber || f.orderId;
-    if (!open.length) return { all: true, text: isAr ? `سيُسدَّد بالكامل: ${fl.map(po).join('، ')}.` : `Will be paid in full: ${fl.map(po).join(', ')}.` };
-    const done = fl.filter(f => f.closed);
-    const notTxt = open.map(f => isAr ? `${po(f)} (${fmtLE(f.amount)} من ${fmtLE(f.due)})` : `${po(f)} (${fmtLE(f.amount)} of ${fmtLE(f.due)})`).join(isAr ? '، ' : ', ');
-    return { all: false, text: (done.length ? (isAr ? `سيُسدَّد بالكامل: ${done.map(po).join('، ')}. ` : `Will be paid in full: ${done.map(po).join(', ')}. `) : '') + (isAr ? `لن يُسدَّد بالكامل: ${notTxt}.` : `Will not be paid in full: ${notTxt}.`) };
-  }, [dest, side, isAr]);
+  // UI 1335a: the picked orders with their amounts. Default = the server's oldest-first fill (editable); the user may change any amount.
+  const fillRows = useMemo(() => (dest ? (dest.fills || []).filter(f => f.skipped !== 'PAID') : []), [dest]);
+  const rawOf = (f: { orderId: string; amount: number }) => (orderAmts && orderAmts[f.orderId] !== undefined) ? orderAmts[f.orderId] : String(f.amount);
+  const effFills = useMemo(() => fillRows.map(f => { const a = orderAmts ? round2(Number(rawOf(f)) || 0) : f.amount; return { ...f, amount: a, closed: a >= f.due - 0.004 }; }), [fillRows, orderAmts]);
+  const orderSum = round2(effFills.reduce((t, f) => t + f.amount, 0));
+  const ordersChanged = !!orderAmts && fillRows.some(f => round2(Number(rawOf(f)) || 0) !== f.amount);
+  const hasCustomLines = lines.some(l => { const a = (accounts || []).find(x => x.id === l.cnpId); return !(a && isPickKind(a.kind)); });
+  const ordersRefusal: string | null = useMemo(() => {
+    if (!ordersChanged) return null;
+    for (const f of fillRows) {
+      const raw = rawOf(f); const v = Number(raw);
+      const po = f.poNumber || f.orderId;
+      if (raw.trim() === '' || !Number.isFinite(v) || v < 0) return isAr ? `مبلغ أمر الشراء ${po} غير صحيح` : `The amount of PO ${po} is not valid`;
+      if (!twoDec(v)) return isAr ? `مبلغ أمر الشراء ${po} بحد أقصى منزلتين عشريتين` : `The amount of PO ${po} has at most two decimals`;
+      if (v > f.due + 0.004) return isAr ? `مبلغ أمر الشراء ${po} أكبر من المستحق (${fmtLE(f.due)})` : `The amount of PO ${po} is more than what is due (${fmtLE(f.due)})`;
+    }
+    if (orderSum > round2(amt) + 0.004) return isAr ? 'مجموع مبالغ الأوامر أكبر من مبلغ القيد' : 'The order amounts add up to more than the entry amount';
+    if (hasCustomLines) return isAr ? 'عند تعديل مبالغ الأوامر احذف سطور التكلفة والربح الأخرى (النسب والمبالغ) أو أعد التوزيع التلقائي.' : 'To change the order amounts, remove the other CnP lines (percent / amount lines) or go back to the automatic split.';
+    return null;
+  }, [ordersChanged, fillRows, orderAmts, orderSum, amt, hasCustomLines, isAr]);
+  const restAmt = round2(round2(amt) - orderSum);
+  // when we pay a supplier with its orders picked, say whether each order will be paid in full (a status, not a warning)
+  const poOf = (f: any) => f.poNumber || f.orderId;
+  const orderStatus = useMemo(() => {
+    if (!dest || !side || !effFills.length) return null;
+    const open = effFills.filter(f => !f.closed);
+    const done = effFills.filter(f => f.closed);
+    const doneTxt = done.length ? (isAr ? `سيُسدَّد بالكامل: ${done.map(poOf).join('، ')}. ` : `Will be paid in full: ${done.map(poOf).join(', ')}. `) : '';
+    if (!open.length) return { all: true, text: doneTxt.trim() };
+    const notTxt = open.map(f => isAr ? `${poOf(f)} (${fmtLE(f.amount)} من ${fmtLE(f.due)})` : `${poOf(f)} (${fmtLE(f.amount)} of ${fmtLE(f.due)})`).join(isAr ? '، ' : ', ');
+    return { all: false, text: doneTxt + (isAr ? `لن يُسدَّد بالكامل: ${notTxt}.` : `Will not be paid in full: ${notTxt}.`) };
+  }, [dest, side, effFills, isAr]);
   const hasOrderPicks = lines.some(l => (byId.get(l.cnpId) || ({} as CnpAccount)).kind === 'ORDER');
 
   // ---- save ----
@@ -227,6 +251,44 @@ export const LedgerEntryModal: React.FC<LedgerEntryModalProps> = ({ onClose, onD
       default: throw new Error(isAr ? 'مرفوض: هذه الحركة غير مسموحة.' : 'Refused: this movement is not allowed.');
     }
   };
+  // UI 1335a: the user changed the order amounts. The server fills picked orders oldest first only, so each order with an amount becomes
+  // its own entry (that order only, amount <= what is due) and the rest goes in one last entry (project / general wallet). Every part is
+  // previewed first; nothing is booked unless all parts pass. The parts are then booked one after the other; if one is refused, the ones
+  // already booked stay and the screen says so (no second try that could book twice).
+  const saveByOrders = async () => {
+    const memo = desc.trim();
+    const parts: { amount: number; cnp: CnpLineInput[]; label: string; order: boolean }[] = [];
+    effFills.filter(f => f.amount > 0.004).forEach(f => parts.push({ amount: f.amount, cnp: [{ cnpId: f.cnpId }], label: `${isAr ? 'أمر الشراء' : 'PO'} ${poOf(f)}`, order: true }));
+    const others = lines.filter(l => { const a = byId.get(l.cnpId); return a && isPickKind(a.kind) && a.kind !== 'ORDER'; });
+    if (restAmt > 0.004) parts.push({ amount: restAmt, cnp: cnpDraftToInput(others), label: isAr ? 'الباقي' : 'the rest', order: false });
+    if (!parts.length) { setErr(isAr ? 'لا يوجد مبلغ لتسجيله.' : 'There is no amount to record.'); return; }
+    setBusy(true);
+    try {
+      for (const pt of parts) {
+        const pv: any = await dataService.previewCnpEntry({ payer: payer!, receiver: receiver!, amount: pt.amount, nature: nature!, cnp: pt.cnp });
+        const d: any = pv && pv.destination;
+        if (!d || d.ok === false) throw new Error(d && d.refusal ? (isAr ? d.refusal.ar : d.refusal.en) : (isAr ? 'مرفوض' : 'Refused'));
+        if (pt.order) {
+          const got = (d.fills || []).find((x: any) => x.cnpId === pt.cnp[0].cnpId);
+          if (!got || Math.abs(Number(got.amount) - pt.amount) > 0.004) throw new Error(isAr ? `مستحق ${pt.label} تغير؛ أعد فتح القيد.` : `What is due on ${pt.label} has changed; open the entry again.`);
+        }
+      }
+    } catch (e: any) { setErr(refusalOf(e, isAr)); setBusy(false); return; }
+    let done = 0;
+    try {
+      for (const pt of parts) {
+        await dataService.postCnpPartyEntry({ payer: payer!, receiver: receiver!, amount: pt.amount, description: parts.length > 1 ? `${memo} - ${pt.label}` : memo, nature: nature!, cnp: pt.cnp });
+        done++;
+      }
+      onDone();
+      onClose();
+    } catch (e: any) {
+      if (done > 0) {
+        setPartialDone(true); onDone();
+        setErr((isAr ? `تم تسجيل ${done} من ${parts.length} قيد فقط. لم يُسجَّل الباقي: ` : `Only ${done} of ${parts.length} entries were recorded. The rest was NOT recorded: `) + refusalOf(e, isAr) + (isAr ? ' (لا تعد المحاولة؛ راجع القيود في السجل.)' : ' (Do not try again; check the entries in the ledger.)'));
+      } else setErr(refusalOf(e, isAr));
+    } finally { setBusy(false); }
+  };
   const save = async () => {
     setErr(null);
     if (!payer || !receiver) { setErr(isAr ? 'اختر الدافع والمستلم' : 'Choose the payer and the receiver'); return; }
@@ -244,6 +306,8 @@ export const LedgerEntryModal: React.FC<LedgerEntryModalProps> = ({ onClose, onD
       if (partyEntry && preview.status !== 'ok') { setErr(isAr ? 'انتظر معاينة أين تذهب الأموال.' : 'Wait for the preview of where the money goes.'); return; }
       stamp = { payer, receiver, nature, cnp: cnpDraftToInput(lines) };
     }
+    if (partyEntry && ordersRefusal) { setErr(ordersRefusal); return; }
+    if (partyEntry && ordersChanged) { await saveByOrders(); return; }
     setBusy(true);
     try {
       await book(plan, round2(amt), desc.trim(), stamp);
@@ -254,7 +318,7 @@ export const LedgerEntryModal: React.FC<LedgerEntryModalProps> = ({ onClose, onD
     } finally { setBusy(false); }
   };
 
-  const saveDisabled = busy || !plan || !plan.ok || !!draftRefusal || (cnpOn && !nature) || (partyEntry && amtOk && preview.status !== 'ok');
+  const saveDisabled = busy || partialDone || !!ordersRefusal || !plan || !plan.ok || !!draftRefusal || (cnpOn && !nature) || (partyEntry && amtOk && preview.status !== 'ok');
   // UI 1331ui: when the payer is a CUSTOMER the receiver choices are the cash boxes / banks only (the screen filter; the request keeps its shape)
   const receiverMoneyOnly = !!(payer && payer.kind === 'customer');
   const receiverGroups: PickGroup[] = useMemo(() => receiverMoneyOnly
@@ -328,30 +392,56 @@ export const LedgerEntryModal: React.FC<LedgerEntryModalProps> = ({ onClose, onD
         {partyEntry && amtOk && (
           <div data-testid="cnp-destination" data-status={preview.status} className="mt-3 p-3 rounded-xl border border-indigo-100 bg-indigo-50/60 text-[11px] font-bold text-indigo-900 space-y-1" aria-live="polite">
             <div className="text-[10px] font-black uppercase tracking-widest text-indigo-500">{isAr ? 'أين تذهب الأموال' : 'Where the money goes'}</div>
-            {dest && dest.bookings.map((b, i) => {
-              const f = b.target === 'ORDER' ? (dest.fills || []).find(x => x.orderId === b.orderId) : undefined;
-              const st = f ? (f.closed ? 'CLOSED' : 'PARTIAL') : '';
-              const rest = b.target === 'WALLET' && hasOrderPicks;
+            {/* UI 1335a: the picked orders, filled oldest first by default; every amount can be edited (not locked) */}
+            {dest && effFills.length > 0 && <div data-testid="cnp-orders-hint" className="text-[10px] font-bold text-indigo-600">{isAr ? 'تُسدَّد الأوامر تلقائياً من الأقدم، ويمكنك تعديل أي مبلغ.' : 'The orders are paid oldest first automatically; you can change any amount.'}</div>}
+            {dest && effFills.map(f => {
+              const st = f.closed ? 'CLOSED' : 'PARTIAL';
               return (
-                <div key={i} data-testid="cnp-destination-row" data-target={b.target} data-order-id={b.orderId || undefined} data-state={st || undefined} className="flex justify-between gap-2">
-                  <span>{bookingLabel(b)}
-                    {f ? <span data-testid="cnp-destination-state" className="ms-1 text-[10px] opacity-75">({st === 'CLOSED' ? (isAr ? 'يُسدَّد بالكامل' : 'fully paid, closed') : (isAr ? `جزئي: ${fmtLE(f.amount)} من ${fmtLE(f.due)}` : `partial: ${fmtLE(f.amount)} of ${fmtLE(f.due)}`)})</span> : null}
-                    {rest ? <span data-testid="cnp-destination-rest" className="ms-1 text-[10px] opacity-75">({isAr ? 'الباقي بعد تسديد الأوامر' : 'the rest after the orders'})</span> : null}
+                <div key={f.orderId} data-testid="cnp-destination-row" data-target="ORDER" data-order-id={f.orderId} data-state={st} className="flex justify-between items-center gap-2">
+                  <span>{isAr ? 'أمر الشراء' : 'PO'} {poOf(f)}
+                    <span data-testid="cnp-destination-state" className="ms-1 text-[10px] opacity-75">({st === 'CLOSED' ? (isAr ? 'يُسدَّد بالكامل' : 'fully paid, closed') : (isAr ? `جزئي: ${fmtLE(f.amount)} من ${fmtLE(f.due)}` : `partial: ${fmtLE(f.amount)} of ${fmtLE(f.due)}`)})</span>
                   </span>
-                  <span className="font-black">{fmtLE(b.amount)} {isAr ? 'ج.م' : 'L.E.'}</span>
+                  <span className="flex items-center gap-1">
+                    <input data-testid="cnp-destination-order-amount" aria-label={`${isAr ? 'مبلغ أمر الشراء' : 'Amount for PO'} ${poOf(f)}`} type="number" step="0.01" min="0" inputMode="decimal" disabled={busy || partialDone}
+                      value={rawOf(f)} onChange={e => { const v = e.target.value; setOrderAmts(prev => ({ ...(prev || Object.fromEntries(fillRows.map(x => [x.orderId, String(x.amount)]))), [f.orderId]: v })); }}
+                      className="w-28 p-1.5 border border-indigo-200 rounded-lg text-xs font-black text-end bg-white text-slate-800" />
+                    <span className="font-black text-[10px]">{isAr ? 'ج.م' : 'L.E.'}</span>
+                  </span>
                 </div>
               );
             })}
+            {dest && ordersChanged && <div className="flex items-center justify-between gap-2"><span data-testid="cnp-orders-changed" className="text-[10px] text-indigo-700">{isAr ? 'المبالغ معدلة يدوياً: تُسجَّل كل أمر في قيد مستقل.' : 'Amounts changed by hand: each order is booked as its own entry.'}</span>
+              <button type="button" data-testid="cnp-orders-reset" onClick={() => setOrderAmts(null)} disabled={busy || partialDone} className="px-2 py-1 rounded-lg bg-white border border-indigo-200 text-[10px] font-black text-indigo-700">{isAr ? 'العودة للتوزيع التلقائي' : 'Back to automatic'}</button></div>}
+            {dest && ordersRefusal && <div data-testid="cnp-orders-refusal" role="alert" className="p-2 rounded-lg bg-rose-50 border border-rose-100 text-rose-700">{ordersRefusal}</div>}
+            {dest && dest.bookings.filter(b => b.target !== 'ORDER').map((b, i) => {
+              const amtShown = ordersChanged ? restAmt : b.amount;
+              if (ordersChanged && amtShown <= 0.004) return null;
+              const rest = b.target === 'WALLET' && hasOrderPicks;
+              return (
+                <div key={i} data-testid="cnp-destination-row" data-target={b.target} className="flex justify-between gap-2">
+                  <span>{bookingLabel(b)}
+                    {rest ? <span data-testid="cnp-destination-rest" className="ms-1 text-[10px] opacity-75">({isAr ? 'الباقي بعد تسديد الأوامر' : 'the rest after the orders'})</span> : null}
+                  </span>
+                  <span className="font-black">{fmtLE(amtShown)} {isAr ? 'ج.م' : 'L.E.'}</span>
+                </div>
+              );
+            })}
+            {dest && ordersChanged && !ordersRefusal && !dest.bookings.some(b => b.target !== 'ORDER') && restAmt > 0.004 && (
+              <div data-testid="cnp-destination-row" data-target="WALLET" className="flex justify-between gap-2">
+                <span>{side && side.party === 'supplier' ? `${isAr ? 'محفظة المورد' : 'Supplier wallet of'} ${who}` : `${isAr ? 'المحفظة العامة لـ' : 'General wallet of'} ${who}`} <span className="ms-1 text-[10px] opacity-75">({isAr ? 'الباقي بعد تسديد الأوامر' : 'the rest after the orders'})</span></span>
+                <span className="font-black">{fmtLE(restAmt)} {isAr ? 'ج.م' : 'L.E.'}</span>
+              </div>
+            )}
             {dest && (dest.fills || []).filter(f => f.skipped === 'PAID').map(f => (
               <div key={`s${f.orderId}`} data-testid="cnp-destination-row" data-target="SKIPPED" data-order-id={f.orderId} className="flex justify-between gap-2 text-indigo-500">
                 <span>{isAr ? 'أمر الشراء' : 'PO'} {f.poNumber || f.orderId} <span className="text-[10px]">({isAr ? 'مسدد بالكامل من قبل، تم تخطيه' : 'already fully paid, skipped'})</span></span>
                 <span className="font-black">0.00 {isAr ? 'ج.م' : 'L.E.'}</span>
               </div>
             ))}
-            {dest && dest.effect && <div data-testid="cnp-destination-effect" className="text-[10px] text-indigo-700">{isAr ? dest.effect.ar : dest.effect.en}</div>}
+            {dest && dest.effect && !ordersChanged && <div data-testid="cnp-destination-effect" className="text-[10px] text-indigo-700">{isAr ? dest.effect.ar : dest.effect.en}</div>}
             {/* UI 1335a: the "money does not cover the orders" warning belongs to money coming IN from a customer only. When WE pay a supplier the same facts are shown as a plain status line. */}
-            {dest && dest.warning && side && side.dir === 'in' && <div data-testid="cnp-destination-warning" role="status" className="p-2 rounded-lg bg-amber-50 border border-amber-200 text-amber-800">{isAr ? dest.warning.ar : dest.warning.en}</div>}
-            {dest && side && side.dir === 'out' && side.party === 'supplier' && supplierOrderStatus && <div data-testid="cnp-supplier-fulfilment" data-state={supplierOrderStatus.all ? 'ALL' : 'SOME'} role="status" className="p-2 rounded-lg bg-white/70 border border-indigo-200 text-indigo-900">{supplierOrderStatus.text}</div>}
+            {dest && side && side.dir === 'in' && (ordersChanged ? (orderStatus && !orderStatus.all) : !!dest.warning) && <div data-testid="cnp-destination-warning" role="status" className="p-2 rounded-lg bg-amber-50 border border-amber-200 text-amber-800">{ordersChanged ? (orderStatus ? orderStatus.text : '') : (dest.warning ? (isAr ? dest.warning.ar : dest.warning.en) : '')}</div>}
+            {dest && side && side.dir === 'out' && side.party === 'supplier' && orderStatus && <div data-testid="cnp-supplier-fulfilment" data-state={orderStatus.all ? 'ALL' : 'SOME'} role="status" className="p-2 rounded-lg bg-white/70 border border-indigo-200 text-indigo-900">{orderStatus.text}</div>}
             {preview.status === 'refused' && <div data-testid="cnp-destination-refusal" className="text-rose-700">{preview.refusal}</div>}
             {preview.status === 'loading' && <div data-testid="cnp-destination-loading" className="text-indigo-500">{isAr ? 'جارٍ حساب المعاينة...' : 'Working out the preview...'}</div>}
             {preview.status === 'idle' && <div data-testid="cnp-destination-pending" className="text-indigo-500">{draftRefusal ? (isAr ? 'صحح السطور لعرض المعاينة.' : 'Correct the lines to see the preview.') : (isAr ? 'أكمل المبلغ والسطور لعرض المعاينة.' : 'Complete the amount and the lines to see the preview.')}</div>}
