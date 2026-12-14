@@ -185,7 +185,9 @@ export const PartHistory: React.FC<PartHistoryProps> = ({ orders, suppliers }) =
                     const isOrderUnderReview = (order.status === OrderStatus.LOGGED || order.status === OrderStatus.TECHNICAL_REVIEW) && !order.technicalReviewFinishedAt;
                     if (isOrderUnderReview && (!comp.poNumber && !comp.rfpId && !comp.awardId && (!comp.status || comp.status === 'NEW' || comp.status === 'PENDING_OFFER'))) {
                         partStatus = 'NEW';
-                    } else if (comp.lastAction === 'CANCELLED' || (comp.cancellationReason && comp.status === 'PENDING_OFFER')) {
+                    } else if ((comp.lastAction === 'CANCELLED' || comp.cancellationReason) && comp.status === 'PENDING_OFFER') {
+                        // the tag stands only while the part still waits after the cancel; a re-tendered, re-awarded or re-ordered part
+                        // shows its present status (the cancel's lastAction is never cleared)
                         partStatus = 'CANCELLED';
                     } else if (comp.lastAction === 'REVERTED_TO_AWARD' || (comp.revertReason && comp.status === 'AWARDED')) {
                         partStatus = 'REVERTED_TO_AWARD';
