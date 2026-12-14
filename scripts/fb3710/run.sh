@@ -108,12 +108,12 @@ set -u
 HERE=$(cd "$(dirname "$0")" && pwd); TREE=$(cd "${1:?app tree}" && pwd); OUT=${2:?out dir}; SEC=${3:-all}
 NODE=${NODE:-/root/.nvm/versions/node/v20.20.2/bin/node}; PY=${PY:-/home/qlean/pw/venv/bin/python}; export PY
 mkdir -p "$OUT"; OUT=$(cd "$OUT" && pwd); export TMPDIR=${TMPDIR:-$OUT}; [ -d "$TMPDIR" ] || mkdir -p "$TMPDIR"; export NODE
-case "$SEC" in all) LIST="A B C D1 D2 E1 E2 F G H I J K L M N O P Q1 Q2 R1 R2 S1 S2 S3 T1 T2 U";; *) LIST=$(echo "$SEC" | tr ',' ' ' | sed 's/\bD\b/D1 D2/; s/\bE\b/E1 E2/; s/\bQ\b/Q1 Q2/; s/\bR\b/R1 R2/; s/\bS\b/S1 S2 S3/; s/\bT\b/T1 T2/');; esac
+case "$SEC" in all) LIST="A B C D1 D2 E1 E2 F G H I J K L M N O P Q1 Q2 R1 R2 S1 S2 S3 T1 T2 U V1 V2";; *) LIST=$(echo "$SEC" | tr ',' ' ' | sed 's/\bD\b/D1 D2/; s/\bE\b/E1 E2/; s/\bQ\b/Q1 Q2/; s/\bR\b/R1 R2/; s/\bS\b/S1 S2 S3/; s/\bT\b/T1 T2/; s/\bV\b/V1 V2/');; esac
 P=$((9500 + RANDOM % 400))
 : > "$OUT/summary.txt"
 for S in $LIST; do
   V=""
-  case "$S" in A) X=apiA.mjs;; B) X=apiB.mjs;; C) X=apiC.mjs; V=stale;; D1) X=uiD.py;; D2) X=apiD.mjs;; E1) X=uiE.py;; E2) X=apiE.mjs;; F) X=apiF.mjs;; G) X=apiG.mjs; V=g;; H) X=apiH.mjs; V=h;; I) X=apiI.mjs; V=i;; J) X=apiJ.mjs; V=j;; K) X=apiK.mjs; V=k;; L) X=apiL.mjs; V=l;; M) X=apiM.mjs; V=m;; N) X=apiN.mjs; V=n;; O) X=apiO.mjs; V=o;; P) X=apiP.mjs; V=p;; Q1) X=apiQ.mjs; V=qold;; Q2) X=apiQ.mjs; V=q;; R1) X=apiR.mjs; V=rold;; R2) X=uiR.py; V=rold;; S1) X=apiS.mjs; V=s;; S2) X=apiS.mjs; V=sold;; S3) X=uiS.py; V=s;; T1) X=apiT.mjs; V=t;; T2) X=apiT.mjs; V=told;; U) X=apiU.mjs; V=t;; *) echo "unknown section $S"; exit 2;; esac
+  case "$S" in A) X=apiA.mjs;; B) X=apiB.mjs;; C) X=apiC.mjs; V=stale;; D1) X=uiD.py;; D2) X=apiD.mjs;; E1) X=uiE.py;; E2) X=apiE.mjs;; F) X=apiF.mjs;; G) X=apiG.mjs; V=g;; H) X=apiH.mjs; V=h;; I) X=apiI.mjs; V=i;; J) X=apiJ.mjs; V=j;; K) X=apiK.mjs; V=k;; L) X=apiL.mjs; V=l;; M) X=apiM.mjs; V=m;; N) X=apiN.mjs; V=n;; O) X=apiO.mjs; V=o;; P) X=apiP.mjs; V=p;; Q1) X=apiQ.mjs; V=qold;; Q2) X=apiQ.mjs; V=q;; R1) X=apiR.mjs; V=rold;; R2) X=uiR.py; V=rold;; S1) X=apiS.mjs; V=s;; S2) X=apiS.mjs; V=sold;; S3) X=uiS.py; V=s;; T1) X=apiT.mjs; V=t;; T2) X=apiT.mjs; V=told;; U) X=apiU.mjs; V=t;; V1|V2) X=apiV.mjs; V=t;; *) echo "unknown section $S"; exit 2;; esac
   P=$((P + 1))
   SEED_VARIANT=$V bash "$HERE/launch.sh" "$TREE" $P "$HERE/$X" "$S" > "$OUT/full-$S.log" 2>&1
   grep -E '^(PASS|FAIL) FB' "$OUT/full-$S.log" >> "$OUT/summary.txt"
