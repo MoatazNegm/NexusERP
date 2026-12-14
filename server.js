@@ -7159,15 +7159,69 @@ function keepEntryOnStockOrder(so, holder, e, qty, user) {
     holder.logs.push(createAuditLog(`${qty} ${e.unit || 'pcs'} of "${e.description || e.id}" delivered on supplier PO ${e.poNumber || ''} stay owed on ${soGone ? 'cancelled ' : ''}Stock Order ${so.internalOrderNumber || so.customerReferenceNumber || so.id} (kept delivered PO).`, holder.status, user || 'System'));
     return rec;
 }
+// v1.0001344 (F1, stock): delivered units of an in-transit entry that go back to the LIVE stock part they came from were given back as
+// units still to be received: the part read q5 r0 after made-up ORD-E1 (3 of k1 delivered on its entry, stock row 3) was rolled back,
+// so the stock order's later receipt of all 5 put 8 units in stock for a PO of 5. The units the supplier delivered there are in the
+// warehouse (the entry's receipt booked them; the route only frees the reservation), so they come back as RECEIVED units of the stock
+// part (receivedQty and stockBooked grow by them; the stock order receives only the rest). Units production used stay used (not given
+// back, ERP-1336-C1). On the admin hard delete, whose inventory revert takes the entry's received units out of stock when its status is
+// RECEIVED / STOCKED / IN_STOCK / CONSUMED / Manufactured (and puts its used units back), only the units still in stock after that
+// revert come back received. Once per entry and order (record on the stock part, DELIVERED_BACK_F); the part status is not changed.
+const DELIVERED_BACK_F = 'deliveredBackFromEntries';
+const HARD_DEL_REVERT_ST = ['RECEIVED', 'STOCKED', 'IN_STOCK', 'CONSUMED', 'Manufactured'];
+function deliveredUnitsBackReceived(t, holder, e, opts, user) {
+    const comp = t && t.comp;
+    if (!isPartObject(comp) || !isPartObject(e)) return 0;
+    const hid = holder && holder.id !== undefined ? holder.id : null;
+    const recs = Array.isArray(comp[DELIVERED_BACK_F]) ? comp[DELIVERED_BACK_F] : [];
+    if (recs.some(r => r && String(r.entryId) === String(e.id) && r.orderId === hid)) return 0;
+    const delivered = Math.min(Math.max(0, Number(e.quantity) || 0), entryDeliveredQty(e));
+    let back = delivered - allocUsedNum(e);
+    if (opts && opts.hardDelete && opts.reverted && HARD_DEL_REVERT_ST.includes(e.status)) {
+        const r = Number(e.receivedQty) || 0, c = Number(e.consumedQty) || 0;
+        if (r > 0) back -= r;
+        if (c > 0) back += c;
+    }
+    back = Math.max(0, Math.min(delivered, Number(back.toFixed(3))));
+    if (!(back > 0)) return 0;
+    comp.receivedQty = Number(((Number(comp.receivedQty) || 0) + back).toFixed(3));
+    comp.stockBooked = Number(((Number(comp.stockBooked) || 0) + back).toFixed(3));
+    const at = new Date().toISOString();
+    comp[DELIVERED_BACK_F] = recs.concat([{ entryId: e.id, orderId: hid, qty: back, at }]);
+    comp.statusUpdatedAt = at;
+    const ref = holder ? (holder.internalOrderNumber || holder.customerReferenceNumber || holder.id) : '';
+    if (!Array.isArray(t.so.logs)) t.so.logs = [];
+    t.so.logs.push(createAuditLog(`${back} ${comp.unit || 'pcs'} of "${comp.description || comp.id}" delivered on supplier PO ${e.poNumber || comp.poNumber || ''} while allocated in transit to Order ${ref} come back to this stock order already received (they are in the warehouse): received ${Number((comp.receivedQty - back).toFixed(3))} -> ${comp.receivedQty}.`, t.so.status, user || 'System'));
+    // the part is now fully received (its quantity once this entry has left = its base less the units other entries still hold): it is
+    // STOCKED and the stock order auto-fulfils as the receipt route does (nothing is left to receive; the inventory is already booked)
+    const baseQ = Number(comp.originalQuantity);
+    const drained = comp.status === 'DEPLETED'; // all its units were allocated: the drain keeps the status it restores (DRAIN_F)
+    if (isStockOrder(t.so) && t.so.status !== OrderStatus.REJECTED && (drained ? comp[DRAIN_F] : comp.status) === 'ORDERED' && Number.isFinite(baseQ)) {
+        const others = Math.max(0, (Number(comp.allocatedQty) || 0) - Math.max(0, Number(e.quantity) || 0));
+        const qAfter = Number((baseQ - others).toFixed(3));
+        if (qAfter > 0 && comp.receivedQty >= qAfter) {
+            if (drained) comp[DRAIN_F] = 'STOCKED'; else comp.status = 'STOCKED';
+            const allIn = (t.so.items || []).flatMap(it => (it && Array.isArray(it.components)) ? it.components : []).filter(c => c != null)
+                .every(c => c === comp || (c.receivedQty || 0) >= (c.quantity || 0));
+            if (allIn && t.so.status !== OrderStatus.FULFILLED) {
+                t.so.status = OrderStatus.FULFILLED;
+                t.so.fulfilledAt = at;
+                t.so.logs.push(createAuditLog('All internal stock components received into inventory. Stock order auto-fulfilled.', t.so.status, user));
+            }
+        }
+    }
+    return back;
+}
 // an in-transit entry leaves `holder` (rollback, remove-component, a save / line edit / line delete without it, hard delete): its money
 // follows its units (see above). Idempotent: a second call finds no money on the entry and the kept record already there.
-function entryLeavesOrder(db, holder, e, user) {
+function entryLeavesOrder(db, holder, e, user, opts = {}) {
     if (!db || !holder || !isInTransitEntry(e) || !compHasId(e)) return;
     const mine = [];
     (db.supplierPayments || []).forEach(sp => (sp && Array.isArray(sp.allocations) ? sp.allocations : []).forEach(a => { if (a && a.componentId === e.id && (!a.orderId || a.orderId === holder.id)) mine.push({ sp, a }); }));
     const t = liveOwedStockPartOf(db.orders || [], e);
     if (t && t.so.id !== holder.id && compHasId(t.comp)) {
         mine.forEach(({ a }) => { a._capMoved = Math.round(((Number(a._capMoved) || 0) + (Number(a.amount) || 0)) * 100) / 100; a.movedFromComponentId = e.id; a.movedFromOrderId = a.orderId === undefined ? null : a.orderId; a.componentId = t.comp.id; a.orderId = t.so.id; a.orderNumber = t.so.internalOrderNumber || t.so.id; a.itemDescription = t.comp.description || a.itemDescription; });
+        deliveredUnitsBackReceived(t, holder, e, opts, user); // v1.0001344 (F1)
         return;
     }
     const so = (db.orders || []).find(o => o && o.id === e.allocatedFromStockOrderId);
@@ -12890,7 +12944,9 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 // v1.0001343 (ERP-STOCKCANCEL-DELIVERED-ENTRY, money): money on an in-transit entry of this order belongs to the stock PO: it moves
                 // to the live stock part the units go back to, or stays with the delivered units kept on the cancelled stock order; it is not
                 // deleted with this order's payments below
-                orderPoComponents(order).forEach(({ comp }) => { if (isInTransitEntry(comp)) entryLeavesOrder(db, order, comp, user); });
+                // v1.0001344 (F1): the route is named (hardDelete); `reverted` = the entry is on the order lines, whose receipt the inventory revert above took back
+                { const onLines = new Set(); (order.items || []).forEach(it => (compIsObj(it) && Array.isArray(it.components) ? it.components : []).forEach(c => { if (isPartObject(c)) onLines.add(c); }));
+                  orderPoComponents(order).forEach(({ comp }) => { if (isInTransitEntry(comp)) entryLeavesOrder(db, order, comp, user, { hardDelete: true, reverted: onLines.has(comp) }); }); }
                 pinLinkedEntryMoney(db, order); // v1.0001343: a stock order's money that covers owed in-transit entries of other orders stays on them
                 if (db.supplierPayments) {
                     db.supplierPayments = db.supplierPayments.filter(payment => {
