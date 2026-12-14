@@ -4401,6 +4401,28 @@ const keepUsedAllocUnits = (oldOrder, newOrder, db) => {
             : `${-adj} ${u} of "${d}" used by production are held by this order again (Stock Order ${so.internalOrderNumber || so.customerReferenceNumber || so.id}).`, newOrder.status, 'System'));
     });
 };
+// v1.0001342 (ERP-STOCKCANCEL-KEPT, money): the used units a hard-deleted order kept off a stock order that was cancelled since (or reopened:
+// its delivered PO then sits in keptSupplierPos, off the lines) cannot come back onto a live stock part. That stock order's kept delivered PO
+// still holds them: the supplier delivered them on that PO and it stays owed. The record moves to the stock order itself (same stock order,
+// line, part and units, movedFromOrderId), so the AP / supplier ledger / statement / payment PO list keep the whole PO (the index
+// kept::<stock order>::<part> reads records of every order). Before, the record left with the deleted order and the kept PO dropped those
+// units (made-up PO-Z2-1 228 -> 91.20 after ORD-Y2, which had used 3 of its 5 rods, was hard deleted; with the cancel cap of this
+// version the 228.00 paid on it would have read above its value and 136.80 would have shown in no view).
+const keepUsedUnitsOnKeptStockPo = (order, db, r, q) => {
+    const so = (Array.isArray(db && db.orders) ? db.orders : []).find(o => o && o.id === r.stockOrderId);
+    if (!so || so === order || r.stockPartId === undefined || r.stockPartId === null || r.stockPartId === '') return false;
+    const parts = [];
+    (Array.isArray(so.items) ? so.items : []).forEach(it => (compIsObj(it) && Array.isArray(it.components) ? it.components : []).forEach(c => { if (compIsObj(c) && c.id === r.stockPartId) parts.push(c); }));
+    (Array.isArray(so.keptSupplierPos) ? so.keptSupplierPos : []).forEach(c => { if (compIsObj(c) && c.id === r.stockPartId) parts.push(c); });
+    const kept = parts.find(c => isKeptDeliveredPo(c));
+    if (!kept) return false;
+    const at = new Date().toISOString();
+    if (!Array.isArray(so[ALLOC_USED_KEPT_F])) so[ALLOC_USED_KEPT_F] = [];
+    so[ALLOC_USED_KEPT_F].push({ stockOrderId: so.id, stockItemId: r.stockItemId !== undefined ? r.stockItemId : '', stockPartId: r.stockPartId, qty: q, at, movedFromOrderId: order && order.id !== undefined ? order.id : null });
+    if (!Array.isArray(so.logs)) so.logs = [];
+    so.logs.push(createAuditLog(`${q} ${kept.unit || 'pcs'} of "${kept.description || kept.id}" used by Order ${(order && (order.internalOrderNumber || order.customerReferenceNumber || order.id)) || ''} (hard deleted) stay on the kept delivered supplier PO ${kept.poNumber || ''} of this cancelled Stock Order: the supplier delivered them and the PO stays owed.`, so.status, 'System'));
+    return true;
+};
 // admin hard delete (deliberate full revert, unchanged by v1.0001336): the used units this order kept off its stock orders come back
 const restoreUsedAllocUnits = (order, db) => {
     const recs = order && Array.isArray(order[ALLOC_USED_KEPT_F]) ? order[ALLOC_USED_KEPT_F] : [];
@@ -4409,7 +4431,8 @@ const restoreUsedAllocUnits = (order, db) => {
     net.forEach(({ r, q }) => {
         if (!(q > 0)) return;
         const t = stockPartForAlloc(db.orders, { allocatedFromStockOrderId: r.stockOrderId, allocatedFromStockCompId: r.stockPartId, allocatedFromStockItemId: r.stockItemId, description: undefined });
-        if (!t || (r.stockPartId !== '' && t.comp.id !== r.stockPartId)) return;
+        if (!t) { keepUsedUnitsOnKeptStockPo(order, db, r, q); return; } // v1.0001342 (ERP-STOCKCANCEL-KEPT)
+        if (r.stockPartId !== '' && t.comp.id !== r.stockPartId) return;
         const mv = allocBaseMove(t, q, db.orders);
         if (!Array.isArray(t.so.logs)) t.so.logs = [];
         t.so.logs.push(createAuditLog(`${q} ${t.comp.unit || 'pcs'} of "${t.comp.description || t.comp.id}" kept off this Stock Order for Order ${order.internalOrderNumber || order.customerReferenceNumber || order.id} come back with its hard delete (stock order quantity ${mv.before} -> ${mv.after}).`, t.so.status, 'System'));
@@ -6880,9 +6903,17 @@ const orderPoComponents = (order) => {
 // v1.0001340 (ERP-1340-F1): also the delivered part of a PO that revert-po kept (keptOnPoRevert, in order.keptSupplierPos).
 const isKeptDeliveredPo = (comp) => Boolean(comp && comp.poNumber && (comp.keptOnOrderCancel || comp.keptOnPoRevert || comp.lastAction === 'KEPT_ON_ORDER_CANCEL') && !['CANCELLED', 'NEW', 'PENDING_OFFER', 'RFP_SENT', 'AWARDED'].includes(String(comp.status || '').toUpperCase()));
 // gross value of a supplier PO component = what the supplier ledger commits for it (net x (1 + tax), quantity + quantity allocated away)
-const supplierPoGrossValue = (comp) => {
-    const mul = 1 + ((comp.taxPercent !== undefined && comp.taxPercent !== null ? Number(comp.taxPercent) : 14) / 100);
-    return Math.round(((Number(comp.quantity) || 0) + (Number(comp.allocatedQty) || 0) + poReleasedQty(comp)) * (Number(comp.unitCost) || 0) * mul * 100) / 100; // v1.0001334: + units released after production
+// v1.0001342 (ERP-STOCKCANCEL-KEPT, money): the value is now EXACTLY the AP / supplier ledger / statement figure of that PO row
+// (shared/arap.js apPoQtyAP: quantity + heldAwayQty = units allocated away that no in-transit entry counts as its own PO row, + units
+// released after production, + the used units an order that stopped holding them still records (allocUsedKept)), with the AP's readings of
+// the tax percent and the unit cost. Up to v1.0001341 it was quantity + allocatedQty + released units: a stock part whose allocated units
+// were all used and kept (quantity 0, allocatedQty 0) read 0, so cancelling its stock order cleared the paid money off the kept PO and left
+// it in the supplier general wallet while the AP showed the PO owed again (PO-Z1-1 228 paid -> 228 owed + 228 wallet: payable twice).
+// idx = apOwnRowIndexAP(db.orders) of the same reading (built once by the caller); order = the order holding comp.
+const supplierPoGrossValue = (comp, order, idx) => {
+    const mul = 1 + (compTaxPctAP(comp, 14) / 100);
+    const qty = (idx && order) ? apPoQtyAP(idx, order, comp) : (figAP(comp.quantity) + figAP(comp.allocatedQty) + poReleasedQty(comp)); // v1.0001334: + units released after production
+    return Math.round(qty * figAP(comp.unitCost) * mul * 100) / 100;
 };
 // R35 round 2 (validator 1 G2): every LATER change of a supplier payment's allocations (allocate, auto-cover of a later PO, release on a
 // cancel / reopen / PO revert, put back onto a kept PO) is recorded as a dated move on the payment (sp.allocationMoves). Metadata only:
@@ -6961,11 +6992,12 @@ function keptAllocatedSoFar(db, order, compId) {
 }
 function reattachKeptSupplierAllocations(db, order, released) {
     const keptByPo = {};
+    const capIdx = apOwnRowIndexAP(db.orders || []); // v1.0001342 (ERP-STOCKCANCEL-KEPT): the cap reads the AP's PO quantity (kept used units too)
     orderPoComponents(order).forEach(({ comp }) => {
         if (!comp.id || !isKeptDeliveredPo(comp)) return;
         const key = supplierPoKey(comp);
         if (!key) return;
-        const capLeft = Math.max(0, Math.round((supplierPoGrossValue(comp) - keptAllocatedSoFar(db, order, comp.id)) * 100) / 100);
+        const capLeft = Math.max(0, Math.round((supplierPoGrossValue(comp, order, capIdx) - keptAllocatedSoFar(db, order, comp.id)) * 100) / 100);
         (keptByPo[key] = keptByPo[key] || []).push({ comp, capLeft });
     });
     const dateOf = (sp) => { const t = Date.parse(sp && sp.date); return Number.isFinite(t) ? t : 0; };
