@@ -4236,7 +4236,8 @@ const generateInternalOrderNumber = (db) => {
 // the line follows the part) goes down by those units, so every later figure (the reconcile, the returns, the next allocation) leaves
 // them out; only the unused units go back. The order keeps a server-owned record (ALLOC_USED_KEPT_F: stock order, line, part, units) so
 // the same change is never applied twice (reconcileInventory runs more than once on some routes), a cancelled order brought back with
-// its parts takes its units back from the base, and the admin hard delete (a deliberate full revert, unchanged) still gives them back.
+// its parts takes its units back from the base, and the admin hard delete keeps them used too (v1.0001345 round 2: the record moves to the
+// stock order, see restoreUsedAllocUnits; before, the hard delete gave them back).
 const ALLOC_USED_KEPT_F = 'allocUsedKept';
 const allocUsedNum = (c) => { const u = usedNum(c && c.consumedQty); const q = Number(c && c.quantity); return (Number.isFinite(q) && q >= 0) ? Math.min(u, Number(q.toFixed(3))) : u; };
 // the stock part an allocated part came from (the same match as the rollback / remove-component return); null for a cancelled stock order
@@ -4264,7 +4265,8 @@ const allocKeptKey = (soId, item, comp) => `${soId}|${compIsObj(item) && item.id
 // part's base (allocBaseMove) and the order keeps a server-owned record (ALLOC_HELD_CANCEL_F: stock order, line, part, entry, units). Before,
 // the units went back to the stock part AND stayed on the kept PO (PO-SJ-1 of 228 read 364.80). The held entry keeps its used units (no
 // allocUsedKept record for them), a reopen moves it to keptSupplierPos as any kept PO (still held), the reopen's stock return skips it,
-// and the admin hard delete gives the units back to the stock part.
+// and the admin hard delete gives back only the units production did not use (v1.0001345 round 2: restoreHeldAllocEntries, then
+// keepUsedOfDeletedOrder takes the used ones off again).
 const ALLOC_HELD_CANCEL_F = 'allocHeldOnCancel';
 const allocHeldEntryIds = (order) => {
     const net = new Map();
@@ -4307,7 +4309,7 @@ const holdKeptAllocEntriesOnCancel = (order, db, user) => {
         order.logs.push(createAuditLog(`${q} ${u} of "${d}" delivered on this order's entry from Stock Order ${t.so.internalOrderNumber || t.so.customerReferenceNumber || t.so.id} stay on the kept supplier PO ${c.poNumber || ''}; they are not returned to the stock order.`, order.status, user || 'System'));
     }));
 };
-// admin hard delete (full revert): the held units go back to the stock part
+// admin hard delete: the held units go back to the stock part (keepUsedOfDeletedOrder then takes the used ones off again, v1.0001345 round 2)
 const restoreHeldAllocEntries = (order, db) => {
     const net = new Map();
     (order && Array.isArray(order[ALLOC_HELD_CANCEL_F]) ? order[ALLOC_HELD_CANCEL_F] : []).forEach(r => { if (!r || typeof r !== 'object' || r.frozen === true) return; const k = `${allocKeptKey(r.stockOrderId, { id: r.stockItemId }, { id: r.stockPartId })}|${r.entryId}`; net.set(k, { r, q: Number((((net.get(k) || {}).q || 0) + (Number(r.qty) || 0)).toFixed(3)) }); });
@@ -4981,7 +4983,8 @@ const drainRestore = (comp, fresh, owner) => {
 };
 // v1.0001341 round 3 (ERP-1341-R3, money, older data): units come back onto an older used-up stock part (shared/allocHeld.js
 // isOlderUsedUpShape: NEW / PENDING_OFFER as v1.0001340 and earlier left it, with used units still recorded against it on the order that
-// used them): a hard delete of that order, a reopen of it after a cancel, or units another order held coming back. The part is first
+// used them): a hard delete of that order (since v1.0001345 round 2 only its unused units), a reopen of it after a cancel, or units another
+// order held coming back. The part is first
 // taken as the DEPLETED part it is, so the usual restore gives it its kept status (statusBeforeDepleted, else olderDrainStatus) and its
 // delivered PO stays owed with the money paid on it. Before, it stayed NEW / PENDING_OFFER holding units again and its whole PO left the
 // AP, the supplier ledger and statement (its money read as supplier general wallet). Only such a part changes, in the action that moves
@@ -13162,7 +13165,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     });
                 }
 
-                // v1.0001336 (ERP-1336-C1): the full revert stays as it was: used allocated units this order kept off its stock orders come back
+                // v1.0001345 round 2 (O2): used allocated units this order kept off its stock orders stay off them (before: they came back)
                 restoreUsedAllocUnits(order, db);
                 restoreHeldAllocEntries(order, db); // v1.0001341 round 2 (ERP-1341-F2)
                 keepUsedOfDeletedOrder(order, db); // v1.0001345 round 2 (O2): used units the order holds stay used (off the stock part, on its PO)

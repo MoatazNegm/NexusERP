@@ -31,7 +31,7 @@
 #   older data sent back unchanged, roles, neighbours.
 # Section I (round 1336, 15 checks, ERP-1336-C1 + ERP-1336-C2, apiI.mjs, seed variant i): C1 (FB3790-FB3798) used stock-allocation units never
 #   go back to the stock order (rollback, cancel + reopen, line delete, remove-component used in part, nothing used, order save / line
-#   edit, two orders + repeated reads + server-owned record, roles, admin hard delete unchanged); C2 (FB3800-FB3805) made / hub-received
+#   edit, two orders + repeated reads + server-owned record, roles, admin hard delete keeps used units used since v1.0001345 round 2); C2 (FB3800-FB3805) made / hub-received
 #   line counts are server-owned on order create and on new lines of an order save.
 # Section J (round 1337, 19 checks, ERP-1337-C4 + ERP-1337-C5, apiJ.mjs, seed variant j): C4 (FB3810-FB3819) a stock row reservation is
 #   released once (rollback-to-logged, reject-order, revert-po, set-production-type TRADING, the trading move to the hub, a part used in part,

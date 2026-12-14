@@ -84,11 +84,11 @@ if (SEC === 'Q1') {
   { const g0 = (await views()).posGen; const r = await act('ov1', 'reject-order', {}); const v6 = await views(); const sj = await part('osj');
     check('FB3999', 'Q1-10 cancel ORD-V1 (older in-transit entry, not received, 136.80 paid on it): the 3 units go back to sj (5 x 40 ORDERED), PO-SJ-1 reads ORD-SJ 228/228, the 136.80 on the entry goes to the stored supplier general wallet and the extra reading is gone (wallet total unchanged), the views agree',
       r.s === 200 && sj[1] === 5 && sj[2] === 0 && poOf(v6, 'PO-SJ-1') === 'ORD-SJ:228/228' && v6.posGen === g0 && agree(v6), { r: brief(r), sj, v6 }); }
-  { const r = await act('ov8', 'hard-delete-order', {}); const v7 = await views(); const s4 = await part('os4');
-    check('FB4000', 'Q1-11 admin hard delete of ORD-V8 (older, 2 used units of s4, unpaid): the units come back to s4 (5), PO-S4-1 stays 228/0, the views agree', r.s === 200 && s4[1] === 5 && poOf(v7, 'PO-S4-1') === 'ORD-S4:228/0' && agree(v7), { r: brief(r), s4, v7 }); }
-  { const p0 = r2((await pays()).filter(p => p.supplierId === 'supb').reduce((t, p) => t + (Number(p.amount) || 0), 0)); const r = await act('ov12', 'hard-delete-order', {}); const v8 = await views(); const s3 = await part('os3');
-    check('FB4001', 'Q1-12 admin hard delete of ORD-V12 (older, 2 used units of s3; its used entry held 91.20 of the 228 paid naming PO-S3-1): the 91.20 moves to s3 first, so the payment stays 228 and PO-S3-1 stays 228 / 228 (not reverted with the order); the units come back to s3 (5); the views agree',
-      r.s === 200 && s3[1] === 5 && poOf(v8, 'PO-S3-1') === 'ORD-S3:228/228' && v8.out === p0 && agree(v8), { r: brief(r), s3, p0, v8 }); }
+  { const s4b = await part('os4'); const r = await act('ov8', 'hard-delete-order', {}); const v7 = await views(); const s4 = await part('os4');
+    check('FB4000', 'Q1-11 admin hard delete of ORD-V8 (older, 2 used units of s4, unpaid): the 2 used units stay used: s4 keeps its 3 units (RECEIVED 3/2/5 -> 3/0/3, the used 2 leave its allocation and base), PO-S4-1 stays 228/0, the views agree', r.s === 200 && same(s4b, ['RECEIVED', 3, 2, 5]) && same(s4, ['RECEIVED', 3, 0, 3]) && poOf(v7, 'PO-S4-1') === 'ORD-S4:228/0' && agree(v7), { r: brief(r), s4b, s4, v7 }); }
+  { const p0 = r2((await pays()).filter(p => p.supplierId === 'supb').reduce((t, p) => t + (Number(p.amount) || 0), 0)); const s3b = await part('os3'); const r = await act('ov12', 'hard-delete-order', {}); const v8 = await views(); const s3 = await part('os3');
+    check('FB4001', 'Q1-12 admin hard delete of ORD-V12 (older, 2 used units of s3; its used entry held 91.20 of the 228 paid naming PO-S3-1): the 91.20 moves to s3 first, so the payment stays 228 and PO-S3-1 stays 228 / 228 (not reverted with the order); the 2 used units stay used: s3 keeps its 3 units (RECEIVED 3/2/5 -> 3/0/3, the used 2 leave its allocation and base); the views agree',
+      r.s === 200 && same(s3b, ['RECEIVED', 3, 2, 5]) && same(s3, ['RECEIVED', 3, 0, 3]) && poOf(v8, 'PO-S3-1') === 'ORD-S3:228/228' && v8.out === p0 && agree(v8), { r: brief(r), s3b, s3, p0, v8 }); }
 }
 
 if (SEC === 'Q2') {
