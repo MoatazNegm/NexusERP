@@ -1335,5 +1335,229 @@
     "success_symptom": "No kept record carries more money than its gross value (at least 18 kept records checked); the Ledger line reads 'Kept delivered POs of cancelled or reopened orders or reverted POs (cost)' (Arabic: ... أو لأوامر شراء مُرجَعة (تكلفة)), since the line also counts the POs revert-po kept.",
     "points": 1,
     "record": "status"
+  },
+  {
+    "step_number": "192",
+    "description": "[FB3940 section P: P1-1 the reported case: in-transit units allocated] Version: v1.0001334 or later. Fixes (1) ERP-MFG-COMPLETE-UNBOUGHT-PARTS: when production completed, the automatic step set EVERY part to Manufactured, also parts never bought (NEW, PENDING_OFFER, RFP_SENT, AWARDED) and CANCELLED parts, which then counted in AP, the supplier ledger and statement, supplier payment allocation, input VAT and the report cost; (2) ERP-MFG-RELEASE-PO-AP-DROP: releasing the unused units of a bought, received PO lot to stock after production cut the part quantity and with it the AP and supplier ledger (PO 4 x 250 delivered, 2 used: 1,140 owed fell to 570). Private test copy only, made-up data (scripts/fb3710/seed.mjs), Turso, Dropbox and mail off, loopback only. Users: adm1 (admin), mgr1 (management), fin1 (finance), sales1 (sales). Suppliers Alpha Parts (supa), Beta Metals (supb), Gamma Tools (supc); customers Alpha Co, Beta Ltd; money accounts Main Cash, Bank A; every part at 14 percent. Section A orders: ORD-A1 (Alpha Co, MANUFACTURING, line ia1 1 x 5,000) with parts a_new NEW 1 x 300 of Beta Metals, a_can CANCELLED 1 x 400 of Alpha Parts (PO-A1-9 cancelled), a_rfp RFP_SENT 1 x 50 of Beta Metals, a_pend PENDING_OFFER 1 x 100 with no supplier, a_awd AWARDED 1 x 200 of Alpha Parts, a_buy 'bought bracket' RECEIVED 2 x 100 of Alpha Parts on PO-A1-1 (stock inA), a_stk own stock 'stock washer' 1 x 100 (stock inS 10); ORD-A2 (Beta Ltd, MANUFACTURING, line ia2 2 x 1,000): a2_new NEW 1 x 500 of Beta Metals, a2_buy 'ordered rod' ORDERED 1 x 150 of Beta Metals on PO-A2-1; ORD-A3 (Beta Ltd, WAITING_SUPPLIERS, TRADING line ia3 1 x 900): a3_rec 'received cable' RECEIVED 1 x 100 of Alpha Parts on PO-A3-1, a3_new NEW 1 x 60 of Beta Metals, a3_can CANCELLED 1 x 40 (PO-A3-9). Section B orders: ORD-B1 (Alpha Co, MANUFACTURING, line ib1 2 x 3,000): b1 'bought plate' RECEIVED 4 x 250 of Alpha Parts on PO-B1-1 (stock inB1 4, 4 reserved), unpaid; ORD-B2 (Beta Ltd, line ib2 1 x 2,000): b2 'bought shaft' RECEIVED 2 x 300 of Beta Metals on PO-B2-1 (stock inB2 2); ORD-B3 (Alpha Co, line ib3 1 x 1,500): b3 'bought gear' RECEIVED 3 x 100 of Gamma Tools on PO-B3-1 (stock inB3 3), paid 342 in full by supplier payment sp_b3; ORD-B4 (Beta Ltd, line ib4 1 x 800): b4 own stock 'stock spring' 4 x 50 (stock inB4 10, 4 reserved), no supplier, no PO. Hand figures before production: AP 2,337 = Alpha Parts 1,482 (228 + 114 + 1,140) + Beta Metals 855 (171 + 684) + Gamma Tools 0. Production is driven through the app as adm1 (POST /api/v1/orders/<id>/dispatch-action: register-manufacturing, finish-production, consume-factory-component, add-component, update-component). Each request is sent as the named user (x-user on the private copy; on a signed-in server, sign in as that user). Section P (round 1341 critical batch, v1.0001341 or later; private test server, seed variant p = the section O data plus: supplier Beta Metals; ORD-SP1..ORD-SP6 Internal Stock orders, part sp<k> 'p tube <k>' 5 x 100 at 14 % ORDERED on PO-SP<k>-1 (in transit, PO gross 570); ORD-SR1..ORD-SR4 Internal Stock orders, part sr<k> 'p rod <k>' 5 x 100 RECEIVED on PO-SR<k>-1 (stock row 5); ORD-PV1..ORD-PV12 Gamma Co MANUFACTURING orders, line 'line PV<n>' 4 x 1,000, no parts; older stored data written as v1.0001340 did: ORD-SO1 part so1 1 left + 4 allocated (PO-SO1-1, received 5) with ORD-PO1 entry po1e 4 taken from that received stock and used up (CONSUMED, no receipt of its own, no stockAllocMark), ORD-SO2 part so2 2 left + 3 allocated (PO-SO2-1) with ORD-PO2 entry po2e 3 allocated in transit, received on its own and used up; ORD-PZ1 (line 2 x 1,000), ORD-PZ2 (lines 2 x 1,000 and 1 x 500), ORD-PZ3 (withholding applies, 2 x 1,000), ORD-PZ4 (older: line stored with quantity 0, no alteration), ORD-PZ5 (older: line with no quantity); users adm1, mgr1, fin1, sales1, wh1, inv1, proc1 and more, plus sbx1 (sales, liveAccess false). Fixes: (1) ERP-INTRANSIT-AP-DOUBLE: units allocated from a stock part still in transit were owed twice (stock part + target order's own PO row: a PO of 570 showed 912; a paid PO then took a second payment for them); (2) ERP-ALLOC-G1: an entry taken from RECEIVED stock turned CONSUMED with the stock part's PO number when production used it and was owed again on the target order; also (found while testing, older) used units kept off a stock part by a cancel or rollback dropped out of its PO; (3) ERP-IT18-ZEROQTY: a line altered to 0 units counted as 1 unit; (4) ERP-PAY-ABC: a supplier payment of 'abc' was stored with amount null, other money routes read '12abc' as 12 and '1,000' as 1; (5) ERP-R36-UPLOADS: an identity without live access read live uploaded files. 'No variance' in a step = Beta Metals AP committed equals the supplier ledger committed, the AP payable equals the supplier statement current balance with nothing undated, and the finance position payables equal the AP total. Steps run in the order given on ONE server; each step names what it builds on. Runner: scripts/fb3710/apiP.mjs (run.sh section P). Allocate 3 of ORD-SP1 sp1 to ORD-PV1 (allocate-stock-component, adm1). Read the AP (rows of ORD-SP1 and ORD-PV1, Beta Metals), the supplier ledger, the statement, the finance position and the new entry.",
+    "success_symptom": "200; Beta Metals committed and ledger committed unchanged; AP rows ORD-SP1 228 (2 units) + ORD-PV1 342 (3 units, its own PO row) = 570 (before: 228 + 342 + 342 = 912); entry PROCUREMENT ORDERED on PO-SP1-1 with stockAllocMark.fromStock false; no variance.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "193",
+    "description": "[FB3941 section P: P1-2 PO paid in full before the allocation, then paid again] Pay 570 naming PO-SP2-1 (fin1). Allocate 3 of sp2 to ORD-PV2. Read the AP rows. Pay 342 naming PO-SP2-1 again; read the payment's allocations and the rows.",
+    "success_symptom": "First payment wholly on sp2. After the allocation: ORD-SP2 228 paid 228, ORD-PV2 342 paid 342, Beta Metals committed and payable unchanged. The second payment puts nothing on sp2 or the ORD-PV2 entry (before: it was taken onto the entry, a second payment of the same units). Rows unchanged; no variance.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "194",
+    "description": "[FB3942 section P: P1-3 partial payment, then receipts] Pay 300 naming PO-SP3-1. Allocate 3 of sp3 to ORD-PV3. Receive 3 on the ORD-PV3 entry and 2 on sp3 (receive-component, inv1). Read rows and the ledger delivered total.",
+    "success_symptom": "Rows ORD-SP3 228 paid 228, ORD-PV3 342 paid 72 (payable 270 = 570 - 300, once); the receipts leave the rows unchanged and add 570 delivered to the ledger once; no variance.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "195",
+    "description": "[FB3943 section P: P1-4 two allocations from one part, cancel and reopen] Allocate 2 of sp4 to ORD-PV4 and 2 to ORD-PV5. Reject ORD-PV4 (made-up cancel), then rollback-to-logged (made-up reopen). Read rows and sp4 after each.",
+    "success_symptom": "Rows ORD-SP4 114 + ORD-PV4 228 + ORD-PV5 228; after the cancel ORD-SP4 342 + ORD-PV5 228 (sp4 3 left, 2 allocated); after the reopen the same; Beta Metals committed unchanged throughout; no variance.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "196",
+    "description": "[FB3944 section P: P1-5 revert-po refused, rollback gives units back] Allocate 3 of sp5 to ORD-PV6. revert-po on the entry (proc1). Then rollback-to-logged of ORD-PV6.",
+    "success_symptom": "revert-po 400 and nothing moves (ORD-SP5 228 + ORD-PV6 342); after the rollback sp5 5 left, 0 allocated, row ORD-SP5 570, none on ORD-PV6; committed unchanged; no variance.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "197",
+    "description": "[FB3945 section P: P1-6 roles] Try allocating 1 of sp6 to ORD-PV7 as sales1 and wh1; read the AP; then allocate 1 as adm1. Read AP, ledger and statement as fin1, mgr1 and adm1; the statement as sales1.",
+    "success_symptom": "Beta Metals committed unchanged whatever the refused roles answer; ORD-SP6 + ORD-PV7 rows add up to 570; fin1, mgr1 and adm1 read the same; statement refused to sales1 (403).",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "198",
+    "description": "[FB3946 section P: P1-7 neighbours: allocation from received stock] Allocate 2 of ORD-SR1 sr1 (received) to ORD-PV8. Pay 570 naming PO-SR1-1. Read the entry and rows.",
+    "success_symptom": "Entry source STOCK, stockAllocMark.fromStock true, no AP row on ORD-PV8, ORD-SR1 570 (whole PO); the payment goes wholly on sr1, nothing unallocated; row 570 paid 570; no variance.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "199",
+    "description": "[FB3950 section P: P2-1 the reported case: received-stock units used by production] Allocate 4 of ORD-SR2 sr2 (received) to ORD-PV9; consume-factory-component 4 on the entry. Read the entry, rows, AP and ledger.",
+    "success_symptom": "Entry CONSUMED with PO-SR2-1 and stockAllocMark.fromStock true; PO-SR2-1 owed once on ORD-SR2 (570), no row on ORD-PV9 (before: a second row of 456); Beta Metals committed and ledger committed unchanged; no variance.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "200",
+    "description": "[FB3951 section P: P2-2 paid PO, then a payment naming the target order] Pay 570 naming PO-SR3-1. Allocate 4 of sr3 to ORD-PV10, consume 4. Pay 456 naming order ORD-PV10.",
+    "success_symptom": "Rows ORD-SR3 570 paid 570, none on ORD-PV10; the 456 payment puts nothing on ORD-PV10 (before: taken onto the consumed entry); rows unchanged; no variance.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "201",
+    "description": "[FB3952 section P: P2-3 partial consumption, then production completes] Allocate 4 of sr4 to ORD-PV11; consume 2 by hand; register-manufacturing 4 of the line.",
+    "success_symptom": "At each step ORD-SR4 570 once, no row on ORD-PV11; entry ends CONSUMED with fromStock true; no variance.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "202",
+    "description": "[FB3953 section P: P2-4 cancel and reopen after the consumption] Reject ORD-PV9 (after FB3950), read sr2 and rows; rollback-to-logged of ORD-PV9 (reopen), read rows.",
+    "success_symptom": "Used units do not return to ORD-SR2 (sr2 1 left, 0 allocated); PO-SR2-1 still owed in full once (570 on ORD-SR2, none on ORD-PV9; before: 114, the 4 used units dropped out of the PO); same after the reopen; committed unchanged; no variance.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "203",
+    "description": "[FB3954 section P: P2-5 older stored data] Read the AP rows of ORD-SO1, ORD-PO1, ORD-SO2 and ORD-PO2 and the stored entries po1e and po2e.",
+    "success_symptom": "ORD-SO1 570, nothing on ORD-PO1 (before: 570 + 456); ORD-SO2 228 + ORD-PO2 342 (an in-transit entry received on its own stays its own row); no stockAllocMark written onto the stored entries.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "204",
+    "description": "[FB3955 section P: P2-6 in-transit entry received on its own, then used] Consume 3 on the ORD-PV3 entry (received in FB3942). Read the entry and rows.",
+    "success_symptom": "Entry CONSUMED with fromStock false and still its own PO row: ORD-SP3 228 paid 228, ORD-PV3 342 paid 72; no variance.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "205",
+    "description": "[FB3956 section P: P2-7 used units kept off the base by a rollback] Consume the 2 units of the ORD-PV8 entry (FB3946), rollback-to-logged ORD-PV8. Read sr1 and rows. Pay 228 naming PO-SR1-1.",
+    "success_symptom": "sr1 3 left, 0 allocated; PO-SR1-1 whole and paid (ORD-SR1 570 paid 570, payable 0; before: 342 with 570 paid); the payment puts nothing on sr1; no variance.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "206",
+    "description": "[FB3960 section P: P3-1 the reported case: line altered to 0] Read receivable (AR byOrder committed), report totalPrice and finance position receivables of ORD-PZ1; alter-line-item-qty ipz1 to 0; read again and the line.",
+    "success_symptom": "Receivable 2,280 -> 0 (before: 1,140), report 2,000 -> 0 (before: 1,000), finance position receivables down 2,280; line keeps quantity 2 and alteredQty 0.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "207",
+    "description": "[FB3961 section P: P3-2 two lines, one at 0] Alter ORD-PZ2 line ipz2a to 0.",
+    "success_symptom": "Receivable 570 (only the 1 x 500 line + 14 %; before 1,710), report 500 (before 1,500).",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "208",
+    "description": "[FB3962 section P: P3-3 back to the original, then 1] Alter ORD-PZ1 ipz1 to 2, then to 1.",
+    "success_symptom": "At 2: alteredQty removed, receivable 2,280, report 2,000; at 1: 1,140 and 1,000.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "209",
+    "description": "[FB3963 section P: P3-4 withholding] Read ORD-PZ3 receivable and its withholding amount (wht-missing); alter ipz3 to 0; read again.",
+    "success_symptom": "Before: 2,260 and withholding 20; after: 0 and no withholding (before the fix 1,130 and 10).",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "210",
+    "description": "[FB3964 section P: P3-5 older data keeps its reading] Read receivable and report of ORD-PZ4 and ORD-PZ5.",
+    "success_symptom": "Each reads 1 unit: receivable 1,140, report 1,000, as in v1.0001340.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "211",
+    "description": "[FB3965 section P: P3-6 refusals and roles] Alter ORD-PZ2 ipz2b to -1, 0.5, 'abc' and 3; read the receivable as fin1, mgr1, adm1.",
+    "success_symptom": "All four refused (400), receivable 570 for every role.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "212",
+    "description": "[FB3970 section P: P4-1 the reported case: supplier payment 'abc'] Supplier payment of 'abc' (fin1). Count payments, cash / bank, payments with a non-number amount.",
+    "success_symptom": "400 with English and Arabic text; nothing stored; no stored payment with a non-number amount; cash / bank unchanged (before: 200 and amount null stored).",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "213",
+    "description": "[FB3971 section P: P4-2 looser values] Supplier payments of '12abc', '1,000', true, ['5'], {}, '', null, 'Infinity', '0x10', '-5', 0, -3, '5e2x'.",
+    "success_symptom": "Each refused (400); payment count unchanged.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "214",
+    "description": "[FB3972 section P: P4-3 values that are numbers] Supplier payments of '250', ' 99.5 ' and 120.",
+    "success_symptom": "Each 200, stored as numbers 250, 99.5, 120; cash / bank down 469.50.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "215",
+    "description": "[FB3973 section P: P4-4 customer advance] Gamma Co advance of 'abc', '12abc', '1,000', true, then '300'.",
+    "success_symptom": "The four refused (400, English and Arabic), wallet unchanged (before: '12abc' taken as 12, '1,000' as 1); '300' accepted, wallet +300.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "216",
+    "description": "[FB3974 section P: P4-5 refunds and wallet transfer] Supplier refund 'abc'; customer refund '5x'; wallet transfer 'abc'; customer refund '100'.",
+    "success_symptom": "The first three 400 with Arabic text (before: '5x' taken as 5); the refund of '100' 200.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "217",
+    "description": "[FB3975 section P: P4-6 roles and neighbours] Supplier payment 'abc' and 50 as sales1; '75' as mgr1; record-payment 'abc' on ORD-PZ2; ledger entry 'abc'.",
+    "success_symptom": "sales1 403 both; mgr1 200 (stored 75); record-payment and ledger entry 400 as before; exactly one new supplier payment.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "218",
+    "description": "[FB3980 section P: P5-1 the reported case: key without live access] Put made-up files under data/uploads (pod/p-live.pdf; sandbox/sales1, fin1, sbx1 own files). As adm1 create an API key for sales1 with allowLive false and one for fin1 with allowLive true. GET /uploads/pod/p-live.pdf with the sales1 key and as adm1.",
+    "success_symptom": "sales1 key: 403 UPLOAD_LIVE_ACCESS_REQUIRED (English and Arabic), file text not sent (before: 200 with the file); adm1 200.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "219",
+    "description": "[FB3981 section P: P5-2 own sandbox] With the sales1 key GET /uploads/pod/p-own.pdf and /uploads/sandbox/sales1/pod/p-own.pdf.",
+    "success_symptom": "Both 200 with the sales1 sandbox file.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "220",
+    "description": "[FB3982 section P: P5-3 other sandbox, baseline, missing file] With the sales1 key GET fin1's sandbox file, /uploads/sandbox/sales1/pod/p-live.pdf (baseline) and a missing file; the missing file as adm1.",
+    "success_symptom": "403, 403 (before: 200 each), 403 for the missing file (existence not shown); adm1 404.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "221",
+    "description": "[FB3983 section P: P5-4 user with liveAccess false] As sbx1 in its sandbox GET the live file and its own sandbox file by both paths.",
+    "success_symptom": "Live file 403 (before: 200); own file 200 by both paths.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "222",
+    "description": "[FB3984 section P: P5-5 live-access identities keep the baseline read] As fin1 in its sandbox GET the live file by its plain path and through sandbox/fin1, its own sandbox file; with fin1's allowLive key the live file.",
+    "success_symptom": "All 200 (sandbox copy-on-write baseline read unchanged).",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "223",
+    "description": "[FB3985 section P: P5-6 path guard unchanged] GET /uploads/pod%5C..%5C..%5Cdata%5Cdb.json and /uploads/pod/..%2f..%2fdata%2fdb.json with the sales1 key and as adm1.",
+    "success_symptom": "400 for every request (the path guard answers first).",
+    "points": 1,
+    "record": "status"
   }
 ]
