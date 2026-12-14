@@ -5004,6 +5004,7 @@ function dropLeftEntryEchoes(snapshot, order, db, user) {
         const so = (db.orders || []).find(o => o && o.id === c.allocatedFromStockOrderId);
         if (so && (Array.isArray(so.keptSupplierPos) ? so.keptSupplierPos : []).some(k => isPartObject(k) && k.keptFromEntryId === id && k.keptFromOrderId === oid)) return true;
         if ((db.supplierPayments || []).some(sp => sp && Array.isArray(sp.allocations) && sp.allocations.some(a => a && a.movedFromComponentId === id && a.movedFromOrderId === oid))) return true;
+        if ((Array.isArray(snapshot[ALLOC_LEFT_F]) ? snapshot[ALLOC_LEFT_F] : []).some(r => r && String(r.entryId) === String(id))) return true; // v1.0001344 (F4)
         return (Array.isArray(snapshot[ALLOC_HELD_CANCEL_F]) ? snapshot[ALLOC_HELD_CANCEL_F] : []).some(r => r && r.frozen === true && r.entryId === id);
     };
     const dropped = [];
@@ -7240,10 +7241,21 @@ function orphanDeliveredEntryRefusal(order, db) {
         errorAr: `مرفوض: الأمر ${ref} يحمل وحدات سلّمها المورد ومخصصة أثناء النقل من أمر مخزون تم حذفه (${ar}). هذا الأمر هو السجل الوحيد لهذا الدين للمورد، لذلك لا يمكن حذفه نهائيًا. لم يتغير شيء.`,
     };
 }
+// v1.0001344 (F4, money): every in-transit entry that leaves an order is noted on that order (server-owned ALLOC_LEFT_F: entry id, stock
+// order, time), so a stale copy that sends it back is recognised also when the entry left no other trace (no kept record, no moved money:
+// e.g. an undelivered entry removed after its stock order was cancelled, whose money went to the supplier wallet); see dropLeftEntryEchoes
+const ALLOC_LEFT_F = 'allocLeftEntries';
+function noteLeftEntry(holder, e) {
+    if (!holder || typeof holder !== 'object' || !compHasId(e)) return;
+    const l = Array.isArray(holder[ALLOC_LEFT_F]) ? holder[ALLOC_LEFT_F] : [];
+    if (l.some(r => r && String(r.entryId) === String(e.id))) return;
+    holder[ALLOC_LEFT_F] = l.concat([{ entryId: e.id, stockOrderId: e.allocatedFromStockOrderId === undefined ? null : e.allocatedFromStockOrderId, at: new Date().toISOString() }]);
+}
 // an in-transit entry leaves `holder` (rollback, remove-component, a save / line edit / line delete without it, hard delete): its money
 // follows its units (see above). Idempotent: a second call finds no money on the entry and the kept record already there.
 function entryLeavesOrder(db, holder, e, user, opts = {}) {
     if (!db || !holder || !isInTransitEntry(e) || !compHasId(e)) return;
+    noteLeftEntry(holder, e); // v1.0001344 (F4)
     const mine = [];
     (db.supplierPayments || []).forEach(sp => (sp && Array.isArray(sp.allocations) ? sp.allocations : []).forEach(a => { if (a && a.componentId === e.id && (!a.orderId || a.orderId === holder.id)) mine.push({ sp, a }); }));
     const t = liveOwedStockPartOf(db.orders || [], e);
@@ -7482,6 +7494,7 @@ const addToCollection = (col) => (req, res) => {
     if (col === 'orders') delete newItem.reopenHistory; // R36 round 2 (calc G5): server-owned (rollback-to-logged only)
     if (col === 'orders') delete newItem[ALLOC_USED_KEPT_F]; // v1.0001336 (ERP-1336-C1): server-owned record of used allocated units
     if (col === 'orders') delete newItem[ALLOC_HELD_CANCEL_F]; // v1.0001341 round 2 (ERP-1341-F2): server-owned record of held kept entries
+    if (col === 'orders') delete newItem[ALLOC_LEFT_F]; // v1.0001344 (F4): server-owned record of in-transit entries that left the order
     if (col === 'orders' && Array.isArray(newItem.items)) exemptFlagsKeepStored([], newItem.items); // Round 1324 (ERP-IDLESS-PO-PART): server-owned exemption fields
     const poDroppedC = (col === 'orders' && Array.isArray(newItem.items)) ? poFieldsKeepStored([], newItem.items) : 0; // Round 1325 round 3 (money): a new part gets no client PO number / PO group
     const rcvOutC = []; // Round 1326 round 2 (validator 1326 M1, CR1): a new order's parts get no client receivedQty / receipt status (RECEIVED, STOCKED)
@@ -7882,6 +7895,7 @@ const updateInCollection = (col) => (req, res) => {
     if (col === 'orders') { if (oldItem.reopenHistory !== undefined) updated.reopenHistory = oldItem.reopenHistory; else delete updated.reopenHistory; } // R36 round 2 (calc G5)
     if (col === 'orders') { if (oldItem[ALLOC_USED_KEPT_F] !== undefined) updated[ALLOC_USED_KEPT_F] = JSON.parse(JSON.stringify(oldItem[ALLOC_USED_KEPT_F])); else delete updated[ALLOC_USED_KEPT_F]; } // v1.0001336 (ERP-1336-C1)
     if (col === 'orders') { if (oldItem[ALLOC_HELD_CANCEL_F] !== undefined) updated[ALLOC_HELD_CANCEL_F] = JSON.parse(JSON.stringify(oldItem[ALLOC_HELD_CANCEL_F])); else delete updated[ALLOC_HELD_CANCEL_F]; } // v1.0001341 round 2 (ERP-1341-F2)
+    if (col === 'orders') { if (oldItem[ALLOC_LEFT_F] !== undefined) updated[ALLOC_LEFT_F] = JSON.parse(JSON.stringify(oldItem[ALLOC_LEFT_F])); else delete updated[ALLOC_LEFT_F]; } // v1.0001344 (F4)
     if (col === 'orders' && req.body.orderDate !== undefined && req.body.orderDate !== null && req.body.orderDate !== '' && isNaN(new Date(req.body.orderDate).getTime())) {
         return res.status(400).json({ error: 'Invalid orderDate.' });
     }
