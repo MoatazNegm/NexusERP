@@ -8537,6 +8537,13 @@ const ledgerAuditOnUpdate = (oldItem, updated, body, user) => {
     if (logs.length) updated.logs = logs; else delete updated.logs;
     return updated;
 };
+// v1.0001341 (ERP-PAY-ABC, stored data): ONE reading of a money amount sent to the money entry routes (supplier payment, supplier refund,
+// customer advance, customer refund, wallet transfer): a number, or text that is a plain decimal number (spaces around allowed, e.g. "250"
+// or "12.50"); anything else (text such as "abc" or "12abc", "1,000", true, a list, an object, Infinity) reads NaN and the route refuses
+// it with nothing written. Before: a supplier payment of "abc" passed (!"abc" and "abc" <= 0 are both false) and stored amount null
+// (JSON of NaN); parseFloat on the other routes took "12abc" as 12 and "1,000" as 1. Every number the screens send reads exactly as before.
+const moneyAmountIn = (v) => (typeof v === 'number') ? v : ((typeof v === 'string' && /^\s*\+?(\d+(\.\d*)?|\.\d+)\s*$/.test(v)) ? Number(v) : NaN);
+const moneyAmountRefusal = (v, en) => ({ error: en, errorAr: `مرفوض: يجب أن يكون المبلغ رقماً أكبر من صفر (المرسل ${v === undefined ? 'لا شيء' : String(JSON.stringify(v)).slice(0, 40)}). لم يُحفظ شيء.`, sent: v === undefined ? null : String(JSON.stringify(v)).slice(0, 40) });
 app.post('/api/v1/customers/:id/wallet-transfer', (req, res) => {
     const gateW = customerMoneyGate(req, 'a customer wallet transfer');
     if (gateW) return res.status(403).json({ error: gateW });
@@ -8544,8 +8551,8 @@ app.post('/api/v1/customers/:id/wallet-transfer', (req, res) => {
         const db = getDb(req);
         const user = req.headers['x-user'] || 'System';
         const { from, to, amount, memo } = req.body || {};
-        const amt = Math.round((parseFloat(amount) + Number.EPSILON) * 100) / 100;
-        if (!amt || isNaN(amt) || amt <= 0) return res.status(400).json({ error: "Positive transfer amount is required" });
+        const amt = Math.round((moneyAmountIn(amount) + Number.EPSILON) * 100) / 100; // v1.0001341 (ERP-PAY-ABC): was parseFloat ("12abc" read 12)
+        if (!amt || isNaN(amt) || amt <= 0) return res.status(400).json(moneyAmountRefusal(amount, "Positive transfer amount is required"));
         if (!from || !to || !from.type || !to.type) return res.status(400).json({ error: "from and to accounts {type: SELF|PROJECT|ORDER, ref} are required" });
         const customer = (db.customers || []).find(c => c.id === req.params.id || c.name === req.params.id);
         if (!customer) return res.status(404).json({ error: "Customer not found" });
@@ -8651,9 +8658,9 @@ app.post('/api/v1/customers/:id/advance-payment', (req, res) => {
         const user = req.headers['x-user'] || 'System';
         const { id } = req.params;
         const { amount, memo, date, projectName, orderId: targetOrderId } = req.body;
-        const numAmt = parseFloat(amount);
+        const numAmt = moneyAmountIn(amount); // v1.0001341 (ERP-PAY-ABC): was parseFloat ("12abc" read 12, "1,000" read 1)
         if (!numAmt || isNaN(numAmt) || numAmt <= 0) {
-            return res.status(400).json({ error: "Positive payment amount is required" });
+            return res.status(400).json(moneyAmountRefusal(amount, "Positive payment amount is required"));
         }
         const customer = (db.customers || []).find(c => c.id === id || c.name === id);
         if (!customer) return res.status(404).json({ error: "Customer not found" });
@@ -8710,8 +8717,8 @@ app.post('/api/v1/customers/:id/refund', (req, res) => {
         const db = getDb(req);
         const user = req.headers['x-user'] || 'System';
         const { amount, memo, orderId } = req.body || {};
-        const amt = Math.round((parseFloat(amount) + Number.EPSILON) * 100) / 100;
-        if (!amt || isNaN(amt) || amt <= 0) return res.status(400).json({ error: "Positive refund amount is required" });
+        const amt = Math.round((moneyAmountIn(amount) + Number.EPSILON) * 100) / 100; // v1.0001341 (ERP-PAY-ABC): was parseFloat
+        if (!amt || isNaN(amt) || amt <= 0) return res.status(400).json(moneyAmountRefusal(amount, "Positive refund amount is required"));
         const customer = (db.customers || []).find(c => c.id === req.params.id || c.name === req.params.id);
         if (!customer) return res.status(404).json({ error: "Customer not found" });
         const maCr = maPick(db, (req.body || {}).moneyAccount); if (maCr && maCr.error) return res.status(400).json(maCr.body); // R36 B3
@@ -8750,8 +8757,8 @@ app.post('/api/v1/supplierRefunds', (req, res) => {
         const db = getDb(req);
         const user = req.headers['x-user'] || 'System';
         const { supplierId, amount, memo, date, orderId, poNumber } = req.body || {};
-        const amt = Math.round((parseFloat(amount) + Number.EPSILON) * 100) / 100;
-        if (!supplierId || !amt || isNaN(amt) || amt <= 0) return res.status(400).json({ error: "supplierId and a positive amount are required" });
+        const amt = Math.round((moneyAmountIn(amount) + Number.EPSILON) * 100) / 100; // v1.0001341 (ERP-PAY-ABC): was parseFloat
+        if (!supplierId || !amt || isNaN(amt) || amt <= 0) return res.status(400).json(moneyAmountRefusal(amount, "supplierId and a positive amount are required"));
         const supplier = (db.suppliers || []).find(s => s.id === supplierId);
         if (!supplier) return res.status(404).json({ error: "Supplier not found" });
         const maSr = maPick(db, (req.body || {}).moneyAccount); if (maSr && maSr.error) return res.status(400).json(maSr.body); // R36 B3
@@ -17500,9 +17507,11 @@ app.post('/api/v1/supplierPayments', (req, res) => {
         { const r = req.roles || []; const nr = noRoleRefusal(req, r); if (nr) return res.status(403).json({ error: nr }); if (r.length && !r.some(x => ['admin','management','finance'].includes(x))) return res.status(403).json({ error: 'refused: wrong role: payments are finance' }); } // ERP-LIVE-ROLES-EMPTY: roles filled for live sessions; no role = refused
         const db = getDb(req);
         const user = req.headers['x-user'] || 'System';
-        const { supplierId, amount, memo, date, receiptFile, orderId, poNumber } = req.body;
-        if (!supplierId || !amount || amount <= 0) {
-            return res.status(400).json({ error: "supplierId and a positive amount are required" });
+        const { supplierId, memo, date, receiptFile, orderId, poNumber } = req.body;
+        // v1.0001341 (ERP-PAY-ABC, stored data): the amount is read once (moneyAmountIn): "abc" passed the old test and stored amount null
+        const amount = moneyAmountIn(req.body.amount);
+        if (!supplierId || !Number.isFinite(amount) || !(amount > 0)) {
+            return res.status(400).json(moneyAmountRefusal(req.body.amount, "supplierId and a positive amount are required"));
         }
 
         const supplier = (db.suppliers || []).find(s => s.id === supplierId);
