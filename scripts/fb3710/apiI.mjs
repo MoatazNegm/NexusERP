@@ -134,14 +134,15 @@ const USED = 'were already used by production';
     a.st.every(s => s === 200) && s0[0] === 0 && w1.s === 403 && w2.s === 403 && same(s0, s1) && same(p0, p1) && st1 === 'MANUFACTURING' && r.s === 200 && s2[0] === 0 && r2.s === 200 && s3[0] === 0,
     { a, s0, w1: brief(w1), w2: brief(w2), s1, p0, p1, st1, r: brief(r), s2, r2: brief(r2), s3 });
 }
-// I9 (C3 unchanged): the admin hard delete stays a full revert: mgr1 hard delete of ORD-V5 refused 403; adm1 hard delete: the 4 used rods
-// ORD-V5 kept off ORD-S3 (line delete in I3) come back (ORD-S3 0 -> 4; ORD-V12's used rod stays off); stock row inV3 unchanged
+// I9 (C3, supervisor decision 2026-12-14 for v1.0001345 round 2): on the admin hard delete the units production used stay used:
+// mgr1 hard delete of ORD-V5 refused 403; adm1 hard delete: the 4 used rods ORD-V5 kept off ORD-S3 (line delete in I3) stay off
+// (ORD-S3 stays 0, DEPLETED; ORD-V12's used rod stays off too); stock row inV3 unchanged
 {
   const s0 = await sp(3); const i0 = await inv('inV3');
   const m = await act('ov5', 'hard-delete-order', {}, 'mgr1'); const s1 = await sp(3);
   const r = await act('ov5', 'hard-delete-order', {}); const s2 = await sp(3); const i2 = await inv('inV3'); const gone = !(await order('ov5'));
-  check('FB3798', 'I9 admin hard delete stays a full revert: mgr1 refused 403 (ORD-S3 unchanged); adm1 hard delete of ORD-V5: 200, order gone, its 4 used rods come back to ORD-S3 (0 -> 4, base 4), ORD-V12 used rod stays off; stock row inV3 unchanged',
-    s0[0] === 0 && m.s === 403 && same(s0, s1) && r.s === 200 && gone && s2[0] === 4 && s2[1] === 4 && same(i0, i2), { s0, m: brief(m), s1, r: brief(r), gone, s2, i0, i2 });
+  check('FB3798', 'I9 admin hard delete keeps used units used: mgr1 refused 403 (ORD-S3 unchanged); adm1 hard delete of ORD-V5: 200, order gone, its 4 used rods stay off ORD-S3 (stays 0, base 0, DEPLETED), ORD-V12 used rod stays off; stock row inV3 unchanged',
+    s0[0] === 0 && m.s === 403 && same(s0, s1) && r.s === 200 && gone && same(s0, s2) && s2[0] === 0 && s2[1] === 0 && s2[2] === 'DEPLETED' && same(i0, i2), { s0, m: brief(m), s1, r: brief(r), gone, s2, i0, i2 });
 }
 
 // ---------------- C2 ----------------
