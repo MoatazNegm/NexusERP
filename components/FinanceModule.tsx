@@ -11,7 +11,7 @@ import { isTakenFromStockEntry, ownRowAllocIndex, heldAwayQty, poReleasedQty } f
 // part (own stock, entries taken from stock, parts never released) reads quantity exactly as before.
 const costQtyOf = (c: any) => numOf(c && c.quantity) + poReleasedQty(c);
 import { computeCashBank, directPaymentIds, isDirectRecord } from '../shared/cashBank';
-import { computeReceivables, computePayables, orderPaidInAP, orderPaidInLE, orderWhtAmountAP, orderFxAP, keptDeliveredPoCostByOrder, compTaxPctAP, taxPctLabel } from '../shared/arap';
+import { computeReceivables, computePayables, orderPaidInAP, orderPaidInLE, orderWhtAmountAP, orderFxAP, keptDeliveredPoCostByOrder, compTaxPctAP, taxPctLabel, supplierAllocViewAP, viewAllocationsOfAP } from '../shared/arap';
 import { countsAsReportCost } from '../shared/reportCost'; // ERP-FIN-AWARD-AP (v1.0001330): ruling 6, a part not bought is no cost
 import { paymentLE, orderPaymentsLE, isRealizedSale, ownLinesAreSales, isInternalStockOrder, isRenamedStockOrder } from '../shared/orderMoney';
 import { STATUS_CONFIG, getDynamicOrderStatusStyle } from '../constants';
@@ -975,7 +975,8 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
     const totalSupplierAP = apAll.total;
     // supplier general wallets = unallocated supplier advances (payments naming no PO, excess, opening advances; refunds lower them)
     const legacySupplierOpenings = entries.filter(e => e.type === 'OPENING' && String(e.accountKey || '').startsWith('SUP_GEN:') && !e.supplierPaymentId).reduce((s, e) => s + (Number(e.amount) || 0), 0);
-    const supplierWallets = (supplierPayments || []).reduce((s: number, p: any) => s + (Number(p.unallocatedAdvance) || 0), 0) + legacySupplierOpenings;
+    // v1.0001341 round 2 (ERP-1341-F1): + supplier money beyond what its PO owes (shared/arap.js supplierAllocViewAP), as Account Status shows it
+    const supplierWallets = (supplierPayments || []).reduce((s: number, p: any) => s + (Number(p.unallocatedAdvance) || 0), 0) + legacySupplierOpenings + (Number((apAll as any).stockPoExcess?.total) || 0);
 
     // Total Supplier Committed Gross Cost across all orders (display only)
     let totalSupplierCommitted = 0;
@@ -2948,6 +2949,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
 
   // Master aggregation of Supplier Purchase Orders across all active customer orders
   const supplierPOsList = useMemo(() => {
+    const allocView = supplierAllocViewAP((orders || []) as any[], (supplierPayments || []) as any[]); // v1.0001341 round 2 (ERP-1341-F1)
     const posMap = new Map<string, {
       id: string;
       orderId: string;
@@ -3085,7 +3087,9 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
       }
 
       // 2. Payments & Allocations
-      const compIds = new Set(po.components.map(c => c.id));
+      // v1.0001341 round 2 (ERP-1341-F1): the payments' allocations as they count (shared/arap.js supplierAllocViewAP, as the AP and the
+      // supplier ledger read them: money on an entry taken from stock counts on its stock part, a paid stock PO covers its in-transit entries)
+      const compIds = new Set(po.components.map(c => String(c.id)));
       let paid = 0;
       const matchedPayments: any[] = [];
 
@@ -3094,8 +3098,9 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
         if (!matchesSupplier) return;
 
         let allocSum = 0;
-        (sp.allocations || []).forEach(a => {
-          if (compIds.has(a.componentId)) {
+        const spAllocs = viewAllocationsOfAP(allocView, sp);
+        spAllocs.forEach((a: any) => {
+          if (compIds.has(String(a.componentId))) {
             allocSum += numOf(a.amount); // odd-tax fix: added as a number, never joined as text
           }
         });
@@ -3104,7 +3109,8 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
           paid += allocSum;
           matchedPayments.push({
             ...sp,
-            allocatedToThisPo: allocSum
+            allocatedToThisPo: allocSum,
+            viewAllocations: spAllocs
           });
         } else if ((!sp.allocations || sp.allocations.length === 0) && sp.orderId === po.orderId && (sp.poNumber === po.poNumber || po.poNumber === 'N/A')) {
           paid += numOf(sp.amount); // odd-tax fix
@@ -3128,8 +3134,8 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
       po.components.forEach((c: any) => {
         let compPaid = 0;
         (matchedPayments || []).forEach(sp => {
-          (sp.allocations || []).forEach((a: any) => {
-            if (a.componentId === c.id) compPaid += numOf(a.amount); // odd-tax fix
+          (sp.viewAllocations || sp.allocations || []).forEach((a: any) => { // v1.0001341 round 2: as they count
+            if (String(a.componentId) === String(c.id)) compPaid += numOf(a.amount); // odd-tax fix
           });
         });
         if (compPaid === 0 && po.components.length === 1) {

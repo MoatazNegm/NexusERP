@@ -65,7 +65,7 @@ import { settingsSecretsWrapJson, prepareSettingsSave } from './shared/settingsS
 import { UNASSIGNED_MONEY_ACCOUNT, UNASSIGNED_LABEL, moneyAccountsOf, findMoneyAccount, isMoneyAccountLabel, moneyAccountMovements, computeTreasuryReport, lowestBalanceFrom } from './shared/moneyAccounts.js'; // R36 B3
 import { countsAsReportCost, isUnboughtComponent } from './shared/reportCost.js';
 import { orderCustomerKey, orderRefKey, duplicateOrderOf, whitespaceDuplicateOrderOf, duplicateOrderRefusal, CUSTOMER_REQUIRED, CUSTOMER_REQUIRED_AR, orderCustomerMissing } from './shared/orderInput.js'; // R38 B9
-import { computeReceivables, computePayables, orderPaidInLE, orderReceivableLE, closedContractCoverage, orderCommitmentGrossAP, orderWhtAmountAP, orderFxAP, figAP, compTaxPctAP, taxPctOrDefault, isSupplierPoPartAP, isOwnSupplierPoRowAP, apPoQtyAP, apOwnRowIndexAP, carryStockPoPaidAP } from './shared/arap.js'; // v1.0001341: own PO rows + PO quantity once
+import { computeReceivables, computePayables, orderPaidInLE, orderReceivableLE, closedContractCoverage, orderCommitmentGrossAP, orderWhtAmountAP, orderFxAP, figAP, compTaxPctAP, taxPctOrDefault, isSupplierPoPartAP, isOwnSupplierPoRowAP, apPoQtyAP, apOwnRowIndexAP, supplierAllocViewAP, viewAllocationsOfAP } from './shared/arap.js'; // v1.0001341: own PO rows + PO quantity once
 import { isInternalStockOrder, isInternalStockMoneyOrder, isRenamedStockOrder, orderPaymentsLE, isRealizedSale, ownLinesAreSales, paymentLE, blanketRootOf, callOffsOfBlanket, trimRef, resolveBlanketLink, blanketLinkRefusal, blanketLinkMap, isRejectedStatus, sameCustomerName } from './shared/orderMoney.js';
 import { S3Client, ListBucketsCommand, CreateBucketCommand, PutObjectCommand } from '@aws-sdk/client-s3';
 
@@ -10000,7 +10000,7 @@ const computeFinanceAccounts = (db, opts = {}) => {
         // the unallocated advances (allocation, auto-cover of later POs, refunds use it). Legacy opening entries without a stored record still add.
         const adv = sps.filter(p => p.supplierId === s.id).reduce((t, p) => t + (Number(p.unallocatedAdvance) || 0), 0);
         const legacyOpen = ledger.filter(l => l && l.type === 'OPENING' && l.accountKey === `SUP_GEN:${s.id}` && !l.supplierPaymentId).reduce((t, l) => t + (Number(l.amount) || 0), 0);
-        push({ key: `SUP_GEN:${s.id}`, group: 'supplier', kind: 'asset', walletType: 'supplier_general', supplierId: s.id, supplierName: s.name, label: `${s.name} / General wallet`, labelAr: `${s.name} / المحفظة العامة`, balance: adv + legacyOpen });
+        push({ key: `SUP_GEN:${s.id}`, group: 'supplier', kind: 'asset', walletType: 'supplier_general', supplierId: s.id, supplierName: s.name, label: `${s.name} / General wallet`, labelAr: `${s.name} / المحفظة العامة`, balance: adv + legacyOpen + (Number((ap.stockPoExcess && ap.stockPoExcess.bySupplier || {})[s.id]) || 0) }); // v1.0001341 round 2 (ERP-1341-F1): + supplier money beyond what its PO owes (shared/arap.js supplierAllocViewAP)
         const apRow = ap.bySupplier.find(r => r.supplierId === s.id);
         push({ key: `AP:${s.id}`, group: 'supplier', kind: 'liability', walletType: 'ap', supplierId: s.id, supplierName: s.name, label: `${s.name} / Accounts payable`, labelAr: `${s.name} / ذمم دائنة`, balance: apRow ? apRow.payable : 0 });
     });
@@ -10633,6 +10633,16 @@ const computeAccountMovements = (db) => {
         else add(k, sp.date, own, sp.isOpening ? 'OPENING' : 'SUPPLIER_ADVANCE', sp.memo || `Supplier advance ${sp.supplierName || ''}`, sp.id);
         movesOf(sp).forEach(m => add(k, m.date, Number(m.du), Number(m.du) < 0 ? 'SUPPLIER_ALLOCATION' : 'SUPPLIER_RELEASE', `${Number(m.du) < 0 ? 'Allocated to' : 'Released from'} PO ${m.orderNumber || ''} - supplier payment ${sp.supplierName || ''}`, sp.id));
     });
+    // v1.0001341 round 2 (ERP-1341-F1): supplier money beyond what its PO owes (shared/arap.js supplierAllocViewAP step 3) is a supplier
+    // general wallet item on the date of the payment it came from (the same figure Account Status adds to the balance)
+    {
+        const spById = new Map(sps.filter(Boolean).map(sp => [sp.id, sp]));
+        (computePayables(db).stockPoExcess.rows || []).forEach(x => {
+            const sp = spById.get(x.paymentId);
+            if (!sp || !x.supplierId) return;
+            add(`SUP_GEN:${x.supplierId}`, sp.date, Number(x.amount) || 0, 'SUPPLIER_ADVANCE', `Supplier payment ${sp.supplierName || ''}: part beyond what its PO owes (supplier general wallet)`, sp.id);
+        });
+    }
     if (asoHeld.length) {
         const balOf = new Map(computeFinanceAccounts(db).accounts.filter(a => a && a.group === 'customer' && accStIncluded(a)).map(a => [a.key, { b: Number(a.balance) || 0, c: a.customerName }]));
         const byCust = new Map();
@@ -11213,6 +11223,7 @@ const computeStatement = (db, kind, id, from, to, tzMin) => {
         current = row ? r2w(row.payable) : 0;
         const compIds = new Set();
         const stmtOwnRows = apOwnRowIndexAP(orders); // v1.0001341 (ERP-INTRANSIT-AP-DOUBLE)
+        let stmtView = null, stmtCompIdsS = null; // v1.0001341 round 2 (ERP-1341-F1): built once the PO rows are known
         orders.forEach(o => {
             if (!o) return;
             const rejected = o.status === OrderStatus.REJECTED;
@@ -11232,7 +11243,9 @@ const computeStatement = (db, kind, id, from, to, tzMin) => {
         sps.forEach(sp => {
             if (!sp || sp.supplierId !== sup.id) return;
             const moves = (Array.isArray(sp.allocationMoves) ? sp.allocationMoves : []).filter(m => m && Number.isFinite(Number(m.du)) && compIds.has(m.componentId));
-            const cur = (sp.allocations || []).filter(a => a && compIds.has(a.componentId));
+            // v1.0001341 round 2 (ERP-1341-F1): the payment's allocations as they count (shared/arap.js supplierAllocViewAP), as in the AP
+            if (!stmtView) { stmtView = supplierAllocViewAP(orders, sps.filter(x => x && x.supplierId === sup.id), stmtOwnRows); stmtCompIdsS = new Set(Array.from(compIds).map(String)); }
+            const cur = viewAllocationsOfAP(stmtView, sp).filter(a => a && stmtCompIdsS.has(String(a.componentId)));
             const atPay = cur.reduce((t, a) => t + (Number(a.amount) || 0), 0) + moves.reduce((t, m) => t + Number(m.du), 0);
             const label = sp.isRefund ? 'Supplier refund' : sp.isOpening ? 'Opening supplier advance' : 'Supplier payment';
             add(sp.date, -atPay, `${label} ${r2w(Math.abs(Number(sp.amount) || 0)).toFixed(2)}${sp.memo ? ' - ' + sp.memo : ''} (allocated to its POs)`, sp.id, { kind: 'PAYMENT' });
@@ -17541,9 +17554,8 @@ app.get('/api/v1/supplierPayments', (req, res) => {
 // (oldest first inside it); a payment that names none stays an unallocated advance (supplier general wallet) until finance uses the Allocate action. No automatic allocation elsewhere.
 const NOT_COMMITTED_STATUSES = ['CANCELLED', 'NEW', 'PENDING_OFFER', 'RFP_SENT', 'AWARDED'];
 const allocatedPerComponent = (db, supplierId) => {
-    const alloc = {};
-    (db.supplierPayments || []).filter(sp => sp.supplierId === supplierId).forEach(sp => (sp.allocations || []).forEach(a => { alloc[a.componentId] = (alloc[a.componentId] || 0) + (Number(a.amount) || 0); }));
-    return carryStockPoPaidAP(db.orders || [], alloc); // v1.0001341 (ERP-INTRANSIT-AP-DOUBLE): money on a paid stock PO covers its in-transit entries (no second payment)
+    // v1.0001341 round 2 (ERP-1341-F1): the stored allocations as they count (shared/arap.js supplierAllocViewAP), per component
+    return supplierAllocViewAP(db.orders || [], (db.supplierPayments || []).filter(sp => sp && sp.supplierId === supplierId)).perComp; // v1.0001341 (ERP-INTRANSIT-AP-DOUBLE): money on a paid stock PO covers its in-transit entries (no second payment)
 };
 // ERP-ALLOC-DUPBLOCK (coder alloc4): the quantity a payment may cover on a supplier PO component. A stock part that was allocated
 // from keeps its whole PO: the quantity left plus the units allocated away as received stock (heldAwayQty, shared/allocHeld.js), the
@@ -17753,17 +17765,10 @@ app.get('/api/v1/supplier-ledger/:supplierId', (req, res) => {
 
         // Calculate already-allocated amounts per component
         const allocatedPerComponent = {};
-        (db.supplierPayments || []).forEach(payment => {
-            const matchesSupplier = isAll || selectedIds.includes(payment.supplierId);
-            if (matchesSupplier) {
-                (payment.allocations || []).forEach(alloc => {
-                    allocatedPerComponent[alloc.componentId] = (allocatedPerComponent[alloc.componentId] || 0) + figAP(alloc.amount); // odd-tax fix: never joined as text
-                });
-            }
-        });
+        // v1.0001341 round 2 (ERP-1341-F1): the stored allocations as they count (shared/arap.js supplierAllocViewAP: money on an entry taken
+        // from stock counts on its stock part, a paid stock PO covers its in-transit entries, money beyond what is owed is supplier general wallet)
+        Object.assign(allocatedPerComponent, supplierAllocViewAP(db.orders || [], (db.supplierPayments || []).filter(p => p && (isAll || selectedIds.includes(p.supplierId))), ledgerOwnRows).perComp);
 
-        // v1.0001341 (ERP-INTRANSIT-AP-DOUBLE): money on a paid stock PO covers its in-transit entries (as the AP and the payment PO list read it)
-        { const carried = carryStockPoPaidAP(db.orders || [], allocatedPerComponent, ledgerOwnRows); Object.keys(allocatedPerComponent).forEach(k => delete allocatedPerComponent[k]); Object.assign(allocatedPerComponent, carried); }
         // Enrich components with allocated amounts
         components.forEach(c => {
             c.allocatedPayments = allocatedPerComponent[c.componentId] || 0;

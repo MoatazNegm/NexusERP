@@ -37,7 +37,19 @@ export const isTakenFromStockEntry = (c) => {
 const countsAsOwnPoRow = (c) => isObj(c) && Boolean(c.allocatedFromStockOrderId) && Boolean(c.allocatedFromStockCompId) &&
     (c.source === 'PROCUREMENT' || (c.source === 'CONSUMED' && c.poNumber)) && !isTakenFromStockEntry(c) &&
     !NOT_COMMITTED.includes(String(c.status || '').toUpperCase());
-export const isOwnPoRowEntry = countsAsOwnPoRow; // v1.0001341: read by shared/arap.js carryStockPoPaidAP
+export const isOwnPoRowEntry = countsAsOwnPoRow; // v1.0001341: read by shared/arap.js supplierAllocViewAP
+// v1.0001341 round 2 (ERP-1341-F2): ids of the in-transit entries a cancel kept as delivered POs and holds off their stock part
+// (server.js holdKeptAllocEntriesOnCancel, order record allocHeldOnCancel; net units above 0). Such an entry stays its own PO row on the
+// cancelled (or reopened: keptSupplierPos) order.
+const ALLOC_HELD_CANCEL = 'allocHeldOnCancel'; // = ALLOC_HELD_CANCEL_F in server.js
+export const heldOnCancelIds = (order) => {
+    const net = new Map();
+    (isObj(order) && Array.isArray(order[ALLOC_HELD_CANCEL]) ? order[ALLOC_HELD_CANCEL] : []).forEach(r => {
+        if (!isObj(r) || r.entryId === undefined || r.entryId === null || r.entryId === '') return;
+        const k = String(r.entryId); net.set(k, Number(((net.get(k) || 0) + num(r.qty)).toFixed(3)));
+    });
+    return new Set(Array.from(net.entries()).filter(([, q]) => q > 0).map(([k]) => k));
+};
 
 // v1.0001334 (ERP-MFG-RELEASE-PO-AP-DROP, money): units of a supplier PO part that production did not use and that the factory released
 // to free stock (register-manufacturing with confirmRelease). The release lowers the part's quantity to what was consumed (stock and
