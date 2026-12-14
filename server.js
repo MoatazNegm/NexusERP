@@ -17774,6 +17774,7 @@ app.get('/api/v1/supplier-ledger/:supplierId', (req, res) => {
                     // ERP-AP-CONSUMED-UNKNOWN (v1.0001333): own stock used by production (CONSUMED, no PO) is no supplier PO ('Unknown' rows before)
                     // v1.0001341 (ERP-ALLOC-G1): an entry taken from received stock is no PO row of its own, also once production used it up
                     // v1.0001341 round 3 (ERP-1341-R3): an older used-up stock part reads DEPLETED (shared/allocHeld.js partStatusAP), here and in its row
+                    // v1.0001342 (ERP-AP-CARD-UNKNOWN): an outsourcing part with no supplier is no supplier PO (isOwnSupplierPoRowAP); before, 'All suppliers' listed it as 'Unknown'
                     const ledgerStatus = partStatusAP(ledgerOwnRows, order, comp);
                     if (matchesSupplier && isOwnSupplierPoRowAP(comp) &&
                         !['CANCELLED', 'NEW', 'PENDING_OFFER', 'RFP_SENT', 'AWARDED'].includes(ledgerStatus)) {
@@ -17795,7 +17796,7 @@ app.get('/api/v1/supplier-ledger/:supplierId', (req, res) => {
                         components.push({
                             componentId: comp.id,
                             supplierId: comp.supplierId,
-                            supplierName: (db.suppliers || []).find(s => s.id === comp.supplierId)?.name || 'Unknown',
+                            supplierName: (db.suppliers || []).find(s => s.id === comp.supplierId)?.name || (typeof comp.supplierName === 'string' && comp.supplierName.trim()) || 'Unknown', // v1.0001342 (ERP-AP-CARD-UNKNOWN): a deleted supplier record shows the stored name, as /api/v1/ap
                             orderId: order.id,
                             orderNumber: order.internalOrderNumber,
                             description: comp.description,
