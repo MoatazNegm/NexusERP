@@ -290,7 +290,7 @@ export const OrderDetailsModal: React.FC<OrderDetailsModalProps> = ({ order: ini
     line(`Order date: ${order.orderDate || '-'}`);
     y += 3;
     line('Line items', 12);
-    lineList.forEach((it: any, i: number) => line(`${i + 1}. ${String(plainText(it.description) || plainText(it.name) || plainText(it.itemName) || 'Item').slice(0, 60)}  qty ${it.quantity ?? ''}  price ${it.unitPrice ?? it.price ?? ''}`));
+    lineList.forEach((it: any, i: number) => line(`${i + 1}. ${String(plainText(it.description) || plainText(it.name) || plainText(it.itemName) || 'Item').slice(0, 60)}  qty ${getItemEffectiveQty(it)}  price ${numOf(it.pricePerUnit).toLocaleString('en-US')}`)); // the same line figures as the window and the invoice (lowered quantity, pricePerUnit)
     y += 3;
     line('History', 12);
     orderLogList.forEach((l: any) => line(`${plainText(l.timestamp).slice(0, 19)}  ${plainText(l.user)}  ${plainText(l.message).slice(0, 70)}`));
