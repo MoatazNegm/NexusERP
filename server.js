@@ -4985,6 +4985,37 @@ const logPartsLeftUnmanufactured = (order, parts) => {
     if (!order.logs.some(l => l && l.message === msg)) order.logs.push(createAuditLog(msg, order.status, 'System'));
 };
 
+// v1.0001343 round 2 (C3, money): an in-transit allocation entry that left this order (rollback, remove-component, a save / line edit /
+// line delete without it) took its money and delivered units with it: to the live stock part its units went back to, or to the kept
+// record on its stock order (keptFromEntryId), or the order holds a frozen record for it (takeEntryOffFrozenPart). A stale copy of the
+// order (a screen opened before that change) sent it back with the same id; the source link was stripped (allocSourceSanitizeOrder) and it
+// was stored as a plain part of 136.80 with nothing paid on it, next to the kept record of the same units (debt doubled). Such a part,
+// carrying its old stock link and an id the stored order no longer holds, is left out of the write (the order log says so); every other
+// part, a new part included, is written as before.
+function dropLeftEntryEchoes(snapshot, order, db, user) {
+    if (!snapshot || !order || !db || !Array.isArray(order.items)) return;
+    const stored = new Set();
+    (Array.isArray(snapshot.items) ? snapshot.items : []).forEach(it => (compIsObj(it) ? partListOf(it) : []).forEach(c => { if (compHasId(c)) stored.add(String(c.id)); }));
+    (Array.isArray(snapshot.keptSupplierPos) ? snapshot.keptSupplierPos : []).forEach(c => { if (compHasId(c)) stored.add(String(c.id)); });
+    const oid = order.id;
+    const left = (c) => {
+        if (!isPartObject(c) || !compHasId(c) || !c.allocatedFromStockOrderId || stored.has(String(c.id))) return false;
+        const id = c.id;
+        const so = (db.orders || []).find(o => o && o.id === c.allocatedFromStockOrderId);
+        if (so && (Array.isArray(so.keptSupplierPos) ? so.keptSupplierPos : []).some(k => isPartObject(k) && k.keptFromEntryId === id && k.keptFromOrderId === oid)) return true;
+        if ((db.supplierPayments || []).some(sp => sp && Array.isArray(sp.allocations) && sp.allocations.some(a => a && a.movedFromComponentId === id && a.movedFromOrderId === oid))) return true;
+        return (Array.isArray(snapshot[ALLOC_HELD_CANCEL_F]) ? snapshot[ALLOC_HELD_CANCEL_F] : []).some(r => r && r.frozen === true && r.entryId === id);
+    };
+    const dropped = [];
+    order.items.forEach(it => {
+        if (!compIsObj(it) || !Array.isArray(it.components)) return;
+        const keep = it.components.filter(c => { if (left(c)) { dropped.push(c); return false; } return true; });
+        if (keep.length !== it.components.length) it.components = keep;
+    });
+    if (!dropped.length) return;
+    if (!Array.isArray(order.logs)) order.logs = [];
+    dropped.forEach(c => order.logs.push(createAuditLog(`Part "${c.description || c.id}" (allocated in transit from a stock order, supplier PO ${c.poNumber || ''}) left this order earlier and its units and money moved with it; the copy sent with this save was not stored again.`, order.status, user || 'System')));
+}
 const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipStatusEval = false, keepSnapshot = null) => {
     // ERP-COMPKEEP: the order as it was before this request (a separate copy); callers that pass the same object as
     // oldOrder give that copy as keepSnapshot instead.
@@ -5040,6 +5071,7 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
     handleStockReceipts(oldOrder, order, db);
 
     // 3. Process Items and Components
+    dropLeftEntryEchoes(compKeepBase, order, db, user); // v1.0001343 round 2 (C3): a stale copy of an in-transit entry that left this order
     allocSourceSanitizeOrder(compKeepBase, order); // v1.0001319: the stock-allocation source link only as the server wrote it (whole order, once)
     order.items.forEach((item, idx) => {
         if (!item.id) item.id = `item_${Date.now()}_${idx}_${Math.random().toString(36).substr(2, 5)}`;
