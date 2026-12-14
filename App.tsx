@@ -13,6 +13,7 @@ import { DashboardFinanceCards, AccountStatusView } from './components/FinanceBa
 import { OrderDetailsModal } from './components/OrderDetailsModal';
 import { FinanceModule } from './components/FinanceModule';
 import { LanguageProvider } from './contexts/LanguageContext';
+import { unreadableFigures, UnreadableNotice } from './components/UnreadableFigures';
 import { GovEInvoiceModule } from './components/GovEInvoiceModule';
 import { FactoryModule } from './components/FactoryModule';
 import { CRMModule } from './components/CRMModule';
@@ -565,6 +566,7 @@ const App: React.FC = () => {
       case 'dashboard':
         return (
           <div className="space-y-8 animate-in fade-in duration-500">
+            <UnreadableNotice entries={unreadableFigures(orders)} />
             {/* High Level Cards */}
             <div className="grid grid-cols-1 md:grid-cols-5 gap-4">
               <DashboardCard id="revenue" title="Gross Portfolio" icon="fa-coins" onClose={() => { }}>

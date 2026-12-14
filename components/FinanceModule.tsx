@@ -37,6 +37,7 @@ import { buildMoveAccounts, planMove, MoveAccount } from '../shared/accountMoves
 import { printReport, exportReportExcel, ReportMeta, ReportTable, fileStamp, stampOf } from '../utils/reportExport';
 import { computeOperationsLog, filterOperations, opsDay, OPS_TYPES, OPS_TYPE_LABELS, OPS_DIRECTION_LABELS } from '../shared/operationsLog';
 import { voidRefusalText } from '../shared/refusalAr';
+import { unreadableFigures, UnreadableNotice, UnreadableMark } from './UnreadableFigures';
 import { ledgerRowSource, ledgerReverseRefusal, correctionText } from '../shared/ledgerCorrection'; // R36 batch B2
 import { isWalletAccountLabel, isWalletLedgerEntry, paymentIsWalletOnly, walletCreditElsewhere, customerCreditTotal, walletAccountsIndex, walletDataFingerprint, spendableWalletCredit, customerProjectWallet, customerMoneyReceivedLE, walletCreditInOrderCurrency, walletPayBooking, walletRateKey, isBlanketLinkedOrder, isRealProjectName, projectKey, sameProject, GENERAL_WALLET_KEY, WalletAccountsIndex } from '../shared/walletView'; // R38 B7
 
@@ -4868,6 +4869,8 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
         })()}
       </div>
 
+      <UnreadableNotice entries={unreadableFigures(orders, { payments: true, supplierPayments })} ar={language === 'ar'} />
+
       <div className="flex flex-col xl:flex-row justify-between items-start xl:items-center gap-6 w-full">
         <div className="flex flex-col md:flex-row items-start md:items-center gap-4 w-full xl:w-auto overflow-hidden">
           <LanguageToggle />
@@ -7025,7 +7028,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                                   <div className="font-bold text-slate-800 text-xs truncate max-w-[200px]" title={plainText(c.description)}>{plainText(c.description)}</div>
                                   <div className="text-[8px] font-bold text-slate-400 uppercase italic mt-0.5">{plainText(c.supplierName)}</div>
                                 </td>
-                                <td className="px-6 py-4 text-end font-bold text-slate-600">{c.quantity === undefined || c.quantity === null || c.quantity === '' ? '' : numOf(c.quantity)}</td>
+                                <td className="px-6 py-4 text-end font-bold text-slate-600">{c.quantity === undefined || c.quantity === null || c.quantity === '' ? '' : numOf(c.quantity)}<UnreadableMark value={c.quantity} ar={language === 'ar'} /></td>
                                 <td className="px-6 py-4 text-end font-bold text-slate-500 text-xs">{numOf(c.unitCost).toLocaleString()}</td>
                                 <td className="px-6 py-4 text-end font-black text-slate-800">{(c.totalCost || 0).toLocaleString()}</td>
                                 <td className="px-6 py-4 text-end font-bold text-emerald-600 text-xs">{(c.deliveredValue || 0).toLocaleString()}</td>
