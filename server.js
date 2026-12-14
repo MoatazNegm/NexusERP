@@ -4562,7 +4562,9 @@ const handleStockReceipts = (oldOrder, newOrder, db) => {
             const oldStatus = oldComp ? oldComp.status : 'NEW';
 
             // Trigger on transition to RECEIVED
-            if (['RECEIVED', 'STOCKED'].includes(comp.status) && !['RECEIVED', 'STOCKED'].includes(oldStatus) && comp.inventoryItemId) {
+            // v1.0001345 round 2: a drained part (DEPLETED) whose status comes back is no new receipt (its units were booked when received);
+            // before, k3 DEPLETED -> STOCKED with 2 back (1 received, 1 never delivered) booked 1 unit that does not exist
+            if (['RECEIVED', 'STOCKED'].includes(comp.status) && !['RECEIVED', 'STOCKED', 'DEPLETED'].includes(oldStatus) && comp.inventoryItemId) {
                 const invItem = (db.inventory || []).find(inv => inv.id === comp.inventoryItemId);
                 if (invItem) {
                     const qty = Math.max(0, (Number(comp.quantity) || 0) - (Number(comp.stockBooked) || 0));
@@ -7228,6 +7230,9 @@ function deliveredUnitsBackReceived(t, holder, e, opts, user) {
     if (!(back > 0)) return 0;
     comp.receivedQty = Number(((Number(comp.receivedQty) || 0) + back).toFixed(3));
     comp.stockBooked = Number(((Number(comp.stockBooked) || 0) + back).toFixed(3));
+    // v1.0001345 round 2: the units are on the entry's stock row; a stock part that never received itself takes that row (so a later take
+    // from stock reserves on it). Before: k4 read STOCKED with no row and ORD-E10's take from stock reserved nothing.
+    if (!comp.inventoryItemId && e.inventoryItemId) comp.inventoryItemId = e.inventoryItemId;
     const at = new Date().toISOString();
     comp[DELIVERED_BACK_F] = recs.concat([{ entryId: e.id, orderId: hid, qty: back, at }]);
     comp.statusUpdatedAt = at;
@@ -7266,6 +7271,70 @@ const stockPartDue = (so, comp, orders) => {
         }));
     });
     return Math.max(0, Number((base - held - n(comp.receivedQty) + Math.max(0, keptRcv)).toFixed(3)));
+};
+// v1.0001345 round 2 (stored stock): the status of a stock part on a supplier PO follows what is still due on it (stockPartDue). It reads
+// STOCKED (a drained part: its kept status) only when nothing is due and it has its stock row (inventoryItemId: a take from stock reserves on
+// that row), and ORDERED while anything is due. Before, the return routes gave a received status to a part with units still to come: k3
+// STOCKED by its own receipt while ORD-E6's 2 were in transit; ORD-E7 took the received unit, ORD-E6 was rolled back: k3 read STOCKED 2 with
+// 1 received and a unit that never arrived was booked into stock (on hand 4 of 3 delivered); round 1's hard delete made k4 STOCKED with
+// units still due and no stock row (only 4 of 5 receivable, the next take from stock reserved nothing). Run by settleStockParts.
+const stockPartDueSync = (so, comp, db, user) => {
+    const orders = db.orders;
+    const due = stockPartDue(so, comp, orders);
+    if (due === null) return;
+    const drained = comp.status === 'DEPLETED';
+    const cur = drained ? comp[DRAIN_F] : comp.status;
+    let to = null;
+    if (due > 0 && RECEIVED_ST.includes(cur)) to = 'ORDERED';
+    else if (!(due > 0) && cur === 'ORDERED' && (Number(comp.receivedQty) || 0) > 0) {
+        if (!comp.inventoryItemId) { // the row of an in-transit entry of this part (its delivered units came back here)
+            let row = null;
+            (Array.isArray(orders) ? orders : []).forEach(o => (o && Array.isArray(o.items) ? o.items : []).forEach(it => (compIsObj(it) ? partListOf(it) : []).forEach(c => {
+                if (!row && isPartObject(c) && c.allocatedFromStockOrderId === so.id && c.allocatedFromStockCompId === comp.id && c.inventoryItemId) row = c.inventoryItemId; })));
+            // else the row the receipt route would take (updateInventoryItem: SKU = part number, else the same description)
+            if (!row) { const inv = (Array.isArray(db.inventory) ? db.inventory : []).find(i => i && ((i.sku && i.sku === comp.componentNumber) || i.description === comp.description)); if (inv) row = inv.id; }
+            if (row) comp.inventoryItemId = row;
+        }
+        if (comp.inventoryItemId) to = 'STOCKED';
+    }
+    if (!to) return;
+    if (drained) comp[DRAIN_F] = to; else comp.status = to;
+    const at = new Date().toISOString();
+    comp.statusUpdatedAt = at;
+    if (!Array.isArray(so.logs)) so.logs = [];
+    so.logs.push(createAuditLog(to === 'ORDERED'
+        ? `"${comp.description || comp.id}": ${due} ${comp.unit || 'pcs'} are still due from the supplier on PO ${comp.poNumber || ''}; the part reads ORDERED again (was ${cur}).`
+        : `"${comp.description || comp.id}": nothing is due from the supplier on PO ${comp.poNumber || ''} any more; the part reads STOCKED.`, so.status, user || 'System'));
+    if (to === 'STOCKED' && so.status !== OrderStatus.FULFILLED) { // auto-fulfil as the receipt route does
+        const all = (so.items || []).flatMap(it => (it && Array.isArray(it.components)) ? it.components : []).filter(c => c != null);
+        if (all.length && all.every(c => { const d = stockPartDue(so, c, orders); return d !== null ? !(d > 0) : (c.receivedQty || 0) >= (c.quantity || 0); })) {
+            so.status = OrderStatus.FULFILLED; so.fulfilledAt = at;
+            so.logs.push(createAuditLog('All internal stock components received into inventory. Stock order auto-fulfilled.', so.status, user || 'System'));
+        }
+    }
+};
+// the stock orders a write touched: the order itself when it is one, those its stock allocations (lines, kept POs) and its used / held
+// records name (old and new copies of the order)
+const stockOrderIdsOf = (...list) => {
+    const ids = new Set();
+    list.forEach(o => {
+        if (!o || typeof o !== 'object' || Array.isArray(o)) return;
+        if (isStockOrder(o) && o.id !== undefined) ids.add(o.id);
+        const scan = (c) => { if (isPartObject(c) && c.allocatedFromStockOrderId) ids.add(c.allocatedFromStockOrderId); };
+        (Array.isArray(o.items) ? o.items : []).forEach(it => (compIsObj(it) ? partListOf(it) : []).forEach(scan));
+        (Array.isArray(o.keptSupplierPos) ? o.keptSupplierPos : []).forEach(scan);
+        [ALLOC_USED_KEPT_F, ALLOC_HELD_CANCEL_F].forEach(f => (Array.isArray(o[f]) ? o[f] : []).forEach(r => { if (r && typeof r === 'object' && r.stockOrderId) ids.add(r.stockOrderId); }));
+    });
+    return ids;
+};
+// once a write has its final orders: the touched stock orders get the allocation figures the next read would give them (the reconcile,
+// in this same write) and their parts the status of what is still due (stockPartDueSync). Untouched stock orders are not rewritten.
+const settleStockParts = (db, ids, user) => {
+    if (!db || !Array.isArray(db.orders) || !ids || !ids.size) return;
+    const live = new Set(Array.from(ids).filter(id => db.orders.some(o => o && o.id === id && isStockOrder(o) && o.status !== OrderStatus.REJECTED && o.status !== 'REJECTED')));
+    if (!live.size) return;
+    reconcileStockAllocations(db, null, live);
+    db.orders.forEach(so => { if (so && live.has(so.id)) (Array.isArray(so.items) ? so.items : []).forEach(it => (compIsObj(it) ? partListOf(it) : []).forEach(c => { if (isPartObject(c)) stockPartDueSync(so, c, db, user); })); });
 };
 // v1.0001344 (F2, money): an admin hard delete of a stock order keeps the in-transit entries made from its parts on the other orders, owed as
 // their own PO rows with their money (v1.0001343, pinLinkedEntryMoney). When such an order was then hard deleted as well, its delivered
@@ -8452,6 +8521,7 @@ const updateInCollection = (col) => (req, res) => {
     }
 
     db[col][index] = updated;
+    if (col === 'orders') settleStockParts(db, stockOrderIdsOf(oldItem, updated), user); // v1.0001345 round 2
     settleCapMovedStockMoney(db); // v1.0001343 (ERP-STOCKCANCEL-DELIVERED-ENTRY)
     if (writeDb(db, getDbPath(req))) {
         if (col === 'users' || col === 'userGroups') {
@@ -9688,6 +9758,7 @@ app.post('/api/v1/orders/:id/items', (req, res) => {
     reconcileInventory(compKeepSnap, updated, db);
     const idx = db.orders.findIndex(o => o.id === order.id);
     db.orders[idx] = updated;
+    settleStockParts(db, stockOrderIdsOf(compKeepSnap, updated), user); // v1.0001345 round 2
     settleCapMovedStockMoney(db); // v1.0001343 (ERP-STOCKCANCEL-DELIVERED-ENTRY)
 
     if (writeDb(db, getDbPath(req))) {
@@ -9772,6 +9843,7 @@ app.put('/api/v1/orders/:id/items/:itemId', (req, res) => {
     reconcileInventory(compKeepSnap, updated, db);
     const idx = db.orders.findIndex(o => o.id === order.id);
     db.orders[idx] = updated;
+    settleStockParts(db, stockOrderIdsOf(compKeepSnap, updated), user); // v1.0001345 round 2
     settleCapMovedStockMoney(db); // v1.0001343 (ERP-STOCKCANCEL-DELIVERED-ENTRY)
 
     if (writeDb(db, getDbPath(req))) {
@@ -9809,6 +9881,7 @@ app.delete('/api/v1/orders/:id/items/:itemId', (req, res) => {
     reconcileInventory(compKeepSnap, updated, db);
     const idx = db.orders.findIndex(o => o.id === order.id);
     db.orders[idx] = updated;
+    settleStockParts(db, stockOrderIdsOf(compKeepSnap, updated), user); // v1.0001345 round 2
     settleCapMovedStockMoney(db); // v1.0001343 (ERP-STOCKCANCEL-DELIVERED-ENTRY)
 
     if (writeDb(db, getDbPath(req))) {
@@ -13095,6 +13168,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 keepUsedOfDeletedOrder(order, db); // v1.0001345 round 2 (O2): used units the order holds stay used (off the stock part, on its PO)
                 // 3. Delete order and related traces completely
                 db.orders = db.orders.filter(o => o.id !== order.id);
+                settleStockParts(db, stockOrderIdsOf(order), user); // v1.0001345 round 2
                 settleCapMovedStockMoney(db); // v1.0001343 (ERP-STOCKCANCEL-DELIVERED-ENTRY)
                 if (db.notifications) {
                     db.notifications = db.notifications.filter(n => n.orderId !== order.id);
@@ -16183,6 +16257,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
         reconcileInventory(oldOrder, order, db);
 
         db.orders[index] = order;
+        settleStockParts(db, stockOrderIdsOf(oldOrder, order), user); // v1.0001345 round 2
         settleCapMovedStockMoney(db); // v1.0001343 (ERP-STOCKCANCEL-DELIVERED-ENTRY)
         // Round 1325: a stock order holding a part id more than once gets every copy's figures in this same write
         { const dupSo = stockOrdersWithDupIds(db.orders); if (dupSo.size) reconcileStockAllocations(db, null, dupSo); }
