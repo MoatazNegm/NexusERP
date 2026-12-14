@@ -1559,5 +1559,243 @@
     "success_symptom": "400 for every request (the path guard answers first).",
     "points": 1,
     "record": "status"
+  },
+  {
+    "step_number": "224",
+    "description": "[FB3990 section Q: Q1-1 base and fix read everything outside allocations alike] Version: v1.0001334 or later. Fixes (1) ERP-MFG-COMPLETE-UNBOUGHT-PARTS: when production completed, the automatic step set EVERY part to Manufactured, also parts never bought (NEW, PENDING_OFFER, RFP_SENT, AWARDED) and CANCELLED parts, which then counted in AP, the supplier ledger and statement, supplier payment allocation, input VAT and the report cost; (2) ERP-MFG-RELEASE-PO-AP-DROP: releasing the unused units of a bought, received PO lot to stock after production cut the part quantity and with it the AP and supplier ledger (PO 4 x 250 delivered, 2 used: 1,140 owed fell to 570). Private test copy only, made-up data (scripts/fb3710/seed.mjs), Turso, Dropbox and mail off, loopback only. Users: adm1 (admin), mgr1 (management), fin1 (finance), sales1 (sales). Suppliers Alpha Parts (supa), Beta Metals (supb), Gamma Tools (supc); customers Alpha Co, Beta Ltd; money accounts Main Cash, Bank A; every part at 14 percent. Section A orders: ORD-A1 (Alpha Co, MANUFACTURING, line ia1 1 x 5,000) with parts a_new NEW 1 x 300 of Beta Metals, a_can CANCELLED 1 x 400 of Alpha Parts (PO-A1-9 cancelled), a_rfp RFP_SENT 1 x 50 of Beta Metals, a_pend PENDING_OFFER 1 x 100 with no supplier, a_awd AWARDED 1 x 200 of Alpha Parts, a_buy 'bought bracket' RECEIVED 2 x 100 of Alpha Parts on PO-A1-1 (stock inA), a_stk own stock 'stock washer' 1 x 100 (stock inS 10); ORD-A2 (Beta Ltd, MANUFACTURING, line ia2 2 x 1,000): a2_new NEW 1 x 500 of Beta Metals, a2_buy 'ordered rod' ORDERED 1 x 150 of Beta Metals on PO-A2-1; ORD-A3 (Beta Ltd, WAITING_SUPPLIERS, TRADING line ia3 1 x 900): a3_rec 'received cable' RECEIVED 1 x 100 of Alpha Parts on PO-A3-1, a3_new NEW 1 x 60 of Beta Metals, a3_can CANCELLED 1 x 40 (PO-A3-9). Section B orders: ORD-B1 (Alpha Co, MANUFACTURING, line ib1 2 x 3,000): b1 'bought plate' RECEIVED 4 x 250 of Alpha Parts on PO-B1-1 (stock inB1 4, 4 reserved), unpaid; ORD-B2 (Beta Ltd, line ib2 1 x 2,000): b2 'bought shaft' RECEIVED 2 x 300 of Beta Metals on PO-B2-1 (stock inB2 2); ORD-B3 (Alpha Co, line ib3 1 x 1,500): b3 'bought gear' RECEIVED 3 x 100 of Gamma Tools on PO-B3-1 (stock inB3 3), paid 342 in full by supplier payment sp_b3; ORD-B4 (Beta Ltd, line ib4 1 x 800): b4 own stock 'stock spring' 4 x 50 (stock inB4 10, 4 reserved), no supplier, no PO. Hand figures before production: AP 2,337 = Alpha Parts 1,482 (228 + 114 + 1,140) + Beta Metals 855 (171 + 684) + Gamma Tools 0. Production is driven through the app as adm1 (POST /api/v1/orders/<id>/dispatch-action: register-manufacturing, finish-production, consume-factory-component, add-component, update-component). Each request is sent as the named user (x-user on the private copy; on a signed-in server, sign in as that user). Section Q1 (round 1341 round 2, v1.0001341 or later; private test server, seed variant qold = the stored data the BASE code v1.0001340 wrote from seed variant j with scripts/fb3710/oldq-make.mjs through its own routes, copied as it is (oldq-db.json, made-up data): ORD-V3 took 4 of received ORD-S1 s1 (5 x 40 of Beta Metals on PO-S1-1, gross 228) and used them, then 228 was paid naming PO-S1-1 and that version split it 45.60 on s1 + 182.40 on ORD-V3's used entry; 228 was paid naming PO-SJ-1 (ORD-SJ sj 5 x 40 in transit), 3 of sj were allocated to ORD-V1 and the old payment PO list asked for them again, so 136.80 was paid naming ORD-V1; ORD-V5 used 2 of ORD-S2 s2, 200 paid naming PO-S2-1 (split 136.80 / 63.20); ORD-V8 used 2 of ORD-S4 s4, unpaid; ORD-V11 used 2 of ORD-S5 s5, 91.20 paid naming ORD-V11 (onto the used entry), then 228 naming PO-S5-1 (136.80 on s5, 91.20 auto-covered ORD-B2); ORD-V12 used 2 of ORD-S3 s3, 228 paid naming PO-S3-1 (split 136.80 / 91.20). 'The views agree' = the supplier statement balance (opening 0, every row dated) = the AP payable = the finance position AP of Beta Metals; supplier ledger committed = AP committed; Account Status supplier general wallet balance = the sum of its rows = the position; money paid out to Beta Metals = what counts on its POs + its supplier general wallet; ledger net = AP payable - general wallet. Read the AP rows of every order with no allocation entry and no allocated-from part, the AP, supplier ledger (rows) and statement of Alpha Parts and Gamma Tools.",
+    "success_symptom": "Exactly the figures the base code v1.0001340 reads on the same data (ORD-B2 684 / 91.20 paid, Alpha Parts 1,596 owed, Gamma Tools 376.20 owed, ...).",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "225",
+    "description": "[FB3991 section Q: Q1-2 older paid allocation split onto a used entry] Read the supplier ledger rows of PO-S1-1, the list of POs with money owed and every view of Beta Metals.",
+    "success_symptom": "PO-S1-1 is one row ORD-S1 228 / 228 paid (the 182.40 counts on the stock part); not in the owed list; the views agree (before: ORD-S1 45.60 paid + a second row ORD-V3 182.40 and 182.40 owed again).",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "226",
+    "description": "[FB3992 section Q: Q1-3 older double payment of in-transit units] Read PO-SJ-1 rows, the position and Account Status supplier general wallet, the statement notes, money paid out.",
+    "success_symptom": "PO-SJ-1 reads ORD-SJ 91.20 / 91.20 + ORD-V1 136.80 / 136.80; the 136.80 paid twice is supplier general wallet (position 136.80, Account Status 136.80 = its rows, a statement note of 136.80); paid out 1,340 = 1,203.20 on POs + 136.80 wallet; the views agree.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "227",
+    "description": "[FB3993 section Q: Q1-4 older partial, unpaid and paid-onto-entry] Read PO-S2-1, PO-S4-1, PO-S5-1 rows and the owed list.",
+    "success_symptom": "PO-S2-1 228 / 200 (28 owed), PO-S4-1 228 / 0 (228 owed), PO-S5-1 228 / 228 (the 91.20 paid onto ORD-V11's used entry counts on s5); the views agree.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "228",
+    "description": "[FB3994 section Q: Q1-5 the Finance screen reads the same] Load shared/arap.js of the app (the code the Finance PO view and its equation run) and compute the view of the stored orders and payments.",
+    "success_symptom": "s1 228, s3 228, sj 91.20, s2 200, s5 228 paid; supplier money beyond what is owed 136.80 for Beta Metals, as the server reads.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "229",
+    "description": "[FB3995 section Q: Q1-6 paying a fully paid PO again] Pay 182.40 naming PO-S1-1 (fin1); read PO-S1-1 and the views.",
+    "success_symptom": "200; nothing of it lands on PO-S1-1 (it follows the auto-cover / wallet rule), PO-S1-1 stays 228 / 228; the views agree.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "230",
+    "description": "[FB3996 section Q: Q1-7 cancel the order whose used entry holds older money] reject-order ORD-V3 (adm1); read the stored supplier payments, PO-S1-1 and the views.",
+    "success_symptom": "200; the 182.40 allocation is moved onto s1 (componentId s1, movedFromComponentId = the ORD-V3 entry), not released to the wallet; PO-S1-1 228 / 228; wallet unchanged; the views agree.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "231",
+    "description": "[FB3997 section Q: Q1-8 rollback of an order whose used entry holds older money] rollback-to-logged ORD-V5; read PO-S2-1 and the views.",
+    "success_symptom": "200; PO-S2-1 stays 228 / 200 (28 owed); the views agree.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "232",
+    "description": "[FB3998 section Q: Q1-9 removing a used entry that holds older money] remove-component of ORD-V11's entry taken from s5; read PO-S5-1 and the views.",
+    "success_symptom": "200; PO-S5-1 stays 228 / 228; the views agree.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "233",
+    "description": "[FB3999 section Q: Q1-10 cancel the order holding the older in-transit double payment] reject-order ORD-V1 (its 3 units of sj in transit, not received; 136.80 on its entry); read sj, PO-SJ-1, the wallet and the views.",
+    "success_symptom": "200; the 3 units go back to sj (5 left, 0 allocated); PO-SJ-1 ORD-SJ 228 / 228; the 136.80 goes to the stored supplier general wallet and the read-time extra disappears (wallet total unchanged); the views agree.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "234",
+    "description": "[FB4000 section Q: Q1-11 hard delete of an older unpaid order] hard-delete-order ORD-V8 (adm1; 2 used units of s4); read s4, PO-S4-1 and the views.",
+    "success_symptom": "200; s4 back to 5 units; PO-S4-1 228 / 0; the views agree.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "235",
+    "description": "[FB4001 section Q: Q1-12 hard delete of an older order whose used entry holds money] hard-delete-order ORD-V12 (adm1; 2 used units of s3, 91.20 of the 228 paid naming PO-S3-1 on its used entry); read the payments, s3, PO-S3-1 and the views.",
+    "success_symptom": "200; the 91.20 moves onto s3 first, so the payment stays 228 and PO-S3-1 stays 228 / 228 (before: the payment cut to 136.80 and 91.20 owed again); s3 back to 5 units; money paid out unchanged; the views agree.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "236",
+    "description": "[FB4002 section Q: Q2-1 base and fix read everything outside allocations alike] Version: v1.0001334 or later. Fixes (1) ERP-MFG-COMPLETE-UNBOUGHT-PARTS: when production completed, the automatic step set EVERY part to Manufactured, also parts never bought (NEW, PENDING_OFFER, RFP_SENT, AWARDED) and CANCELLED parts, which then counted in AP, the supplier ledger and statement, supplier payment allocation, input VAT and the report cost; (2) ERP-MFG-RELEASE-PO-AP-DROP: releasing the unused units of a bought, received PO lot to stock after production cut the part quantity and with it the AP and supplier ledger (PO 4 x 250 delivered, 2 used: 1,140 owed fell to 570). Private test copy only, made-up data (scripts/fb3710/seed.mjs), Turso, Dropbox and mail off, loopback only. Users: adm1 (admin), mgr1 (management), fin1 (finance), sales1 (sales). Suppliers Alpha Parts (supa), Beta Metals (supb), Gamma Tools (supc); customers Alpha Co, Beta Ltd; money accounts Main Cash, Bank A; every part at 14 percent. Section A orders: ORD-A1 (Alpha Co, MANUFACTURING, line ia1 1 x 5,000) with parts a_new NEW 1 x 300 of Beta Metals, a_can CANCELLED 1 x 400 of Alpha Parts (PO-A1-9 cancelled), a_rfp RFP_SENT 1 x 50 of Beta Metals, a_pend PENDING_OFFER 1 x 100 with no supplier, a_awd AWARDED 1 x 200 of Alpha Parts, a_buy 'bought bracket' RECEIVED 2 x 100 of Alpha Parts on PO-A1-1 (stock inA), a_stk own stock 'stock washer' 1 x 100 (stock inS 10); ORD-A2 (Beta Ltd, MANUFACTURING, line ia2 2 x 1,000): a2_new NEW 1 x 500 of Beta Metals, a2_buy 'ordered rod' ORDERED 1 x 150 of Beta Metals on PO-A2-1; ORD-A3 (Beta Ltd, WAITING_SUPPLIERS, TRADING line ia3 1 x 900): a3_rec 'received cable' RECEIVED 1 x 100 of Alpha Parts on PO-A3-1, a3_new NEW 1 x 60 of Beta Metals, a3_can CANCELLED 1 x 40 (PO-A3-9). Section B orders: ORD-B1 (Alpha Co, MANUFACTURING, line ib1 2 x 3,000): b1 'bought plate' RECEIVED 4 x 250 of Alpha Parts on PO-B1-1 (stock inB1 4, 4 reserved), unpaid; ORD-B2 (Beta Ltd, line ib2 1 x 2,000): b2 'bought shaft' RECEIVED 2 x 300 of Beta Metals on PO-B2-1 (stock inB2 2); ORD-B3 (Alpha Co, line ib3 1 x 1,500): b3 'bought gear' RECEIVED 3 x 100 of Gamma Tools on PO-B3-1 (stock inB3 3), paid 342 in full by supplier payment sp_b3; ORD-B4 (Beta Ltd, line ib4 1 x 800): b4 own stock 'stock spring' 4 x 50 (stock inB4 10, 4 reserved), no supplier, no PO. Hand figures before production: AP 2,337 = Alpha Parts 1,482 (228 + 114 + 1,140) + Beta Metals 855 (171 + 684) + Gamma Tools 0. Production is driven through the app as adm1 (POST /api/v1/orders/<id>/dispatch-action: register-manufacturing, finish-production, consume-factory-component, add-component, update-component). Each request is sent as the named user (x-user on the private copy; on a signed-in server, sign in as that user). Section Q2 (round 1341 round 2, v1.0001341 or later; private test server, seed variant q = the variant j data plus, all of Beta Metals at 14 percent: Internal Stock orders ORD-Q1 .. ORD-Q8, part q<k> 'q tube <k>' 5 x 40 ORDERED on PO-Q<k>-1 (in transit, gross 228); ORD-RQ1 .. ORD-RQ5, part rq<k> 'rq rod <k>' 5 x 40 received on PO-RQ<k>-1 (stock row 5 / 5); sixteen made-up Gamma Co orders ORD-W1 .. ORD-W16 (MANUFACTURING, line iw<n> 2 x 1,000, no parts) that take allocations (allocate-stock-component as adm1, payments as fin1). 'The views agree' as in section Q1. On the fresh section Q2 data read the same figures as FB3990.",
+    "success_symptom": "Exactly the figures the base code v1.0001340 reads on the same data.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "237",
+    "description": "[FB4003 section Q: Q2-2 a paid stock PO covers an entry a cancel keeps] Pay 228 naming PO-Q1-1. Allocate 3 of q1 to ORD-W1 and 1 to ORD-W2; receive 3 on the ORD-W1 entry; reject-order ORD-W1. Read PO-Q1-1 rows, the owed list, the wallet, ORD-W1's held record.",
+    "success_symptom": "PO-Q1-1 reads ORD-Q1 45.60 / 45.60 + ORD-W2 45.60 / 45.60 + the kept ORD-W1 entry 136.80 / 136.80; nothing owed on it; no wallet; ORD-W1 holds 3; the views agree.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "238",
+    "description": "[FB4004 section Q: Q2-3 no second payment for in-transit units of a paid PO] Pay 228 naming PO-Q2-1; allocate 3 of q2 to ORD-W3; pay 50 naming ORD-W3.",
+    "success_symptom": "The 50 lands neither on ORD-W3 nor on ORD-Q2; PO-Q2-1 reads ORD-Q2 91.20 / 91.20 + ORD-W3 136.80 / 136.80; the views agree.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "239",
+    "description": "[FB4005 section Q: Q2-4 partly paid stock PO, then an allocation] Pay 100 naming PO-Q3-1; allocate 3 of q3 to ORD-W4.",
+    "success_symptom": "PO-Q3-1 reads ORD-Q3 91.20 / 91.20 + ORD-W4 136.80 / 8.80 (128 owed on ORD-W4), total 228 / 100; no wallet; the views agree.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "240",
+    "description": "[FB4006 section Q: Q2-5 new data: received stock used, then paid] Allocate 4 of rq1 to ORD-W5 and use them (consume-factory-component); pay 228 naming PO-RQ1-1.",
+    "success_symptom": "The payment lands all on ORD-RQ1 (228, no split onto the used entry); PO-RQ1-1 228 / 228; the views agree.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "241",
+    "description": "[FB4007 section Q: Q2-6 the reported case: a cancel keeps a delivered in-transit entry] Allocate 3 of q4 to ORD-W6 and 1 to ORD-W7; receive 3 on the ORD-W6 entry; reject-order ORD-W6. Read q4, the ORD-W6 entry and record, PO-Q4-1 rows.",
+    "success_symptom": "The ORD-W6 entry is kept (keptOnOrderCancel) and its 3 units are held, not returned: q4 1 left, 1 allocated, base 2; ORD-W6 allocHeldOnCancel 3, no used-units record; PO-Q4-1 reads 228 (ORD-Q4 45.60 + ORD-W7 45.60 + ORD-W6 136.80) (before: 364.80, the 3 units counted twice); the views agree.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "242",
+    "description": "[FB4008 section Q: Q2-7 a used unit inside a kept entry] Allocate 3 of q5 to ORD-W8; receive 3; use 1; reject-order ORD-W8.",
+    "success_symptom": "q5 2 left, base 2; no used-units record (the held 3 cover it); PO-Q5-1 228 (ORD-Q5 91.20 + ORD-W8 136.80); the views agree.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "243",
+    "description": "[FB4009 section Q: Q2-8 reopen after the cancel; the held record is server-owned] rollback-to-logged ORD-W8; read its keptSupplierPos, q5 and PO-Q5-1; save the order (PUT) sending a changed allocHeldOnCancel (qty -3).",
+    "success_symptom": "The kept PO (3) moves to keptSupplierPos and stays held; q5 unchanged (2 / base 2); PO-Q5-1 228; the save is 200 but the stored held record and q5 do not change; the views agree.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "244",
+    "description": "[FB4010 section Q: Q2-9 partly delivered entry on cancel] Allocate 3 of q6 to ORD-W9; receive 2; reject-order ORD-W9.",
+    "success_symptom": "The kept PO is amended to the 2 delivered and holds 2; the undelivered unit goes back to q6 (3 left, base 3); PO-Q6-1 228 (ORD-Q6 136.80 + ORD-W9 91.20); the views agree.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "245",
+    "description": "[FB4011 section Q: Q2-10 hard delete of the cancelled order] hard-delete-order ORD-W6 (from FB4007).",
+    "success_symptom": "Its 3 held units come back to q4 (4 left, 1 allocated, base 5); PO-Q4-1 ORD-Q4 182.40 + ORD-W7 45.60 = 228; the views agree.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "246",
+    "description": "[FB4012 section Q: Q2-11 neighbour: cancel before any delivery] Allocate 2 of sj to ORD-W10; reject-order ORD-W10.",
+    "success_symptom": "Nothing held; the 2 units go back to sj (5, base 5); PO-SJ-1 ORD-SJ 228; the views agree.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "247",
+    "description": "[FB4013 section Q: Q2-12 the reported case: all allocated units used, rollback] Allocate all 5 of received rq2 to ORD-W11 and use them; rollback-to-logged ORD-W11. Read rq2 and PO-RQ2-1.",
+    "success_symptom": "rq2 stays DEPLETED (0 left, base 0) and PO-RQ2-1 stays 228 in the AP, ledger and statement (before: PENDING_OFFER and 0 owed); the views agree.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "248",
+    "description": "[FB4014 section Q: Q2-13 the same by remove-component] Allocate all 5 of rq3 to ORD-W12 and use them; remove-component of the entry.",
+    "success_symptom": "rq3 DEPLETED; PO-RQ3-1 228; the views agree.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "249",
+    "description": "[FB4015 section Q: Q2-14 in-transit units received and used, rollback] Allocate all 5 of q7 to ORD-W13, receive 5 on the entry, use 5; rollback-to-logged ORD-W13.",
+    "success_symptom": "q7 DEPLETED; PO-Q7-1 ORD-Q7 228 (before: PENDING_OFFER, 0); the views agree.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "250",
+    "description": "[FB4016 section Q: Q2-15 in-transit units received and used, remove-component] The same on q8 / ORD-W14 with remove-component.",
+    "success_symptom": "q8 DEPLETED; PO-Q8-1 228; the views agree.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "251",
+    "description": "[FB4017 section Q: Q2-16 neighbour: only part used, rollback] Allocate 5 of rq4 to ORD-W15, use 2; rollback-to-logged ORD-W15.",
+    "success_symptom": "The 3 unused come back; rq4 takes its received status again (not DEPLETED, not PENDING_OFFER), 3 left, base 3; PO-RQ4-1 228; the views agree.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "252",
+    "description": "[FB4018 section Q: Q2-17 neighbour: all used, cancel] Allocate 5 of rq5 to ORD-W16, use 5; reject-order ORD-W16.",
+    "success_symptom": "rq5 DEPLETED; PO-RQ5-1 228 (as before the fix); the views agree.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "253",
+    "description": "[FB4019 section Q: Q2-18 record-payment '1e3'] record-payment on ORD-V2 with amount '1e3' (fin1); count the order payments.",
+    "success_symptom": "400 ('a number above 0'), nothing stored (before: stored as 1,000).",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "254",
+    "description": "[FB4020 section Q: Q2-19 record-payment '0x10'] record-payment amount '0x10'.",
+    "success_symptom": "400, nothing stored (before: stored as 16).",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "255",
+    "description": "[FB4021 section Q: Q2-20 more looser texts] record-payment amounts ' 1e3', '1E3', 'Infinity', '12abc'.",
+    "success_symptom": "Each 400, nothing stored.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "256",
+    "description": "[FB4022 section Q: Q2-21 neighbours that are numbers] record-payment 250 (number), '250' and ' 12.50 '.",
+    "success_symptom": "Each 200; stored 250, 250, 12.50.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "257",
+    "description": "[FB4023 section Q: Q2-22 role and wallet path] record-payment '250' as wh1; record-payment '1e3' with fromWallet true as fin1.",
+    "success_symptom": "wh1 403; the wallet payment 400; nothing stored.",
+    "points": 1,
+    "record": "status"
   }
 ]

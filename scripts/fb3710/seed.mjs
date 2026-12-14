@@ -26,7 +26,10 @@
 //   cancelled PO-C1-9, nothing received), next to a bought part c_buy (PO-C1-1, received) that is rightly 'Manufactured'.
 import fs from 'node:fs';
 const [, , dbPath, variantArg0] = process.argv;
-const variantArg = variantArg0 === 'p' ? 'o' : variantArg0; // section P ('p', round 1341) = the variant o data + its own block at the end
+// Section Q1 ('qold', round 1341 round 2): the stored data the BASE code (v1.0001340) wrote from variant j with oldq-make.mjs (older paid
+// allocations from stock, payments made through its supplier payment PO list); copied as it is.
+if (variantArg0 === 'qold') { fs.copyFileSync(new URL('./oldq-db.json', import.meta.url), dbPath); process.exit(0); }
+const variantArg = variantArg0 === 'p' ? 'o' : (variantArg0 === 'q' ? 'j' : variantArg0); // section P ('p', round 1341) = the variant o data + its own block at the end; section Q2 ('q', round 1341 round 2) = the variant j data + its own block
 const variant = (variantArg === 'k' || variantArg === 'l' || variantArg === 'm' || variantArg === 'n' || variantArg === 'o') ? 'j' : variantArg; // sections K ('k', round 1337 round 2), L ('l', round 1338), M ('m', round 1339) and N ('n', round 1340) start from the variant j data
 const u = (id, username, roles) => ({ id, username, name: username.toUpperCase() + ' Made', email: `${username}@example.invalid`, roles, groupIds: [], sandboxAccess: false });
 const SUP = { supa: 'Alpha Parts', supb: 'Beta Metals', supc: 'Gamma Tools' };
@@ -341,5 +344,24 @@ if (variantArg0 === 'p') {
   db.orders.push(order('opz4', 'ORD-PZ4', 'Gamma Co', 'MANUFACTURING', [line('ipz4', 'line PZ4', 0, 1000, [])]));
   const l5 = line('ipz5', 'line PZ5', 1, 1000, []); delete l5.quantity;
   db.orders.push(order('opz5', 'ORD-PZ5', 'Gamma Co', 'MANUFACTURING', [l5]));
+}
+// Section Q2 ('q', round 1341 round 2: ERP-1341-F1 / F2 / O1 / PAYFORM): the variant j data plus (all Internal Stock / Gamma Co, supplier
+// Beta Metals supb, 14 percent):
+//   eight stock orders ORD-Q1 .. ORD-Q8 (STOCK-OQ<k>, TRADING line iq<k>), part q<k> 'q tube <k>' 5 x 40 ORDERED on PO-Q<k>-1 (in transit, gross
+//     228, stock row inQ<k> 0 / 0);
+//   five stock orders ORD-RQ1 .. ORD-RQ5 (STOCK-ORQ<k>), part rq<k> 'rq rod <k>' 5 x 40 received on PO-RQ<k>-1 (stock row inRQ<k> 5 / 5);
+//   sixteen made-up orders ORD-W1 .. ORD-W16 (Gamma Co, MANUFACTURING, line iw<n> 2 x 1,000, no parts) that take allocations.
+if (variantArg0 === 'q') {
+  for (let k = 1; k <= 8; k++) {
+    db.inventory.push(inv('inQ' + k, 'CMP-q' + k, 'q tube ' + k, 0, 0, 40));
+    db.orders.push(order('oq' + k, 'ORD-Q' + k, 'Internal Stock', 'WAITING_SUPPLIERS', [line('iq' + k, 'q tubes ' + k, 5, 0, [
+      part('q' + k, 'q tube ' + k, 5, 40, { source: 'PROCUREMENT', status: 'ORDERED', poNumber: `PO-Q${k}-1`, procurementStartedAt: '2026-12-02T09:00:00.000Z', ...S('supb') })], { productionType: 'TRADING' })], { customerReferenceNumber: 'STOCK-OQ' + k }));
+  }
+  for (let k = 1; k <= 5; k++) {
+    db.inventory.push(inv('inRQ' + k, 'SKU-RQ' + k, 'rq rod ' + k, 5, 5, 40, { poNumber: `PO-RQ${k}-1`, orderRef: 'ORD-RQ' + k }));
+    db.orders.push(order('orq' + k, 'ORD-RQ' + k, 'Internal Stock', 'WAITING_SUPPLIERS', [line('irq' + k, 'rq rods ' + k, 5, 0, [
+      part('rq' + k, 'rq rod ' + k, 5, 40, { ...rec(`PO-RQ${k}-1`, 'inRQ' + k, 5), ...S('supb') })], { productionType: 'TRADING' })], { customerReferenceNumber: 'STOCK-ORQ' + k }));
+  }
+  for (let n = 1; n <= 16; n++) db.orders.push(order('ow' + n, 'ORD-W' + n, 'Gamma Co', 'MANUFACTURING', [line('iw' + n, 'line W' + n, 2, 1000, [])]));
 }
 fs.writeFileSync(dbPath, JSON.stringify(db, null, 1));

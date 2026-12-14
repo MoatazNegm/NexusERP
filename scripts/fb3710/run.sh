@@ -70,18 +70,24 @@
 #   are refused on the supplier payment, supplier refund, customer advance, customer refund and wallet transfer routes), ERP-R36-UPLOADS
 #   (FB3980-FB3985, permissions: an identity without live access reads only its own sandbox files). Every money step checks that the AP,
 #   supplier ledger, supplier statement and finance position agree.
+# Section Q (round 1341 round 2, 34 checks, apiQ.mjs; Q1 = FB3990-FB4001 on seed variant qold = the stored data the base code v1.0001340
+#   wrote (oldq-db.json, made by oldq-make.mjs), Q2 = FB4002-FB4023 on seed variant q): ERP-1341-F1 (money: older paid allocations count
+#   where the new reading puts them, supplier money beyond what is owed is supplier general wallet, older money on a used entry stays on its
+#   stock part through cancel / rollback / removal), ERP-1341-F2 (money: a cancel that keeps a delivered in-transit entry holds its units,
+#   not both), ERP-1341-O1 (money: a stock part whose allocated units were all used stays DEPLETED after rollback or removal),
+#   ERP-1341-PAYFORM (stored data: record-payment refuses '1e3' / '0x10'); base and fix read everything outside allocations identically.
 # Every section runs on its own fresh private server (made-up data seed.mjs, Turso / Dropbox / mail off, loopback only, secret folders
 # hidden). Full detail goes to <out dir>/full-<section>.log; prints only the summary.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd); TREE=$(cd "${1:?app tree}" && pwd); OUT=${2:?out dir}; SEC=${3:-all}
 NODE=${NODE:-/root/.nvm/versions/node/v20.20.2/bin/node}; PY=${PY:-/home/qlean/pw/venv/bin/python}; export PY
 mkdir -p "$OUT"; OUT=$(cd "$OUT" && pwd); export TMPDIR=${TMPDIR:-$OUT}; [ -d "$TMPDIR" ] || mkdir -p "$TMPDIR"; export NODE
-case "$SEC" in all) LIST="A B C D1 D2 E1 E2 F G H I J K L M N O P";; *) LIST=$(echo "$SEC" | tr ',' ' ' | sed 's/\bD\b/D1 D2/; s/\bE\b/E1 E2/');; esac
+case "$SEC" in all) LIST="A B C D1 D2 E1 E2 F G H I J K L M N O P Q1 Q2";; *) LIST=$(echo "$SEC" | tr ',' ' ' | sed 's/\bD\b/D1 D2/; s/\bE\b/E1 E2/; s/\bQ\b/Q1 Q2/');; esac
 P=$((9500 + RANDOM % 400))
 : > "$OUT/summary.txt"
 for S in $LIST; do
   V=""
-  case "$S" in A) X=apiA.mjs;; B) X=apiB.mjs;; C) X=apiC.mjs; V=stale;; D1) X=uiD.py;; D2) X=apiD.mjs;; E1) X=uiE.py;; E2) X=apiE.mjs;; F) X=apiF.mjs;; G) X=apiG.mjs; V=g;; H) X=apiH.mjs; V=h;; I) X=apiI.mjs; V=i;; J) X=apiJ.mjs; V=j;; K) X=apiK.mjs; V=k;; L) X=apiL.mjs; V=l;; M) X=apiM.mjs; V=m;; N) X=apiN.mjs; V=n;; O) X=apiO.mjs; V=o;; P) X=apiP.mjs; V=p;; *) echo "unknown section $S"; exit 2;; esac
+  case "$S" in A) X=apiA.mjs;; B) X=apiB.mjs;; C) X=apiC.mjs; V=stale;; D1) X=uiD.py;; D2) X=apiD.mjs;; E1) X=uiE.py;; E2) X=apiE.mjs;; F) X=apiF.mjs;; G) X=apiG.mjs; V=g;; H) X=apiH.mjs; V=h;; I) X=apiI.mjs; V=i;; J) X=apiJ.mjs; V=j;; K) X=apiK.mjs; V=k;; L) X=apiL.mjs; V=l;; M) X=apiM.mjs; V=m;; N) X=apiN.mjs; V=n;; O) X=apiO.mjs; V=o;; P) X=apiP.mjs; V=p;; Q1) X=apiQ.mjs; V=qold;; Q2) X=apiQ.mjs; V=q;; *) echo "unknown section $S"; exit 2;; esac
   P=$((P + 1))
   SEED_VARIANT=$V bash "$HERE/launch.sh" "$TREE" $P "$HERE/$X" "$S" > "$OUT/full-$S.log" 2>&1
   grep -E '^(PASS|FAIL) FB' "$OUT/full-$S.log" >> "$OUT/summary.txt"

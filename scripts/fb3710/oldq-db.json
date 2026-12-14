@@ -1,0 +1,2839 @@
+{
+  "settings": [
+    {
+      "id": "system_settings",
+      "dbSchemaVersion": 11,
+      "companyName": "Made Up Factory",
+      "ledgerAccounts": [
+        "Office Rent"
+      ],
+      "emailAlertsEnabled": false,
+      "emailConfig": {
+        "smtpServer": "",
+        "smtpPort": 0
+      }
+    }
+  ],
+  "users": [
+    {
+      "id": "u1",
+      "username": "adm1",
+      "name": "ADM1 Made",
+      "email": "adm1@example.invalid",
+      "roles": [
+        "admin"
+      ],
+      "groupIds": [],
+      "sandboxAccess": false
+    },
+    {
+      "id": "u2",
+      "username": "mgr1",
+      "name": "MGR1 Made",
+      "email": "mgr1@example.invalid",
+      "roles": [
+        "management"
+      ],
+      "groupIds": [],
+      "sandboxAccess": false
+    },
+    {
+      "id": "u3",
+      "username": "fin1",
+      "name": "FIN1 Made",
+      "email": "fin1@example.invalid",
+      "roles": [
+        "finance"
+      ],
+      "groupIds": [],
+      "sandboxAccess": false
+    },
+    {
+      "id": "u4",
+      "username": "sales1",
+      "name": "SALES1 Made",
+      "email": "sales1@example.invalid",
+      "roles": [
+        "sales"
+      ],
+      "groupIds": [],
+      "sandboxAccess": false
+    },
+    {
+      "id": "u5",
+      "username": "wh1",
+      "name": "WH1 Made",
+      "email": "wh1@example.invalid",
+      "roles": [
+        "warehouse"
+      ],
+      "groupIds": [],
+      "sandboxAccess": false
+    }
+  ],
+  "userGroups": [],
+  "modules": [],
+  "notifications": [],
+  "contracts": [],
+  "apiKeys": [],
+  "inventory": [
+    {
+      "id": "inA",
+      "sku": "SKU-A-BUY",
+      "description": "bought bracket",
+      "unit": "pcs",
+      "quantityInStock": 3,
+      "quantityReserved": 3,
+      "lastCost": 100,
+      "logs": [],
+      "poNumber": "PO-A1-1",
+      "orderRef": "ORD-A1"
+    },
+    {
+      "id": "inS",
+      "sku": "SKU-STK",
+      "description": "stock washer",
+      "unit": "pcs",
+      "quantityInStock": 10,
+      "quantityReserved": 1,
+      "lastCost": 100,
+      "logs": []
+    },
+    {
+      "id": "inB1",
+      "sku": "SKU-B1",
+      "description": "bought plate",
+      "unit": "pcs",
+      "quantityInStock": 4,
+      "quantityReserved": 4,
+      "lastCost": 250,
+      "logs": [],
+      "poNumber": "PO-B1-1",
+      "orderRef": "ORD-B1"
+    },
+    {
+      "id": "inB2",
+      "sku": "SKU-B2",
+      "description": "bought shaft",
+      "unit": "pcs",
+      "quantityInStock": 2,
+      "quantityReserved": 2,
+      "lastCost": 300,
+      "logs": [],
+      "poNumber": "PO-B2-1",
+      "orderRef": "ORD-B2"
+    },
+    {
+      "id": "inB3",
+      "sku": "SKU-B3",
+      "description": "bought gear",
+      "unit": "pcs",
+      "quantityInStock": 3,
+      "quantityReserved": 3,
+      "lastCost": 100,
+      "logs": [],
+      "poNumber": "PO-B3-1",
+      "orderRef": "ORD-B3"
+    },
+    {
+      "id": "inB4",
+      "sku": "SKU-B4",
+      "description": "stock spring",
+      "unit": "pcs",
+      "quantityInStock": 10,
+      "quantityReserved": 4,
+      "lastCost": 50,
+      "logs": []
+    },
+    {
+      "id": "inG",
+      "sku": "SKU-G",
+      "description": "bought bolt",
+      "unit": "pcs",
+      "quantityInStock": 3,
+      "quantityReserved": 3,
+      "lastCost": 100,
+      "logs": [],
+      "poNumber": "PO-A8-1",
+      "orderRef": "ORD-A8"
+    },
+    {
+      "id": "inH",
+      "sku": "SKU-H",
+      "description": "stock bolt",
+      "unit": "pcs",
+      "quantityInStock": 10,
+      "quantityReserved": 6,
+      "lastCost": 50,
+      "logs": []
+    },
+    {
+      "id": "inH2",
+      "sku": "SKU-H2",
+      "description": "stock nut",
+      "unit": "pcs",
+      "quantityInStock": 10,
+      "quantityReserved": 4,
+      "lastCost": 50,
+      "logs": []
+    },
+    {
+      "id": "inH3",
+      "sku": "SKU-H3",
+      "description": "stock pin",
+      "unit": "pcs",
+      "quantityInStock": 5,
+      "quantityReserved": 0,
+      "lastCost": 50,
+      "logs": []
+    },
+    {
+      "id": "inV1",
+      "sku": "SKU-V1",
+      "description": "stock rod 1",
+      "unit": "pcs",
+      "quantityInStock": 1,
+      "quantityReserved": 5,
+      "lastCost": 40,
+      "logs": [],
+      "poNumber": "PO-S1-1",
+      "orderRef": "ORD-S1"
+    },
+    {
+      "id": "inV2",
+      "sku": "SKU-V2",
+      "description": "stock rod 2",
+      "unit": "pcs",
+      "quantityInStock": 3,
+      "quantityReserved": 5,
+      "lastCost": 40,
+      "logs": [],
+      "poNumber": "PO-S2-1",
+      "orderRef": "ORD-S2"
+    },
+    {
+      "id": "inV3",
+      "sku": "SKU-V3",
+      "description": "stock rod 3",
+      "unit": "pcs",
+      "quantityInStock": 3,
+      "quantityReserved": 5,
+      "lastCost": 40,
+      "logs": [],
+      "poNumber": "PO-S3-1",
+      "orderRef": "ORD-S3"
+    },
+    {
+      "id": "inV4",
+      "sku": "SKU-V4",
+      "description": "stock rod 4",
+      "unit": "pcs",
+      "quantityInStock": 3,
+      "quantityReserved": 5,
+      "lastCost": 40,
+      "logs": [],
+      "poNumber": "PO-S4-1",
+      "orderRef": "ORD-S4"
+    },
+    {
+      "id": "inV5",
+      "sku": "SKU-V5",
+      "description": "stock rod 5",
+      "unit": "pcs",
+      "quantityInStock": 3,
+      "quantityReserved": 5,
+      "lastCost": 40,
+      "logs": [],
+      "poNumber": "PO-S5-1",
+      "orderRef": "ORD-S5"
+    },
+    {
+      "id": "inJ",
+      "sku": "SKU-J",
+      "description": "trading lamp",
+      "unit": "pcs",
+      "quantityInStock": 5,
+      "quantityReserved": 5,
+      "lastCost": 60,
+      "logs": []
+    },
+    {
+      "id": "inK",
+      "sku": "SKU-K",
+      "description": "bought hinge",
+      "unit": "pcs",
+      "quantityInStock": 3,
+      "quantityReserved": 3,
+      "lastCost": 30,
+      "logs": []
+    },
+    {
+      "id": "inSJ",
+      "sku": "CMP-sj",
+      "description": "stock tube",
+      "unit": "pcs",
+      "quantityInStock": 0,
+      "quantityReserved": 0,
+      "lastCost": 40,
+      "logs": []
+    },
+    {
+      "id": "inM",
+      "sku": "SKU-M",
+      "description": "stock clamp",
+      "unit": "pcs",
+      "quantityInStock": 5,
+      "quantityReserved": 3,
+      "lastCost": 20,
+      "logs": []
+    },
+    {
+      "id": "inR",
+      "sku": "SKU-R",
+      "description": "bought pin",
+      "unit": "pcs",
+      "quantityInStock": 3,
+      "quantityReserved": 3,
+      "lastCost": 20,
+      "logs": []
+    },
+    {
+      "id": "inT",
+      "sku": "SKU-T",
+      "description": "stock ring",
+      "unit": "pcs",
+      "quantityInStock": 6,
+      "quantityReserved": 4,
+      "lastCost": 20,
+      "logs": []
+    },
+    {
+      "id": "inU",
+      "sku": "SKU-U",
+      "description": "bought cog",
+      "unit": "pcs",
+      "quantityInStock": 4,
+      "quantityReserved": 4,
+      "lastCost": 10,
+      "logs": []
+    }
+  ],
+  "supplierPayments": [
+    {
+      "id": "sp_b3",
+      "supplierId": "supc",
+      "supplierName": "Gamma Tools",
+      "amount": 342,
+      "date": "2026-12-06T10:00:00.000Z",
+      "moneyAccount": "ma_bank",
+      "user": "fin1",
+      "unallocatedAdvance": 0,
+      "allocations": [
+        {
+          "orderId": "ob3",
+          "orderNumber": "ORD-B3",
+          "componentId": "b3",
+          "amount": 342
+        }
+      ]
+    },
+    {
+      "id": "sp_1797214344726_nlyp",
+      "supplierId": "supb",
+      "supplierName": "Beta Metals",
+      "amount": 228,
+      "date": "2026-12-10T00:00:00.000Z",
+      "memo": "",
+      "user": "fin1",
+      "poNumber": "PO-S1-1",
+      "unallocatedAdvance": 0,
+      "allocations": [
+        {
+          "componentId": "s1",
+          "orderId": "os1",
+          "orderNumber": "ORD-S1",
+          "itemDescription": "stock rods 1",
+          "amount": 45.6
+        },
+        {
+          "componentId": "c_1797214344693_jiznr",
+          "orderId": "ov3",
+          "orderNumber": "ORD-V3",
+          "itemDescription": "stock rods 1",
+          "amount": 182.4
+        }
+      ],
+      "moneyAccount": "ma_bank",
+      "cnpAuto": {
+        "v": 2,
+        "tags": [
+          {
+            "kind": "SUPPLIER",
+            "id": "SUPPLIER:supb",
+            "name": "Beta Metals",
+            "amount": 228
+          },
+          {
+            "kind": "MONEY",
+            "id": "MONEY:ma_bank",
+            "name": "Bank A",
+            "amount": 228
+          }
+        ]
+      }
+    },
+    {
+      "id": "sp_1797214344732_drf4",
+      "supplierId": "supb",
+      "supplierName": "Beta Metals",
+      "amount": 228,
+      "date": "2026-12-10T00:00:00.000Z",
+      "memo": "",
+      "user": "fin1",
+      "poNumber": "PO-SJ-1",
+      "unallocatedAdvance": 0,
+      "allocations": [
+        {
+          "componentId": "sj",
+          "orderId": "osj",
+          "orderNumber": "ORD-SJ",
+          "itemDescription": "stock tube",
+          "amount": 228
+        }
+      ],
+      "moneyAccount": "ma_bank",
+      "cnpAuto": {
+        "v": 2,
+        "tags": [
+          {
+            "kind": "SUPPLIER",
+            "id": "SUPPLIER:supb",
+            "name": "Beta Metals",
+            "amount": 228
+          },
+          {
+            "kind": "MONEY",
+            "id": "MONEY:ma_bank",
+            "name": "Bank A",
+            "amount": 228
+          }
+        ]
+      }
+    },
+    {
+      "id": "sp_1797214344746_jk0m",
+      "supplierId": "supb",
+      "supplierName": "Beta Metals",
+      "amount": 136.8,
+      "date": "2026-12-11T00:00:00.000Z",
+      "memo": "",
+      "user": "fin1",
+      "orderId": "ov1",
+      "unallocatedAdvance": 0,
+      "allocations": [
+        {
+          "componentId": "c_1797214344740_iak83",
+          "orderId": "ov1",
+          "orderNumber": "ORD-V1",
+          "itemDescription": "stock tubes",
+          "amount": 136.8
+        }
+      ],
+      "moneyAccount": "ma_bank",
+      "cnpAuto": {
+        "v": 2,
+        "tags": [
+          {
+            "kind": "SUPPLIER",
+            "id": "SUPPLIER:supb",
+            "name": "Beta Metals",
+            "amount": 136.8
+          },
+          {
+            "kind": "MONEY",
+            "id": "MONEY:ma_bank",
+            "name": "Bank A",
+            "amount": 136.8
+          }
+        ]
+      }
+    },
+    {
+      "id": "sp_1797214344772_ervh",
+      "supplierId": "supb",
+      "supplierName": "Beta Metals",
+      "amount": 200,
+      "date": "2026-12-11T00:00:00.000Z",
+      "memo": "",
+      "user": "fin1",
+      "poNumber": "PO-S2-1",
+      "unallocatedAdvance": 0,
+      "allocations": [
+        {
+          "componentId": "s2",
+          "orderId": "os2",
+          "orderNumber": "ORD-S2",
+          "itemDescription": "stock rods 2",
+          "amount": 136.8
+        },
+        {
+          "componentId": "c_1797214344753_mbptc",
+          "orderId": "ov5",
+          "orderNumber": "ORD-V5",
+          "itemDescription": "stock rods 2",
+          "amount": 63.2
+        }
+      ],
+      "moneyAccount": "ma_bank",
+      "cnpAuto": {
+        "v": 2,
+        "tags": [
+          {
+            "kind": "SUPPLIER",
+            "id": "SUPPLIER:supb",
+            "name": "Beta Metals",
+            "amount": 200
+          },
+          {
+            "kind": "MONEY",
+            "id": "MONEY:ma_bank",
+            "name": "Bank A",
+            "amount": 200
+          }
+        ]
+      }
+    },
+    {
+      "id": "sp_1797214344817_tifj",
+      "supplierId": "supb",
+      "supplierName": "Beta Metals",
+      "amount": 91.2,
+      "date": "2026-12-11T00:00:00.000Z",
+      "memo": "",
+      "user": "fin1",
+      "orderId": "ov11",
+      "unallocatedAdvance": 0,
+      "allocations": [
+        {
+          "componentId": "c_1797214344800_y1ajz",
+          "orderId": "ov11",
+          "orderNumber": "ORD-V11",
+          "itemDescription": "stock rods 5",
+          "amount": 91.2
+        }
+      ],
+      "moneyAccount": "ma_bank",
+      "cnpAuto": {
+        "v": 2,
+        "tags": [
+          {
+            "kind": "SUPPLIER",
+            "id": "SUPPLIER:supb",
+            "name": "Beta Metals",
+            "amount": 91.2
+          },
+          {
+            "kind": "MONEY",
+            "id": "MONEY:ma_bank",
+            "name": "Bank A",
+            "amount": 91.2
+          }
+        ]
+      }
+    },
+    {
+      "id": "sp_1797214344821_4dmk",
+      "supplierId": "supb",
+      "supplierName": "Beta Metals",
+      "amount": 228,
+      "date": "2026-12-12T00:00:00.000Z",
+      "memo": "",
+      "user": "fin1",
+      "poNumber": "PO-S5-1",
+      "unallocatedAdvance": 0,
+      "allocations": [
+        {
+          "componentId": "s5",
+          "orderId": "os5",
+          "orderNumber": "ORD-S5",
+          "itemDescription": "stock rods 5",
+          "amount": 136.8
+        },
+        {
+          "componentId": "b2",
+          "orderId": "ob2",
+          "orderNumber": "ORD-B2",
+          "itemDescription": "bought shaft",
+          "amount": 91.2,
+          "date": "2026-12-14T02:12:24.822Z"
+        }
+      ],
+      "autoCover": true,
+      "moneyAccount": "ma_bank",
+      "allocationMoves": [
+        {
+          "date": "2026-12-14T02:12:24.822Z",
+          "du": -91.2,
+          "kind": "ALLOCATE",
+          "orderId": "ob2",
+          "orderNumber": "ORD-B2",
+          "componentId": "b2"
+        }
+      ],
+      "cnpAuto": {
+        "v": 2,
+        "tags": [
+          {
+            "kind": "SUPPLIER",
+            "id": "SUPPLIER:supb",
+            "name": "Beta Metals",
+            "amount": 228
+          },
+          {
+            "kind": "MONEY",
+            "id": "MONEY:ma_bank",
+            "name": "Bank A",
+            "amount": 228
+          }
+        ]
+      }
+    },
+    {
+      "id": "sp_1797214344846_p1le",
+      "supplierId": "supb",
+      "supplierName": "Beta Metals",
+      "amount": 228,
+      "date": "2026-12-12T00:00:00.000Z",
+      "memo": "",
+      "user": "fin1",
+      "poNumber": "PO-S3-1",
+      "unallocatedAdvance": 0,
+      "allocations": [
+        {
+          "componentId": "s3",
+          "orderId": "os3",
+          "orderNumber": "ORD-S3",
+          "itemDescription": "stock rods 3",
+          "amount": 136.8
+        },
+        {
+          "componentId": "c_1797214344829_0nyf6",
+          "orderId": "ov12",
+          "orderNumber": "ORD-V12",
+          "itemDescription": "stock rods 3",
+          "amount": 91.2
+        }
+      ],
+      "moneyAccount": "ma_bank",
+      "cnpAuto": {
+        "v": 2,
+        "tags": [
+          {
+            "kind": "SUPPLIER",
+            "id": "SUPPLIER:supb",
+            "name": "Beta Metals",
+            "amount": 228
+          },
+          {
+            "kind": "MONEY",
+            "id": "MONEY:ma_bank",
+            "name": "Bank A",
+            "amount": 228
+          }
+        ]
+      }
+    }
+  ],
+  "ledger": [
+    {
+      "id": "sp_ledg_sp_1797214344726_nlyp",
+      "date": "2026-12-10T00:00:00.000Z",
+      "type": "COST",
+      "amount": 228,
+      "description": "Supplier Payment: Beta Metals - PO #PO-S1-1",
+      "category": "Supplier Payment",
+      "fromAccount": "Cash/Bank",
+      "toAccount": "Accounts Payable",
+      "user": "fin1",
+      "supplierId": "supb",
+      "poNumber": "PO-S1-1"
+    },
+    {
+      "id": "sp_ledg_sp_1797214344732_drf4",
+      "date": "2026-12-10T00:00:00.000Z",
+      "type": "COST",
+      "amount": 228,
+      "description": "Supplier Payment: Beta Metals - PO #PO-SJ-1",
+      "category": "Supplier Payment",
+      "fromAccount": "Cash/Bank",
+      "toAccount": "Accounts Payable",
+      "user": "fin1",
+      "supplierId": "supb",
+      "poNumber": "PO-SJ-1"
+    },
+    {
+      "id": "sp_ledg_sp_1797214344746_jk0m",
+      "date": "2026-12-11T00:00:00.000Z",
+      "type": "COST",
+      "amount": 136.8,
+      "description": "Supplier Payment: Beta Metals",
+      "category": "Supplier Payment",
+      "fromAccount": "Cash/Bank",
+      "toAccount": "Accounts Payable",
+      "user": "fin1",
+      "supplierId": "supb",
+      "orderId": "ov1"
+    },
+    {
+      "id": "sp_ledg_sp_1797214344772_ervh",
+      "date": "2026-12-11T00:00:00.000Z",
+      "type": "COST",
+      "amount": 200,
+      "description": "Supplier Payment: Beta Metals - PO #PO-S2-1",
+      "category": "Supplier Payment",
+      "fromAccount": "Cash/Bank",
+      "toAccount": "Accounts Payable",
+      "user": "fin1",
+      "supplierId": "supb",
+      "poNumber": "PO-S2-1"
+    },
+    {
+      "id": "sp_ledg_sp_1797214344817_tifj",
+      "date": "2026-12-11T00:00:00.000Z",
+      "type": "COST",
+      "amount": 91.2,
+      "description": "Supplier Payment: Beta Metals",
+      "category": "Supplier Payment",
+      "fromAccount": "Cash/Bank",
+      "toAccount": "Accounts Payable",
+      "user": "fin1",
+      "supplierId": "supb",
+      "orderId": "ov11"
+    },
+    {
+      "id": "sp_ledg_sp_1797214344821_4dmk",
+      "date": "2026-12-12T00:00:00.000Z",
+      "type": "COST",
+      "amount": 228,
+      "description": "Supplier Payment: Beta Metals - PO #PO-S5-1",
+      "category": "Supplier Payment",
+      "fromAccount": "Cash/Bank",
+      "toAccount": "Accounts Payable",
+      "user": "fin1",
+      "supplierId": "supb",
+      "poNumber": "PO-S5-1"
+    },
+    {
+      "id": "sp_ledg_sp_1797214344846_p1le",
+      "date": "2026-12-12T00:00:00.000Z",
+      "type": "COST",
+      "amount": 228,
+      "description": "Supplier Payment: Beta Metals - PO #PO-S3-1",
+      "category": "Supplier Payment",
+      "fromAccount": "Cash/Bank",
+      "toAccount": "Accounts Payable",
+      "user": "fin1",
+      "supplierId": "supb",
+      "poNumber": "PO-S3-1"
+    }
+  ],
+  "moneyAccounts": [
+    {
+      "id": "ma_cash",
+      "name": "Main Cash",
+      "nameAr": "الخزينة الرئيسية",
+      "kind": "cash",
+      "active": true
+    },
+    {
+      "id": "ma_bank",
+      "name": "Bank A",
+      "nameAr": "بنك أ",
+      "kind": "bank",
+      "active": true
+    }
+  ],
+  "customers": [
+    {
+      "id": "cu1",
+      "name": "Alpha Co",
+      "walletBalances": {},
+      "walletBalance": 0,
+      "logs": []
+    },
+    {
+      "id": "cu2",
+      "name": "Beta Ltd",
+      "walletBalances": {},
+      "walletBalance": 0,
+      "logs": []
+    },
+    {
+      "id": "cu3",
+      "name": "Gamma Co",
+      "walletBalances": {},
+      "walletBalance": 0,
+      "logs": []
+    },
+    {
+      "id": "cu9",
+      "name": "Internal Stock",
+      "walletBalances": {},
+      "walletBalance": 0,
+      "logs": []
+    }
+  ],
+  "suppliers": [
+    {
+      "id": "supa",
+      "name": "Alpha Parts",
+      "priceList": [],
+      "logs": []
+    },
+    {
+      "id": "supb",
+      "name": "Beta Metals",
+      "priceList": [],
+      "logs": []
+    },
+    {
+      "id": "supc",
+      "name": "Gamma Tools",
+      "priceList": [],
+      "logs": []
+    }
+  ],
+  "orders": [
+    {
+      "id": "oa1",
+      "internalOrderNumber": "ORD-A1",
+      "customerReferenceNumber": "REF-ORD-A1",
+      "customerName": "Alpha Co",
+      "orderDate": "2026-12-05T09:00:00.000Z",
+      "status": "MANUFACTURING",
+      "items": [
+        {
+          "id": "ia1",
+          "orderNumber": "1",
+          "description": "line A1",
+          "quantity": 1,
+          "unit": "pcs",
+          "pricePerUnit": 5000,
+          "taxPercent": 14,
+          "productionType": "MANUFACTURING",
+          "manufacturedQty": 0,
+          "components": [
+            {
+              "id": "a_new",
+              "description": "not bought, supplier picked",
+              "componentNumber": "CMP-a_new",
+              "quantity": 1,
+              "unit": "pcs",
+              "unitCost": 300,
+              "taxPercent": 14,
+              "source": "PROCUREMENT",
+              "status": "NEW",
+              "supplierId": "supb",
+              "supplierName": "Beta Metals"
+            },
+            {
+              "id": "a_can",
+              "description": "cancelled PO part",
+              "componentNumber": "CMP-a_can",
+              "quantity": 1,
+              "unit": "pcs",
+              "unitCost": 400,
+              "taxPercent": 14,
+              "source": "PROCUREMENT",
+              "status": "CANCELLED",
+              "poNumber": "PO-A1-9",
+              "supplierId": "supa",
+              "supplierName": "Alpha Parts"
+            },
+            {
+              "id": "a_rfp",
+              "description": "asked for offers",
+              "componentNumber": "CMP-a_rfp",
+              "quantity": 1,
+              "unit": "pcs",
+              "unitCost": 50,
+              "taxPercent": 14,
+              "source": "PROCUREMENT",
+              "status": "RFP_SENT",
+              "supplierId": "supb",
+              "supplierName": "Beta Metals"
+            },
+            {
+              "id": "a_pend",
+              "description": "waiting for an offer, no supplier",
+              "componentNumber": "CMP-a_pend",
+              "quantity": 1,
+              "unit": "pcs",
+              "unitCost": 100,
+              "taxPercent": 14,
+              "source": "PROCUREMENT",
+              "status": "PENDING_OFFER"
+            },
+            {
+              "id": "a_awd",
+              "description": "awarded, no PO issued",
+              "componentNumber": "CMP-a_awd",
+              "quantity": 1,
+              "unit": "pcs",
+              "unitCost": 200,
+              "taxPercent": 14,
+              "source": "PROCUREMENT",
+              "status": "AWARDED",
+              "supplierId": "supa",
+              "supplierName": "Alpha Parts"
+            },
+            {
+              "id": "a_buy",
+              "description": "bought bracket",
+              "componentNumber": "CMP-a_buy",
+              "quantity": 2,
+              "unit": "pcs",
+              "unitCost": 100,
+              "taxPercent": 14,
+              "source": "PROCUREMENT",
+              "poNumber": "PO-A1-1",
+              "status": "RECEIVED",
+              "receivedQty": 2,
+              "inventoryItemId": "inA",
+              "stockBooked": 2,
+              "procurementStartedAt": "2026-12-01T09:00:00.000Z",
+              "supplierId": "supa",
+              "supplierName": "Alpha Parts"
+            },
+            {
+              "id": "a_stk",
+              "description": "stock washer",
+              "componentNumber": "CMP-a_stk",
+              "quantity": 1,
+              "unit": "pcs",
+              "unitCost": 100,
+              "taxPercent": 14,
+              "source": "STOCK",
+              "inventoryItemId": "inS",
+              "status": "RESERVED"
+            }
+          ]
+        }
+      ],
+      "payments": [],
+      "logs": []
+    },
+    {
+      "id": "oa2",
+      "internalOrderNumber": "ORD-A2",
+      "customerReferenceNumber": "REF-ORD-A2",
+      "customerName": "Beta Ltd",
+      "orderDate": "2026-12-05T09:00:00.000Z",
+      "status": "MANUFACTURING",
+      "items": [
+        {
+          "id": "ia2",
+          "orderNumber": "1",
+          "description": "line A2",
+          "quantity": 2,
+          "unit": "pcs",
+          "pricePerUnit": 1000,
+          "taxPercent": 14,
+          "productionType": "MANUFACTURING",
+          "manufacturedQty": 0,
+          "components": [
+            {
+              "id": "a2_new",
+              "description": "not bought yet",
+              "componentNumber": "CMP-a2_new",
+              "quantity": 1,
+              "unit": "pcs",
+              "unitCost": 500,
+              "taxPercent": 14,
+              "source": "PROCUREMENT",
+              "status": "NEW",
+              "supplierId": "supb",
+              "supplierName": "Beta Metals"
+            },
+            {
+              "id": "a2_buy",
+              "description": "ordered rod",
+              "componentNumber": "CMP-a2_buy",
+              "quantity": 1,
+              "unit": "pcs",
+              "unitCost": 150,
+              "taxPercent": 14,
+              "source": "PROCUREMENT",
+              "status": "ORDERED",
+              "poNumber": "PO-A2-1",
+              "procurementStartedAt": "2026-12-02T09:00:00.000Z",
+              "supplierId": "supb",
+              "supplierName": "Beta Metals"
+            }
+          ]
+        }
+      ],
+      "payments": [],
+      "logs": []
+    },
+    {
+      "id": "oa3",
+      "internalOrderNumber": "ORD-A3",
+      "customerReferenceNumber": "REF-ORD-A3",
+      "customerName": "Beta Ltd",
+      "orderDate": "2026-12-05T09:00:00.000Z",
+      "status": "WAITING_SUPPLIERS",
+      "items": [
+        {
+          "id": "ia3",
+          "orderNumber": "1",
+          "description": "line A3",
+          "quantity": 1,
+          "unit": "pcs",
+          "pricePerUnit": 900,
+          "taxPercent": 14,
+          "productionType": "TRADING",
+          "manufacturedQty": 0,
+          "components": [
+            {
+              "id": "a3_rec",
+              "description": "received cable",
+              "componentNumber": "CMP-a3_rec",
+              "quantity": 1,
+              "unit": "pcs",
+              "unitCost": 100,
+              "taxPercent": 14,
+              "source": "PROCUREMENT",
+              "poNumber": "PO-A3-1",
+              "status": "RECEIVED",
+              "receivedQty": 1,
+              "stockBooked": 1,
+              "procurementStartedAt": "2026-12-01T09:00:00.000Z",
+              "supplierId": "supa",
+              "supplierName": "Alpha Parts"
+            },
+            {
+              "id": "a3_new",
+              "description": "not bought clip",
+              "componentNumber": "CMP-a3_new",
+              "quantity": 1,
+              "unit": "pcs",
+              "unitCost": 60,
+              "taxPercent": 14,
+              "source": "PROCUREMENT",
+              "status": "NEW",
+              "supplierId": "supb",
+              "supplierName": "Beta Metals"
+            },
+            {
+              "id": "a3_can",
+              "description": "cancelled PO tape",
+              "componentNumber": "CMP-a3_can",
+              "quantity": 1,
+              "unit": "pcs",
+              "unitCost": 40,
+              "taxPercent": 14,
+              "source": "PROCUREMENT",
+              "status": "CANCELLED",
+              "poNumber": "PO-A3-9",
+              "supplierId": "supb",
+              "supplierName": "Beta Metals"
+            }
+          ]
+        }
+      ],
+      "payments": [],
+      "logs": []
+    },
+    {
+      "id": "ob1",
+      "internalOrderNumber": "ORD-B1",
+      "customerReferenceNumber": "REF-ORD-B1",
+      "customerName": "Alpha Co",
+      "orderDate": "2026-12-05T09:00:00.000Z",
+      "status": "MANUFACTURING",
+      "items": [
+        {
+          "id": "ib1",
+          "orderNumber": "1",
+          "description": "line B1",
+          "quantity": 2,
+          "unit": "pcs",
+          "pricePerUnit": 3000,
+          "taxPercent": 14,
+          "productionType": "MANUFACTURING",
+          "manufacturedQty": 0,
+          "components": [
+            {
+              "id": "b1",
+              "description": "bought plate",
+              "componentNumber": "CMP-b1",
+              "quantity": 4,
+              "unit": "pcs",
+              "unitCost": 250,
+              "taxPercent": 14,
+              "source": "PROCUREMENT",
+              "poNumber": "PO-B1-1",
+              "status": "RECEIVED",
+              "receivedQty": 4,
+              "inventoryItemId": "inB1",
+              "stockBooked": 4,
+              "procurementStartedAt": "2026-12-01T09:00:00.000Z",
+              "supplierId": "supa",
+              "supplierName": "Alpha Parts"
+            }
+          ]
+        }
+      ],
+      "payments": [],
+      "logs": []
+    },
+    {
+      "id": "ob2",
+      "internalOrderNumber": "ORD-B2",
+      "customerReferenceNumber": "REF-ORD-B2",
+      "customerName": "Beta Ltd",
+      "orderDate": "2026-12-05T09:00:00.000Z",
+      "status": "MANUFACTURING",
+      "items": [
+        {
+          "id": "ib2",
+          "orderNumber": "1",
+          "description": "line B2",
+          "quantity": 1,
+          "unit": "pcs",
+          "pricePerUnit": 2000,
+          "taxPercent": 14,
+          "productionType": "MANUFACTURING",
+          "manufacturedQty": 0,
+          "components": [
+            {
+              "id": "b2",
+              "description": "bought shaft",
+              "componentNumber": "CMP-b2",
+              "quantity": 2,
+              "unit": "pcs",
+              "unitCost": 300,
+              "taxPercent": 14,
+              "source": "PROCUREMENT",
+              "poNumber": "PO-B2-1",
+              "status": "RECEIVED",
+              "receivedQty": 2,
+              "inventoryItemId": "inB2",
+              "stockBooked": 2,
+              "procurementStartedAt": "2026-12-01T09:00:00.000Z",
+              "supplierId": "supb",
+              "supplierName": "Beta Metals"
+            }
+          ]
+        }
+      ],
+      "payments": [],
+      "logs": []
+    },
+    {
+      "id": "ob3",
+      "internalOrderNumber": "ORD-B3",
+      "customerReferenceNumber": "REF-ORD-B3",
+      "customerName": "Alpha Co",
+      "orderDate": "2026-12-05T09:00:00.000Z",
+      "status": "MANUFACTURING",
+      "items": [
+        {
+          "id": "ib3",
+          "orderNumber": "1",
+          "description": "line B3",
+          "quantity": 1,
+          "unit": "pcs",
+          "pricePerUnit": 1500,
+          "taxPercent": 14,
+          "productionType": "MANUFACTURING",
+          "manufacturedQty": 0,
+          "components": [
+            {
+              "id": "b3",
+              "description": "bought gear",
+              "componentNumber": "CMP-b3",
+              "quantity": 3,
+              "unit": "pcs",
+              "unitCost": 100,
+              "taxPercent": 14,
+              "source": "PROCUREMENT",
+              "poNumber": "PO-B3-1",
+              "status": "RECEIVED",
+              "receivedQty": 3,
+              "inventoryItemId": "inB3",
+              "stockBooked": 3,
+              "procurementStartedAt": "2026-12-01T09:00:00.000Z",
+              "supplierId": "supc",
+              "supplierName": "Gamma Tools"
+            }
+          ]
+        }
+      ],
+      "payments": [],
+      "logs": []
+    },
+    {
+      "id": "ob4",
+      "internalOrderNumber": "ORD-B4",
+      "customerReferenceNumber": "REF-ORD-B4",
+      "customerName": "Beta Ltd",
+      "orderDate": "2026-12-05T09:00:00.000Z",
+      "status": "MANUFACTURING",
+      "items": [
+        {
+          "id": "ib4",
+          "orderNumber": "1",
+          "description": "line B4",
+          "quantity": 1,
+          "unit": "pcs",
+          "pricePerUnit": 800,
+          "taxPercent": 14,
+          "productionType": "MANUFACTURING",
+          "manufacturedQty": 0,
+          "components": [
+            {
+              "id": "b4",
+              "description": "stock spring",
+              "componentNumber": "CMP-b4",
+              "quantity": 4,
+              "unit": "pcs",
+              "unitCost": 50,
+              "taxPercent": 14,
+              "source": "STOCK",
+              "inventoryItemId": "inB4",
+              "status": "RESERVED"
+            }
+          ]
+        }
+      ],
+      "payments": [],
+      "logs": []
+    },
+    {
+      "id": "oa9",
+      "internalOrderNumber": "ORD-A9",
+      "customerReferenceNumber": "REF-ORD-A9",
+      "customerName": "Gamma Co",
+      "orderDate": "2026-12-05T09:00:00.000Z",
+      "status": "MANUFACTURING",
+      "items": [
+        {
+          "id": "ia9",
+          "orderNumber": "1",
+          "description": "line A9",
+          "quantity": 1,
+          "unit": "pcs",
+          "pricePerUnit": 700,
+          "taxPercent": 14,
+          "productionType": "MANUFACTURING",
+          "manufacturedQty": 0,
+          "components": [
+            {
+              "id": "a9_stk",
+              "description": "bought bracket from stock",
+              "componentNumber": "CMP-a9_stk",
+              "quantity": 1,
+              "unit": "pcs",
+              "unitCost": 100,
+              "taxPercent": 14,
+              "source": "STOCK",
+              "inventoryItemId": "inA",
+              "status": "RESERVED"
+            }
+          ]
+        }
+      ],
+      "payments": [],
+      "logs": []
+    },
+    {
+      "id": "oa8",
+      "internalOrderNumber": "ORD-A8",
+      "customerReferenceNumber": "REF-ORD-A8",
+      "customerName": "Gamma Co",
+      "orderDate": "2026-12-05T09:00:00.000Z",
+      "status": "MANUFACTURING",
+      "items": [
+        {
+          "id": "ia8",
+          "orderNumber": "1",
+          "description": "line A8",
+          "quantity": 1,
+          "unit": "pcs",
+          "pricePerUnit": 900,
+          "taxPercent": 14,
+          "productionType": "MANUFACTURING",
+          "manufacturedQty": 0,
+          "components": [
+            {
+              "id": "a8_buy",
+              "description": "bought bolt",
+              "componentNumber": "CMP-a8_buy",
+              "quantity": 3,
+              "unit": "pcs",
+              "unitCost": 100,
+              "taxPercent": 14,
+              "source": "PROCUREMENT",
+              "poNumber": "PO-A8-1",
+              "status": "RECEIVED",
+              "receivedQty": 3,
+              "inventoryItemId": "inG",
+              "stockBooked": 3,
+              "procurementStartedAt": "2026-12-01T09:00:00.000Z",
+              "supplierId": "supc",
+              "supplierName": "Gamma Tools"
+            }
+          ]
+        }
+      ],
+      "payments": [],
+      "logs": []
+    },
+    {
+      "id": "oh1",
+      "internalOrderNumber": "ORD-H1",
+      "customerReferenceNumber": "REF-ORD-H1",
+      "customerName": "Gamma Co",
+      "orderDate": "2026-12-05T09:00:00.000Z",
+      "status": "MANUFACTURING",
+      "items": [
+        {
+          "id": "ih1",
+          "orderNumber": "1",
+          "description": "line H1",
+          "quantity": 3,
+          "unit": "pcs",
+          "pricePerUnit": 1000,
+          "taxPercent": 14,
+          "productionType": "MANUFACTURING",
+          "manufacturedQty": 0,
+          "components": [
+            {
+              "id": "h_stk",
+              "description": "stock bolt",
+              "componentNumber": "CMP-h_stk",
+              "quantity": 6,
+              "unit": "pcs",
+              "unitCost": 50,
+              "taxPercent": 14,
+              "source": "STOCK",
+              "inventoryItemId": "inH",
+              "status": "RESERVED"
+            }
+          ]
+        }
+      ],
+      "payments": [],
+      "logs": []
+    },
+    {
+      "id": "oh2",
+      "internalOrderNumber": "ORD-H2",
+      "customerReferenceNumber": "REF-ORD-H2",
+      "customerName": "Gamma Co",
+      "orderDate": "2026-12-05T09:00:00.000Z",
+      "status": "MANUFACTURING",
+      "items": [
+        {
+          "id": "ih2",
+          "orderNumber": "1",
+          "description": "line H2",
+          "quantity": 2,
+          "unit": "pcs",
+          "pricePerUnit": 500,
+          "taxPercent": 14,
+          "productionType": "MANUFACTURING",
+          "manufacturedQty": 0,
+          "components": [
+            {
+              "id": "h2_stk",
+              "description": "stock nut",
+              "componentNumber": "CMP-h2_stk",
+              "quantity": 4,
+              "unit": "pcs",
+              "unitCost": 50,
+              "taxPercent": 14,
+              "source": "STOCK",
+              "inventoryItemId": "inH2",
+              "status": "RESERVED"
+            }
+          ]
+        }
+      ],
+      "payments": [],
+      "logs": []
+    },
+    {
+      "id": "oh3",
+      "internalOrderNumber": "ORD-H3",
+      "customerReferenceNumber": "REF-ORD-H3",
+      "customerName": "Gamma Co",
+      "orderDate": "2026-12-05T09:00:00.000Z",
+      "status": "MANUFACTURING_COMPLETED",
+      "items": [
+        {
+          "id": "ih3",
+          "orderNumber": "1",
+          "description": "line H3",
+          "quantity": 1,
+          "unit": "pcs",
+          "pricePerUnit": 900,
+          "taxPercent": 14,
+          "productionType": "MANUFACTURING",
+          "manufacturedQty": 2,
+          "components": [
+            {
+              "id": "h3_stk",
+              "description": "stock pin",
+              "componentNumber": "CMP-h3_stk",
+              "quantity": 2,
+              "unit": "pcs",
+              "unitCost": 50,
+              "taxPercent": 14,
+              "source": "CONSUMED",
+              "inventoryItemId": "inH3",
+              "status": "Manufactured",
+              "consumedQty": 2
+            }
+          ],
+          "status": "Manufactured"
+        }
+      ],
+      "payments": [],
+      "logs": []
+    },
+    {
+      "id": "os1",
+      "internalOrderNumber": "ORD-S1",
+      "customerReferenceNumber": "STOCK-OS1",
+      "customerName": "Internal Stock",
+      "orderDate": "2026-12-05T09:00:00.000Z",
+      "status": "WAITING_SUPPLIERS",
+      "items": [
+        {
+          "id": "is1",
+          "orderNumber": "1",
+          "description": "stock rods 1",
+          "quantity": 1,
+          "unit": "pcs",
+          "pricePerUnit": 0,
+          "taxPercent": 14,
+          "productionType": "TRADING",
+          "manufacturedQty": 0,
+          "components": [
+            {
+              "id": "s1",
+              "description": "stock rods 1",
+              "componentNumber": "CMP-s1",
+              "quantity": 1,
+              "unit": "pcs",
+              "unitCost": 40,
+              "taxPercent": 14,
+              "source": "PROCUREMENT",
+              "poNumber": "PO-S1-1",
+              "status": "RECEIVED",
+              "receivedQty": 5,
+              "inventoryItemId": "inV1",
+              "stockBooked": 5,
+              "procurementStartedAt": "2026-12-01T09:00:00.000Z",
+              "supplierId": "supb",
+              "supplierName": "Beta Metals",
+              "originalQuantity": 5,
+              "allocatedQty": 4,
+              "statusUpdatedAt": "2026-12-14T02:12:24.690Z"
+            }
+          ],
+          "originalQuantity": 5,
+          "allocatedQty": 4,
+          "logs": []
+        }
+      ],
+      "payments": [],
+      "logs": [
+        {
+          "timestamp": "2026-12-14T02:12:24.690Z",
+          "message": "Allocated 4 pcs of \"stock rod 1\" to Order ORD-V3. Remaining in Stock Order: 1",
+          "status": "WAITING_SUPPLIERS",
+          "user": "adm1"
+        }
+      ],
+      "statusUpdatedAt": "2026-12-14T02:12:24.690Z",
+      "currency": "L.E.",
+      "conversionRate": 1
+    },
+    {
+      "id": "os2",
+      "internalOrderNumber": "ORD-S2",
+      "customerReferenceNumber": "STOCK-OS2",
+      "customerName": "Internal Stock",
+      "orderDate": "2026-12-05T09:00:00.000Z",
+      "status": "WAITING_SUPPLIERS",
+      "items": [
+        {
+          "id": "is2",
+          "orderNumber": "1",
+          "description": "stock rods 2",
+          "quantity": 3,
+          "unit": "pcs",
+          "pricePerUnit": 0,
+          "taxPercent": 14,
+          "productionType": "TRADING",
+          "manufacturedQty": 0,
+          "components": [
+            {
+              "id": "s2",
+              "description": "stock rods 2",
+              "componentNumber": "CMP-s2",
+              "quantity": 3,
+              "unit": "pcs",
+              "unitCost": 40,
+              "taxPercent": 14,
+              "source": "PROCUREMENT",
+              "poNumber": "PO-S2-1",
+              "status": "RECEIVED",
+              "receivedQty": 5,
+              "inventoryItemId": "inV2",
+              "stockBooked": 5,
+              "procurementStartedAt": "2026-12-01T09:00:00.000Z",
+              "supplierId": "supb",
+              "supplierName": "Beta Metals",
+              "originalQuantity": 5,
+              "allocatedQty": 2,
+              "statusUpdatedAt": "2026-12-14T02:12:24.752Z"
+            }
+          ],
+          "originalQuantity": 5,
+          "allocatedQty": 2,
+          "logs": []
+        }
+      ],
+      "payments": [],
+      "logs": [
+        {
+          "timestamp": "2026-12-14T02:12:24.752Z",
+          "message": "Allocated 2 pcs of \"stock rod 2\" to Order ORD-V5. Remaining in Stock Order: 3",
+          "status": "WAITING_SUPPLIERS",
+          "user": "adm1"
+        }
+      ],
+      "statusUpdatedAt": "2026-12-14T02:12:24.752Z",
+      "currency": "L.E.",
+      "conversionRate": 1
+    },
+    {
+      "id": "os3",
+      "internalOrderNumber": "ORD-S3",
+      "customerReferenceNumber": "STOCK-OS3",
+      "customerName": "Internal Stock",
+      "orderDate": "2026-12-05T09:00:00.000Z",
+      "status": "WAITING_SUPPLIERS",
+      "items": [
+        {
+          "id": "is3",
+          "orderNumber": "1",
+          "description": "stock rods 3",
+          "quantity": 3,
+          "unit": "pcs",
+          "pricePerUnit": 0,
+          "taxPercent": 14,
+          "productionType": "TRADING",
+          "manufacturedQty": 0,
+          "components": [
+            {
+              "id": "s3",
+              "description": "stock rods 3",
+              "componentNumber": "CMP-s3",
+              "quantity": 3,
+              "unit": "pcs",
+              "unitCost": 40,
+              "taxPercent": 14,
+              "source": "PROCUREMENT",
+              "poNumber": "PO-S3-1",
+              "status": "RECEIVED",
+              "receivedQty": 5,
+              "inventoryItemId": "inV3",
+              "stockBooked": 5,
+              "procurementStartedAt": "2026-12-01T09:00:00.000Z",
+              "supplierId": "supb",
+              "supplierName": "Beta Metals",
+              "originalQuantity": 5,
+              "allocatedQty": 2,
+              "statusUpdatedAt": "2026-12-14T02:12:24.828Z"
+            }
+          ],
+          "originalQuantity": 5,
+          "allocatedQty": 2,
+          "logs": []
+        }
+      ],
+      "payments": [],
+      "logs": [
+        {
+          "timestamp": "2026-12-14T02:12:24.828Z",
+          "message": "Allocated 2 pcs of \"stock rod 3\" to Order ORD-V12. Remaining in Stock Order: 3",
+          "status": "WAITING_SUPPLIERS",
+          "user": "adm1"
+        }
+      ],
+      "statusUpdatedAt": "2026-12-14T02:12:24.828Z",
+      "currency": "L.E.",
+      "conversionRate": 1
+    },
+    {
+      "id": "os4",
+      "internalOrderNumber": "ORD-S4",
+      "customerReferenceNumber": "STOCK-OS4",
+      "customerName": "Internal Stock",
+      "orderDate": "2026-12-05T09:00:00.000Z",
+      "status": "WAITING_SUPPLIERS",
+      "items": [
+        {
+          "id": "is4",
+          "orderNumber": "1",
+          "description": "stock rods 4",
+          "quantity": 3,
+          "unit": "pcs",
+          "pricePerUnit": 0,
+          "taxPercent": 14,
+          "productionType": "TRADING",
+          "manufacturedQty": 0,
+          "components": [
+            {
+              "id": "s4",
+              "description": "stock rods 4",
+              "componentNumber": "CMP-s4",
+              "quantity": 3,
+              "unit": "pcs",
+              "unitCost": 40,
+              "taxPercent": 14,
+              "source": "PROCUREMENT",
+              "poNumber": "PO-S4-1",
+              "status": "RECEIVED",
+              "receivedQty": 5,
+              "inventoryItemId": "inV4",
+              "stockBooked": 5,
+              "procurementStartedAt": "2026-12-01T09:00:00.000Z",
+              "supplierId": "supb",
+              "supplierName": "Beta Metals",
+              "originalQuantity": 5,
+              "allocatedQty": 2,
+              "statusUpdatedAt": "2026-12-14T02:12:24.781Z"
+            }
+          ],
+          "originalQuantity": 5,
+          "allocatedQty": 2,
+          "logs": []
+        }
+      ],
+      "payments": [],
+      "logs": [
+        {
+          "timestamp": "2026-12-14T02:12:24.781Z",
+          "message": "Allocated 2 pcs of \"stock rod 4\" to Order ORD-V8. Remaining in Stock Order: 3",
+          "status": "WAITING_SUPPLIERS",
+          "user": "adm1"
+        }
+      ],
+      "statusUpdatedAt": "2026-12-14T02:12:24.781Z",
+      "currency": "L.E.",
+      "conversionRate": 1
+    },
+    {
+      "id": "os5",
+      "internalOrderNumber": "ORD-S5",
+      "customerReferenceNumber": "STOCK-OS5",
+      "customerName": "Internal Stock",
+      "orderDate": "2026-12-05T09:00:00.000Z",
+      "status": "WAITING_SUPPLIERS",
+      "items": [
+        {
+          "id": "is5",
+          "orderNumber": "1",
+          "description": "stock rods 5",
+          "quantity": 3,
+          "unit": "pcs",
+          "pricePerUnit": 0,
+          "taxPercent": 14,
+          "productionType": "TRADING",
+          "manufacturedQty": 0,
+          "components": [
+            {
+              "id": "s5",
+              "description": "stock rods 5",
+              "componentNumber": "CMP-s5",
+              "quantity": 3,
+              "unit": "pcs",
+              "unitCost": 40,
+              "taxPercent": 14,
+              "source": "PROCUREMENT",
+              "poNumber": "PO-S5-1",
+              "status": "RECEIVED",
+              "receivedQty": 5,
+              "inventoryItemId": "inV5",
+              "stockBooked": 5,
+              "procurementStartedAt": "2026-12-01T09:00:00.000Z",
+              "supplierId": "supb",
+              "supplierName": "Beta Metals",
+              "originalQuantity": 5,
+              "allocatedQty": 2,
+              "statusUpdatedAt": "2026-12-14T02:12:24.800Z"
+            }
+          ],
+          "originalQuantity": 5,
+          "allocatedQty": 2,
+          "logs": []
+        }
+      ],
+      "payments": [],
+      "logs": [
+        {
+          "timestamp": "2026-12-14T02:12:24.800Z",
+          "message": "Allocated 2 pcs of \"stock rod 5\" to Order ORD-V11. Remaining in Stock Order: 3",
+          "status": "WAITING_SUPPLIERS",
+          "user": "adm1"
+        }
+      ],
+      "statusUpdatedAt": "2026-12-14T02:12:24.800Z",
+      "currency": "L.E.",
+      "conversionRate": 1
+    },
+    {
+      "id": "ov1",
+      "internalOrderNumber": "ORD-V1",
+      "customerReferenceNumber": "REF-ORD-V1",
+      "customerName": "Gamma Co",
+      "orderDate": "2026-12-05T09:00:00.000Z",
+      "status": "MANUFACTURING",
+      "items": [
+        {
+          "id": "iv1",
+          "orderNumber": "1",
+          "description": "line V1",
+          "quantity": 2,
+          "unit": "pcs",
+          "pricePerUnit": 1000,
+          "taxPercent": 14,
+          "productionType": "MANUFACTURING",
+          "manufacturedQty": 0,
+          "components": [
+            {
+              "id": "c_1797214344740_iak83",
+              "description": "stock tubes",
+              "quantity": 3,
+              "unit": "pcs",
+              "unitCost": 40,
+              "taxPercent": 14,
+              "source": "PROCUREMENT",
+              "status": "ORDERED",
+              "supplierId": "supb",
+              "supplierName": "Beta Metals",
+              "componentNumber": "CMP-sj",
+              "poNumber": "PO-SJ-1",
+              "procurementStartedAt": "2026-12-02T09:00:00.000Z",
+              "statusUpdatedAt": "2026-12-14T02:12:24.740Z",
+              "allocatedFromStockOrderId": "osj",
+              "allocatedFromStockOrderRef": "STOCK-OSJ",
+              "allocatedFromStockCompId": "sj",
+              "allocatedFromStockItemId": "isj",
+              "stockAllocMark": {
+                "clean": false
+              }
+            }
+          ],
+          "logs": []
+        }
+      ],
+      "payments": [],
+      "logs": [
+        {
+          "timestamp": "2026-12-14T02:12:24.740Z",
+          "message": "Allocated 3 pcs of \"stock tubes\" from Stock Order STOCK-OSJ (Status: ORDERED, PO: PO-SJ-1)",
+          "status": "MANUFACTURING",
+          "user": "adm1"
+        }
+      ],
+      "currency": "L.E.",
+      "conversionRate": 1
+    },
+    {
+      "id": "ov2",
+      "internalOrderNumber": "ORD-V2",
+      "customerReferenceNumber": "REF-ORD-V2",
+      "customerName": "Gamma Co",
+      "orderDate": "2026-12-05T09:00:00.000Z",
+      "status": "MANUFACTURING",
+      "items": [
+        {
+          "id": "iv2",
+          "orderNumber": "1",
+          "description": "line V2",
+          "quantity": 2,
+          "unit": "pcs",
+          "pricePerUnit": 1000,
+          "taxPercent": 14,
+          "productionType": "MANUFACTURING",
+          "manufacturedQty": 0,
+          "components": []
+        }
+      ],
+      "payments": [],
+      "logs": []
+    },
+    {
+      "id": "ov3",
+      "internalOrderNumber": "ORD-V3",
+      "customerReferenceNumber": "REF-ORD-V3",
+      "customerName": "Gamma Co",
+      "orderDate": "2026-12-05T09:00:00.000Z",
+      "status": "MANUFACTURING",
+      "items": [
+        {
+          "id": "iv3",
+          "orderNumber": "1",
+          "description": "line V3",
+          "quantity": 2,
+          "unit": "pcs",
+          "pricePerUnit": 1000,
+          "taxPercent": 14,
+          "productionType": "MANUFACTURING",
+          "manufacturedQty": 0,
+          "components": [
+            {
+              "id": "c_1797214344693_jiznr",
+              "description": "stock rods 1",
+              "quantity": 4,
+              "unit": "pcs",
+              "unitCost": 40,
+              "taxPercent": 14,
+              "source": "CONSUMED",
+              "status": "RESERVED",
+              "supplierId": "supb",
+              "supplierName": "Beta Metals",
+              "componentNumber": "CMP-s1",
+              "poNumber": "PO-S1-1",
+              "inventoryItemId": "inV1",
+              "procurementStartedAt": "2026-12-01T09:00:00.000Z",
+              "statusUpdatedAt": "2026-12-14T02:12:24.693Z",
+              "allocatedFromStockOrderId": "os1",
+              "allocatedFromStockOrderRef": "STOCK-OS1",
+              "allocatedFromStockCompId": "s1",
+              "allocatedFromStockItemId": "is1",
+              "stockAllocMark": {
+                "clean": false
+              },
+              "consumedQty": 4,
+              "manualConsumption": true
+            }
+          ],
+          "logs": []
+        }
+      ],
+      "payments": [],
+      "logs": [
+        {
+          "timestamp": "2026-12-14T02:12:24.693Z",
+          "message": "Allocated 4 pcs of \"stock rods 1\" from Stock Order STOCK-OS1 (Status: RESERVED, PO: PO-S1-1)",
+          "status": "MANUFACTURING",
+          "user": "adm1"
+        },
+        {
+          "timestamp": "2026-12-14T02:12:24.716Z",
+          "message": "[Factory] Consumed 4.00 units of stock rods 1. (4.00/4 total)",
+          "status": "MANUFACTURING",
+          "user": "adm1"
+        }
+      ],
+      "currency": "L.E.",
+      "conversionRate": 1
+    },
+    {
+      "id": "ov4",
+      "internalOrderNumber": "ORD-V4",
+      "customerReferenceNumber": "REF-ORD-V4",
+      "customerName": "Gamma Co",
+      "orderDate": "2026-12-05T09:00:00.000Z",
+      "status": "MANUFACTURING",
+      "items": [
+        {
+          "id": "iv4",
+          "orderNumber": "1",
+          "description": "line V4",
+          "quantity": 2,
+          "unit": "pcs",
+          "pricePerUnit": 1000,
+          "taxPercent": 14,
+          "productionType": "MANUFACTURING",
+          "manufacturedQty": 0,
+          "components": []
+        }
+      ],
+      "payments": [],
+      "logs": []
+    },
+    {
+      "id": "ov5",
+      "internalOrderNumber": "ORD-V5",
+      "customerReferenceNumber": "REF-ORD-V5",
+      "customerName": "Gamma Co",
+      "orderDate": "2026-12-05T09:00:00.000Z",
+      "status": "MANUFACTURING",
+      "items": [
+        {
+          "id": "iv5",
+          "orderNumber": "1",
+          "description": "line V5",
+          "quantity": 2,
+          "unit": "pcs",
+          "pricePerUnit": 1000,
+          "taxPercent": 14,
+          "productionType": "MANUFACTURING",
+          "manufacturedQty": 0,
+          "components": [
+            {
+              "id": "c_1797214344753_mbptc",
+              "description": "stock rods 2",
+              "quantity": 2,
+              "unit": "pcs",
+              "unitCost": 40,
+              "taxPercent": 14,
+              "source": "CONSUMED",
+              "status": "RESERVED",
+              "supplierId": "supb",
+              "supplierName": "Beta Metals",
+              "componentNumber": "CMP-s2",
+              "poNumber": "PO-S2-1",
+              "inventoryItemId": "inV2",
+              "procurementStartedAt": "2026-12-01T09:00:00.000Z",
+              "statusUpdatedAt": "2026-12-14T02:12:24.753Z",
+              "allocatedFromStockOrderId": "os2",
+              "allocatedFromStockOrderRef": "STOCK-OS2",
+              "allocatedFromStockCompId": "s2",
+              "allocatedFromStockItemId": "is2",
+              "stockAllocMark": {
+                "clean": false
+              },
+              "consumedQty": 2,
+              "manualConsumption": true
+            }
+          ],
+          "logs": []
+        }
+      ],
+      "payments": [],
+      "logs": [
+        {
+          "timestamp": "2026-12-14T02:12:24.753Z",
+          "message": "Allocated 2 pcs of \"stock rods 2\" from Stock Order STOCK-OS2 (Status: RESERVED, PO: PO-S2-1)",
+          "status": "MANUFACTURING",
+          "user": "adm1"
+        },
+        {
+          "timestamp": "2026-12-14T02:12:24.766Z",
+          "message": "[Factory] Consumed 2.00 units of stock rods 2. (2.00/2 total)",
+          "status": "MANUFACTURING",
+          "user": "adm1"
+        }
+      ],
+      "currency": "L.E.",
+      "conversionRate": 1
+    },
+    {
+      "id": "ov6",
+      "internalOrderNumber": "ORD-V6",
+      "customerReferenceNumber": "REF-ORD-V6",
+      "customerName": "Gamma Co",
+      "orderDate": "2026-12-05T09:00:00.000Z",
+      "status": "MANUFACTURING",
+      "items": [
+        {
+          "id": "iv6",
+          "orderNumber": "1",
+          "description": "line V6",
+          "quantity": 2,
+          "unit": "pcs",
+          "pricePerUnit": 1000,
+          "taxPercent": 14,
+          "productionType": "MANUFACTURING",
+          "manufacturedQty": 0,
+          "components": []
+        }
+      ],
+      "payments": [],
+      "logs": []
+    },
+    {
+      "id": "ov7",
+      "internalOrderNumber": "ORD-V7",
+      "customerReferenceNumber": "REF-ORD-V7",
+      "customerName": "Gamma Co",
+      "orderDate": "2026-12-05T09:00:00.000Z",
+      "status": "MANUFACTURING",
+      "items": [
+        {
+          "id": "iv7",
+          "orderNumber": "1",
+          "description": "line V7",
+          "quantity": 2,
+          "unit": "pcs",
+          "pricePerUnit": 1000,
+          "taxPercent": 14,
+          "productionType": "MANUFACTURING",
+          "manufacturedQty": 0,
+          "components": []
+        }
+      ],
+      "payments": [],
+      "logs": []
+    },
+    {
+      "id": "ov8",
+      "internalOrderNumber": "ORD-V8",
+      "customerReferenceNumber": "REF-ORD-V8",
+      "customerName": "Gamma Co",
+      "orderDate": "2026-12-05T09:00:00.000Z",
+      "status": "MANUFACTURING",
+      "items": [
+        {
+          "id": "iv8",
+          "orderNumber": "1",
+          "description": "line V8",
+          "quantity": 2,
+          "unit": "pcs",
+          "pricePerUnit": 1000,
+          "taxPercent": 14,
+          "productionType": "MANUFACTURING",
+          "manufacturedQty": 0,
+          "components": [
+            {
+              "id": "c_1797214344781_7aqds",
+              "description": "stock rods 4",
+              "quantity": 2,
+              "unit": "pcs",
+              "unitCost": 40,
+              "taxPercent": 14,
+              "source": "CONSUMED",
+              "status": "RESERVED",
+              "supplierId": "supb",
+              "supplierName": "Beta Metals",
+              "componentNumber": "CMP-s4",
+              "poNumber": "PO-S4-1",
+              "inventoryItemId": "inV4",
+              "procurementStartedAt": "2026-12-01T09:00:00.000Z",
+              "statusUpdatedAt": "2026-12-14T02:12:24.781Z",
+              "allocatedFromStockOrderId": "os4",
+              "allocatedFromStockOrderRef": "STOCK-OS4",
+              "allocatedFromStockCompId": "s4",
+              "allocatedFromStockItemId": "is4",
+              "stockAllocMark": {
+                "clean": false
+              },
+              "consumedQty": 2,
+              "manualConsumption": true
+            }
+          ],
+          "logs": []
+        }
+      ],
+      "payments": [],
+      "logs": [
+        {
+          "timestamp": "2026-12-14T02:12:24.781Z",
+          "message": "Allocated 2 pcs of \"stock rods 4\" from Stock Order STOCK-OS4 (Status: RESERVED, PO: PO-S4-1)",
+          "status": "MANUFACTURING",
+          "user": "adm1"
+        },
+        {
+          "timestamp": "2026-12-14T02:12:24.793Z",
+          "message": "[Factory] Consumed 2.00 units of stock rods 4. (2.00/2 total)",
+          "status": "MANUFACTURING",
+          "user": "adm1"
+        }
+      ],
+      "currency": "L.E.",
+      "conversionRate": 1
+    },
+    {
+      "id": "ov9",
+      "internalOrderNumber": "ORD-V9",
+      "customerReferenceNumber": "REF-ORD-V9",
+      "customerName": "Gamma Co",
+      "orderDate": "2026-12-05T09:00:00.000Z",
+      "status": "MANUFACTURING",
+      "items": [
+        {
+          "id": "iv9",
+          "orderNumber": "1",
+          "description": "line V9",
+          "quantity": 2,
+          "unit": "pcs",
+          "pricePerUnit": 1000,
+          "taxPercent": 14,
+          "productionType": "MANUFACTURING",
+          "manufacturedQty": 0,
+          "components": []
+        }
+      ],
+      "payments": [],
+      "logs": []
+    },
+    {
+      "id": "ov10",
+      "internalOrderNumber": "ORD-V10",
+      "customerReferenceNumber": "REF-ORD-V10",
+      "customerName": "Gamma Co",
+      "orderDate": "2026-12-05T09:00:00.000Z",
+      "status": "MANUFACTURING",
+      "items": [
+        {
+          "id": "iv10",
+          "orderNumber": "1",
+          "description": "line V10",
+          "quantity": 2,
+          "unit": "pcs",
+          "pricePerUnit": 1000,
+          "taxPercent": 14,
+          "productionType": "MANUFACTURING",
+          "manufacturedQty": 0,
+          "components": []
+        }
+      ],
+      "payments": [],
+      "logs": []
+    },
+    {
+      "id": "ov11",
+      "internalOrderNumber": "ORD-V11",
+      "customerReferenceNumber": "REF-ORD-V11",
+      "customerName": "Gamma Co",
+      "orderDate": "2026-12-05T09:00:00.000Z",
+      "status": "MANUFACTURING",
+      "items": [
+        {
+          "id": "iv11",
+          "orderNumber": "1",
+          "description": "line V11",
+          "quantity": 2,
+          "unit": "pcs",
+          "pricePerUnit": 1000,
+          "taxPercent": 14,
+          "productionType": "MANUFACTURING",
+          "manufacturedQty": 0,
+          "components": [
+            {
+              "id": "c_1797214344800_y1ajz",
+              "description": "stock rods 5",
+              "quantity": 2,
+              "unit": "pcs",
+              "unitCost": 40,
+              "taxPercent": 14,
+              "source": "CONSUMED",
+              "status": "RESERVED",
+              "supplierId": "supb",
+              "supplierName": "Beta Metals",
+              "componentNumber": "CMP-s5",
+              "poNumber": "PO-S5-1",
+              "inventoryItemId": "inV5",
+              "procurementStartedAt": "2026-12-01T09:00:00.000Z",
+              "statusUpdatedAt": "2026-12-14T02:12:24.800Z",
+              "allocatedFromStockOrderId": "os5",
+              "allocatedFromStockOrderRef": "STOCK-OS5",
+              "allocatedFromStockCompId": "s5",
+              "allocatedFromStockItemId": "is5",
+              "stockAllocMark": {
+                "clean": false
+              },
+              "consumedQty": 2,
+              "manualConsumption": true
+            }
+          ],
+          "logs": []
+        }
+      ],
+      "payments": [],
+      "logs": [
+        {
+          "timestamp": "2026-12-14T02:12:24.800Z",
+          "message": "Allocated 2 pcs of \"stock rods 5\" from Stock Order STOCK-OS5 (Status: RESERVED, PO: PO-S5-1)",
+          "status": "MANUFACTURING",
+          "user": "adm1"
+        },
+        {
+          "timestamp": "2026-12-14T02:12:24.811Z",
+          "message": "[Factory] Consumed 2.00 units of stock rods 5. (2.00/2 total)",
+          "status": "MANUFACTURING",
+          "user": "adm1"
+        }
+      ],
+      "currency": "L.E.",
+      "conversionRate": 1
+    },
+    {
+      "id": "ov12",
+      "internalOrderNumber": "ORD-V12",
+      "customerReferenceNumber": "REF-ORD-V12",
+      "customerName": "Gamma Co",
+      "orderDate": "2026-12-05T09:00:00.000Z",
+      "status": "MANUFACTURING",
+      "items": [
+        {
+          "id": "iv12",
+          "orderNumber": "1",
+          "description": "line V12",
+          "quantity": 2,
+          "unit": "pcs",
+          "pricePerUnit": 1000,
+          "taxPercent": 14,
+          "productionType": "MANUFACTURING",
+          "manufacturedQty": 0,
+          "components": [
+            {
+              "id": "c_1797214344829_0nyf6",
+              "description": "stock rods 3",
+              "quantity": 2,
+              "unit": "pcs",
+              "unitCost": 40,
+              "taxPercent": 14,
+              "source": "CONSUMED",
+              "status": "RESERVED",
+              "supplierId": "supb",
+              "supplierName": "Beta Metals",
+              "componentNumber": "CMP-s3",
+              "poNumber": "PO-S3-1",
+              "inventoryItemId": "inV3",
+              "procurementStartedAt": "2026-12-01T09:00:00.000Z",
+              "statusUpdatedAt": "2026-12-14T02:12:24.829Z",
+              "allocatedFromStockOrderId": "os3",
+              "allocatedFromStockOrderRef": "STOCK-OS3",
+              "allocatedFromStockCompId": "s3",
+              "allocatedFromStockItemId": "is3",
+              "stockAllocMark": {
+                "clean": false
+              },
+              "consumedQty": 2,
+              "manualConsumption": true
+            }
+          ],
+          "logs": []
+        }
+      ],
+      "payments": [],
+      "logs": [
+        {
+          "timestamp": "2026-12-14T02:12:24.829Z",
+          "message": "Allocated 2 pcs of \"stock rods 3\" from Stock Order STOCK-OS3 (Status: RESERVED, PO: PO-S3-1)",
+          "status": "MANUFACTURING",
+          "user": "adm1"
+        },
+        {
+          "timestamp": "2026-12-14T02:12:24.840Z",
+          "message": "[Factory] Consumed 2.00 units of stock rods 3. (2.00/2 total)",
+          "status": "MANUFACTURING",
+          "user": "adm1"
+        }
+      ],
+      "currency": "L.E.",
+      "conversionRate": 1
+    },
+    {
+      "id": "oj1",
+      "internalOrderNumber": "ORD-J1",
+      "customerReferenceNumber": "REF-ORD-J1",
+      "customerName": "Gamma Co",
+      "orderDate": "2026-12-05T09:00:00.000Z",
+      "status": "WAITING_SUPPLIERS",
+      "items": [
+        {
+          "id": "ij1",
+          "orderNumber": "1",
+          "description": "line J1",
+          "quantity": 2,
+          "unit": "pcs",
+          "pricePerUnit": 500,
+          "taxPercent": 14,
+          "productionType": "TRADING",
+          "manufacturedQty": 0,
+          "components": [
+            {
+              "id": "j1a",
+              "description": "trading lamp",
+              "componentNumber": "CMP-j1a",
+              "quantity": 2,
+              "unit": "pcs",
+              "unitCost": 60,
+              "taxPercent": 14,
+              "source": "PROCUREMENT",
+              "poNumber": "PO-J1-1",
+              "status": "RESERVED",
+              "receivedQty": 2,
+              "inventoryItemId": "inJ",
+              "stockBooked": 2,
+              "procurementStartedAt": "2026-12-01T09:00:00.000Z",
+              "viaWarehouse": true,
+              "supplierId": "supb",
+              "supplierName": "Beta Metals"
+            }
+          ]
+        }
+      ],
+      "payments": [],
+      "logs": []
+    },
+    {
+      "id": "oj2",
+      "internalOrderNumber": "ORD-J2",
+      "customerReferenceNumber": "REF-ORD-J2",
+      "customerName": "Gamma Co",
+      "orderDate": "2026-12-05T09:00:00.000Z",
+      "status": "MANUFACTURING",
+      "items": [
+        {
+          "id": "ij2",
+          "orderNumber": "1",
+          "description": "line J2",
+          "quantity": 1,
+          "unit": "pcs",
+          "pricePerUnit": 900,
+          "taxPercent": 14,
+          "productionType": "MANUFACTURING",
+          "manufacturedQty": 0,
+          "components": [
+            {
+              "id": "j2_stk",
+              "description": "trading lamp",
+              "componentNumber": "CMP-j2_stk",
+              "quantity": 3,
+              "unit": "pcs",
+              "unitCost": 60,
+              "taxPercent": 14,
+              "source": "STOCK",
+              "inventoryItemId": "inJ",
+              "status": "RESERVED"
+            }
+          ]
+        }
+      ],
+      "payments": [],
+      "logs": []
+    },
+    {
+      "id": "oj3",
+      "internalOrderNumber": "ORD-J3",
+      "customerReferenceNumber": "REF-ORD-J3",
+      "customerName": "Gamma Co",
+      "orderDate": "2026-12-05T09:00:00.000Z",
+      "status": "MANUFACTURING",
+      "items": [
+        {
+          "id": "ij3",
+          "orderNumber": "1",
+          "description": "line J3",
+          "quantity": 1,
+          "unit": "pcs",
+          "pricePerUnit": 800,
+          "taxPercent": 14,
+          "productionType": "MANUFACTURING",
+          "manufacturedQty": 0,
+          "components": [
+            {
+              "id": "j3_buy",
+              "description": "bought hinge",
+              "componentNumber": "CMP-j3_buy",
+              "quantity": 2,
+              "unit": "pcs",
+              "unitCost": 30,
+              "taxPercent": 14,
+              "source": "PROCUREMENT",
+              "poNumber": "PO-J3-1",
+              "status": "RECEIVED",
+              "receivedQty": 2,
+              "inventoryItemId": "inK",
+              "stockBooked": 2,
+              "procurementStartedAt": "2026-12-01T09:00:00.000Z",
+              "supplierId": "supa",
+              "supplierName": "Alpha Parts"
+            }
+          ]
+        }
+      ],
+      "payments": [],
+      "logs": []
+    },
+    {
+      "id": "oj4",
+      "internalOrderNumber": "ORD-J4",
+      "customerReferenceNumber": "REF-ORD-J4",
+      "customerName": "Gamma Co",
+      "orderDate": "2026-12-05T09:00:00.000Z",
+      "status": "MANUFACTURING",
+      "items": [
+        {
+          "id": "ij4",
+          "orderNumber": "1",
+          "description": "line J4",
+          "quantity": 1,
+          "unit": "pcs",
+          "pricePerUnit": 600,
+          "taxPercent": 14,
+          "productionType": "MANUFACTURING",
+          "manufacturedQty": 0,
+          "components": [
+            {
+              "id": "j4_stk",
+              "description": "bought hinge",
+              "componentNumber": "CMP-j4_stk",
+              "quantity": 1,
+              "unit": "pcs",
+              "unitCost": 30,
+              "taxPercent": 14,
+              "source": "STOCK",
+              "inventoryItemId": "inK",
+              "status": "RESERVED"
+            }
+          ]
+        }
+      ],
+      "payments": [],
+      "logs": []
+    },
+    {
+      "id": "om1",
+      "internalOrderNumber": "ORD-M1",
+      "customerReferenceNumber": "REF-ORD-M1",
+      "customerName": "Gamma Co",
+      "orderDate": "2026-12-05T09:00:00.000Z",
+      "status": "MANUFACTURING",
+      "items": [
+        {
+          "id": "im1",
+          "orderNumber": "1",
+          "description": "line M1",
+          "quantity": 1,
+          "unit": "pcs",
+          "pricePerUnit": 500,
+          "taxPercent": 14,
+          "productionType": "MANUFACTURING",
+          "manufacturedQty": 0,
+          "components": [
+            {
+              "id": "m1_stk",
+              "description": "stock clamp",
+              "componentNumber": "CMP-m1_stk",
+              "quantity": 2,
+              "unit": "pcs",
+              "unitCost": 20,
+              "taxPercent": 14,
+              "source": "STOCK",
+              "inventoryItemId": "inM",
+              "status": "RESERVED"
+            }
+          ]
+        }
+      ],
+      "payments": [],
+      "logs": []
+    },
+    {
+      "id": "om2",
+      "internalOrderNumber": "ORD-M2",
+      "customerReferenceNumber": "REF-ORD-M2",
+      "customerName": "Gamma Co",
+      "orderDate": "2026-12-05T09:00:00.000Z",
+      "status": "MANUFACTURING",
+      "items": [
+        {
+          "id": "im2",
+          "orderNumber": "1",
+          "description": "line M2",
+          "quantity": 1,
+          "unit": "pcs",
+          "pricePerUnit": 500,
+          "taxPercent": 14,
+          "productionType": "MANUFACTURING",
+          "manufacturedQty": 0,
+          "components": [
+            {
+              "id": "m2_stk",
+              "description": "stock clamp",
+              "componentNumber": "CMP-m2_stk",
+              "quantity": 1,
+              "unit": "pcs",
+              "unitCost": 20,
+              "taxPercent": 14,
+              "source": "STOCK",
+              "inventoryItemId": "inM",
+              "status": "RESERVED"
+            }
+          ]
+        }
+      ],
+      "payments": [],
+      "logs": []
+    },
+    {
+      "id": "or1",
+      "internalOrderNumber": "ORD-R1",
+      "customerReferenceNumber": "REF-ORD-R1",
+      "customerName": "Gamma Co",
+      "orderDate": "2026-12-05T09:00:00.000Z",
+      "status": "MANUFACTURING",
+      "items": [
+        {
+          "id": "ir1",
+          "orderNumber": "1",
+          "description": "line R1",
+          "quantity": 1,
+          "unit": "pcs",
+          "pricePerUnit": 500,
+          "taxPercent": 14,
+          "productionType": "MANUFACTURING",
+          "manufacturedQty": 0,
+          "components": [
+            {
+              "id": "r1_buy",
+              "description": "bought pin",
+              "componentNumber": "CMP-r1_buy",
+              "quantity": 2,
+              "unit": "pcs",
+              "unitCost": 20,
+              "taxPercent": 14,
+              "source": "PROCUREMENT",
+              "poNumber": "PO-R1-1",
+              "status": "RECEIVED",
+              "receivedQty": 2,
+              "inventoryItemId": "inR",
+              "stockBooked": 2,
+              "procurementStartedAt": "2026-12-01T09:00:00.000Z",
+              "supplierId": "supa",
+              "supplierName": "Alpha Parts"
+            }
+          ]
+        }
+      ],
+      "payments": [],
+      "logs": []
+    },
+    {
+      "id": "or2",
+      "internalOrderNumber": "ORD-R2",
+      "customerReferenceNumber": "REF-ORD-R2",
+      "customerName": "Gamma Co",
+      "orderDate": "2026-12-05T09:00:00.000Z",
+      "status": "MANUFACTURING",
+      "items": [
+        {
+          "id": "ir2",
+          "orderNumber": "1",
+          "description": "line R2",
+          "quantity": 1,
+          "unit": "pcs",
+          "pricePerUnit": 500,
+          "taxPercent": 14,
+          "productionType": "MANUFACTURING",
+          "manufacturedQty": 0,
+          "components": [
+            {
+              "id": "r2_stk",
+              "description": "bought pin",
+              "componentNumber": "CMP-r2_stk",
+              "quantity": 1,
+              "unit": "pcs",
+              "unitCost": 20,
+              "taxPercent": 14,
+              "source": "STOCK",
+              "inventoryItemId": "inR",
+              "status": "RESERVED"
+            }
+          ]
+        }
+      ],
+      "payments": [],
+      "logs": []
+    },
+    {
+      "id": "ot1",
+      "internalOrderNumber": "ORD-T1",
+      "customerReferenceNumber": "REF-ORD-T1",
+      "customerName": "Gamma Co",
+      "orderDate": "2026-12-05T09:00:00.000Z",
+      "status": "MANUFACTURING",
+      "items": [
+        {
+          "id": "it1",
+          "orderNumber": "1",
+          "description": "line T1",
+          "quantity": 1,
+          "unit": "pcs",
+          "pricePerUnit": 500,
+          "taxPercent": 14,
+          "productionType": "MANUFACTURING",
+          "manufacturedQty": 0,
+          "components": [
+            {
+              "id": "t1_stk",
+              "description": "stock ring",
+              "componentNumber": "CMP-t1_stk",
+              "quantity": 2,
+              "unit": "pcs",
+              "unitCost": 20,
+              "taxPercent": 14,
+              "source": "STOCK",
+              "inventoryItemId": "inT",
+              "status": "RESERVED"
+            }
+          ]
+        }
+      ],
+      "payments": [],
+      "logs": []
+    },
+    {
+      "id": "ot2",
+      "internalOrderNumber": "ORD-T2",
+      "customerReferenceNumber": "REF-ORD-T2",
+      "customerName": "Gamma Co",
+      "orderDate": "2026-12-05T09:00:00.000Z",
+      "status": "MANUFACTURING",
+      "items": [
+        {
+          "id": "it2",
+          "orderNumber": "1",
+          "description": "line T2",
+          "quantity": 1,
+          "unit": "pcs",
+          "pricePerUnit": 500,
+          "taxPercent": 14,
+          "productionType": "MANUFACTURING",
+          "manufacturedQty": 0,
+          "components": [
+            {
+              "id": "t2_stk",
+              "description": "stock ring",
+              "componentNumber": "CMP-t2_stk",
+              "quantity": 2,
+              "unit": "pcs",
+              "unitCost": 20,
+              "taxPercent": 14,
+              "source": "STOCK",
+              "inventoryItemId": "inT",
+              "status": "RESERVED"
+            }
+          ]
+        }
+      ],
+      "payments": [],
+      "logs": []
+    },
+    {
+      "id": "ou1",
+      "internalOrderNumber": "ORD-U1",
+      "customerReferenceNumber": "REF-ORD-U1",
+      "customerName": "Gamma Co",
+      "orderDate": "2026-12-05T09:00:00.000Z",
+      "status": "MANUFACTURING",
+      "items": [
+        {
+          "id": "iu1",
+          "orderNumber": "1",
+          "description": "line U1",
+          "quantity": 1,
+          "unit": "pcs",
+          "pricePerUnit": 500,
+          "taxPercent": 14,
+          "productionType": "MANUFACTURING",
+          "manufacturedQty": 0,
+          "components": [
+            {
+              "id": "u1_buy",
+              "description": "bought cog",
+              "componentNumber": "CMP-u1_buy",
+              "quantity": 3,
+              "unit": "pcs",
+              "unitCost": 10,
+              "taxPercent": 14,
+              "source": "PROCUREMENT",
+              "poNumber": "PO-U1-1",
+              "status": "RECEIVED",
+              "receivedQty": 3,
+              "inventoryItemId": "inU",
+              "stockBooked": 3,
+              "procurementStartedAt": "2026-12-01T09:00:00.000Z",
+              "supplierId": "supc",
+              "supplierName": "Gamma Tools"
+            }
+          ]
+        }
+      ],
+      "payments": [],
+      "logs": []
+    },
+    {
+      "id": "ou2",
+      "internalOrderNumber": "ORD-U2",
+      "customerReferenceNumber": "REF-ORD-U2",
+      "customerName": "Gamma Co",
+      "orderDate": "2026-12-05T09:00:00.000Z",
+      "status": "MANUFACTURING",
+      "items": [
+        {
+          "id": "iu2",
+          "orderNumber": "1",
+          "description": "line U2",
+          "quantity": 1,
+          "unit": "pcs",
+          "pricePerUnit": 500,
+          "taxPercent": 14,
+          "productionType": "MANUFACTURING",
+          "manufacturedQty": 0,
+          "components": [
+            {
+              "id": "u2_stk",
+              "description": "bought cog",
+              "componentNumber": "CMP-u2_stk",
+              "quantity": 1,
+              "unit": "pcs",
+              "unitCost": 20,
+              "taxPercent": 14,
+              "source": "STOCK",
+              "inventoryItemId": "inU",
+              "status": "RESERVED"
+            }
+          ]
+        }
+      ],
+      "payments": [],
+      "logs": []
+    },
+    {
+      "id": "ol1",
+      "internalOrderNumber": "ORD-L1",
+      "customerReferenceNumber": "REF-ORD-L1",
+      "customerName": "Gamma Co",
+      "orderDate": "2026-12-05T09:00:00.000Z",
+      "status": "LOGGED",
+      "items": [
+        {
+          "orderNumber": "1",
+          "description": "id-less lamp line",
+          "quantity": 2,
+          "unit": "pcs",
+          "pricePerUnit": 300,
+          "taxPercent": 14,
+          "productionType": "TRADING",
+          "components": [
+            {
+              "id": "c_1797214344432_0_0",
+              "description": "id-less lamp line",
+              "quantity": 2,
+              "unit": "pcs",
+              "unitCost": 0,
+              "taxPercent": 14,
+              "source": "PROCUREMENT",
+              "status": "PENDING_OFFER",
+              "componentNumber": "CMP-ORD-L1-1-1"
+            }
+          ]
+        }
+      ],
+      "payments": [],
+      "logs": []
+    },
+    {
+      "id": "ol2",
+      "internalOrderNumber": "ORD-L2",
+      "customerReferenceNumber": "REF-ORD-L2",
+      "customerName": "Gamma Co",
+      "orderDate": "2026-12-05T09:00:00.000Z",
+      "status": "WAITING_SUPPLIERS",
+      "items": [
+        {
+          "id": "il2",
+          "orderNumber": "SKU-L2",
+          "description": "line L2",
+          "quantity": 2,
+          "unit": "pcs",
+          "pricePerUnit": 300,
+          "taxPercent": 14,
+          "productionType": "TRADING",
+          "manufacturedQty": 0,
+          "components": [
+            {
+              "id": "l2",
+              "description": "trading bulb",
+              "componentNumber": "CMP-l2",
+              "quantity": 2,
+              "unit": "pcs",
+              "unitCost": 30,
+              "taxPercent": 14,
+              "source": "PROCUREMENT",
+              "status": "ORDERED",
+              "poNumber": "PO-L2-1",
+              "procurementStartedAt": "2026-12-02T09:00:00.000Z",
+              "supplierId": "supb",
+              "supplierName": "Beta Metals"
+            }
+          ]
+        }
+      ],
+      "payments": [],
+      "logs": []
+    },
+    {
+      "id": "osj",
+      "internalOrderNumber": "ORD-SJ",
+      "customerReferenceNumber": "STOCK-OSJ",
+      "customerName": "Internal Stock",
+      "orderDate": "2026-12-05T09:00:00.000Z",
+      "status": "WAITING_SUPPLIERS",
+      "items": [
+        {
+          "id": "isj",
+          "orderNumber": "1",
+          "description": "stock tubes",
+          "quantity": 2,
+          "unit": "pcs",
+          "pricePerUnit": 0,
+          "taxPercent": 14,
+          "productionType": "TRADING",
+          "manufacturedQty": 0,
+          "components": [
+            {
+              "id": "sj",
+              "description": "stock tubes",
+              "componentNumber": "CMP-sj",
+              "quantity": 2,
+              "unit": "pcs",
+              "unitCost": 40,
+              "taxPercent": 14,
+              "source": "PROCUREMENT",
+              "status": "ORDERED",
+              "poNumber": "PO-SJ-1",
+              "procurementStartedAt": "2026-12-02T09:00:00.000Z",
+              "supplierId": "supb",
+              "supplierName": "Beta Metals",
+              "originalQuantity": 5,
+              "allocatedQty": 3,
+              "statusUpdatedAt": "2026-12-14T02:12:24.740Z"
+            }
+          ],
+          "originalQuantity": 5,
+          "allocatedQty": 3,
+          "logs": []
+        }
+      ],
+      "payments": [],
+      "logs": [
+        {
+          "timestamp": "2026-12-14T02:12:24.740Z",
+          "message": "Allocated 3 pcs of \"stock tube\" to Order ORD-V1. Remaining in Stock Order: 2",
+          "status": "WAITING_SUPPLIERS",
+          "user": "adm1"
+        }
+      ],
+      "statusUpdatedAt": "2026-12-14T02:12:24.740Z",
+      "currency": "L.E.",
+      "conversionRate": 1
+    }
+  ]
+}
