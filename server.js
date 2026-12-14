@@ -6072,6 +6072,25 @@ const setUploadServeHeaders = (res, filePath) => {
     res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
     if (!UPLOAD_DOWNLOAD_KEEP_TYPE.includes(ext)) res.setHeader('Content-Type', 'application/octet-stream');
 };
+// v1.0001341 (ERP-R36-UPLOADS, permissions): an identity WITHOUT live access never reaches live data (request identity gate G1 / S28-G1,
+// shared/requestIdentity.js), and live uploaded files are live data. Up to v1.0001340 /uploads still served such an identity every live
+// file by its path (the final live-path fallback, step 3 below), the baseline of any sandbox path and any other user's sandbox files. The
+// copy-on-write baseline read (a sandbox file not amended in the sandbox is served from live) is meant for sandboxes of identities that
+// may see live data, and stays so for them. No live access = a session the gate sent to its own sandbox (req.liveDenied), a key without
+// allowLive true, or a listed user with liveAccess false. Such an identity gets only files of its OWN sandbox folder; anything else is
+// refused 403 (UPLOAD_LIVE_ACCESS_REQUIRED, English and Arabic) without looking whether the live file exists.
+const UPLOAD_LIVE_ACCESS_REQUIRED = {
+    error: 'UPLOAD_LIVE_ACCESS_REQUIRED',
+    message: 'This file is not in your sandbox. Your access is limited to your sandbox, so live files and other sandboxes cannot be opened.',
+    messageAr: 'هذا الملف ليس في بيئة الاختبار الخاصة بك. صلاحيتك مقصورة على بيئة الاختبار الخاصة بك، لذلك لا يمكن فتح ملفات البيانات الحية أو بيئات اختبار أخرى.'
+};
+const uploadsNoLiveAccess = (req) => {
+    if (req.liveDenied === true) return true;
+    if (req.apiKeyRecord && req.apiKeyRecord.allowLive !== true) return true;
+    const who = req.user || req.headers['x-user'];
+    if (!who) return false;
+    try { const u = (readDb(DB_PATH).users || []).find(x => x && sameUserName(x.username, who)); return Boolean(u && u.liveAccess === false); } catch (_) { return false; }
+};
 app.use('/uploads', async (req, res, next) => {
     // v1.0001252: a path that cannot be decoded is refused (before: a 500 error page).
     let rawPath;
@@ -6136,12 +6155,16 @@ app.use('/uploads', async (req, res, next) => {
         return false;
     };
 
+    const noLive = uploadsNoLiveAccess(req); // v1.0001341 (ERP-R36-UPLOADS)
     // 1. If path explicitly requests a sandbox file (e.g. sandbox/<owner>/<subPath>)
     const sbMatch = rawPath.match(/^sandbox\/([^/]+)\/(.*)$/);
     if (sbMatch) {
+        // v1.0001341 (ERP-R36-UPLOADS): without live access only the identity's own sandbox, and no baseline (live) fallback
+        if (noLive && !(req.sandboxOwner && sanitizeUsername(sbMatch[1]) === sanitizeUsername(req.sandboxOwner))) return res.status(403).json(UPLOAD_LIVE_ACCESS_REQUIRED);
         const sbLocalPath = liveLocalPath;
         if (serveFromDisk(sbLocalPath, rawPath)) return;
         if (await serveFromDropbox(rawPath, sbLocalPath)) return;
+        if (noLive) return res.status(403).json(UPLOAD_LIVE_ACCESS_REQUIRED);
 
         // COW Fallback: file was not modified in sandbox, serve baseline original!
         const baselineSubPath = sbMatch[2];
@@ -6162,6 +6185,8 @@ app.use('/uploads', async (req, res, next) => {
     }
 
     // 3. Standard live path check
+    // v1.0001341 (ERP-R36-UPLOADS): never for an identity without live access (its own sandbox copy was tried in step 2)
+    if (noLive) return res.status(403).json(UPLOAD_LIVE_ACCESS_REQUIRED);
     const localFilePath = liveLocalPath;
     if (serveFromDisk(localFilePath, rawPath)) return;
     if (await serveFromDropbox(rawPath, localFilePath)) return;
