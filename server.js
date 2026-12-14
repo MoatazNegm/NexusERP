@@ -12384,6 +12384,19 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 return { type: 'KEPT', comp, originalQty, newPoQty, leftoverQty: 0, newCompCreated: null };
             }
             comp.originalPoQuantity = originalQty;
+            // v1.0001344 (F1 follow-up, money, older): a stock order's part that allocations used carries an allocation base (originalQuantity;
+            // its quantity is base less allocated), so the amendment below was undone by the stock part sync: made-up ORD-K2 (base 5, 2
+            // allocated to ORD-E2, 2 of its own 3 received) was cancelled and kept 3 units owed (136.80, 91.20 paid) instead of the 2 it
+            // delivered. A cancel now lowers that base (and the line's, when the line mirrors the part) by the units it takes off the PO.
+            if (orderCancelled && isStockOrder(order)) {
+                const cutQ = Number((originalQty - newPoQty).toFixed(3));
+                const isNumF = (v) => v !== undefined && v !== null && v !== '' && Number.isFinite(Number(v));
+                if (cutQ > 0 && isNumF(comp.originalQuantity)) {
+                    const lineToo = stockLineFollows(item, comp) && isNumF(item.originalQuantity);
+                    comp.originalQuantity = Math.max(0, Number((Number(comp.originalQuantity) - cutQ).toFixed(3)));
+                    if (lineToo) item.originalQuantity = Math.max(0, Number((Number(item.originalQuantity) - cutQ).toFixed(3)));
+                }
+            }
             comp.quantity = newPoQty;
             comp.isExtension = true;
             comp.supersededOriginalPo = true;
