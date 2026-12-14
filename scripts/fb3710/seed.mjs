@@ -32,7 +32,10 @@ if (variantArg0 === 'qold') { fs.copyFileSync(new URL('./oldq-db.json', import.m
 // Section R ('rold', round 1341 round 3): the stored data the BASE code (v1.0001340) wrote from variant q with oldr-make.mjs (stock parts
 // whose used units it left NEW / PENDING_OFFER with quantity 0, one labeled field set by its --post step); copied as it is.
 if (variantArg0 === 'rold') { fs.copyFileSync(new URL('./oldr-db.json', import.meta.url), dbPath); process.exit(0); }
-const variantArg = variantArg0 === 'p' ? 'o' : (variantArg0 === 'q' ? 'j' : variantArg0); // section P ('p', round 1341) = the variant o data + its own block at the end; section Q2 ('q', round 1341 round 2) = the variant j data + its own block
+// Section S2 ('sold', round 1342): the stored data the BASE code (v1.0001341) wrote from variant s with olds-make.mjs (stock orders ORD-Z9 /
+// ORD-Z10 cancelled after the order that used their units: the paid money left on the supplier general wallet, see olds-make.mjs)
+if (variantArg0 === 'sold') { fs.copyFileSync(new URL('./olds-db.json', import.meta.url), dbPath); process.exit(0); }
+const variantArg = variantArg0 === 'p' ? 'o' : ((variantArg0 === 'q' || variantArg0 === 's') ? 'j' : variantArg0); // section P ('p', round 1341) = the variant o data + its own block at the end; section Q2 ('q', round 1341 round 2) = the variant j data + its own block
 const variant = (variantArg === 'k' || variantArg === 'l' || variantArg === 'm' || variantArg === 'n' || variantArg === 'o') ? 'j' : variantArg; // sections K ('k', round 1337 round 2), L ('l', round 1338), M ('m', round 1339) and N ('n', round 1340) start from the variant j data
 const u = (id, username, roles) => ({ id, username, name: username.toUpperCase() + ' Made', email: `${username}@example.invalid`, roles, groupIds: [], sandboxAccess: false });
 const SUP = { supa: 'Alpha Parts', supb: 'Beta Metals', supc: 'Gamma Tools' };
@@ -354,7 +357,7 @@ if (variantArg0 === 'p') {
 //     228, stock row inQ<k> 0 / 0);
 //   five stock orders ORD-RQ1 .. ORD-RQ5 (STOCK-ORQ<k>), part rq<k> 'rq rod <k>' 5 x 40 received on PO-RQ<k>-1 (stock row inRQ<k> 5 / 5);
 //   sixteen made-up orders ORD-W1 .. ORD-W16 (Gamma Co, MANUFACTURING, line iw<n> 2 x 1,000, no parts) that take allocations.
-if (variantArg0 === 'q') {
+if (variantArg0 === 'q' || variantArg0 === 's') { // section S ('s', round 1342) = the variant q data + its own block below
   for (let k = 1; k <= 8; k++) {
     db.inventory.push(inv('inQ' + k, 'CMP-q' + k, 'q tube ' + k, 0, 0, 40));
     db.orders.push(order('oq' + k, 'ORD-Q' + k, 'Internal Stock', 'WAITING_SUPPLIERS', [line('iq' + k, 'q tubes ' + k, 5, 0, [
@@ -366,5 +369,40 @@ if (variantArg0 === 'q') {
       part('rq' + k, 'rq rod ' + k, 5, 40, { ...rec(`PO-RQ${k}-1`, 'inRQ' + k, 5), ...S('supb') })], { productionType: 'TRADING' })], { customerReferenceNumber: 'STOCK-ORQ' + k }));
   }
   for (let n = 1; n <= 16; n++) db.orders.push(order('ow' + n, 'ORD-W' + n, 'Gamma Co', 'MANUFACTURING', [line('iw' + n, 'line W' + n, 2, 1000, [])]));
+}
+// Section S ('s', round 1342 critical batch: ERP-AP-CARD-UNKNOWN, ERP-STOCKCANCEL-KEPT): the variant q data plus
+//   one more customer Delta Co (cu4); outsourcing orders of Delta Co (line productionType OUTSOURCING, part as the app writes it: source
+//   PROCUREMENT, RUNNING_OUTSOURCING_CONTRACT, noRfpNeeded, quantity 1, 14 %, contract number, NO supplier and NO PO number):
+//     ORD-X1 (RUNNING_OUTSOURCING_CONTRACT, project 'Delta Site', line ix1 1 x 20,000): part x1 'x1 team' 1 x 10,000 (gross 11,400);
+//     ORD-X2 (older data: part x2 'x2 team' 1 x 2,000 with no noRfpNeeded flag, status RUNNING_OUTSOURCING_CONTRACT, contract number);
+//     ORD-X3 (REJECTED, part x3 'x3 team' 1 x 3,000);
+//     ORD-X4 (mixed, RUNNING_OUTSOURCING_CONTRACT): outsourcing line ix4a, part x4a 'x4 team' 1 x 5,000, and MANUFACTURING line ix4b with
+//       part x4b 'x4 bolt' 2 x 100 of Beta Metals ORDERED on PO-X4-1 (gross 228);
+//     ORD-X7 (an outsourcing line whose part went through an RFP: supplier Gamma Tools, ORDERED on PO-X7-1, 1 x 1,000, gross 1,140);
+//   ORD-X5 (Gamma Co, MANUFACTURING, line ix5): part x5 'x5 rod' 1 x 300 ORDERED on PO-X5-1 with NO supplier (a data fault, not outsourcing);
+//   ORD-X6 (Gamma Co, MANUFACTURING, line ix6): part x6 'x6 rod' 2 x 100 ORDERED on PO-X6-1 of supplier id supz 'Zeta Old', whose supplier
+//     record no longer exists (deleted);
+//   ten stock orders ORD-Z1 .. ORD-Z10 (Internal Stock, STOCK-OZ<k>, TRADING line iz<k>), part z<k> 'z rod <k>' 5 x 40 received on
+//     PO-Z<k>-1 of Beta Metals (gross 228, stock row inZ<k> 5 / 5); twelve made-up orders ORD-Y1 .. ORD-Y12 (Gamma Co, MANUFACTURING,
+//     line iy<n> 5 x 1,000, no parts) that take allocations.
+if (variantArg0 === 's') {
+  db.customers.push({ id: 'cu4', name: 'Delta Co', walletBalances: {}, walletBalance: 0, logs: [] });
+  const osp = (id, desc, cost, o = {}) => part(id, desc, 1, cost, { source: 'PROCUREMENT', status: 'RUNNING_OUTSOURCING_CONTRACT', noRfpNeeded: true, realCost: cost, workingResourceCount: 3, contractNumber: 'CON-' + id, procurementStartedAt: '2026-12-02T09:00:00.000Z', ...o });
+  const oline = (id, desc, price, comps) => line(id, desc, 1, price, comps, { productionType: 'OUTSOURCING', realCost: comps[0] ? comps[0].unitCost : 0, workingResourceCount: 3 });
+  db.orders.push(order('ox1', 'ORD-X1', 'Delta Co', 'RUNNING_OUTSOURCING_CONTRACT', [oline('ix1', 'outsourcing X1', 20000, [osp('x1', 'x1 team', 10000)])], { projectName: 'Delta Site' }));
+  const x2 = osp('x2', 'x2 team', 2000); delete x2.noRfpNeeded;
+  db.orders.push(order('ox2', 'ORD-X2', 'Delta Co', 'RUNNING_OUTSOURCING_CONTRACT', [oline('ix2', 'outsourcing X2', 4000, [x2])]));
+  db.orders.push(order('ox3', 'ORD-X3', 'Delta Co', 'REJECTED', [oline('ix3', 'outsourcing X3', 6000, [osp('x3', 'x3 team', 3000)])]));
+  db.orders.push(order('ox4', 'ORD-X4', 'Delta Co', 'RUNNING_OUTSOURCING_CONTRACT', [oline('ix4a', 'outsourcing X4', 9000, [osp('x4a', 'x4 team', 5000)]),
+    line('ix4b', 'line X4b', 1, 800, [part('x4b', 'x4 bolt', 2, 100, { source: 'PROCUREMENT', status: 'ORDERED', poNumber: 'PO-X4-1', procurementStartedAt: '2026-12-02T09:00:00.000Z', ...S('supb') })])]));
+  db.orders.push(order('ox7', 'ORD-X7', 'Delta Co', 'WAITING_SUPPLIERS', [oline('ix7', 'outsourcing X7', 3000, [part('x7', 'x7 agency', 1, 1000, { source: 'PROCUREMENT', status: 'ORDERED', noRfpNeeded: false, poNumber: 'PO-X7-1', procurementStartedAt: '2026-12-02T09:00:00.000Z', ...S('supc') })])]));
+  db.orders.push(order('ox5', 'ORD-X5', 'Gamma Co', 'MANUFACTURING', [line('ix5', 'line X5', 1, 900, [part('x5', 'x5 rod', 1, 300, { source: 'PROCUREMENT', status: 'ORDERED', poNumber: 'PO-X5-1', procurementStartedAt: '2026-12-02T09:00:00.000Z' })])]));
+  db.orders.push(order('ox6', 'ORD-X6', 'Gamma Co', 'MANUFACTURING', [line('ix6', 'line X6', 1, 900, [part('x6', 'x6 rod', 2, 100, { source: 'PROCUREMENT', status: 'ORDERED', poNumber: 'PO-X6-1', procurementStartedAt: '2026-12-02T09:00:00.000Z', supplierId: 'supz', supplierName: 'Zeta Old' })])]));
+  for (let k = 1; k <= 10; k++) {
+    db.inventory.push(inv('inZ' + k, 'SKU-Z' + k, 'z rod ' + k, 5, 5, 40, { poNumber: `PO-Z${k}-1`, orderRef: 'ORD-Z' + k }));
+    db.orders.push(order('oz' + k, 'ORD-Z' + k, 'Internal Stock', 'WAITING_SUPPLIERS', [line('iz' + k, 'z rods ' + k, 5, 0, [
+      part('z' + k, 'z rod ' + k, 5, 40, { ...rec(`PO-Z${k}-1`, 'inZ' + k, 5), ...S('supb') })], { productionType: 'TRADING' })], { customerReferenceNumber: 'STOCK-OZ' + k }));
+  }
+  for (let n = 1; n <= 12; n++) db.orders.push(order('oy' + n, 'ORD-Y' + n, 'Gamma Co', 'MANUFACTURING', [line('iy' + n, 'line Y' + n, 5, 1000, [])]));
 }
 fs.writeFileSync(dbPath, JSON.stringify(db, null, 1));
