@@ -282,7 +282,7 @@ export const keptDeliveredPoCostByOrder = (orders = []) => {
         (o.keptSupplierPos || []).forEach(comp => { if (isKeptDeliveredPoAP(comp)) comps.push(comp); });
         let v = 0;
         comps.forEach(comp => {
-            if (!isSupplierPoPartAP(comp) || ['CANCELLED', 'NEW', 'PENDING_OFFER', 'RFP_SENT', 'AWARDED'].includes(comp.status)) return;
+            if (!isOwnSupplierPoRowAP(comp) || ['CANCELLED', 'NEW', 'PENDING_OFFER', 'RFP_SENT', 'AWARDED'].includes(comp.status)) return; // v1.0001341: own PO rows only
             const mul = 1 + (compTaxPctAP(comp, 14) / 100); // odd-tax fix: an unreadable percent or figure counts 0 (was NaN / joined text)
             v += apPoQtyAP(idx, o, comp) * figAP(comp.unitCost) * mul; // v1.0001334: + units released after production; v1.0001341: units allocated away counted once (heldAwayQty)
         });
@@ -314,7 +314,8 @@ export const computePayables = (db) => {
         comps.forEach(comp => {
             // ERP-NULL-PART (O1-money): a null part is no supplier PO (skipped, as a plain-value part already is)
             // ERP-AP-CONSUMED-UNKNOWN (v1.0001333): a consumed part counts only when it was bought on a supplier PO (isSupplierPoPartAP)
-            if (!comp || !isSupplierPoPartAP(comp) || ['CANCELLED', 'NEW', 'PENDING_OFFER', 'RFP_SENT', 'AWARDED'].includes(comp.status)) return;
+            // v1.0001341 (ERP-ALLOC-G1): an entry taken from received stock is no PO row of its own, also once production used it up
+            if (!comp || !isOwnSupplierPoRowAP(comp) || ['CANCELLED', 'NEW', 'PENDING_OFFER', 'RFP_SENT', 'AWARDED'].includes(comp.status)) return;
             const mul = 1 + (compTaxPctAP(comp, 14) / 100); // odd-tax fix: an unreadable percent or figure counts 0, so one odd row no longer makes the AP total NaN (dashboard 0.00)
             const committed = apPoQtyAP(idx, o, comp) * figAP(comp.unitCost) * mul; // v1.0001341 (ERP-INTRANSIT-AP-DOUBLE): units allocated away once (heldAwayQty, not allocatedQty); // v1.0001334 (ERP-MFG-RELEASE-PO-AP-DROP): + units released to stock after production, still owed
             const k = comp.supplierId || comp.supplierName || '';

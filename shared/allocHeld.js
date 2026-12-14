@@ -16,11 +16,26 @@ const num = (v) => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
 const NOT_COMMITTED = ['CANCELLED', 'NEW', 'PENDING_OFFER', 'RFP_SENT', 'AWARDED'];
 
 // entry made by an allocation from RECEIVED stock: the target order holds goods out of stock, not a supplier PO of its own
-export const isTakenFromStockEntry = (c) => isObj(c) && Boolean(c.allocatedFromStockOrderId) && c.source === 'STOCK';
+// v1.0001341 (ERP-ALLOC-G1, money): it stays so when production uses it up. Consumption turns its source to CONSUMED and it keeps the
+// stock part's PO number, so up to v1.0001340 it then read as an in-transit entry with its own PO row: the AP, the supplier ledger and
+// statement counted its units on the target order AND on the stock part (allocatedQty), and the supplier payment PO list moved them off
+// the stock part (a payment of the whole stock PO then left them owed). Now a CONSUMED entry is still taken from stock when the
+// allocation said so (server-written mark stockAllocMark.fromStock, kept by the server on every write like the rest of the mark), and,
+// for an entry made before that mark (older data, never rewritten), when it has no receipt of its own (an in-transit entry gets its own
+// receipt before its goods reach the company; goods taken from received stock never get one).
+const STOCK_ALLOC_MARK = 'stockAllocMark'; // = ALLOC_MARK_F in server.js
+const fromStockMarkOf = (c) => (isObj(c[STOCK_ALLOC_MARK]) && typeof c[STOCK_ALLOC_MARK].fromStock === 'boolean') ? c[STOCK_ALLOC_MARK].fromStock : null;
+export const isTakenFromStockEntry = (c) => {
+    if (!isObj(c) || !c.allocatedFromStockOrderId) return false;
+    if (c.source === 'STOCK') return true;
+    if (c.source !== 'CONSUMED') return false;
+    const m = fromStockMarkOf(c);
+    return m !== null ? m : !(num(c.receivedQty) > 0);
+};
 
 // allocation entry a supplier PO row counts on its own (in transit), same filter as the server AP rows
 const countsAsOwnPoRow = (c) => isObj(c) && Boolean(c.allocatedFromStockOrderId) && Boolean(c.allocatedFromStockCompId) &&
-    (c.source === 'PROCUREMENT' || (c.source === 'CONSUMED' && c.poNumber)) &&
+    (c.source === 'PROCUREMENT' || (c.source === 'CONSUMED' && c.poNumber)) && !isTakenFromStockEntry(c) &&
     !NOT_COMMITTED.includes(String(c.status || '').toUpperCase());
 export const isOwnPoRowEntry = countsAsOwnPoRow; // v1.0001341: read by shared/arap.js carryStockPoPaidAP
 
@@ -97,10 +112,21 @@ export const poReleasedRaiseRefusal = (storedOrder, newItems) => {
 };
 
 // index: "<stock order id>::<stock part id>" -> units that in-transit entries of not-cancelled orders count on their own
+// v1.0001341 (ERP-ALLOC-G1, found while testing it; older, also v1.0001340): plus "kept::<stock order id>::<stock part id>" -> the used
+// units that left the stock part's base when an order stopped holding them (cancel, rollback, part removed: server.js keepUsedAllocUnits,
+// round 1336 C1, record `allocUsedKept` on that order, any status; a reopen writes the negative record). Those units were bought on the
+// stock part's PO and used up; before, the PO dropped them (PO-SR2-1 570 -> 114 after the order that used 4 of its units was cancelled).
+const ALLOC_USED_KEPT = 'allocUsedKept'; // = ALLOC_USED_KEPT_F in server.js
 export const ownRowAllocIndex = (orders) => {
     const m = new Map();
     (Array.isArray(orders) ? orders : []).forEach(o => {
-        if (!isObj(o) || o.status === 'REJECTED') return;
+        if (!isObj(o)) return;
+        (Array.isArray(o[ALLOC_USED_KEPT]) ? o[ALLOC_USED_KEPT] : []).forEach(r => {
+            if (!isObj(r) || !r.stockOrderId || r.stockPartId === undefined || r.stockPartId === null || r.stockPartId === '') return;
+            const k = `kept::${r.stockOrderId}::${r.stockPartId}`;
+            m.set(k, Number(((m.get(k) || 0) + num(r.qty)).toFixed(3)));
+        });
+        if (o.status === 'REJECTED') return;
         (Array.isArray(o.items) ? o.items : []).forEach(it => {
             (isObj(it) && Array.isArray(it.components) ? it.components : []).forEach(c => {
                 if (!countsAsOwnPoRow(c)) return;
@@ -117,7 +143,8 @@ export const ownRowAllocIndex = (orders) => {
 // supplier PO cards and the supplier payment PO list keep the whole PO the way the AP and the supplier ledger do
 export const heldAwayQty = (index, order, comp) => {
     if (!isObj(comp) || isTakenFromStockEntry(comp)) return 0;
-    const rel = poReleasedQty(comp);
+    const kept = (index && isObj(order)) ? Math.max(0, num(index.get(`kept::${order.id}::${comp.id}`))) : 0; // v1.0001341: used units kept off the base
+    const rel = poReleasedQty(comp) + kept;
     const a = num(comp.allocatedQty);
     if (!(a > 0)) return rel;
     const own = (index && isObj(order) && index.get(`${order.id}::${comp.id}`)) || 0;

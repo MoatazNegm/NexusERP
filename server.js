@@ -7871,7 +7871,7 @@ const deleteContractTemplate = (req, res) => {
 const cnpSupplierIdsOf = (db, order) => {
     const ids = new Set();
     orderPoComponents(order).forEach(({ comp }) => {
-        if (!comp || !comp.supplierId || !(comp.source === 'PROCUREMENT' || (comp.source === 'CONSUMED' && comp.poNumber))) return;
+        if (!comp || !comp.supplierId || !(comp.source === 'PROCUREMENT' || (comp.source === 'CONSUMED' && comp.poNumber)) || isTakenFromStockEntry(comp)) return; // v1.0001341 (ERP-ALLOC-G1)
         if (NOT_COMMITTED_STATUSES.includes(String(comp.status || '').toUpperCase())) return;
         ids.add(String(comp.supplierId));
     });
@@ -11109,7 +11109,7 @@ const computeStatement = (db, kind, id, from, to, tzMin) => {
             (o.keptSupplierPos || []).forEach(comp => { if (isKeptDeliveredPo(comp)) comps.push(comp); });
             comps.forEach(comp => {
                 if (!comp || comp.supplierId !== sup.id) return;
-                if (!isSupplierPoPartAP(comp) || STMT_EXCLUDED_COMP.includes(comp.status)) return; // ERP-AP-CONSUMED-UNKNOWN: own stock used by production is no PO
+                if (!isOwnSupplierPoRowAP(comp) || STMT_EXCLUDED_COMP.includes(comp.status)) return; // ERP-AP-CONSUMED-UNKNOWN: own stock used by production is no PO; v1.0001341 (ERP-ALLOC-G1): nor an entry taken from received stock
                 const tax = compTaxPctAP(comp, 14); // odd-tax fix: unreadable percent = 0 (was NaN); missing and null 14 as before
                 const qty = apPoQtyAP(stmtOwnRows, o, comp); // v1.0001341 (ERP-INTRANSIT-AP-DOUBLE): units allocated away once (heldAwayQty); before: odd-tax fix: added as numbers, never joined as text; v1.0001334 (ERP-MFG-RELEASE-PO-AP-DROP): + units released to stock after production
                 compIds.add(comp.id);
@@ -15351,7 +15351,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     allocatedFromStockCompId: stockComp.id,
                     allocatedFromStockItemId: foundStockItem.id
                 };
-                newComp[ALLOC_MARK_F] = { clean: allocLineClean }; // ERP-ALLOC-REM: server-written mark
+                newComp[ALLOC_MARK_F] = { clean: allocLineClean, fromStock: Boolean(isStockSource) }; // ERP-ALLOC-REM: server-written mark; v1.0001341 (ERP-ALLOC-G1): fromStock = taken from received stock (stays so after consumption, shared/allocHeld.js)
                 allocLinkFresh.add(newComp);
                 targetItem.components.push(newComp);
 
@@ -17440,7 +17440,8 @@ const poComponentEntries = (db, supplierId, { orderId, poNumber, componentId, al
     const allocOwnRows = ownRowAllocIndex(db.orders || []); // ERP-ALLOC-DUPBLOCK
     (db.orders || []).forEach(order => orderPoComponents(order).forEach(({ comp }) => {  // v1.0001218: kept delivered POs of a reopened order too
         // a fully consumed procured component keeps its PO and supplier (source turns CONSUMED), so payments to that PO still allocate to it
-        if (!(comp.source === 'PROCUREMENT' || (comp.source === 'CONSUMED' && comp.poNumber)) || comp.supplierId !== supplierId) return;
+        // v1.0001341 (ERP-ALLOC-G1): an entry taken from received stock stays off this list after production used it up (its PO is the stock part's)
+        if (!(comp.source === 'PROCUREMENT' || (comp.source === 'CONSUMED' && comp.poNumber)) || isTakenFromStockEntry(comp) || comp.supplierId !== supplierId) return;
         if (NOT_COMMITTED_STATUSES.includes(String(comp.status || '').toUpperCase())) return;
         const hit = all || (componentId && comp.id === componentId) || (!componentId && ((orderId && order.id === orderId) || (poNumber && comp.poNumber === poNumber)));
         if (!hit) return;
@@ -17587,7 +17588,8 @@ app.get('/api/v1/supplier-ledger/:supplierId', (req, res) => {
                 (item.components || []).forEach(comp => {
                     const matchesSupplier = isAll || selectedIds.includes(comp.supplierId);
                     // ERP-AP-CONSUMED-UNKNOWN (v1.0001333): own stock used by production (CONSUMED, no PO) is no supplier PO ('Unknown' rows before)
-                    if (matchesSupplier && isSupplierPoPartAP(comp) &&
+                    // v1.0001341 (ERP-ALLOC-G1): an entry taken from received stock is no PO row of its own, also once production used it up
+                    if (matchesSupplier && isOwnSupplierPoRowAP(comp) &&
                         !['CANCELLED', 'NEW', 'PENDING_OFFER', 'RFP_SENT', 'AWARDED'].includes(comp.status)) {
                         // R21: the supplier ledger is on the GROSS basis (net + tax), because suppliers are paid gross.
                         // odd-tax fix: shared/arap.js readings (unreadable percent or figure = 0, never NaN or joined text); missing and null percent 14 as before
