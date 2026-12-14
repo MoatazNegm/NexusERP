@@ -4256,16 +4256,80 @@ const stockPartForAlloc = (orders, entry) => {
 };
 const allocKeptKey = (soId, item, comp) => `${soId}|${compIsObj(item) && item.id != null ? item.id : ''}|${compIsObj(comp) && comp.id != null ? comp.id : ''}`;
 // used allocated units an order holds, per stock part (Map(stock part -> { so, item, comp, used })); a cancelled order holds none
+// v1.0001341 round 2 (ERP-1341-F2, money): an order cancel keeps an in-transit allocation entry that the supplier delivered on (received on
+// the entry itself) as a delivered supplier PO (keptOnOrderCancel), like every other delivered PO of a cancelled order: it stays owed on
+// that order and its goods go to free stock. Its units no longer go back to the stock part as well: the cancel takes them off the stock
+// part's base (allocBaseMove) and the order keeps a server-owned record (ALLOC_HELD_CANCEL_F: stock order, line, part, entry, units). Before,
+// the units went back to the stock part AND stayed on the kept PO (PO-SJ-1 of 228 read 364.80). The held entry keeps its used units (no
+// allocUsedKept record for them), a reopen moves it to keptSupplierPos as any kept PO (still held), the reopen's stock return skips it,
+// and the admin hard delete gives the units back to the stock part.
+const ALLOC_HELD_CANCEL_F = 'allocHeldOnCancel';
+const allocHeldEntryIds = (order) => {
+    const net = new Map();
+    (order && Array.isArray(order[ALLOC_HELD_CANCEL_F]) ? order[ALLOC_HELD_CANCEL_F] : []).forEach(r => {
+        if (!r || typeof r !== 'object' || r.entryId === undefined || r.entryId === null || r.entryId === '') return;
+        const k = String(r.entryId); net.set(k, Number(((net.get(k) || 0) + (Number(r.qty) || 0)).toFixed(3)));
+    });
+    return new Set(Array.from(net.entries()).filter(([, q]) => q > 0).map(([k]) => k));
+};
+const allocHeldEntriesOf = (order) => {
+    const ids = allocHeldEntryIds(order);
+    if (!ids.size) return [];
+    const out = [];
+    (Array.isArray(order.items) ? order.items : []).forEach(it => (compIsObj(it) && Array.isArray(it.components) ? it.components : []).forEach(c => { if (isPartObject(c) && c.allocatedFromStockOrderId && ids.has(String(c.id))) out.push(c); }));
+    (Array.isArray(order.keptSupplierPos) ? order.keptSupplierPos : []).forEach(c => { if (isPartObject(c) && c.allocatedFromStockOrderId && ids.has(String(c.id))) out.push(c); });
+    return out;
+};
+// cancel (reject-order): hold the delivered in-transit entries the cancel kept (see above); called after keptOnOrderCancel is set
+const holdKeptAllocEntriesOnCancel = (order, db, user) => {
+    if (!order || !Array.isArray(order.items) || !db || !Array.isArray(db.orders)) return;
+    const done = allocHeldEntryIds(order);
+    order.items.forEach(it => (compIsObj(it) && Array.isArray(it.components) ? it.components : []).forEach(c => {
+        if (!isPartObject(c) || !c.allocatedFromStockOrderId || !c.keptOnOrderCancel || done.has(String(c.id))) return;
+        if (!isSupplierPoPartAP(c) || isTakenFromStockEntry(c)) return;
+        const q = Number(c.quantity);
+        if (!Number.isFinite(q) || q <= 0) return;
+        const t = stockPartForAlloc(db.orders, c);
+        if (!t) return;
+        const mv = allocBaseMove(t, -q);
+        const at = new Date().toISOString();
+        if (!Array.isArray(order[ALLOC_HELD_CANCEL_F])) order[ALLOC_HELD_CANCEL_F] = [];
+        order[ALLOC_HELD_CANCEL_F].push({ stockOrderId: t.so.id, stockItemId: compIsObj(t.item) && t.item.id != null ? t.item.id : '', stockPartId: t.comp.id != null ? t.comp.id : '', entryId: c.id, qty: Number(q.toFixed(3)), at });
+        const u = c.unit || 'pcs', d = c.description || c.id, ref = order.internalOrderNumber || order.customerReferenceNumber || order.id;
+        if (!Array.isArray(t.so.logs)) t.so.logs = [];
+        t.so.logs.push(createAuditLog(`${q} ${u} of "${d}" allocated in transit to Order ${ref} were delivered on that order's entry (supplier PO ${c.poNumber || ''}); the order was cancelled and keeps that delivered PO, so they are not returned to this Stock Order (stock order quantity ${mv.before} -> ${mv.after}).`, t.so.status, 'System'));
+        t.so.statusUpdatedAt = at;
+        if (!Array.isArray(order.logs)) order.logs = [];
+        order.logs.push(createAuditLog(`${q} ${u} of "${d}" delivered on this order's entry from Stock Order ${t.so.internalOrderNumber || t.so.customerReferenceNumber || t.so.id} stay on the kept supplier PO ${c.poNumber || ''}; they are not returned to the stock order.`, order.status, user || 'System'));
+    }));
+};
+// admin hard delete (full revert): the held units go back to the stock part
+const restoreHeldAllocEntries = (order, db) => {
+    const net = new Map();
+    (order && Array.isArray(order[ALLOC_HELD_CANCEL_F]) ? order[ALLOC_HELD_CANCEL_F] : []).forEach(r => { if (!r || typeof r !== 'object') return; const k = `${allocKeptKey(r.stockOrderId, { id: r.stockItemId }, { id: r.stockPartId })}|${r.entryId}`; net.set(k, { r, q: Number((((net.get(k) || {}).q || 0) + (Number(r.qty) || 0)).toFixed(3)) }); });
+    net.forEach(({ r, q }) => {
+        if (!(q > 0)) return;
+        const t = stockPartForAlloc(db.orders, { allocatedFromStockOrderId: r.stockOrderId, allocatedFromStockCompId: r.stockPartId, allocatedFromStockItemId: r.stockItemId, description: undefined });
+        if (!t || (r.stockPartId !== '' && t.comp.id !== r.stockPartId)) return;
+        const mv = allocBaseMove(t, q);
+        if (!Array.isArray(t.so.logs)) t.so.logs = [];
+        t.so.logs.push(createAuditLog(`${q} ${t.comp.unit || 'pcs'} of "${t.comp.description || t.comp.id}" held on the kept supplier PO of cancelled Order ${order.internalOrderNumber || order.customerReferenceNumber || order.id} come back: that order was deleted (stock order quantity ${mv.before} -> ${mv.after}).`, t.so.status, 'System'));
+    });
+};
 const allocUsedByPart = (order, orders) => {
     const m = new Map();
-    if (!order || typeof order !== 'object' || order.status === OrderStatus.REJECTED || order.status === 'REJECTED' || !Array.isArray(order.items)) return m;
-    order.items.forEach(it => (compIsObj(it) && Array.isArray(it.components) ? it.components : []).forEach(c => {
+    if (!order || typeof order !== 'object' || Array.isArray(order)) return m;
+    const rej = order.status === OrderStatus.REJECTED || order.status === 'REJECTED';
+    // v1.0001341 round 2 (ERP-1341-F2): a held entry (kept delivered PO, see above) keeps its used units in any status, on the lines or in keptSupplierPos
+    const held = allocHeldEntriesOf(order);
+    const lineEntries = (!rej && Array.isArray(order.items)) ? order.items.flatMap(it => (compIsObj(it) && Array.isArray(it.components) ? it.components : [])) : [];
+    Array.from(new Set([...lineEntries, ...held])).forEach(c => {
         if (!isPartObject(c) || !c.allocatedFromStockOrderId) return;
         const u = allocUsedNum(c); if (u <= 0) return;
         const t = stockPartForAlloc(orders, c); if (!t) return;
         const e = m.get(t.comp) || { ...t, used: 0 };
         e.used = Number((e.used + u).toFixed(3)); m.set(t.comp, e);
-    }));
+    });
     return m;
 };
 const allocKeptSum = (order, key) => (order && Array.isArray(order[ALLOC_USED_KEPT_F]) ? order[ALLOC_USED_KEPT_F] : [])
@@ -6942,6 +7006,7 @@ const addToCollection = (col) => (req, res) => {
     if (col === 'orders') delete newItem.voidedPayments; // R35 round 2 (G1): server-owned (cancel-payment only)
     if (col === 'orders') delete newItem.reopenHistory; // R36 round 2 (calc G5): server-owned (rollback-to-logged only)
     if (col === 'orders') delete newItem[ALLOC_USED_KEPT_F]; // v1.0001336 (ERP-1336-C1): server-owned record of used allocated units
+    if (col === 'orders') delete newItem[ALLOC_HELD_CANCEL_F]; // v1.0001341 round 2 (ERP-1341-F2): server-owned record of held kept entries
     if (col === 'orders' && Array.isArray(newItem.items)) exemptFlagsKeepStored([], newItem.items); // Round 1324 (ERP-IDLESS-PO-PART): server-owned exemption fields
     const poDroppedC = (col === 'orders' && Array.isArray(newItem.items)) ? poFieldsKeepStored([], newItem.items) : 0; // Round 1325 round 3 (money): a new part gets no client PO number / PO group
     const rcvOutC = []; // Round 1326 round 2 (validator 1326 M1, CR1): a new order's parts get no client receivedQty / receipt status (RECEIVED, STOCKED)
@@ -7341,6 +7406,7 @@ const updateInCollection = (col) => (req, res) => {
     if (col === 'orders') { if (oldItem.voidedPayments !== undefined) updated.voidedPayments = oldItem.voidedPayments; else delete updated.voidedPayments; }
     if (col === 'orders') { if (oldItem.reopenHistory !== undefined) updated.reopenHistory = oldItem.reopenHistory; else delete updated.reopenHistory; } // R36 round 2 (calc G5)
     if (col === 'orders') { if (oldItem[ALLOC_USED_KEPT_F] !== undefined) updated[ALLOC_USED_KEPT_F] = JSON.parse(JSON.stringify(oldItem[ALLOC_USED_KEPT_F])); else delete updated[ALLOC_USED_KEPT_F]; } // v1.0001336 (ERP-1336-C1)
+    if (col === 'orders') { if (oldItem[ALLOC_HELD_CANCEL_F] !== undefined) updated[ALLOC_HELD_CANCEL_F] = JSON.parse(JSON.stringify(oldItem[ALLOC_HELD_CANCEL_F])); else delete updated[ALLOC_HELD_CANCEL_F]; } // v1.0001341 round 2 (ERP-1341-F2)
     if (col === 'orders' && req.body.orderDate !== undefined && req.body.orderDate !== null && req.body.orderDate !== '' && isNaN(new Date(req.body.orderDate).getTime())) {
         return res.status(400).json({ error: 'Invalid orderDate.' });
     }
@@ -12134,9 +12200,11 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 }
 
                 // Restore any stock-allocated components back to their source stock orders
+                const rbHeldIds = allocHeldEntryIds(rollbackOld); // v1.0001341 round 2 (ERP-1341-F2): a held kept entry returns nothing (its units stay on the kept PO)
                 (rollbackOld.items || []).forEach(oldIt => {
                     if (!oldIt || typeof oldIt !== 'object') return; // v1.0001319 (ERP-ROLLBACK-NULLPART)
                     (Array.isArray(oldIt.components) ? oldIt.components : []).forEach(oldComp => {
+                        if (isPartObject(oldComp) && rbHeldIds.has(String(oldComp.id))) return;
                         // v1.0001319 (ERP-ROLLBACK-NULLPART): a null, plain-value or list part holds no stock allocation; skipped (was a 400 TypeError)
                         if (isPartObject(oldComp) && oldComp.allocatedFromStockOrderId) {
                             const stockOrderIdx = (db.orders || []).findIndex(o => o.id === oldComp.allocatedFromStockOrderId);
@@ -12421,6 +12489,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
 
                 // v1.0001336 (ERP-1336-C1): the full revert stays as it was: used allocated units this order kept off its stock orders come back
                 restoreUsedAllocUnits(order, db);
+                restoreHeldAllocEntries(order, db); // v1.0001341 round 2 (ERP-1341-F2)
                 // 3. Delete order and related traces completely
                 db.orders = db.orders.filter(o => o.id !== order.id);
                 if (db.notifications) {
@@ -12514,6 +12583,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                         && ((deliveredBeforeCancel[comp.id] || 0) > 0 || comp.source === 'CONSUMED')) comp.keptOnOrderCancel = true;
                     if (comp != null && rjConsumedPo.has(comp)) comp.keptOnOrderCancel = true; // v1.0001334 round 5 (C-NEW-4): also one stored without a supplier name
                 }));
+                holdKeptAllocEntriesOnCancel(order, db, user); // v1.0001341 round 2 (ERP-1341-F2): a kept delivered in-transit entry keeps its units off the stock part
                 reattachKeptSupplierAllocations(db, order, rjReleased);
                 // R23 (C17): money the customer paid on a cancelled order becomes credit in the customer GENERAL wallet.
                 // v1.0001220 (N1): only the money the PO still holds moves: the payments minus the surplus already moved to the general wallet
