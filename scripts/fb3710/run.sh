@@ -1,5 +1,5 @@
 #!/bin/bash
-# FB3710 runner (round 1334 critical batch + rounds 1335 / 1336 / 1337 / 1338 / 1339 / 1340 / 1341, sheet FB3701-FB3985): run.sh <app tree> <out dir> [A|B|C|D|E|F|G|H|I|J|K|L|M|N|O|P|all]
+# FB3710 runner (round 1334 critical batch + rounds 1335 / 1336 / 1337 / 1338 / 1339 / 1340 / 1341 / 1342, sheet FB3701-FB4082): run.sh <app tree> <out dir> [A|B|C|D|E|F|G|H|I|J|K|L|M|N|O|P|Q|R|S|all]
 # Section A (server, 13 checks, ERP-MFG-COMPLETE-UNBOUGHT-PARTS): parts never bought (NEW, PENDING_OFFER with no supplier, RFP_SENT,
 #   AWARDED) and CANCELLED parts keep their status when production completes (register-manufacturing, finish-production, parts added
 #   later, trading lines moving to the hub); no AP / supplier ledger / payment allocation / input VAT / report cost for them; log line.
@@ -82,18 +82,25 @@
 #   after use, NEW variant) in the AP, supplier ledger, statement, position, Account Status and the shared view of the Finance screen;
 #   record payment, Allocate, overpay, refund, hard delete, reopen, cancel, units coming back and the stock order's own rollback / cancel
 #   move money once; a part with no used units recorded and everything outside reads as v1.0001341 round 2 (8f7c735) read it.
+# Section S (round 1342 critical batch, 31 checks; S1 = apiS.mjs FB4052-FB4074 on seed variant s, S2 = apiS.mjs FB4075-FB4079 on seed variant
+#   sold = the stored data the base code v1.0001341 wrote (olds-db.json, made by olds-make.mjs), S3 = uiS.py FB4080-FB4082 (the real Finance
+#   screen in headless Chromium, seed variant s)): ERP-AP-CARD-UNKNOWN (money display: an outsourcing part with no supplier and no PO number is
+#   no supplier payable in /api/v1/ap, the Finance payables card and the supplier ledger 'All suppliers'; its cost stays a cost; real debts
+#   keep counting) and ERP-STOCKCANCEL-KEPT (money: a cancel / reopen / revert-po puts paid money back on a kept PO up to its AP figure, kept
+#   used units included; a hard delete of the order that used the units keeps them on the cancelled stock order's kept PO); older data read
+#   as stored and repaired with Allocate.
 # Every section runs on its own fresh private server (made-up data seed.mjs, Turso / Dropbox / mail off, loopback only, secret folders
 # hidden). Full detail goes to <out dir>/full-<section>.log; prints only the summary.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd); TREE=$(cd "${1:?app tree}" && pwd); OUT=${2:?out dir}; SEC=${3:-all}
 NODE=${NODE:-/root/.nvm/versions/node/v20.20.2/bin/node}; PY=${PY:-/home/qlean/pw/venv/bin/python}; export PY
 mkdir -p "$OUT"; OUT=$(cd "$OUT" && pwd); export TMPDIR=${TMPDIR:-$OUT}; [ -d "$TMPDIR" ] || mkdir -p "$TMPDIR"; export NODE
-case "$SEC" in all) LIST="A B C D1 D2 E1 E2 F G H I J K L M N O P Q1 Q2 R1 R2";; *) LIST=$(echo "$SEC" | tr ',' ' ' | sed 's/\bD\b/D1 D2/; s/\bE\b/E1 E2/; s/\bQ\b/Q1 Q2/; s/\bR\b/R1 R2/');; esac
+case "$SEC" in all) LIST="A B C D1 D2 E1 E2 F G H I J K L M N O P Q1 Q2 R1 R2 S1 S2 S3";; *) LIST=$(echo "$SEC" | tr ',' ' ' | sed 's/\bD\b/D1 D2/; s/\bE\b/E1 E2/; s/\bQ\b/Q1 Q2/; s/\bR\b/R1 R2/; s/\bS\b/S1 S2 S3/');; esac
 P=$((9500 + RANDOM % 400))
 : > "$OUT/summary.txt"
 for S in $LIST; do
   V=""
-  case "$S" in A) X=apiA.mjs;; B) X=apiB.mjs;; C) X=apiC.mjs; V=stale;; D1) X=uiD.py;; D2) X=apiD.mjs;; E1) X=uiE.py;; E2) X=apiE.mjs;; F) X=apiF.mjs;; G) X=apiG.mjs; V=g;; H) X=apiH.mjs; V=h;; I) X=apiI.mjs; V=i;; J) X=apiJ.mjs; V=j;; K) X=apiK.mjs; V=k;; L) X=apiL.mjs; V=l;; M) X=apiM.mjs; V=m;; N) X=apiN.mjs; V=n;; O) X=apiO.mjs; V=o;; P) X=apiP.mjs; V=p;; Q1) X=apiQ.mjs; V=qold;; Q2) X=apiQ.mjs; V=q;; R1) X=apiR.mjs; V=rold;; R2) X=uiR.py; V=rold;; *) echo "unknown section $S"; exit 2;; esac
+  case "$S" in A) X=apiA.mjs;; B) X=apiB.mjs;; C) X=apiC.mjs; V=stale;; D1) X=uiD.py;; D2) X=apiD.mjs;; E1) X=uiE.py;; E2) X=apiE.mjs;; F) X=apiF.mjs;; G) X=apiG.mjs; V=g;; H) X=apiH.mjs; V=h;; I) X=apiI.mjs; V=i;; J) X=apiJ.mjs; V=j;; K) X=apiK.mjs; V=k;; L) X=apiL.mjs; V=l;; M) X=apiM.mjs; V=m;; N) X=apiN.mjs; V=n;; O) X=apiO.mjs; V=o;; P) X=apiP.mjs; V=p;; Q1) X=apiQ.mjs; V=qold;; Q2) X=apiQ.mjs; V=q;; R1) X=apiR.mjs; V=rold;; R2) X=uiR.py; V=rold;; S1) X=apiS.mjs; V=s;; S2) X=apiS.mjs; V=sold;; S3) X=uiS.py; V=s;; *) echo "unknown section $S"; exit 2;; esac
   P=$((P + 1))
   SEED_VARIANT=$V bash "$HERE/launch.sh" "$TREE" $P "$HERE/$X" "$S" > "$OUT/full-$S.log" 2>&1
   grep -E '^(PASS|FAIL) FB' "$OUT/full-$S.log" >> "$OUT/summary.txt"

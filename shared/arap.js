@@ -229,7 +229,21 @@ export const isSupplierPoPartAP = (comp) => Boolean(comp) && (comp.source === 'P
 // v1.0001341 (ERP-ALLOC-G1, money): a supplier PO row of its own. An entry an allocation took from RECEIVED stock (shared/allocHeld.js
 // isTakenFromStockEntry, also after production used it up and its source turned CONSUMED with the stock part's PO number) is not: its
 // units stay in the stock part's PO (heldAwayQty below). isSupplierPoPartAP itself is unchanged (the order-change rules read it).
-export const isOwnSupplierPoRowAP = (comp) => isSupplierPoPartAP(comp) && !isTakenFromStockEntry(comp);
+export const isOwnSupplierPoRowAP = (comp) => isSupplierPoPartAP(comp) && !isTakenFromStockEntry(comp) && !isOutsourcingNoSupplierPartAP(comp);
+// v1.0001342 (ERP-AP-CARD-UNKNOWN, money display; user ruling 2026-12-14 'outsourcing parts have no supplier'): an outsourcing part is
+// paid against its contract cost sheet (the people procurement hires directly), never to a supplier. Such a part = a non-stock part with NO
+// supplier (no supplier id, no supplier name) and NO supplier PO number that carries an outsourcing mark: No RFP needed, status
+// RUNNING_OUTSOURCING_CONTRACT, the outsourcing request mark of a line switched to OUTSOURCING, a contract number (only outsourcing lines get
+// one). One test on the part alone, so every view reads it the same way. Up to v1.0001341 it was counted as payable to a supplier named
+// 'Unknown' by /api/v1/ap, the Finance payables card and the supplier ledger 'All suppliers', while the finance position, the supplier
+// statement and the per-supplier ledger never counted it. Its cost stays a cost ('Costs without a supplier payable', WIP, Profitability).
+// Not covered (still counted, shown as before): a part with a supplier or a supplier PO number (an outsourcing line bought from an agency
+// through an RFP is a real supplier debt), a part whose supplier record was deleted (supplier id kept: a real debt, shown under its stored
+// supplier name), and a part on an issued PO with no supplier and no outsourcing mark (a data fault, still shown as 'Unknown' to be seen).
+const txtAP = (v) => (typeof v === 'string' ? v.trim() : (typeof v === 'number' && Number.isFinite(v) ? String(v) : ''));
+export const isOutsourcingNoSupplierPartAP = (comp) => Boolean(comp) && typeof comp === 'object' && comp.source !== 'STOCK' &&
+    !txtAP(comp.supplierId) && !txtAP(comp.supplierName) && !txtAP(comp.poNumber) &&
+    (comp.noRfpNeeded === true || comp.status === 'RUNNING_OUTSOURCING_CONTRACT' || comp.isOutsourcingRequest === true || Boolean(txtAP(comp.contractNumber)));
 // v1.0001341 (ERP-INTRANSIT-AP-DOUBLE, money): the units a supplier PO part commits = its quantity + the units it holds of its PO besides
 // (heldAwayQty: units allocated away less those an in-transit entry already counts as its own PO row, plus units released after
 // production). Up to v1.0001340 the AP, the supplier ledger and statement added the whole allocatedQty, so units allocated while still in
@@ -376,6 +390,7 @@ export const computePayables = (db) => {
     const allocView = supplierAllocViewAP(orders, sps, idx); // v1.0001341 round 2 (ERP-1341-F1): stored allocations as they count
     const allocPerComp = allocView.perComp;
     const supName = id => (db.suppliers || []).find(s => s.id === id)?.name || 'Unknown';
+    const supNameOr = (id, stored) => (db.suppliers || []).find(s => s.id === id)?.name || txtAP(stored) || 'Unknown'; // v1.0001342
     const rows = [];
     orders.forEach(o => {
         // v1.0001218 (validator G3): a cancelled (REJECTED) order owes nothing for itself, but a supplier PO its cancel kept because the supplier
@@ -392,11 +407,14 @@ export const computePayables = (db) => {
             // ERP-AP-CONSUMED-UNKNOWN (v1.0001333): a consumed part counts only when it was bought on a supplier PO (isSupplierPoPartAP)
             // v1.0001341 (ERP-ALLOC-G1): an entry taken from received stock is no PO row of its own, also once production used it up
             // v1.0001341 round 3 (ERP-1341-R3): an older used-up stock part (NEW / PENDING_OFFER with quantity 0, used units recorded) reads DEPLETED
+            // v1.0001342 (ERP-AP-CARD-UNKNOWN): an outsourcing part with no supplier is no supplier payable (isOwnSupplierPoRowAP leaves it out)
             if (!comp || !isOwnSupplierPoRowAP(comp) || ['CANCELLED', 'NEW', 'PENDING_OFFER', 'RFP_SENT', 'AWARDED'].includes(partStatusAP(idx, o, comp))) return;
             const mul = 1 + (compTaxPctAP(comp, 14) / 100); // odd-tax fix: an unreadable percent or figure counts 0, so one odd row no longer makes the AP total NaN (dashboard 0.00)
             const committed = apPoQtyAP(idx, o, comp) * figAP(comp.unitCost) * mul; // v1.0001341 (ERP-INTRANSIT-AP-DOUBLE): units allocated away once (heldAwayQty, not allocatedQty); // v1.0001334 (ERP-MFG-RELEASE-PO-AP-DROP): + units released to stock after production, still owed
             const k = comp.supplierId || comp.supplierName || '';
-            if (!byOrderSupplier.has(k)) byOrderSupplier.set(k, { supplierId: comp.supplierId, supplierName: comp.supplierId ? supName(comp.supplierId) : (comp.supplierName || 'Unknown'), committed: 0, paid: 0 });
+            // v1.0001342 (ERP-AP-CARD-UNKNOWN): a part whose supplier record was deleted is still owed (counted as before); its row now shows the
+            // supplier name stored on the part instead of 'Unknown' (only when no supplier record carries the id)
+            if (!byOrderSupplier.has(k)) byOrderSupplier.set(k, { supplierId: comp.supplierId, supplierName: comp.supplierId ? supNameOr(comp.supplierId, comp.supplierName) : (comp.supplierName || 'Unknown'), committed: 0, paid: 0 });
             const e = byOrderSupplier.get(k); e.committed += committed; e.paid += Math.min(committed, allocPerComp[comp.id] || 0);
         });
         let loose = allocPerOrder[o.id] || 0;

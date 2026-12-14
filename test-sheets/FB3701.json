@@ -1951,5 +1951,222 @@
     "success_symptom": "rq5 as stored reads DEPLETED (PO number and used units recorded); copy (a) and copy (b) each read it PENDING_OFFER as stored, Beta Metals committed exactly 228 lower (not owed).",
     "points": 1,
     "record": "status"
+  },
+  {
+    "step_number": "280",
+    "description": "[FB4052 section S: S1-1 the AP leaves outsourcing out] Version: v1.0001334 or later. Fixes (1) ERP-MFG-COMPLETE-UNBOUGHT-PARTS: when production completed, the automatic step set EVERY part to Manufactured, also parts never bought (NEW, PENDING_OFFER, RFP_SENT, AWARDED) and CANCELLED parts, which then counted in AP, the supplier ledger and statement, supplier payment allocation, input VAT and the report cost; (2) ERP-MFG-RELEASE-PO-AP-DROP: releasing the unused units of a bought, received PO lot to stock after production cut the part quantity and with it the AP and supplier ledger (PO 4 x 250 delivered, 2 used: 1,140 owed fell to 570). Private test copy only, made-up data (scripts/fb3710/seed.mjs), Turso, Dropbox and mail off, loopback only. Users: adm1 (admin), mgr1 (management), fin1 (finance), sales1 (sales). Suppliers Alpha Parts (supa), Beta Metals (supb), Gamma Tools (supc); customers Alpha Co, Beta Ltd; money accounts Main Cash, Bank A; every part at 14 percent. Section A orders: ORD-A1 (Alpha Co, MANUFACTURING, line ia1 1 x 5,000) with parts a_new NEW 1 x 300 of Beta Metals, a_can CANCELLED 1 x 400 of Alpha Parts (PO-A1-9 cancelled), a_rfp RFP_SENT 1 x 50 of Beta Metals, a_pend PENDING_OFFER 1 x 100 with no supplier, a_awd AWARDED 1 x 200 of Alpha Parts, a_buy 'bought bracket' RECEIVED 2 x 100 of Alpha Parts on PO-A1-1 (stock inA), a_stk own stock 'stock washer' 1 x 100 (stock inS 10); ORD-A2 (Beta Ltd, MANUFACTURING, line ia2 2 x 1,000): a2_new NEW 1 x 500 of Beta Metals, a2_buy 'ordered rod' ORDERED 1 x 150 of Beta Metals on PO-A2-1; ORD-A3 (Beta Ltd, WAITING_SUPPLIERS, TRADING line ia3 1 x 900): a3_rec 'received cable' RECEIVED 1 x 100 of Alpha Parts on PO-A3-1, a3_new NEW 1 x 60 of Beta Metals, a3_can CANCELLED 1 x 40 (PO-A3-9). Section B orders: ORD-B1 (Alpha Co, MANUFACTURING, line ib1 2 x 3,000): b1 'bought plate' RECEIVED 4 x 250 of Alpha Parts on PO-B1-1 (stock inB1 4, 4 reserved), unpaid; ORD-B2 (Beta Ltd, line ib2 1 x 2,000): b2 'bought shaft' RECEIVED 2 x 300 of Beta Metals on PO-B2-1 (stock inB2 2); ORD-B3 (Alpha Co, line ib3 1 x 1,500): b3 'bought gear' RECEIVED 3 x 100 of Gamma Tools on PO-B3-1 (stock inB3 3), paid 342 in full by supplier payment sp_b3; ORD-B4 (Beta Ltd, line ib4 1 x 800): b4 own stock 'stock spring' 4 x 50 (stock inB4 10, 4 reserved), no supplier, no PO. Hand figures before production: AP 2,337 = Alpha Parts 1,482 (228 + 114 + 1,140) + Beta Metals 855 (171 + 684) + Gamma Tools 0. Production is driven through the app as adm1 (POST /api/v1/orders/<id>/dispatch-action: register-manufacturing, finish-production, consume-factory-component, add-component, update-component). Each request is sent as the named user (x-user on the private copy; on a signed-in server, sign in as that user). Section S (round 1342 critical batch, v1.0001342 or later; private test servers, Turso / Dropbox / mail off, loopback only). Fixes (1) ERP-AP-CARD-UNKNOWN (money display, user ruling 2026-12-14: outsourcing parts have no supplier): an outsourcing part with no supplier and no PO number (No RFP needed, RUNNING_OUTSOURCING_CONTRACT, the outsourcing request mark or a contract number) was counted by /api/v1/ap, the Finance payables card and the supplier ledger 'All suppliers' as payable to a supplier named 'Unknown', while the finance position, the per-supplier ledger and the statement never counted it; now it is no supplier payable and its cost stays a cost ('Costs without a supplier payable', WIP, Profitability); a real debt keeps counting (a supplier PO part; a part whose supplier record was deleted, now shown under its stored supplier name; a PO part with no supplier and no outsourcing mark, a data fault still shown as 'Unknown'). (2) ERP-STOCKCANCEL-KEPT (money): cancelling a stock order whose part's allocated units were used by production and kept (recorded on the order that used them, allocUsedKept; the part DEPLETED with quantity 0 and allocatedQty 0) cleared the paid money off its kept PO and left it in the supplier general wallet while the PO read owed (payable twice): the cap of the money put back read quantity + allocatedQty only; now it reads the AP figure of that PO (quantity + heldAwayQty, kept used units included), on cancel, reopen (rollback to Logged of a cancelled order) and revert-po; a hard delete of the order that used the units, after its stock order was cancelled or reopened, keeps those units on the kept delivered PO (record moved to the stock order) instead of dropping them from the PO. Data: seed variant s = the seed variant q data plus customer Delta Co with outsourcing orders ORD-X1 (project Delta Site, part x1 'x1 team' 1 x 10,000 at 14 %, no supplier, no PO), ORD-X2 (older part x2 1 x 2,000 without the No RFP flag), ORD-X3 (REJECTED, x3 1 x 3,000), ORD-X4 (outsourcing line x4a 1 x 5,000 plus line ix4b with x4b 'x4 bolt' 2 x 100 of Beta Metals ORDERED on PO-X4-1), ORD-X7 (an outsourcing line bought from Gamma Tools on PO-X7-1, 1 x 1,000); ORD-X5 (Gamma Co, x5 'x5 rod' 1 x 300 ORDERED on PO-X5-1 with no supplier); ORD-X6 (Gamma Co, x6 2 x 100 ORDERED on PO-X6-1 of supplier id supz 'Zeta Old', record deleted); stock orders ORD-Z1 .. ORD-Z10 (Internal Stock, part z<k> 'z rod <k>' 5 x 40 received on PO-Z<k>-1 of Beta Metals, gross 228); orders ORD-Y1 .. ORD-Y12 (Gamma Co, MANUFACTURING, line iy<n> 5 x 1,000, no parts) that take allocations; made-up users adm1 (admin), fin1 (finance), wh1 (warehouse). Seed variant sold = the stored data the BASE code v1.0001341 wrote from variant s with scripts/fb3710/olds-make.mjs (copied as it is, scripts/fb3710/olds-db.json): PO-Z9-1 paid 228, ORD-Y9 used all 5 rods of ORD-Z9 and was cancelled, then ORD-Z9 cancelled (228 left in the wallet, the PO 228 due); PO-Z10-1 paid 100, ORD-Y10 used 3 of 5 and was cancelled, then ORD-Z10 cancelled (91.20 kept on the PO, 8.80 in the wallet). 'The views agree' = Beta Metals statement balance = AP payable = finance position AP; supplier ledger committed = AP committed; Account Status general wallet = its rows = position general wallet; money paid out = money on POs + general wallet; ledger net = AP payable - general wallet; no supplier ledger row paid above its value. Records cancelled this way by older versions are not rewritten: they read consistently (the PO due and the same money in the supplier general wallet) and a finance user repairs each with Allocate (POST /api/v1/supplierPayments/<id>/allocate naming the PO). Section S1 (apiS.mjs, seed variant s). GET /api/v1/ap as fin1.",
+    "success_symptom": "Total 11,582.40 (v1.0001341: 30,962.40 with a 19,722.00 'Unknown' supplier); per supplier Alpha Parts 1,596.00, Beta Metals 7,900.20, Gamma Tools 1,516.20, 'Unknown' 342.00 (ORD-X5 only), Zeta Old 228.00 (ORD-X6); ORD-X rows only ORD-X4 Beta Metals 228, ORD-X5 'Unknown' 342, ORD-X6 Zeta Old 228, ORD-X7 Gamma Tools 1,140 (no row for ORD-X1, ORD-X2, ORD-X3 or line X4).",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "281",
+    "description": "[FB4053 section S: S1-2 every supplier view reads the same] GET /api/v1/supplier-ledger/all, the finance position, and the ledgers and statements of Alpha Parts, Beta Metals and Gamma Tools.",
+    "success_symptom": "The 'All suppliers' ledger lists no outsourcing part (v1.0001341: ORD-X1/X2/X3/X4 as 'Unknown'); its committed total 11,924.40 = the AP committed total; position AP keys supa 1,596.00, supb 7,900.20, supc 1,516.20; the three suppliers' ledgers and statements read exactly as on v1.0001341 (constant in apiS.mjs).",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "282",
+    "description": "[FB4054 section S: S1-3 the outsourcing cost stays a cost] Read the stored parts x1, x2, x4a; load shared/reportCost.js of the app.",
+    "success_symptom": "Each counts as report cost (WIP, Profitability) with its stored cost 10,000 / 2,000 / 5,000 and 14 %; no supplier and no PO number were added to the stored parts.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "283",
+    "description": "[FB4055 section S: S1-4 a real debt is never hidden] Read the AP rows of ORD-X4 .. ORD-X7, the Gamma Tools ledger and statement.",
+    "success_symptom": "ORD-X5 (PO part with no supplier, a data fault) 342.00 'Unknown'; ORD-X6 (supplier record deleted) 228.00 under its stored name Zeta Old (v1.0001341: 'Unknown'); ORD-X7 (outsourcing line bought from Gamma Tools on PO-X7-1) 1,140.00 in the AP, the Gamma Tools ledger and statement; ORD-X4 Beta Metals PO-X4-1 228.00.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "284",
+    "description": "[FB4056 section S: S1-5 supplier money never goes to an outsourcing part] As fin1: pay Beta Metals 300.00 naming no PO (wallet); pay Beta Metals 300.00 naming order ORD-X4; Allocate 50.00 of the first payment to componentId x4a.",
+    "success_symptom": "The ORD-X4 payment covers x4b 228.00 first and the 72.00 above it goes by the existing auto-cover to another open Beta Metals PO, never to x4a; Allocate to x4a refused (400, nothing moves, the first payment keeps 300.00 unallocated); ORD-X4 AP row 228 / 228; general wallet +300.00; the views agree.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "285",
+    "description": "[FB4057 section S: S1-6 the AP filters] GET /api/v1/ap?projectName=Delta Site and ?supplierId=supz.",
+    "success_symptom": "Delta Site (ORD-X1, outsourcing only) owes suppliers 0.00 with no row (v1.0001341: 11,400.00 to 'Unknown'); Zeta Old 228.00.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "286",
+    "description": "[FB4058 section S: S1-7 the shared outsourcing test] Load shared/arap.js of the app; in memory: test a part (PROCUREMENT, ORDERED, 1 x 100) with one mark each (No RFP needed, RUNNING_OUTSOURCING_CONTRACT, isOutsourcingRequest, contract number) and the opposite cases (no mark; a mark plus a supplier id, a supplier name, a PO number, source STOCK; No RFP false); computePayables of a copy of the orders where x1 is given supplier Gamma Tools and PO-X1-1.",
+    "success_symptom": "true for each mark alone, false for every opposite case; the ORD-X1 copy is a Gamma Tools payable of 11,400.00.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "287",
+    "description": "[FB4060 section S: S1-8 fully used, paid: cancel keeps the money on the PO] As fin1 pay 228.00 naming PO-Z1-1; adm1: allocate-stock-component 5 of z1 to ORD-Y1 line iy1, consume-factory-component 5, reject-order ORD-Y1, then reject-order ORD-Z1; read the payment and the views before and after the last cancel.",
+    "success_symptom": "All 200; PO-Z1-1 228 / 228 on the cancelled stock order (nothing due), the payment's 228.00 back on z1 (0 unallocated), z1 kept on order cancel; general wallet and AP payable unchanged by the stock order cancel (v1.0001341: 228 due again and 228 in the wallet); the views agree.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "288",
+    "description": "[FB4061 section S: S1-9 partly used] Pay 228.00 naming PO-Z2-1; ORD-Y2 takes 5 of z2 and uses 3; reject-order ORD-Y2 (2 rods back on z2), then reject-order ORD-Z2.",
+    "success_symptom": "z2 quantity 2 after the first cancel; PO-Z2-1 228 / 228 after the stock order cancel (v1.0001341: 91.20 kept, 136.80 to the wallet); wallet and payable unchanged; the views agree.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "289",
+    "description": "[FB4062 section S: S1-10 partly paid] Pay 100.00 naming PO-Z3-1; ORD-Y3 takes and uses all 5 of z3; reject-order ORD-Y3, then ORD-Z3.",
+    "success_symptom": "PO-Z3-1 228 / 100, 128.00 due; the payment fully on the PO; wallet and payable unchanged by the stock order cancel; the views agree.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "290",
+    "description": "[FB4063 section S: S1-11 overpaid] Pay 300.00 naming PO-Z4-1 (228.00 on the PO, the 72.00 above it moved by the existing auto-cover onto another open Beta Metals PO); ORD-Y4 takes and uses all 5 of z4; reject-order ORD-Y4, then ORD-Z4.",
+    "success_symptom": "PO-Z4-1 228 / 228; the payment's allocations after the cancel are the same as before it; nothing unallocated; wallet and payable unchanged; the views agree.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "291",
+    "description": "[FB4064 section S: S1-12 unpaid] ORD-Y5 takes and uses all 5 of z5 (nothing paid); reject-order ORD-Y5, then ORD-Z5.",
+    "success_symptom": "PO-Z5-1 228 due on the cancelled stock order; no money moves (wallet, payable and money paid out unchanged); the views agree.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "292",
+    "description": "[FB4065 section S: S1-13 reopen] rollback-to-logged ORD-Z1 (the cancelled stock order of FB4060).",
+    "success_symptom": "200; z1 in the reopened order's kept supplier POs; PO-Z1-1 228 / 228 under ORD-Z1; the payment still fully on it; wallet and payable unchanged; the views agree.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "293",
+    "description": "[FB4059 section S: S1-13b hard delete of the using order after cancel and reopen] hard-delete-order ORD-Y1 (adm1).",
+    "success_symptom": "200; ORD-Z1 now records the 5 used rods (allocUsedKept, movedFromOrderId oy1); PO-Z1-1 stays 228 / 228 with nothing due (v1.0001341: the PO dropped to 0.00 with the deleted order); wallet and payable unchanged; the views agree.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "294",
+    "description": "[FB4066 section S: S1-14 the using order rolled back instead] Pay 228.00 naming PO-Z6-1; ORD-Y6 takes and uses all 5 of z6; rollback-to-logged ORD-Y6 (used units kept on it); reject-order ORD-Z6.",
+    "success_symptom": "ORD-Y6 records 5 used rods of ORD-Z6; PO-Z6-1 228 / 228 after the cancel; wallet and payable unchanged; the views agree.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "295",
+    "description": "[FB4067 section S: S1-15 revert-po with kept used units] Pay 228.00 naming PO-Z7-1; ORD-Y7 takes 5 of z7 and uses 3; reject-order ORD-Y7; revert-po of z7 on ORD-Z7 (item iz7).",
+    "success_symptom": "The money is counted once: the PO-Z7-1 rows are worth 228.00 in total and money on them + the payment's unallocated part = 228.00; the wallet moves by that unallocated part only; no row paid above its value; the views agree.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "296",
+    "description": "[FB4068 section S: S1-16 hard delete of the using order after the stock order cancel] hard-delete-order ORD-Y2 (it used 3 rods of ORD-Z2, cancelled in FB4061).",
+    "success_symptom": "200; PO-Z2-1 rows worth 228.00 with 228.00 paid (the 3 used rods stay on the kept PO; v1.0001341: the PO dropped to 91.20); wallet unchanged; the views agree.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "297",
+    "description": "[FB4069 section S: S1-17 hard delete of the cancelled stock order] hard-delete-order ORD-Z3 (its 100.00 payment named only PO-Z3-1).",
+    "success_symptom": "200; the order and its payment removed as before (money paid out -100.00); PO-Z3-1 in no view; wallet unchanged; the views agree.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "298",
+    "description": "[FB4070 section S: S1-18 payment PO list and Allocate after the cancel] Read the PO-Z5-1 row of the Beta Metals ledger (payment PO list); pay 50.00 naming PO-Z5-1; pay 200.00 naming no PO; Allocate that payment to PO-Z5-1; Allocate it again.",
+    "success_symptom": "Row due 228.00; the 50.00 lands on z5; Allocate adds only the 178.00 still due (22.00 stays unallocated); PO-Z5-1 228 / 228; the second Allocate refused (400, already covered); the views agree.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "299",
+    "description": "[FB4071 section S: S1-19 roles] ORD-Y8 takes and uses all 5 of z8; reject-order ORD-Y8 (adm1); reject-order ORD-Z8 as wh1 (warehouse).",
+    "success_symptom": "403 for wh1; ORD-Z8 not cancelled; no figure moves.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "300",
+    "description": "[FB4072 section S: S1-20 neighbour: customer order cancel with a delivered PO] Pay 684.00 naming PO-B2-1; reject-order ORD-B2.",
+    "success_symptom": "PO-B2-1 684 / 684 kept on the cancelled order as before; nothing unallocated on that payment; wallet and payable unchanged; the views agree.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "301",
+    "description": "[FB4073 section S: S1-21 neighbour: stock order with an unused allocation] Pay 228.00 naming PO-RQ1-1; allocate 2 of rq1 to ORD-W1 (not used); reject-order ORD-RQ1.",
+    "success_symptom": "PO-RQ1-1 rows worth 228.00 in total with 228.00 paid; nothing unallocated; wallet unchanged; no row paid above its value; the views agree.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "302",
+    "description": "[FB4074 section S: S1-22 end of section] Read every view and the supplier ledger rows.",
+    "success_symptom": "The views agree; paid out = money on POs + general wallet; no PO row paid above its value.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "303",
+    "description": "[FB4075 section S: S2-1 older data read as stored] Section S2 (apiS.mjs, seed variant sold, fresh server). Read ORD-Z9, ORD-Z10, ORD-Y9, ORD-Y10 and their payments; read the views.",
+    "success_symptom": "Byte-equal to the fixture (isOverdue, computed by GET, aside): nothing rewritten; PO-Z9-1 228 due with its 228.00 in the Beta Metals general wallet; PO-Z10-1 228 / 91.20 with 8.80 in the wallet; the views agree (the money is visible, not lost).",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "304",
+    "description": "[FB4076 section S: S2-2 the user's repair: Allocate] As fin1 Allocate the PO-Z9-1 payment naming PO-Z9-1.",
+    "success_symptom": "200; PO-Z9-1 228 / 228; the payment 0 unallocated; wallet and AP payable each down 228.00; the views agree.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "305",
+    "description": "[FB4077 section S: S2-3 Allocate the rest of a partly kept payment] Allocate the PO-Z10-1 payment naming PO-Z10-1.",
+    "success_symptom": "200; PO-Z10-1 228 / 100, 128.00 due; that payment 0 unallocated; the views agree.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "306",
+    "description": "[FB4078 section S: S2-4 reopen after the repair] rollback-to-logged ORD-Z9.",
+    "success_symptom": "200; PO-Z9-1 228 / 228 under ORD-Z9; wallet and payable unchanged; the views agree.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "307",
+    "description": "[FB4079 section S: S2-5 no second use of the same money] Allocate 1.00 of the PO-Z9-1 payment to PO-Z9-1 again.",
+    "success_symptom": "400 (nothing left); the views unchanged and agree.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "308",
+    "description": "[FB4080 section S: S3-1 the Finance payables card and Ledger] Section S3 (uiS.py, headless Chromium, the real FinanceModule bundled from the app tree, fresh server, seed variant s): Finance as fin1, then Finance > Ledger.",
+    "success_symptom": "Supplier Accounts Payable card 11,582.40 = /api/v1/ap (v1.0001341: 30,962.40); 'Costs without a supplier payable' 20,964.60 = 1,584.60 + 19,380.00 (11,400 + 2,280 + 5,700); Equation Balanced; orders summary 0.00 Variance, every order OK.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "309",
+    "description": "[FB4081 section S: S3-2 Supplier PO Orders after the stock order cancel] Through the API: pay 228.00 naming PO-Z1-1, ORD-Y1 takes and uses all 5 of z1, cancel ORD-Y1, cancel ORD-Z1 (all 200); reload Finance, open Ledger, then Supplier PO Orders.",
+    "success_symptom": "PO-Z1-1 (Kept on order cancel) Beta Metals: Paid: 228.00 L.E., Settled (v1.0001341: paid 0.00, 228.00 due); the AP card = /api/v1/ap; Equation Balanced.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "310",
+    "description": "[FB4082 section S: S3-3 neighbours on the same screen] Same screens.",
+    "success_symptom": "Orders summary 0.00 Variance, every order OK; no outsourcing part of ORD-X1 .. ORD-X4 listed with an 'Unknown' supplier in Supplier PO Orders; ORD-B1 card Supp. AP 1,140 Balanced as before.",
+    "points": 1,
+    "record": "status"
   }
 ]

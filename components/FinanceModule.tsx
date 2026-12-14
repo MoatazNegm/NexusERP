@@ -1690,8 +1690,8 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
                     </div>
                     <div className="text-[9px] text-slate-400">
                       {language === 'ar'
-                        ? 'المستحق للموردين عن أوامر الشراء الصادرة (إجمالي) ناقص المدفوع المخصص + الأرصدة الافتتاحية (= /api/v1/ap)'
-                        : 'Owed to suppliers on issued POs (gross) minus allocated payments + opening payables (= Initial Balances and /api/v1/ap)'}
+                        ? 'المستحق للموردين عن أوامر الشراء الصادرة (إجمالي) ناقص المدفوع المخصص + الأرصدة الافتتاحية (= /api/v1/ap)؛ التشغيل الخارجي بدون مورد وليس ضمنه'
+                        : 'Owed to suppliers on issued POs (gross) minus allocated payments + opening payables (= Initial Balances and /api/v1/ap); outsourcing has no supplier and is not in it'}
                     </div>
                   </div>
                 </div>
@@ -1801,7 +1801,7 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
                 language === 'ar' ? 'إضافات يدوية ناقص تكاليف يدوية (بدون الضرائب) + أرصدتها الافتتاحية (= الأرصدة الافتتاحية)' : 'Manual additions minus manual costs (tax payments excluded) + their openings (= Initial Balances)')}
               {ledgerLine('ledger-costs-no-payable', companyFinancials.costsWithoutPayable, 'fa-scale-balanced', 'bg-slate-500/20 text-slate-300', 'text-slate-200',
                 language === 'ar' ? 'تكاليف بدون مستحق لمورد' : 'Costs without a supplier payable',
-                language === 'ar' ? 'تكلفة مكونات ليست على أمر شراء صادر بعد أو مأخوذة من المخزون' : 'Component cost not on an issued supplier PO yet, or taken from stock')}
+                language === 'ar' ? 'تكلفة مكونات ليست على أمر شراء صادر بعد أو مأخوذة من المخزون، وتكلفة التشغيل الخارجي (تُدفع حسب كشف التكلفة، بدون مورد)' : 'Component cost not on an issued supplier PO yet, or taken from stock, and outsourcing cost (paid against its cost sheet, no supplier)')}
               {ledgerLine('ledger-kept-po-cost', -companyFinancials.keptPoCost, 'fa-file-circle-xmark', 'bg-orange-500/20 text-orange-400', 'text-orange-300',
                 language === 'ar' ? 'أوامر شراء مُسلَّمة محتفظ بها لطلبات ملغاة أو أعيد فتحها أو لأوامر شراء مُرجَعة (تكلفة)' : 'Kept delivered POs of cancelled or reopened orders or reverted POs (cost)',
                 language === 'ar' ? 'ما سلّمه المورد على طلب ملغى (صافي + ضريبة المدخلات): تكلفة على الشركة، في الذمم الدائنة حتى يُدفع' : 'What a supplier delivered on a cancelled order (net + input VAT): a company cost, in payables until paid')}
