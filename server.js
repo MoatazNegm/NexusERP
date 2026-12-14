@@ -7212,6 +7212,34 @@ function deliveredUnitsBackReceived(t, holder, e, opts, user) {
     }
     return back;
 }
+// v1.0001344 (F2, money): an admin hard delete of a stock order keeps the in-transit entries made from its parts on the other orders, owed as
+// their own PO rows with their money (v1.0001343, pinLinkedEntryMoney). When such an order was then hard deleted as well, its delivered
+// entry had no stock order to keep it: the delivered debt left every view and its money went to the supplier general wallet (made-up
+// PO-K3-1: 136.80 delivered on ORD-E3, wallet 91.20 -> 228.00 with the goods in stock; PO-K10-1 91.20 on ORD-E10). Every other route
+// that takes such an entry off its order is already refused by the supplier PO lock (rollback, remove-component, line delete, a save
+// without it). The hard delete is now refused too (400, English and Arabic, nothing changed) while the order holds such an entry with
+// delivered units that the AP still counts (on the lines or kept); an undelivered one is handled as before (its money to the wallet).
+function orphanDeliveredEntryRefusal(order, db) {
+    const orders = Array.isArray(db && db.orders) ? db.orders : [];
+    const hit = [];
+    const scan = (c, fromKept) => {
+        if (!isInTransitEntry(c) || !compHasId(c)) return;
+        if (orders.some(o => o && o.id === c.allocatedFromStockOrderId)) return;
+        const d = entryDeliveredQty(c) + poReleasedQty(c);
+        if (!(d > 0) || !entryOwedOn(order, c, fromKept)) return;
+        hit.push({ c, d: Number(d.toFixed(3)) });
+    };
+    (Array.isArray(order && order.items) ? order.items : []).forEach(it => (compIsObj(it) ? partListOf(it) : []).forEach(c => scan(c, false)));
+    (Array.isArray(order && order.keptSupplierPos) ? order.keptSupplierPos : []).forEach(c => scan(c, true));
+    if (!hit.length) return null;
+    const ref = order.internalOrderNumber || order.customerReferenceNumber || order.id;
+    const en = hit.map(h => `${h.d} ${h.c.unit || 'pcs'} of "${h.c.description || h.c.id}" on supplier PO ${h.c.poNumber || ''}`).join('; ');
+    const ar = hit.map(h => `${h.d} من "${h.c.description || h.c.id}" على أمر الشراء ${h.c.poNumber || ''}`).join('؛ ');
+    return {
+        error: `Refused: order ${ref} holds units the supplier delivered that were allocated in transit from a stock order that was deleted (${en}). This order is the only record of that supplier debt, so it cannot be hard deleted. Nothing was changed.`,
+        errorAr: `مرفوض: الأمر ${ref} يحمل وحدات سلّمها المورد ومخصصة أثناء النقل من أمر مخزون تم حذفه (${ar}). هذا الأمر هو السجل الوحيد لهذا الدين للمورد، لذلك لا يمكن حذفه نهائيًا. لم يتغير شيء.`,
+    };
+}
 // an in-transit entry leaves `holder` (rollback, remove-component, a save / line edit / line delete without it, hard delete): its money
 // follows its units (see above). Idempotent: a second call finds no money on the entry and the kept record already there.
 function entryLeavesOrder(db, holder, e, user, opts = {}) {
@@ -12930,6 +12958,9 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     return res.status(403).json({ error: 'Refused: only an admin can hard delete an order.', errorAr: 'مرفوض: الحذف النهائي للأمر مسموح للمسؤول (admin) فقط.' });
                 }
 
+                // v1.0001344 (F2, money): refused before any change while this order holds supplier-delivered units of an in-transit entry
+                // whose stock order no longer exists (it was hard deleted): this order is then the only record of that delivered debt
+                { const orphanR = orphanDeliveredEntryRefusal(order, db); if (orphanR) return res.status(400).json(orphanR); }
                 // 1. Revert Inventory
                 order.items.forEach(item => {
                     (item.components || []).forEach(comp => {
