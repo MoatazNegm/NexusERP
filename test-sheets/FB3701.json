@@ -2602,5 +2602,159 @@
     "success_symptom": "200; no row on PO-K15-1 before and after; wallet and payable unchanged; the views agree.",
     "points": 1,
     "record": "status"
+  },
+  {
+    "step_number": "373",
+    "description": "[FB4345 section W: W1-1 (O1, the reported case) hard delete of a holder with a delivered in-transit entry] Version: v1.0001334 or later. Fixes (1) ERP-MFG-COMPLETE-UNBOUGHT-PARTS: when production completed, the automatic step set EVERY part to Manufactured, also parts never bought (NEW, PENDING_OFFER, RFP_SENT, AWARDED) and CANCELLED parts, which then counted in AP, the supplier ledger and statement, supplier payment allocation, input VAT and the report cost; (2) ERP-MFG-RELEASE-PO-AP-DROP: releasing the unused units of a bought, received PO lot to stock after production cut the part quantity and with it the AP and supplier ledger (PO 4 x 250 delivered, 2 used: 1,140 owed fell to 570). Private test copy only, made-up data (scripts/fb3710/seed.mjs), Turso, Dropbox and mail off, loopback only. Users: adm1 (admin), mgr1 (management), fin1 (finance), sales1 (sales). Suppliers Alpha Parts (supa), Beta Metals (supb), Gamma Tools (supc); customers Alpha Co, Beta Ltd; money accounts Main Cash, Bank A; every part at 14 percent. Section A orders: ORD-A1 (Alpha Co, MANUFACTURING, line ia1 1 x 5,000) with parts a_new NEW 1 x 300 of Beta Metals, a_can CANCELLED 1 x 400 of Alpha Parts (PO-A1-9 cancelled), a_rfp RFP_SENT 1 x 50 of Beta Metals, a_pend PENDING_OFFER 1 x 100 with no supplier, a_awd AWARDED 1 x 200 of Alpha Parts, a_buy 'bought bracket' RECEIVED 2 x 100 of Alpha Parts on PO-A1-1 (stock inA), a_stk own stock 'stock washer' 1 x 100 (stock inS 10); ORD-A2 (Beta Ltd, MANUFACTURING, line ia2 2 x 1,000): a2_new NEW 1 x 500 of Beta Metals, a2_buy 'ordered rod' ORDERED 1 x 150 of Beta Metals on PO-A2-1; ORD-A3 (Beta Ltd, WAITING_SUPPLIERS, TRADING line ia3 1 x 900): a3_rec 'received cable' RECEIVED 1 x 100 of Alpha Parts on PO-A3-1, a3_new NEW 1 x 60 of Beta Metals, a3_can CANCELLED 1 x 40 (PO-A3-9). Section B orders: ORD-B1 (Alpha Co, MANUFACTURING, line ib1 2 x 3,000): b1 'bought plate' RECEIVED 4 x 250 of Alpha Parts on PO-B1-1 (stock inB1 4, 4 reserved), unpaid; ORD-B2 (Beta Ltd, line ib2 1 x 2,000): b2 'bought shaft' RECEIVED 2 x 300 of Beta Metals on PO-B2-1 (stock inB2 2); ORD-B3 (Alpha Co, line ib3 1 x 1,500): b3 'bought gear' RECEIVED 3 x 100 of Gamma Tools on PO-B3-1 (stock inB3 3), paid 342 in full by supplier payment sp_b3; ORD-B4 (Beta Ltd, line ib4 1 x 800): b4 own stock 'stock spring' 4 x 50 (stock inB4 10, 4 reserved), no supplier, no PO. Hand figures before production: AP 2,337 = Alpha Parts 1,482 (228 + 114 + 1,140) + Beta Metals 855 (171 + 684) + Gamma Tools 0. Production is driven through the app as adm1 (POST /api/v1/orders/<id>/dispatch-action: register-manufacturing, finish-production, consume-factory-component, add-component, update-component). Each request is sent as the named user (x-user on the private copy; on a signed-in server, sign in as that user). Section W (round 1345, v1.0001345 or later; private test server, Turso / Dropbox / mail off, loopback only; TWO servers: W1 = FB4345-FB4358, W2 = FB4359-FB4366, each from the seed data, steps in the order given). Seed variant t (as section V): Beta Metals (supb) POs PO-K<k>-1 5 x 40 + 14 % = 228.00 on stock orders ORD-K<k> (part k<k>, inventory inK<k>), holder orders ORD-E<n>; ORD-E<n> takes units of k<k> while still in transit. Rule checked throughout (stock): the units delivered on a stock PO are never more or less than the PO, and every stock row reserves exactly what the live orders hold (the reconcile rule). Faults fixed: O1 the admin hard delete of an order holding a delivered in-transit entry left the stock row reserved for an order that no longer exists (3 on hand / 3 reserved, free stock 0); it now gives back every reservation the order holds. O2 on that hard delete the units production had used on the entry came back on the stock part as units still to receive, so the stock order could receive them again (3 too many when all 3 were used, 1 when 2 delivered / 1 used; also after a rollback or removal of the used entry, and for a cancelled holder); all delivered units now come back received and the stock row keeps what is physically there. O3 an in-transit allocation from a stock part that had already received units took those units again in transit, so the supplier delivered them a second time on the entry (K receives 3 of 5, E takes 3, receives 3: 6 in stock); it now takes only the units still to be delivered, the rest of the request is the procurement remainder, nothing left = refused. Every money step checks that the views agree (AP, supplier ledger, statement, position, Account Status, payment PO list). ORD-E1 takes 3 of k1 in transit, all 3 delivered on its entry; hard-delete-order ORD-E1.",
+    "success_symptom": "200; inK1 3 on hand / 0 reserved (before: 3 / 3); k1 quantity 5 with 3 received; every inK row reserves exactly what the live orders hold.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "374",
+    "description": "[FB4346 section W: W1-2 (O1, edge) partly delivered and partly used] ORD-E2 takes 3 of k2, 2 delivered on the entry, production uses 1; hard-delete-order ORD-E2.",
+    "success_symptom": "200; inK2 1 on hand / 0 reserved (before: 1 / 2).",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "375",
+    "description": "[FB4347 section W: W1-3 (O1, variant) TRADING holder line] set-production-type TRADING on ORD-E3's line; ORD-E3 takes 3 of k3, all delivered; hard-delete-order ORD-E3.",
+    "success_symptom": "200; inK3 3 on hand / 0 reserved; k3 3 received.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "376",
+    "description": "[FB4348 section W: W1-4 (O1, neighbour) another order's reservation on the same row stays] ORD-E4 and ORD-E5 each take 2 of k4, both delivered (inK4 4 / 4 reserved); hard-delete-order ORD-E5.",
+    "success_symptom": "200; inK4 4 on hand / 2 reserved (ORD-E4 keeps its 2 delivered RESERVED units); k4 2 received; reservations match the live orders.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "377",
+    "description": "[FB4349 section W: W1-5 (O1/O2, negative) nothing delivered] ORD-E6 takes 3 of k5 (not delivered); hard-delete-order ORD-E6; ORD-K5 receives 5.",
+    "success_symptom": "Delete 200: inK5 0 / 0, k5 quantity 5 with 0 received (as before); the receipt of 5 is accepted: inK5 5 / 0, k5 STOCKED, ORD-K5 FULFILLED.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "378",
+    "description": "[FB4350 section W: W1-6 (O1/O2, neighbour) cancelled holder] ORD-E7 takes 3 of k6, delivered; reject-order ORD-E7; hard-delete-order ORD-E7; ORD-K6 receives 2, then 1 more.",
+    "success_symptom": "Cancel 200 (goods to free stock: inK6 3 / 0); delete 200: inK6 stays 3 / 0, k6 3 received; receipt of 2 accepted, 1 more refused (400); inK6 5 / 0.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "379",
+    "description": "[FB4351 section W: W1-7 (O2, the reported case) all delivered units used, then hard delete] ORD-E8 takes 3 of k7, all 3 delivered and used by production (consume-factory-component 3); hard-delete-order ORD-E8; ORD-K7 receives 2, then 1 more.",
+    "success_symptom": "Delete 200: k7 quantity 5 with 3 received (before: 0, so 5 more could be received: 8 delivered on a PO of 5); receipt of 2 accepted, 1 more refused (400); inK7 2 on hand / 0 reserved (5 delivered, 3 used); k7 STOCKED.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "380",
+    "description": "[FB4352 section W: W1-8 (O2, edge) 2 delivered, 1 used] ORD-E9 takes 3 of k8, 2 delivered, 1 used; hard-delete-order ORD-E9; ORD-K8 receives 3, then 1 more.",
+    "success_symptom": "Delete 200: k8 2 received (before: 1), inK8 1 / 0; receipt of 3 accepted, 1 more refused (400); inK8 4 on hand / 0 reserved.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "381",
+    "description": "[FB4353 section W: W1-9 (O2, sibling route) rollback after use, then hard delete] ORD-E10 takes 3 of k9, all delivered and used; rollback-to-logged ORD-E10; ORD-K9 receives 2; hard-delete-order ORD-E10; ORD-K9 receives 1 more.",
+    "success_symptom": "Rollback 200: k9 quantity 2, 0 received (as before); receipt of 2 accepted; delete 200: k9 quantity 5 with 5 received (before: 2, so 3 more could be received); 1 more refused (400); inK9 2 on hand.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "382",
+    "description": "[FB4354 section W: W1-10 (O2, sibling route) removal after use, then hard delete] ORD-E11 takes 3 of k10, all delivered, 1 used; remove-component of the entry; hard-delete-order ORD-E11; ORD-K10 receives 2, then 1 more.",
+    "success_symptom": "Remove 200: k10 quantity 4 with 2 received (as before); delete 200: k10 quantity 5 with 3 received; receipt of 2 accepted, 1 more refused (400); inK10 4 on hand.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "383",
+    "description": "[FB4355 section W: W1-11 (O2, cancelled holder) used, cancelled, hard deleted] ORD-E12 takes 3 of k11, all delivered and used; reject-order ORD-E12; hard-delete-order ORD-E12; ORD-K11 receives 2, then 1 more.",
+    "success_symptom": "Delete 200: k11 quantity 5 with 3 received (before: 0); receipt of 2 accepted, 1 more refused (400); inK11 2 on hand.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "384",
+    "description": "[FB4356 section W: W1-12 (O2, neighbour unchanged) rollback after use without a hard delete] ORD-E13 takes 3 of k12, all delivered and used; rollback-to-logged ORD-E13; ORD-K12 receives 2, then 1 more.",
+    "success_symptom": "Rollback 200: k12 quantity 2 with 0 received (the used units stay with ORD-E13, as before); receipt of 2 accepted, 1 more refused (400); k12 STOCKED, ORD-K12 FULFILLED; inK12 2 on hand.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "385",
+    "description": "[FB4357 section W: W1-13 (O2, money) used units, paid PO] ORD-E14 takes 3 of k13, 2 delivered and used; pay 228.00 naming PO-K13-1; hard-delete-order ORD-E14; ORD-K13 receives 3.",
+    "success_symptom": "Delete 200: PO-K13-1 row ORD-K13 228.00 / 228.00; payable and supplier general wallet unchanged; k13 2 received; receipt of 3 accepted; the views agree at every step.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "386",
+    "description": "[FB4358 section W: W1-14 (O1, end of W1) reservations and views] Read the inventory, every order and the supplier views.",
+    "success_symptom": "Every stock row inK1-inK15 reserves exactly what the live orders hold; the views agree.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "387",
+    "description": "[FB4359 section W: W2-1 (O3, the reported case) in-transit take from a partly received stock part] ORD-K1 receives 3 of its 5; ORD-E1 allocates 3 of k1 (allocate-stock-component, in transit); the entry receives 3, then 2; ORD-K1 receives 1 more.",
+    "success_symptom": "Allocation 200: 2 units in transit (ORDERED) and 1 left to procure (PENDING_OFFER); k1 quantity 3 with 3 received (its status stays ORDERED); entry receipt of 3 refused (400), of 2 accepted; ORD-K1's extra 1 refused (400); inK1 5 on hand / 2 reserved (before: 6 on a PO of 5).",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "388",
+    "description": "[FB4360 section W: W2-2 (O3, refusal) nothing left in transit] ORD-K2 receives 4; ORD-E2 allocates 1 of k2 in transit; ORD-E3 allocates 1 more of k2.",
+    "success_symptom": "ORD-E2 200; ORD-E3 refused (400): the English text names the 4 units already delivered, Arabic text given; ORD-K2 unchanged; nothing added to ORD-E3.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "389",
+    "description": "[FB4361 section W: W2-3 (O3) after delivered units came back received] ORD-E4 takes 3 of k3, all delivered; rollback-to-logged ORD-E4 (k3 quantity 5 with 3 received); ORD-E5 allocates 3 of k3 in transit; the entry receives 2.",
+    "success_symptom": "Allocation 200: 2 in transit (ORDERED) and 1 to procure; entry receipt of 2 accepted; inK3 5 on hand / 2 reserved.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "390",
+    "description": "[FB4362 section W: W2-4 (O3 neighbour, unchanged) fully received stock part] ORD-K4 receives all 5; ORD-E6 allocates 3 of k4.",
+    "success_symptom": "200; the entry is taken from received stock (RESERVED, source STOCK) as before; inK4 5 on hand / 3 reserved; k4 quantity 2.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "391",
+    "description": "[FB4363 section W: W2-5 (O3 neighbour, unchanged) nothing received yet] ORD-E7 allocates 3 of k5; ORD-K5 receives 2; the entry receives 3; ORD-K5 receives 1 more.",
+    "success_symptom": "Allocation 200: 3 in transit (ORDERED) as before; receipts of 2 and 3 accepted; the extra 1 refused (400); inK5 5 on hand / 3 reserved.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "392",
+    "description": "[FB4364 section W: W2-6 (O3, variant) request naming remainder 0] ORD-K6 receives 3; ORD-E8 allocates 3 of k6 with remainderQty 0 (as Technical Review sends it).",
+    "success_symptom": "200; 2 allocated in transit and the remainder raised to 1 (PENDING_OFFER): allocated + remainder = asked.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "393",
+    "description": "[FB4365 section W: W2-7 (O3, money) the units still to come are allocated in full] ORD-K7 receives 2; ORD-E9 allocates 3 of k7 in transit; pay 228.00 naming PO-K7-1; the entry receives 3.",
+    "success_symptom": "Allocation 200: all 3 in transit; PO-K7-1 rows ORD-E9 136.80 / 136.80 and ORD-K7 91.20 / 91.20 (228.00, as before); entry receipt accepted; inK7 5 on hand / 3 reserved; the views agree.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "394",
+    "description": "[FB4366 section W: W2-8 (end of W2 and of section W) reservations and views] Read the inventory, every order and the supplier views.",
+    "success_symptom": "Every stock row inK1-inK15 reserves exactly what the live orders hold; the views agree.",
+    "points": 1,
+    "record": "status"
   }
 ]
