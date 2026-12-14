@@ -15978,12 +15978,31 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     nl.errorAr = 'لا يوجد ما يمكن تخصيصه من مكوّن أمر المخزون هذا' + (dupT ? ` (${dupT.ar}).` : '') + ' لم يتم تغيير أي شيء.';
                     throw nl;
                 }
-                const allocateQty = Math.min(requestedQty, stockQty);
+                let allocateQty = Math.min(requestedQty, stockQty);
                 // ERP-ALLOC-LEFT round 2: a part an older version left DEPLETED although it holds quantity again (no kept status) takes
                 // the status its stored figures give (olderDrainStatus) before it is classified, so returned received stock is
                 // allocated as received stock (RESERVED, source STOCK, inventory reserved); every other part is classified as before
                 if (stockComp.status === 'DEPLETED') drainRestore(stockComp, true, stockOrder);
                 const stockStatusBefore = stockComp.status; // C16: classify the source before a drain turns it DEPLETED
+                // v1.0001345 (O3, stored stock): an allocation IN TRANSIT (the part is not received stock) takes only the units the supplier
+                // has still to deliver on the stock part's own PO: its quantity less what the stock order already received on it. Those
+                // received units are already in the warehouse (free stock); taking them again in transit let the supplier deliver them a
+                // second time on the entry (made-up k3 received 3 of 5, ORD-E3 took 3 in transit and received 3: 6 in stock for a PO of 5).
+                // The part of the request above that becomes the procurement remainder as any short allocation (ERP-ALLOC-SHORT); with
+                // nothing left in transit the request is refused and nothing changes. Received stock (STOCK / RECEIVED / STOCKED / IN_STOCK)
+                // is allocated as before. The part's status is not changed here: it stays ORDERED (a STOCKED part would let its received units
+                // be taken from stock while units of an entry are still to come, and an entry rolled back later could not be received).
+                if (!(stockComp.source === 'STOCK' || stockStatusBefore === 'RECEIVED' || stockStatusBefore === 'STOCKED' || stockStatusBefore === 'IN_STOCK')) {
+                    const rcvOnPart = Math.max(0, Number(stockComp.receivedQty) || 0);
+                    const inTransitLeft = Math.max(0, Number((stockQty - rcvOnPart).toFixed(3)));
+                    if (rcvOnPart > 0 && !(inTransitLeft > 0)) {
+                        const u = stockComp.unit || 'pcs';
+                        const nt = new Error(`Refused: nothing left to allocate in transit on "${stockComp.description || stockComp.id}": the supplier already delivered ${rcvOnPart} ${u} of it to this stock order, and those units are in free stock. Nothing was changed.`);
+                        nt.errorAr = `مرفوض: لا يوجد ما يمكن تخصيصه أثناء النقل من "${stockComp.description || stockComp.id}": سلّم المورد بالفعل ${rcvOnPart} ${u} منه لأمر المخزون هذا، وهذه الوحدات في المخزون الحر. لم يتم تغيير أي شيء.`;
+                        throw nt;
+                    }
+                    if (rcvOnPart > 0) allocateQty = Math.min(allocateQty, inTransitLeft);
+                }
                 // Round 1325: with copies the part keeps the reconcile's figures (its own base less everything allocated of the id)
                 const dupBase = allocDup ? stockPartBaseOf(foundStockItem, stockComp) : null;
                 const remainingStockQty = allocDup ? Math.max(0, Number((dupBase - (allocDup.T + allocateQty)).toFixed(3))) : Number((stockQty - allocateQty).toFixed(3));
