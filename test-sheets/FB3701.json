@@ -2168,5 +2168,124 @@
     "success_symptom": "Orders summary 0.00 Variance, every order OK; no outsourcing part of ORD-X1 .. ORD-X4 listed with an 'Unknown' supplier in Supplier PO Orders; ORD-B1 card Supp. AP 1,140 Balanced as before.",
     "points": 1,
     "record": "status"
+  },
+  {
+    "step_number": "311",
+    "description": "[FB4083 section T: T1-1 the reported case: stock order cancel, holder live] Version: v1.0001334 or later. Fixes (1) ERP-MFG-COMPLETE-UNBOUGHT-PARTS: when production completed, the automatic step set EVERY part to Manufactured, also parts never bought (NEW, PENDING_OFFER, RFP_SENT, AWARDED) and CANCELLED parts, which then counted in AP, the supplier ledger and statement, supplier payment allocation, input VAT and the report cost; (2) ERP-MFG-RELEASE-PO-AP-DROP: releasing the unused units of a bought, received PO lot to stock after production cut the part quantity and with it the AP and supplier ledger (PO 4 x 250 delivered, 2 used: 1,140 owed fell to 570). Private test copy only, made-up data (scripts/fb3710/seed.mjs), Turso, Dropbox and mail off, loopback only. Users: adm1 (admin), mgr1 (management), fin1 (finance), sales1 (sales). Suppliers Alpha Parts (supa), Beta Metals (supb), Gamma Tools (supc); customers Alpha Co, Beta Ltd; money accounts Main Cash, Bank A; every part at 14 percent. Section A orders: ORD-A1 (Alpha Co, MANUFACTURING, line ia1 1 x 5,000) with parts a_new NEW 1 x 300 of Beta Metals, a_can CANCELLED 1 x 400 of Alpha Parts (PO-A1-9 cancelled), a_rfp RFP_SENT 1 x 50 of Beta Metals, a_pend PENDING_OFFER 1 x 100 with no supplier, a_awd AWARDED 1 x 200 of Alpha Parts, a_buy 'bought bracket' RECEIVED 2 x 100 of Alpha Parts on PO-A1-1 (stock inA), a_stk own stock 'stock washer' 1 x 100 (stock inS 10); ORD-A2 (Beta Ltd, MANUFACTURING, line ia2 2 x 1,000): a2_new NEW 1 x 500 of Beta Metals, a2_buy 'ordered rod' ORDERED 1 x 150 of Beta Metals on PO-A2-1; ORD-A3 (Beta Ltd, WAITING_SUPPLIERS, TRADING line ia3 1 x 900): a3_rec 'received cable' RECEIVED 1 x 100 of Alpha Parts on PO-A3-1, a3_new NEW 1 x 60 of Beta Metals, a3_can CANCELLED 1 x 40 (PO-A3-9). Section B orders: ORD-B1 (Alpha Co, MANUFACTURING, line ib1 2 x 3,000): b1 'bought plate' RECEIVED 4 x 250 of Alpha Parts on PO-B1-1 (stock inB1 4, 4 reserved), unpaid; ORD-B2 (Beta Ltd, line ib2 1 x 2,000): b2 'bought shaft' RECEIVED 2 x 300 of Beta Metals on PO-B2-1 (stock inB2 2); ORD-B3 (Alpha Co, line ib3 1 x 1,500): b3 'bought gear' RECEIVED 3 x 100 of Gamma Tools on PO-B3-1 (stock inB3 3), paid 342 in full by supplier payment sp_b3; ORD-B4 (Beta Ltd, line ib4 1 x 800): b4 own stock 'stock spring' 4 x 50 (stock inB4 10, 4 reserved), no supplier, no PO. Hand figures before production: AP 2,337 = Alpha Parts 1,482 (228 + 114 + 1,140) + Beta Metals 855 (171 + 684) + Gamma Tools 0. Production is driven through the app as adm1 (POST /api/v1/orders/<id>/dispatch-action: register-manufacturing, finish-production, consume-factory-component, add-component, update-component). Each request is sent as the named user (x-user on the private copy; on a signed-in server, sign in as that user). Section T (round 1343 critical batch, v1.0001343 or later; private test servers, Turso / Dropbox / mail off, loopback only). Fix ERP-STOCKCANCEL-DELIVERED-ENTRY (money): units a stock order bought on a supplier PO and allocated to another order while still in transit become that order's own PO row (an in-transit entry) and the supplier delivers them there; up to v1.0001342 cancelling the stock order (also revert-po of its part) released ALL the money paid on that PO to the supplier general wallet although the delivered entry stays owed (PO-K1-1 228.00 paid, 3 units delivered on ORD-E1: the entry read 136.80 due with 0 paid and 228.00 sat in the wallet, payable twice), and a later admin hard delete of the order holding the entry (live or cancelled) took the 136.80 debt out of every view; money stored on an entry that left its order was released or deleted while the stock PO read owed again. Rule now: the delivered units stay owed and the money paid on them stays on them on every route that releases allocations (stock order cancel, revert-po, holder cancel, rollback, remove-component, order save or line delete without the entry, hard delete of the holder or of the stock order); when the stock order is cancelled and the entry leaves its order, the delivered units stay owed as a kept delivered PO on the stock order (keptSupplierPos, KEPT_ON_STOCK_ORDER_CANCEL, keptFromOrderId) with their money; units never delivered give their money to the stock part they go back to, up to what that PO is worth, the rest to the supplier general wallet. Older data is read as stored (not rewritten) and repaired with Allocate. Data: seed variant t (scripts/fb3710/seed.mjs = variant s plus fifteen stock orders ORD-K1 .. ORD-K15, Internal Stock, TRADING line ik<k>, part k<k> 'k tube <k>' 5 x 40 ORDERED on PO-K<k>-1 of Beta Metals (supb), 14 %, gross 228.00, and fifteen orders ORD-E1 .. ORD-E15 (Gamma Co, MANUFACTURING, line ie<n> 5 x 1,000, no parts)); each ORD-E<n> takes 3 of the 5 units of k<n> in transit (allocate-stock-component, 3 x 45.60 = 136.80 on its own PO row, 2 units = 91.20 stay on k<n>) and receive-component delivers them. T2 uses seed variant told (oldt-db.json, the stored data the base code v1.0001342 wrote with oldt-make.mjs: ORD-K14 cancelled with ORD-E14 live, ORD-E15 cancelled then ORD-K15 cancelled, each with 3 units delivered and 228.00 paid naming its PO first). Every step reads the AP, the Beta Metals supplier ledger (payment PO list rows), the statement, the finance position, Account Status and the paid-out total; 'the views agree' = statement = AP payable = position AP, ledger committed = AP committed, Account Status general wallet = its rows = position general wallet, paid out = money on POs + general wallet, ledger net = payable - general wallet, no PO row paid above its value. Run: scripts/fb3710/run.sh <tree> <out> T (T1 = apiT.mjs seed t, T2 = apiT.mjs seed told). As fin1 pay 228.00 naming PO-K1-1; ORD-E1 takes 3 of k1 and the supplier delivers them on its entry; reject-order ORD-K1 (adm1).",
+    "success_symptom": "200; ORD-E1's entry 136.80 / 136.80, nothing due; only the 91.20 of the 2 undelivered units goes to the supplier general wallet; payable and paid out unchanged; the views agree (v1.0001342: entry 136.80 due with 0 paid, 228.00 in the wallet).",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "312",
+    "description": "[FB4084 section T: T1-2 hard delete of the holder after the stock order cancel] hard-delete-order ORD-E1 (adm1).",
+    "success_symptom": "200; ORD-K1 keeps the 3 delivered units as a kept delivered PO (keptSupplierPos, keptFromOrderId oe1, 3 units, lastAction KEPT_ON_STOCK_ORDER_CANCEL): PO-K1-1 rej_ORD-K1 136.80 / 136.80; payment, wallet and payable unchanged; the views agree (v1.0001342: the 136.80 debt left every view).",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "313",
+    "description": "[FB4085 section T: T1-3 the holder cancelled first, then the stock order, then hard delete] Pay 228.00 naming PO-K2-1; ORD-E2 takes 3 of k2, delivered; reject-order ORD-E2; reject-order ORD-K2; hard-delete-order ORD-E2.",
+    "success_symptom": "All 200; after the stock cancel the kept entry reads rej_ORD-E2 136.80 / 136.80 and 91.20 goes to the wallet; after the hard delete rej_ORD-K2 136.80 / 136.80, wallet and payment unchanged; the views agree each time.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "314",
+    "description": "[FB4086 section T: T1-4 partly delivered, partly paid] Pay 100.00 naming PO-K3-1; ORD-E3 takes 3 of k3, 2 delivered; reject-order ORD-K3; reject-order ORD-E3; hard-delete-order ORD-E3.",
+    "success_symptom": "All 200; ORD-E3 136.80 / 100.00 after the stock cancel; rej_ORD-E3 91.20 / 91.20 after the holder cancel (8.80 to the wallet); rej_ORD-K3 91.20 / 91.20 after the hard delete; the views agree each time.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "315",
+    "description": "[FB4087 section T: T1-5 overpaid, then the holder rolled back] Pay 300.00 naming PO-K4-1; ORD-E4 takes 3 of k4, delivered; reject-order ORD-K4; rollback-to-logged ORD-E4.",
+    "success_symptom": "All 200; ORD-E4 136.80 / 136.80 after the stock cancel (the rest of the 300.00 by the existing auto-cover / wallet rule); rej_ORD-K4 136.80 / 136.80 after the rollback; no PO row paid above its value; the views agree.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "316",
+    "description": "[FB4088 section T: T1-6 unpaid] ORD-E5 takes 3 of k5, delivered (nothing paid); reject-order ORD-K5; hard-delete-order ORD-E5.",
+    "success_symptom": "All 200; ORD-E5 136.80 / 0 after the cancel; rej_ORD-K5 136.80 / 0 after the hard delete (the debt stays); no money moves; the views agree.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "317",
+    "description": "[FB4089 section T: T1-7 revert-po of the in-transit stock part] Pay 228.00 naming PO-K6-1; ORD-E6 takes 3 of k6, delivered; revert-po of k6 on ORD-K6 (item ik6).",
+    "success_symptom": "200; ORD-E6 136.80 / 136.80; only 91.20 to the wallet; the views agree (v1.0001342: 228.00 to the wallet, the entry 136.80 due).",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "318",
+    "description": "[FB4090 section T: T1-8 money stored on an entry never delivered, holder cancelled] ORD-E7 takes 3 of k7 (not delivered); pay 228.00 naming PO-K7-1 (136.80 lands on the entry, 91.20 on k7); reject-order ORD-E7.",
+    "success_symptom": "200; the 3 units and their 136.80 go back to k7: PO-K7-1 ORD-K7 228.00 / 228.00; wallet and paid out unchanged; the views agree (v1.0001342: k7 228 / 91.20 and 136.80 in the wallet).",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "319",
+    "description": "[FB4091 section T: T1-9 hard delete of the holder, stock order live] ORD-E8 takes 3 of k8, delivered; pay 228.00 naming PO-K8-1 (136.80 on the entry); hard-delete-order ORD-E8.",
+    "success_symptom": "200; the units and their 136.80 go back to k8: ORD-K8 228.00 / 228.00; the payment stays 228.00; wallet unchanged; the views agree (v1.0001342: payment cut to 91.20, PO owed again).",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "320",
+    "description": "[FB4092 section T: T1-10 hard delete of the stock order] Pay 228.00 naming PO-K9-1; ORD-E9 takes 3 of k9, delivered; hard-delete-order ORD-K9.",
+    "success_symptom": "200; the stock order's own 91.20 is reverted with it as before (payment 228.00 -> 136.80); the 136.80 the AP counts on ORD-E9's delivered entry stays on it: ORD-E9 136.80 / 136.80; the views agree (v1.0001342: payment deleted, entry 136.80 due).",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "321",
+    "description": "[FB4093 section T: T1-11 line delete of the holder line] ORD-E10 takes 3 of k10, delivered; pay 228.00 naming PO-K10-1 (136.80 on the entry); DELETE /api/v1/orders/oe10/items/ie10.",
+    "success_symptom": "200; the units and the money go back to k10: ORD-K10 228.00 / 228.00; no allocation left on a part that no longer exists; the views agree.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "322",
+    "description": "[FB4094 section T: T1-12 order save without the entry after the stock order cancel] Pay 228.00 naming PO-K11-1; ORD-E11 takes 3 of k11, delivered; reject-order ORD-K11; PUT /api/v1/orders/oe11 with the line's parts removed.",
+    "success_symptom": "All 200; ORD-E11 136.80 / 136.80 before the save; rej_ORD-K11 136.80 / 136.80 after it; wallet and paid out unchanged; the views agree.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "323",
+    "description": "[FB4095 section T: T1-13 remove-component of an undelivered entry after the stock order cancel] ORD-E12 takes 3 of k12 (not delivered); pay 228.00 naming PO-K12-1; reject-order ORD-K12; remove-component of ORD-E12's entry.",
+    "success_symptom": "All 200; nothing was delivered, so nothing stays owed: PO-K12-1 no longer listed; the 136.80 goes to the supplier general wallet; the views agree.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "324",
+    "description": "[FB4096 section T: T1-14 units used by production; end of section] Pay 228.00 naming PO-K13-1; ORD-E13 takes 3 of k13, delivered, consume-factory-component 3; reject-order ORD-K13; hard-delete-order ORD-E13. Read every view.",
+    "success_symptom": "All 200; ORD-E13 136.80 / 136.80 after the cancel; rej_ORD-K13 136.80 / 136.80 after the hard delete. Every K PO reads as in the steps above; paid out = money on POs + general wallet; no PO row paid above its value; the views agree.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "325",
+    "description": "[FB4097 section T: T2-1 older data read as stored] Section T2 (apiT.mjs, seed variant told, fresh server). Read ORD-K14, ORD-K15, ORD-E14, ORD-E15 and their payments; read the views.",
+    "success_symptom": "Byte-equal to the fixture (nothing rewritten); ORD-E14 136.80 / 0 and rej_ORD-E15 136.80 / 0 due, each 228.00 payment in the Beta Metals general wallet; the views agree.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "326",
+    "description": "[FB4098 section T: T2-2 the user's repair, then hard delete of the holder] As fin1 Allocate the PO-K14-1 payment naming PO-K14-1; then hard-delete-order ORD-E14 (adm1).",
+    "success_symptom": "Both 200; ORD-E14 136.80 / 136.80 with 91.20 left in the wallet; after the hard delete rej_ORD-K14 136.80 / 136.80, payment 228.00 kept, wallet unchanged; the views agree.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "327",
+    "description": "[FB4099 section T: T2-3 older data not repaired: hard delete keeps the debt] hard-delete-order ORD-E15; then Allocate the PO-K15-1 payment naming PO-K15-1.",
+    "success_symptom": "Both 200; rej_ORD-K15 136.80 / 0 after the hard delete (the debt stays; v1.0001342 removed it from every view), wallet unchanged; after Allocate 136.80 / 136.80 with 91.20 left; the views agree.",
+    "points": 1,
+    "record": "status"
   }
 ]
