@@ -4331,13 +4331,16 @@ const allocUsedByPart = (order, orders) => {
         if (!isPartObject(c) || !c.allocatedFromStockOrderId) return;
         const u = allocUsedNum(c); if (u <= 0) return;
         const t = stockPartForAlloc(orders, c); if (!t) return;
-        const e = m.get(t.comp) || { ...t, used: 0 };
-        e.used = Number((e.used + u).toFixed(3)); m.set(t.comp, e);
+        const e = m.get(t.comp) || { ...t, used: 0, usedIT: 0 };
+        e.used = Number((e.used + u).toFixed(3));
+        if (isInTransitEntry(c)) e.usedIT = Number((e.usedIT + u).toFixed(3)); // v1.0001345 (O2): used units delivered on the stock part's PO
+        m.set(t.comp, e);
     });
     return m;
 };
-const allocKeptSum = (order, key) => (order && Array.isArray(order[ALLOC_USED_KEPT_F]) ? order[ALLOC_USED_KEPT_F] : [])
-    .reduce((s, r) => s + ((r && typeof r === 'object' && allocKeptKey(r.stockOrderId, { id: r.stockItemId }, { id: r.stockPartId }) === key) ? (Number(r.qty) || 0) : 0), 0);
+const ALLOC_USED_IT_F = 'deliveredInTransit'; // v1.0001345 (O2): on an ALLOC_USED_KEPT_F record, see keepUsedAllocUnits
+const allocKeptSum = (order, key, field = 'qty') => (order && Array.isArray(order[ALLOC_USED_KEPT_F]) ? order[ALLOC_USED_KEPT_F] : [])
+    .reduce((s, r) => s + ((r && typeof r === 'object' && allocKeptKey(r.stockOrderId, { id: r.stockItemId }, { id: r.stockPartId }) === key) ? (Number(r[field]) || 0) : 0), 0);
 // moves the stock part's base by delta (negative: used units leave the stock order; positive: they come back) and its quantity no
 // higher than base less what is still allocated (stockReturnClamp; the reconcile sets the exact figure on the next read)
 // v1.0001341 round 3 (ERP-1341-R3): given the order list, units coming back onto an older used-up stock part first take it as the
@@ -4390,7 +4393,13 @@ const keepUsedAllocUnits = (oldOrder, newOrder, db) => {
         const mv = allocBaseMove(t, -adj, db.orders);
         const at = new Date().toISOString();
         if (!Array.isArray(newOrder[ALLOC_USED_KEPT_F])) newOrder[ALLOC_USED_KEPT_F] = [];
-        newOrder[ALLOC_USED_KEPT_F].push({ stockOrderId: t.so.id, stockItemId: compIsObj(t.item) && t.item.id != null ? t.item.id : '', stockPartId: comp.id != null ? comp.id : '', qty: adj, at });
+        const keptRec = { stockOrderId: t.so.id, stockItemId: compIsObj(t.item) && t.item.id != null ? t.item.id : '', stockPartId: comp.id != null ? comp.id : '', qty: adj, at };
+        // v1.0001345 (O2): how many of these used units an in-transit entry delivered (on the stock part's PO); a reopen that holds used
+        // units again takes them off this count first. Records written by older versions have no count (their units are restored as before).
+        { const itOld = (oldM.get(comp) || {}).usedIT || 0, itNew = (newM.get(comp) || {}).usedIT || 0;
+          const it = adj > 0 ? Math.min(adj, Math.max(0, itOld - itNew)) : -Math.min(-adj, Math.max(0, allocKeptSum(oldOrder, key, ALLOC_USED_IT_F)), Math.max(0, itNew - itOld));
+          if (it !== 0) keptRec[ALLOC_USED_IT_F] = Number(it.toFixed(3)); }
+        newOrder[ALLOC_USED_KEPT_F].push(keptRec);
         const u = comp.unit || 'pcs', d = comp.description || comp.id;
         const so = t.so; if (!Array.isArray(so.logs)) so.logs = [];
         so.logs.push(createAuditLog(adj > 0
@@ -4425,17 +4434,40 @@ const keepUsedUnitsOnKeptStockPo = (order, db, r, q) => {
     so.logs.push(createAuditLog(`${q} ${kept.unit || 'pcs'} of "${kept.description || kept.id}" used by Order ${(order && (order.internalOrderNumber || order.customerReferenceNumber || order.id)) || ''} (hard deleted) stay on the kept delivered supplier PO ${kept.poNumber || ''} of this cancelled Stock Order: the supplier delivered them and the PO stays owed.`, so.status, 'System'));
     return true;
 };
+// v1.0001345 (O2, stored stock): used units an in-transit entry delivered (on the stock part's PO) that come back onto the stock part
+// with the admin hard delete of the order that had kept them off (rollback / removal / a save without the entry after production used
+// them) come back RECEIVED: the supplier delivered them, so the stock order receives only the rest. Before: made-up ORD-E6 took 3 of k6,
+// received and used all 3, was rolled back (k6 base 5 -> 2, k6 received its 2) and hard deleted: k6 read q5 r2 and could receive 3 more
+// (8 units delivered on a PO of 5). They were booked into stock at the entry's receipt and used: stockBooked grows too (no second booking).
+function usedDeliveredBackReceived(t, order, q, db) {
+    if (!(q > 0) || !t || !isPartObject(t.comp)) return 0;
+    const comp = t.comp, at = new Date().toISOString();
+    comp.receivedQty = Number(((Number(comp.receivedQty) || 0) + q).toFixed(3));
+    comp.stockBooked = Number(((Number(comp.stockBooked) || 0) + q).toFixed(3));
+    comp.statusUpdatedAt = at;
+    if (!Array.isArray(t.so.logs)) t.so.logs = [];
+    t.so.logs.push(createAuditLog(`${q} ${comp.unit || 'pcs'} of "${comp.description || comp.id}" used by production in Order ${order.internalOrderNumber || order.customerReferenceNumber || order.id} (hard deleted) were delivered on supplier PO ${comp.poNumber || ''}: they come back already received.`, t.so.status, 'System'));
+    // units other orders still hold of this part (the reconcile's figure: live allocations of the part, this order left out)
+    let others = 0;
+    (Array.isArray(db && db.orders) ? db.orders : []).forEach(o => { if (!o || o === order || o.status === OrderStatus.REJECTED || o.status === 'REJECTED') return;
+        (Array.isArray(o.items) ? o.items : []).forEach(it => (compIsObj(it) && Array.isArray(it.components) ? it.components : []).forEach(c => {
+            if (isPartObject(c) && c.allocatedFromStockOrderId === t.so.id && c.allocatedFromStockCompId === comp.id) others += Math.max(0, Number(c.quantity) || 0); })); });
+    stockPartFullCheck(t, Number(others.toFixed(3)), at, 'System');
+    return q;
+}
 // admin hard delete (deliberate full revert, unchanged by v1.0001336): the used units this order kept off its stock orders come back
 const restoreUsedAllocUnits = (order, db) => {
     const recs = order && Array.isArray(order[ALLOC_USED_KEPT_F]) ? order[ALLOC_USED_KEPT_F] : [];
     const net = new Map();
-    recs.forEach(r => { if (!r || typeof r !== 'object') return; const k = allocKeptKey(r.stockOrderId, { id: r.stockItemId }, { id: r.stockPartId }); net.set(k, { r, q: Number((((net.get(k) || {}).q || 0) + (Number(r.qty) || 0)).toFixed(3)) }); });
-    net.forEach(({ r, q }) => {
+    recs.forEach(r => { if (!r || typeof r !== 'object') return; const k = allocKeptKey(r.stockOrderId, { id: r.stockItemId }, { id: r.stockPartId }); const p = net.get(k) || {};
+        net.set(k, { r, q: Number(((p.q || 0) + (Number(r.qty) || 0)).toFixed(3)), it: Number(((p.it || 0) + (Number(r[ALLOC_USED_IT_F]) || 0)).toFixed(3)) }); });
+    net.forEach(({ r, q, it }) => {
         if (!(q > 0)) return;
         const t = stockPartForAlloc(db.orders, { allocatedFromStockOrderId: r.stockOrderId, allocatedFromStockCompId: r.stockPartId, allocatedFromStockItemId: r.stockItemId, description: undefined });
         if (!t) { keepUsedUnitsOnKeptStockPo(order, db, r, q); return; } // v1.0001342 (ERP-STOCKCANCEL-KEPT)
         if (r.stockPartId !== '' && t.comp.id !== r.stockPartId) return;
         const mv = allocBaseMove(t, q, db.orders);
+        usedDeliveredBackReceived(t, order, Math.min(q, Math.max(0, it || 0)), db); // v1.0001345 (O2)
         if (!Array.isArray(t.so.logs)) t.so.logs = [];
         t.so.logs.push(createAuditLog(`${q} ${t.comp.unit || 'pcs'} of "${t.comp.description || t.comp.id}" kept off this Stock Order for Order ${order.internalOrderNumber || order.customerReferenceNumber || order.id} come back with its hard delete (stock order quantity ${mv.before} -> ${mv.after}).`, t.so.status, 'System'));
     });
@@ -7172,8 +7204,13 @@ function keepEntryOnStockOrder(so, holder, e, qty, user) {
 // back, ERP-1336-C1). On the admin hard delete, whose inventory revert takes the entry's received units out of stock when its status is
 // RECEIVED / STOCKED / IN_STOCK / CONSUMED / Manufactured (and puts its used units back), only the units still in stock after that
 // revert come back received. Once per entry and order (record on the stock part, DELIVERED_BACK_F); the part status is not changed.
+// v1.0001345 (O2, stored stock): on the admin hard delete ALL units the supplier delivered on the entry come back received, the units
+// production used included: they were delivered on the stock part's PO, so the stock order may receive only the rest. Before, used units
+// came back as units still to receive (made-up ORD-E2: 3 of k2 delivered and all used, hard deleted: k2 read q5 r0 and the stock order's
+// receipt of 5 more made 8 units delivered on a PO of 5; 2 delivered / 1 used: 1 unit too many). The hard delete no longer takes an
+// in-transit entry's receipt out of stock or puts its used units back (that revert made the units still in the warehouse vanish and come
+// again from the PO): the stock row keeps what is physically there and only the reservation is given back (O1).
 const DELIVERED_BACK_F = 'deliveredBackFromEntries';
-const HARD_DEL_REVERT_ST = ['RECEIVED', 'STOCKED', 'IN_STOCK', 'CONSUMED', 'Manufactured'];
 function deliveredUnitsBackReceived(t, holder, e, opts, user) {
     const comp = t && t.comp;
     if (!isPartObject(comp) || !isPartObject(e)) return 0;
@@ -7181,12 +7218,7 @@ function deliveredUnitsBackReceived(t, holder, e, opts, user) {
     const recs = Array.isArray(comp[DELIVERED_BACK_F]) ? comp[DELIVERED_BACK_F] : [];
     if (recs.some(r => r && String(r.entryId) === String(e.id) && r.orderId === hid)) return 0;
     const delivered = Math.min(Math.max(0, Number(e.quantity) || 0), entryDeliveredQty(e));
-    let back = delivered - allocUsedNum(e);
-    if (opts && opts.hardDelete && opts.reverted && HARD_DEL_REVERT_ST.includes(e.status)) {
-        const r = Number(e.receivedQty) || 0, c = Number(e.consumedQty) || 0;
-        if (r > 0) back -= r;
-        if (c > 0) back += c;
-    }
+    let back = (opts && opts.hardDelete) ? delivered : delivered - allocUsedNum(e); // v1.0001345 (O2)
     back = Math.max(0, Math.min(delivered, Number(back.toFixed(3))));
     if (!(back > 0)) return 0;
     comp.receivedQty = Number(((Number(comp.receivedQty) || 0) + back).toFixed(3));
@@ -7197,12 +7229,17 @@ function deliveredUnitsBackReceived(t, holder, e, opts, user) {
     const ref = holder ? (holder.internalOrderNumber || holder.customerReferenceNumber || holder.id) : '';
     if (!Array.isArray(t.so.logs)) t.so.logs = [];
     t.so.logs.push(createAuditLog(`${back} ${comp.unit || 'pcs'} of "${comp.description || comp.id}" delivered on supplier PO ${e.poNumber || comp.poNumber || ''} while allocated in transit to Order ${ref} come back to this stock order already received (they are in the warehouse): received ${Number((comp.receivedQty - back).toFixed(3))} -> ${comp.receivedQty}.`, t.so.status, user || 'System'));
-    // the part is now fully received (its quantity once this entry has left = its base less the units other entries still hold): it is
-    // STOCKED and the stock order auto-fulfils as the receipt route does (nothing is left to receive; the inventory is already booked)
+    stockPartFullCheck(t, Math.max(0, (Number(comp.allocatedQty) || 0) - Math.max(0, Number(e.quantity) || 0)), at, user);
+    return back;
+}
+// the part is now fully received (its quantity = its base less the units `others` entries still hold): it is STOCKED and the stock order
+// auto-fulfils as the receipt route does (nothing is left to receive; the inventory is already booked). v1.0001345: shared with
+// usedDeliveredBackReceived (body unchanged, moved out of deliveredUnitsBackReceived)
+function stockPartFullCheck(t, others, at, user) {
+    const comp = t.comp;
     const baseQ = Number(comp.originalQuantity);
     const drained = comp.status === 'DEPLETED'; // all its units were allocated: the drain keeps the status it restores (DRAIN_F)
     if (isStockOrder(t.so) && t.so.status !== OrderStatus.REJECTED && (drained ? comp[DRAIN_F] : comp.status) === 'ORDERED' && Number.isFinite(baseQ)) {
-        const others = Math.max(0, (Number(comp.allocatedQty) || 0) - Math.max(0, Number(e.quantity) || 0));
         const qAfter = Number((baseQ - others).toFixed(3));
         if (qAfter > 0 && comp.receivedQty >= qAfter) {
             if (drained) comp[DRAIN_F] = 'STOCKED'; else comp.status = 'STOCKED';
@@ -7215,7 +7252,6 @@ function deliveredUnitsBackReceived(t, holder, e, opts, user) {
             }
         }
     }
-    return back;
 }
 // v1.0001344 (F2, money): an admin hard delete of a stock order keeps the in-transit entries made from its parts on the other orders, owed as
 // their own PO rows with their money (v1.0001343, pinLinkedEntryMoney). When such an order was then hard deleted as well, its delivered
@@ -12998,7 +13034,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                             }
                             if (comp.source === 'STOCK' && ['RESERVED', 'AVAILABLE'].includes(comp.status)) {
                                 // released above
-                            } else if (['RECEIVED', 'STOCKED', 'IN_STOCK', 'CONSUMED', 'Manufactured'].includes(comp.status)) {
+                            } else if (['RECEIVED', 'STOCKED', 'IN_STOCK', 'CONSUMED', 'Manufactured'].includes(comp.status) && !isInTransitEntry(comp)) { // v1.0001345 (O2): see DELIVERED_BACK_F
                                 if (comp.receivedQty && comp.receivedQty > 0) {
                                     invItem.quantityInStock = Math.max(0, (invItem.quantityInStock || 0) - comp.receivedQty);
                                 }
@@ -13018,9 +13054,8 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 // v1.0001343 (ERP-STOCKCANCEL-DELIVERED-ENTRY, money): money on an in-transit entry of this order belongs to the stock PO: it moves
                 // to the live stock part the units go back to, or stays with the delivered units kept on the cancelled stock order; it is not
                 // deleted with this order's payments below
-                // v1.0001344 (F1): the route is named (hardDelete); `reverted` = the entry is on the order lines, whose receipt the inventory revert above took back
-                { const onLines = new Set(); (order.items || []).forEach(it => (compIsObj(it) && Array.isArray(it.components) ? it.components : []).forEach(c => { if (isPartObject(c)) onLines.add(c); }));
-                  orderPoComponents(order).forEach(({ comp }) => { if (isInTransitEntry(comp)) entryLeavesOrder(db, order, comp, user, { hardDelete: true, reverted: onLines.has(comp) }); }); }
+                // v1.0001344 (F1): the route is named (hardDelete); v1.0001345 (O2): the inventory revert above leaves in-transit entries alone
+                orderPoComponents(order).forEach(({ comp }) => { if (isInTransitEntry(comp)) entryLeavesOrder(db, order, comp, user, { hardDelete: true }); });
                 pinLinkedEntryMoney(db, order); // v1.0001343: a stock order's money that covers owed in-transit entries of other orders stays on them
                 if (db.supplierPayments) {
                     db.supplierPayments = db.supplierPayments.filter(payment => {
