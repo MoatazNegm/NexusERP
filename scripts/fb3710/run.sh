@@ -103,22 +103,26 @@
 #   on a PO of 228.00; partly paid); C3 a stale order save / line edit that sends back an entry that already left stores nothing again;
 #   neighbour: a normal save keeps a held entry and stores a new part.
 # Section W (round 1345 critical batch, 22 checks; W1 = apiW.mjs FB4345-FB4358, W2 = apiW.mjs FB4359-FB4366, seed variant t): stock counts.
-#   O1 the admin hard delete gives back every stock-row reservation the order holds (an in-transit entry delivered on it too); O2 on that
-#   hard delete all units delivered on an in-transit entry come back received on the stock part, used units included (also after a
-#   rollback, removal or cancel of the used entry); O3 an in-transit allocation takes only the units still to be delivered on the part.
+#   O1 the admin hard delete gives back every stock-row reservation the order holds (an in-transit entry delivered on it included);
+#   O2 (round 2) on the hard delete units production used stay used (never stock again, never to be received again, still on the PO),
+#   delivered units production did not use come back received; O3 an in-transit allocation takes only the units still due.
 #   Every stock row reserves what the live orders hold; the money views agree.
+# Section X (round 1345 round 2, 18 checks; X1 = apiX.mjs FB4367-FB4372, X2 = FB4373-FB4378, X3 = FB4379-FB4384, seed variant t):
+#   X1 O2 round 2 (used units stay used on every hard-delete route), X2 N1 (what the stock part may still receive = base - units live
+#   in-transit entries hold - received + used units it had received), X3 status (ORDERED while anything is due, STOCKED only when
+#   nothing is due and with its stock row; a drained part's restore books nothing).
 # Every section runs on its own fresh private server (made-up data seed.mjs, Turso / Dropbox / mail off, loopback only, secret folders
 # hidden). Full detail goes to <out dir>/full-<section>.log; prints only the summary.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd); TREE=$(cd "${1:?app tree}" && pwd); OUT=${2:?out dir}; SEC=${3:-all}
 NODE=${NODE:-/root/.nvm/versions/node/v20.20.2/bin/node}; PY=${PY:-/home/qlean/pw/venv/bin/python}; export PY
 mkdir -p "$OUT"; OUT=$(cd "$OUT" && pwd); export TMPDIR=${TMPDIR:-$OUT}; [ -d "$TMPDIR" ] || mkdir -p "$TMPDIR"; export NODE
-case "$SEC" in all) LIST="A B C D1 D2 E1 E2 F G H I J K L M N O P Q1 Q2 R1 R2 S1 S2 S3 T1 T2 U V1 V2 W1 W2";; *) LIST=$(echo "$SEC" | tr ',' ' ' | sed 's/\bD\b/D1 D2/; s/\bE\b/E1 E2/; s/\bQ\b/Q1 Q2/; s/\bR\b/R1 R2/; s/\bS\b/S1 S2 S3/; s/\bT\b/T1 T2/; s/\bV\b/V1 V2/; s/\bW\b/W1 W2/');; esac
+case "$SEC" in all) LIST="A B C D1 D2 E1 E2 F G H I J K L M N O P Q1 Q2 R1 R2 S1 S2 S3 T1 T2 U V1 V2 W1 W2 X1 X2 X3";; *) LIST=$(echo "$SEC" | tr ',' ' ' | sed 's/\bD\b/D1 D2/; s/\bE\b/E1 E2/; s/\bQ\b/Q1 Q2/; s/\bR\b/R1 R2/; s/\bS\b/S1 S2 S3/; s/\bT\b/T1 T2/; s/\bV\b/V1 V2/; s/\bW\b/W1 W2/; s/\bX\b/X1 X2 X3/');; esac
 P=$((9500 + RANDOM % 400))
 : > "$OUT/summary.txt"
 for S in $LIST; do
   V=""
-  case "$S" in A) X=apiA.mjs;; B) X=apiB.mjs;; C) X=apiC.mjs; V=stale;; D1) X=uiD.py;; D2) X=apiD.mjs;; E1) X=uiE.py;; E2) X=apiE.mjs;; F) X=apiF.mjs;; G) X=apiG.mjs; V=g;; H) X=apiH.mjs; V=h;; I) X=apiI.mjs; V=i;; J) X=apiJ.mjs; V=j;; K) X=apiK.mjs; V=k;; L) X=apiL.mjs; V=l;; M) X=apiM.mjs; V=m;; N) X=apiN.mjs; V=n;; O) X=apiO.mjs; V=o;; P) X=apiP.mjs; V=p;; Q1) X=apiQ.mjs; V=qold;; Q2) X=apiQ.mjs; V=q;; R1) X=apiR.mjs; V=rold;; R2) X=uiR.py; V=rold;; S1) X=apiS.mjs; V=s;; S2) X=apiS.mjs; V=sold;; S3) X=uiS.py; V=s;; T1) X=apiT.mjs; V=t;; T2) X=apiT.mjs; V=told;; U) X=apiU.mjs; V=t;; V1|V2) X=apiV.mjs; V=t;; W1|W2) X=apiW.mjs; V=t;; *) echo "unknown section $S"; exit 2;; esac
+  case "$S" in A) X=apiA.mjs;; B) X=apiB.mjs;; C) X=apiC.mjs; V=stale;; D1) X=uiD.py;; D2) X=apiD.mjs;; E1) X=uiE.py;; E2) X=apiE.mjs;; F) X=apiF.mjs;; G) X=apiG.mjs; V=g;; H) X=apiH.mjs; V=h;; I) X=apiI.mjs; V=i;; J) X=apiJ.mjs; V=j;; K) X=apiK.mjs; V=k;; L) X=apiL.mjs; V=l;; M) X=apiM.mjs; V=m;; N) X=apiN.mjs; V=n;; O) X=apiO.mjs; V=o;; P) X=apiP.mjs; V=p;; Q1) X=apiQ.mjs; V=qold;; Q2) X=apiQ.mjs; V=q;; R1) X=apiR.mjs; V=rold;; R2) X=uiR.py; V=rold;; S1) X=apiS.mjs; V=s;; S2) X=apiS.mjs; V=sold;; S3) X=uiS.py; V=s;; T1) X=apiT.mjs; V=t;; T2) X=apiT.mjs; V=told;; U) X=apiU.mjs; V=t;; V1|V2) X=apiV.mjs; V=t;; W1|W2) X=apiW.mjs; V=t;; X1|X2|X3) X=apiX.mjs; V=t;; *) echo "unknown section $S"; exit 2;; esac
   P=$((P + 1))
   SEED_VARIANT=$V bash "$HERE/launch.sh" "$TREE" $P "$HERE/$X" "$S" > "$OUT/full-$S.log" 2>&1
   grep -E '^(PASS|FAIL) FB' "$OUT/full-$S.log" >> "$OUT/summary.txt"
