@@ -7043,8 +7043,10 @@ function linkedPoTargetsOf(db, order, capIdx) {
             });
         } else if (isInTransitEntry(relComp)) {
             // an entry of this order: the live stock part its units go back to (no cap here: the AP read caps it, step 3), else its kept record
-            const t = stockPartForAlloc(db.orders || [], relComp);
-            if (t && t.so.id !== order.id && compHasId(t.comp) && !NOT_OWED_PO_ST.includes(String(partStatusAP(capIdx, t.so, t.comp) || '').toUpperCase())) out.push({ comp: t.comp, holder: t.so, capLeft: Infinity });
+            // round 2 (C1): a live stock part in a status the AP does not count (AWARDED after revert-po, NEW, PENDING_OFFER, RFP_SENT,
+            // CANCELLED) is no live part: the kept record below (or the wallet) instead
+            const t = liveOwedStockPartOf(db.orders || [], relComp, capIdx);
+            if (t && t.so.id !== order.id && compHasId(t.comp)) out.push({ comp: t.comp, holder: t.so, capLeft: Infinity });
             else if (!t) {
                 const so = (db.orders || []).find(o => o && o.id === relComp.allocatedFromStockOrderId);
                 const rec = so && so.id !== order.id ? (Array.isArray(so.keptSupplierPos) ? so.keptSupplierPos : []).find(k => isPartObject(k) && k.keptFromEntryId === relComp.id && k.keptFromOrderId === order.id) : null;
@@ -7055,26 +7057,36 @@ function linkedPoTargetsOf(db, order, capIdx) {
         return out;
     };
 }
-// the kept delivered PO record an entry leaves on its cancelled stock order (once per entry)
+// v1.0001343 round 2 (C1, money): the live stock part an entry's units go back to, only when the AP counts it (a part that revert-po set
+// back to AWARDED, or NEW / PENDING_OFFER / RFP_SENT / CANCELLED, is no live part: money moved there counted nowhere, 136.80 on PO-K1-1)
+function liveOwedStockPartOf(orders, e, capIdx) {
+    const t = stockPartForAlloc(orders, e);
+    if (!t) return null;
+    const ix = capIdx || apOwnRowIndexAP(orders || []);
+    return NOT_OWED_PO_ST.includes(String(partStatusAP(ix, t.so, t.comp) || '').toUpperCase()) ? null : t;
+}
+// the kept delivered PO record an entry leaves on its stock order (once per entry): the stock order is cancelled, or its part is no
+// longer counted (round 2, C1: AWARDED after revert-po)
 function keepEntryOnStockOrder(so, holder, e, qty, user) {
     const ex = (Array.isArray(so.keptSupplierPos) ? so.keptSupplierPos : []).find(k => isPartObject(k) && k.keptFromEntryId === e.id && k.keptFromOrderId === holder.id);
     if (ex) return ex;
     const now = new Date().toISOString();
     const ref = holder.internalOrderNumber || holder.customerReferenceNumber || holder.id;
+    const soGone = so.status === OrderStatus.REJECTED || so.status === 'REJECTED';
     const rec = { ...e };
     ['allocatedFromStockOrderId', 'allocatedFromStockItemId', 'allocatedFromStockCompId', ALLOC_MARK_F, 'inventoryItemId', 'viaWarehouse', 'consumedQty', 'releasedToStockQty', 'allocatedQty', 'poReleasedQty', 'reservedQty', 'cancellationReason', 'revertedPoNumber', 'revertReason', 'keptOnPoRevert'].forEach(f => { delete rec[f]; });
     Object.assign(rec, {
         id: `${e.id}__kept_so`, source: 'PROCUREMENT', quantity: qty, receivedQty: qty, status: 'IN_STOCK', statusUpdatedAt: now,
-        keptOnOrderCancel: true, lastAction: 'KEPT_ON_STOCK_ORDER_CANCEL', lastActionComment: `Delivered on Order ${ref} (allocated in transit); that order no longer holds it and this stock order was cancelled`,
+        keptOnOrderCancel: true, lastAction: 'KEPT_ON_STOCK_ORDER_CANCEL', lastActionComment: `Delivered on Order ${ref} (allocated in transit); that order no longer holds it and ${soGone ? 'this stock order was cancelled' : 'the stock part it came from is not on a PO now'}`,
         keptFromOrderId: holder.id === undefined ? null : holder.id, keptFromOrderNumber: ref, keptFromEntryId: e.id, keptFromStockPartId: e.allocatedFromStockCompId === undefined ? null : e.allocatedFromStockCompId,
         keptFromItemDescription: `${e.description || e.id} (Order ${ref})`, movedOffOrderLinesAt: now
     });
     if ((Number(e.quantity) || 0) !== qty) rec.originalPoQuantity = Number(e.quantity) || 0;
     so.keptSupplierPos = (Array.isArray(so.keptSupplierPos) ? so.keptSupplierPos : []).concat([rec]);
     if (!Array.isArray(so.logs)) so.logs = [];
-    so.logs.push(createAuditLog(`${qty} ${e.unit || 'pcs'} of "${e.description || e.id}" allocated in transit to Order ${ref} were delivered on supplier PO ${e.poNumber || ''}; that order no longer holds them and this stock order is cancelled, so they stay owed here as a kept delivered PO.`, so.status, 'System'));
+    so.logs.push(createAuditLog(`${qty} ${e.unit || 'pcs'} of "${e.description || e.id}" allocated in transit to Order ${ref} were delivered on supplier PO ${e.poNumber || ''}; that order no longer holds them and ${soGone ? 'this stock order is cancelled' : 'the stock part they came from is not on a PO now'}, so they stay owed here as a kept delivered PO.`, so.status, 'System'));
     if (!Array.isArray(holder.logs)) holder.logs = [];
-    holder.logs.push(createAuditLog(`${qty} ${e.unit || 'pcs'} of "${e.description || e.id}" delivered on supplier PO ${e.poNumber || ''} stay owed on cancelled Stock Order ${so.internalOrderNumber || so.customerReferenceNumber || so.id} (kept delivered PO).`, holder.status, user || 'System'));
+    holder.logs.push(createAuditLog(`${qty} ${e.unit || 'pcs'} of "${e.description || e.id}" delivered on supplier PO ${e.poNumber || ''} stay owed on ${soGone ? 'cancelled ' : ''}Stock Order ${so.internalOrderNumber || so.customerReferenceNumber || so.id} (kept delivered PO).`, holder.status, user || 'System'));
     return rec;
 }
 // an in-transit entry leaves `holder` (rollback, remove-component, a save / line edit / line delete without it, hard delete): its money
@@ -7083,14 +7095,14 @@ function entryLeavesOrder(db, holder, e, user) {
     if (!db || !holder || !isInTransitEntry(e) || !compHasId(e)) return;
     const mine = [];
     (db.supplierPayments || []).forEach(sp => (sp && Array.isArray(sp.allocations) ? sp.allocations : []).forEach(a => { if (a && a.componentId === e.id && (!a.orderId || a.orderId === holder.id)) mine.push({ sp, a }); }));
-    const t = stockPartForAlloc(db.orders || [], e);
+    const t = liveOwedStockPartOf(db.orders || [], e);
     if (t && t.so.id !== holder.id && compHasId(t.comp)) {
         mine.forEach(({ a }) => { a._capMoved = Math.round(((Number(a._capMoved) || 0) + (Number(a.amount) || 0)) * 100) / 100; a.movedFromComponentId = e.id; a.movedFromOrderId = a.orderId === undefined ? null : a.orderId; a.componentId = t.comp.id; a.orderId = t.so.id; a.orderNumber = t.so.internalOrderNumber || t.so.id; a.itemDescription = t.comp.description || a.itemDescription; });
         return;
     }
     const so = (db.orders || []).find(o => o && o.id === e.allocatedFromStockOrderId);
     const d = entryDeliveredQty(e) + poReleasedQty(e);
-    const rec = (!t && so && so.id !== holder.id && d > 0) ? keepEntryOnStockOrder(so, holder, e, Number(d.toFixed(3)), user) : null;
+    const rec = (so && so.id !== holder.id && d > 0) ? keepEntryOnStockOrder(so, holder, e, Number(d.toFixed(3)), user) : null;
     let cap = rec ? Math.max(0, Math.round((supplierPoGrossValue(rec, so, apOwnRowIndexAP(db.orders || [])) - keptAllocatedSoFar(db, so, rec.id)) * 100) / 100) : 0;
     const dateOf = (sp) => { const x = Date.parse(sp && sp.date); return Number.isFinite(x) ? x : 0; };
     mine.sort((x, y) => dateOf(x.sp) - dateOf(y.sp)).forEach(({ sp, a }) => {
