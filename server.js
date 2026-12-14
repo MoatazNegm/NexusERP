@@ -1909,6 +1909,9 @@ const ACTION_ROLE_GATES = {
   'cancel-po-batch': { roles: ['procurement', 'sourcing', 'order_management', 'planning', 'sales', 'finance'], msg: 'no permission to cancel a supplier PO' },
   'amend-po-extension': { roles: ['procurement', 'sourcing', 'order_management', 'planning', 'sales', 'finance'], msg: 'no permission to cancel a supplier PO' },
   'revert-po': { roles: ['procurement', 'sourcing'], msg: 'procurement role required' },
+  // v1.0001340 (ERP-1340-F2): convert-to-stock-order was ungated (any role could switch a part); the screens use it next to Cancel PO in the
+  // rollback dialogs (Technical Review, Procurement), so it takes the Cancel PO roles.
+  'convert-to-stock-order': { roles: ['procurement', 'sourcing', 'order_management', 'planning', 'sales', 'finance'], msg: 'no permission to change a supplier PO' },
   'receive-component': { roles: ['inventory', 'warehouse', 'sourcing', 'logistics'], msg: 'reception is for inv1' },
   'receive-hub-partial': { roles: ['inventory', 'warehouse', 'sourcing', 'logistics'], msg: 'reception is for inv1' },
   'issue-invoice': { roles: ['finance'], msg: 'invoicing is finance' },
@@ -3511,7 +3514,31 @@ const setTradingDefaultPart = (item, comp) => { if (!partsOnlyEmpty(item)) { ite
 // ERP-NULL-PART (odd-parts gaps G1/G2): a part is a plain object (not null, not a plain value, not a list); a part's text field that is
 // not text reads as text when it is a number and as empty otherwise (the stored value is never changed).
 const isPartObject = (c) => c != null && typeof c === 'object' && !Array.isArray(c);
-const isPartText = (v) => typeof v === 'string' || (typeof v === 'number' && Number.isFinite(v));
+// v1.0001340 (ERP-1340-F3, stored stock): the Product Hub count a TRADING line gets when its parts are all ready (receive-component, and
+// the automatic move to IN_PRODUCT_HUB in processedOrderInternal) follows the units that really came: a bought part counts its received
+// units (an older record without a received count and a received / reserved status: its quantity, e.g. a stock allocation), an own-stock
+// part (source STOCK / CONSUMED) its quantity, a part ordered for stock (ORDERED_FOR_STOCK / STOCKED / forStock: its goods go to free stock)
+// and a part never bought or cancelled 0; the line quantity stays the top (a kit of bolt 2 + nut 2 on a line of 2 is 2). Never below what
+// was already cleared, dispatched or delivered. A line without part objects keeps the line quantity (nothing to count), as before. Before:
+// the hub was set to the full line quantity, so a line of 4 with one bought part of 2 showed 4 at the hub after a 2-unit receipt; the
+// dispatch could hand out 2 units that never existed and a revert or cancel put them into free stock as a 'line' row (made-up ORD-VF:
+// total stock +4 from a 2-unit receipt).
+const tradingHubQtyWhenReady = (item) => {
+    const eff = getItemEffectiveQty(item);
+    const parts = (item && Array.isArray(item.components) ? item.components : []).filter(c => isPartObject(c));
+    if (!parts.length) return eff;
+    const there = parts.reduce((a, c) => {
+        const st = String(c.status || '').toUpperCase(), src = String(c.source || '').toUpperCase();
+        if (src === 'STOCK' || src === 'CONSUMED') return a + Math.max(0, Number(c.quantity) || 0);
+        if (c.forStock || st === 'ORDERED_FOR_STOCK' || st === 'STOCKED') return a;
+        const got = Math.max(0, Number(c.receivedQty) || 0);
+        if (got > 0) return a + got;
+        return a + (['RECEIVED', 'RESERVED', 'MANUFACTURED', 'IN_STOCK'].includes(st) ? Math.max(0, Number(c.quantity) || 0) : 0);
+    }, 0);
+    const used = Math.max(Number(item.approvedForDispatchQty) || 0, Number(item.dispatchedQty) || 0, Number(item.deliveredQty) || 0);
+    return Math.max(Math.min(eff, there), Math.min(eff, used));
+};
+const isPartText =(v) => typeof v === 'string' || (typeof v === 'number' && Number.isFinite(v));
 const partText = (v) => (typeof v === 'string' ? v : isPartText(v) ? String(v) : '');
 // ERP-NULL-PART (odd-parts gap G6): a request that writes line parts (order create, order save, line add, line edit) may not bring
 // parts that are not a list (an object, text, number or true) or a list entry that is not a part (text, number, true/false or a
@@ -5220,7 +5247,7 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
                             const tradingLeft = [];
                             tradingItems.forEach(item => {
                                 item.status = 'Manufactured';
-                                item.hubReceivedQty = getItemEffectiveQty(item);
+                                item.hubReceivedQty = tradingHubQtyWhenReady(item); // v1.0001340 (ERP-1340-F3): the units that came, not the full line
                                 (item.components || []).forEach(comp => {
                                     if (!isPartObject(comp)) return; // ERP-NULL-PART (O1-money): a null part is skipped, stored as it is; v1.0001318 (ERP-TRADING-PLAINPART-400): a plain-value or list part too (a text part threw 400 "Cannot create property 'status' on string")
                                     if (keepsStatusAtCompletion(comp)) { tradingLeft.push(comp); } // v1.0001334 (ERP-MFG-COMPLETE-UNBOUGHT-PARTS): not bought / cancelled keeps its status
@@ -6726,7 +6753,8 @@ const orderPoComponents = (order) => {
 };
 // v1.0001218: a supplier PO component that an order cancel kept because the supplier delivered on it (amended to the delivered quantity,
 // or kept as issued when everything was delivered). Older cancels (v1.0001217) only set lastAction.
-const isKeptDeliveredPo = (comp) => Boolean(comp && comp.poNumber && (comp.keptOnOrderCancel || comp.lastAction === 'KEPT_ON_ORDER_CANCEL') && !['CANCELLED', 'NEW', 'PENDING_OFFER', 'RFP_SENT', 'AWARDED'].includes(String(comp.status || '').toUpperCase()));
+// v1.0001340 (ERP-1340-F1): also the delivered part of a PO that revert-po kept (keptOnPoRevert, in order.keptSupplierPos).
+const isKeptDeliveredPo = (comp) => Boolean(comp && comp.poNumber && (comp.keptOnOrderCancel || comp.keptOnPoRevert || comp.lastAction === 'KEPT_ON_ORDER_CANCEL') && !['CANCELLED', 'NEW', 'PENDING_OFFER', 'RFP_SENT', 'AWARDED'].includes(String(comp.status || '').toUpperCase()));
 // gross value of a supplier PO component = what the supplier ledger commits for it (net x (1 + tax), quantity + quantity allocated away)
 const supplierPoGrossValue = (comp) => {
     const mul = 1 + ((comp.taxPercent !== undefined && comp.taxPercent !== null ? Number(comp.taxPercent) : 14) / 100);
@@ -6773,13 +6801,26 @@ function supplierPoKey(comp, sp) {
     const sup = comp.supplierId || (sp && sp.supplierId) || comp.supplierName || '';
     return `${sup}|${String(comp.poNumber).trim()}`;
 }
+// v1.0001340 round 2 (validator V1340-G1, money): a kept record starts at its gross value MINUS the money supplier payments already allocate
+// to it. Cancel / reopen / reject / rollback release every allocation of the order first (so nothing is subtracted there), but revert-po
+// releases only the reverted part's money, and a sibling of the same PO kept by an earlier revert is already covered: before, the second
+// revert put the released money onto that full record again (made-up PO-VX1-1, 2 parts x 68.40, paid 136.80: a kept 136.80, b kept 0,
+// payable 8,025.60 -> 8,094.00). Money also goes first to the record kept from the same part (keptFromComponentId), then to siblings.
+function keptAllocatedSoFar(db, order, compId) {
+    let t = 0;
+    (db.supplierPayments || []).forEach(sp => (sp.allocations || []).forEach(x => {
+        if (x && x.componentId === compId && (!x.orderId || !order || x.orderId === order.id)) t += Number(x.amount) || 0;
+    }));
+    return Math.round(t * 100) / 100;
+}
 function reattachKeptSupplierAllocations(db, order, released) {
     const keptByPo = {};
     orderPoComponents(order).forEach(({ comp }) => {
         if (!comp.id || !isKeptDeliveredPo(comp)) return;
         const key = supplierPoKey(comp);
         if (!key) return;
-        (keptByPo[key] = keptByPo[key] || []).push({ comp, capLeft: supplierPoGrossValue(comp) });
+        const capLeft = Math.max(0, Math.round((supplierPoGrossValue(comp) - keptAllocatedSoFar(db, order, comp.id)) * 100) / 100);
+        (keptByPo[key] = keptByPo[key] || []).push({ comp, capLeft });
     });
     const dateOf = (sp) => { const t = Date.parse(sp && sp.date); return Number.isFinite(t) ? t : 0; };
     const ordered = (released || []).map((r, i) => ({ ...r, i })).sort((a, b) => (dateOf(a.sp) - dateOf(b.sp)) || (a.i - b.i));
@@ -6789,7 +6830,8 @@ function reattachKeptSupplierAllocations(db, order, released) {
         // a payment to one supplier never lands on another supplier's PO
         if (sp.supplierId && kept[0].comp.supplierId && sp.supplierId !== kept[0].comp.supplierId) return;
         let left = Math.round(Math.min(Number(alloc.amount) || 0, Number(sp.unallocatedAdvance) || 0) * 100) / 100;
-        const targets = kept.filter(k => k.comp.id === alloc.componentId).concat(kept.filter(k => k.comp.id !== alloc.componentId));
+        const own = (k) => k.comp.id === alloc.componentId ? 0 : (k.comp.keptFromComponentId && k.comp.keptFromComponentId === alloc.componentId ? 1 : 2);
+        const targets = kept.map((k, i) => ({ k, i })).sort((a, b) => (own(a.k) - own(b.k)) || (a.i - b.i)).map(x => x.k);
         targets.forEach(k => {
             if (!(left > 0.004) || !(k.capLeft > 0.004)) return;
             const take = Math.round(Math.min(left, k.capLeft) * 100) / 100;
@@ -12780,9 +12822,11 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     const allTradingCompsReceived = item.components?.every(compReady) || false;
                     const allTradingItemsReady = order.items.filter(i => i.productionType === 'TRADING').every(i => (i.components || []).every(compReady));
                     if (allTradingCompsReceived && allTradingItemsReady) {
-                        order.items.filter(i => i.productionType === 'TRADING').forEach(i => { i.hubReceivedQty = getItemEffectiveQty(i); });
+                        order.items.filter(i => i.productionType === 'TRADING').forEach(i => { i.hubReceivedQty = tradingHubQtyWhenReady(i); }); // v1.0001340 (ERP-1340-F3): the units that came, not the full line
                     }
-                    if (allTradingCompsReceived && allTradingItemsReady && item.hubReceivedQty >= getItemEffectiveQty(item)) {
+                    // v1.0001340 (ERP-1340-F3): the hub count above may now stay below the line quantity (only the units that came); the move to
+                    // the hub keeps its old condition (all parts of all trading lines ready), which the full-line hub count always met before
+                    if (allTradingCompsReceived && allTradingItemsReady) {
                         // Transition order status if appropriate
                         if (order.status === 'WAITING_SUPPLIERS') {
                             // Check if all driving items are ready
@@ -12827,6 +12871,28 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 if (ctsCompIdx === -1) throw new Error("Component not found");
 
                 const ctsComp = order.items[ctsItemIdx].components[ctsCompIdx];
+                // v1.0001340 (ERP-1340-F2, stored stock): only for a part whose goods have NOT arrived yet (the purpose above: an outstanding
+                // PO, or a part not bought yet, is marked so that its receipt goes to free warehouse stock instead of the order). Before, any
+                // part was accepted: on a trading part already received through the warehouse (2 on a stock row reserved for the order and
+                // 2 at the hub) the switch let go of the reservation while the hub kept the 2 units, so another order could reserve the same
+                // 2 units and the delivery then took them off the row (made-up ORD-VN: row 2 / 2 -> 2 / 0 -> 0 / 2). Refused now (400,
+                // English and Arabic, nothing changed): a part with received or used units, a part in a received / stock / hub status and
+                // own stock (source STOCK / CONSUMED); a real stock-allocation part as on the other PO actions. The units of a received part
+                // go to free stock by revert-po (the delivered part of the PO stays owed) or the order cancel / rollback.
+                { const r = allocPartActionRefusal(order, [ctsComp], 'Convert to stock order (convert-to-stock-order)', db.orders || []); if (r) { const e = new Error(r.error); e.errorAr = r.errorAr; throw e; } }
+                {
+                    const ctsGot = Math.max(Number(ctsComp.receivedQty) || 0, Number(ctsComp.consumedQty) || 0);
+                    const ctsSt = String(ctsComp.status || '');
+                    const ctsOwn = ['STOCK', 'CONSUMED'].includes(String(ctsComp.source || '').toUpperCase());
+                    if (ctsGot > 0 || ctsOwn || ['RECEIVED', 'STOCKED', 'RESERVED', 'MANUFACTURED', 'IN_STOCK', 'DELIVERED', 'CONSUMED'].includes(ctsSt.toUpperCase())) {
+                        const num = order.internalOrderNumber || order.customerReferenceNumber || order.id;
+                        const why = ctsOwn ? 'it is taken from own stock, not bought on a supplier PO' : (ctsGot > 0 ? `${ctsGot} unit(s) of it were already received` : `it is already ${ctsSt}`);
+                        const whyAr = ctsOwn ? 'فهو مأخوذ من المخزون الخاص وليس مشترى بأمر شراء' : (ctsGot > 0 ? `تم استلام ${ctsGot} وحدة منه بالفعل` : `حالته بالفعل ${ctsSt}`);
+                        const e = new Error(`Refused: Convert to stock order (convert-to-stock-order) on order ${num} cannot act on ${ctsComp.description || ctsComp.id} (id ${ctsComp.id}): ${why}. It is only for a part whose goods have not arrived yet. Nothing was changed.`);
+                        e.errorAr = `مرفوض: لا يمكن تحويل المكوّن ${ctsComp.id} في الطلب ${num} إلى أمر مخزون: ${whyAr}. هذا الإجراء فقط لمكوّن لم تصل بضاعته بعد. لم يتم تغيير أي شيء.`;
+                        throw e;
+                    }
+                }
                 ctsComp.status = 'ORDERED_FOR_STOCK';
                 ctsComp.statusUpdatedAt = new Date().toISOString();
                 order.logs.push(createAuditLog(`Component "${ctsComp.description}" converted to stock order (PO: ${ctsComp.poNumber || 'N/A'}) â€” awaiting supplier delivery via Reception`, order.status, user));
@@ -13392,6 +13458,30 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     e.errorAr = `مرفوض: لا يمكن إرجاع أمر الشراء ${comp.poNumber || ''} للمكوّن ${comp.id} في الطلب ${num} إلى الترسية: خرجت ${gone} وحدة من البند ${lineNo} من مركز المنتجات (شُحنت أو سُلّمت للعميل)، فلا تعود الوحدات المستلمة إلى المخزون الحر ويبقى أمر الشراء مستحقاً للمورد. استخدم مسار تمديد وتعديل أمر الشراء. لم يتم تغيير أي شيء.`;
                     throw e;
                 }
+                // v1.0001340 (ERP-1340-F1, money): the units the supplier already delivered on this PO stay owed. Before: the revert set the part
+                // to AWARDED without PO, so the AP, the supplier ledger and statement dropped the whole PO while the delivered units stayed in
+                // free stock (made-up ORD-VA: Beta Metals payable 4,366.20 -> 4,297.80 = 2 x 30 x 1.14 gone; after buying again and delivering,
+                // 4 units received and 2 owed), and money paid on the PO went back to the supplier general wallet as if nothing was delivered.
+                // Cancel PO already refuses a PO with received units and the order cancel / reopen keep a delivered PO owed (keptSupplierPos).
+                // Now the revert keeps the delivered part of the PO the same way: a kept PO record (quantity = units delivered on this PO,
+                // keptOnPoRevert) moves to order.keptSupplierPos, which the AP, the supplier ledger / statement and the payment allocation
+                // read (isKeptDeliveredPo); money paid on the PO goes back onto it up to its value (reattachKeptSupplierAllocations, the order
+                // cancel rule); only the excess stays in the supplier general wallet. The part itself goes back to AWARDED as before, for the
+                // whole quantity (the delivered units went to free stock), and a new PO for it is a new purchase. Refused (nothing changed) when
+                // the delivered units cannot go back to free stock: an outsourced service with received periods (a delivered service is used,
+                // not stock) and a stock-order part whose units were already allocated to customer orders (allocatedQty): use PO Extension &
+                // Amendment, which keeps what was delivered on the PO.
+                const rvDelivered = (comp.source === 'PROCUREMENT' && comp.poNumber)
+                    ? Math.max(0, Number(comp.receivedQty) || (['RECEIVED', 'STOCKED', 'RESERVED'].includes(comp.status) ? Number(comp.quantity) || 0 : 0)) : 0;
+                if (rvDelivered > 0 && ((!isStockOrder(order) && rvItem.productionType === 'OUTSOURCING') || (Number(comp.allocatedQty) || 0) > 0)) {
+                    const num = order.internalOrderNumber || order.customerReferenceNumber || order.id;
+                    const svc = !isStockOrder(order) && rvItem.productionType === 'OUTSOURCING';
+                    const why = svc ? `${rvDelivered} ${comp.unit || 'period'}(s) of this service were already delivered (a delivered service cannot go back to stock)` : `${Number(comp.allocatedQty) || 0} unit(s) of this stock purchase were already allocated to customer orders`;
+                    const whyAr = svc ? `تم تنفيذ ${rvDelivered} من فترات هذه الخدمة بالفعل (الخدمة المنفذة لا تعود إلى المخزون)` : `تم تخصيص ${Number(comp.allocatedQty) || 0} وحدة من هذا الشراء المخزني لطلبات عملاء`;
+                    const e = new Error(`Refused: Revert PO to award (revert-po) on order ${num} cannot act on ${comp.description || comp.id} (id ${comp.id}, PO ${comp.poNumber}): ${why}, so the PO stays owed to the supplier. Use PO Extension & Amendment to change the PO. Nothing was changed.`);
+                    e.errorAr = `مرفوض: لا يمكن إرجاع أمر الشراء ${comp.poNumber} للمكوّن ${comp.id} في الطلب ${num} إلى الترسية: ${whyAr}، فيبقى أمر الشراء مستحقاً للمورد. استخدم مسار تمديد وتعديل أمر الشراء. لم يتم تغيير أي شيء.`;
+                    throw e;
+                }
 
                 // Release any received quantity to free warehouse stock
                 transferReceivedItemsToFreeStock(order, db, `PO Revert to Award: ${revertReason}`, user, comp.id);
@@ -13404,6 +13494,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 }
 
                 // The PO is void: what was allocated to it goes back to the supplier general wallet as an unallocated advance (no refund action; finance may allocate it again).
+                const rvReleased = []; // v1.0001340 (ERP-1340-F1): what was released, for the put-back onto the kept delivered part below
                 (db.supplierPayments || []).forEach(sp => {
                     const mine = (sp.allocations || []).filter(x => x.componentId === comp.id);
                     if (!mine.length) return;
@@ -13411,7 +13502,25 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     sp.allocations = sp.allocations.filter(x => x.componentId !== comp.id);
                     sp.unallocatedAdvance = Math.round(((Number(sp.unallocatedAdvance) || 0) + back) * 100) / 100;
                     mine.forEach(x => spRecordMove(sp, Number(x.amount) || 0, { kind: 'RELEASE', orderId: x.orderId, orderNumber: x.orderNumber, componentId: x.componentId })); // R35 round 2 (G2)
+                    mine.forEach(alloc => rvReleased.push({ sp, alloc, poKey: supplierPoKey(comp, sp) }));
                 });
+                if (rvDelivered > 0) {
+                    // v1.0001340 (ERP-1340-F1): the delivered part of the PO stays owed (kept PO record, see above)
+                    const nowKept = new Date().toISOString();
+                    const nKept = (order.keptSupplierPos || []).filter(k => k && k.keptFromComponentId === comp.id).length + 1;
+                    const keptRec = { ...comp };
+                    ['inventoryItemId', 'viaWarehouse', 'consumedQty', 'releasedToStockQty', 'allocatedQty', 'poReleasedQty', 'reservedQty', 'cancellationReason', 'revertedPoNumber', 'revertReason'].forEach(f => { delete keptRec[f]; });
+                    Object.assign(keptRec, {
+                        id: `${comp.id}__kept_rv${nKept}`,
+                        quantity: rvDelivered, receivedQty: rvDelivered, status: 'IN_STOCK', statusUpdatedAt: nowKept,
+                        keptOnPoRevert: true, lastAction: 'KEPT_ON_PO_REVERT', lastActionComment: revertReason,
+                        keptFromItemId: rvItem.id, keptFromItemDescription: rvItem.description, keptFromComponentId: comp.id, movedOffOrderLinesAt: nowKept
+                    });
+                    if ((Number(comp.quantity) || 0) !== rvDelivered) keptRec.originalPoQuantity = Number(comp.quantity) || 0;
+                    order.keptSupplierPos = (order.keptSupplierPos || []).concat([keptRec]);
+                    reattachKeptSupplierAllocations(db, order, rvReleased);
+                    order.logs.push(createAuditLog(`Delivered supplier PO ${comp.poNumber} kept on revert: ${rvDelivered} ${comp.unit || 'pcs'} of ${comp.description || comp.id} were delivered on it (now free stock), so that part of the PO stays with the supplier ledger and payables; the part goes back to AWARDED for a new purchase.`, order.status, user));
+                }
                 comp.status = 'AWARDED';
                 comp.statusUpdatedAt = new Date().toISOString();
                 comp.revertedPoNumber = oldPoNumber;

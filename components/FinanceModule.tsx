@@ -46,7 +46,8 @@ const NOT_ISSUED_PO_STATUSES = ['CANCELLED', 'NEW', 'PENDING_OFFER', 'RFP_SENT',
 // v1.0001219 (validator pass 4, item 3): a supplier PO that an order cancel kept because the supplier delivered on it: on a cancelled order
 // its kept components are still on the lines (keptOnOrderCancel), on a reopened order they sit in order.keptSupplierPos. Same test as the
 // server / shared/arap.js (kept = amended to the delivered quantity, so it is all received).
-const isKeptPo = (c: any) => Boolean(c && c.poNumber && (c.keptOnOrderCancel || c.lastAction === 'KEPT_ON_ORDER_CANCEL') && !NOT_ISSUED_PO_STATUSES.includes(String(c.status || '').toUpperCase()));
+// v1.0001340 (ERP-1340-F1): also the delivered part of a PO that revert-po kept (keptOnPoRevert, in order.keptSupplierPos).
+const isKeptPo = (c: any) => Boolean(c && c.poNumber && (c.keptOnOrderCancel || c.keptOnPoRevert || c.lastAction === 'KEPT_ON_ORDER_CANCEL') && !NOT_ISSUED_PO_STATUSES.includes(String(c.status || '').toUpperCase()));
 
 // v1.0001245: status columns sort by the rank of the shown label (workflow order), not by the raw code text.
 // Unknown codes go after the known ones; an empty status stays last (sortRows keeps empty values last).
@@ -1801,7 +1802,7 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
                 language === 'ar' ? 'تكاليف بدون مستحق لمورد' : 'Costs without a supplier payable',
                 language === 'ar' ? 'تكلفة مكونات ليست على أمر شراء صادر بعد أو مأخوذة من المخزون' : 'Component cost not on an issued supplier PO yet, or taken from stock')}
               {ledgerLine('ledger-kept-po-cost', -companyFinancials.keptPoCost, 'fa-file-circle-xmark', 'bg-orange-500/20 text-orange-400', 'text-orange-300',
-                language === 'ar' ? 'أوامر شراء مُسلَّمة محتفظ بها لطلبات ملغاة أو أعيد فتحها (تكلفة)' : 'Kept delivered POs of cancelled or reopened orders (cost)',
+                language === 'ar' ? 'أوامر شراء مُسلَّمة محتفظ بها لطلبات ملغاة أو أعيد فتحها أو لأوامر شراء مُرجَعة (تكلفة)' : 'Kept delivered POs of cancelled or reopened orders or reverted POs (cost)',
                 language === 'ar' ? 'ما سلّمه المورد على طلب ملغى (صافي + ضريبة المدخلات): تكلفة على الشركة، في الذمم الدائنة حتى يُدفع' : 'What a supplier delivered on a cancelled order (net + input VAT): a company cost, in payables until paid')}
               <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-2 p-3 rounded-2xl bg-violet-500/10 border border-violet-500/20 hover:bg-violet-500/20 transition-colors">
                 <div className="flex items-center gap-3 min-w-0">
@@ -2974,6 +2975,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
       paidUnreceivedQty?: number;
       paidUnreceivedValue?: number;
       isKept?: boolean;
+      isKeptRevert?: boolean;
     }>();
 
     // v1.0001219 (validator pass 4, item 3): a supplier PO that an order cancel kept because the supplier delivered on it is listed too
@@ -2999,7 +3001,8 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
           const sId = c.supplierId || (suppliers || []).find(s => cSupName !== '' && s.name?.trim().toLowerCase() === cSupName.trim().toLowerCase())?.id || 'unknown';
           const sName = cSupName || (suppliers || []).find(s => s.id === c.supplierId)?.name || 'Unknown Supplier';
           const poNum = plainText(c.poNumber).trim() || 'NO_PO';
-          const groupKey = `${o.id}__${sId}__${poNum}`;
+          // v1.0001340 (ERP-1340-F1): the delivered part a PO revert kept is its own read-only row (the live parts of that PO keep their actions)
+          const groupKey = `${o.id}__${sId}__${poNum}${c.keptOnPoRevert ? '__kept_rv' : ''}`;
 
           // ERP-ALLOC-DUPBLOCK: a stock part's PO also holds the units allocated away from it as received stock (0 for a part never allocated)
           const heldAway = heldAwayQty(allocOwnRows, o, c);
@@ -3045,6 +3048,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
 
           const po = posMap.get(groupKey)!;
           if (kept) po.isKept = true;
+          if (kept && c.keptOnPoRevert) po.isKeptRevert = true;
           po.components.push({
             ...c,
             parentItemDesc: itemDesc,
@@ -6246,7 +6250,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                                   {po.isKept && (
                                     <span data-testid="supplier-po-kept-badge" className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[8px] font-black uppercase bg-orange-50 text-orange-700 border border-orange-200" title={language === 'ar' ? 'أمر شراء سلّم المورد عليه وأُبقي عند إلغاء الطلب (عرض فقط)' : 'Delivered PO kept when the order was cancelled (read-only)'}>
                                       <i className="fa-solid fa-file-circle-xmark text-[7px]"></i>
-                                      <span>{language === 'ar' ? 'محتفظ به بعد الإلغاء' : 'Kept on order cancel'}</span>
+                                      <span>{po.isKeptRevert ? (language === 'ar' ? 'محتفظ به بعد إرجاع أمر الشراء' : 'Kept on PO revert') : (language === 'ar' ? 'محتفظ به بعد الإلغاء' : 'Kept on order cancel')}</span>
                                     </span>
                                   )}
                                 </div>
@@ -6340,7 +6344,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                               <td className="px-6 py-4 text-end">
                                 {po.isKept ? (
                                   <span data-testid="supplier-po-kept-readonly" className="text-[9px] font-bold text-slate-500 inline-block max-w-[160px] text-end">
-                                    {language === 'ar' ? 'عرض فقط: أُبقي بعد إلغاء الطلب؛ مدفوعاته ومستحقاته في دفتر المورد' : 'Read-only: kept on order cancel; its payments and payable follow the supplier ledger'}
+                                    {po.isKeptRevert ? (language === 'ar' ? 'عرض فقط: الجزء المستلم أُبقي بعد إرجاع أمر الشراء؛ مدفوعاته ومستحقاته في دفتر المورد' : 'Read-only: delivered part kept on PO revert; its payments and payable follow the supplier ledger') : (language === 'ar' ? 'عرض فقط: أُبقي بعد إلغاء الطلب؛ مدفوعاته ومستحقاته في دفتر المورد' : 'Read-only: kept on order cancel; its payments and payable follow the supplier ledger')}
                                   </span>
                                 ) : (
                                 <button

@@ -226,7 +226,8 @@ export const computeReceivables = (orders = [], ledger = null, customers = null)
 // allocation index (shared/allocHeld.js). Its cost stays a cost (Ledger 'Costs without a supplier payable', WIP, Profitability).
 export const isSupplierPoPartAP = (comp) => Boolean(comp) && (comp.source === 'PROCUREMENT' || (comp.source === 'CONSUMED' && Boolean(comp.poNumber)));
 // v1.0001218: a supplier PO kept by an order cancel because the supplier delivered on it (same test as isKeptDeliveredPo in server.js).
-const isKeptDeliveredPoAP = (comp) => Boolean(comp && comp.poNumber && (comp.keptOnOrderCancel || comp.lastAction === 'KEPT_ON_ORDER_CANCEL') && !['CANCELLED', 'NEW', 'PENDING_OFFER', 'RFP_SENT', 'AWARDED'].includes(String(comp.status || '').toUpperCase()));
+// v1.0001340 (ERP-1340-F1): also the delivered part of a PO that revert-po kept (keptOnPoRevert, in order.keptSupplierPos).
+const isKeptDeliveredPoAP = (comp) => Boolean(comp && comp.poNumber && (comp.keptOnOrderCancel || comp.keptOnPoRevert || comp.lastAction === 'KEPT_ON_ORDER_CANCEL') && !['CANCELLED', 'NEW', 'PENDING_OFFER', 'RFP_SENT', 'AWARDED'].includes(String(comp.status || '').toUpperCase()));
 // v1.0001219 (validator pass 4, gap 2): the gross value (net + input VAT) of the supplier POs an order cancel kept because the supplier
 // delivered on them, per order: kept components on the lines of a cancelled (REJECTED) order, plus order.keptSupplierPos of a reopened one.
 // Same formula and filters as the AP rows below, so the Finance > Ledger balance check can show the kept cost on its own line.
