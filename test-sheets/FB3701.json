@@ -2399,5 +2399,208 @@
     "success_symptom": "200; the entry stays with its stock link, its 3 received units and money (PO-K15-1 ORD-E15 136.80 / 136.80, ORD-K15 91.20 / 91.20); u15_new stored; payable unchanged; the views agree.",
     "points": 1,
     "record": "status"
+  },
+  {
+    "step_number": "344",
+    "description": "[FB4316 section V: V-1 (F1, the reported case) rollback of the live holder] Version: v1.0001334 or later. Fixes (1) ERP-MFG-COMPLETE-UNBOUGHT-PARTS: when production completed, the automatic step set EVERY part to Manufactured, also parts never bought (NEW, PENDING_OFFER, RFP_SENT, AWARDED) and CANCELLED parts, which then counted in AP, the supplier ledger and statement, supplier payment allocation, input VAT and the report cost; (2) ERP-MFG-RELEASE-PO-AP-DROP: releasing the unused units of a bought, received PO lot to stock after production cut the part quantity and with it the AP and supplier ledger (PO 4 x 250 delivered, 2 used: 1,140 owed fell to 570). Private test copy only, made-up data (scripts/fb3710/seed.mjs), Turso, Dropbox and mail off, loopback only. Users: adm1 (admin), mgr1 (management), fin1 (finance), sales1 (sales). Suppliers Alpha Parts (supa), Beta Metals (supb), Gamma Tools (supc); customers Alpha Co, Beta Ltd; money accounts Main Cash, Bank A; every part at 14 percent. Section A orders: ORD-A1 (Alpha Co, MANUFACTURING, line ia1 1 x 5,000) with parts a_new NEW 1 x 300 of Beta Metals, a_can CANCELLED 1 x 400 of Alpha Parts (PO-A1-9 cancelled), a_rfp RFP_SENT 1 x 50 of Beta Metals, a_pend PENDING_OFFER 1 x 100 with no supplier, a_awd AWARDED 1 x 200 of Alpha Parts, a_buy 'bought bracket' RECEIVED 2 x 100 of Alpha Parts on PO-A1-1 (stock inA), a_stk own stock 'stock washer' 1 x 100 (stock inS 10); ORD-A2 (Beta Ltd, MANUFACTURING, line ia2 2 x 1,000): a2_new NEW 1 x 500 of Beta Metals, a2_buy 'ordered rod' ORDERED 1 x 150 of Beta Metals on PO-A2-1; ORD-A3 (Beta Ltd, WAITING_SUPPLIERS, TRADING line ia3 1 x 900): a3_rec 'received cable' RECEIVED 1 x 100 of Alpha Parts on PO-A3-1, a3_new NEW 1 x 60 of Beta Metals, a3_can CANCELLED 1 x 40 (PO-A3-9). Section B orders: ORD-B1 (Alpha Co, MANUFACTURING, line ib1 2 x 3,000): b1 'bought plate' RECEIVED 4 x 250 of Alpha Parts on PO-B1-1 (stock inB1 4, 4 reserved), unpaid; ORD-B2 (Beta Ltd, line ib2 1 x 2,000): b2 'bought shaft' RECEIVED 2 x 300 of Beta Metals on PO-B2-1 (stock inB2 2); ORD-B3 (Alpha Co, line ib3 1 x 1,500): b3 'bought gear' RECEIVED 3 x 100 of Gamma Tools on PO-B3-1 (stock inB3 3), paid 342 in full by supplier payment sp_b3; ORD-B4 (Beta Ltd, line ib4 1 x 800): b4 own stock 'stock spring' 4 x 50 (stock inB4 10, 4 reserved), no supplier, no PO. Hand figures before production: AP 2,337 = Alpha Parts 1,482 (228 + 114 + 1,140) + Beta Metals 855 (171 + 684) + Gamma Tools 0. Production is driven through the app as adm1 (POST /api/v1/orders/<id>/dispatch-action: register-manufacturing, finish-production, consume-factory-component, add-component, update-component). Each request is sent as the named user (x-user on the private copy; on a signed-in server, sign in as that user). Section V (round 1344, v1.0001344 or later; private test server, Turso / Dropbox / mail off, loopback only; TWO servers: V1 = FB4316-FB4330, V2 = FB4331-FB4344, each from the seed data, steps in the order given). Seed variant t: Beta Metals (supb) POs PO-K<k>-1 5 x 40 + 14 % = 228.00 on stock orders ORD-K<k> (part k<k>, inventory inK<k>), holder orders ORD-E<n>; ORD-E<n> takes units of k<k> while still in transit (its own PO row, 45.60 a unit). Faults fixed: F1 (stock) delivered units of an in-transit entry that go back to the LIVE stock part came back as units still to receive, so the stock order's later receipt put 8 units in stock for a PO of 5; they now come back received (receivedQty and stockBooked), the part is STOCKED and the stock order FULFILLED when nothing is left; F1 follow-up (money, older) a stock order cancel keeps owed only the units its part received, also when the part carries an allocation base; F2 (money) the admin hard delete of an order holding supplier-delivered units of a stock order that was deleted is refused; F4 (money) a stale save that sends back an in-transit entry that left the order does not store it again as a plain ORDERED part. F3 (judged, no change) reopening a cancelled stock order clears its PENDING_OFFER part with the plan and loses nothing owed. Every money step: the views agree (AP, supplier ledger, statement, position, Account Status general wallet, supplier payment PO list). Seed variant t. As fin1 pay 228.00 naming PO-K1-1; ORD-E1 takes 3 of k1 and the supplier delivers all 3 on its entry; rollback-to-logged ORD-E1 (adm1); then ORD-K1 receive-component k1 qty 5, then qty 2.",
+    "success_symptom": "rollback 200; k1 quantity 5 with 3 received (not 0); inK1 3 in stock, 0 reserved; receiving 5 refused (400, Left: 2); receiving 2 200, inK1 5 in stock (not 8), k1 STOCKED, ORD-K1 FULFILLED; PO-K1-1 ORD-K1 228.00 / 228.00; payable and wallet unchanged; the views agree at every step.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "345",
+    "description": "[FB4317 section V: V-2 (F1) remove-component of the delivered entry] Pay 228.00 naming PO-K2-1; ORD-E2 takes 3 of k2, all delivered; remove-component of ORD-E2's entry; ORD-K2 receives 5, then 2.",
+    "success_symptom": "k2 5 / 3 received; inK2 3; 5 refused, 2 accepted; inK2 5; ORD-K2 FULFILLED; PO-K2-1 ORD-K2 228.00 / 228.00; money unchanged; the views agree.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "346",
+    "description": "[FB4318 section V: V-3 (F1) order save without the entry] Pay 228.00 naming PO-K3-1; ORD-E3 takes 3 of k3, all delivered; PUT /api/v1/orders/oe3 with the line's parts removed; ORD-K3 receives 5, then 2.",
+    "success_symptom": "k3 5 / 3 received; inK3 3; 5 refused, 2 accepted; inK3 5; ORD-K3 FULFILLED; money unchanged; the views agree.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "347",
+    "description": "[FB4319 section V: V-4 (F1) line delete] Pay 228.00 naming PO-K4-1; ORD-E4 takes 3 of k4, all delivered; DELETE /api/v1/orders/oe4/items/ie4; ORD-K4 receives 5, then 2.",
+    "success_symptom": "k4 5 / 3 received; inK4 3; 5 refused, 2 accepted; inK4 5; ORD-K4 FULFILLED; money unchanged; the views agree.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "348",
+    "description": "[FB4320 section V: V-5 (F1) admin hard delete of the live holder] Pay 228.00 naming PO-K5-1; ORD-E5 takes 3 of k5, all delivered; hard-delete-order ORD-E5; ORD-K5 receives 5, then 2.",
+    "success_symptom": "k5 5 / 3 received; inK5 3 in stock; 5 refused, 2 accepted; inK5 5 in stock; ORD-K5 FULFILLED; the entry's 136.80 back on k5 (PO-K5-1 ORD-K5 228.00 / 228.00); the views agree (the reserved figure of inK5 is an older fault, not judged here).",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "349",
+    "description": "[FB4321 section V: V-6 (F1, the held route) holder cancelled, then hard deleted] Pay 228.00 naming PO-K6-1; ORD-E6 takes 3 of k6, all delivered; reject-order ORD-E6 (entry held); hard-delete-order ORD-E6; ORD-K6 receives 5, then 2.",
+    "success_symptom": "k6 5 / 3 received after the delete; inK6 3; 5 refused, 2 accepted; inK6 5; ORD-K6 FULFILLED; PO-K6-1 ORD-K6 228.00 / 228.00; the views agree.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "350",
+    "description": "[FB4322 section V: V-7 (F1, edge) units used by production stay used] Pay 228.00 naming PO-K7-1; ORD-E7 takes 3 of k7, all delivered; consume-factory-component 2 of the entry; rollback-to-logged ORD-E7; ORD-K7 receives 2.",
+    "success_symptom": "k7 3 / 1 received (the 2 used units are not given back); inK7 1; receiving 2 gives 3 in stock, ORD-K7 FULFILLED; PO-K7-1 ORD-K7 228.00 / 228.00; payable unchanged; the views agree.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "351",
+    "description": "[FB4323 section V: V-8 (F1, negative) entry never delivered] ORD-E8 takes 3 of k8 (not delivered); pay 228.00 naming PO-K8-1; rollback-to-logged ORD-E8; ORD-K8 receives 5.",
+    "success_symptom": "k8 5 / 0 received (nothing comes back as received); inK8 0; receiving 5 200, inK8 5, ORD-K8 FULFILLED; money unchanged; the views agree.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "352",
+    "description": "[FB4324 section V: V-9 (F1, edge) the holder took all 5] ORD-E9 takes all 5 of k9, all delivered; pay 228.00 naming PO-K9-1; rollback-to-logged ORD-E9; ORD-K9 receives 1.",
+    "success_symptom": "k9 5 / 5 received, STOCKED, ORD-K9 FULFILLED at once; inK9 5; receiving 1 refused; PO-K9-1 ORD-K9 228.00 / 228.00; the views agree.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "353",
+    "description": "[FB4325 section V: V-10 (F1 neighbour) the stock order received its own units first] ORD-K10 receives 2 of k10; ORD-E10 takes the other 3, all delivered; pay 228.00 naming PO-K10-1; rollback-to-logged ORD-E10.",
+    "success_symptom": "k10 5 / 5 received, STOCKED, ORD-K10 FULFILLED; inK10 5 (not 8); payable unchanged; PO-K10-1 ORD-K10 228.00 / 228.00; the views agree.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "354",
+    "description": "[FB4326 section V: V-11 (F1 follow-up, money) stock order cancel after a partial return] ORD-E11 takes 4 of k11, 2 delivered; pay 228.00 naming PO-K11-1; rollback-to-logged ORD-E11 (k11 5 / 2 received); reject-order ORD-K11.",
+    "success_symptom": "PO-K11-1 amended to the 2 delivered units: rej_ORD-K11 91.20 / 91.20; 136.80 to the supplier general wallet; committed down by 136.80, payable unchanged; k11 quantity 2; inK11 2; the views agree (before: rej_ORD-K11 228.00 / 91.20, 136.80 owed for goods never delivered).",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "355",
+    "description": "[FB4327 section V: V-12 (F1 follow-up, money, older) part with an allocation base, partly received, cancelled] ORD-E12 takes 2 of k12 (not delivered, stays live); ORD-K12 receives 2 of its own 3; pay 228.00 naming PO-K12-1; reject-order ORD-K12.",
+    "success_symptom": "PO-K12-1 ORD-E12 91.20 / 91.20 + rej_ORD-K12 91.20 / 91.20 (only its 2 delivered units); 45.60 to the supplier general wallet; committed down by 45.60, payable unchanged; inK12 2; the views agree (before: rej_ORD-K12 136.80 / 91.20).",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "356",
+    "description": "[FB4328 section V: V-13 (F1 follow-up neighbour) no allocation] Pay 228.00 naming PO-K13-1; ORD-K13 receives 2 of 5; reject-order ORD-K13.",
+    "success_symptom": "As before the fix: PO-K13-1 rej_ORD-K13 91.20 / 91.20; 136.80 to the supplier general wallet; k13 quantity 2; inK13 2; the views agree.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "357",
+    "description": "[FB4329 section V: V-14 (F1 follow-up neighbour) all own units delivered] ORD-E14 takes 2 of k14 (live); pay 228.00 naming PO-K14-1; ORD-K14 receives all 3 of its own; reject-order ORD-K14.",
+    "success_symptom": "Nothing cut: PO-K14-1 ORD-E14 91.20 / 91.20 + rej_ORD-K14 136.80 / 136.80; wallet and payable unchanged; the views agree.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "358",
+    "description": "[FB4330 section V: V-15 (F1 + follow-up; end of V1) full return, then cancel] ORD-E15 takes 3 of k15, all delivered; pay 228.00 naming PO-K15-1; rollback-to-logged ORD-E15; reject-order ORD-K15.",
+    "success_symptom": "PO-K15-1 rej_ORD-K15 136.80 / 136.80 (the 3 delivered units); 91.20 to the supplier general wallet; inK15 3; the views agree.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "359",
+    "description": "[FB4331 section V: V2-1 (F2, the reported case) hard delete after the stock order was deleted] Section V2 (fresh server, seed variant t). Pay 228.00 naming PO-K1-1; ORD-E1 takes 3 of k1, all delivered; reject-order ORD-K1; hard-delete-order ORD-K1; reject-order ORD-E1; hard-delete-order ORD-E1.",
+    "success_symptom": "The last call is refused (400, English and Arabic text naming the delivered units and PO-K1-1); ORD-E1 still there; nothing changed: PO-K1-1 rej_ORD-E1 136.80 / 136.80, wallet, payable and money paid out unchanged; the views agree (before: the debt left every view, 136.80 to the wallet).",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "360",
+    "description": "[FB4332 section V: V2-2 (F2) the holder live] Pay 228.00 naming PO-K2-1; ORD-E2 takes 2 of k2, delivered; hard-delete-order ORD-K2 (live); hard-delete-order ORD-E2.",
+    "success_symptom": "ORD-K2 delete 200 (its own 91.20 reverted as before); ORD-E2 delete refused (400), nothing changed: PO-K2-1 ORD-E2 91.20 / 91.20; the views agree.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "361",
+    "description": "[FB4333 section V: V2-3 (F2, edge) partly delivered] Pay 228.00 naming PO-K3-1; ORD-E3 takes 3 of k3, 2 delivered; hard-delete-order ORD-K3; hard-delete-order ORD-E3.",
+    "success_symptom": "Refused (400, the text names 2 delivered units); PO-K3-1 ORD-E3 136.80 / 136.80 unchanged; the views agree.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "362",
+    "description": "[FB4334 section V: V2-4 (F2, negative) nothing delivered] Pay 228.00 naming PO-K4-1; ORD-E4 takes 3 of k4 (not delivered); hard-delete-order ORD-K4; hard-delete-order ORD-E4.",
+    "success_symptom": "Allowed (200) as before: no row on PO-K4-1; the 136.80 of the undelivered units to the supplier general wallet; money paid out unchanged; the views agree.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "363",
+    "description": "[FB4335 section V: V2-5 (F2 neighbour) the stock order only cancelled] Pay 228.00 naming PO-K5-1; ORD-E5 takes 3 of k5, delivered; reject-order ORD-K5; hard-delete-order ORD-E5.",
+    "success_symptom": "Allowed (200) as in v1.0001343: ORD-K5 keeps the 3 delivered units as a kept delivered PO with their 136.80 (PO-K5-1 rej_ORD-K5 136.80 / 136.80); payable and wallet unchanged; the views agree.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "364",
+    "description": "[FB4336 section V: V2-6 (F2 neighbour) the order can still be cancelled] Pay 228.00 naming PO-K6-1; ORD-E6 takes 3 of k6, delivered; hard-delete-order ORD-K6; reject-order ORD-E6; hard-delete-order ORD-E6.",
+    "success_symptom": "Cancel 200, the delivered units stay owed (PO-K6-1 rej_ORD-E6 136.80 / 136.80), payable unchanged; the hard delete after it refused (400), nothing changed; the views agree.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "365",
+    "description": "[FB4337 section V: V2-7 (F4, the reported case) stale save after the stock order cancel] ORD-E7 takes 3 of k7 (not delivered); pay 228.00 naming PO-K7-1; read ORD-E7; reject-order ORD-K7; remove-component of ORD-E7's entry; PUT /api/v1/orders/oe7 with the lines as read before.",
+    "success_symptom": "200; the entry is not stored again (no ORDERED part with no PO); payable and committed unchanged (before: +136.80); the views agree.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "366",
+    "description": "[FB4338 section V: V2-8 (F4) stale line edit] Same as V2-7 on ORD-E8 / k8, then PUT /api/v1/orders/oe8/items/ie8 with the line as read before the removal.",
+    "success_symptom": "200 (before: the echo was stored and later line edits were refused); the entry not stored again; payable unchanged; the views agree.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "367",
+    "description": "[FB4339 section V: V2-9 (F4) no money, stock order live] ORD-E9 takes 3 of k9 (not delivered, nothing paid); read ORD-E9; remove-component of the entry; PUT /api/v1/orders/oe9 with the old lines.",
+    "success_symptom": "200; not stored again; payable unchanged; PO-K9-1 ORD-K9 228.00 / 0; the views agree.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "368",
+    "description": "[FB4340 section V: V2-10 (F4) the entry left by rollback] ORD-E10 takes 3 of k10 (not delivered); read ORD-E10; reject-order ORD-K10; rollback-to-logged ORD-E10; PUT /api/v1/orders/oe10 with the old lines.",
+    "success_symptom": "200; no stock-linked part and no ORDERED part with no PO stored; payable unchanged; the views agree.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "369",
+    "description": "[FB4341 section V: V2-11 (F4, positive) a new entry after the removal] ORD-E11 takes 2 of k11, removes it, takes 2 again; read ORD-E11; PUT /api/v1/orders/oe11 with what was read.",
+    "success_symptom": "200; the new entry (another id, 2 of k11) and its stock link kept; PO-K11-1 rows and payable unchanged; the views agree.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "370",
+    "description": "[FB4342 section V: V2-12 (round 1343 stale-save fix, fifth scenario) stale save after the units went back to the live stock part] Pay 228.00 naming PO-K12-1; ORD-E12 takes 3 of k12, all delivered; read ORD-E12; rollback-to-logged ORD-E12; PUT /api/v1/orders/oe12 with the old lines.",
+    "success_symptom": "200; the entry is not stored again; k12 5 / 3 received before and after the save; PO-K12-1 ORD-K12 228.00 / 228.00; payable unchanged; the views agree.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "371",
+    "description": "[FB4343 section V: V2-13 (F3, judged: no change) reopen of a cancelled stock order] ORD-E13 takes 2 of k13 (delivered), ORD-E14 takes 2 of k13 (not delivered); pay 228.00 naming PO-K13-1; reject-order ORD-K13; rollback-to-logged ORD-K13.",
+    "success_symptom": "200, ORD-K13 LOGGED; the PENDING_OFFER part (no PO, no money, no stock) is cleared with the plan; PO-K13-1 ORD-E13 91.20 / 91.20 + ORD-E14 91.20 / 91.20, payable, committed, wallet and inK13 unchanged; the views agree.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "372",
+    "description": "[FB4344 section V: V2-14 (F3; end of section V) reopen with no holder] Pay 228.00 naming PO-K15-1; reject-order ORD-K15; rollback-to-logged ORD-K15.",
+    "success_symptom": "200; no row on PO-K15-1 before and after; wallet and payable unchanged; the views agree.",
+    "points": 1,
+    "record": "status"
   }
 ]
