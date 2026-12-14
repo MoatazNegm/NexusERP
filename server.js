@@ -4441,6 +4441,19 @@ const restoreUsedAllocUnits = (order, db) => {
     });
 };
 
+// the stock row units one part of `order` reserves (the reconcile rule, moved here unchanged by v1.0001345); null = the part reserves no row
+const compReservedQty = (order, comp) => {
+    if (comp == null) return null; // ERP-NULL-PART (O1-money): a null part reserves no stock
+    if (comp.inventoryItemId && ((comp.status === 'RECEIVED' && !isStockOrder(order)) || comp.status === 'RESERVED' || comp.source === 'STOCK') && comp.source !== 'CONSUMED') {
+        // R23: the consumed part has left stock, so it is no longer reserved
+        return Math.max(0, (comp.quantity || 0) - (comp.consumedQty || 0));
+    } else if (comp.inventoryItemId && comp.source === 'PROCUREMENT' && !isStockOrder(order) && (comp.receivedQty || 0) > 0 && !comp.forStock && !['CANCELLED', 'ORDERED_FOR_STOCK', 'Manufactured', 'STOCKED'].includes(comp.status)) {
+        // v1.0001195: a component bought for stock (forStock / STOCKED) is free stock, never reserved for the order
+        // R22 (C11): a partly received procured component is reserved for the order for the received part, at receipt.
+        return Math.min(comp.receivedQty || 0, comp.quantity || 0);
+    }
+    return null;
+};
 const reconcileInventory = (oldOrder, newOrder, db) => {
     keepUsedAllocUnits(oldOrder, newOrder, db); // v1.0001336 (ERP-1336-C1)
     settleLeavingEntries(oldOrder, newOrder, db); // v1.0001343 (ERP-STOCKCANCEL-DELIVERED-ENTRY): money of an in-transit entry that left the order
@@ -4451,17 +4464,8 @@ const reconcileInventory = (oldOrder, newOrder, db) => {
         if (!order) return map;
         (order.items || []).forEach(item => {
             partListOf(item).forEach(comp => { // ERP-NULL-PART (G5): parts that are not a list reserve nothing
-                if (comp == null) return; // ERP-NULL-PART (O1-money): a null part reserves no stock
-                if (comp.inventoryItemId && ((comp.status === 'RECEIVED' && !isStockOrder(order)) || comp.status === 'RESERVED' || comp.source === 'STOCK') && comp.source !== 'CONSUMED') {
-                    const current = map.get(comp.inventoryItemId) || 0;
-                    // R23: the consumed part has left stock, so it is no longer reserved
-                    map.set(comp.inventoryItemId, current + Math.max(0, (comp.quantity || 0) - (comp.consumedQty || 0)));
-                } else if (comp.inventoryItemId && comp.source === 'PROCUREMENT' && !isStockOrder(order) && (comp.receivedQty || 0) > 0 && !comp.forStock && !['CANCELLED', 'ORDERED_FOR_STOCK', 'Manufactured', 'STOCKED'].includes(comp.status)) {
-                    // v1.0001195: a component bought for stock (forStock / STOCKED) is free stock, never reserved for the order
-                    // R22 (C11): a partly received procured component is reserved for the order for the received part, at receipt.
-                    const current = map.get(comp.inventoryItemId) || 0;
-                    map.set(comp.inventoryItemId, current + Math.min(comp.receivedQty || 0, comp.quantity || 0));
-                }
+                const q = compReservedQty(order, comp); // v1.0001345 (O1): the rule moved to compReservedQty (unchanged), the hard delete uses it too
+                if (q !== null) map.set(comp.inventoryItemId, (map.get(comp.inventoryItemId) || 0) + q);
             });
         });
         return map;
@@ -12976,12 +12980,24 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 // whose stock order no longer exists (it was hard deleted): this order is then the only record of that delivered debt
                 { const orphanR = orphanDeliveredEntryRefusal(order, db); if (orphanR) return res.status(400).json(orphanR); }
                 // 1. Revert Inventory
+                // v1.0001345 (O1, stored stock): a part of this order that reserves a stock row (the reconcile rule, compReservedQty) gives
+                // that reservation back here as well. Before, only a taken-from-stock part (source STOCK) gave it back: an in-transit entry
+                // (source PROCUREMENT) delivered on this order (made-up ORD-E9: 3 of k7 delivered, stock row 3 on hand / 3 reserved) left
+                // the row at 3 reserved for an order that no longer exists, so free stock read 0. A cancelled order gave its reservations
+                // back at the cancel (R24) and gives nothing here; a taken-from-stock part keeps its own release (unchanged).
+                const hdRejected = order.status === OrderStatus.REJECTED || order.status === 'REJECTED';
                 order.items.forEach(item => {
                     (item.components || []).forEach(comp => {
                         const invItem = (db.inventory || []).find(i => i.id === comp.inventoryItemId);
                         if (invItem) {
                             if (comp.source === 'STOCK' && ['RESERVED', 'AVAILABLE'].includes(comp.status)) {
                                 invItem.quantityReserved = Math.max(0, (invItem.quantityReserved || 0) - (comp.quantity || 0));
+                            } else {
+                                const resQ = hdRejected ? null : compReservedQty(order, comp);
+                                if (resQ > 0) invItem.quantityReserved = Math.max(0, Number(((Number(invItem.quantityReserved) || 0) - resQ).toFixed(3)));
+                            }
+                            if (comp.source === 'STOCK' && ['RESERVED', 'AVAILABLE'].includes(comp.status)) {
+                                // released above
                             } else if (['RECEIVED', 'STOCKED', 'IN_STOCK', 'CONSUMED', 'Manufactured'].includes(comp.status)) {
                                 if (comp.receivedQty && comp.receivedQty > 0) {
                                     invItem.quantityInStock = Math.max(0, (invItem.quantityInStock || 0) - comp.receivedQty);
