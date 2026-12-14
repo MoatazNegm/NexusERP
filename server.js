@@ -14594,7 +14594,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
             }            case 'record-payment':
                 // R36 batch B2 (ERP-R36-NEGPAY): a payment is a number above 0 for every role (a negative amount took money off the
                 // order and out of Cash / Bank with no void record). A wrong payment is corrected with Void payment, then the right one.
-                { const amtP = (payload && (typeof payload.amount === 'number' || (typeof payload.amount === 'string' && payload.amount.trim() !== ''))) ? Number(payload.amount) : NaN;
+                { const amtP = (payload && (typeof payload.amount === 'number' || typeof payload.amount === 'string')) ? moneyAmountIn(payload.amount) : NaN; // v1.0001341 round 2 (ERP-1341-PAYFORM): text read as on the other money routes ("1e3", "0x10" refused; was Number())
                   if (!Number.isFinite(amtP) || !(amtP > 0)) throw new Error(`Refused: the payment amount must be a number above 0 (got "${payload && payload.amount !== undefined ? String(payload.amount) : ''}"); to correct a payment use Void payment, then record the right payment.`);
                   payload.amount = amtP; }
                 // R34 round 8 (validator 7, defect 5): a cancelled (REJECTED) PO takes no new money: its paid money already moved to the
