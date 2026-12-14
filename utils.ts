@@ -7,6 +7,9 @@ export const getItemEffectiveQty = (item: CustomerOrderItem): number => {
     // second gap fix (sweep): a stored quantity that is an object reads as a missing one (1), so screens that show the quantity never
     // get an object child (it blanked the page); numbers, text and every app-written value read exactly as before
     if (qty !== null && typeof qty === 'object' && !Array.isArray(qty)) return 1;
+    // v1.0001341 (ERP-IT18-ZEROQTY, money): a line altered to 0 units counts 0 (was 1, so the screens kept one unit of revenue, VAT and
+    // receivable); a missing, 0 or unreadable stored quantity without an alteration (older data) still reads 1 as before
+    if (item.alteredQty === 0) return 0;
     return qty || 1;
 };
 

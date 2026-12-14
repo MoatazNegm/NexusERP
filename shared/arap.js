@@ -58,6 +58,7 @@ export const poDocTotals = (comps) => {
 export const taxPctOrDefault = (v, dflt = 14) => (v === undefined || v === null || v === '' || !Number.isFinite(Number(v))) ? dflt : Number(v);
 const effQtyAP = (item) => {
     const qty = (item && item.alteredQty !== undefined && item.alteredQty !== null) ? item.alteredQty : (item && item.quantity);
+    if (item && item.alteredQty === 0) return 0; // v1.0001341 (ERP-IT18-ZEROQTY): a line altered to 0 units counts 0 (was 1); missing / older quantity data as before
     return qty || 1;
 };
 export const orderWhtAmountAP = (order) => {

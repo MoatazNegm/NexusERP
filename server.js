@@ -231,6 +231,10 @@ const FORCE_SCHEMA_MIGRATION = process.env.FORCE_SCHEMA_MIGRATION === 'true';
 
 const getItemEffectiveQty = (item) => {
     const qty = (item && item.alteredQty !== undefined && item.alteredQty !== null) ? item.alteredQty : (item && item.quantity);
+    // v1.0001341 (ERP-IT18-ZEROQTY, money): a line altered to 0 units (alter-line-item-qty accepts 0) counts 0 units; before, `qty || 1`
+    // made it 1 (revenue, receivable, VAT, withholding and the order value kept one unit). A missing, 0 or unreadable stored quantity
+    // without an alteration (older data) still reads 1, exactly as before; shared/arap.js effQtyAP and utils.ts read the same way.
+    if (item && item.alteredQty === 0) return 0;
     return qty || 1;
 };
 
