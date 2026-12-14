@@ -4517,7 +4517,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                   <button
                     onClick={() => { setSettleModal({ contract: bo }); setContractMsg(null); setSettleOrderId(''); }}
                     className="px-2.5 py-1.5 bg-teal-600 hover:bg-teal-700 text-white rounded-lg text-[9px] font-black uppercase flex items-center gap-1 transition-all"
-                    title={language === 'ar' ? 'تسوية = إغلاق العقد الإطاري كاملًا مع كل طلبات السحب (قرار مالي)' : 'Settle = close the whole blanket contract with all its call-offs (finance decision)'}
+                    title={language === 'ar' ? 'تسوية = إغلاق العقد الإطاري كاملًا وتسوية كل طلبات السحب (قرار مالي)' : 'Settle = close the whole blanket contract and settle all its call-offs (finance decision)'}
                   >
                     <i className="fa-solid fa-scale-balanced"></i> {language === 'ar' ? 'تسوية' : 'Settle'}
                   </button>
@@ -10579,7 +10579,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                   value={settleOrderId} onChange={e => setSettleOrderId(e.target.value)}
                 />
                 <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest ml-1">
-                  {language === 'ar' ? 'ذكر طلب التسوية لا يحصر الإجراء فيه: الإجراء يغلق العقد الإطاري كاملًا مع كل طلبات السحب التابعة له، ولا يمكن تعديل كمياتها بعد ذلك.' : 'Naming a settling order does not limit the action: it closes the whole blanket contract with all its call-offs, whose quantities cannot change afterwards.'}
+                  {language === 'ar' ? 'ذكر طلب التسوية لا يحصر الإجراء فيه: الإجراء يغلق العقد الإطاري كاملًا ويسوّي كل طلبات السحب التابعة له (يحتفظ كل طلب سحب بحالته)، ولا يمكن تعديل كمياتها بعد ذلك.' : 'Naming a settling order does not limit the action: it closes the whole blanket contract and settles all its call-offs (each call-off keeps its own status); their quantities cannot change afterwards.'}
                 </p>
                 {/* R38 B11 (row 44): what the close does with the money, before the finance user confirms (R27 / R30) */}
                 <p data-testid="settle-money-note" className="text-[10px] font-bold text-slate-500 ml-1 mt-2">
