@@ -1,0 +1,310 @@
+[
+ {
+  "step_number": "1",
+  "description": "[FB4100 section A: Order details PDF prints the lowered quantity and the line price (ERP-PDF-ALTQTY)] Data: scripts/fb4100/seed.py on a private copy (Turso off, mail off, no outside network), users adm1 (admin), fin1 (finance), mgt1 (management), om1 (order management). Each section starts from fresh data. As adm1 open the order PO-PDF-1 from the dashboard list and press Export Order PDF. Read line \"Lowered pump\" (quantity 10 lowered to 6, price 250).",
+  "success_symptom": "The PDF line reads qty 6 price 250.",
+  "points": 1,
+  "record": "status"
+ },
+ {
+  "step_number": "2",
+  "description": "[FB4101 section A: Order details PDF prints the lowered quantity and the line price (ERP-PDF-ALTQTY)] Data: scripts/fb4100/seed.py on a private copy (Turso off, mail off, no outside network), users adm1 (admin), fin1 (finance), mgt1 (management), om1 (order management). Each section starts from fresh data. Same PDF, line \"Lowered cable\" (100 lowered to 40, price 7.25).",
+  "success_symptom": "qty 40 price 7.25.",
+  "points": 1,
+  "record": "status"
+ },
+ {
+  "step_number": "3",
+  "description": "[FB4102 section A: Order details PDF prints the lowered quantity and the line price (ERP-PDF-ALTQTY)] Data: scripts/fb4100/seed.py on a private copy (Turso off, mail off, no outside network), users adm1 (admin), fin1 (finance), mgt1 (management), om1 (order management). Each section starts from fresh data. Same PDF, line \"Plain valve\" (not lowered, price 1234.5).",
+  "success_symptom": "qty 3 price 1,234.5.",
+  "points": 1,
+  "record": "status"
+ },
+ {
+  "step_number": "4",
+  "description": "[FB4103 section A: Order details PDF prints the lowered quantity and the line price (ERP-PDF-ALTQTY)] Data: scripts/fb4100/seed.py on a private copy (Turso off, mail off, no outside network), users adm1 (admin), fin1 (finance), mgt1 (management), om1 (order management). Each section starts from fresh data. Compare every PDF line with the line in the order window.",
+  "success_symptom": "Same quantity and price on each of the three lines.",
+  "points": 1,
+  "record": "status"
+ },
+ {
+  "step_number": "5",
+  "description": "[FB4104 section A: Order details PDF prints the lowered quantity and the line price (ERP-PDF-ALTQTY)] Data: scripts/fb4100/seed.py on a private copy (Turso off, mail off, no outside network), users adm1 (admin), fin1 (finance), mgt1 (management), om1 (order management). Each section starts from fresh data. Same PDF, header and History.",
+  "success_symptom": "Order, PO reference, Customer, Status, Line items and History are present as before.",
+  "points": 1,
+  "record": "status"
+ },
+ {
+  "step_number": "6",
+  "description": "[FB4105 section A: Order details PDF prints the lowered quantity and the line price (ERP-PDF-ALTQTY)] Data: scripts/fb4100/seed.py on a private copy (Turso off, mail off, no outside network), users adm1 (admin), fin1 (finance), mgt1 (management), om1 (order management). Each section starts from fresh data. As mgt1 export the same order.",
+  "success_symptom": "The same three line texts as for adm1.",
+  "points": 1,
+  "record": "status"
+ },
+ {
+  "step_number": "7",
+  "description": "[FB4110 section B: Purchase history tags CANCELLED only while the part still waits (ERP-HIST-CANCEL-LABEL)] Data: scripts/fb4100/seed.py on a private copy (Turso off, mail off, no outside network), users adm1 (admin), fin1 (finance), mgt1 (management), om1 (order management). Each section starts from fresh data. As adm1 open Procurement > History. Part CN-h1 (cancelled once, now re-awarded and received, status RESERVED).",
+  "success_symptom": "Tag is the present status (reserved), not CANCELLED.",
+  "points": 1,
+  "record": "status"
+ },
+ {
+  "step_number": "8",
+  "description": "[FB4111 section B: Purchase history tags CANCELLED only while the part still waits (ERP-HIST-CANCEL-LABEL)] Data: scripts/fb4100/seed.py on a private copy (Turso off, mail off, no outside network), users adm1 (admin), fin1 (finance), mgt1 (management), om1 (order management). Each section starts from fresh data. Part CN-h2 (cancelled once, ordered again).",
+  "success_symptom": "Not tagged CANCELLED.",
+  "points": 1,
+  "record": "status"
+ },
+ {
+  "step_number": "9",
+  "description": "[FB4112 section B: Purchase history tags CANCELLED only while the part still waits (ERP-HIST-CANCEL-LABEL)] Data: scripts/fb4100/seed.py on a private copy (Turso off, mail off, no outside network), users adm1 (admin), fin1 (finance), mgt1 (management), om1 (order management). Each section starts from fresh data. Part CN-h3 (PO cancelled, still PENDING_OFFER).",
+  "success_symptom": "Tagged CANCELLED.",
+  "points": 1,
+  "record": "status"
+ },
+ {
+  "step_number": "10",
+  "description": "[FB4113 section B: Purchase history tags CANCELLED only while the part still waits (ERP-HIST-CANCEL-LABEL)] Data: scripts/fb4100/seed.py on a private copy (Turso off, mail off, no outside network), users adm1 (admin), fin1 (finance), mgt1 (management), om1 (order management). Each section starts from fresh data. Part CN-h4 (older record: cancellation reason only, PENDING_OFFER).",
+  "success_symptom": "Tagged CANCELLED.",
+  "points": 1,
+  "record": "status"
+ },
+ {
+  "step_number": "11",
+  "description": "[FB4114 section B: Purchase history tags CANCELLED only while the part still waits (ERP-HIST-CANCEL-LABEL)] Data: scripts/fb4100/seed.py on a private copy (Turso off, mail off, no outside network), users adm1 (admin), fin1 (finance), mgt1 (management), om1 (order management). Each section starts from fresh data. Parts CN-h5 (re-tendered, RFP_SENT) and CN-h6 (re-awarded, AWARDED) after a cancel.",
+  "success_symptom": "Each shows its present status, not CANCELLED.",
+  "points": 1,
+  "record": "status"
+ },
+ {
+  "step_number": "12",
+  "description": "[FB4115 section B: Purchase history tags CANCELLED only while the part still waits (ERP-HIST-CANCEL-LABEL)] Data: scripts/fb4100/seed.py on a private copy (Turso off, mail off, no outside network), users adm1 (admin), fin1 (finance), mgt1 (management), om1 (order management). Each section starts from fresh data. Parts CN-h7 (cancelled with its order, status CANCELLED) and CN-h8 (never cancelled, RESERVED).",
+  "success_symptom": "h7 CANCELLED, h8 reserved.",
+  "points": 1,
+  "record": "status"
+ },
+ {
+  "step_number": "13",
+  "description": "[FB4116 section B: Purchase history tags CANCELLED only while the part still waits (ERP-HIST-CANCEL-LABEL)] Data: scripts/fb4100/seed.py on a private copy (Turso off, mail off, no outside network), users adm1 (admin), fin1 (finance), mgt1 (management), om1 (order management). Each section starts from fresh data. By API as adm1 on order ORD-LIVE: award-tender-batch for part h9 (PENDING_OFFER after a cancel), then issue-po-batch PO-NEW-9; reload History.",
+  "success_symptom": "h9 is ORDERED and tagged with the PO status, not CANCELLED.",
+  "points": 1,
+  "record": "status"
+ },
+ {
+  "step_number": "14",
+  "description": "[FB4120 section C: Finance billing list does not scroll the page sideways on a phone (ERP-FIN-BILL-375-SCROLL)] Data: scripts/fb4100/seed.py on a private copy (Turso off, mail off, no outside network), users adm1 (admin), fin1 (finance), mgt1 (management), om1 (order management). Each section starts from fresh data. As fin1 at 375 px width open Finance Operations > Orders.",
+  "success_symptom": "Page width equals the screen width (no sideways page scroll). The order table itself still scrolls inside its box.",
+  "points": 1,
+  "record": "status"
+ },
+ {
+  "step_number": "15",
+  "description": "[FB4121 section C: Finance billing list does not scroll the page sideways on a phone (ERP-FIN-BILL-375-SCROLL)] Data: scripts/fb4100/seed.py on a private copy (Turso off, mail off, no outside network), users adm1 (admin), fin1 (finance), mgt1 (management), om1 (order management). Each section starts from fresh data. Press Expand All.",
+  "success_symptom": "Still no sideways page scroll.",
+  "points": 1,
+  "record": "status"
+ },
+ {
+  "step_number": "16",
+  "description": "[FB4122 section C: Finance billing list does not scroll the page sideways on a phone (ERP-FIN-BILL-375-SCROLL)] Data: scripts/fb4100/seed.py on a private copy (Turso off, mail off, no outside network), users adm1 (admin), fin1 (finance), mgt1 (management), om1 (order management). Each section starts from fresh data. Choose the Fulfilled filter.",
+  "success_symptom": "Still no sideways page scroll.",
+  "points": 1,
+  "record": "status"
+ },
+ {
+  "step_number": "17",
+  "description": "[FB4123 section C: Finance billing list does not scroll the page sideways on a phone (ERP-FIN-BILL-375-SCROLL)] Data: scripts/fb4100/seed.py on a private copy (Turso off, mail off, no outside network), users adm1 (admin), fin1 (finance), mgt1 (management), om1 (order management). Each section starts from fresh data. Back to Active; read the summary header.",
+  "success_symptom": "Title, Active and Fulfilled buttons and the order count are all shown.",
+  "points": 1,
+  "record": "status"
+ },
+ {
+  "step_number": "18",
+  "description": "[FB4124 section C: Finance billing list does not scroll the page sideways on a phone (ERP-FIN-BILL-375-SCROLL)] Data: scripts/fb4100/seed.py on a private copy (Turso off, mail off, no outside network), users adm1 (admin), fin1 (finance), mgt1 (management), om1 (order management). Each section starts from fresh data. Switch Finance to Arabic at 375 px.",
+  "success_symptom": "No sideways page scroll.",
+  "points": 1,
+  "record": "status"
+ },
+ {
+  "step_number": "19",
+  "description": "[FB4125 section C: Finance billing list does not scroll the page sideways on a phone (ERP-FIN-BILL-375-SCROLL)] Data: scripts/fb4100/seed.py on a private copy (Turso off, mail off, no outside network), users adm1 (admin), fin1 (finance), mgt1 (management), om1 (order management). Each section starts from fresh data. At 1366 px width.",
+  "success_symptom": "The header is on one line as before; no page scroll.",
+  "points": 1,
+  "record": "status"
+ },
+ {
+  "step_number": "20",
+  "description": "[FB4130 section D: Hard delete refusal names the admin only (ERP-HARDDEL-MSG)] Data: scripts/fb4100/seed.py on a private copy (Turso off, mail off, no outside network), users adm1 (admin), fin1 (finance), mgt1 (management), om1 (order management). Each section starts from fresh data. As fin1 send hard-delete-order for ORD-BILL2.",
+  "success_symptom": "403 \"Unauthorized: Only an admin can hard delete an order\".",
+  "points": 1,
+  "record": "status"
+ },
+ {
+  "step_number": "21",
+  "description": "[FB4131 section D: Hard delete refusal names the admin only (ERP-HARDDEL-MSG)] Data: scripts/fb4100/seed.py on a private copy (Turso off, mail off, no outside network), users adm1 (admin), fin1 (finance), mgt1 (management), om1 (order management). Each section starts from fresh data. Read errorAr of the same answer.",
+  "success_symptom": "Arabic text naming the admin only (no management).",
+  "points": 1,
+  "record": "status"
+ },
+ {
+  "step_number": "22",
+  "description": "[FB4132 section D: Hard delete refusal names the admin only (ERP-HARDDEL-MSG)] Data: scripts/fb4100/seed.py on a private copy (Turso off, mail off, no outside network), users adm1 (admin), fin1 (finance), mgt1 (management), om1 (order management). Each section starts from fresh data. As om1 send the same.",
+  "success_symptom": "403 with the same English text.",
+  "points": 1,
+  "record": "status"
+ },
+ {
+  "step_number": "23",
+  "description": "[FB4133 section D: Hard delete refusal names the admin only (ERP-HARDDEL-MSG)] Data: scripts/fb4100/seed.py on a private copy (Turso off, mail off, no outside network), users adm1 (admin), fin1 (finance), mgt1 (management), om1 (order management). Each section starts from fresh data. As mgt1 send the same.",
+  "success_symptom": "403 \"Refused: only an admin can hard delete an order.\" (unchanged).",
+  "points": 1,
+  "record": "status"
+ },
+ {
+  "step_number": "24",
+  "description": "[FB4134 section D: Hard delete refusal names the admin only (ERP-HARDDEL-MSG)] Data: scripts/fb4100/seed.py on a private copy (Turso off, mail off, no outside network), users adm1 (admin), fin1 (finance), mgt1 (management), om1 (order management). Each section starts from fresh data. Read the stored orders.",
+  "success_symptom": "ORD-BILL2 is still there.",
+  "points": 1,
+  "record": "status"
+ },
+ {
+  "step_number": "25",
+  "description": "[FB4135 section D: Hard delete refusal names the admin only (ERP-HARDDEL-MSG)] Data: scripts/fb4100/seed.py on a private copy (Turso off, mail off, no outside network), users adm1 (admin), fin1 (finance), mgt1 (management), om1 (order management). Each section starts from fresh data. As adm1 send the same.",
+  "success_symptom": "200 and the order is gone.",
+  "points": 1,
+  "record": "status"
+ },
+ {
+  "step_number": "26",
+  "description": "[FB4140 section E: Blanket close wording matches what the close does (ERP-BLANKET-CLOSE-MSG)] Data: scripts/fb4100/seed.py on a private copy (Turso off, mail off, no outside network), users adm1 (admin), fin1 (finance), mgt1 (management), om1 (order management). Each section starts from fresh data. As fin1 send settle-blanket-order for ORD-BLK.",
+  "success_symptom": "Refused; the text names close-blanket-order, the customer general wallet and Accounts Receivable.",
+  "points": 1,
+  "record": "status"
+ },
+ {
+  "step_number": "27",
+  "description": "[FB4141 section E: Blanket close wording matches what the close does (ERP-BLANKET-CLOSE-MSG)] Data: scripts/fb4100/seed.py on a private copy (Turso off, mail off, no outside network), users adm1 (admin), fin1 (finance), mgt1 (management), om1 (order management). Each section starts from fresh data. Read the same text.",
+  "success_symptom": "It says the close settles all its call-offs and each call-off keeps its own status.",
+  "points": 1,
+  "record": "status"
+ },
+ {
+  "step_number": "28",
+  "description": "[FB4142 section E: Blanket close wording matches what the close does (ERP-BLANKET-CLOSE-MSG)] Data: scripts/fb4100/seed.py on a private copy (Turso off, mail off, no outside network), users adm1 (admin), fin1 (finance), mgt1 (management), om1 (order management). Each section starts from fresh data. Finance Operations > Blanket Contracts > Settle (English).",
+  "success_symptom": "The window note says the same.",
+  "points": 1,
+  "record": "status"
+ },
+ {
+  "step_number": "29",
+  "description": "[FB4143 section E: Blanket close wording matches what the close does (ERP-BLANKET-CLOSE-MSG)] Data: scripts/fb4100/seed.py on a private copy (Turso off, mail off, no outside network), users adm1 (admin), fin1 (finance), mgt1 (management), om1 (order management). Each section starts from fresh data. The same window in Arabic.",
+  "success_symptom": "The Arabic note says the call-offs are settled and keep their status.",
+  "points": 1,
+  "record": "status"
+ },
+ {
+  "step_number": "30",
+  "description": "[FB4144 section E: Blanket close wording matches what the close does (ERP-BLANKET-CLOSE-MSG)] Data: scripts/fb4100/seed.py on a private copy (Turso off, mail off, no outside network), users adm1 (admin), fin1 (finance), mgt1 (management), om1 (order management). Each section starts from fresh data. As fin1 send close-blanket-order for ORD-BLK.",
+  "success_symptom": "ORD-BLK is FULFILLED and contractClosed.",
+  "points": 1,
+  "record": "status"
+ },
+ {
+  "step_number": "31",
+  "description": "[FB4145 section E: Blanket close wording matches what the close does (ERP-BLANKET-CLOSE-MSG)] Data: scripts/fb4100/seed.py on a private copy (Turso off, mail off, no outside network), users adm1 (admin), fin1 (finance), mgt1 (management), om1 (order management). Each section starts from fresh data. Read the call-off ORD-CALL.",
+  "success_symptom": "It keeps its status WAITING_GOVE.",
+  "points": 1,
+  "record": "status"
+ },
+ {
+  "step_number": "32",
+  "description": "[FB4150 section F: Supplier ledger QTY prints the number the totals use (ERP-FIFO-QTYTEXT)] Data: scripts/fb4100/seed.py on a private copy (Turso off, mail off, no outside network), users adm1 (admin), fin1 (finance), mgt1 (management), om1 (order management). Each section starts from fresh data. As fin1 open Suppliers AP & Reporting > Supplier Accounts & Ledgers > Beta Metals Statement; row PF1 (quantity 12).",
+  "success_symptom": "QTY 12, total 1,368.",
+  "points": 1,
+  "record": "status"
+ },
+ {
+  "step_number": "33",
+  "description": "[FB4151 section F: Supplier ledger QTY prints the number the totals use (ERP-FIFO-QTYTEXT)] Data: scripts/fb4100/seed.py on a private copy (Turso off, mail off, no outside network), users adm1 (admin), fin1 (finance), mgt1 (management), om1 (order management). Each section starts from fresh data. Row PF2 (stored text \" 007 \").",
+  "success_symptom": "QTY 7, total 798.",
+  "points": 1,
+  "record": "status"
+ },
+ {
+  "step_number": "34",
+  "description": "[FB4152 section F: Supplier ledger QTY prints the number the totals use (ERP-FIFO-QTYTEXT)] Data: scripts/fb4100/seed.py on a private copy (Turso off, mail off, no outside network), users adm1 (admin), fin1 (finance), mgt1 (management), om1 (order management). Each section starts from fresh data. Row PF3 (stored text \"1,000\").",
+  "success_symptom": "QTY 0 (with the mark), total 0.",
+  "points": 1,
+  "record": "status"
+ },
+ {
+  "step_number": "35",
+  "description": "[FB4153 section F: Supplier ledger QTY prints the number the totals use (ERP-FIFO-QTYTEXT)] Data: scripts/fb4100/seed.py on a private copy (Turso off, mail off, no outside network), users adm1 (admin), fin1 (finance), mgt1 (management), om1 (order management). Each section starts from fresh data. Row PF4 (stored text \"twelve\").",
+  "success_symptom": "QTY 0 (with the mark), total 0.",
+  "points": 1,
+  "record": "status"
+ },
+ {
+  "step_number": "36",
+  "description": "[FB4154 section F: Supplier ledger QTY prints the number the totals use (ERP-FIFO-QTYTEXT)] Data: scripts/fb4100/seed.py on a private copy (Turso off, mail off, no outside network), users adm1 (admin), fin1 (finance), mgt1 (management), om1 (order management). Each section starts from fresh data. Press the QTY column header.",
+  "success_symptom": "Rows are ordered by the shown numbers.",
+  "points": 1,
+  "record": "status"
+ },
+ {
+  "step_number": "37",
+  "description": "[FB4155 section F: Supplier ledger QTY prints the number the totals use (ERP-FIFO-QTYTEXT)] Data: scripts/fb4100/seed.py on a private copy (Turso off, mail off, no outside network), users adm1 (admin), fin1 (finance), mgt1 (management), om1 (order management). Each section starts from fresh data. Read the stored parts.",
+  "success_symptom": "Quantities are stored as before (12, \" 007 \", \"1,000\", \"twelve\").",
+  "points": 1,
+  "record": "status"
+ },
+ {
+  "step_number": "38",
+  "description": "[FB4160 section G: Unreadable stored figures have a sign on screen (ERP-UNREADABLE-MARK)] Data: scripts/fb4100/seed.py on a private copy (Turso off, mail off, no outside network), users adm1 (admin), fin1 (finance), mgt1 (management), om1 (order management). Each section starts from fresh data. As adm1 read the dashboard (data holds price \"1,000\", unit cost \"abc\", part quantities \"1,000\" and \"twelve\", a supplier payment \"2,500\").",
+  "success_symptom": "A notice lists the order line and part figures; no payment amount.",
+  "points": 1,
+  "record": "status"
+ },
+ {
+  "step_number": "39",
+  "description": "[FB4161 section G: Unreadable stored figures have a sign on screen (ERP-UNREADABLE-MARK)] Data: scripts/fb4100/seed.py on a private copy (Turso off, mail off, no outside network), users adm1 (admin), fin1 (finance), mgt1 (management), om1 (order management). Each section starts from fresh data. Open order PO-BAD-1.",
+  "success_symptom": "The window notice lists only that order's two figures.",
+  "points": 1,
+  "record": "status"
+ },
+ {
+  "step_number": "40",
+  "description": "[FB4162 section G: Unreadable stored figures have a sign on screen (ERP-UNREADABLE-MARK)] Data: scripts/fb4100/seed.py on a private copy (Turso off, mail off, no outside network), users adm1 (admin), fin1 (finance), mgt1 (management), om1 (order management). Each section starts from fresh data. As fin1 open Finance Operations.",
+  "success_symptom": "The notice lists the part quantities and the supplier payment amount.",
+  "points": 1,
+  "record": "status"
+ },
+ {
+  "step_number": "41",
+  "description": "[FB4163 section G: Unreadable stored figures have a sign on screen (ERP-UNREADABLE-MARK)] Data: scripts/fb4100/seed.py on a private copy (Turso off, mail off, no outside network), users adm1 (admin), fin1 (finance), mgt1 (management), om1 (order management). Each section starts from fresh data. In the Beta Metals ledger, look at the QTY cells.",
+  "success_symptom": "PF3 and PF4 carry a mark whose hover text shows the stored value; PF1 and PF2 do not.",
+  "points": 1,
+  "record": "status"
+ },
+ {
+  "step_number": "42",
+  "description": "[FB4164 section G: Unreadable stored figures have a sign on screen (ERP-UNREADABLE-MARK)] Data: scripts/fb4100/seed.py on a private copy (Turso off, mail off, no outside network), users adm1 (admin), fin1 (finance), mgt1 (management), om1 (order management). Each section starts from fresh data. Switch Finance to Arabic.",
+  "success_symptom": "The notice is in Arabic.",
+  "points": 1,
+  "record": "status"
+ },
+ {
+  "step_number": "43",
+  "description": "[FB4165 section G: Unreadable stored figures have a sign on screen (ERP-UNREADABLE-MARK)] Data: scripts/fb4100/seed.py on a private copy (Turso off, mail off, no outside network), users adm1 (admin), fin1 (finance), mgt1 (management), om1 (order management). Each section starts from fresh data. Read the stored line and part.",
+  "success_symptom": "Price and unit cost are stored as before.",
+  "points": 1,
+  "record": "status"
+ },
+ {
+  "step_number": "44",
+  "description": "[FB4166 section G: Unreadable stored figures have a sign on screen (ERP-UNREADABLE-MARK)] Data: scripts/fb4100/seed.py on a private copy (Turso off, mail off, no outside network), users adm1 (admin), fin1 (finance), mgt1 (management), om1 (order management). Each section starts from fresh data. Clean data variant (seed.py <dir> clean: numeric text, empty, null and missing figures only): dashboard, order details, Finance, ledger.",
+  "success_symptom": "No notice and no mark anywhere.",
+  "points": 1,
+  "record": "status"
+ }
+]
