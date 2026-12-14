@@ -3,7 +3,7 @@
 // may cancel the order: the reject-order roles below, plus admin and management (who may do every gated order action).
 import { blanketRootOf } from './orderMoney.js';
 import { isSupplierPoPartAP } from './arap.js'; // v1.0001334 round 4 (C-NEW-2): the consumed PO part test is the AP's own test
-import { isTakenFromStockEntry } from './allocHeld.js'; // v1.0001334 round 4 (C-NEW-2): the PO lot of a released part
+import { isTakenFromStockEntry, isOlderUsedUpShape, isOlderUsedUpStockPart, ownRowAllocIndex } from './allocHeld.js'; // v1.0001334 round 4 (C-NEW-2): the PO lot of a released part
 export const ORDER_CANCEL_ROLES = ['order_management', 'planning', 'sales', 'finance'];
 export const ROLLBACK_TO_LOGGED_DENIED = 'no permission to roll the order back to Logged; only the roles that may cancel the order may do it (order management, planning, sales, finance, management, admin)';
 export const canCancelOrder = (roles) => {
@@ -71,7 +71,10 @@ export const issuedPoPartsOf = (order, orders) => {
             // still locks it (documented in DEVELOPMENT.md; screens unchanged in this round).
             if (c.allocatedFromStockOrderId && isRealStockAllocation(order, c, orders)) return;
             const st = canonStatus(c.status);
-            if (PRE_PO_STATUSES.includes(st)) return;
+            // v1.0001341 round 3 (ERP-1341-R3, money, older data): an older used-up stock part (shared/allocHeld.js isOlderUsedUpStockPart:
+            // NEW / PENDING_OFFER with quantity 0 as v1.0001340 left it, used units recorded) is the delivered DEPLETED part it is, so it
+            // locks like one (before, a rollback of its stock order to Logged dropped it and released its supplier payment)
+            if (PRE_PO_STATUSES.includes(st) && !(Array.isArray(orders) && isOlderUsedUpShape(order, c) && isOlderUsedUpStockPart(ownRowAllocIndex(orders), order, c))) return;
             if (st === 'RUNNING_OUTSOURCING_CONTRACT' && !c.poNumber) return;
             out.push(c);
         });

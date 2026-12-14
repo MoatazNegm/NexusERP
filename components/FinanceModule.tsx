@@ -4,14 +4,14 @@ import { dataService } from '../services/dataService';
 import { CustomerOrder, Customer, Supplier, OrderStatus, AppConfig, User, getItemEffectiveStatus, CustomerOrderItem, ManufacturingComponent, CostSheetRecord } from '../types';
 import { getItemEffectiveQty, getOrderConversionRate, getOrderCurrency, getStatusLimitHours, getTechReviewStartTime, getOrderPoType, getPoTypeConfig, safeHtml2Canvas, getOrderHoldInfo, einvoiceHref, plainText, objList, orderView, lowerText, asList, isObj, numOf } from '../utils';
 import { isMarginBreach } from '../shared/margin';
-import { isTakenFromStockEntry, ownRowAllocIndex, heldAwayQty, poReleasedQty } from '../shared/allocHeld'; // ERP-ALLOC-DUPBLOCK; poReleasedQty: v1.0001334 round 2 (M1)
+import { isTakenFromStockEntry, ownRowAllocIndex, heldAwayQty, poReleasedQty, partStatusAP } from '../shared/allocHeld'; // ERP-ALLOC-DUPBLOCK; poReleasedQty: v1.0001334 round 2 (M1)
 // v1.0001334 round 2 (ERP-MFG-RELEASE-PO-AP-DROP, M1, money): the units of a part that the order's cost and supplier AP count. A part bought
 // on a supplier PO whose unused units production released to free stock keeps the whole PO (quantity + poReleasedQty), the same
 // quantity as /api/v1/ap, the supplier ledger and statement (shared/arap.js) and the report cost (costBasisQty, ruling R31); every other
 // part (own stock, entries taken from stock, parts never released) reads quantity exactly as before.
 const costQtyOf = (c: any) => numOf(c && c.quantity) + poReleasedQty(c);
 import { computeCashBank, directPaymentIds, isDirectRecord } from '../shared/cashBank';
-import { computeReceivables, computePayables, orderPaidInAP, orderPaidInLE, orderWhtAmountAP, orderFxAP, keptDeliveredPoCostByOrder, compTaxPctAP, taxPctLabel } from '../shared/arap';
+import { computeReceivables, computePayables, orderPaidInAP, orderPaidInLE, orderWhtAmountAP, orderFxAP, keptDeliveredPoCostByOrder, compTaxPctAP, taxPctLabel, supplierAllocViewAP, viewAllocationsOfAP } from '../shared/arap';
 import { countsAsReportCost } from '../shared/reportCost'; // ERP-FIN-AWARD-AP (v1.0001330): ruling 6, a part not bought is no cost
 import { paymentLE, orderPaymentsLE, isRealizedSale, ownLinesAreSales, isInternalStockOrder, isRenamedStockOrder } from '../shared/orderMoney';
 import { STATUS_CONFIG, getDynamicOrderStatusStyle } from '../constants';
@@ -975,7 +975,8 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
     const totalSupplierAP = apAll.total;
     // supplier general wallets = unallocated supplier advances (payments naming no PO, excess, opening advances; refunds lower them)
     const legacySupplierOpenings = entries.filter(e => e.type === 'OPENING' && String(e.accountKey || '').startsWith('SUP_GEN:') && !e.supplierPaymentId).reduce((s, e) => s + (Number(e.amount) || 0), 0);
-    const supplierWallets = (supplierPayments || []).reduce((s: number, p: any) => s + (Number(p.unallocatedAdvance) || 0), 0) + legacySupplierOpenings;
+    // v1.0001341 round 2 (ERP-1341-F1): + supplier money beyond what its PO owes (shared/arap.js supplierAllocViewAP), as Account Status shows it
+    const supplierWallets = (supplierPayments || []).reduce((s: number, p: any) => s + (Number(p.unallocatedAdvance) || 0), 0) + legacySupplierOpenings + (Number((apAll as any).stockPoExcess?.total) || 0);
 
     // Total Supplier Committed Gross Cost across all orders (display only)
     let totalSupplierCommitted = 0;
@@ -2883,7 +2884,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
       ((o as any).keptSupplierPos || []).forEach((c: any) => { if (isKeptPo(c)) parts.push(c); });
       parts.forEach(c => {
         if (!c.supplierId && !c.supplierName) return;
-        if (NOT_ISSUED_PO_STATUSES.includes(c.status)) return;
+        if (NOT_ISSUED_PO_STATUSES.includes(partStatusAP(allocOwnRows, o, c))) return; // v1.0001341 round 3 (ERP-1341-R3): an older used-up stock part reads DEPLETED
         if (isTakenFromStockEntry(c)) return; // ERP-ALLOC-DUPBLOCK: counted on its stock part (heldAwayQty), as in the PO view
         const sKey = lowerText(c.supplierId) || lowerText(c.supplierName) || 'unknown';
         if (!compBySupplier[sKey]) {
@@ -2948,6 +2949,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
 
   // Master aggregation of Supplier Purchase Orders across all active customer orders
   const supplierPOsList = useMemo(() => {
+    const allocView = supplierAllocViewAP((orders || []) as any[], (supplierPayments || []) as any[]); // v1.0001341 round 2 (ERP-1341-F1)
     const posMap = new Map<string, {
       id: string;
       orderId: string;
@@ -2989,7 +2991,8 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
       lineGroups.forEach(({ it, comps }) => {
         comps.forEach((c: any) => {
           if (!c.supplierId && !c.supplierName) return;
-          if (['CANCELLED', 'NEW', 'PENDING_OFFER', 'RFP_SENT', 'AWARDED'].includes(c.status)) return;
+          const rowStatus = partStatusAP(allocOwnRows, o, c); // v1.0001341 round 3 (ERP-1341-R3): an older used-up stock part reads DEPLETED (filter and row)
+          if (['CANCELLED', 'NEW', 'PENDING_OFFER', 'RFP_SENT', 'AWARDED'].includes(rowStatus)) return;
           // ERP-ALLOC-DUPBLOCK: goods allocated out of RECEIVED stock are no purchase of this order (the server AP, supplier ledger and
           // supplier payments never count them); the PO stays with the stock part, which counts them through heldAwayQty below
           if (isTakenFromStockEntry(c)) return;
@@ -3051,6 +3054,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
           if (kept && c.keptOnPoRevert) po.isKeptRevert = true;
           po.components.push({
             ...c,
+            ...(rowStatus !== c.status ? { status: rowStatus } : {}),
             parentItemDesc: itemDesc,
             netCost: net,
             taxRate,
@@ -3085,7 +3089,9 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
       }
 
       // 2. Payments & Allocations
-      const compIds = new Set(po.components.map(c => c.id));
+      // v1.0001341 round 2 (ERP-1341-F1): the payments' allocations as they count (shared/arap.js supplierAllocViewAP, as the AP and the
+      // supplier ledger read them: money on an entry taken from stock counts on its stock part, a paid stock PO covers its in-transit entries)
+      const compIds = new Set(po.components.map(c => String(c.id)));
       let paid = 0;
       const matchedPayments: any[] = [];
 
@@ -3094,8 +3100,9 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
         if (!matchesSupplier) return;
 
         let allocSum = 0;
-        (sp.allocations || []).forEach(a => {
-          if (compIds.has(a.componentId)) {
+        const spAllocs = viewAllocationsOfAP(allocView, sp);
+        spAllocs.forEach((a: any) => {
+          if (compIds.has(String(a.componentId))) {
             allocSum += numOf(a.amount); // odd-tax fix: added as a number, never joined as text
           }
         });
@@ -3104,7 +3111,8 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
           paid += allocSum;
           matchedPayments.push({
             ...sp,
-            allocatedToThisPo: allocSum
+            allocatedToThisPo: allocSum,
+            viewAllocations: spAllocs
           });
         } else if ((!sp.allocations || sp.allocations.length === 0) && sp.orderId === po.orderId && (sp.poNumber === po.poNumber || po.poNumber === 'N/A')) {
           paid += numOf(sp.amount); // odd-tax fix
@@ -3128,8 +3136,8 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
       po.components.forEach((c: any) => {
         let compPaid = 0;
         (matchedPayments || []).forEach(sp => {
-          (sp.allocations || []).forEach((a: any) => {
-            if (a.componentId === c.id) compPaid += numOf(a.amount); // odd-tax fix
+          (sp.viewAllocations || sp.allocations || []).forEach((a: any) => { // v1.0001341 round 2: as they count
+            if (String(a.componentId) === String(c.id)) compPaid += numOf(a.amount); // odd-tax fix
           });
         });
         if (compPaid === 0 && po.components.length === 1) {

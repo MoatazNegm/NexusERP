@@ -11,17 +11,47 @@
 // heldAwayQty = what the stock part still holds of its PO besides its quantity: allocatedQty less the units that entries of
 // not-cancelled orders count as their own PO rows (in transit), never below 0. A part with no allocatedQty gives 0, so every
 // figure of a part that was never allocated reads exactly as before.
+import { isInternalStockOrder } from './orderMoney.js'; // v1.0001341 round 3 (ERP-1341-R3): the stock order test of the older used-up part
+
 const isObj = (c) => c != null && typeof c === 'object' && !Array.isArray(c);
 const num = (v) => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
 const NOT_COMMITTED = ['CANCELLED', 'NEW', 'PENDING_OFFER', 'RFP_SENT', 'AWARDED'];
 
 // entry made by an allocation from RECEIVED stock: the target order holds goods out of stock, not a supplier PO of its own
-export const isTakenFromStockEntry = (c) => isObj(c) && Boolean(c.allocatedFromStockOrderId) && c.source === 'STOCK';
+// v1.0001341 (ERP-ALLOC-G1, money): it stays so when production uses it up. Consumption turns its source to CONSUMED and it keeps the
+// stock part's PO number, so up to v1.0001340 it then read as an in-transit entry with its own PO row: the AP, the supplier ledger and
+// statement counted its units on the target order AND on the stock part (allocatedQty), and the supplier payment PO list moved them off
+// the stock part (a payment of the whole stock PO then left them owed). Now a CONSUMED entry is still taken from stock when the
+// allocation said so (server-written mark stockAllocMark.fromStock, kept by the server on every write like the rest of the mark), and,
+// for an entry made before that mark (older data, never rewritten), when it has no receipt of its own (an in-transit entry gets its own
+// receipt before its goods reach the company; goods taken from received stock never get one).
+const STOCK_ALLOC_MARK = 'stockAllocMark'; // = ALLOC_MARK_F in server.js
+const fromStockMarkOf = (c) => (isObj(c[STOCK_ALLOC_MARK]) && typeof c[STOCK_ALLOC_MARK].fromStock === 'boolean') ? c[STOCK_ALLOC_MARK].fromStock : null;
+export const isTakenFromStockEntry = (c) => {
+    if (!isObj(c) || !c.allocatedFromStockOrderId) return false;
+    if (c.source === 'STOCK') return true;
+    if (c.source !== 'CONSUMED') return false;
+    const m = fromStockMarkOf(c);
+    return m !== null ? m : !(num(c.receivedQty) > 0);
+};
 
 // allocation entry a supplier PO row counts on its own (in transit), same filter as the server AP rows
 const countsAsOwnPoRow = (c) => isObj(c) && Boolean(c.allocatedFromStockOrderId) && Boolean(c.allocatedFromStockCompId) &&
-    (c.source === 'PROCUREMENT' || (c.source === 'CONSUMED' && c.poNumber)) &&
+    (c.source === 'PROCUREMENT' || (c.source === 'CONSUMED' && c.poNumber)) && !isTakenFromStockEntry(c) &&
     !NOT_COMMITTED.includes(String(c.status || '').toUpperCase());
+export const isOwnPoRowEntry = countsAsOwnPoRow; // v1.0001341: read by shared/arap.js supplierAllocViewAP
+// v1.0001341 round 2 (ERP-1341-F2): ids of the in-transit entries a cancel kept as delivered POs and holds off their stock part
+// (server.js holdKeptAllocEntriesOnCancel, order record allocHeldOnCancel; net units above 0). Such an entry stays its own PO row on the
+// cancelled (or reopened: keptSupplierPos) order.
+const ALLOC_HELD_CANCEL = 'allocHeldOnCancel'; // = ALLOC_HELD_CANCEL_F in server.js
+export const heldOnCancelIds = (order) => {
+    const net = new Map();
+    (isObj(order) && Array.isArray(order[ALLOC_HELD_CANCEL]) ? order[ALLOC_HELD_CANCEL] : []).forEach(r => {
+        if (!isObj(r) || r.entryId === undefined || r.entryId === null || r.entryId === '') return;
+        const k = String(r.entryId); net.set(k, Number(((net.get(k) || 0) + num(r.qty)).toFixed(3)));
+    });
+    return new Set(Array.from(net.entries()).filter(([, q]) => q > 0).map(([k]) => k));
+};
 
 // v1.0001334 (ERP-MFG-RELEASE-PO-AP-DROP, money): units of a supplier PO part that production did not use and that the factory released
 // to free stock (register-manufacturing with confirmRelease). The release lowers the part's quantity to what was consumed (stock and
@@ -96,10 +126,21 @@ export const poReleasedRaiseRefusal = (storedOrder, newItems) => {
 };
 
 // index: "<stock order id>::<stock part id>" -> units that in-transit entries of not-cancelled orders count on their own
+// v1.0001341 (ERP-ALLOC-G1, found while testing it; older, also v1.0001340): plus "kept::<stock order id>::<stock part id>" -> the used
+// units that left the stock part's base when an order stopped holding them (cancel, rollback, part removed: server.js keepUsedAllocUnits,
+// round 1336 C1, record `allocUsedKept` on that order, any status; a reopen writes the negative record). Those units were bought on the
+// stock part's PO and used up; before, the PO dropped them (PO-SR2-1 570 -> 114 after the order that used 4 of its units was cancelled).
+const ALLOC_USED_KEPT = 'allocUsedKept'; // = ALLOC_USED_KEPT_F in server.js
 export const ownRowAllocIndex = (orders) => {
     const m = new Map();
     (Array.isArray(orders) ? orders : []).forEach(o => {
-        if (!isObj(o) || o.status === 'REJECTED') return;
+        if (!isObj(o)) return;
+        (Array.isArray(o[ALLOC_USED_KEPT]) ? o[ALLOC_USED_KEPT] : []).forEach(r => {
+            if (!isObj(r) || !r.stockOrderId || r.stockPartId === undefined || r.stockPartId === null || r.stockPartId === '') return;
+            const k = `kept::${r.stockOrderId}::${r.stockPartId}`;
+            m.set(k, Number(((m.get(k) || 0) + num(r.qty)).toFixed(3)));
+        });
+        if (o.status === 'REJECTED') return;
         (Array.isArray(o.items) ? o.items : []).forEach(it => {
             (isObj(it) && Array.isArray(it.components) ? it.components : []).forEach(c => {
                 if (!countsAsOwnPoRow(c)) return;
@@ -116,9 +157,26 @@ export const ownRowAllocIndex = (orders) => {
 // supplier PO cards and the supplier payment PO list keep the whole PO the way the AP and the supplier ledger do
 export const heldAwayQty = (index, order, comp) => {
     if (!isObj(comp) || isTakenFromStockEntry(comp)) return 0;
-    const rel = poReleasedQty(comp);
+    const kept = (index && isObj(order)) ? Math.max(0, num(index.get(`kept::${order.id}::${comp.id}`))) : 0; // v1.0001341: used units kept off the base
+    const rel = poReleasedQty(comp) + kept;
     const a = num(comp.allocatedQty);
     if (!(a > 0)) return rel;
     const own = (index && isObj(order) && index.get(`${order.id}::${comp.id}`)) || 0;
     return Math.max(0, Number((a - own).toFixed(3))) + rel;
 };
+
+// v1.0001341 round 3 (ERP-1341-R3, money, older data written up to v1.0001340): a stock part whose allocated units were all used by an
+// order, and that order was then rolled back or lost the used entry (or the stock order was saved after a cancel), was given NEW /
+// PENDING_OFFER with quantity 0 by those versions (round 2 O1 keeps it DEPLETED for new writes). Its supplier PO was issued and
+// delivered, and the used units are still recorded on the order that used them (allocUsedKept, index key kept::). Such a part reads as
+// the delivered DEPLETED part it is, counted for those units (heldAwayQty), in every money view; the stored record is not rewritten.
+// isOlderUsedUpShape: the stored shape (an internal stock order's own procurement part, not an allocation entry, with a supplier PO
+// number, status exactly NEW or PENDING_OFFER as those versions wrote it). isOlderUsedUpStockPart: that shape holding nothing (quantity
+// 0) while used units are still recorded against it. A real NEW / PENDING_OFFER part (never ordered, or no used units recorded, or one
+// holding units) reads exactly as before. partStatusAP: the status the money views read (DEPLETED for such a part, else as stored).
+const OLDER_USED_UP_FROM = ['PENDING_OFFER', 'NEW'];
+export const isOlderUsedUpShape = (order, comp) => isObj(comp) && isObj(order) && !comp.allocatedFromStockOrderId && comp.source === 'PROCUREMENT' &&
+    Boolean(comp.poNumber) && OLDER_USED_UP_FROM.includes(comp.status) && isInternalStockOrder(order);
+export const isOlderUsedUpStockPart = (index, order, comp) => Boolean(index) && isOlderUsedUpShape(order, comp) && !(num(comp.quantity) > 0) &&
+    num(index.get(`kept::${order.id}::${comp.id}`)) > 0;
+export const partStatusAP = (index, order, comp) => isOlderUsedUpStockPart(index, order, comp) ? 'DEPLETED' : (isObj(comp) ? comp.status : undefined);

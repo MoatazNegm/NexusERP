@@ -8,7 +8,7 @@
 //      its cancel kept because the supplier delivered on them (v1.0001218).
 
 import { isInternalStockOrder, orderFxRate, orderPaymentsLE, blanketRootOf, isClosedBlanketRoot, callOffsOfBlanket, sameCustomerName } from './orderMoney.js';
-import { poReleasedQty } from './allocHeld.js'; // v1.0001334 (ERP-MFG-RELEASE-PO-AP-DROP)
+import { poReleasedQty, isTakenFromStockEntry, ownRowAllocIndex, heldAwayQty, isOwnPoRowEntry, heldOnCancelIds, partStatusAP } from './allocHeld.js'; // v1.0001334 (ERP-MFG-RELEASE-PO-AP-DROP); v1.0001341: the PO quantity of a stock part (ERP-INTRANSIT-AP-DOUBLE, ERP-ALLOC-G1)
 
 const REJECTED = 'REJECTED';
 const r2w = x => Math.round((Number(x) + Number.EPSILON) * 100) / 100;
@@ -58,6 +58,7 @@ export const poDocTotals = (comps) => {
 export const taxPctOrDefault = (v, dflt = 14) => (v === undefined || v === null || v === '' || !Number.isFinite(Number(v))) ? dflt : Number(v);
 const effQtyAP = (item) => {
     const qty = (item && item.alteredQty !== undefined && item.alteredQty !== null) ? item.alteredQty : (item && item.quantity);
+    if (item && item.alteredQty === 0) return 0; // v1.0001341 (ERP-IT18-ZEROQTY): a line altered to 0 units counts 0 (was 1); missing / older quantity data as before
     return qty || 1;
 };
 export const orderWhtAmountAP = (order) => {
@@ -225,6 +226,125 @@ export const computeReceivables = (orders = [], ledger = null, customers = null)
 // the supplier master table and the supplier ledger). The same test as the supplier payment PO list, the CnP supplier list and the
 // allocation index (shared/allocHeld.js). Its cost stays a cost (Ledger 'Costs without a supplier payable', WIP, Profitability).
 export const isSupplierPoPartAP = (comp) => Boolean(comp) && (comp.source === 'PROCUREMENT' || (comp.source === 'CONSUMED' && Boolean(comp.poNumber)));
+// v1.0001341 (ERP-ALLOC-G1, money): a supplier PO row of its own. An entry an allocation took from RECEIVED stock (shared/allocHeld.js
+// isTakenFromStockEntry, also after production used it up and its source turned CONSUMED with the stock part's PO number) is not: its
+// units stay in the stock part's PO (heldAwayQty below). isSupplierPoPartAP itself is unchanged (the order-change rules read it).
+export const isOwnSupplierPoRowAP = (comp) => isSupplierPoPartAP(comp) && !isTakenFromStockEntry(comp);
+// v1.0001341 (ERP-INTRANSIT-AP-DOUBLE, money): the units a supplier PO part commits = its quantity + the units it holds of its PO besides
+// (heldAwayQty: units allocated away less those an in-transit entry already counts as its own PO row, plus units released after
+// production). Up to v1.0001340 the AP, the supplier ledger and statement added the whole allocatedQty, so units allocated while still in
+// transit were owed twice (on the stock part and on the target order's entry: a PO of 570 showed 912 payable). The supplier payment PO
+// list and the Finance PO view already read heldAwayQty. `idx` = ownRowAllocIndex(orders) (built once per reading). For a part never
+// allocated this is quantity + released units, exactly as before.
+export const apPoQtyAP = (idx, order, comp) => figAP(comp.quantity) + heldAwayQty(idx, order, comp);
+export const apOwnRowIndexAP = (orders) => ownRowAllocIndex(orders || []);
+// v1.0001341 (ERP-INTRANSIT-AP-DOUBLE, money) and round 2 (ERP-1341-F1, money): how the stored supplier payment allocations count on
+// the supplier POs once an allocation from stock is read the v1.0001341 way. Read-only: stored allocations are never changed; every
+// reader (AP, supplier ledger and statement, supplier payment PO list, Account Status, financial position, Finance equation) uses this.
+//  1. money stored on an entry taken from received stock (isTakenFromStockEntry: no PO row of its own, also once used) counts on the
+//     stock part it came from (same supplier). Up to v1.0001340 such an entry, once used by production, was a PO row of its own, so the
+//     supplier payment PO list split a payment of the stock PO between them (PO-S1-1 228: 45.60 to the stock part, 182.40 to the entry);
+//     the round 1 reading then counted the 182.40 nowhere and asked for it again.
+//  2. money on a stock part beyond what that part now commits covers the in-transit entries made from it (orders in list order, parts in
+//     order, each up to its gross value), also an entry a cancel kept and holds (heldOnCancelIds). A stock PO paid in full and then
+//     allocated in transit no longer asks for the moved units again.
+//  3. what is then left beyond the gross value of a stock part or of an entry made from one is supplier money beyond what is owed (an
+//     older version asked for in-transit units twice and took a second payment, PO-SJ-1 228 paid 228 + 136.80): it goes to the supplier
+//     general wallet (user ruling: excess paid to a supplier is a supplier general wallet item, no refund, nothing lost), dated with the
+//     payment it came from. Money is taken from the latest payments on a part first.
+// Parts outside allocations from stock (never allocated from, no entry, no used units kept off) are not touched: their figures are
+// exactly as before. Returns { perComp: { componentId: amount }, byPayment: Map(paymentId -> [{ componentId, amount }]),
+// excess: [{ paymentId, supplierId, date, amount }], excessBySupplier: { supplierId: amount }, excessTotal }.
+const NOT_COMMITTED_AP = ['CANCELLED', 'NEW', 'PENDING_OFFER', 'RFP_SENT', 'AWARDED'];
+export const supplierAllocViewAP = (orders, sps, idx) => {
+    const list = (Array.isArray(orders) ? orders : []).filter(o => o && typeof o === 'object');
+    const ix = idx || apOwnRowIndexAP(list);
+    const pieces = new Map(); // componentId -> [{ pid, sid, date, amount, seq }]
+    let seq = 0;
+    (Array.isArray(sps) ? sps : []).forEach(sp => {
+        if (!sp || typeof sp !== 'object' || !Array.isArray(sp.allocations)) return;
+        sp.allocations.forEach(a => {
+            if (!a || a.componentId === undefined || a.componentId === null) return;
+            const amt = figAP(a.amount);
+            if (!amt) return;
+            const k = String(a.componentId);
+            if (!pieces.has(k)) pieces.set(k, []);
+            pieces.get(k).push({ pid: sp.id, sid: sp.supplierId, date: sp.date, amount: amt, seq: seq++ });
+        });
+    });
+    const total = (k) => r2w((pieces.get(k) || []).reduce((t, p) => t + p.amount, 0));
+    const later = (a, b) => { const ta = Date.parse(a.date), tb = Date.parse(b.date); const da = Number.isFinite(ta) ? ta : 0, db2 = Number.isFinite(tb) ? tb : 0; return da !== db2 ? db2 - da : b.seq - a.seq; };
+    // takes up to amt from the latest pieces of component `from`; returns the pieces taken
+    const take = (from, amt) => {
+        const src = (pieces.get(from) || []).slice().sort(later);
+        const out = [];
+        let left = r2w(amt);
+        src.forEach(p => {
+            if (left <= 0.004) return;
+            const t = r2w(Math.min(p.amount, left));
+            if (t <= 0.004) return;
+            p.amount = r2w(p.amount - t); left = r2w(left - t);
+            out.push({ ...p, amount: t });
+        });
+        pieces.set(from, (pieces.get(from) || []).filter(p => p.amount > 0.004));
+        return out;
+    };
+    const give = (to, got) => { if (!got.length) return; if (!pieces.has(to)) pieces.set(to, []); pieces.get(to).push(...got); };
+    // v1.0001341 round 3 (ERP-1341-R3): an older used-up stock part (shared/allocHeld.js partStatusAP) is a delivered PO, its money counts on it
+    const gross = (o, c) => NOT_COMMITTED_AP.includes(String(partStatusAP(ix, o, c) || '').toUpperCase()) ? 0 : apPoQtyAP(ix, o, c) * figAP(c.unitCost) * (1 + (compTaxPctAP(c, 14) / 100));
+    // every part of the lines by "<order id>::<part id>" (stock parts are looked up here)
+    const partAt = new Map();
+    list.forEach(o => (o.items || []).forEach(it => it && partsOfAP(it).forEach(c => { if (c && typeof c === 'object' && c.id !== undefined && c.id !== null) partAt.set(`${o.id}::${c.id}`, { o, c }); })));
+    const stockParts = new Map(); // key -> { o, c } in scope
+    const taken = [], own = [];
+    list.forEach(o => {
+        const rej = o.status === REJECTED;
+        const held = heldOnCancelIds(o);
+        const comps = [];
+        (o.items || []).forEach(it => it && partsOfAP(it).forEach(c => comps.push(c)));
+        (o.keptSupplierPos || []).forEach(c => comps.push(c));
+        comps.forEach(e => {
+            if (!e || typeof e !== 'object' || !e.allocatedFromStockOrderId || e.id === undefined || e.id === null) return;
+            const sk = `${e.allocatedFromStockOrderId}::${e.allocatedFromStockCompId}`;
+            const sp = partAt.get(sk);
+            if (!sp || sp.c === e) return;
+            if (isTakenFromStockEntry(e)) { taken.push({ o, e, sp }); stockParts.set(sk, sp); return; }
+            const heldKept = held.has(String(e.id)) && isOwnSupplierPoRowAP(e) && !NOT_COMMITTED_AP.includes(String(e.status || '').toUpperCase());
+            if ((!rej && isOwnPoRowEntry(e)) || heldKept) { own.push({ o, e, sp }); stockParts.set(sk, sp); }
+        });
+        (o.items || []).forEach(it => it && partsOfAP(it).forEach(c => { if (c && c.id !== undefined && c.id !== null && (figAP(c.allocatedQty) > 0 || ix.get(`kept::${o.id}::${c.id}`) > 0)) stockParts.set(`${o.id}::${c.id}`, { o, c }); }));
+    });
+    const sameSup = (a, b) => String(a.supplierId || '') === String(b.supplierId || '');
+    // 1. money on an entry taken from received stock counts on its stock part
+    taken.forEach(({ e, sp }) => { if (sameSup(e, sp.c)) give(String(sp.c.id), take(String(e.id), total(String(e.id)))); });
+    // 2. a stock part's money beyond what it commits covers its in-transit entries
+    own.forEach(({ o, e, sp }) => {
+        if (!sameSup(e, sp.c)) return;
+        const over = r2w(total(String(sp.c.id)) - gross(sp.o, sp.c));
+        if (over <= 0.004) return;
+        const need = r2w(gross(o, e) - total(String(e.id)));
+        if (need <= 0.004) return;
+        give(String(e.id), take(String(sp.c.id), Math.min(over, need)));
+    });
+    // 3. what is left beyond the gross value goes to the supplier general wallet
+    const excess = [];
+    const overOf = (o, c) => { const v = r2w(total(String(c.id)) - gross(o, c)); if (v > 0.004) take(String(c.id), v).forEach(p => excess.push({ paymentId: p.pid, supplierId: p.sid, date: p.date, amount: p.amount })); };
+    stockParts.forEach(({ o, c }) => overOf(o, c));
+    own.forEach(({ o, e }) => overOf(o, e));
+    const perComp = {};
+    const byPayment = new Map();
+    pieces.forEach((ps, k) => ps.forEach(p => {
+        perComp[k] = r2w((perComp[k] || 0) + p.amount);
+        if (!byPayment.has(p.pid)) byPayment.set(p.pid, []);
+        const row = byPayment.get(p.pid).find(x => String(x.componentId) === k);
+        if (row) row.amount = r2w(row.amount + p.amount); else byPayment.get(p.pid).push({ componentId: k, amount: p.amount });
+    }));
+    const excessBySupplier = {};
+    excess.forEach(x => { excessBySupplier[x.supplierId] = r2w((excessBySupplier[x.supplierId] || 0) + x.amount); });
+    return { perComp, byPayment, excess, excessBySupplier, excessTotal: r2w(excess.reduce((t, x) => t + x.amount, 0)) };
+};
+// the allocations of one stored supplier payment as they count (supplierAllocViewAP); a payment the view does not touch keeps its own
+export const viewAllocationsOfAP = (view, sp) => (view && sp && view.byPayment.has(sp.id)) ? view.byPayment.get(sp.id) : ((sp && Array.isArray(sp.allocations)) ? sp.allocations : []).filter(a => a && figAP(a.amount));
 // v1.0001218: a supplier PO kept by an order cancel because the supplier delivered on it (same test as isKeptDeliveredPo in server.js).
 // v1.0001340 (ERP-1340-F1): also the delivered part of a PO that revert-po kept (keptOnPoRevert, in order.keptSupplierPos).
 const isKeptDeliveredPoAP = (comp) => Boolean(comp && comp.poNumber && (comp.keptOnOrderCancel || comp.keptOnPoRevert || comp.lastAction === 'KEPT_ON_ORDER_CANCEL') && !['CANCELLED', 'NEW', 'PENDING_OFFER', 'RFP_SENT', 'AWARDED'].includes(String(comp.status || '').toUpperCase()));
@@ -233,15 +353,16 @@ const isKeptDeliveredPoAP = (comp) => Boolean(comp && comp.poNumber && (comp.kep
 // Same formula and filters as the AP rows below, so the Finance > Ledger balance check can show the kept cost on its own line.
 export const keptDeliveredPoCostByOrder = (orders = []) => {
     const out = new Map();
+    const idx = apOwnRowIndexAP(orders); // v1.0001341
     (orders || []).forEach(o => {
         const comps = [];
         if (o.status === REJECTED) (o.items || []).forEach(it => partsOfAP(it).forEach(comp => { if (isKeptDeliveredPoAP(comp)) comps.push(comp); }));
         (o.keptSupplierPos || []).forEach(comp => { if (isKeptDeliveredPoAP(comp)) comps.push(comp); });
         let v = 0;
         comps.forEach(comp => {
-            if (!isSupplierPoPartAP(comp) || ['CANCELLED', 'NEW', 'PENDING_OFFER', 'RFP_SENT', 'AWARDED'].includes(comp.status)) return;
+            if (!isOwnSupplierPoRowAP(comp) || ['CANCELLED', 'NEW', 'PENDING_OFFER', 'RFP_SENT', 'AWARDED'].includes(comp.status)) return; // v1.0001341: own PO rows only
             const mul = 1 + (compTaxPctAP(comp, 14) / 100); // odd-tax fix: an unreadable percent or figure counts 0 (was NaN / joined text)
-            v += (figAP(comp.quantity) + figAP(comp.allocatedQty) + poReleasedQty(comp)) * figAP(comp.unitCost) * mul; // v1.0001334: + units released after production
+            v += apPoQtyAP(idx, o, comp) * figAP(comp.unitCost) * mul; // v1.0001334: + units released after production; v1.0001341: units allocated away counted once (heldAwayQty)
         });
         if (v > 0.004) out.set(o.id, r2w(v));
     });
@@ -250,10 +371,10 @@ export const keptDeliveredPoCostByOrder = (orders = []) => {
 // AP: what the company still owes suppliers (gross), per supplier / PO / project. db = { orders, supplierPayments, suppliers, ledger }.
 export const computePayables = (db) => {
     const orders = db.orders || [], sps = db.supplierPayments || [];
-    const allocPerComp = {}, allocPerOrder = {};
-    sps.forEach(sp => {
-        (sp.allocations || []).forEach(a => { allocPerComp[a.componentId] = (allocPerComp[a.componentId] || 0) + (Number(a.amount) || 0); });
-    });
+    const allocPerOrder = {};
+    const idx = apOwnRowIndexAP(orders); // v1.0001341 (ERP-INTRANSIT-AP-DOUBLE)
+    const allocView = supplierAllocViewAP(orders, sps, idx); // v1.0001341 round 2 (ERP-1341-F1): stored allocations as they count
+    const allocPerComp = allocView.perComp;
     const supName = id => (db.suppliers || []).find(s => s.id === id)?.name || 'Unknown';
     const rows = [];
     orders.forEach(o => {
@@ -269,9 +390,11 @@ export const computePayables = (db) => {
         comps.forEach(comp => {
             // ERP-NULL-PART (O1-money): a null part is no supplier PO (skipped, as a plain-value part already is)
             // ERP-AP-CONSUMED-UNKNOWN (v1.0001333): a consumed part counts only when it was bought on a supplier PO (isSupplierPoPartAP)
-            if (!comp || !isSupplierPoPartAP(comp) || ['CANCELLED', 'NEW', 'PENDING_OFFER', 'RFP_SENT', 'AWARDED'].includes(comp.status)) return;
+            // v1.0001341 (ERP-ALLOC-G1): an entry taken from received stock is no PO row of its own, also once production used it up
+            // v1.0001341 round 3 (ERP-1341-R3): an older used-up stock part (NEW / PENDING_OFFER with quantity 0, used units recorded) reads DEPLETED
+            if (!comp || !isOwnSupplierPoRowAP(comp) || ['CANCELLED', 'NEW', 'PENDING_OFFER', 'RFP_SENT', 'AWARDED'].includes(partStatusAP(idx, o, comp))) return;
             const mul = 1 + (compTaxPctAP(comp, 14) / 100); // odd-tax fix: an unreadable percent or figure counts 0, so one odd row no longer makes the AP total NaN (dashboard 0.00)
-            const committed = (figAP(comp.quantity) + figAP(comp.allocatedQty) + poReleasedQty(comp)) * figAP(comp.unitCost) * mul; // v1.0001334 (ERP-MFG-RELEASE-PO-AP-DROP): + units released to stock after production, still owed
+            const committed = apPoQtyAP(idx, o, comp) * figAP(comp.unitCost) * mul; // v1.0001341 (ERP-INTRANSIT-AP-DOUBLE): units allocated away once (heldAwayQty, not allocatedQty); // v1.0001334 (ERP-MFG-RELEASE-PO-AP-DROP): + units released to stock after production, still owed
             const k = comp.supplierId || comp.supplierName || '';
             if (!byOrderSupplier.has(k)) byOrderSupplier.set(k, { supplierId: comp.supplierId, supplierName: comp.supplierId ? supName(comp.supplierId) : (comp.supplierName || 'Unknown'), committed: 0, paid: 0 });
             const e = byOrderSupplier.get(k); e.committed += committed; e.paid += Math.min(committed, allocPerComp[comp.id] || 0);
@@ -298,6 +421,8 @@ export const computePayables = (db) => {
         byOrderSupplier: rows,
         byOrder: group(r => r.orderId, r => ({ orderId: r.orderId, internalOrderNumber: r.internalOrderNumber, projectName: r.projectName })),
         bySupplier,
-        byProject: group(r => r.projectName, r => ({ projectName: r.projectName }))
+        byProject: group(r => r.projectName, r => ({ projectName: r.projectName })),
+        // v1.0001341 round 2 (ERP-1341-F1): supplier money beyond what its PO owes (supplierAllocViewAP step 3), a supplier general wallet item
+        stockPoExcess: { total: allocView.excessTotal, bySupplier: allocView.excessBySupplier, rows: allocView.excess }
     };
 };

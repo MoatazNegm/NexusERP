@@ -13,3 +13,8 @@ export declare function taxPctLabel(rates: Iterable<number>, ar: boolean): strin
 export declare function poDocTotals(comps: any[]): { subtotal: number; tax: number; total: number; rates: number[]; label: string };
 export declare function taxPctOrDefault(v: any, dflt?: number): number;
 export declare function isSupplierPoPartAP(comp: any): boolean; // ERP-AP-CONSUMED-UNKNOWN (v1.0001333)
+export declare function isOwnSupplierPoRowAP(comp: any): boolean; // v1.0001341 (ERP-ALLOC-G1)
+export declare function apPoQtyAP(idx: Map<string, number>, order: any, comp: any): number; // v1.0001341 (ERP-INTRANSIT-AP-DOUBLE)
+export declare function apOwnRowIndexAP(orders: any[]): Map<string, number>; // v1.0001341
+export declare function supplierAllocViewAP(orders: any[], sps: any[], idx?: Map<string, number>): { perComp: Record<string, number>; byPayment: Map<any, { componentId: string; amount: number }[]>; excess: { paymentId: any; supplierId: any; date: any; amount: number }[]; excessBySupplier: Record<string, number>; excessTotal: number }; // v1.0001341 round 2 (ERP-1341-F1)
+export declare function viewAllocationsOfAP(view: any, sp: any): any[]; // v1.0001341 round 2

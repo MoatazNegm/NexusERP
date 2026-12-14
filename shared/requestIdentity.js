@@ -284,6 +284,7 @@ export function createIdentityGate({ findApiKey, readLiveDb, writeLiveDb, now = 
                 if (!isPublicRoute(req.method, req.path) && !liveAllowed(found.s, liveDb)) {
                     if (found.s.sandboxOwner) {
                         req.headers[SANDBOX_OWNER_HEADER] = found.s.sandboxOwner;   // to its own sandbox, as a direct key is
+                        req.liveDenied = true; // v1.0001341 (ERP-R36-UPLOADS): /uploads serves this identity its own sandbox files only
                     } else {
                         sessions.delete(found.key);
                         res.set('Set-Cookie', cookieText(req, '', 0));
@@ -315,7 +316,7 @@ export function createIdentityGate({ findApiKey, readLiveDb, writeLiveDb, now = 
                 // S30-G1 (v1.0001265): a key's allowLive does not lift its user's live ban. When the user has
                 // liveAccess false, the key works in that user's own sandbox only, whatever the sandbox header says
                 // (as a session without live access does); its key sign-in to live is already refused.
-                if (owner.liveAccess === false) req.headers[SANDBOX_OWNER_HEADER] = owner.username;
+                if (owner.liveAccess === false) { req.headers[SANDBOX_OWNER_HEADER] = owner.username; req.liveDenied = true; } // v1.0001341 (ERP-R36-UPLOADS)
                 keyRec = rec;
                 username = rec.username;
                 req.identity = { method: 'api-key', username, keyId: rec.id };
