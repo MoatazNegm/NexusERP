@@ -7012,7 +7012,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                           </thead>
                           <tbody className="divide-y divide-slate-100">
                             {fs.sort('supLedgerComp', supplierLedger.components, {
-                              po: (c: any) => c.poNumber, description: (c: any) => c.description, qty: (c: any) => Number(c.quantity),
+                              po: (c: any) => c.poNumber, description: (c: any) => c.description, qty: (c: any) => numOf(c.quantity),
                               unitCost: (c: any) => numOf(c.unitCost), total: (c: any) => c.totalCost || 0, delivered: (c: any) => c.deliveredValue || 0,
                               allocated: (c: any) => c.allocatedPayments || 0, balance: (c: any) => (c.totalCost || 0) - (c.allocatedPayments || 0), status: (c: any) => compStatusRank(c.status),
                             }).map((c: any, ci: number) => (
@@ -7025,7 +7025,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                                   <div className="font-bold text-slate-800 text-xs truncate max-w-[200px]" title={plainText(c.description)}>{plainText(c.description)}</div>
                                   <div className="text-[8px] font-bold text-slate-400 uppercase italic mt-0.5">{plainText(c.supplierName)}</div>
                                 </td>
-                                <td className="px-6 py-4 text-end font-bold text-slate-600">{plainText(c.quantity)}</td>
+                                <td className="px-6 py-4 text-end font-bold text-slate-600">{c.quantity === undefined || c.quantity === null || c.quantity === '' ? '' : numOf(c.quantity)}</td>
                                 <td className="px-6 py-4 text-end font-bold text-slate-500 text-xs">{numOf(c.unitCost).toLocaleString()}</td>
                                 <td className="px-6 py-4 text-end font-black text-slate-800">{(c.totalCost || 0).toLocaleString()}</td>
                                 <td className="px-6 py-4 text-end font-bold text-emerald-600 text-xs">{(c.deliveredValue || 0).toLocaleString()}</td>
