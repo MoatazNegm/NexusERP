@@ -4284,8 +4284,13 @@ const allocBaseMove = (t, delta) => {
         const ib = num(item.originalQuantity) !== null ? num(item.originalQuantity) : cb;
         item.originalQuantity = Math.max(0, Number((ib + delta).toFixed(3)));
     }
-    if (delta < 0) stockReturnClamp(item, comp, lf);
-    else {
+    if (delta < 0) {
+        stockReturnClamp(item, comp, lf);
+        // v1.0001341 (ERP-1341-O1): a part left with nothing (every unit used by production) reads DEPLETED, as the allocation drain gives
+        // it, whatever status a sync restored on the way (before: RECEIVED / ORDERED with quantity 0 after a rollback or a removal)
+        if (!((Number(comp.quantity) || 0) > 0) && comp.status !== 'DEPLETED' && typeof comp.status === 'string' && comp.status !== '' &&
+            !NOT_COMMITTED_STATUSES.includes(String(comp.status).toUpperCase())) { drainMark(comp, true); comp.status = 'DEPLETED'; }
+    } else {
         const up = (o) => { const cap = Math.max(0, Number(((Number(o.originalQuantity) || 0) - (Number(o.allocatedQty) || 0)).toFixed(3))); if ((Number(o.quantity) || 0) < cap) o.quantity = cap; };
         up(comp); if (lf) up(item);
         if (comp.status === 'DEPLETED' && (Number(comp.quantity) || 0) > 0 && !drainRestore(comp, true, t.so)) comp.status = comp.source === 'STOCK' ? 'AVAILABLE' : 'PENDING_OFFER';
@@ -4818,6 +4823,11 @@ const olderDrainStatus = (comp, owner) => {
     if (comp.source === 'STOCK' && !(Number.isFinite(r) && r > 0)) return 'AVAILABLE';
     return null;
 };
+// v1.0001341 (ERP-1341-O1, money, older): the callers that give a DEPLETED part a fallback status when drainRestore finds none
+// (rollback to LOGGED and remove-component of the target order, and the stock order sync once no allocation is left) now do so only
+// when the part holds quantity again. A part whose allocated units were all used by production gets nothing back (keepUsedAllocUnits
+// keeps them used), so it stays DEPLETED; before, it turned PENDING_OFFER (or NEW) with quantity 0 and its whole received or paid
+// supplier PO dropped out of the AP, the supplier ledger and statement and the position (PO-SJ-1 228 -> 0).
 // Restores the kept status of a DEPLETED part that holds quantity again; true when it did. Without a kept status nothing changes,
 // unless the part's stock order is given (owner): then an older drain takes olderDrainStatus (ERP-ALLOC-LEFT round 2).
 const drainRestore = (comp, fresh, owner) => {
@@ -5076,7 +5086,7 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
                             // All allocations have been returned or restored back to stock order
                             comp.quantity = item.originalQuantity;
                             item.quantity = item.originalQuantity;
-                            if (comp.status === 'DEPLETED' && !drainRestore(comp, false, order)) { // ERP-ALLOC-LEFT (c): kept status first (round 2: older drains)
+                            if (comp.status === 'DEPLETED' && (Number(comp.quantity) || 0) > 0 && !drainRestore(comp, false, order)) { // v1.0001341 (ERP-1341-O1): nothing back = stays DEPLETED; ERP-ALLOC-LEFT (c): kept status first (round 2: older drains)
                                 comp.status = isOrderApproved ? 'PENDING_OFFER' : 'NEW';
                             }
                         }
@@ -12163,7 +12173,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                                     stockComponent.quantity = Number(((stockComponent.quantity || 0) + returnQty).toFixed(3));
                                     if (lineFollowsRet) stockItem.quantity = Number(((stockItem.quantity || 0) + returnQty).toFixed(3));
                                     stockReturnClamp(stockItem, stockComponent, lineFollowsRet); // v1.0001320 (ERP-ALLOC-RAISE-DRAIN): never more than was taken
-                                    if (stockComponent.status === 'DEPLETED' && !drainRestore(stockComponent, true, stockOrder)) { // ERP-ALLOC-LEFT (c): kept status first (round 2: older drains)
+                                    if (stockComponent.status === 'DEPLETED' && (Number(stockComponent.quantity) || 0) > 0 && !drainRestore(stockComponent, true, stockOrder)) { // v1.0001341 (ERP-1341-O1): a part with nothing back stays DEPLETED; ERP-ALLOC-LEFT (c): kept status first (round 2: older drains)
                                         stockComponent.status = stockComponent.source === 'STOCK' ? 'AVAILABLE' : 'PENDING_OFFER';
                                     }
                                     stockComponent.statusUpdatedAt = new Date().toISOString();
@@ -13076,7 +13086,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                             stockComponent.quantity = Number(((stockComponent.quantity || 0) + returnQty).toFixed(3));
                             if (lineFollowsRet) stockItem.quantity = Number(((stockItem.quantity || 0) + returnQty).toFixed(3));
                             stockReturnClamp(stockItem, stockComponent, lineFollowsRet); // v1.0001320 (ERP-ALLOC-RAISE-DRAIN): never more than was taken
-                            if (stockComponent.status === 'DEPLETED' && !drainRestore(stockComponent, true, stockOrder)) { // ERP-ALLOC-LEFT (c): kept status first (round 2: older drains)
+                            if (stockComponent.status === 'DEPLETED' && (Number(stockComponent.quantity) || 0) > 0 && !drainRestore(stockComponent, true, stockOrder)) { // v1.0001341 (ERP-1341-O1): a part with nothing back stays DEPLETED; ERP-ALLOC-LEFT (c): kept status first (round 2: older drains)
                                 stockComponent.status = stockComponent.source === 'STOCK' ? 'AVAILABLE' : 'PENDING_OFFER';
                             }
                             stockComponent.statusUpdatedAt = new Date().toISOString();
