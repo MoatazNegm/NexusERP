@@ -15,7 +15,7 @@ const EXACT = new Map([
     ['refused: wrong role: dispatch receipt approval is finance', 'مرفوض: دور غير مناسب: اعتماد استلام الشحنة من صلاحية المالية (finance) فقط.'],
     ['refused: no permission to cancel / delete', 'مرفوض: لا صلاحية لك للإلغاء أو الحذف.'],
     ['refused: ' + ROLLBACK_TO_LOGGED_DENIED, 'مرفوض: لا صلاحية لك لإرجاع الأمر إلى حالة التسجيل (Logged)؛ يسمح بذلك فقط للأدوار التي يمكنها إلغاء الأمر (إدارة الأوامر، التخطيط، المبيعات، المالية، الإدارة، المسؤول).'],
-    ['Unauthorized: Only superusers or management can hard delete an order', 'غير مصرح: الحذف النهائي للأمر مسموح للمسؤول أو الإدارة فقط.'],
+    ['Unauthorized: Only an admin can hard delete an order', 'غير مصرح: الحذف النهائي للأمر مسموح للمسؤول (admin) فقط.'],
     ['refused: wrong role: allocating payments is finance', 'مرفوض: دور غير مناسب: تخصيص المدفوعات من صلاحية المالية (finance) فقط.'],
     ['refused: wrong role: supplier refunds are finance', 'مرفوض: دور غير مناسب: مرتجعات الموردين من صلاحية المالية (finance) أو الإدارة أو المسؤول فقط.'],
     ['Only management can release a margin block', 'فك حجز الهامش السالب من صلاحية الإدارة (management) أو المسؤول فقط.'],

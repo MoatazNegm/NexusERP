@@ -1924,7 +1924,7 @@ const ACTION_ROLE_GATES = {
   // for the roles that may cancel the order (the reject-order gate: ORDER_CANCEL_ROLES, plus admin and management); the generic order edit that
   // sets the status LOGGED uses the same gate. The UI hides the rollback buttons for the other roles (shared/orderPermissions.js).
   'rollback-to-logged': { roles: ORDER_CANCEL_ROLES, msg: ROLLBACK_TO_LOGGED_DENIED },
-  'hard-delete-order': { roles: [], msg: 'Unauthorized: Only superusers or management can hard delete an order', raw: true },
+  'hard-delete-order': { roles: [], msg: 'Unauthorized: Only an admin can hard delete an order', raw: true },
 };
 // ERP-LIVE-ROLES-EMPTY (v1.0001328): req.roles is now filled for a signed-in live session too (multi-tenant middleware), so these gates
 // apply to every signed-in user. Empty roles of a known caller = refused with NO_ROLE_REFUSAL (before: let through as "unknown").
