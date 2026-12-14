@@ -291,6 +291,7 @@ export interface CnpAccount {
   active: boolean;
   orderId?: string; poNumber?: string; orderDate?: string; customerName?: string; customerId?: string; projectName?: string;
   supplierIds?: string[];                                   // ORDER: suppliers with a committed PO component on that order (A2)
+  refundSupplierIds?: string[];                             // ORDER: suppliers whose refund may name it (committed PO part, or its money was allocated there)
   partyKind?: 'customer' | 'supplier'; partyId?: string;    // PARTY
   createdAt?: string; createdBy?: string; logs?: { date: string; user: string; action: string }[];
 }
@@ -305,7 +306,8 @@ export interface CnpLine { cnpId: string; amount: number; pct: number; }
 export interface CnpOrderPick { cnpId: string; orderId: string; poNumber: string; orderDate: string; due: number; }
 export interface CnpOrderFill extends CnpOrderPick { amount: number; closed: boolean; skipped?: 'PAID'; }
 export interface CnpOrderFillResult { fills: CnpOrderFill[]; rest: number; warning: { en: string; ar: string } | null; }
-export interface CnpBooking { target: 'WALLET' | 'ORDER' | 'PROJECT'; party: 'customer' | 'supplier'; amount: number; orderId?: string; poNumber?: string; projectName?: string; lines: CnpLine[]; }
+export interface CnpBooking { target: 'WALLET' | 'ORDER' | 'PROJECT'; party: 'customer' | 'supplier'; amount: number; orderId?: string; poNumber?: string; projectName?: string; lines: CnpLine[];
+  refundOrderId?: string; refundPoNumber?: string; }   // supplier refund booked against one of our orders (analysis only)
 export interface CnpDestination { ok: true; bookings: CnpBooking[]; fills: CnpOrderFill[]; lines: CnpLine[]; warning: { en: string; ar: string } | null; effect: { en: string; ar: string } }
 export interface CnpDestinationRefusal { ok: false; refusal: { en: string; ar: string } }
 export interface CnpPartyEntryBody { payer: PartyRef; receiver: PartyRef; amount: number; description: string; nature: CnpNature; cnp: CnpLineInput[]; date?: string; }

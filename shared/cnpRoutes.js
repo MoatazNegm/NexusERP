@@ -390,7 +390,7 @@ export const registerCnpRoutes = (app, deps) => {
         const fresh = arr(getDb(req).ledger).slice(beforeLen);
         if (fresh.some((e) => isObj(e) && before.has(e.id))) return { ok: false, status: 500, body: { error: 'Failed: two ledger rows got the same id; nothing was recorded.' }, booking: bk };
         if (!after.length) return { ok: false, status: 500, body: { error: 'Failed: a part of the entry was booked without its ledger row; nothing was recorded.' }, booking: bk };
-        results.push({ target: bk.target, amount: bk.amount, ...(bk.orderId ? { orderId: bk.orderId, poNumber: bk.poNumber } : {}), ...(bk.projectName ? { projectName: bk.projectName } : {}), ledgerIds: after });
+        results.push({ target: bk.target, amount: bk.amount, ...(bk.orderId ? { orderId: bk.orderId, poNumber: bk.poNumber } : {}), ...(bk.projectName ? { projectName: bk.projectName } : {}), ...(bk.refundOrderId ? { refundOrderId: bk.refundOrderId, refundPoNumber: bk.refundPoNumber } : {}), ledgerIds: after });
       }
       return { ok: true };
     });
