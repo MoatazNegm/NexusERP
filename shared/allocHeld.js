@@ -22,6 +22,7 @@ export const isTakenFromStockEntry = (c) => isObj(c) && Boolean(c.allocatedFromS
 const countsAsOwnPoRow = (c) => isObj(c) && Boolean(c.allocatedFromStockOrderId) && Boolean(c.allocatedFromStockCompId) &&
     (c.source === 'PROCUREMENT' || (c.source === 'CONSUMED' && c.poNumber)) &&
     !NOT_COMMITTED.includes(String(c.status || '').toUpperCase());
+export const isOwnPoRowEntry = countsAsOwnPoRow; // v1.0001341: read by shared/arap.js carryStockPoPaidAP
 
 // v1.0001334 (ERP-MFG-RELEASE-PO-AP-DROP, money): units of a supplier PO part that production did not use and that the factory released
 // to free stock (register-manufacturing with confirmRelease). The release lowers the part's quantity to what was consumed (stock and

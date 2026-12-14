@@ -51,7 +51,7 @@ import { ORDER_CANCEL_ROLES, ROLLBACK_TO_LOGGED_DENIED, rollbackToLoggedStateRef
 import { mergeBackgroundChanges } from './shared/backgroundMerge.js';
 import { AI_PROVIDERS, CLAUDE_MODELS, CLAUDE_MODEL_IDS, DEFAULT_CLAUDE_MODEL, AI_MODEL_NAME_RE, MAX_AI_MODELS, normalizeModelList, effectiveOpenAiModels, isOpenRouterUrl, modelListInputError } from './shared/aiModels.js';
 import { computeStockValue } from './shared/stockValue.js';
-import { ownRowAllocIndex, heldAwayQty, poReleasedQty, settleReleasedRaise, poReleasedRaiseRefusal } from './shared/allocHeld.js'; // ERP-ALLOC-DUPBLOCK: the PO a stock part keeps after allocations
+import { ownRowAllocIndex, heldAwayQty, poReleasedQty, settleReleasedRaise, poReleasedRaiseRefusal, isTakenFromStockEntry } from './shared/allocHeld.js'; // ERP-ALLOC-DUPBLOCK: the PO a stock part keeps after allocations
 import { safeMailError, mailSentWith } from './shared/mailError.js';
 import { computeCashBank, cashBankMovements, legacyVoidOrigin, legacyVoidGroups, isLegacyVoidReversal } from './shared/cashBank.js';
 import { accountMatches } from './shared/accountSearch.js';
@@ -65,7 +65,7 @@ import { settingsSecretsWrapJson, prepareSettingsSave } from './shared/settingsS
 import { UNASSIGNED_MONEY_ACCOUNT, UNASSIGNED_LABEL, moneyAccountsOf, findMoneyAccount, isMoneyAccountLabel, moneyAccountMovements, computeTreasuryReport, lowestBalanceFrom } from './shared/moneyAccounts.js'; // R36 B3
 import { countsAsReportCost, isUnboughtComponent } from './shared/reportCost.js';
 import { orderCustomerKey, orderRefKey, duplicateOrderOf, whitespaceDuplicateOrderOf, duplicateOrderRefusal, CUSTOMER_REQUIRED, CUSTOMER_REQUIRED_AR, orderCustomerMissing } from './shared/orderInput.js'; // R38 B9
-import { computeReceivables, computePayables, orderPaidInLE, orderReceivableLE, closedContractCoverage, orderCommitmentGrossAP, orderWhtAmountAP, orderFxAP, figAP, compTaxPctAP, taxPctOrDefault, isSupplierPoPartAP } from './shared/arap.js';
+import { computeReceivables, computePayables, orderPaidInLE, orderReceivableLE, closedContractCoverage, orderCommitmentGrossAP, orderWhtAmountAP, orderFxAP, figAP, compTaxPctAP, taxPctOrDefault, isSupplierPoPartAP, isOwnSupplierPoRowAP, apPoQtyAP, apOwnRowIndexAP, carryStockPoPaidAP } from './shared/arap.js'; // v1.0001341: own PO rows + PO quantity once
 import { isInternalStockOrder, isInternalStockMoneyOrder, isRenamedStockOrder, orderPaymentsLE, isRealizedSale, ownLinesAreSales, paymentLE, blanketRootOf, callOffsOfBlanket, trimRef, resolveBlanketLink, blanketLinkRefusal, blanketLinkMap, isRejectedStatus, sameCustomerName } from './shared/orderMoney.js';
 import { S3Client, ListBucketsCommand, CreateBucketCommand, PutObjectCommand } from '@aws-sdk/client-s3';
 
@@ -11100,6 +11100,7 @@ const computeStatement = (db, kind, id, from, to, tzMin) => {
         const row = ap.bySupplier.find(r => r.supplierId === sup.id);
         current = row ? r2w(row.payable) : 0;
         const compIds = new Set();
+        const stmtOwnRows = apOwnRowIndexAP(orders); // v1.0001341 (ERP-INTRANSIT-AP-DOUBLE)
         orders.forEach(o => {
             if (!o) return;
             const rejected = o.status === OrderStatus.REJECTED;
@@ -11110,7 +11111,7 @@ const computeStatement = (db, kind, id, from, to, tzMin) => {
                 if (!comp || comp.supplierId !== sup.id) return;
                 if (!isSupplierPoPartAP(comp) || STMT_EXCLUDED_COMP.includes(comp.status)) return; // ERP-AP-CONSUMED-UNKNOWN: own stock used by production is no PO
                 const tax = compTaxPctAP(comp, 14); // odd-tax fix: unreadable percent = 0 (was NaN); missing and null 14 as before
-                const qty = figAP(comp.quantity) + figAP(comp.allocatedQty) + poReleasedQty(comp); // odd-tax fix: added as numbers, never joined as text; v1.0001334 (ERP-MFG-RELEASE-PO-AP-DROP): + units released to stock after production
+                const qty = apPoQtyAP(stmtOwnRows, o, comp); // v1.0001341 (ERP-INTRANSIT-AP-DOUBLE): units allocated away once (heldAwayQty); before: odd-tax fix: added as numbers, never joined as text; v1.0001334 (ERP-MFG-RELEASE-PO-AP-DROP): + units released to stock after production
                 compIds.add(comp.id);
                 add(comp.procurementStartedAt || comp.statusUpdatedAt || o.orderDate || '', qty * figAP(comp.unitCost) * (1 + tax / 100),
                     `Supplier PO ${comp.poNumber || ''} - ${comp.description || comp.name || 'item'} (${qty} x ${figAP(comp.unitCost).toFixed(2)} + VAT ${tax}%) - order ${o.internalOrderNumber || o.id}`, comp.id, { kind: 'PO' });
@@ -17426,7 +17427,7 @@ const NOT_COMMITTED_STATUSES = ['CANCELLED', 'NEW', 'PENDING_OFFER', 'RFP_SENT',
 const allocatedPerComponent = (db, supplierId) => {
     const alloc = {};
     (db.supplierPayments || []).filter(sp => sp.supplierId === supplierId).forEach(sp => (sp.allocations || []).forEach(a => { alloc[a.componentId] = (alloc[a.componentId] || 0) + (Number(a.amount) || 0); }));
-    return alloc;
+    return carryStockPoPaidAP(db.orders || [], alloc); // v1.0001341 (ERP-INTRANSIT-AP-DOUBLE): money on a paid stock PO covers its in-transit entries (no second payment)
 };
 // ERP-ALLOC-DUPBLOCK (coder alloc4): the quantity a payment may cover on a supplier PO component. A stock part that was allocated
 // from keeps its whole PO: the quantity left plus the units allocated away as received stock (heldAwayQty, shared/allocHeld.js), the
@@ -17580,6 +17581,7 @@ app.get('/api/v1/supplier-ledger/:supplierId', (req, res) => {
 
         // Gather all components for the selected supplier(s)
         const components = [];
+        const ledgerOwnRows = apOwnRowIndexAP(db.orders || []); // v1.0001341 (ERP-INTRANSIT-AP-DOUBLE)
         (db.orders || []).forEach(order => {
             [{ components: orderPoComponents(order).map(x => x.comp) }].forEach(item => {  // v1.0001218: order lines + kept delivered POs of a reopened cancelled order
                 (item.components || []).forEach(comp => {
@@ -17593,7 +17595,9 @@ app.get('/api/v1/supplier-ledger/:supplierId', (req, res) => {
                         const grossUnitCost = figAP(comp.unitCost) * ledgerTaxMul;
                         // The quantity allocated away to another order is still owed to / received from the supplier.
                         // v1.0001334 (ERP-MFG-RELEASE-PO-AP-DROP): and the units production did not use and released to free stock (poReleasedQty)
-                        const ledgerQty = figAP(comp.quantity) + figAP(comp.allocatedQty) + poReleasedQty(comp);
+                        // v1.0001341 (ERP-INTRANSIT-AP-DOUBLE): units allocated away counted once (heldAwayQty: less the units an in-transit entry
+                        // counts as its own PO row), as the AP and the supplier payment PO list do
+                        const ledgerQty = apPoQtyAP(ledgerOwnRows, order, comp);
                         const totalCost = ledgerQty * grossUnitCost;
                         const receivedQty = figAP(comp.receivedQty) + figAP(comp.releasedToStockQty);
                         const deliveredValue = (comp.receivedValueNet !== undefined && comp.receivedValueNet !== null) ? figAP(comp.receivedValueNet) * ledgerTaxMul : receivedQty * grossUnitCost;
@@ -17638,6 +17642,8 @@ app.get('/api/v1/supplier-ledger/:supplierId', (req, res) => {
             }
         });
 
+        // v1.0001341 (ERP-INTRANSIT-AP-DOUBLE): money on a paid stock PO covers its in-transit entries (as the AP and the payment PO list read it)
+        { const carried = carryStockPoPaidAP(db.orders || [], allocatedPerComponent, ledgerOwnRows); Object.keys(allocatedPerComponent).forEach(k => delete allocatedPerComponent[k]); Object.assign(allocatedPerComponent, carried); }
         // Enrich components with allocated amounts
         components.forEach(c => {
             c.allocatedPayments = allocatedPerComponent[c.componentId] || 0;
