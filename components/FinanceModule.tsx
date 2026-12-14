@@ -7451,8 +7451,8 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
         {activeTab === 'orders' && (
           <div className="space-y-3">
             {/* Header bar */}
-            <div className="flex items-center justify-between gap-3 px-1">
-              <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-3 px-1">
+              <div className="flex flex-wrap items-center gap-2">
                 <span className="text-xs font-black uppercase tracking-wider text-slate-700">
                   {orderListScope === 'fulfilled'
                     ? (language === 'ar' ? 'ملخص المركز المالي للطلبات المكتملة' : 'Fulfilled Orders Financial Summary')
