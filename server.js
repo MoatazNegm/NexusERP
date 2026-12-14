@@ -51,7 +51,7 @@ import { ORDER_CANCEL_ROLES, ROLLBACK_TO_LOGGED_DENIED, rollbackToLoggedStateRef
 import { mergeBackgroundChanges } from './shared/backgroundMerge.js';
 import { AI_PROVIDERS, CLAUDE_MODELS, CLAUDE_MODEL_IDS, DEFAULT_CLAUDE_MODEL, AI_MODEL_NAME_RE, MAX_AI_MODELS, normalizeModelList, effectiveOpenAiModels, isOpenRouterUrl, modelListInputError } from './shared/aiModels.js';
 import { computeStockValue } from './shared/stockValue.js';
-import { ownRowAllocIndex, heldAwayQty, poReleasedQty, settleReleasedRaise, poReleasedRaiseRefusal, isTakenFromStockEntry } from './shared/allocHeld.js'; // ERP-ALLOC-DUPBLOCK: the PO a stock part keeps after allocations
+import { ownRowAllocIndex, heldAwayQty, poReleasedQty, settleReleasedRaise, poReleasedRaiseRefusal, isTakenFromStockEntry, partStatusAP, isOlderUsedUpShape, isOlderUsedUpStockPart } from './shared/allocHeld.js'; // ERP-ALLOC-DUPBLOCK: the PO a stock part keeps after allocations
 import { safeMailError, mailSentWith } from './shared/mailError.js';
 import { computeCashBank, cashBankMovements, legacyVoidOrigin, legacyVoidGroups, isLegacyVoidReversal } from './shared/cashBank.js';
 import { accountMatches } from './shared/accountSearch.js';
@@ -4096,6 +4096,7 @@ const reconcileStockAllocations = (db, targetPath = null, onlyStockIds = null) =
                             item.allocatedQty = totalAllocated;
                             item.quantity = expectedRemaining;
                         }
+                        olderUsedUpBack(comp, order, db.orders); // v1.0001341 round 3 (ERP-1341-R3): an older used-up part is the DEPLETED part it is (keeps its drain status)
                         if (expectedRemaining <= 0) {
                             drainMark(comp, false); // ERP-ALLOC-LEFT (c)
                             comp.status = 'DEPLETED';
@@ -4132,6 +4133,7 @@ const reconcileStockAllocations = (db, targetPath = null, onlyStockIds = null) =
                     if (!heldByOther || lineOwn) item.allocatedQty = 0;
                     comp.quantity = baseQty;
                     if (lineOwn) item.quantity = baseQty;
+                    if ((Number(comp.quantity) || 0) > 0) olderUsedUpBack(comp, order, db.orders); // v1.0001341 round 3 (ERP-1341-R3): units back on an older used-up part
                     drainRestore(comp, false, order); // ERP-ALLOC-LEFT (c): the allocation never happened (round 2: older drains too)
                     changed = true;
                 }
@@ -4291,7 +4293,7 @@ const holdKeptAllocEntriesOnCancel = (order, db, user) => {
         if (!Number.isFinite(q) || q <= 0) return;
         const t = stockPartForAlloc(db.orders, c);
         if (!t) return;
-        const mv = allocBaseMove(t, -q);
+        const mv = allocBaseMove(t, -q, db.orders);
         const at = new Date().toISOString();
         if (!Array.isArray(order[ALLOC_HELD_CANCEL_F])) order[ALLOC_HELD_CANCEL_F] = [];
         order[ALLOC_HELD_CANCEL_F].push({ stockOrderId: t.so.id, stockItemId: compIsObj(t.item) && t.item.id != null ? t.item.id : '', stockPartId: t.comp.id != null ? t.comp.id : '', entryId: c.id, qty: Number(q.toFixed(3)), at });
@@ -4311,7 +4313,7 @@ const restoreHeldAllocEntries = (order, db) => {
         if (!(q > 0)) return;
         const t = stockPartForAlloc(db.orders, { allocatedFromStockOrderId: r.stockOrderId, allocatedFromStockCompId: r.stockPartId, allocatedFromStockItemId: r.stockItemId, description: undefined });
         if (!t || (r.stockPartId !== '' && t.comp.id !== r.stockPartId)) return;
-        const mv = allocBaseMove(t, q);
+        const mv = allocBaseMove(t, q, db.orders);
         if (!Array.isArray(t.so.logs)) t.so.logs = [];
         t.so.logs.push(createAuditLog(`${q} ${t.comp.unit || 'pcs'} of "${t.comp.description || t.comp.id}" held on the kept supplier PO of cancelled Order ${order.internalOrderNumber || order.customerReferenceNumber || order.id} come back: that order was deleted (stock order quantity ${mv.before} -> ${mv.after}).`, t.so.status, 'System'));
     });
@@ -4336,8 +4338,11 @@ const allocKeptSum = (order, key) => (order && Array.isArray(order[ALLOC_USED_KE
     .reduce((s, r) => s + ((r && typeof r === 'object' && allocKeptKey(r.stockOrderId, { id: r.stockItemId }, { id: r.stockPartId }) === key) ? (Number(r.qty) || 0) : 0), 0);
 // moves the stock part's base by delta (negative: used units leave the stock order; positive: they come back) and its quantity no
 // higher than base less what is still allocated (stockReturnClamp; the reconcile sets the exact figure on the next read)
-const allocBaseMove = (t, delta) => {
+// v1.0001341 round 3 (ERP-1341-R3): given the order list, units coming back onto an older used-up stock part first take it as the
+// DEPLETED part it is (olderUsedUpBack), so the restore below gives it its kept status and its PO stays owed
+const allocBaseMove = (t, delta, orders) => {
     const { item, comp } = t;
+    if (delta > 0 && orders) olderUsedUpBack(comp, t.so, orders);
     const lf = stockLineFollows(item, comp);
     const num = (v) => (v !== undefined && v !== null && v !== '' && Number.isFinite(Number(v))) ? Number(v) : null;
     const cb = num(comp.originalQuantity) !== null ? num(comp.originalQuantity)
@@ -4380,7 +4385,7 @@ const keepUsedAllocUnits = (oldOrder, newOrder, db) => {
         else if (wasRej && !isRej && uNew > 0 && offOld > 0) want = -Math.min(offOld, uNew);
         const adj = Number((want - (offNew - offOld)).toFixed(3));
         if (adj === 0) return;
-        const mv = allocBaseMove(t, -adj);
+        const mv = allocBaseMove(t, -adj, db.orders);
         const at = new Date().toISOString();
         if (!Array.isArray(newOrder[ALLOC_USED_KEPT_F])) newOrder[ALLOC_USED_KEPT_F] = [];
         newOrder[ALLOC_USED_KEPT_F].push({ stockOrderId: t.so.id, stockItemId: compIsObj(t.item) && t.item.id != null ? t.item.id : '', stockPartId: comp.id != null ? comp.id : '', qty: adj, at });
@@ -4405,7 +4410,7 @@ const restoreUsedAllocUnits = (order, db) => {
         if (!(q > 0)) return;
         const t = stockPartForAlloc(db.orders, { allocatedFromStockOrderId: r.stockOrderId, allocatedFromStockCompId: r.stockPartId, allocatedFromStockItemId: r.stockItemId, description: undefined });
         if (!t || (r.stockPartId !== '' && t.comp.id !== r.stockPartId)) return;
-        const mv = allocBaseMove(t, q);
+        const mv = allocBaseMove(t, q, db.orders);
         if (!Array.isArray(t.so.logs)) t.so.logs = [];
         t.so.logs.push(createAuditLog(`${q} ${t.comp.unit || 'pcs'} of "${t.comp.description || t.comp.id}" kept off this Stock Order for Order ${order.internalOrderNumber || order.customerReferenceNumber || order.id} come back with its hard delete (stock order quantity ${mv.before} -> ${mv.after}).`, t.so.status, 'System'));
     });
@@ -4904,6 +4909,19 @@ const drainRestore = (comp, fresh, owner) => {
     if (fresh) drainFresh.add(comp);
     return true;
 };
+// v1.0001341 round 3 (ERP-1341-R3, money, older data): units come back onto an older used-up stock part (shared/allocHeld.js
+// isOlderUsedUpShape: NEW / PENDING_OFFER as v1.0001340 and earlier left it, with used units still recorded against it on the order that
+// used them): a hard delete of that order, a reopen of it after a cancel, or units another order held coming back. The part is first
+// taken as the DEPLETED part it is, so the usual restore gives it its kept status (statusBeforeDepleted, else olderDrainStatus) and its
+// delivered PO stays owed with the money paid on it. Before, it stayed NEW / PENDING_OFFER holding units again and its whole PO left the
+// AP, the supplier ledger and statement (its money read as supplier general wallet). Only such a part changes, in the action that moves
+// its units anyway; nothing else is rewritten. True when it did.
+const olderUsedUpBack = (comp, owner, orders) => {
+    if (!isOlderUsedUpShape(owner, comp) || !Array.isArray(orders)) return false;
+    if (!((Number(ownRowAllocIndex(orders).get(`kept::${owner.id}::${comp.id}`)) || 0) > 0)) return false;
+    comp.status = 'DEPLETED';
+    return true;
+};
 const drainStatusSanitize = (snapshot, order, item) => {
     if (!item || typeof item !== 'object' || !Array.isArray(item.components)) return;
     const sIt = allocStoredLine(snapshot, order, item);
@@ -5128,6 +5146,7 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
                             // ERP-ALLOC-LINE (a): a line that does not mirror its part keeps its quantity; the part is set from its own figures
                             const remaining = Math.max(0, Number(((Number(comp.originalQuantity) || 0) - (Number(comp.allocatedQty) || 0)).toFixed(3)));
                             comp.quantity = remaining;
+                            olderUsedUpBack(comp, order, db.orders); // v1.0001341 round 3 (ERP-1341-R3): an older used-up part is the DEPLETED part it is
                             if (remaining <= 0) {
                                 drainMark(comp, false);
                                 comp.status = 'DEPLETED';
@@ -5140,6 +5159,7 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
                             const remaining = Math.max(0, totalBase - (item.allocatedQty || comp.allocatedQty || 0));
                             comp.quantity = remaining;
                             item.quantity = remaining;
+                            olderUsedUpBack(comp, order, db.orders); // v1.0001341 round 3 (ERP-1341-R3): an older used-up part is the DEPLETED part it is
                             if (remaining <= 0) {
                                 drainMark(comp, false); // ERP-ALLOC-LEFT (c): keep the status the drain replaces
                                 comp.status = 'DEPLETED';
@@ -5150,6 +5170,7 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
                             // All allocations have been returned or restored back to stock order
                             comp.quantity = item.originalQuantity;
                             item.quantity = item.originalQuantity;
+                            if ((Number(comp.quantity) || 0) > 0) olderUsedUpBack(comp, order, db.orders); // v1.0001341 round 3 (ERP-1341-R3): units back on an older used-up part
                             if (comp.status === 'DEPLETED' && (Number(comp.quantity) || 0) > 0 && !drainRestore(comp, false, order)) { // v1.0001341 (ERP-1341-O1): nothing back = stays DEPLETED; ERP-ALLOC-LEFT (c): kept status first (round 2: older drains)
                                 comp.status = isOrderApproved ? 'PENDING_OFFER' : 'NEW';
                             }
@@ -7999,7 +8020,8 @@ const cnpSupplierIdsOf = (db, order) => {
     const ids = new Set();
     orderPoComponents(order).forEach(({ comp }) => {
         if (!comp || !comp.supplierId || !(comp.source === 'PROCUREMENT' || (comp.source === 'CONSUMED' && comp.poNumber)) || isTakenFromStockEntry(comp)) return; // v1.0001341 (ERP-ALLOC-G1)
-        if (NOT_COMMITTED_STATUSES.includes(String(comp.status || '').toUpperCase())) return;
+        const st = isOlderUsedUpShape(order, comp) ? partStatusAP(ownRowAllocIndex(db.orders || []), order, comp) : comp.status; // v1.0001341 round 3 (ERP-1341-R3)
+        if (NOT_COMMITTED_STATUSES.includes(String(st || '').toUpperCase())) return;
         ids.add(String(comp.supplierId));
     });
     return Array.from(ids);
@@ -11254,7 +11276,7 @@ const computeStatement = (db, kind, id, from, to, tzMin) => {
             (o.keptSupplierPos || []).forEach(comp => { if (isKeptDeliveredPo(comp)) comps.push(comp); });
             comps.forEach(comp => {
                 if (!comp || comp.supplierId !== sup.id) return;
-                if (!isOwnSupplierPoRowAP(comp) || STMT_EXCLUDED_COMP.includes(comp.status)) return; // ERP-AP-CONSUMED-UNKNOWN: own stock used by production is no PO; v1.0001341 (ERP-ALLOC-G1): nor an entry taken from received stock
+                if (!isOwnSupplierPoRowAP(comp) || STMT_EXCLUDED_COMP.includes(partStatusAP(stmtOwnRows, o, comp))) return; // v1.0001341 round 3 (ERP-1341-R3): an older used-up stock part reads DEPLETED; ERP-AP-CONSUMED-UNKNOWN: own stock used by production is no PO; v1.0001341 (ERP-ALLOC-G1): nor an entry taken from received stock
                 const tax = compTaxPctAP(comp, 14); // odd-tax fix: unreadable percent = 0 (was NaN); missing and null 14 as before
                 const qty = apPoQtyAP(stmtOwnRows, o, comp); // v1.0001341 (ERP-INTRANSIT-AP-DOUBLE): units allocated away once (heldAwayQty); before: odd-tax fix: added as numbers, never joined as text; v1.0001334 (ERP-MFG-RELEASE-PO-AP-DROP): + units released to stock after production
                 compIds.add(comp.id);
@@ -12276,6 +12298,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                                     stockComponent.quantity = Number(((stockComponent.quantity || 0) + returnQty).toFixed(3));
                                     if (lineFollowsRet) stockItem.quantity = Number(((stockItem.quantity || 0) + returnQty).toFixed(3));
                                     stockReturnClamp(stockItem, stockComponent, lineFollowsRet); // v1.0001320 (ERP-ALLOC-RAISE-DRAIN): never more than was taken
+                                    if (returnQty > 0 && (Number(stockComponent.quantity) || 0) > 0) olderUsedUpBack(stockComponent, stockOrder, db.orders); // v1.0001341 round 3 (ERP-1341-R3)
                                     if (stockComponent.status === 'DEPLETED' && (Number(stockComponent.quantity) || 0) > 0 && !drainRestore(stockComponent, true, stockOrder)) { // v1.0001341 (ERP-1341-O1): a part with nothing back stays DEPLETED; ERP-ALLOC-LEFT (c): kept status first (round 2: older drains)
                                         stockComponent.status = stockComponent.source === 'STOCK' ? 'AVAILABLE' : 'PENDING_OFFER';
                                     }
@@ -12612,6 +12635,10 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                         }
                     });
                 });
+                // v1.0001341 round 3 (ERP-1341-R3, money, older data): a cancelled stock order's older used-up part (NEW / PENDING_OFFER with
+                // quantity 0 as v1.0001340 left it, used units recorded on the order that used them) is the DEPLETED part it is: it is kept as a
+                // delivered PO like one (before, its delivered PO was dropped from the AP, the supplier ledger and statement)
+                { const ixR3 = ownRowAllocIndex(db.orders || []); order.items.forEach(item => partListOf(item).forEach(comp => { if (isOlderUsedUpStockPart(ixR3, order, comp)) { comp.status = 'DEPLETED'; comp.statusUpdatedAt = new Date().toISOString(); } })); }
                 // v1.0001218 (validator G2, G3): every supplier PO the cancel keeps because the supplier delivered on it is marked keptOnOrderCancel
                 // (AP keeps it although the order is REJECTED; a reopen moves it to order.keptSupplierPos), and the money that was paid on it goes back
                 // onto it up to its kept value (supplier PO wallet); only the excess stays in the supplier general wallet.
@@ -13195,6 +13222,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                             stockComponent.quantity = Number(((stockComponent.quantity || 0) + returnQty).toFixed(3));
                             if (lineFollowsRet) stockItem.quantity = Number(((stockItem.quantity || 0) + returnQty).toFixed(3));
                             stockReturnClamp(stockItem, stockComponent, lineFollowsRet); // v1.0001320 (ERP-ALLOC-RAISE-DRAIN): never more than was taken
+                            if (returnQty > 0 && (Number(stockComponent.quantity) || 0) > 0) olderUsedUpBack(stockComponent, stockOrder, db.orders); // v1.0001341 round 3 (ERP-1341-R3)
                             if (stockComponent.status === 'DEPLETED' && (Number(stockComponent.quantity) || 0) > 0 && !drainRestore(stockComponent, true, stockOrder)) { // v1.0001341 (ERP-1341-O1): a part with nothing back stays DEPLETED; ERP-ALLOC-LEFT (c): kept status first (round 2: older drains)
                                 stockComponent.status = stockComponent.source === 'STOCK' ? 'AVAILABLE' : 'PENDING_OFFER';
                             }
@@ -17596,7 +17624,7 @@ const poComponentEntries = (db, supplierId, { orderId, poNumber, componentId, al
         // a fully consumed procured component keeps its PO and supplier (source turns CONSUMED), so payments to that PO still allocate to it
         // v1.0001341 (ERP-ALLOC-G1): an entry taken from received stock stays off this list after production used it up (its PO is the stock part's)
         if (!(comp.source === 'PROCUREMENT' || (comp.source === 'CONSUMED' && comp.poNumber)) || isTakenFromStockEntry(comp) || comp.supplierId !== supplierId) return;
-        if (NOT_COMMITTED_STATUSES.includes(String(comp.status || '').toUpperCase())) return;
+        if (NOT_COMMITTED_STATUSES.includes(String(partStatusAP(allocOwnRows, order, comp) || '').toUpperCase())) return; // v1.0001341 round 3 (ERP-1341-R3): an older used-up stock part is a delivered PO
         const hit = all || (componentId && comp.id === componentId) || (!componentId && ((orderId && order.id === orderId) || (poNumber && comp.poNumber === poNumber)));
         if (!hit) return;
         const taxRate = comp.taxPercent !== undefined ? comp.taxPercent : 14;
@@ -17745,8 +17773,10 @@ app.get('/api/v1/supplier-ledger/:supplierId', (req, res) => {
                     const matchesSupplier = isAll || selectedIds.includes(comp.supplierId);
                     // ERP-AP-CONSUMED-UNKNOWN (v1.0001333): own stock used by production (CONSUMED, no PO) is no supplier PO ('Unknown' rows before)
                     // v1.0001341 (ERP-ALLOC-G1): an entry taken from received stock is no PO row of its own, also once production used it up
+                    // v1.0001341 round 3 (ERP-1341-R3): an older used-up stock part reads DEPLETED (shared/allocHeld.js partStatusAP), here and in its row
+                    const ledgerStatus = partStatusAP(ledgerOwnRows, order, comp);
                     if (matchesSupplier && isOwnSupplierPoRowAP(comp) &&
-                        !['CANCELLED', 'NEW', 'PENDING_OFFER', 'RFP_SENT', 'AWARDED'].includes(comp.status)) {
+                        !['CANCELLED', 'NEW', 'PENDING_OFFER', 'RFP_SENT', 'AWARDED'].includes(ledgerStatus)) {
                         // R21: the supplier ledger is on the GROSS basis (net + tax), because suppliers are paid gross.
                         // odd-tax fix: shared/arap.js readings (unreadable percent or figure = 0, never NaN or joined text); missing and null percent 14 as before
                         const ledgerTaxMul = 1 + (compTaxPctAP(comp, 14) / 100);
@@ -17778,7 +17808,7 @@ app.get('/api/v1/supplier-ledger/:supplierId', (req, res) => {
                             deliveredValue,
                             pendingQty,
                             pendingValue,
-                            status: comp.status,
+                            status: ledgerStatus,
                             procurementStartedAt: comp.procurementStartedAt || comp.statusUpdatedAt || order.dataEntryTimestamp
                         });
                     }

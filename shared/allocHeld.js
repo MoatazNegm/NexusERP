@@ -11,6 +11,8 @@
 // heldAwayQty = what the stock part still holds of its PO besides its quantity: allocatedQty less the units that entries of
 // not-cancelled orders count as their own PO rows (in transit), never below 0. A part with no allocatedQty gives 0, so every
 // figure of a part that was never allocated reads exactly as before.
+import { isInternalStockOrder } from './orderMoney.js'; // v1.0001341 round 3 (ERP-1341-R3): the stock order test of the older used-up part
+
 const isObj = (c) => c != null && typeof c === 'object' && !Array.isArray(c);
 const num = (v) => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
 const NOT_COMMITTED = ['CANCELLED', 'NEW', 'PENDING_OFFER', 'RFP_SENT', 'AWARDED'];
@@ -162,3 +164,19 @@ export const heldAwayQty = (index, order, comp) => {
     const own = (index && isObj(order) && index.get(`${order.id}::${comp.id}`)) || 0;
     return Math.max(0, Number((a - own).toFixed(3))) + rel;
 };
+
+// v1.0001341 round 3 (ERP-1341-R3, money, older data written up to v1.0001340): a stock part whose allocated units were all used by an
+// order, and that order was then rolled back or lost the used entry (or the stock order was saved after a cancel), was given NEW /
+// PENDING_OFFER with quantity 0 by those versions (round 2 O1 keeps it DEPLETED for new writes). Its supplier PO was issued and
+// delivered, and the used units are still recorded on the order that used them (allocUsedKept, index key kept::). Such a part reads as
+// the delivered DEPLETED part it is, counted for those units (heldAwayQty), in every money view; the stored record is not rewritten.
+// isOlderUsedUpShape: the stored shape (an internal stock order's own procurement part, not an allocation entry, with a supplier PO
+// number, status exactly NEW or PENDING_OFFER as those versions wrote it). isOlderUsedUpStockPart: that shape holding nothing (quantity
+// 0) while used units are still recorded against it. A real NEW / PENDING_OFFER part (never ordered, or no used units recorded, or one
+// holding units) reads exactly as before. partStatusAP: the status the money views read (DEPLETED for such a part, else as stored).
+const OLDER_USED_UP_FROM = ['PENDING_OFFER', 'NEW'];
+export const isOlderUsedUpShape = (order, comp) => isObj(comp) && isObj(order) && !comp.allocatedFromStockOrderId && comp.source === 'PROCUREMENT' &&
+    Boolean(comp.poNumber) && OLDER_USED_UP_FROM.includes(comp.status) && isInternalStockOrder(order);
+export const isOlderUsedUpStockPart = (index, order, comp) => Boolean(index) && isOlderUsedUpShape(order, comp) && !(num(comp.quantity) > 0) &&
+    num(index.get(`kept::${order.id}::${comp.id}`)) > 0;
+export const partStatusAP = (index, order, comp) => isOlderUsedUpStockPart(index, order, comp) ? 'DEPLETED' : (isObj(comp) ? comp.status : undefined);

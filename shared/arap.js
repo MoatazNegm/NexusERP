@@ -8,7 +8,7 @@
 //      its cancel kept because the supplier delivered on them (v1.0001218).
 
 import { isInternalStockOrder, orderFxRate, orderPaymentsLE, blanketRootOf, isClosedBlanketRoot, callOffsOfBlanket, sameCustomerName } from './orderMoney.js';
-import { poReleasedQty, isTakenFromStockEntry, ownRowAllocIndex, heldAwayQty, isOwnPoRowEntry, heldOnCancelIds } from './allocHeld.js'; // v1.0001334 (ERP-MFG-RELEASE-PO-AP-DROP); v1.0001341: the PO quantity of a stock part (ERP-INTRANSIT-AP-DOUBLE, ERP-ALLOC-G1)
+import { poReleasedQty, isTakenFromStockEntry, ownRowAllocIndex, heldAwayQty, isOwnPoRowEntry, heldOnCancelIds, partStatusAP } from './allocHeld.js'; // v1.0001334 (ERP-MFG-RELEASE-PO-AP-DROP); v1.0001341: the PO quantity of a stock part (ERP-INTRANSIT-AP-DOUBLE, ERP-ALLOC-G1)
 
 const REJECTED = 'REJECTED';
 const r2w = x => Math.round((Number(x) + Number.EPSILON) * 100) / 100;
@@ -290,7 +290,8 @@ export const supplierAllocViewAP = (orders, sps, idx) => {
         return out;
     };
     const give = (to, got) => { if (!got.length) return; if (!pieces.has(to)) pieces.set(to, []); pieces.get(to).push(...got); };
-    const gross = (o, c) => NOT_COMMITTED_AP.includes(String(c.status || '').toUpperCase()) ? 0 : apPoQtyAP(ix, o, c) * figAP(c.unitCost) * (1 + (compTaxPctAP(c, 14) / 100));
+    // v1.0001341 round 3 (ERP-1341-R3): an older used-up stock part (shared/allocHeld.js partStatusAP) is a delivered PO, its money counts on it
+    const gross = (o, c) => NOT_COMMITTED_AP.includes(String(partStatusAP(ix, o, c) || '').toUpperCase()) ? 0 : apPoQtyAP(ix, o, c) * figAP(c.unitCost) * (1 + (compTaxPctAP(c, 14) / 100));
     // every part of the lines by "<order id>::<part id>" (stock parts are looked up here)
     const partAt = new Map();
     list.forEach(o => (o.items || []).forEach(it => it && partsOfAP(it).forEach(c => { if (c && typeof c === 'object' && c.id !== undefined && c.id !== null) partAt.set(`${o.id}::${c.id}`, { o, c }); })));
@@ -390,7 +391,8 @@ export const computePayables = (db) => {
             // ERP-NULL-PART (O1-money): a null part is no supplier PO (skipped, as a plain-value part already is)
             // ERP-AP-CONSUMED-UNKNOWN (v1.0001333): a consumed part counts only when it was bought on a supplier PO (isSupplierPoPartAP)
             // v1.0001341 (ERP-ALLOC-G1): an entry taken from received stock is no PO row of its own, also once production used it up
-            if (!comp || !isOwnSupplierPoRowAP(comp) || ['CANCELLED', 'NEW', 'PENDING_OFFER', 'RFP_SENT', 'AWARDED'].includes(comp.status)) return;
+            // v1.0001341 round 3 (ERP-1341-R3): an older used-up stock part (NEW / PENDING_OFFER with quantity 0, used units recorded) reads DEPLETED
+            if (!comp || !isOwnSupplierPoRowAP(comp) || ['CANCELLED', 'NEW', 'PENDING_OFFER', 'RFP_SENT', 'AWARDED'].includes(partStatusAP(idx, o, comp))) return;
             const mul = 1 + (compTaxPctAP(comp, 14) / 100); // odd-tax fix: an unreadable percent or figure counts 0, so one odd row no longer makes the AP total NaN (dashboard 0.00)
             const committed = apPoQtyAP(idx, o, comp) * figAP(comp.unitCost) * mul; // v1.0001341 (ERP-INTRANSIT-AP-DOUBLE): units allocated away once (heldAwayQty, not allocatedQty); // v1.0001334 (ERP-MFG-RELEASE-PO-AP-DROP): + units released to stock after production, still owed
             const k = comp.supplierId || comp.supplierName || '';

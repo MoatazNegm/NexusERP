@@ -4,7 +4,7 @@ import { dataService } from '../services/dataService';
 import { CustomerOrder, Customer, Supplier, OrderStatus, AppConfig, User, getItemEffectiveStatus, CustomerOrderItem, ManufacturingComponent, CostSheetRecord } from '../types';
 import { getItemEffectiveQty, getOrderConversionRate, getOrderCurrency, getStatusLimitHours, getTechReviewStartTime, getOrderPoType, getPoTypeConfig, safeHtml2Canvas, getOrderHoldInfo, einvoiceHref, plainText, objList, orderView, lowerText, asList, isObj, numOf } from '../utils';
 import { isMarginBreach } from '../shared/margin';
-import { isTakenFromStockEntry, ownRowAllocIndex, heldAwayQty, poReleasedQty } from '../shared/allocHeld'; // ERP-ALLOC-DUPBLOCK; poReleasedQty: v1.0001334 round 2 (M1)
+import { isTakenFromStockEntry, ownRowAllocIndex, heldAwayQty, poReleasedQty, partStatusAP } from '../shared/allocHeld'; // ERP-ALLOC-DUPBLOCK; poReleasedQty: v1.0001334 round 2 (M1)
 // v1.0001334 round 2 (ERP-MFG-RELEASE-PO-AP-DROP, M1, money): the units of a part that the order's cost and supplier AP count. A part bought
 // on a supplier PO whose unused units production released to free stock keeps the whole PO (quantity + poReleasedQty), the same
 // quantity as /api/v1/ap, the supplier ledger and statement (shared/arap.js) and the report cost (costBasisQty, ruling R31); every other
@@ -2884,7 +2884,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
       ((o as any).keptSupplierPos || []).forEach((c: any) => { if (isKeptPo(c)) parts.push(c); });
       parts.forEach(c => {
         if (!c.supplierId && !c.supplierName) return;
-        if (NOT_ISSUED_PO_STATUSES.includes(c.status)) return;
+        if (NOT_ISSUED_PO_STATUSES.includes(partStatusAP(allocOwnRows, o, c))) return; // v1.0001341 round 3 (ERP-1341-R3): an older used-up stock part reads DEPLETED
         if (isTakenFromStockEntry(c)) return; // ERP-ALLOC-DUPBLOCK: counted on its stock part (heldAwayQty), as in the PO view
         const sKey = lowerText(c.supplierId) || lowerText(c.supplierName) || 'unknown';
         if (!compBySupplier[sKey]) {
@@ -2991,7 +2991,8 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
       lineGroups.forEach(({ it, comps }) => {
         comps.forEach((c: any) => {
           if (!c.supplierId && !c.supplierName) return;
-          if (['CANCELLED', 'NEW', 'PENDING_OFFER', 'RFP_SENT', 'AWARDED'].includes(c.status)) return;
+          const rowStatus = partStatusAP(allocOwnRows, o, c); // v1.0001341 round 3 (ERP-1341-R3): an older used-up stock part reads DEPLETED (filter and row)
+          if (['CANCELLED', 'NEW', 'PENDING_OFFER', 'RFP_SENT', 'AWARDED'].includes(rowStatus)) return;
           // ERP-ALLOC-DUPBLOCK: goods allocated out of RECEIVED stock are no purchase of this order (the server AP, supplier ledger and
           // supplier payments never count them); the PO stays with the stock part, which counts them through heldAwayQty below
           if (isTakenFromStockEntry(c)) return;
@@ -3053,6 +3054,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
           if (kept && c.keptOnPoRevert) po.isKeptRevert = true;
           po.components.push({
             ...c,
+            ...(rowStatus !== c.status ? { status: rowStatus } : {}),
             parentItemDesc: itemDesc,
             netCost: net,
             taxRate,

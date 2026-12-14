@@ -29,6 +29,9 @@ const [, , dbPath, variantArg0] = process.argv;
 // Section Q1 ('qold', round 1341 round 2): the stored data the BASE code (v1.0001340) wrote from variant j with oldq-make.mjs (older paid
 // allocations from stock, payments made through its supplier payment PO list); copied as it is.
 if (variantArg0 === 'qold') { fs.copyFileSync(new URL('./oldq-db.json', import.meta.url), dbPath); process.exit(0); }
+// Section R ('rold', round 1341 round 3): the stored data the BASE code (v1.0001340) wrote from variant q with oldr-make.mjs (stock parts
+// whose used units it left NEW / PENDING_OFFER with quantity 0, one labeled field set by its --post step); copied as it is.
+if (variantArg0 === 'rold') { fs.copyFileSync(new URL('./oldr-db.json', import.meta.url), dbPath); process.exit(0); }
 const variantArg = variantArg0 === 'p' ? 'o' : (variantArg0 === 'q' ? 'j' : variantArg0); // section P ('p', round 1341) = the variant o data + its own block at the end; section Q2 ('q', round 1341 round 2) = the variant j data + its own block
 const variant = (variantArg === 'k' || variantArg === 'l' || variantArg === 'm' || variantArg === 'n' || variantArg === 'o') ? 'j' : variantArg; // sections K ('k', round 1337 round 2), L ('l', round 1338), M ('m', round 1339) and N ('n', round 1340) start from the variant j data
 const u = (id, username, roles) => ({ id, username, name: username.toUpperCase() + ' Made', email: `${username}@example.invalid`, roles, groupIds: [], sandboxAccess: false });
