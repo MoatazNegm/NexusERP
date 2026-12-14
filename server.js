@@ -6873,9 +6873,31 @@ const spRecordMove = (sp, du, info = {}) => {
     sp.allocationMoves = Array.isArray(sp.allocationMoves) ? sp.allocationMoves : [];
     sp.allocationMoves.push({ date: info.date || new Date().toISOString(), du: a, kind: info.kind || (a < 0 ? 'ALLOCATE' : 'RELEASE'), orderId: info.orderId || null, orderNumber: info.orderNumber || null, componentId: info.componentId || null });
 };
+// v1.0001341 round 2 (ERP-1341-F1, money): older stored money on an entry taken from received stock (up to v1.0001340 the supplier payment
+// PO list allocated to such an entry once production had used it: PO-S1-1 228 split 45.60 / 182.40) is put onto the stock part the entry came
+// from (same supplier) when the entry leaves its order (cancel, reopen / rollback, remove-component): that is where the AP already counts it
+// (shared/arap.js supplierAllocViewAP). Before, a cancel or rollback released it to the supplier general wallet and a removal left it on a
+// part that no longer exists, so the stock PO it paid read unpaid again. Each moved allocation keeps where it was (movedFromComponentId,
+// movedFromOrderId); no money figure changes. New data never holds such money (the payment PO list skips these entries).
+const repointTakenEntryAllocations = (db, entries) => {
+    let n = 0;
+    (Array.isArray(entries) ? entries : []).forEach(e => {
+        if (!isPartObject(e) || e.id === undefined || e.id === null || !isTakenFromStockEntry(e)) return;
+        const t = stockPartForAlloc(db.orders || [], e);
+        if (!t || !compHasId(t.comp) || String(t.comp.supplierId || '') !== String(e.supplierId || '')) return;
+        (db.supplierPayments || []).forEach(sp => (sp && Array.isArray(sp.allocations) ? sp.allocations : []).forEach(a => {
+            if (!a || a.componentId !== e.id) return;
+            a.movedFromComponentId = e.id; a.movedFromOrderId = a.orderId === undefined ? null : a.orderId;
+            a.componentId = t.comp.id; a.orderId = t.so.id; a.orderNumber = t.so.internalOrderNumber || t.so.id;
+            n++;
+        }));
+    });
+    return n;
+};
 function releaseSupplierAllocationsOfOrder(db, order) {
     // Cancel / reopen voids the order's POs: what was allocated to them returns to the supplier general wallet (unallocated advance, no refund).
     // v1.0001218: returns what was released ([{ sp, alloc }], payment order) so reattachKeptSupplierAllocations can put back the part a kept PO still covers.
+    repointTakenEntryAllocations(db, orderPoComponents(order).map(x => x.comp)); // v1.0001341 round 2 (ERP-1341-F1)
     const ids = new Set(), compById = {};
     orderPoComponents(order).forEach(({ comp: c }) => { if (c.id) { ids.add(c.id); compById[c.id] = c; } });
     const released = [];
@@ -12481,6 +12503,9 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 });
 
                 // 2. Revert Supplier Payments allocated to this order
+                // v1.0001341 round 2 (ERP-1341-F1): older money on an entry taken from stock belongs to the stock part's PO (where the AP counts
+                // it): it moves there first and is not reverted with this order (the stock PO stays paid)
+                repointTakenEntryAllocations(db, orderPoComponents(order).map(x => x.comp));
                 if (db.supplierPayments) {
                     db.supplierPayments = db.supplierPayments.filter(payment => {
                         const hasOurOrder = payment.allocations?.some(a => a.orderId === order.id);
@@ -13123,6 +13148,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 if (!rcComp) throw new Error("Component not found");
                 // v1.0001319 (ERP-ITEMS-PUT-NOLOCK, money): a part holding an issued supplier PO is not removed here (Cancel PO first)
                 { const poR = poPartsDropRefusal(order, order.items.map(it => (it === rcItem ? { ...it, components: rcItem.components.filter(c => c !== rcComp) } : it)), db.orders || []); if (poR) return res.status(400).json(poR); }
+                repointTakenEntryAllocations(db, [rcComp]); // v1.0001341 round 2 (ERP-1341-F1): older money on an entry taken from stock stays on its stock part
 
                 // Release reservation if STOCK component
                 if (rcComp.source === 'STOCK' && rcComp.inventoryItemId && ['RESERVED', 'AVAILABLE'].includes(rcComp.status)) {
