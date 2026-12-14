@@ -4292,7 +4292,9 @@ const holdKeptAllocEntriesOnCancel = (order, db, user) => {
         const q = Number(c.quantity);
         if (!Number.isFinite(q) || q <= 0) return;
         const t = stockPartForAlloc(db.orders, c);
-        if (!t) return;
+        // v1.0001343 round 2 (O1, money): stock order already cancelled (no live part): its kept part still counts these delivered units
+        // (heldAwayQty of the allocatedQty it kept); they are taken off it once, so they stay owed only on this order's kept PO
+        if (!t) { takeEntryOffFrozenPart(db, order, c, q, user); return; }
         const mv = allocBaseMove(t, -q, db.orders);
         const at = new Date().toISOString();
         if (!Array.isArray(order[ALLOC_HELD_CANCEL_F])) order[ALLOC_HELD_CANCEL_F] = [];
@@ -4308,7 +4310,7 @@ const holdKeptAllocEntriesOnCancel = (order, db, user) => {
 // admin hard delete (full revert): the held units go back to the stock part
 const restoreHeldAllocEntries = (order, db) => {
     const net = new Map();
-    (order && Array.isArray(order[ALLOC_HELD_CANCEL_F]) ? order[ALLOC_HELD_CANCEL_F] : []).forEach(r => { if (!r || typeof r !== 'object') return; const k = `${allocKeptKey(r.stockOrderId, { id: r.stockItemId }, { id: r.stockPartId })}|${r.entryId}`; net.set(k, { r, q: Number((((net.get(k) || {}).q || 0) + (Number(r.qty) || 0)).toFixed(3)) }); });
+    (order && Array.isArray(order[ALLOC_HELD_CANCEL_F]) ? order[ALLOC_HELD_CANCEL_F] : []).forEach(r => { if (!r || typeof r !== 'object' || r.frozen === true) return; const k = `${allocKeptKey(r.stockOrderId, { id: r.stockItemId }, { id: r.stockPartId })}|${r.entryId}`; net.set(k, { r, q: Number((((net.get(k) || {}).q || 0) + (Number(r.qty) || 0)).toFixed(3)) }); });
     net.forEach(({ r, q }) => {
         if (!(q > 0)) return;
         const t = stockPartForAlloc(db.orders, { allocatedFromStockOrderId: r.stockOrderId, allocatedFromStockCompId: r.stockPartId, allocatedFromStockItemId: r.stockItemId, description: undefined });
@@ -7065,6 +7067,42 @@ function liveOwedStockPartOf(orders, e, capIdx) {
     const ix = capIdx || apOwnRowIndexAP(orders || []);
     return NOT_OWED_PO_ST.includes(String(partStatusAP(ix, t.so, t.comp) || '').toUpperCase()) ? null : t;
 }
+// v1.0001343 round 2 (C2 / O1, money): the stock part an entry came from when its stock order no longer reconciles it: a cancelled stock
+// order (part on its lines or in keptSupplierPos) or a reopened one that moved the delivered part to keptSupplierPos. Such a part keeps
+// the allocatedQty it had at the cancel, so every unit an in-transit entry of a not-cancelled order counted then and no longer counts
+// (holder cancelled, entry left) read as a unit of the stock PO again (shared/allocHeld.js heldAwayQty): 2 delivered units on PO-K1-1
+// counted on the kept stock part AND on the order that kept them (rej_ORD-K1 228 + rej_ORD-E1 91.20 on a PO of 228).
+function frozenStockPartOf(orders, e) {
+    if (!isPartObject(e) || !e.allocatedFromStockOrderId) return null;
+    const so = (Array.isArray(orders) ? orders : []).find(o => o && o.id === e.allocatedFromStockOrderId);
+    if (!so || stockPartForAlloc(orders, e)) return null;
+    const pid = e.allocatedFromStockCompId;
+    if (pid === undefined || pid === null || pid === '') return null;
+    const rej = so.status === OrderStatus.REJECTED || so.status === 'REJECTED';
+    if (rej) { const p = stockPartOfEntry(so, e); if (p && isPartObject(p.comp)) return { so, comp: p.comp, fromKept: false }; }
+    const k = (Array.isArray(so.keptSupplierPos) ? so.keptSupplierPos : []).find(c => isPartObject(c) && c.id === pid && !c.allocatedFromStockOrderId);
+    return k ? { so, comp: k, fromKept: true } : null;
+}
+// takes the delivered units of `e` (an own PO row of `holder` until now) off that part once, when the AP counts the part; the holder keeps a
+// server-owned record (ALLOC_HELD_CANCEL_F, frozen: true) so the same units are never taken twice and the admin hard delete gives
+// nothing back for them (the delivered units stay owed once: on the order that kept them, or on the kept record of the stock order)
+function takeEntryOffFrozenPart(db, holder, e, qty, user) {
+    if (!db || !holder || !isInTransitEntry(e) || !compHasId(e) || !(qty > 0)) return 0;
+    if (NOT_OWED_PO_ST.includes(String(e.status || '').toUpperCase()) || allocHeldEntryIds(holder).has(String(e.id))) return 0;
+    const fz = frozenStockPartOf(db.orders || [], e);
+    if (!fz || !entryOwedOn(fz.so, fz.comp, fz.fromKept)) return 0;
+    const a = Number(fz.comp.allocatedQty) || 0;
+    const take = Number(Math.min(qty, a).toFixed(3));
+    if (!(take > 0)) return 0;
+    fz.comp.allocatedQty = Number((a - take).toFixed(3));
+    const at = new Date().toISOString();
+    if (!Array.isArray(holder[ALLOC_HELD_CANCEL_F])) holder[ALLOC_HELD_CANCEL_F] = [];
+    holder[ALLOC_HELD_CANCEL_F].push({ stockOrderId: fz.so.id, stockItemId: '', stockPartId: fz.comp.id, entryId: e.id, qty: take, at, frozen: true });
+    const ref = holder.internalOrderNumber || holder.customerReferenceNumber || holder.id;
+    if (!Array.isArray(fz.so.logs)) fz.so.logs = [];
+    fz.so.logs.push(createAuditLog(`${take} ${e.unit || 'pcs'} of "${e.description || e.id}" allocated in transit to Order ${ref} no longer count on this stock order's kept supplier PO ${fz.comp.poNumber || ''}: that order ${holder.status === OrderStatus.REJECTED || holder.status === 'REJECTED' ? 'was cancelled' : 'no longer holds them'} (delivered units stay owed once, where they were delivered).`, fz.so.status, user || 'System'));
+    return take;
+}
 // the kept delivered PO record an entry leaves on its stock order (once per entry): the stock order is cancelled, or its part is no
 // longer counted (round 2, C1: AWARDED after revert-po)
 function keepEntryOnStockOrder(so, holder, e, qty, user) {
@@ -7101,7 +7139,11 @@ function entryLeavesOrder(db, holder, e, user) {
         return;
     }
     const so = (db.orders || []).find(o => o && o.id === e.allocatedFromStockOrderId);
+    // round 2 (C2 / O1): a cancelled stock order (or a reopened one holding the part in keptSupplierPos) no longer reconciles its part: the
+    // allocated units it recorded while this entry was its own PO row now read as units of the stock PO again (heldAwayQty). They are
+    // taken off that part here, so the delivered units count once: on the kept record below.
     const d = entryDeliveredQty(e) + poReleasedQty(e);
+    takeEntryOffFrozenPart(db, holder, e, d, user);
     const rec = (so && so.id !== holder.id && d > 0) ? keepEntryOnStockOrder(so, holder, e, Number(d.toFixed(3)), user) : null;
     let cap = rec ? Math.max(0, Math.round((supplierPoGrossValue(rec, so, apOwnRowIndexAP(db.orders || [])) - keptAllocatedSoFar(db, so, rec.id)) * 100) / 100) : 0;
     const dateOf = (sp) => { const x = Date.parse(sp && sp.date); return Number.isFinite(x) ? x : 0; };
