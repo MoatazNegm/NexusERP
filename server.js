@@ -9261,7 +9261,10 @@ const ledgerAuditOnUpdate = (oldItem, updated, body, user) => {
 // or "12.50"); anything else (text such as "abc" or "12abc", "1,000", true, a list, an object, Infinity) reads NaN and the route refuses
 // it with nothing written. Before: a supplier payment of "abc" passed (!"abc" and "abc" <= 0 are both false) and stored amount null
 // (JSON of NaN); parseFloat on the other routes took "12abc" as 12 and "1,000" as 1. Every number the screens send reads exactly as before.
-const moneyAmountIn = (v) => (typeof v === 'number') ? v : ((typeof v === 'string' && /^\s*\+?(\d+(\.\d*)?|\.\d+)\s*$/.test(v)) ? Number(v) : NaN);
+// v1.0001347 (ERP-1341-NONCRIT): an amount above MONEY_AMOUNT_MAX (1,000,000,000,000) is no amount (NaN, so every route that reads
+// money through moneyAmountIn refuses it); before, 5e12 was booked as a payment.
+const MONEY_AMOUNT_MAX = 1e12;
+const moneyAmountIn = (v) => { const x = (typeof v === 'number') ? v : ((typeof v === 'string' && /^\s*\+?(\d+(\.\d*)?|\.\d+)\s*$/.test(v)) ? Number(v) : NaN); return (Number.isFinite(x) && Math.abs(x) > MONEY_AMOUNT_MAX) ? NaN : x; };
 const moneyAmountRefusal = (v, en) => ({ error: en, errorAr: `مرفوض: يجب أن يكون المبلغ رقماً أكبر من صفر (المرسل ${v === undefined ? 'لا شيء' : String(JSON.stringify(v)).slice(0, 40)}). لم يُحفظ شيء.`, sent: v === undefined ? null : String(JSON.stringify(v)).slice(0, 40) });
 app.post('/api/v1/customers/:id/wallet-transfer', (req, res) => {
     const gateW = customerMoneyGate(req, 'a customer wallet transfer');
@@ -15277,7 +15280,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 // R36 batch B2 (ERP-R36-NEGPAY): a payment is a number above 0 for every role (a negative amount took money off the
                 // order and out of Cash / Bank with no void record). A wrong payment is corrected with Void payment, then the right one.
                 { const amtP = (payload && (typeof payload.amount === 'number' || typeof payload.amount === 'string')) ? moneyAmountIn(payload.amount) : NaN; // v1.0001341 round 2 (ERP-1341-PAYFORM): text read as on the other money routes ("1e3", "0x10" refused; was Number())
-                  if (!Number.isFinite(amtP) || !(amtP > 0)) throw new Error(`Refused: the payment amount must be a number above 0 (got "${payload && payload.amount !== undefined ? String(payload.amount) : ''}"); to correct a payment use Void payment, then record the right payment.`);
+                  if (!Number.isFinite(amtP) || !(amtP > 0)) { const eP = new Error(`Refused: the payment amount must be a number above 0 and at most 1,000,000,000,000 (got "${payload && payload.amount !== undefined ? String(payload.amount) : ''}"); to correct a payment use Void payment, then record the right payment.`); eP.errorAr = `مرفوض: يجب أن يكون مبلغ الدفعة رقماً أكبر من صفر ولا يزيد عن 1,000,000,000,000 (المرسل "${payload && payload.amount !== undefined ? String(payload.amount).slice(0, 40) : ''}"). لم يُحفظ شيء.`; throw eP; }
                   payload.amount = amtP; }
                 // R34 round 8 (validator 7, defect 5): a cancelled (REJECTED) PO takes no new money: its paid money already moved to the
                 // customer general wallet, a new payment would sit on a dead PO (Cash / Bank up, customer wallets not). Pay an advance
