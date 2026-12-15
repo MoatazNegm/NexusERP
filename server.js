@@ -14043,6 +14043,14 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 { const awParts = []; order.items.forEach(item => (item.components || []).forEach(comp => { if (comp != null && payload.components.some(c => c && c.id === comp.id)) awParts.push(comp); }));
                   const r1 = allocPartActionRefusal(order, awParts, 'Award tender (award-tender-batch)', db.orders || []); if (r1) { const e = new Error(r1.error); e.errorAr = r1.errorAr; throw e; }
                   const r2 = rfpAwardStateRefusal(order, awParts, 'Award tender (award-tender-batch)'); if (r2) { const e = new Error(r2.error); e.errorAr = r2.errorAr; throw e; } }
+                // v1.0001347 (ERP-AWARD-NOSUPPLIER): an award names a known supplier (the screen always does: "Select vendor"); before, a
+                // request with no supplier (or an unknown id) set the part AWARDED to nobody and a PO could follow. A part on an OUTSOURCING
+                // line may still be awarded with no supplier (user ruling 2026-12-14: outsourcing has no supplier); a supplier it names must exist.
+                { const supIdA = (payload.supplierId === undefined || payload.supplierId === null) ? '' : String(payload.supplierId).trim();
+                  const awOnLine = (cid) => (order.items || []).find(it => (it.components || []).some(c => c != null && c.id === cid));
+                  const allOutsA = payload.components.every(t => { const it = t && awOnLine(t.id); return it && String(it.productionType || '').toUpperCase().trim() === 'OUTSOURCING'; });
+                  if (!supIdA && !allOutsA) { const e = new Error('Refused: an award must name the supplier (supplierId); no part was changed.'); e.errorAr = 'مرفوض: يجب أن تحدد الترسية المورد؛ لم يتغير أي مكوّن.'; throw e; }
+                  if (supIdA && !(db.suppliers || []).some(sp => sp && String(sp.id) === supIdA)) { const e = new Error(`Refused: supplier ${supIdA.slice(0, 40)} was not found; no part was changed.`); e.errorAr = `مرفوض: المورد ${supIdA.slice(0, 40)} غير موجود؛ لم يتغير أي مكوّن.`; throw e; } }
 
                 let updatedCount = 0;
                 order.items.forEach(item => {
@@ -14095,6 +14103,9 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 if (!selectedComponents.every(comp => comp.status === 'AWARDED')) {
                     throw new Error("Cannot issue PO: only AWARDED components can be issued as PO.");
                 }
+                // v1.0001347 (ERP-AWARD-NOSUPPLIER): a PO has a number (the screen requires it: "PO Number is required"); before, an empty,
+                // blank or missing poNumber turned the parts ORDERED on a PO with no number.
+                if (!((typeof payload.poNumber === 'string' && payload.poNumber.trim()) || (typeof payload.poNumber === 'number' && Number.isFinite(payload.poNumber)))) { const e = new Error('Refused: a PO number is required to issue a PO; no part was changed.'); e.errorAr = 'مرفوض: رقم أمر الشراء مطلوب لإصدار أمر الشراء؛ لم يتغير أي مكوّن.'; throw e; }
                 // v1.0001320 (ERP-ALLOC-PART-REAWARD, money): a part taken from a stock order (real server-made link) is on the stock order's PO;
                 // a PO of this order on it would be a second PO the rollback lock does not see (the rollback gives the part back to stock).
                 { const ipLinked = selectedComponents.filter(comp => comp && comp.allocatedFromStockOrderId && isRealStockAllocation(order, comp, db.orders || []));
