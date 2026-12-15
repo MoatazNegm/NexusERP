@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { CustomerOrder, LogEntry, ManufacturingComponent, OrderStatus, AppConfig } from '../types';
 import { getItemEffectiveQty, getOrderCurrency, getOrderConversionRate, getOrderPoType, getPoTypeConfig, safeHtml2Canvas, getOrderHoldInfo, einvoiceHref, plainText, objList, lowerText, numOf } from '../utils';
 import { useLanguage } from '../contexts/LanguageContext';
+import { poReleasedQty } from '../shared/allocHeld'; // v1.0001347 (ERP-1334-NONCRIT c): cost of a released PO part = its whole PO lot
 import { STATUS_CONFIG, getDynamicOrderStatusStyle } from '../constants';
 import { dataService } from '../services/dataService';
 import { jsPDF } from 'jspdf';
@@ -84,6 +85,7 @@ const LogTimeline: React.FC<{ logs: LogEntry[], title?: string }> = ({ logs: raw
 const BoMTable: React.FC<{ components: ManufacturingComponent[]; orderCurrency: string }> = ({ components: rawComponents, orderCurrency }) => {
   // Line-description fix: components read through objList; a description, unit or status that is not text shows as ''.
   const components = objList<ManufacturingComponent>(rawComponents);
+  const { language } = useLanguage();
   const readyCount = components.filter(c => c.status === 'AVAILABLE' || c.status === 'RECEIVED' || c.status === 'STOCKED').length;
   const progressPercent = components.length > 0 ? (readyCount / components.length) * 100 : 0;
 
@@ -102,7 +104,7 @@ const BoMTable: React.FC<{ components: ManufacturingComponent[]; orderCurrency: 
         <div className="text-right">
           <div className="text-[10px] font-bold text-slate-400 uppercase">Est. Mfg Cost</div>
           <div className="text-sm font-black text-slate-900">
-            {components.reduce((sum, c) => sum + (numOf(c.quantity) * numOf(c.unitCost)), 0).toLocaleString()} {orderCurrency}
+            {components.reduce((sum, c) => sum + ((numOf(c.quantity) + poReleasedQty(c)) * numOf(c.unitCost)), 0).toLocaleString()} {orderCurrency}
           </div>
         </div>
       </div>
@@ -138,10 +140,10 @@ const BoMTable: React.FC<{ components: ManufacturingComponent[]; orderCurrency: 
                     )}
                   </td>
                   <td className="px-4 py-3"><div className="flex items-center gap-2"><i className={`fa-solid ${isService ? 'fa-user-gear text-indigo-400' : 'fa-box text-amber-400'} text-[10px]`}></i><span className="font-bold text-slate-700">{plainText(comp.description)}</span></div></td>
-                  <td className="px-4 py-3 font-medium text-slate-500">{plainText(comp.quantity)} <span className="text-[9px] uppercase">{plainText(comp.unit)}</span></td>
+                  <td className="px-4 py-3 font-medium text-slate-500">{plainText(comp.quantity)} <span className="text-[9px] uppercase">{plainText(comp.unit)}</span>{poReleasedQty(comp) > 0 && <span data-testid="part-released" className="block text-[9px] text-slate-400">{language === 'ar' ? `+ ${poReleasedQty(comp)} أعيدت إلى المخزون الحر (ضمن أمر الشراء)` : `+ ${poReleasedQty(comp)} released to free stock (on the PO)`}</span>}</td>
                   <td className="px-4 py-3"><span className={`px-2 py-0.5 rounded-md text-[8px] font-black border uppercase tracking-tighter ${comp.source === 'STOCK' ? 'bg-blue-50 text-blue-600 border-blue-100' : 'bg-amber-50 text-amber-600 border-amber-100'}`}>{plainText(comp.source)}</span></td>
                   <td className="px-4 py-3"><div className="flex items-center gap-1.5"><div className={`w-1.5 h-1.5 rounded-full ${comp.status === 'RECEIVED' || comp.status === 'AVAILABLE' || comp.status === 'RESERVED' ? 'bg-green-500 shadow-[0_0_8px_rgba(34,197,94,0.4)]' : 'bg-amber-400'}`}></div><span className="text-[9px] font-bold text-slate-500 uppercase">{plainText(comp.status).replace('_', ' ')}</span></div></td>
-                  <td className="px-4 py-3 text-right font-mono font-black text-slate-900">{comp.unitCost > 0 ? `${(numOf(comp.quantity) * numOf(comp.unitCost)).toLocaleString()} ${orderCurrency}` : 'PENDING'}</td>
+                  <td className="px-4 py-3 text-right font-mono font-black text-slate-900">{comp.unitCost > 0 ? `${((numOf(comp.quantity) + poReleasedQty(comp)) * numOf(comp.unitCost)).toLocaleString()} ${orderCurrency}` : 'PENDING'}</td>
                 </tr>
               );
             })}

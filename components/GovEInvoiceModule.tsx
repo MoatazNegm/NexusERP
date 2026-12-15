@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { dataService } from '../services/dataService';
 import { CustomerOrder, OrderStatus, AppConfig, User } from '../types';
 import { getItemEffectiveQty, getOrderCurrency, getOrderConversionRate, getOrderPoType, getPoTypeConfig, einvoiceHref, objList, plainText, numOf } from '../utils';
+import { poReleasedQty } from '../shared/allocHeld';
 
 interface GovEInvoiceModuleProps {
     refreshKey?: number;
@@ -91,7 +92,7 @@ export const GovEInvoiceModule: React.FC<GovEInvoiceModuleProps> = ({ refreshKey
                             const outstanding = Math.max(0, grossRevenue - totalPaid);
                             const components = order.items.flatMap(it => it.components || []).filter(c => c.source === 'PROCUREMENT' || c.poNumber);
 
-                            const totalComponentCost = components.reduce((s, c) => s + (c.quantity * (c.unitCost || 0) * (1 + (c.taxPercent || 0) / 100)), 0);
+                            const totalComponentCost = components.reduce((s, c) => s + ((Number(c.quantity) + poReleasedQty(c)) * (c.unitCost || 0) * (1 + (c.taxPercent || 0) / 100)), 0); // v1.0001347 (ERP-1334-NONCRIT c): + released PO units
                             const poPriceExcludingTaxes = order.items.reduce((s, it) => s + (getItemEffectiveQty(it) * it.pricePerUnit), 0);
                             const netProfit = poPriceExcludingTaxes - totalComponentCost;
                             const orderCurrency = getOrderCurrency(order);
@@ -246,7 +247,7 @@ export const GovEInvoiceModule: React.FC<GovEInvoiceModuleProps> = ({ refreshKey
                                                                     <div className="col-span-3 text-right">Purchase Value (Inc. Tax)</div>
                                                                 </div>
                                                                 {components.map((c, idx) => {
-                                                                    const purchaseValue = c.quantity * (c.unitCost || 0) * (1 + (c.taxPercent || 0) / 100);
+                                                                    const purchaseValue = (Number(c.quantity) + poReleasedQty(c)) * (c.unitCost || 0) * (1 + (c.taxPercent || 0) / 100); // v1.0001347 (ERP-1334-NONCRIT c)
                                                                     return (
                                                                         <div key={idx} className="px-4 py-3 grid grid-cols-12 gap-4 items-center text-xs">
                                                                             <div className="col-span-5 font-bold text-slate-800">{plainText(c.description)}</div>

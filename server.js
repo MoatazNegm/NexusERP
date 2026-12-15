@@ -10199,7 +10199,10 @@ app.get('/api/v1/reports/orders', (req, res) => {
         let net = 0, cost = 0;
         (o.items || []).forEach(it => {
             net += r2c((getItemEffectiveQty(it) || 0) * (it.pricePerUnit || 0));
-            (it.components || []).forEach(c => { if (!countsAsReportCost(c)) return; cost += (Number(c.unitCost) || 0) * (Number(c.costBasisQty) || Number(c.quantity) || Number(c.receivedQty) || Number(c.consumedQty) || (c.source === 'CONSUMED' ? (Number(getItemEffectiveQty(it)) || 0) : 0)); });
+            // v1.0001347 (ERP-OWNSTOCK-RELEASED-COST): the cost basis kept at a production release (costBasisQty, R31) counts only for a part bought
+            // on a supplier PO (its whole PO lot stays order cost); own stock released back to free stock is no cost of the order any more,
+            // as the Profitability screen and the Finance card read it (made-up ORD-M4: 2 used of 4 x 50 -> 100, was 200).
+            (it.components || []).forEach(c => { if (!countsAsReportCost(c)) return; cost += (Number(c.unitCost) || 0) * (((c.source === 'PROCUREMENT' || (c.poNumber && c.source !== 'STOCK' && !isTakenFromStockEntry(c))) ? Number(c.costBasisQty) : 0) || Number(c.quantity) || Number(c.receivedQty) || Number(c.consumedQty) || (c.source === 'CONSUMED' ? (Number(getItemEffectiveQty(it)) || 0) : 0)); });
         });
         // CX11 (R22): revenue of a foreign-currency order is converted to L.E. at the order's own rate; costs are L.E. already.
         const fxRate = (o.currency && o.currency !== 'L.E.' && Number(o.conversionRate) > 0) ? Number(o.conversionRate) : 1;
