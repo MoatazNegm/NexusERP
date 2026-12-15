@@ -5461,6 +5461,10 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
                                 (item.components || []).forEach(comp => {
                                     if (!isPartObject(comp)) return; // ERP-NULL-PART (O1-money): a null part is skipped, stored as it is; v1.0001318 (ERP-TRADING-PLAINPART-400): a plain-value or list part too (a text part threw 400 "Cannot create property 'status' on string")
                                     if (keepsStatusAtCompletion(comp)) { tradingLeft.push(comp); } // v1.0001334 (ERP-MFG-COMPLETE-UNBOUGHT-PARTS): not bought / cancelled keeps its status
+                                    // v1.0001347 (ERP-1340-NONCRIT): a part ordered for stock (convert-to-stock-order: ORDERED_FOR_STOCK, STOCKED or
+                                    // forStock) keeps its status: its goods go to free warehouse stock, never to this line. Before, the hub move made it
+                                    // 'Manufactured', so its later receipt no longer went to free stock (made-up ORD-H1: latch ORDERED_FOR_STOCK -> Manufactured).
+                                    else if (comp.forStock || ['ORDERED_FOR_STOCK', 'STOCKED'].includes(String(comp.status || '').toUpperCase())) { /* kept */ }
                                     else if (comp.status !== 'Manufactured') {
                                         comp.status = 'Manufactured';
                                         comp.statusUpdatedAt = new Date().toISOString();
@@ -13628,7 +13632,9 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     order.logs.push(createAuditLog(`Stock Component Receipt: ${qtyToProcess} ${compToReceive.unit || 'pcs'} of ${compToReceive.description} received into Warehouse Stock (ordered for stock)`, order.status, user));
                 } else if (!isStockOrder(order) && item.productionType === 'TRADING') {
                     // For trading items, automatically move received quantity to hub
-                    item.hubReceivedQty = (item.hubReceivedQty || 0) + qtyToProcess;
+                    // v1.0001347 (ERP-1340-NONCRIT): never above the line quantity (a stored count already above it is not raised further);
+                    // before, a kit line of 4 (bolt 4 + nut 4) read 6 at the hub after bolt 4 and nut 2 (made-up ORD-H2), until all parts came.
+                    { const hubPrev = Number(item.hubReceivedQty) || 0; item.hubReceivedQty = Math.min(Math.max(getItemEffectiveQty(item), hubPrev), hubPrev + qtyToProcess); }
 
                     // Mark component as manufactured since trading items skip manufacturing
                     if (compToReceive.receivedQty >= totalOrdered) {
