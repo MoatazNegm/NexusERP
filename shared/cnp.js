@@ -4,6 +4,8 @@
 // Amendments A1 + A2 (user 2026-12-10): on an entry between a customer or supplier and a cash box / bank ("party entry") the CnP
 // picks also say WHERE the money goes: the picked orders of that party are filled oldest first, then the picked project wallet,
 // else the party's general wallet (planPartyDestination; the server recomputes it and books all parts or nothing).
+// ERP-UI-SUPPLIER-REFUND-ORDERS: on a refund the supplier pays us, one picked order of that supplier is an analysis line only (the money
+// comes out of the supplier wallet as for any supplier refund).
 // Pure functions, no I/O: imported by the server (shared/cnpRoutes.js) and by the screens.
 import { planMove, canonName, partyOfLedgerLabel } from './accountMoves.js';
 import { moneyAccountsOf, findMoneyAccount, moneyAccountOfRecord, UNASSIGNED_MONEY_ACCOUNT } from './moneyAccounts.js';
@@ -45,6 +47,24 @@ export const partyCnpId = (kind, id) => `${CNP_PARTY_PREFIX}${kind}:${id}`;
 // CUSTOM accounts of db.cnpAccounts + one derived ORDER account per order that is not REJECTED + one derived PROJECT account per
 // customer project (A1; same project list as the customer project wallets) + one PARTY account per customer and supplier (A2).
 // opts.supplierIdsOf(order) (server only) names the suppliers with a committed PO component on the order.
+// orderId -> Set of supplier ids whose supplier payments allocate money to that order now (allocations) or did before (allocationMoves:
+// allocate / release on cancel, reopen, PO revert). An entry without orderId is matched by the order number.
+const supplierMoneyOrders = (d) => {
+  const byNo = new Map();
+  arr(d.orders).forEach((o) => { if (isObj(o) && o.id && txt(o.internalOrderNumber)) byNo.set(txt(o.internalOrderNumber), String(o.id)); });
+  const out = new Map();
+  arr(d.supplierPayments).forEach((sp) => {
+    if (!isObj(sp) || !txt(sp.supplierId) || sp.isRefund || Number(sp.amount) < 0) return;
+    [...arr(sp.allocations), ...arr(sp.allocationMoves)].forEach((a) => {
+      if (!isObj(a)) return;
+      const oid = txt(a.orderId) || byNo.get(txt(a.orderNumber)) || '';
+      if (!oid) return;
+      if (!out.has(oid)) out.set(oid, new Set());
+      out.get(oid).add(txt(sp.supplierId));
+    });
+  });
+  return out;
+};
 export const cnpAccountList = (db, opts = {}) => {
   const d = isObj(db) ? db : {};
   const includeInactive = Boolean(opts && opts.includeInactive);
@@ -57,6 +77,7 @@ export const cnpAccountList = (db, opts = {}) => {
   });
   const custByName = new Map();
   customers.forEach((c) => { if (isObj(c) && c.name && !custByName.has(c.name)) custByName.set(c.name, c); });
+  const moneyHist = opts && typeof opts.supplierIdsOf === 'function' ? supplierMoneyOrders(d) : null;
   orders.forEach((o) => {
     if (!isObj(o) || !o.id || isRejectedStatus(o.status)) return;
     const c = custByName.get(o.customerName);
@@ -65,6 +86,9 @@ export const cnpAccountList = (db, opts = {}) => {
     const acc = { id: orderCnpId(o.id), kind: 'ORDER', name: label, nameAr: `أمر شراء ${po}`, active: true, orderId: o.id, poNumber: po,
       orderDate: txt(o.orderDate || o.createdAt || ''), customerName: txt(o.customerName), ...(c ? { customerId: c.id } : {}) };
     if (opts && typeof opts.supplierIdsOf === 'function') { const s = arr(opts.supplierIdsOf(o)); if (s.length) acc.supplierIds = Array.from(new Set(s.map(String))); }
+    // ERP-UI-SUPPLIER-REFUND-ORDERS: the suppliers whose refund may name this order = a committed PO part now, or money of that supplier
+    // that was ever allocated to the order (also when a cancel / reopen / PO revert released it to the supplier general wallet)
+    if (moneyHist) { const r = new Set([...arr(acc.supplierIds), ...(moneyHist.get(String(o.id)) || [])]); if (r.size) acc.refundSupplierIds = Array.from(r); }
     out.push(acc);
   });
   customers.forEach((c) => {
@@ -292,7 +316,9 @@ export const partySideOf = (payer, receiver) => {
   if (k1 === 'money' && k2 === 'supplier') return { party: 'supplier', dir: 'out', ref: receiver, money: payer };
   return null;
 };
-const orderOfParty = (acc, side) => (side.party === 'customer' ? (txt(acc.customerId) ? acc.customerId === txt(side.ref.id) : txt(acc.customerName) === txt(side.ref.name)) : arr(acc.supplierIds).includes(txt(side.ref.id)));
+// a supplier refund (money in from the supplier) may also name an order whose PO money of that supplier was released (refundSupplierIds)
+const orderOfParty = (acc, side) => (side.party === 'customer' ? (txt(acc.customerId) ? acc.customerId === txt(side.ref.id) : txt(acc.customerName) === txt(side.ref.name))
+  : arr(side.dir === 'in' && Array.isArray(acc.refundSupplierIds) ? acc.refundSupplierIds : acc.supplierIds).includes(txt(side.ref.id)));
 
 // A1 + A2: the bookings of a party entry (customer or supplier against a cash box / bank). dues[orderId] = what that order still
 // owes this party side in L.E. (customer: still due on the PO; supplier: still open on its PO components of that order).
@@ -307,7 +333,7 @@ export const planPartyDestination = (payer, receiver, amount, lines, accounts, d
   if (sh) return { ok: false, refusal: sh };
   const byId = new Map(arr(accounts).map((a) => [a && a.id, a]));
   const pname = txt(side.ref.name) || txt(side.ref.id);
-  const customs = [], orderPicks = [];
+  const customs = [], orderPicks = [], refundOrders = [];
   let project = null, partyLine = null;
   for (const l of arr(lines)) {
     const acc = byId.get(l.cnpId);
@@ -327,13 +353,41 @@ export const planPartyDestination = (payer, receiver, amount, lines, accounts, d
     if (acc.kind === 'ORDER') {
       if (!orderOfParty(acc, side)) return { ok: false, refusal: refusal(`${accountName(acc)} is not an order of ${pname}.`, `${accountName(acc)} ليس أمراً خاصاً بـ ${pname}.`) };
       if (side.dir === 'out' && side.party === 'customer') return { ok: false, refusal: refusal(`money paid on ${accountName(acc)} is not paid back from a cash box or bank here. Use Void payment on the PO, or move the PO money to ${pname}'s general wallet first and pay it back from there.`, `لا تُرد الأموال المدفوعة على ${accountName(acc)} من خزينة أو بنك هنا. استخدم إلغاء الدفعة على أمر الشراء، أو انقل أموال الأمر إلى المحفظة العامة لـ ${pname} أولاً ثم ردها.`) };
-      if (side.dir === 'in' && side.party === 'supplier') return { ok: false, refusal: refusal(`a supplier refund comes out of the supplier's unallocated advance, not out of ${accountName(acc)}. Pick the supplier only.`, `يأتي رد المورد من دفعته المقدمة غير المخصصة، وليس من ${accountName(acc)}. اختر المورد فقط.`) };
+      if (side.dir === 'in' && side.party === 'supplier') { refundOrders.push(acc); continue; } // ERP-UI-SUPPLIER-REFUND-ORDERS: analysis, see below
       orderPicks.push({ cnpId: acc.id, orderId: acc.orderId, poNumber: acc.poNumber || txt(acc.orderId), orderDate: acc.orderDate || '', due: Number(isObj(dues) ? dues[acc.orderId] : 0) || 0 });
       continue;
     }
     return { ok: false, refusal: refusal(`the CnP account ${accountName(acc)} cannot be used here.`, `لا يمكن استخدام حساب ${accountName(acc)} هنا.`) };
   }
   if (project && partyLine) return { ok: false, refusal: refusal(`pick either the project wallet ${project.projectName} or ${pname}'s general wallet, not both.`, `اختر محفظة المشروع ${project.projectName} أو المحفظة العامة لـ ${pname}، وليس كليهما.`) };
+  // ERP-UI-SUPPLIER-REFUND-ORDERS (user request 2026-12-13): money a supplier pays us back (e.g. after a cancellation) always comes out of
+  // its supplier wallet = unallocated advance (R23 C17, G4 limit; a cancel / reopen / PO revert already released that order's PO money
+  // there; ruling 2026-10-21: no refund out of a PO, AP stays as ordered). A picked order of that supplier says which order the refund is
+  // about: ONE refund, one analysis line ORDER:<id> (CnP), never a change of what the order owes the supplier, of its PO wallet or of any
+  // allocation. At most one order per entry (no rule says how to split one refund over several orders).
+  if (refundOrders.length) {
+    const o1 = refundOrders[0], oName = accountName(o1), oNameAr = o1.nameAr || oName;
+    if (refundOrders.length > 1) return { ok: false, refusal: refusal(`a supplier refund names at most one order (${refundOrders.map(accountName).join(', ')} picked). Record one entry per order.`, `رد المورد يذكر أمراً واحداً على الأكثر (اخترت ${refundOrders.map((a) => a.nameAr || accountName(a)).join('، ')}). سجل قيداً لكل أمر.`) };
+    if (partyLine) return { ok: false, refusal: refusal(`pick either ${oName} or ${pname}'s supplier wallet, not both: the money comes out of the supplier wallet either way, the order only says what the refund is about.`, `اختر ${oNameAr} أو محفظة المورد ${pname}، وليس كليهما: المال يخرج من محفظة المورد في الحالتين، والأمر يبين فقط سبب الرد.`) };
+    const rcl = [];
+    for (const { l, acc } of customs) {
+      const v = valueOf(l, amt, accountName(acc));
+      if (v.r) return { ok: false, refusal: v.r };
+      rcl.push({ cnpId: l.cnpId, amount: v.amount, pct: v.pct });
+    }
+    const rSum = r2(rcl.reduce((t, x) => t + x.amount, 0));
+    if (rSum > amt + 0.004) return { ok: false, refusal: refusal(`the CnP lines add up to ${fmt(rSum)} L.E., more than the entry amount ${fmt(amt)} L.E.`, `مجموع البنود ${fmt(rSum)} ج.م أكبر من مبلغ القيد ${fmt(amt)} ج.م.`) };
+    const onOrder = r2(amt - rSum);
+    if (onOrder <= 0.004) return { ok: false, refusal: refusal(`the other CnP lines take the whole amount; nothing is left to book against ${oName}. Lower them or remove the order.`, `البنود الأخرى تأخذ المبلغ كله؛ لا يبقى شيء على ${oNameAr}. اخفضها أو احذف الأمر.`) };
+    const pctR = (a) => r2(a / amt * 100);
+    const rLines = [...rcl.map((x) => ({ cnpId: x.cnpId, amount: x.amount, pct: x.pct })), { cnpId: o1.id, amount: onOrder, pct: pctR(onOrder) }];
+    const wN = T(`${pname}'s supplier wallet (unallocated advance)`, `محفظة المورد ${pname} (دفعة مقدمة غير مخصصة)`);
+    return { ok: true, fills: [], warning: null, lines: rLines,
+      bookings: [{ target: 'WALLET', party: side.party, amount: r2(amt), lines: rLines.map((x) => ({ ...x, pct: pctR(x.amount) })), refundOrderId: o1.orderId, refundPoNumber: o1.poNumber || txt(o1.orderId) }],
+      refundOrder: { cnpId: o1.id, orderId: o1.orderId, poNumber: o1.poNumber || txt(o1.orderId), amount: onOrder },
+      effect: T(`Where the money goes: ${fmt(amt)} L.E. out of ${wN.en}, booked against ${oName} (${fmt(onOrder)} L.E., analysis only: what we owe ${pname} on ${oName} and the PO money of ${oName} do not change).`,
+        `وجهة المال: ${fmt(amt)} ج.م من ${wN.ar}، مسجلة على ${oNameAr} (${fmt(onOrder)} ج.م، للتحليل فقط: لا يتغير المستحق لـ ${pname} على ${oNameAr} ولا أموال أمر الشراء).`) };
+  }
   const cl = [];
   for (const { l, acc } of customs) {
     const v = valueOf(l, amt, accountName(acc));

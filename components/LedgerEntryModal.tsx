@@ -29,13 +29,14 @@ const safe = <T,>(fn: () => T, fallback: T): T => { try { return fn(); } catch {
 const pkey = (p: PartyRef) => `${p.kind}:${p.id}`;
 const refusalOf = (e: any, isAr: boolean) => (isAr && e && e.errorAr) ? e.errorAr : (e && e.message) || 'Refused';
 const twoDec = (v: number) => Math.abs(Math.round(v * 100) - v * 100) < 1e-6;
-// UI 1335a: does this ORDER / PROJECT account belong to that customer (its own orders and projects) or supplier (orders it has a PO component on)?
-const ownsOrderOrProject = (a: CnpAccount, p: PartyRef): boolean => {
+// UI 1335a: does this ORDER / PROJECT account belong to that customer (its own orders and projects) or supplier (orders it has a PO component on;
+// for a refund the supplier pays us also an order whose PO money of that supplier was released: refundSupplierIds)?
+const ownsOrderOrProject = (a: CnpAccount, p: PartyRef, refund = false): boolean => {
   if (p.kind === 'customer') {
     if (a.kind !== 'ORDER' && a.kind !== 'PROJECT') return false;
     return a.customerId ? String(a.customerId) === String(p.id) : canonName(a.customerName || '') === canonName(p.name);
   }
-  if (p.kind === 'supplier') return a.kind === 'ORDER' && (a.supplierIds || []).map(String).includes(String(p.id));
+  if (p.kind === 'supplier') return a.kind === 'ORDER' && ((refund && a.refundSupplierIds ? a.refundSupplierIds : a.supplierIds) || []).map(String).includes(String(p.id));
   return false;
 };
 // which side of a party entry: the customer / supplier, and whether money comes in (it pays us) or goes out (we pay it)
@@ -124,7 +125,7 @@ export const LedgerEntryModal: React.FC<LedgerEntryModalProps> = ({ onClose, onD
 
   // ---- CnP accounts offered on this entry. Party entry (A1 / A2): CUSTOM + that party's general wallet + its orders (customer: its
   // POs; supplier: the orders it has a PO component on) + the customer's project wallets. Orders and projects are not offered where
-  // the server refuses them (paying a customer back: general wallet only; a supplier refund: supplier only). Other entries: CUSTOM,
+  // the server refuses them (paying a customer back: general wallet only). A supplier refund may name one order (analysis). Other entries: CUSTOM,
   // ORDER, PROJECT for analytics; never a PARTY wallet. ----
   const pickable = useMemo(() => (accounts || []).filter(a => {
     if (a.active === false) return false;
@@ -142,7 +143,8 @@ export const LedgerEntryModal: React.FC<LedgerEntryModalProps> = ({ onClose, onD
       if (side.dir === 'out') return false;
       return (a.kind === 'ORDER' || a.kind === 'PROJECT') && ownsOrderOrProject(a, side.ref);
     }
-    return a.kind === 'ORDER' && side.dir === 'out' && ownsOrderOrProject(a, side.ref);
+    // ERP-UI-SUPPLIER-REFUND-ORDERS: a refund the supplier pays us may name one of our orders to it (analysis; the money comes out of its wallet)
+    return a.kind === 'ORDER' && ownsOrderOrProject(a, side.ref, side.dir === 'in');
   }), [accounts, partyEntry, side, payer, receiver, lockedKinds.join('|')]);
   // lines whose account is no longer offered (the pair changed) are dropped; pick lines follow the entry kind
   useEffect(() => {
@@ -195,6 +197,7 @@ export const LedgerEntryModal: React.FC<LedgerEntryModalProps> = ({ onClose, onD
   const bookingLabel = (b: CnpBooking) => {
     if (b.target === 'ORDER') return `${isAr ? 'أمر الشراء' : 'PO'} ${b.poNumber || b.orderId || ''}`;
     if (b.target === 'PROJECT') return `${isAr ? 'محفظة المشروع' : 'Project wallet'} ${b.projectName || ''}${who ? ' - ' + who : ''}`;
+    if (side && side.party === 'supplier' && b.refundOrderId) return `${isAr ? 'من محفظة المورد' : 'Out of the supplier wallet of'} ${who}${isAr ? '، على أمر الشراء' : ', about PO'} ${b.refundPoNumber || b.refundOrderId}`;
     return side && side.party === 'supplier'
       ? `${isAr ? 'محفظة المورد' : 'Supplier wallet of'} ${who}`
       : `${isAr ? 'المحفظة العامة لـ' : 'General wallet of'} ${who}`;
@@ -340,7 +343,10 @@ export const LedgerEntryModal: React.FC<LedgerEntryModalProps> = ({ onClose, onD
     ? (side!.party === 'customer'
       ? (isAr ? 'اختر أوامر هذا العميل لتسديدها (الأقدم أولاً)، أو محفظة مشروع، أو المحفظة العامة. بدون أمر ولا مشروع تذهب الأموال إلى المحفظة العامة للعميل. سطور الأنواع الأخرى (الموردون، المستخدمون، الضرائب...) للتحليل فقط ولا تغير أين تذهب الأموال.'
               : 'Pick this customer\'s orders to pay them (oldest first), a project wallet, or the general wallet. With no order and no project the money goes to the customer\'s general wallet. Lines of the other kinds (suppliers, users, tax...) are for analysis only and do not change where the money goes.')
-      : (isAr ? 'اختر أوامر هذا المورد لتسديدها (الأقدم أولاً)، أو المورد فقط. بدون أمر تذهب الأموال إلى محفظة المورد. سطور الأنواع الأخرى (العملاء، المستخدمون، الضرائب...) للتحليل فقط ولا تغير أين تذهب الأموال.'
+      : side!.dir === 'in'
+        ? (isAr ? 'رد من المورد: يخرج المال دائماً من محفظة المورد (الدفعة المقدمة غير المخصصة). يمكنك اختيار أمر واحد من أوامرنا لهذا المورد ليبين سبب الرد (للتحليل فقط؛ لا يتغير ما يستحقه المورد على الأمر). سطور الأنواع الأخرى للتحليل فقط.'
+                : 'Refund from the supplier: the money always comes out of the supplier\'s wallet (unallocated advance). You may pick one of our orders to this supplier to say what the refund is about (analysis only; what we owe the supplier on that order does not change). Lines of the other kinds are for analysis only.')
+        : (isAr ? 'اختر أوامر هذا المورد لتسديدها (الأقدم أولاً)، أو المورد فقط. بدون أمر تذهب الأموال إلى محفظة المورد. سطور الأنواع الأخرى (العملاء، المستخدمون، الضرائب...) للتحليل فقط ولا تغير أين تذهب الأموال.'
               : 'Pick this supplier\'s orders to pay them (oldest first), or the supplier only. With no order the money goes to the supplier\'s wallet. Lines of the other kinds (customers, users, tax...) are for analysis only and do not change where the money goes.'))
     : (isAr ? 'حسابات التكلفة والربح للتحليل فقط؛ لا تسدد أمر شراء ولا تحرك محفظة.' : 'CnP is for analysis only; it does not pay a PO or move a wallet.');
 
@@ -416,7 +422,7 @@ export const LedgerEntryModal: React.FC<LedgerEntryModalProps> = ({ onClose, onD
             {dest && dest.bookings.filter(b => b.target !== 'ORDER').map((b, i) => {
               const amtShown = ordersChanged ? restAmt : b.amount;
               if (ordersChanged && amtShown <= 0.004) return null;
-              const rest = b.target === 'WALLET' && hasOrderPicks;
+              const rest = b.target === 'WALLET' && hasOrderPicks && !b.refundOrderId;
               return (
                 <div key={i} data-testid="cnp-destination-row" data-target={b.target} className="flex justify-between gap-2">
                   <span>{bookingLabel(b)}
