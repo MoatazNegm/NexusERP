@@ -9797,6 +9797,9 @@ app.put('/api/v1/orders/:id/items/:itemId', (req, res) => {
     { const rootP = closedRootOfCallOff(order, db.orders || []); if (rootP) return res.status(400).json({ error: `Refused: order ${order.internalOrderNumber} is a call-off of the closed blanket contract ${rootP.internalOrderNumber}; the closed settlement is final - no line can be changed.` }); }
     const oldItem = order.items[itemIdx];
     { const why = oddPartsInRequest(req.body.components, oldItem && oldItem.components); if (why) return res.status(400).json(partsRefusalBody(itemIdx + 1, why)); } // ERP-NULL-PART (G6)
+    // v1.0001347 (ERP-1338-NOTES c): an id sent as null, undefined or empty text is no id: the line keeps its stored id (before, the merge
+    // below wrote the empty id over it and the next pass gave the line a new generated id). A rename to a free id is unchanged (round 1338 d).
+    if (req.body && Object.prototype.hasOwnProperty.call(req.body, 'id') && (req.body.id === null || req.body.id === undefined || String(req.body.id).trim() === '')) delete req.body.id;
     // Round 1329 (ERP-1326-NICE N1): a stored part is marked received only by Receive (no receivedQty / RECEIVED from a line edit)
     { const rr = lineReceiptRefusal(oldItem, req.body.components); if (rr) return res.status(400).json(rr); }
     // Round 1329 (ERP-1326-NICE N4): a part quantity sent as a fraction is refused (a stored part sent back with its stored quantity is kept)
