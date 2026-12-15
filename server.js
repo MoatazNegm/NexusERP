@@ -969,9 +969,12 @@ const fillMissingSupplierAdvance = (db) => {
         if (!spAdvMissing(p)) return;
         const amt = Number(p.amount);
         if (!Number.isFinite(amt)) return;
-        if (p.isRefund || amt < 0) { const rest = r2a(Math.abs(amt) - sumAmt(p.refundOf)); p.unallocatedAdvance = rest > 0.004 ? -rest : 0; return; }
+        // v1.0001347 (ERP-1329-NICE 2): the filled figure carries an audit line on the record (saved with it by the next write); before,
+        // the next save stored it with no trace of where it came from.
+        const auditFill = () => { if (!Array.isArray(p.logs)) p.logs = []; p.logs.push({ timestamp: new Date().toISOString(), user: 'System', message: `unallocatedAdvance was not stored; filled from the record's own figures (amount - allocated - refunded): ${p.unallocatedAdvance}` }); };
+        if (p.isRefund || amt < 0) { const rest = r2a(Math.abs(amt) - sumAmt(p.refundOf)); p.unallocatedAdvance = rest > 0.004 ? -rest : 0; auditFill(); return; }
         const back = Math.max(Number(p.refunded) || 0, takenBack.get(String(p.id)) || 0);
-        p.unallocatedAdvance = Math.max(0, r2a(amt - sumAmt(p.allocations) - back));
+        p.unallocatedAdvance = Math.max(0, r2a(amt - sumAmt(p.allocations) - back)); auditFill();
     });
 };
 const readDb = (customPath = null) => {
@@ -1006,7 +1009,9 @@ const readDb = (customPath = null) => {
   } catch (err) {
     console.error(`[DB] Read error on ${targetPath}:`, err);
     if (fs.existsSync(bakPath)) {
-      try { return JSON.parse(fs.readFileSync(bakPath, 'utf8')); } catch {}
+      // v1.0001347 (ERP-1329-NICE 1): the backup copy read here gets the same missing-advance fill as a normal read (before, its supplier
+      // payments without unallocatedAdvance were served unfilled)
+      try { const bdb = JSON.parse(fs.readFileSync(bakPath, 'utf8')); fillMissingSupplierAdvance(bdb); return bdb; } catch {}
     }
     return {};
   }
