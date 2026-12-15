@@ -969,9 +969,12 @@ const fillMissingSupplierAdvance = (db) => {
         if (!spAdvMissing(p)) return;
         const amt = Number(p.amount);
         if (!Number.isFinite(amt)) return;
-        if (p.isRefund || amt < 0) { const rest = r2a(Math.abs(amt) - sumAmt(p.refundOf)); p.unallocatedAdvance = rest > 0.004 ? -rest : 0; return; }
+        // v1.0001347 (ERP-1329-NICE 2): the filled figure carries an audit line on the record (saved with it by the next write); before,
+        // the next save stored it with no trace of where it came from.
+        const auditFill = () => { if (!Array.isArray(p.logs)) p.logs = []; p.logs.push({ timestamp: new Date().toISOString(), user: 'System', message: `unallocatedAdvance was not stored; filled from the record's own figures (amount - allocated - refunded): ${p.unallocatedAdvance}` }); };
+        if (p.isRefund || amt < 0) { const rest = r2a(Math.abs(amt) - sumAmt(p.refundOf)); p.unallocatedAdvance = rest > 0.004 ? -rest : 0; auditFill(); return; }
         const back = Math.max(Number(p.refunded) || 0, takenBack.get(String(p.id)) || 0);
-        p.unallocatedAdvance = Math.max(0, r2a(amt - sumAmt(p.allocations) - back));
+        p.unallocatedAdvance = Math.max(0, r2a(amt - sumAmt(p.allocations) - back)); auditFill();
     });
 };
 const readDb = (customPath = null) => {
@@ -1006,7 +1009,9 @@ const readDb = (customPath = null) => {
   } catch (err) {
     console.error(`[DB] Read error on ${targetPath}:`, err);
     if (fs.existsSync(bakPath)) {
-      try { return JSON.parse(fs.readFileSync(bakPath, 'utf8')); } catch {}
+      // v1.0001347 (ERP-1329-NICE 1): the backup copy read here gets the same missing-advance fill as a normal read (before, its supplier
+      // payments without unallocatedAdvance were served unfilled)
+      try { const bdb = JSON.parse(fs.readFileSync(bakPath, 'utf8')); fillMissingSupplierAdvance(bdb); return bdb; } catch {}
     }
     return {};
   }
@@ -5456,6 +5461,10 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
                                 (item.components || []).forEach(comp => {
                                     if (!isPartObject(comp)) return; // ERP-NULL-PART (O1-money): a null part is skipped, stored as it is; v1.0001318 (ERP-TRADING-PLAINPART-400): a plain-value or list part too (a text part threw 400 "Cannot create property 'status' on string")
                                     if (keepsStatusAtCompletion(comp)) { tradingLeft.push(comp); } // v1.0001334 (ERP-MFG-COMPLETE-UNBOUGHT-PARTS): not bought / cancelled keeps its status
+                                    // v1.0001347 (ERP-1340-NONCRIT): a part ordered for stock (convert-to-stock-order: ORDERED_FOR_STOCK, STOCKED or
+                                    // forStock) keeps its status: its goods go to free warehouse stock, never to this line. Before, the hub move made it
+                                    // 'Manufactured', so its later receipt no longer went to free stock (made-up ORD-H1: latch ORDERED_FOR_STOCK -> Manufactured).
+                                    else if (comp.forStock || ['ORDERED_FOR_STOCK', 'STOCKED'].includes(String(comp.status || '').toUpperCase())) { /* kept */ }
                                     else if (comp.status !== 'Manufactured') {
                                         comp.status = 'Manufactured';
                                         comp.statusUpdatedAt = new Date().toISOString();
@@ -9261,7 +9270,10 @@ const ledgerAuditOnUpdate = (oldItem, updated, body, user) => {
 // or "12.50"); anything else (text such as "abc" or "12abc", "1,000", true, a list, an object, Infinity) reads NaN and the route refuses
 // it with nothing written. Before: a supplier payment of "abc" passed (!"abc" and "abc" <= 0 are both false) and stored amount null
 // (JSON of NaN); parseFloat on the other routes took "12abc" as 12 and "1,000" as 1. Every number the screens send reads exactly as before.
-const moneyAmountIn = (v) => (typeof v === 'number') ? v : ((typeof v === 'string' && /^\s*\+?(\d+(\.\d*)?|\.\d+)\s*$/.test(v)) ? Number(v) : NaN);
+// v1.0001347 (ERP-1341-NONCRIT): an amount above MONEY_AMOUNT_MAX (1,000,000,000,000) is no amount (NaN, so every route that reads
+// money through moneyAmountIn refuses it); before, 5e12 was booked as a payment.
+const MONEY_AMOUNT_MAX = 1e12;
+const moneyAmountIn = (v) => { const x = (typeof v === 'number') ? v : ((typeof v === 'string' && /^\s*\+?(\d+(\.\d*)?|\.\d+)\s*$/.test(v)) ? Number(v) : NaN); return (Number.isFinite(x) && Math.abs(x) > MONEY_AMOUNT_MAX) ? NaN : x; };
 const moneyAmountRefusal = (v, en) => ({ error: en, errorAr: `مرفوض: يجب أن يكون المبلغ رقماً أكبر من صفر (المرسل ${v === undefined ? 'لا شيء' : String(JSON.stringify(v)).slice(0, 40)}). لم يُحفظ شيء.`, sent: v === undefined ? null : String(JSON.stringify(v)).slice(0, 40) });
 app.post('/api/v1/customers/:id/wallet-transfer', (req, res) => {
     const gateW = customerMoneyGate(req, 'a customer wallet transfer');
@@ -9476,6 +9488,11 @@ app.post('/api/v1/supplierRefunds', (req, res) => {
         const db = getDb(req);
         const user = req.headers['x-user'] || 'System';
         const { supplierId, amount, memo, date, orderId, poNumber } = req.body || {};
+        // v1.0001347 (ERP-REFUND-ORDERID): a plain supplier refund returns supplier wallet money and names no order or PO (the screens
+        // never send these fields; a refund about one order is booked through Ledger > Add entry with the order as analysis line). Before,
+        // a hand-made request stored orderId / poNumber on the refund and two screens then showed a wrong paid figure on that PO.
+        { const named = (v) => v !== undefined && v !== null && String(v).trim() !== '';
+          if (named(orderId) || named(poNumber)) return res.status(400).json({ error: 'Refused: a supplier refund names no order or PO (orderId / poNumber); it returns money of the supplier\'s unallocated advance. To link it to an order use Ledger > Add entry with the order as the analysis line. Nothing was recorded.', errorAr: 'مرفوض: استرداد المورد لا يحدد طلباً أو أمر شراء (orderId / poNumber)؛ فهو يعيد مالاً من الدفعة المقدمة غير المخصصة للمورد. لربطه بطلب استخدم دفتر الأستاذ > إضافة قيد مع الطلب كسطر تحليل. لم يُسجل شيء.' }); }
         const amt = Math.round((moneyAmountIn(amount) + Number.EPSILON) * 100) / 100; // v1.0001341 (ERP-PAY-ABC): was parseFloat
         if (!supplierId || !amt || isNaN(amt) || amt <= 0) return res.status(400).json(moneyAmountRefusal(amount, "supplierId and a positive amount are required"));
         const supplier = (db.suppliers || []).find(s => s.id === supplierId);
@@ -9513,7 +9530,7 @@ app.post('/api/v1/supplierRefunds', (req, res) => {
             restR = Math.round((restR - take) * 100) / 100;
         }
         const openingPart = Math.round(refundOf.filter(r => r.isOpening).reduce((t, r) => t + r.amount, 0) * 100) / 100;
-        const rec = { id: `sp_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`, supplierId, supplierName: supplier.name, amount: -amt, isRefund: true, date: date ? new Date(date).toISOString() : new Date().toISOString(), memo: memo || 'Supplier refund received', user, orderId: orderId || undefined, poNumber: poNumber || undefined, unallocatedAdvance: restR > 0.004 ? -restR : 0, allocations: [], refundOf, openingRefund: openingPart || undefined };
+        const rec = { id: `sp_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`, supplierId, supplierName: supplier.name, amount: -amt, isRefund: true, date: date ? new Date(date).toISOString() : new Date().toISOString(), memo: memo || 'Supplier refund received', user, unallocatedAdvance: restR > 0.004 ? -restR : 0, allocations: [], refundOf, openingRefund: openingPart || undefined };
         db.supplierPayments.push(rec);
         if (maSr) rec.moneyAccount = maSr.id; // R36 B3: the refund came into this cash box / bank
         // R39 (2026-12-03): a correction of one supplier payment that names no money account returns the money to the account that
@@ -9789,6 +9806,9 @@ app.put('/api/v1/orders/:id/items/:itemId', (req, res) => {
     { const rootP = closedRootOfCallOff(order, db.orders || []); if (rootP) return res.status(400).json({ error: `Refused: order ${order.internalOrderNumber} is a call-off of the closed blanket contract ${rootP.internalOrderNumber}; the closed settlement is final - no line can be changed.` }); }
     const oldItem = order.items[itemIdx];
     { const why = oddPartsInRequest(req.body.components, oldItem && oldItem.components); if (why) return res.status(400).json(partsRefusalBody(itemIdx + 1, why)); } // ERP-NULL-PART (G6)
+    // v1.0001347 (ERP-1338-NOTES c): an id sent as null, undefined or empty text is no id: the line keeps its stored id (before, the merge
+    // below wrote the empty id over it and the next pass gave the line a new generated id). A rename to a free id is unchanged (round 1338 d).
+    if (req.body && Object.prototype.hasOwnProperty.call(req.body, 'id') && (req.body.id === null || req.body.id === undefined || String(req.body.id).trim() === '')) delete req.body.id;
     // Round 1329 (ERP-1326-NICE N1): a stored part is marked received only by Receive (no receivedQty / RECEIVED from a line edit)
     { const rr = lineReceiptRefusal(oldItem, req.body.components); if (rr) return res.status(400).json(rr); }
     // Round 1329 (ERP-1326-NICE N4): a part quantity sent as a fraction is refused (a stored part sent back with its stored quantity is kept)
@@ -10179,7 +10199,10 @@ app.get('/api/v1/reports/orders', (req, res) => {
         let net = 0, cost = 0;
         (o.items || []).forEach(it => {
             net += r2c((getItemEffectiveQty(it) || 0) * (it.pricePerUnit || 0));
-            (it.components || []).forEach(c => { if (!countsAsReportCost(c)) return; cost += (Number(c.unitCost) || 0) * (Number(c.costBasisQty) || Number(c.quantity) || Number(c.receivedQty) || Number(c.consumedQty) || (c.source === 'CONSUMED' ? (Number(getItemEffectiveQty(it)) || 0) : 0)); });
+            // v1.0001347 (ERP-OWNSTOCK-RELEASED-COST): the cost basis kept at a production release (costBasisQty, R31) counts only for a part bought
+            // on a supplier PO (its whole PO lot stays order cost); own stock released back to free stock is no cost of the order any more,
+            // as the Profitability screen and the Finance card read it (made-up ORD-M4: 2 used of 4 x 50 -> 100, was 200).
+            (it.components || []).forEach(c => { if (!countsAsReportCost(c)) return; cost += (Number(c.unitCost) || 0) * (((c.source === 'PROCUREMENT' || (c.poNumber && c.source !== 'STOCK' && !isTakenFromStockEntry(c))) ? Number(c.costBasisQty) : 0) || Number(c.quantity) || Number(c.receivedQty) || Number(c.consumedQty) || (c.source === 'CONSUMED' ? (Number(getItemEffectiveQty(it)) || 0) : 0)); });
         });
         // CX11 (R22): revenue of a foreign-currency order is converted to L.E. at the order's own rate; costs are L.E. already.
         const fxRate = (o.currency && o.currency !== 'L.E.' && Number(o.conversionRate) > 0) ? Number(o.conversionRate) : 1;
@@ -13612,7 +13635,9 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     order.logs.push(createAuditLog(`Stock Component Receipt: ${qtyToProcess} ${compToReceive.unit || 'pcs'} of ${compToReceive.description} received into Warehouse Stock (ordered for stock)`, order.status, user));
                 } else if (!isStockOrder(order) && item.productionType === 'TRADING') {
                     // For trading items, automatically move received quantity to hub
-                    item.hubReceivedQty = (item.hubReceivedQty || 0) + qtyToProcess;
+                    // v1.0001347 (ERP-1340-NONCRIT): never above the line quantity (a stored count already above it is not raised further);
+                    // before, a kit line of 4 (bolt 4 + nut 4) read 6 at the hub after bolt 4 and nut 2 (made-up ORD-H2), until all parts came.
+                    { const hubPrev = Number(item.hubReceivedQty) || 0; item.hubReceivedQty = Math.min(Math.max(getItemEffectiveQty(item), hubPrev), hubPrev + qtyToProcess); }
 
                     // Mark component as manufactured since trading items skip manufacturing
                     if (compToReceive.receivedQty >= totalOrdered) {
@@ -14032,6 +14057,14 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 { const awParts = []; order.items.forEach(item => (item.components || []).forEach(comp => { if (comp != null && payload.components.some(c => c && c.id === comp.id)) awParts.push(comp); }));
                   const r1 = allocPartActionRefusal(order, awParts, 'Award tender (award-tender-batch)', db.orders || []); if (r1) { const e = new Error(r1.error); e.errorAr = r1.errorAr; throw e; }
                   const r2 = rfpAwardStateRefusal(order, awParts, 'Award tender (award-tender-batch)'); if (r2) { const e = new Error(r2.error); e.errorAr = r2.errorAr; throw e; } }
+                // v1.0001347 (ERP-AWARD-NOSUPPLIER): an award names a known supplier (the screen always does: "Select vendor"); before, a
+                // request with no supplier (or an unknown id) set the part AWARDED to nobody and a PO could follow. A part on an OUTSOURCING
+                // line may still be awarded with no supplier (user ruling 2026-12-14: outsourcing has no supplier); a supplier it names must exist.
+                { const supIdA = (payload.supplierId === undefined || payload.supplierId === null) ? '' : String(payload.supplierId).trim();
+                  const awOnLine = (cid) => (order.items || []).find(it => (it.components || []).some(c => c != null && c.id === cid));
+                  const allOutsA = payload.components.every(t => { const it = t && awOnLine(t.id); return it && String(it.productionType || '').toUpperCase().trim() === 'OUTSOURCING'; });
+                  if (!supIdA && !allOutsA) { const e = new Error('Refused: an award must name the supplier (supplierId); no part was changed.'); e.errorAr = 'مرفوض: يجب أن تحدد الترسية المورد؛ لم يتغير أي مكوّن.'; throw e; }
+                  if (supIdA && !(db.suppliers || []).some(sp => sp && String(sp.id) === supIdA)) { const e = new Error(`Refused: supplier ${supIdA.slice(0, 40)} was not found; no part was changed.`); e.errorAr = `مرفوض: المورد ${supIdA.slice(0, 40)} غير موجود؛ لم يتغير أي مكوّن.`; throw e; } }
 
                 let updatedCount = 0;
                 order.items.forEach(item => {
@@ -14084,6 +14117,9 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 if (!selectedComponents.every(comp => comp.status === 'AWARDED')) {
                     throw new Error("Cannot issue PO: only AWARDED components can be issued as PO.");
                 }
+                // v1.0001347 (ERP-AWARD-NOSUPPLIER): a PO has a number (the screen requires it: "PO Number is required"); before, an empty,
+                // blank or missing poNumber turned the parts ORDERED on a PO with no number.
+                if (!((typeof payload.poNumber === 'string' && payload.poNumber.trim()) || (typeof payload.poNumber === 'number' && Number.isFinite(payload.poNumber)))) { const e = new Error('Refused: a PO number is required to issue a PO; no part was changed.'); e.errorAr = 'مرفوض: رقم أمر الشراء مطلوب لإصدار أمر الشراء؛ لم يتغير أي مكوّن.'; throw e; }
                 // v1.0001320 (ERP-ALLOC-PART-REAWARD, money): a part taken from a stock order (real server-made link) is on the stock order's PO;
                 // a PO of this order on it would be a second PO the rollback lock does not see (the rollback gives the part back to stock).
                 { const ipLinked = selectedComponents.filter(comp => comp && comp.allocatedFromStockOrderId && isRealStockAllocation(order, comp, db.orders || []));
@@ -15277,7 +15313,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 // R36 batch B2 (ERP-R36-NEGPAY): a payment is a number above 0 for every role (a negative amount took money off the
                 // order and out of Cash / Bank with no void record). A wrong payment is corrected with Void payment, then the right one.
                 { const amtP = (payload && (typeof payload.amount === 'number' || typeof payload.amount === 'string')) ? moneyAmountIn(payload.amount) : NaN; // v1.0001341 round 2 (ERP-1341-PAYFORM): text read as on the other money routes ("1e3", "0x10" refused; was Number())
-                  if (!Number.isFinite(amtP) || !(amtP > 0)) throw new Error(`Refused: the payment amount must be a number above 0 (got "${payload && payload.amount !== undefined ? String(payload.amount) : ''}"); to correct a payment use Void payment, then record the right payment.`);
+                  if (!Number.isFinite(amtP) || !(amtP > 0)) { const eP = new Error(`Refused: the payment amount must be a number above 0 and at most 1,000,000,000,000 (got "${payload && payload.amount !== undefined ? String(payload.amount) : ''}"); to correct a payment use Void payment, then record the right payment.`); eP.errorAr = `مرفوض: يجب أن يكون مبلغ الدفعة رقماً أكبر من صفر ولا يزيد عن 1,000,000,000,000 (المرسل "${payload && payload.amount !== undefined ? String(payload.amount).slice(0, 40) : ''}"). لم يُحفظ شيء.`; throw eP; }
                   payload.amount = amtP; }
                 // R34 round 8 (validator 7, defect 5): a cancelled (REJECTED) PO takes no new money: its paid money already moved to the
                 // customer general wallet, a new payment would sit on a dead PO (Cash / Bank up, customer wallets not). Pay an advance

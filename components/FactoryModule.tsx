@@ -255,7 +255,7 @@ const FactoryScreen: React.FC<FactoryModuleProps> = ({ config, refreshKey, curre
                         <div className="flex-1">
                           <div className="text-[9px] font-black uppercase text-blue-600 mb-1">{t('factory.manufactured')}: {current} / {target} <span className="text-amber-600 ml-1">({t('factory.remaining')}: {(target - current).toLocaleString()})</span></div>
                           <div className="w-full bg-slate-100 rounded-full h-1.5">
-                            <div className={`h-1.5 rounded-full ${isComplete ? 'bg-emerald-500' : 'bg-blue-500'}`} style={{ width: `${Math.min(100, (current / target) * 100)}%` }}></div>
+                            <div className={`h-1.5 rounded-full ${isComplete ? 'bg-emerald-500' : 'bg-blue-500'}`} style={{ width: `${target > 0 ? Math.min(100, (current / target) * 100) : (isComplete ? 100 : 0)}%` }}></div>
                           </div>
                         </div>
                         {!isComplete && (

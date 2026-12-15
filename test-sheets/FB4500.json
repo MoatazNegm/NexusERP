@@ -1,0 +1,359 @@
+[
+  {
+    "step_number": "1",
+    "description": "[FB4500 section A: A1 amount texts \"1e3\" and \"0x10\" (ERP-1341-NONCRIT, regression: already refused on v1.0001346)] Version: the build after v1.0001346 that carries the non-critical batch 1347. Private test copy only, made-up data (runner seed.mjs), Turso / Dropbox / mail off, no outside network; requests name a made-up user in the x-user header (adm1 admin, fin1 finance, proc1 procurement, sales1 sales). As fin1 send record-payment on ORD-P (moneyAccount Bank A) with amount \"1e3\", then \"0x10\".",
+    "success_symptom": "Both refused 400; the paid figure of ORD-P and the number of ledger rows are unchanged.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "2",
+    "description": "[FB4501 section A: A1 amount above 1,000,000,000,000 (ERP-1341-NONCRIT)]  As fin1 send record-payment on ORD-P with amount 5000000000000 (number) and \"5000000000000\" (text).",
+    "success_symptom": "Both refused 400 with English and Arabic text naming at most 1,000,000,000,000; nothing written (paid figure and ledger rows unchanged). Before: accepted and booked.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "3",
+    "description": "[FB4503 section A: A1 normal payments]  As fin1 record 250.50 (number) and then \"100\" (text) on ORD-P.",
+    "success_symptom": "Both 200; the order paid figure rises by 250.50 and then by 100.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "4",
+    "description": "[FB4502 section A: A1 edge at the limit]  Send 1000000000000.01, then exactly 1000000000000.",
+    "success_symptom": "The first is refused 400 and writes no ledger row; the second is accepted 200.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "5",
+    "description": "[FB4504 section A: A2 award with no supplier (ERP-AWARD-NOSUPPLIER)]  As proc1 award ORD-A part pa1 (TRADING line) at 450 with no supplierId, then with supplierId \"   \".",
+    "success_symptom": "Both refused 400 (English and Arabic: the award must name the supplier); pa1 stays PENDING_OFFER with no supplier. Before: 200, AWARDED to nobody.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "6",
+    "description": "[FB4505 section A: A2 award to an unknown supplier]  As proc1 award pa1 with supplierId \"nosuch\".",
+    "success_symptom": "Refused 400 (supplier not found); pa1 unchanged.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "7",
+    "description": "[FB4506 section A: A2 award normal]  As proc1 award pa1 at 450 to Beta Metals (supb).",
+    "success_symptom": "200; pa1 AWARDED, supplier supb, unit cost 450.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "8",
+    "description": "[FB4507 section A: A2 outsourcing part needs no supplier (user ruling 2026-12-14)]  As proc1 award ORD-O part po1 (OUTSOURCING line) at 1,000 with no supplier.",
+    "success_symptom": "200; po1 AWARDED with no supplier.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "9",
+    "description": "[FB4508 section A: A2 role variant]  As sales1 try to award pa1.",
+    "success_symptom": "Refused (role); pa1 keeps supplier supb.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "10",
+    "description": "[FB4509 section A: A3 issue-po with an empty PO number (ERP-AWARD-NOSUPPLIER)]  As proc1 issue a PO for pa1 + pa2 with poNumber \"\", then \"   \", then with no poNumber.",
+    "success_symptom": "All refused 400 (English and Arabic: a PO number is required); both parts stay AWARDED with no PO number. Before: ORDERED on a PO with no number.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "11",
+    "description": "[FB4510 section A: A3 issue-po normal]  As proc1 issue the PO with poNumber PO-A-1.",
+    "success_symptom": "200; pa1 and pa2 ORDERED on PO-A-1.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "12",
+    "description": "[FB4511 section A: A4 supplier refund naming an order or PO (ERP-REFUND-ORDERID)]  As fin1 POST /api/v1/supplierRefunds for Alpha Parts 100 into Bank A with orderId \"op\", then with poNumber \"PO-P-1\".",
+    "success_symptom": "Both refused 400 (English and Arabic, the way out: Ledger > Add entry with the order as analysis line); no new supplier record, no ledger row, the Alpha Parts wallet stays 500. Before: 201 with orderId / poNumber stored.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "13",
+    "description": "[FB4512 section A: A4 refund normal]  As fin1 refund 100 with orderId \"\" and poNumber null.",
+    "success_symptom": "201; the Alpha Parts wallet 500 -> 400; the record has no orderId / poNumber.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "14",
+    "description": "[FB4519 section A: A4 edge: blank and numeric orderId]  As fin1 refund 10 with orderId \"   \" and poNumber \"\", then 10 with orderId 0 (a number).",
+    "success_symptom": "The first is a plain refund (201, wallet 400 -> 390); the second is refused 400.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "15",
+    "description": "[FB4513 section A: A4 role variant]  As sales1 refund 50.",
+    "success_symptom": "Refused 403.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "16",
+    "description": "[FB4514 section A: A4 neighbour: AP unchanged]  Read GET /api/v1/ap.",
+    "success_symptom": "Alpha Parts payable 570 (PO-P-1 456 + PO-A-1 bolt 114).",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "17",
+    "description": "[FB4515 section A: A5 line edit with id null / empty (ERP-1338-NOTES c)]  As adm1 PUT ORD-L line il1 with {id: null, description: \"line L1 renamed\"}, then {id: \"\", description: \"line L1 again\"}.",
+    "success_symptom": "Both 200; the line keeps id il1 and takes the new description; still 2 lines. Before: the line got a new generated id and the second edit answered 404.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "18",
+    "description": "[FB4516 section A: A5 neighbour: rename to a free id (round 1338 d)]  PUT il1 with id il9, then il9 back to il1.",
+    "success_symptom": "Both 200; ids il9 then il1, il2.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "19",
+    "description": "[FB4517 section A: A5 neighbour: id of the other line]  PUT il1 with id il2.",
+    "success_symptom": "Refused 400; ids il1, il2 unchanged.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "20",
+    "description": "[FB4535 section A: A5 edge: id of blank text]  PUT il1 with {id: \"   \", description: \"line L1 spaces\"}.",
+    "success_symptom": "200; the line keeps id il1 with the new description; still 2 lines.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "21",
+    "description": "[FB4518 section A: A5 neighbour: quantity edit with no id]  PUT il2 with {quantity: 2}.",
+    "success_symptom": "200; il2 stores quantity 2.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "22",
+    "description": "[FB4520 section C: C1 part ordered for stock at the hub move (ERP-1340-NONCRIT)]  ORD-H1 line ih1 2 x 500: receive hinge h1a 2, then convert-to-stock-order latch h1b.",
+    "success_symptom": "Order IN_PRODUCT_HUB with hub 2; hinge Manufactured; latch keeps ORDERED_FOR_STOCK. Before: latch Manufactured.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "23",
+    "description": "[FB4521 section C: C1 its later receipt]  Receive the latch 2.",
+    "success_symptom": "200; latch stock +2 (free warehouse stock), latch STOCKED, hub still 2.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "24",
+    "description": "[FB4522 section C: C2 kit line hub count (ERP-1340-NONCRIT)]  ORD-H2 kit line of 4 (bolt 4 + nut 4): receive bolt 4, then nut 2.",
+    "success_symptom": "Hub 4 after the bolts and still 4 after nut 2 (never above the line); order WAITING_SUPPLIERS. Before: 6.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "25",
+    "description": "[FB4523 section C: C2 kit complete]  Receive the last 2 nuts.",
+    "success_symptom": "Order IN_PRODUCT_HUB, hub 4.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "26",
+    "description": "[FB4524 section C: C2 neighbour single part]  ORD-H3 line of 2: receive panel 1, then 1.",
+    "success_symptom": "Hub 1, then 2; order IN_PRODUCT_HUB.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "27",
+    "description": "[FB4525 section C: C2 edge: dispatch receipt]  Authorise the dispatch of ORD-H2 for 5, then 4.",
+    "success_symptom": "5 refused, 4 accepted.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "28",
+    "description": "[FB4526 section C: C3 own stock released after production (ERP-OWNSTOCK-RELEASED-COST)]  ORD-M4 own stock spring 4 x 50: consume 2, register production 1 of 1 with release; read GET /api/v1/reports/orders.",
+    "success_symptom": "Report cost 200 before, 100 after (2 used x 50; the released 2 are free stock again). Part quantity 2. Before: 200 after.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "29",
+    "description": "[FB4527 section C: C3 neighbour stock]  Read the spring stock row inM4.",
+    "success_symptom": "8 in stock, 0 reserved.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "30",
+    "description": "[FB4528 section C: C3 neighbour PO part (ruling R31)]  ORD-M1 PO part 4 x 250 on PO-M1-1: consume 2, register 2 of 2 with release.",
+    "success_symptom": "Report cost 1,000 before and after (whole PO lot); part quantity 2, poReleasedQty 2.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "31",
+    "description": "[FB4529 section C: C4 older supplier payment without its advance (ERP-1329-NICE 2)]  As fin1 read GET /api/v1/supplierPayments (sp_nofill 300 to Beta Metals, stored without unallocatedAdvance).",
+    "success_symptom": "Reads 300 with exactly one audit line ending \": 300\". Before: no audit line.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "32",
+    "description": "[FB4530 section C: C4 the next write stores it once]  Refund 50 from Beta Metals; read the stored data file and the API again.",
+    "success_symptom": "201; stored sp_nofill 250 with exactly one audit line; a later read adds none.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "33",
+    "description": "[FB4531 section C: C4 backup copy read (ERP-1329-NICE 1)]  Make db.json unreadable and put a backup copy (db.json.local.bak) holding sp_bak 120 without unallocatedAdvance; read supplier payments.",
+    "success_symptom": "200; sp_bak reads 120 with its audit line. Before: served with no advance.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "34",
+    "description": "[FB4532 section C: C4 older refund record]  Read sp_ref0 (refund -40, no refundOf, no stored advance).",
+    "success_symptom": "Reads -40 with one audit line ending \": -40\".",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "35",
+    "description": "[FB4533 section C: C4 neighbour stored 0]  Read sp_has0 (stored advance 0).",
+    "success_symptom": "Keeps 0, no audit line.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "36",
+    "description": "[FB4540 section U: U1 PDF of a line lowered to 0 (ERP-PDF-ALTQTY, FB4100 style check)]  Open Order details of ORD-Z and press Export Order PDF.",
+    "success_symptom": "The line 'Zero line' (3 ordered, lowered to 0) prints qty 0.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "37",
+    "description": "[FB4541 section U: U1 PDF other lines]  Same PDF.",
+    "success_symptom": "'Two line' (5 lowered to 2) prints qty 2; 'Plain line' prints qty 3.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "38",
+    "description": "[FB4542 section U: U2 Est. Mfg Cost of a released PO part (ERP-1334-NONCRIT c)]  ORD-M1: consume 2 and register 2 of 2 with release (API); open Order details, expand line M1.",
+    "success_symptom": "Est. Mfg Cost 1,000 (4 x 250, the whole PO lot). Before: 500.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "39",
+    "description": "[FB4543 section U: U2 the part row]  Same window, part row of bought plate.",
+    "success_symptom": "Quantity 2 with '+ 2 released to free stock (on the PO)' under it; subtotal 1,000.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "40",
+    "description": "[FB4544 section U: U3 Factory progress bars]  Open the Factory module (ORD-Z holds a line lowered to 0 units).",
+    "success_symptom": "No progress bar has a NaN width.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "41",
+    "description": "[FB4545 section U: U3 the 0-unit line (ERP-1341-NONCRIT)]  Same screen.",
+    "success_symptom": "The Zero line bar reads 100 % (nothing left to make); the other lines 0 %. Before: the bar had no width (NaN).",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "42",
+    "description": "[FB4546 section U: U4 dashboard notice, Arabic screen (ERP-N1-NOTES)]  Dashboard notice with the stored unit cost text \"1,000\" on ORD-U; no language chosen (Arabic default).",
+    "success_symptom": "Arabic text, right to left, lists 1,000. Before: English.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "43",
+    "description": "[FB4547 section U: U4 dashboard notice, English screen]  Same with English chosen.",
+    "success_symptom": "English text, left to right (unchanged).",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "44",
+    "description": "[FB4548 section U: U5 blanket close message (ERP-N1-NOTES)]  Read the built Finance screen code.",
+    "success_symptom": "English 'is closed and all its call-offs are settled (each call-off keeps its own status)' and the Arabic twin; the old 'closed with all its call-offs' is gone.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "45",
+    "description": "[FB4549 section U: U4 neighbour: nothing unreadable]  Dashboard notice for ORD-A only (no unreadable figure), Arabic screen.",
+    "success_symptom": "No notice is shown.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "46",
+    "description": "[FB4539 section U: U4 Arabic notice has no English sentence]  Same Arabic notice as FB4546.",
+    "success_symptom": "No English sentence in it.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "47",
+    "description": "[FB4550 section W: W1 L.E. order given rate 1 later (ERP-USDWALLET-OBS O1)]  Key of an L.E. order stored without a rate, and of the same order with rate 1.",
+    "success_symptom": "Equal (the tick stays). Before: different (tick cleared for nothing).",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "48",
+    "description": "[FB4551 section W: W1 other rates on an L.E. order]  Rates 0, 50 and text on the L.E. order.",
+    "success_symptom": "Key unchanged.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "49",
+    "description": "[FB4552 section W: W2 neighbour USD rate change]  USD order rate 50 -> 40, or cleared.",
+    "success_symptom": "Key changes (tick cleared, as before).",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "50",
+    "description": "[FB4553 section W: W2 neighbour currency switch]  L.E. order switched to USD at rate 1 or 50.",
+    "success_symptom": "Key changes.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "51",
+    "description": "[FB4554 section W: W2 neighbour customer / project]  Customer or project changed.",
+    "success_symptom": "Key changes.",
+    "points": 1,
+    "record": "status"
+  }
+]

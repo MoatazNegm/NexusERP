@@ -31,6 +31,7 @@ import { Login } from './components/Login';
 import { dataService } from './services/dataService';
 import { AppConfig, OrderStatus, CustomerOrder, AIProvider, User, UserRole, UserGroup, DEFAULT_CURRENCY, AdminSandboxInfo } from './types';
 import { getItemEffectiveQty, getOrderCurrency, objList, plainText, numOf } from './utils';
+import { poReleasedQty } from './shared/allocHeld';
 
 // Backend handles threshold calculation (isOverdue flag)
 
@@ -298,13 +299,13 @@ const App: React.FC = () => {
         objList<any>(o.items).forEach(it => { // line-description fix: odd stored lines and components read safely
           blanketRevenueByCurrency[orderCurrency] = (blanketRevenueByCurrency[orderCurrency] || 0) + (numOf(getItemEffectiveQty(it)) * numOf(it.pricePerUnit)); // NaN leftovers: an unreadable quantity or price counts as 0
           blanketMarginRevenue += numOf(getItemEffectiveQty(it)) * numOf(it.pricePerUnit) * convRate;
-          objList<any>(it.components).forEach(c => blanketCost += (numOf(c.quantity) * numOf(c.unitCost))); // second gap fix: text figures read as numbers or 0 (no NaN margin)
+          objList<any>(it.components).forEach(c => blanketCost += ((numOf(c.quantity) + poReleasedQty(c)) * numOf(c.unitCost))); // v1.0001347 (ERP-1334-NONCRIT c): + released PO units // second gap fix: text figures read as numbers or 0 (no NaN margin)
         });
       } else {
         objList<any>(o.items).forEach(it => {
           revenueByCurrency[orderCurrency] = (revenueByCurrency[orderCurrency] || 0) + (numOf(getItemEffectiveQty(it)) * numOf(it.pricePerUnit)); // NaN leftovers: an unreadable line no longer wipes the lines before it
           marginRevenue += numOf(getItemEffectiveQty(it)) * numOf(it.pricePerUnit) * convRate;
-          objList<any>(it.components).forEach(c => totalCost += (numOf(c.quantity) * numOf(c.unitCost)));
+          objList<any>(it.components).forEach(c => totalCost += ((numOf(c.quantity) + poReleasedQty(c)) * numOf(c.unitCost))); // v1.0001347 (ERP-1334-NONCRIT c): + released PO units
         });
       }
     });
@@ -496,7 +497,7 @@ const App: React.FC = () => {
           if (!supplierName || comp.status === 'CANCELLED') return;
           const prevSupplier = supplierSummaryMap.get(supplierName) || { components: 0, spendByCurrency: {} as Record<string, number> };
           const prevSpend = prevSupplier.spendByCurrency[orderCurrency] || 0;
-          const compNet = numOf(comp.quantity) * numOf(comp.unitCost);
+          const compNet = (numOf(comp.quantity) + poReleasedQty(comp)) * numOf(comp.unitCost); // v1.0001347 (ERP-1334-NONCRIT c): the whole PO lot
           prevSupplier.spendByCurrency[orderCurrency] = prevSpend + compNet + compNet * (numOf(comp.taxPercent ?? 14) / 100); // NaN leftovers: 14 only when no tax percent is stored, unreadable counts as 0
           prevSupplier.components += 1;
           supplierSummaryMap.set(supplierName, prevSupplier);
