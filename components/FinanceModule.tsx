@@ -2239,6 +2239,12 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
     currentValue?: boolean;
     extraData?: any;
   } | null>(null);
+  // v1.0001347 (ERP-USDWALLET-OBS O3 / closed window): one number per opening of the decision window (a new order, another window type,
+  // or closing it gives a new number). A save that waited for its fresh reads goes on only while the same window is still open: before,
+  // a late refusal for order A cleared the tick and amount of order B's window and showed A's reason there, and a payment clicked
+  // before the window was closed was still sent after the read answered.
+  const payWinSeq = React.useRef(0);
+  useEffect(() => { payWinSeq.current += 1; }, [decisionModal ? decisionModal.type : null, decisionModal ? decisionModal.entityId : null]);
 
   const [comment, setComment] = useState('');
   // R36 item E2: the payment roles (server gate of cancel-payment: finance; admin and management are always allowed)
@@ -4181,7 +4187,9 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
 
     setIsProcessing(true);
     try {
+      const seqR = payWinSeq.current; // v1.0001347 (ERP-USDWALLET-OBS)
       const freshStale = await freshStaleWalletTick(decisionModal.entityId, amt); // usdwfix, usdwfix2: every pay-from-wallet, order + wallet
+      if (seqR !== payWinSeq.current) return; // window closed or another window opened meanwhile: nothing is sent and the other window is left as it is
       if (freshStale) { setErrorMsg(freshStale.why); if (!freshStale.keepTick) dropWalletTick(freshStale.why); await fetchData(); return; }
       const updatedOrder = await dataService.recordPayment(decisionModal.entityId, amt, comment.trim() || 'Payment received', useCustomerWallet, sendAccountR);
       setPayMoneyAccount('');
@@ -4232,7 +4240,9 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
           if (cashPartE > 0.004 && !payMoneyAccount) throw new Error(moneyAccountMissingText(language === 'ar'));
           const staleTick = useCustomerWallet ? staleWalletTick(orders.find(o => o.id === decisionModal.entityId), amt) : null; // usdwfix
           if (staleTick) { dropWalletTick(staleTick); throw new Error(staleTick); } // usdwfix2: tick cleared at once
+          const seqE = payWinSeq.current; // v1.0001347 (ERP-USDWALLET-OBS)
           const freshStale = await freshStaleWalletTick(decisionModal.entityId, amt); // usdwfix2: every pay-from-wallet, order + wallet
+          if (seqE !== payWinSeq.current) return; // window closed or another window opened meanwhile: nothing is sent
           if (freshStale) { if (!freshStale.keepTick) dropWalletTick(freshStale.why); await fetchData(); throw new Error(freshStale.why); }
           await dataService.recordPayment(decisionModal.entityId, amt, comment.trim() || 'Payment received', useCustomerWallet, cashPartE > 0.004 ? (payMoneyAccount || undefined) : undefined);
           setPayMoneyAccount('');

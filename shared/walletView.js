@@ -116,7 +116,9 @@ export const walletPayBooking = (typedOC, creditLE, rate) => {
 // usdwfix: what the wallet credit of an open Receive Payment window depends on besides the wallet figures: the order, its
 // currency, its rate as stored, its customer and project. A tick of Apply from Wallet on a foreign order is only good for the
 // key it was given under.
-export const walletRateKey = (order, projectName) => (order ? [String(order.id), orderCurrencyOf(order), String(order.conversionRate),
+// v1.0001347 (ERP-USDWALLET-OBS O1): the rate is part of the key only on an order in another currency (an L.E. order uses no rate; the
+// server writing rate 1 onto an older L.E. order stored without a rate cleared the tick for nothing)
+export const walletRateKey = (order, projectName) => (order ? [String(order.id), orderCurrencyOf(order), orderCurrencyOf(order) === 'L.E.' ? '' : String(order.conversionRate),
   norm(order.customerName), projectKey(projectName)].join('\u0000') : '');
 
 // Project wallet of the model for one customer: project general wallet + the PO wallets of the blanket orders (and call-offs)
