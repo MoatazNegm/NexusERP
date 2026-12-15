@@ -4294,8 +4294,8 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
         // delivered; the texts say "called-off gross" (the server field keeps its old name closedDeliveredGross, the close log is unchanged).
         const gross = Number(closed.closedDeliveredGross) || 0;
         alert(language === 'ar'
-          ? `تم إغلاق العقد الإطاري ${num} كاملًا مع كل طلبات السحب. القيمة الإجمالية لكميات طلبات السحب ${gross.toLocaleString()}. ${moved > 0 ? `أضيف ${moved.toLocaleString()} إلى المحفظة العامة للعميل.` : 'لم تتحرك أي أموال إلى المحفظة؛ أي مبلغ غير مدفوع يبقى في حسابات العملاء المدينة.'}`
-          : `Blanket contract ${num} is closed with all its call-offs. Called-off gross ${gross.toLocaleString()}. ${moved > 0 ? `${moved.toLocaleString()} moved to the customer general wallet.` : 'No money moved to the wallet; any unpaid amount stays in Accounts Receivable.'}`);
+          ? `تم إغلاق العقد الإطاري ${num} كاملًا وتسوية كل طلبات السحب التابعة له (يحتفظ كل طلب سحب بحالته). القيمة الإجمالية لكميات طلبات السحب ${gross.toLocaleString()}. ${moved > 0 ? `أضيف ${moved.toLocaleString()} إلى المحفظة العامة للعميل.` : 'لم تتحرك أي أموال إلى المحفظة؛ أي مبلغ غير مدفوع يبقى في حسابات العملاء المدينة.'}`
+          : `Blanket contract ${num} is closed and all its call-offs are settled (each call-off keeps its own status). Called-off gross ${gross.toLocaleString()}. ${moved > 0 ? `${moved.toLocaleString()} moved to the customer general wallet.` : 'No money moved to the wallet; any unpaid amount stays in Accounts Receivable.'}`);
       }
     } catch (e: any) {
       setContractMsg(e.message || 'Settlement failed');

@@ -1,5 +1,6 @@
 import React from 'react';
 import { plainText } from '../utils';
+import { useLanguage } from '../contexts/LanguageContext';
 
 // ERP-UNREADABLE-MARK: a stored figure that is there but cannot be read as a number (text such as "1,000", an object) counts
 // as 0 in the sums (numOf / figAP). This file only says so on screen; no figure is changed. A missing, null or empty figure
@@ -59,7 +60,10 @@ export const unreadableFigures = (orders: unknown, opts: { payments?: boolean; s
 
 const MAX_SHOWN = 8;
 
-export const UnreadableNotice: React.FC<{ entries: UnreadableEntry[]; ar?: boolean }> = ({ entries, ar }) => {
+export const UnreadableNotice: React.FC<{ entries: UnreadableEntry[]; ar?: boolean }> = ({ entries, ar: arIn }) => {
+  // v1.0001347 (ERP-N1-NOTES): with no ar given (the dashboard) the notice follows the screen language; before it was always English
+  const { language } = useLanguage();
+  const ar = arIn === undefined ? language === 'ar' : arIn;
   if (entries.length === 0) return null;
   const more = entries.length - MAX_SHOWN;
   return (
