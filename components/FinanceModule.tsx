@@ -37,6 +37,7 @@ import { buildMoveAccounts, planMove, MoveAccount } from '../shared/accountMoves
 import { printReport, exportReportExcel, ReportMeta, ReportTable, fileStamp, stampOf } from '../utils/reportExport';
 import { computeOperationsLog, filterOperations, opsDay, OPS_TYPES, OPS_TYPE_LABELS, OPS_DIRECTION_LABELS } from '../shared/operationsLog';
 import { voidRefusalText } from '../shared/refusalAr';
+import { unreadableFigures, UnreadableNotice, UnreadableMark } from './UnreadableFigures';
 import { ledgerRowSource, ledgerReverseRefusal, correctionText } from '../shared/ledgerCorrection'; // R36 batch B2
 import { isWalletAccountLabel, isWalletLedgerEntry, paymentIsWalletOnly, walletCreditElsewhere, customerCreditTotal, walletAccountsIndex, walletDataFingerprint, spendableWalletCredit, customerProjectWallet, customerMoneyReceivedLE, walletCreditInOrderCurrency, walletPayBooking, walletRateKey, isBlanketLinkedOrder, isRealProjectName, projectKey, sameProject, GENERAL_WALLET_KEY, WalletAccountsIndex } from '../shared/walletView'; // R38 B7
 
@@ -4525,7 +4526,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                   <button
                     onClick={() => { setSettleModal({ contract: bo }); setContractMsg(null); setSettleOrderId(''); }}
                     className="px-2.5 py-1.5 bg-teal-600 hover:bg-teal-700 text-white rounded-lg text-[9px] font-black uppercase flex items-center gap-1 transition-all"
-                    title={language === 'ar' ? 'تسوية = إغلاق العقد الإطاري كاملًا مع كل طلبات السحب (قرار مالي)' : 'Settle = close the whole blanket contract with all its call-offs (finance decision)'}
+                    title={language === 'ar' ? 'تسوية = إغلاق العقد الإطاري كاملًا وتسوية كل طلبات السحب (قرار مالي)' : 'Settle = close the whole blanket contract and settle all its call-offs (finance decision)'}
                   >
                     <i className="fa-solid fa-scale-balanced"></i> {language === 'ar' ? 'تسوية' : 'Settle'}
                   </button>
@@ -4875,6 +4876,8 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
           );
         })()}
       </div>
+
+      <UnreadableNotice entries={unreadableFigures(orders, { payments: true, supplierPayments })} ar={language === 'ar'} />
 
       <div className="flex flex-col xl:flex-row justify-between items-start xl:items-center gap-6 w-full">
         <div className="flex flex-col md:flex-row items-start md:items-center gap-4 w-full xl:w-auto overflow-hidden">
@@ -7020,7 +7023,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                           </thead>
                           <tbody className="divide-y divide-slate-100">
                             {fs.sort('supLedgerComp', supplierLedger.components, {
-                              po: (c: any) => c.poNumber, description: (c: any) => c.description, qty: (c: any) => Number(c.quantity),
+                              po: (c: any) => c.poNumber, description: (c: any) => c.description, qty: (c: any) => numOf(c.quantity),
                               unitCost: (c: any) => numOf(c.unitCost), total: (c: any) => c.totalCost || 0, delivered: (c: any) => c.deliveredValue || 0,
                               allocated: (c: any) => c.allocatedPayments || 0, balance: (c: any) => (c.totalCost || 0) - (c.allocatedPayments || 0), status: (c: any) => compStatusRank(c.status),
                             }).map((c: any, ci: number) => (
@@ -7033,7 +7036,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                                   <div className="font-bold text-slate-800 text-xs truncate max-w-[200px]" title={plainText(c.description)}>{plainText(c.description)}</div>
                                   <div className="text-[8px] font-bold text-slate-400 uppercase italic mt-0.5">{plainText(c.supplierName)}</div>
                                 </td>
-                                <td className="px-6 py-4 text-end font-bold text-slate-600">{plainText(c.quantity)}</td>
+                                <td className="px-6 py-4 text-end font-bold text-slate-600">{c.quantity === undefined || c.quantity === null || c.quantity === '' ? '' : numOf(c.quantity)}<UnreadableMark value={c.quantity} ar={language === 'ar'} /></td>
                                 <td className="px-6 py-4 text-end font-bold text-slate-500 text-xs">{numOf(c.unitCost).toLocaleString()}</td>
                                 <td className="px-6 py-4 text-end font-black text-slate-800">{(c.totalCost || 0).toLocaleString()}</td>
                                 <td className="px-6 py-4 text-end font-bold text-emerald-600 text-xs">{(c.deliveredValue || 0).toLocaleString()}</td>
@@ -7459,8 +7462,8 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
         {activeTab === 'orders' && (
           <div className="space-y-3">
             {/* Header bar */}
-            <div className="flex items-center justify-between gap-3 px-1">
-              <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-3 px-1">
+              <div className="flex flex-wrap items-center gap-2">
                 <span className="text-xs font-black uppercase tracking-wider text-slate-700">
                   {orderListScope === 'fulfilled'
                     ? (language === 'ar' ? 'ملخص المركز المالي للطلبات المكتملة' : 'Fulfilled Orders Financial Summary')
@@ -10587,7 +10590,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                   value={settleOrderId} onChange={e => setSettleOrderId(e.target.value)}
                 />
                 <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest ml-1">
-                  {language === 'ar' ? 'ذكر طلب التسوية لا يحصر الإجراء فيه: الإجراء يغلق العقد الإطاري كاملًا مع كل طلبات السحب التابعة له، ولا يمكن تعديل كمياتها بعد ذلك.' : 'Naming a settling order does not limit the action: it closes the whole blanket contract with all its call-offs, whose quantities cannot change afterwards.'}
+                  {language === 'ar' ? 'ذكر طلب التسوية لا يحصر الإجراء فيه: الإجراء يغلق العقد الإطاري كاملًا ويسوّي كل طلبات السحب التابعة له (يحتفظ كل طلب سحب بحالته)، ولا يمكن تعديل كمياتها بعد ذلك.' : 'Naming a settling order does not limit the action: it closes the whole blanket contract and settles all its call-offs (each call-off keeps its own status); their quantities cannot change afterwards.'}
                 </p>
                 {/* R38 B11 (row 44): what the close does with the money, before the finance user confirms (R27 / R30) */}
                 <p data-testid="settle-money-note" className="text-[10px] font-bold text-slate-500 ml-1 mt-2">

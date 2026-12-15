@@ -1928,7 +1928,7 @@ const ACTION_ROLE_GATES = {
   // for the roles that may cancel the order (the reject-order gate: ORDER_CANCEL_ROLES, plus admin and management); the generic order edit that
   // sets the status LOGGED uses the same gate. The UI hides the rollback buttons for the other roles (shared/orderPermissions.js).
   'rollback-to-logged': { roles: ORDER_CANCEL_ROLES, msg: ROLLBACK_TO_LOGGED_DENIED },
-  'hard-delete-order': { roles: [], msg: 'Unauthorized: Only superusers or management can hard delete an order', raw: true },
+  'hard-delete-order': { roles: [], msg: 'Unauthorized: Only an admin can hard delete an order', raw: true },
 };
 // ERP-LIVE-ROLES-EMPTY (v1.0001328): req.roles is now filled for a signed-in live session too (multi-tenant middleware), so these gates
 // apply to every signed-in user. Empty roles of a known caller = refused with NO_ROLE_REFUSAL (before: let through as "unknown").
@@ -15922,7 +15922,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 // R27: there is no automatic settlement or credit calculation. Settling a blanket order is the
                 // human decision of a finance user and is done with 'close-blanket-order'.
                 // R38 B11 (row 44): the text names the general wallet only for an over-payment; an under-payment moves no money (R30).
-                throw new Error("Blanket settlement is a finance decision: use the close action (close-blanket-order). It closes the whole blanket contract and all its call-offs; a payment above the called-off gross (the ordered or altered quantities of the call-offs x price, VAT included) goes to the customer general wallet, an under-payment moves no money and stays in Accounts Receivable.");
+                throw new Error("Blanket settlement is a finance decision: use the close action (close-blanket-order). It closes the whole blanket contract and settles all its call-offs (each call-off keeps its own status); a payment above the called-off gross (the ordered or altered quantities of the call-offs x price, VAT included) goes to the customer general wallet, an under-payment moves no money and stays in Accounts Receivable.");
             }
             case 'close-blanket-order': {
                 // Finance closes a blanket order that was delivered LESS than the blanket quantity, when the
