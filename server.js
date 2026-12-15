@@ -9479,6 +9479,11 @@ app.post('/api/v1/supplierRefunds', (req, res) => {
         const db = getDb(req);
         const user = req.headers['x-user'] || 'System';
         const { supplierId, amount, memo, date, orderId, poNumber } = req.body || {};
+        // v1.0001347 (ERP-REFUND-ORDERID): a plain supplier refund returns supplier wallet money and names no order or PO (the screens
+        // never send these fields; a refund about one order is booked through Ledger > Add entry with the order as analysis line). Before,
+        // a hand-made request stored orderId / poNumber on the refund and two screens then showed a wrong paid figure on that PO.
+        { const named = (v) => v !== undefined && v !== null && String(v).trim() !== '';
+          if (named(orderId) || named(poNumber)) return res.status(400).json({ error: 'Refused: a supplier refund names no order or PO (orderId / poNumber); it returns money of the supplier\'s unallocated advance. To link it to an order use Ledger > Add entry with the order as the analysis line. Nothing was recorded.', errorAr: 'مرفوض: استرداد المورد لا يحدد طلباً أو أمر شراء (orderId / poNumber)؛ فهو يعيد مالاً من الدفعة المقدمة غير المخصصة للمورد. لربطه بطلب استخدم دفتر الأستاذ > إضافة قيد مع الطلب كسطر تحليل. لم يُسجل شيء.' }); }
         const amt = Math.round((moneyAmountIn(amount) + Number.EPSILON) * 100) / 100; // v1.0001341 (ERP-PAY-ABC): was parseFloat
         if (!supplierId || !amt || isNaN(amt) || amt <= 0) return res.status(400).json(moneyAmountRefusal(amount, "supplierId and a positive amount are required"));
         const supplier = (db.suppliers || []).find(s => s.id === supplierId);
@@ -9516,7 +9521,7 @@ app.post('/api/v1/supplierRefunds', (req, res) => {
             restR = Math.round((restR - take) * 100) / 100;
         }
         const openingPart = Math.round(refundOf.filter(r => r.isOpening).reduce((t, r) => t + r.amount, 0) * 100) / 100;
-        const rec = { id: `sp_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`, supplierId, supplierName: supplier.name, amount: -amt, isRefund: true, date: date ? new Date(date).toISOString() : new Date().toISOString(), memo: memo || 'Supplier refund received', user, orderId: orderId || undefined, poNumber: poNumber || undefined, unallocatedAdvance: restR > 0.004 ? -restR : 0, allocations: [], refundOf, openingRefund: openingPart || undefined };
+        const rec = { id: `sp_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`, supplierId, supplierName: supplier.name, amount: -amt, isRefund: true, date: date ? new Date(date).toISOString() : new Date().toISOString(), memo: memo || 'Supplier refund received', user, unallocatedAdvance: restR > 0.004 ? -restR : 0, allocations: [], refundOf, openingRefund: openingPart || undefined };
         db.supplierPayments.push(rec);
         if (maSr) rec.moneyAccount = maSr.id; // R36 B3: the refund came into this cash box / bank
         // R39 (2026-12-03): a correction of one supplier payment that names no money account returns the money to the account that
