@@ -11,7 +11,7 @@ import { isTakenFromStockEntry, ownRowAllocIndex, heldAwayQty, poReleasedQty, pa
 // part (own stock, entries taken from stock, parts never released) reads quantity exactly as before.
 const costQtyOf = (c: any) => numOf(c && c.quantity) + poReleasedQty(c);
 import { computeCashBank, directPaymentIds, isDirectRecord } from '../shared/cashBank';
-import { computeReceivables, computePayables, orderPaidInAP, orderPaidInLE, orderWhtAmountAP, orderFxAP, keptDeliveredPoCostByOrder, compTaxPctAP, taxPctLabel, supplierAllocViewAP, viewAllocationsOfAP, isOutsourcingNoSupplierPartAP } from '../shared/arap';
+import { computeReceivables, computePayables, orderPaidInAP, orderPaidInLE, orderWhtAmountAP, orderFxAP, keptDeliveredPoCostByOrder, compTaxPctAP, taxPctLabel, supplierAllocViewAP, viewAllocationsOfAP, isOwnSupplierPoRowAP } from '../shared/arap';
 import { countsAsReportCost } from '../shared/reportCost'; // ERP-FIN-AWARD-AP (v1.0001330): ruling 6, a part not bought is no cost
 import { paymentLE, orderPaymentsLE, isRealizedSale, ownLinesAreSales, isInternalStockOrder, isRenamedStockOrder } from '../shared/orderMoney';
 import { STATUS_CONFIG, getDynamicOrderStatusStyle } from '../constants';
@@ -2640,7 +2640,8 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
     let inputTax = 0;
     let grossSourcedCost = 0; // ERP-CARD-SUPPAP-OUTSRC: gross (net + input VAT) of the parts owed to a supplier only
     // ERP-CARD-SUPPAP-OUTSRC (money display, user ruling 2026-12-14 'outsourcing parts have no supplier'): gross of the outsourcing parts
-    // with no supplier (shared/arap.js isOutsourcingNoSupplierPartAP, the same test as /api/v1/ap). A cost, never a supplier payable.
+    // with no supplier and, since ERP-CARD-SUPPAP-OWNSTOCK, of every other part /api/v1/ap does not count as this order's own supplier PO
+    // row (own-stock parts: source STOCK, no supplier, no PO). A cost, never a supplier payable.
     let noSupplierGrossCost = 0;
     let plannedCost = 0; // ERP-FIN-AWARD-AP: every part's cost, bought or not (the minimum-margin alert keeps the planned cost, as Profitability)
 
@@ -2676,8 +2677,13 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
         // ERP-CARD-SUPPAP-OUTSRC: cost, input VAT, WIP / COGS and profit keep the part as before; only the payable side moves. Up to
         // v1.0001347 every part's gross went into grossSourcedCost, so an outsourcing part with no supplier showed on the order card as
         // 'Supp. AP' (ORD-X1 11,400 with no /api/v1/ap row) and in the orders summary 'Committed Supplier AP' and its filter.
-        if (isOutsourcingNoSupplierPartAP(c)) noSupplierGrossCost += (cCostNet + cTax);
-        else grossSourcedCost += (cCostNet + cTax);
+        // ERP-CARD-SUPPAP-OWNSTOCK: a part is a supplier payable only when /api/v1/ap counts it as this order's own supplier PO row
+        // (shared/arap.js isOwnSupplierPoRowAP, the test computePayables uses: bought on a supplier PO, not taken from received stock,
+        // not an outsourcing part with no supplier). Up to cb71e8e an own-stock part (source STOCK, RESERVED, no supplier, no PO) still
+        // went into Supp. AP (ORD-A1 342 against an AP row of 228; ORD-A9, B4, H1-H3, J2, J4, M1, M2, R2, T1, T2, U2 with no AP row),
+        // while the Ledger already counts it in 'Costs without a supplier payable'.
+        if (isOwnSupplierPoRowAP(c)) grossSourcedCost += (cCostNet + cTax);
+        else noSupplierGrossCost += (cCostNet + cTax);
       });
     });
 
@@ -4016,7 +4022,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
     let totalCustomerAR = 0;
     let totalWIP = 0;
     let totalSupplierAP = 0;
-    let totalCostWithoutPayable = 0; // ERP-CARD-SUPPAP-OUTSRC: outsourcing parts with no supplier (a cost, not 'Committed Supplier AP')
+    let totalCostWithoutPayable = 0; // ERP-CARD-SUPPAP-OUTSRC / -OWNSTOCK: own-stock parts and outsourcing parts with no supplier (a cost, not 'Committed Supplier AP')
     let totalCustomerAdvances = 0;
     let totalRecognizedOutputTax = 0;
     let totalInputTax = 0;
@@ -7633,7 +7639,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                 subtext={language === 'ar' ? 'التزامات للموردين' : 'Owed for Sourced Parts'}
                 badge={language === 'ar' ? 'دائنون' : 'Payable'}
                 badgeClass="bg-purple-100 text-purple-700"
-                description={language === 'ar' ? 'حسابات الموردين الدائنة: إجمالي الالتزامات المستحقة أو الملتزم بها للموردين عن المواد والمكونات المشتراة لهذه الأوامر. أجزاء التعهيد بلا مورد تكلفة وليست دائنًا للموردين.' : 'Accounts Payable: Total obligations committed or owed to suppliers for materials and components bought for active orders. Outsourcing parts with no supplier are a cost, not a supplier payable.'}
+                description={language === 'ar' ? 'حسابات الموردين الدائنة: إجمالي الالتزامات المستحقة أو الملتزم بها للموردين عن المواد والمكونات المشتراة لهذه الأوامر. أجزاء مخزون الشركة وأجزاء التعهيد بلا مورد تكلفة وليست دائنًا للموردين.' : 'Accounts Payable: Total obligations committed or owed to suppliers for materials and components bought for active orders. Parts from own stock and outsourcing parts with no supplier are a cost, not a supplier payable.'}
                 formula={language === 'ar' ? 'المعادلة: Σ (إجمالي تكلفة أجزاء الموردين - سدادات الموردين)' : 'Formula: Σ (Gross Cost of Supplier Parts - Supplier Payments)'}
                 alignBalloon="center"
                 isSelected={orderMetricFilter === 'supplier_ap'}
@@ -8089,9 +8095,9 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                               </div>
                               <div className="text-[8px] text-slate-400 font-bold flex items-center gap-1 flex-wrap">
                                 <span data-testid={`card-supp-ap-${o.id}`}>{language === 'ar' ? 'دائنو الموردين:' : 'Supp. AP:'} {pl.supplierAP.toLocaleString()}</span>
-                                {/* ERP-CARD-SUPPAP-OUTSRC: outsourcing parts with no supplier are a cost, shown apart, never as Supp. AP */}
+                                {/* ERP-CARD-SUPPAP-OUTSRC / -OWNSTOCK: own-stock parts and outsourcing parts with no supplier are a cost, shown apart, never as Supp. AP */}
                                 {pl.costWithoutPayable > 0.005 && (
-                                  <span data-testid={`card-cost-nosupp-${o.id}`} title={language === 'ar' ? 'تكلفة أجزاء التعهيد بلا مورد: تكلفة وليست دائنًا للموردين' : 'Outsourcing parts with no supplier: a cost, not a supplier payable'}>{language === 'ar' ? 'تكلفة بلا مورد:' : 'Cost w/o supplier:'} {pl.costWithoutPayable.toLocaleString()}</span>
+                                  <span data-testid={`card-cost-nosupp-${o.id}`} title={language === 'ar' ? 'تكلفة أجزاء من مخزون الشركة أو أجزاء تعهيد بلا مورد: تكلفة وليست دائنًا للموردين' : 'Parts from own stock or outsourcing parts with no supplier: a cost, not a supplier payable'}>{language === 'ar' ? 'تكلفة بلا مورد:' : 'Cost w/o supplier:'} {pl.costWithoutPayable.toLocaleString()}</span>
                                 )}
                                 {pl.isPoBalanced && (
                                   <span className="text-emerald-600 text-[8px] ml-auto font-black" title="Double-entry balance verified: Assets = Liabilities + Profit">
