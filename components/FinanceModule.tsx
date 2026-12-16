@@ -11,7 +11,7 @@ import { isTakenFromStockEntry, ownRowAllocIndex, heldAwayQty, poReleasedQty, pa
 // part (own stock, entries taken from stock, parts never released) reads quantity exactly as before.
 const costQtyOf = (c: any) => numOf(c && c.quantity) + poReleasedQty(c);
 import { computeCashBank, directPaymentIds, isDirectRecord } from '../shared/cashBank';
-import { computeReceivables, computePayables, orderPaidInAP, orderPaidInLE, orderWhtAmountAP, orderFxAP, keptDeliveredPoCostByOrder, compTaxPctAP, taxPctLabel, supplierAllocViewAP, viewAllocationsOfAP } from '../shared/arap';
+import { computeReceivables, computePayables, orderPaidInAP, orderPaidInLE, orderWhtAmountAP, orderFxAP, keptDeliveredPoCostByOrder, compTaxPctAP, taxPctLabel, supplierAllocViewAP, viewAllocationsOfAP, isOutsourcingNoSupplierPartAP } from '../shared/arap';
 import { countsAsReportCost } from '../shared/reportCost'; // ERP-FIN-AWARD-AP (v1.0001330): ruling 6, a part not bought is no cost
 import { paymentLE, orderPaymentsLE, isRealizedSale, ownLinesAreSales, isInternalStockOrder, isRenamedStockOrder } from '../shared/orderMoney';
 import { STATUS_CONFIG, getDynamicOrderStatusStyle } from '../constants';
@@ -2638,7 +2638,10 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
     let cost = 0;
     let outputTax = 0;
     let inputTax = 0;
-    let grossSourcedCost = 0;
+    let grossSourcedCost = 0; // ERP-CARD-SUPPAP-OUTSRC: gross (net + input VAT) of the parts owed to a supplier only
+    // ERP-CARD-SUPPAP-OUTSRC (money display, user ruling 2026-12-14 'outsourcing parts have no supplier'): gross of the outsourcing parts
+    // with no supplier (shared/arap.js isOutsourcingNoSupplierPartAP, the same test as /api/v1/ap). A cost, never a supplier payable.
+    let noSupplierGrossCost = 0;
     let plannedCost = 0; // ERP-FIN-AWARD-AP: every part's cost, bought or not (the minimum-margin alert keeps the planned cost, as Profitability)
 
     order.items.forEach(it => {
@@ -2670,7 +2673,11 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
         const cTaxRate = compTaxPctAP(c, 0);
         const cTax = cCostNet * (cTaxRate / 100);
         inputTax += cTax;
-        grossSourcedCost += (cCostNet + cTax);
+        // ERP-CARD-SUPPAP-OUTSRC: cost, input VAT, WIP / COGS and profit keep the part as before; only the payable side moves. Up to
+        // v1.0001347 every part's gross went into grossSourcedCost, so an outsourcing part with no supplier showed on the order card as
+        // 'Supp. AP' (ORD-X1 11,400 with no /api/v1/ap row) and in the orders summary 'Committed Supplier AP' and its filter.
+        if (isOutsourcingNoSupplierPartAP(c)) noSupplierGrossCost += (cCostNet + cTax);
+        else grossSourcedCost += (cCostNet + cTax);
       });
     });
 
@@ -2720,8 +2727,14 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
       return s + allocs.reduce((sum: number, a: any) => sum + numOf(a.amount), 0); // odd-tax fix: added as a number, never joined as text
     }, 0);
 
-    // Supplier AP (Unpaid supplier obligation for this order)
+    // Supplier AP (Unpaid supplier obligation for this order): the parts owed to a supplier only (ERP-CARD-SUPPAP-OUTSRC), so the card
+    // reads the order's /api/v1/ap row (ORD-X1 0, ORD-X4 228).
     const supplierAP = Math.max(0, grossCostInOrderCurrency - supplierPaidForOrder);
+    // ERP-CARD-SUPPAP-OUTSRC: the cost without a supplier payable (the per-order mirror of the Ledger 'Costs without a supplier payable').
+    // Supplier money on the order beyond its supplier parts (older data only) is set against it, so supplierAP + costWithoutPayable is
+    // exactly the old payable figure (max(0, all parts gross - supplier payments)) and every order's equation, Balanced mark and the
+    // summary Variance read as before.
+    const costWithoutPayable = Math.max(0, noSupplierGrossCost - Math.max(0, supplierPaidForOrder - grossCostInOrderCurrency));
 
     // Work In Progress (WIP) asset vs Cost of Goods Sold (COGS)
     const wip = isInvoiced ? 0 : costInOrderCurrency;
@@ -2738,7 +2751,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
     // assets (it already lowered the supplier AP); before, a fully paid order showed a variance equal to its supplier payments.
     const netCashOnPo = paid - supplierPaidForOrder;
     const poAssets = netCashOnPo + customerAR + wip;
-    const poLiabilitiesAndProfit = supplierAP + customerAdvance + netTaxOwed + realizedProfit;
+    const poLiabilitiesAndProfit = supplierAP + costWithoutPayable + customerAdvance + netTaxOwed + realizedProfit;
     const poVariance = Math.abs(poAssets - poLiabilitiesAndProfit);
     const isPoBalanced = poVariance < 0.05;
 
@@ -2770,6 +2783,8 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
       netTaxOwed,
       grossSourcedCost,
       grossCostInOrderCurrency,
+      noSupplierGrossCost,
+      costWithoutPayable,
       customerAR,
       customerAdvance,
       supplierPaidForOrder,
@@ -4001,6 +4016,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
     let totalCustomerAR = 0;
     let totalWIP = 0;
     let totalSupplierAP = 0;
+    let totalCostWithoutPayable = 0; // ERP-CARD-SUPPAP-OUTSRC: outsourcing parts with no supplier (a cost, not 'Committed Supplier AP')
     let totalCustomerAdvances = 0;
     let totalRecognizedOutputTax = 0;
     let totalInputTax = 0;
@@ -4020,6 +4036,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
       totalCustomerAR += (pl.customerAR || 0);
       totalWIP += (pl.wip || 0);
       totalSupplierAP += (pl.supplierAP || 0);
+      totalCostWithoutPayable += (pl.costWithoutPayable || 0); // already inside pl.poLiabilitiesAndProfit, so the Variance holds
       totalCustomerAdvances += (pl.customerAdvance || 0);
       totalRecognizedOutputTax += (pl.recognizedOutputTax || 0);
       totalInputTax += (pl.inputTax || 0);
@@ -4043,6 +4060,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
       totalCustomerAR,
       totalWIP,
       totalSupplierAP,
+      totalCostWithoutPayable,
       totalCustomerAdvances,
       totalRecognizedOutputTax,
       totalInputTax,
@@ -7615,8 +7633,8 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                 subtext={language === 'ar' ? 'التزامات للموردين' : 'Owed for Sourced Parts'}
                 badge={language === 'ar' ? 'دائنون' : 'Payable'}
                 badgeClass="bg-purple-100 text-purple-700"
-                description={language === 'ar' ? 'حسابات الموردين الدائنة: إجمالي الالتزامات المستحقة أو الملتزم بها للموردين عن المكونات والخدمات المنفذة لهذه الأوامر.' : 'Accounts Payable: Total obligations committed or owed to suppliers for materials, components, and outsourced services across active orders.'}
-                formula={language === 'ar' ? 'المعادلة: Σ (إجمالي تكلفة الشراء - سدادات الموردين)' : 'Formula: Σ (Gross Sourced Cost - Supplier Payments)'}
+                description={language === 'ar' ? 'حسابات الموردين الدائنة: إجمالي الالتزامات المستحقة أو الملتزم بها للموردين عن المواد والمكونات المشتراة لهذه الأوامر. أجزاء التعهيد بلا مورد تكلفة وليست دائنًا للموردين.' : 'Accounts Payable: Total obligations committed or owed to suppliers for materials and components bought for active orders. Outsourcing parts with no supplier are a cost, not a supplier payable.'}
+                formula={language === 'ar' ? 'المعادلة: Σ (إجمالي تكلفة أجزاء الموردين - سدادات الموردين)' : 'Formula: Σ (Gross Cost of Supplier Parts - Supplier Payments)'}
                 alignBalloon="center"
                 isSelected={orderMetricFilter === 'supplier_ap'}
                 onClick={() => setOrderMetricFilter(orderMetricFilter === 'supplier_ap' ? 'gross_revenue' : 'supplier_ap')}
@@ -8070,7 +8088,11 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                                 )}
                               </div>
                               <div className="text-[8px] text-slate-400 font-bold flex items-center gap-1 flex-wrap">
-                                <span>{language === 'ar' ? 'دائنو الموردين:' : 'Supp. AP:'} {pl.supplierAP.toLocaleString()}</span>
+                                <span data-testid={`card-supp-ap-${o.id}`}>{language === 'ar' ? 'دائنو الموردين:' : 'Supp. AP:'} {pl.supplierAP.toLocaleString()}</span>
+                                {/* ERP-CARD-SUPPAP-OUTSRC: outsourcing parts with no supplier are a cost, shown apart, never as Supp. AP */}
+                                {pl.costWithoutPayable > 0.005 && (
+                                  <span data-testid={`card-cost-nosupp-${o.id}`} title={language === 'ar' ? 'تكلفة أجزاء التعهيد بلا مورد: تكلفة وليست دائنًا للموردين' : 'Outsourcing parts with no supplier: a cost, not a supplier payable'}>{language === 'ar' ? 'تكلفة بلا مورد:' : 'Cost w/o supplier:'} {pl.costWithoutPayable.toLocaleString()}</span>
+                                )}
                                 {pl.isPoBalanced && (
                                   <span className="text-emerald-600 text-[8px] ml-auto font-black" title="Double-entry balance verified: Assets = Liabilities + Profit">
                                     <i className="fa-solid fa-shield-halved"></i> {language === 'ar' ? 'متوازن' : 'Balanced'}
@@ -8293,6 +8315,12 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                                               <span>{language === 'ar' ? 'مستحقات الموردين (غير مسددة):' : 'Supplier AP (Unpaid):'}</span>
                                               <span className="font-mono font-bold text-rose-700">{pl.supplierAP.toLocaleString()} {pl.currency === 'L.E.' && language === 'ar' ? 'ج.م' : pl.currency}</span>
                                             </div>
+                                            {pl.costWithoutPayable > 0.005 && (
+                                              <div data-testid={`eq-cost-nosupp-${o.id}`} className="flex justify-between items-center text-slate-600">
+                                                <span>{language === 'ar' ? 'تكاليف بدون دائن مورد:' : 'Costs without a supplier payable:'}</span>
+                                                <span className="font-mono font-bold text-slate-700">{pl.costWithoutPayable.toLocaleString()} {pl.currency === 'L.E.' && language === 'ar' ? 'ج.م' : pl.currency}</span>
+                                              </div>
+                                            )}
                                             <div className="flex justify-between items-center text-slate-600">
                                               <span>{language === 'ar' ? 'دفعات مقدمة من العميل:' : 'Customer Advance:'}</span>
                                               <span className="font-mono font-bold text-blue-700">{pl.customerAdvance.toLocaleString()} {pl.currency === 'L.E.' && language === 'ar' ? 'ج.م' : pl.currency}</span>
@@ -8305,7 +8333,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                                         </div>
                                         <div className="mt-3 pt-2.5 border-t border-rose-200 flex justify-between items-center">
                                           <span className="text-[10px] font-black uppercase text-rose-900">{language === 'ar' ? 'إجمالي الخصوم' : 'Total Liabilities'}</span>
-                                          <span className="font-mono font-black text-sm text-rose-950">{(pl.supplierAP + pl.customerAdvance + pl.netTaxOwed).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} {pl.currency === 'L.E.' && language === 'ar' ? 'ج.م' : pl.currency}</span>
+                                          <span className="font-mono font-black text-sm text-rose-950">{(pl.supplierAP + pl.costWithoutPayable + pl.customerAdvance + pl.netTaxOwed).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} {pl.currency === 'L.E.' && language === 'ar' ? 'ج.م' : pl.currency}</span>
                                         </div>
                                       </div>
 
@@ -8383,7 +8411,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                                         </span>
                                       </div>
                                       <span className="text-[10px] font-bold text-slate-400">
-                                        {language === 'ar' ? `إجمالي التكلفة الموردة: ${pl.grossCostInOrderCurrency.toLocaleString()} ${pl.currency === 'L.E.' ? 'ج.م' : pl.currency} • مستحقات الموردين: ${pl.supplierAP.toLocaleString()} ${pl.currency === 'L.E.' ? 'ج.م' : pl.currency}` : `Sourced Gross Cost: ${pl.grossCostInOrderCurrency.toLocaleString()} ${pl.currency} • Supplier AP: ${pl.supplierAP.toLocaleString()} ${pl.currency}`}
+                                        {language === 'ar' ? `إجمالي التكلفة الموردة: ${pl.grossCostInOrderCurrency.toLocaleString()} ${pl.currency === 'L.E.' ? 'ج.م' : pl.currency} • مستحقات الموردين: ${pl.supplierAP.toLocaleString()} ${pl.currency === 'L.E.' ? 'ج.م' : pl.currency}${pl.noSupplierGrossCost > 0.005 ? ` • تكلفة تعهيد بلا مورد: ${pl.noSupplierGrossCost.toLocaleString()} ${pl.currency === 'L.E.' ? 'ج.م' : pl.currency}` : ''}` : `Sourced Gross Cost: ${pl.grossCostInOrderCurrency.toLocaleString()} ${pl.currency} • Supplier AP: ${pl.supplierAP.toLocaleString()} ${pl.currency}${pl.noSupplierGrossCost > 0.005 ? ` • Outsourcing cost w/o supplier: ${pl.noSupplierGrossCost.toLocaleString()} ${pl.currency}` : ''}`}
                                       </span>
                                     </div>
 
