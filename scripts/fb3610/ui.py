@@ -92,10 +92,10 @@ if want('C'):
               c2['wip'] == '0' and c2['ap'] == '0' and ap_of('ORD-C2') == 0, [c2, ap_of('ORD-C2')])
         check('FB3641', 'ORD-C1 (one part AWARDED 10 x 500, one ORDERED 2 x 1,000 at 14 percent): WIP 2,000, Supp. AP 2,280 = the AP figure of ORD-C1',
               c1['wip'] == '2,000' and c1['ap'] == '2,280' and ap_of('ORD-C1') == 2280, [c1, ap_of('ORD-C1')])
-        check('FB3642', 'ORD-C3 (NEW, PENDING_OFFER, RFP_SENT, CANCELLED, STOCK, ORDERED, RECEIVED parts): WIP 1,800 (stock 500 + ordered 600 + received 700), Supp. AP 2,052',
-              c3['wip'] == '1,800' and c3['ap'] == '2,052', c3)
-        check('FB3643', 'summary tiles: WIP Inventory Asset 10,200 and Committed Supplier AP 13,326 (only bought parts)',
-              tile('Work-In-Progress Inventory Asset') == '10,200' and tile('Committed Supplier Accounts Payable') == '13,326', [tile('Work-In-Progress Inventory Asset'), tile('Committed Supplier Accounts Payable')])
+        check('FB3642', 'ORD-C3 (NEW, PENDING_OFFER, RFP_SENT, CANCELLED, STOCK, ORDERED, RECEIVED parts): WIP 1,800 (stock 500 + ordered 600 + received 700), Supp. AP 1,482 (bought parts only, since v1.0001348) = the AP figure of ORD-C3',
+              c3['wip'] == '1,800' and c3['ap'] == '1,482' and ap_of('ORD-C3') == 1482, [c3, ap_of('ORD-C3')])
+        check('FB3643', 'summary tiles: WIP Inventory Asset 10,200 and Committed Supplier AP 12,756 (only parts bought on a supplier PO, since v1.0001348)',
+              tile('Work-In-Progress Inventory Asset') == '10,200' and tile('Committed Supplier Accounts Payable') == '12,756', [tile('Work-In-Progress Inventory Asset'), tile('Committed Supplier Accounts Payable')])
         check('FB3644', 'ORD-C4 (invoiced; one part AWARDED 1,000, one RECEIVED 2,000): Profit 3,000, Markup 150.0%, Supp. AP 2,280 = its AP figure',
               c4['profit'] == '3,000' and c4['markup'] == '150.0' and c4['ap'] == '2,280' and ap_of('ORD-C4') == 2280, [c4, ap_of('ORD-C4')])
         br = pg.evaluate("Array.from(document.querySelectorAll('[data-breach]')).map(e=>e.getAttribute('data-breach'))")
