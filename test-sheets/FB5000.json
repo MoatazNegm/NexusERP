@@ -1,0 +1,604 @@
+[
+  {
+    "step_number": "1",
+    "description": "[FB5000 section A: inventory user cannot change any Settings key] Version: the build after v1.0001353 that carries the critical fix ERP-SETTINGS-ANY-ROLE (the Settings record, with its role mappings, switches such as the delivery override, thresholds, company name, Turso / Dropbox / storage keys and ledger accounts, is changed by an admin only, on POST /api/v1/settings and PUT /api/v1/settings/:id; one exception: the first-login create of the record system_settings while no settings record exists yet, by a signed-in user with at least one role; it never overwrites a record). Refusal: 403 \"Admin privileges are required to change the settings.\" and nothing stored. Private test copy only, made-up data (runner seed.mjs), Turso / Dropbox / mail off, no outside network, identity gate ON: every user signs in with POST /api/v1/login and sends only the session cookie. Stored values are read back from the copy's data file. C6 adds: the Modules record (which app modules are on for everyone) has the same rule on POST /api/v1/modules and PUT /api/v1/modules/:id, refusal 403 \"Admin privileges are required to change the modules.\" (with an Arabic text), first-login create of system_modules only; on the first-login create a non-admin stores only the bare record {id} (server and app defaults apply, his values are ignored) while an admin keeps his values; the stored id is always system_settings / system_modules (a PUT keeps the path id, a blank id on the first create gets the fixed id). Seed: made-up users adm1 admin, inv1 inventory, om1 order_management, fin1 finance, mgr1 management, proc1 procurement, crm1 crm, sales1 sales, nr1 (no role); settings record system_settings (company Made Up Trading, margin 5, delivery override off, storage local, made-up tursoUrl and Dropbox app key, ledger accounts [Office Rent], base role mappings: crm [crm], orders [order_management], inventory [inventory]); modules record system_modules (all modules on except shipping); customer c1 Alpha Trading. Sections E, F, L, M, N and Q start with NO settings record and NO modules record. As inv1 send PUT /api/v1/settings/system_settings once per key: the delivery override switch, minimumMarginPct, companyName, tursoUrl, useTurso, dropboxConfig.appKey, storageBackend, roleMappings (crm and orders widened to every role) and ledgerAccounts (one more account).",
+    "success_symptom": "Every save 403 with \"Admin privileges are required to change the settings.\"; the stored settings are byte-for-byte unchanged after each. Before the fix: 200 and stored.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "2",
+    "description": "[FB5001 section A: order management user cannot change any Settings key]  As om1 send PUT /api/v1/settings/system_settings once per key: the delivery override switch, minimumMarginPct, companyName, tursoUrl, useTurso, dropboxConfig.appKey, storageBackend, roleMappings (crm and orders widened to every role) and ledgerAccounts (one more account).",
+    "success_symptom": "Every save 403 with \"Admin privileges are required to change the settings.\"; the stored settings are byte-for-byte unchanged after each. Before the fix: 200 and stored.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "3",
+    "description": "[FB5002 section A: finance user cannot change any Settings key]  As fin1 send PUT /api/v1/settings/system_settings once per key: the delivery override switch, minimumMarginPct, companyName, tursoUrl, useTurso, dropboxConfig.appKey, storageBackend, roleMappings (crm and orders widened to every role) and ledgerAccounts (one more account).",
+    "success_symptom": "Every save 403 with \"Admin privileges are required to change the settings.\"; the stored settings are byte-for-byte unchanged after each. Before the fix: 200 and stored.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "4",
+    "description": "[FB5003 section A: management user cannot change any Settings key]  As mgr1 send PUT /api/v1/settings/system_settings once per key: the delivery override switch, minimumMarginPct, companyName, tursoUrl, useTurso, dropboxConfig.appKey, storageBackend, roleMappings (crm and orders widened to every role) and ledgerAccounts (one more account).",
+    "success_symptom": "Every save 403 with \"Admin privileges are required to change the settings.\"; the stored settings are byte-for-byte unchanged after each. Before the fix: 200 and stored.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "5",
+    "description": "[FB5004 section A: procurement user cannot change any Settings key]  As proc1 send PUT /api/v1/settings/system_settings once per key: the delivery override switch, minimumMarginPct, companyName, tursoUrl, useTurso, dropboxConfig.appKey, storageBackend, roleMappings (crm and orders widened to every role) and ledgerAccounts (one more account).",
+    "success_symptom": "Every save 403 with \"Admin privileges are required to change the settings.\"; the stored settings are byte-for-byte unchanged after each. Before the fix: 200 and stored.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "6",
+    "description": "[FB5005 section A: crm user cannot change any Settings key]  As crm1 send PUT /api/v1/settings/system_settings once per key: the delivery override switch, minimumMarginPct, companyName, tursoUrl, useTurso, dropboxConfig.appKey, storageBackend, roleMappings (crm and orders widened to every role) and ledgerAccounts (one more account).",
+    "success_symptom": "Every save 403 with \"Admin privileges are required to change the settings.\"; the stored settings are byte-for-byte unchanged after each. Before the fix: 200 and stored.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "7",
+    "description": "[FB5006 section A: sales user cannot change any Settings key]  As sales1 send PUT /api/v1/settings/system_settings once per key: the delivery override switch, minimumMarginPct, companyName, tursoUrl, useTurso, dropboxConfig.appKey, storageBackend, roleMappings (crm and orders widened to every role) and ledgerAccounts (one more account).",
+    "success_symptom": "Every save 403 with \"Admin privileges are required to change the settings.\"; the stored settings are byte-for-byte unchanged after each. Before the fix: 200 and stored.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "8",
+    "description": "[FB5010 section B: inv1: no escalation through roleMappings]  As inv1 try POST /api/v1/customers and POST /api/v1/orders (Alpha Trading, no lines); then PUT settings roleMappings adding his role to crm and orders; then try the customer and order create again.",
+    "success_symptom": "The customer and order create is 403 before and after; the roleMappings save is 403 and nothing is stored. Before the fix: the save 200 and the create 403 -> 201.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "9",
+    "description": "[FB5011 section B: fin1: no escalation through roleMappings]  As fin1 try POST /api/v1/customers and POST /api/v1/orders (Alpha Trading, no lines); then PUT settings roleMappings adding his role to crm and orders; then try the customer create again.",
+    "success_symptom": "The customer create is 403 before and after; the roleMappings save is 403 and nothing is stored. Before the fix: the save 200 and the create 403 -> 201.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "10",
+    "description": "[FB5012 section B: proc1: no escalation through roleMappings]  As proc1 try POST /api/v1/customers and POST /api/v1/orders (Alpha Trading, no lines); then PUT settings roleMappings adding his role to crm and orders; then try the customer create again.",
+    "success_symptom": "The customer create is 403 before and after; the roleMappings save is 403 and nothing is stored. Before the fix: the save 200 and the create 403 -> 201.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "11",
+    "description": "[FB5013 section B: crm1: no escalation through roleMappings]  As crm1 try POST /api/v1/customers and POST /api/v1/orders (Alpha Trading, no lines); then PUT settings roleMappings adding his role to crm and orders; then try the order create again.",
+    "success_symptom": "The order create is 403 before and after; the roleMappings save is 403 and nothing is stored. Before the fix: the save 200 and the create 403 -> 201.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "12",
+    "description": "[FB5020 section C: admin still saves]  As adm1 PUT settings: switch the delivery override, margin 12, company \"FB5000 Admin Co\", a made-up tursoUrl.",
+    "success_symptom": "Each 200 and stored.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "13",
+    "description": "[FB5021 section C: admin role-mapping change takes effect]  inv1 POST customer; adm1 PUT roleMappings crm [crm, inventory]; inv1 POST customer again; adm1 restores the mappings.",
+    "success_symptom": "inv1 403 before, the admin save 200, inv1 201 after.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "14",
+    "description": "[FB5022 section C: admin saves Settings > Ledger accounts]  As adm1 PUT ledgerAccounts [Office Rent, FB5000 Fees] with ledgerAccountsBefore [Office Rent].",
+    "success_symptom": "200; FB5000 Fees stored.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "15",
+    "description": "[FB5023 section C: no session]  PUT settings companyName without any session cookie.",
+    "success_symptom": "401; nothing stored.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "16",
+    "description": "[FB5030 section D: no second settings record]  As om1 POST /api/v1/settings {id: second_settings, roleMappings widened}.",
+    "success_symptom": "403; still one record; nothing stored. Before the fix: a second record was stored.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "17",
+    "description": "[FB5031 section D: POST over the existing id]  As om1 POST /api/v1/settings {id: system_settings, companyName}.",
+    "success_symptom": "403; nothing stored.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "18",
+    "description": "[FB5032 section D: create through PUT]  As om1 PUT /api/v1/settings/other_settings {companyName}.",
+    "success_symptom": "403; still one record. Before the fix: a new record was created.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "19",
+    "description": "[FB5033 section D: path in another letter case]  As om1 PUT /api/v1/Settings/system_settings {companyName}.",
+    "success_symptom": "Not 2xx; nothing stored.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "20",
+    "description": "[FB5034 section D: path with a trailing slash]  As om1 PUT /api/v1/settings/system_settings/ {companyName}.",
+    "success_symptom": "Not 2xx; nothing stored.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "21",
+    "description": "[FB5040 section E: bootstrap: no-role user refused]  No settings record. As nr1 POST /api/v1/settings {id: system_settings}.",
+    "success_symptom": "Not 2xx; still no record.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "22",
+    "description": "[FB5041 section E: bootstrap: only the id system_settings]  As inv1 POST /api/v1/settings {id: other_settings}.",
+    "success_symptom": "403; still no record. Before the fix: stored.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "23",
+    "description": "[FB5042 section E: bootstrap works]  As inv1 POST /api/v1/settings {id: system_settings, companyName \"FB5000 Boot\"} (what the app does at first login).",
+    "success_symptom": "2xx; one record system_settings; the company is NOT FB5000 Boot (C6 N2: a non-admin bootstrap stores the bare record).",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "24",
+    "description": "[FB5043 section E: after the bootstrap the same user is refused]  As inv1 PUT settings roleMappings crm [crm, inventory].",
+    "success_symptom": "403; nothing stored.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "25",
+    "description": "[FB5044 section E: no second bootstrap]  As inv1 POST /api/v1/settings {id: system_settings} again.",
+    "success_symptom": "403; one record, unchanged.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "26",
+    "description": "[FB5045 section E: admin saves the bootstrapped record]  As adm1 PUT settings companyName.",
+    "success_symptom": "200; stored.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "27",
+    "description": "[FB5050 section F: bootstrap through PUT]  No settings record. As om1 PUT /api/v1/settings/system_settings {companyName \"FB5000 Boot PUT\"}.",
+    "success_symptom": "2xx; one record; the company is NOT FB5000 Boot PUT (C6 N2).",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "28",
+    "description": "[FB5051 section F: after the PUT bootstrap another non-admin is refused]  As fin1 PUT settings roleMappings.",
+    "success_symptom": "403; nothing stored.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "29",
+    "description": "[FB5052 section F: no-role user refused]  As nr1 PUT settings companyName.",
+    "success_symptom": "Not 2xx; nothing stored.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "30",
+    "description": "[FB5060 section G: users check unchanged: own roles]  As inv1 PUT his own user record with roles [admin].",
+    "success_symptom": "403; roles unchanged.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "31",
+    "description": "[FB5061 section G: users check unchanged: another user]  As inv1 PUT crm1 with roles [crm, finance].",
+    "success_symptom": "403; unchanged.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "32",
+    "description": "[FB5062 section G: groups check unchanged]  As inv1 POST /api/v1/userGroups {roles [admin]}.",
+    "success_symptom": "403; no group.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "33",
+    "description": "[FB5063 section G: mail settings still refused]  As fin1 PUT settings emailConfig (made-up server).",
+    "success_symptom": "403; nothing stored.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "34",
+    "description": "[FB5064 section G: AI provider still refused]  As fin1 PUT settings aiProvider claude.",
+    "success_symptom": "403; nothing stored.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "35",
+    "description": "[FB5065 section G: admin still creates a group]  As adm1 POST /api/v1/userGroups {roles [finance]}.",
+    "success_symptom": "2xx.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "36",
+    "description": "[FB5070 section H: keeper cannot switch the delivery override on]  As inv1 PUT settings inventoryDeliveryOverrideEnabled true.",
+    "success_symptom": "403; stays off. Before the fix: 200, switched on.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "37",
+    "description": "[FB5071 section H: keeper cannot switch it off]  adm1 switches it on (200); then inv1 PUT it false.",
+    "success_symptom": "403; stays on.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "38",
+    "description": "[FB5080 section I: inventory user cannot switch app modules]  As inv1 send PUT /api/v1/modules/system_modules four times: finance and orderManagement off (the V-CRIT5 probe), inventory off, shipping on, every module off.",
+    "success_symptom": "Every save 403 with \"Admin privileges are required to change the modules.\"; the stored modules are unchanged after each. Before the fix: 200 and stored.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "39",
+    "description": "[FB5081 section I: order management user cannot switch app modules]  As om1 send PUT /api/v1/modules/system_modules four times: finance and orderManagement off (the V-CRIT5 probe), inventory off, shipping on, every module off.",
+    "success_symptom": "Every save 403 with \"Admin privileges are required to change the modules.\"; the stored modules are unchanged after each. Before the fix: 200 and stored.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "40",
+    "description": "[FB5082 section I: finance user cannot switch app modules]  As fin1 send PUT /api/v1/modules/system_modules four times: finance and orderManagement off (the V-CRIT5 probe), inventory off, shipping on, every module off.",
+    "success_symptom": "Every save 403 with \"Admin privileges are required to change the modules.\"; the stored modules are unchanged after each. Before the fix: 200 and stored.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "41",
+    "description": "[FB5083 section I: management user cannot switch app modules]  As mgr1 send PUT /api/v1/modules/system_modules four times: finance and orderManagement off (the V-CRIT5 probe), inventory off, shipping on, every module off.",
+    "success_symptom": "Every save 403 with \"Admin privileges are required to change the modules.\"; the stored modules are unchanged after each. Before the fix: 200 and stored.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "42",
+    "description": "[FB5084 section I: procurement user cannot switch app modules]  As proc1 send PUT /api/v1/modules/system_modules four times: finance and orderManagement off (the V-CRIT5 probe), inventory off, shipping on, every module off.",
+    "success_symptom": "Every save 403 with \"Admin privileges are required to change the modules.\"; the stored modules are unchanged after each. Before the fix: 200 and stored.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "43",
+    "description": "[FB5085 section I: crm user cannot switch app modules]  As crm1 send PUT /api/v1/modules/system_modules four times: finance and orderManagement off (the V-CRIT5 probe), inventory off, shipping on, every module off.",
+    "success_symptom": "Every save 403 with \"Admin privileges are required to change the modules.\"; the stored modules are unchanged after each. Before the fix: 200 and stored.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "44",
+    "description": "[FB5086 section I: sales user cannot switch app modules]  As sales1 send PUT /api/v1/modules/system_modules four times: finance and orderManagement off (the V-CRIT5 probe), inventory off, shipping on, every module off.",
+    "success_symptom": "Every save 403 with \"Admin privileges are required to change the modules.\"; the stored modules are unchanged after each. Before the fix: 200 and stored.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "45",
+    "description": "[FB5090 section J: no second modules record]  As om1 POST /api/v1/modules {id: second_modules, finance false}.",
+    "success_symptom": "403; still one record. Before the fix: a second record.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "46",
+    "description": "[FB5091 section J: modules POST over the existing id]  As inv1 POST /api/v1/modules {id: system_modules, finance false}.",
+    "success_symptom": "403; nothing stored.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "47",
+    "description": "[FB5092 section J: modules create through PUT]  As fin1 PUT /api/v1/modules/other_modules {finance false}.",
+    "success_symptom": "403; still one record.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "48",
+    "description": "[FB5093 section J: modules path variants]  As inv1 PUT /api/v1/Modules/system_modules, /api/v1/modules/system_modules/ and /api/v1/modules/system_modules?x=1 {finance false}.",
+    "success_symptom": "None 2xx; nothing stored.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "49",
+    "description": "[FB5094 section J: no session and no role]  PUT modules {finance false} without a session cookie, then as nr1.",
+    "success_symptom": "401 without a session, nr1 not 2xx; nothing stored.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "50",
+    "description": "[FB5095 section J: refusal texts]  As crm1 PUT modules {finance false}.",
+    "success_symptom": "403 with error \"Admin privileges are required to change the modules.\" and an Arabic errorAr.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "51",
+    "description": "[FB5096 section J: reads unchanged]  As inv1 GET /api/v1/modules and GET /api/v1/settings.",
+    "success_symptom": "Both 200; the modules list shows system_modules.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "52",
+    "description": "[FB5100 section K: admin switches a module off]  As adm1 PUT modules {finance false}.",
+    "success_symptom": "200; finance false stored.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "53",
+    "description": "[FB5101 section K: non-admin reads the admin change]  As inv1 GET /api/v1/modules.",
+    "success_symptom": "200; system_modules has finance false.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "54",
+    "description": "[FB5102 section K: non-admin cannot switch it back]  As fin1 PUT modules {finance true}.",
+    "success_symptom": "403; finance stays false.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "55",
+    "description": "[FB5103 section K: admin switches modules on]  As adm1 PUT modules {finance true, shipping true}.",
+    "success_symptom": "200; both stored.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "56",
+    "description": "[FB5104 section K: admin POST is not refused by the guard]  As adm1 POST /api/v1/modules {id: system_modules, finance false}.",
+    "success_symptom": "Not the 403 modules refusal (admin write passes the guard).",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "57",
+    "description": "[FB5105 section K: settings refusal keeps its own text]  As inv1 PUT settings companyName.",
+    "success_symptom": "403 with the settings text (not the modules text); nothing stored.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "58",
+    "description": "[FB5110 section L: modules bootstrap: no-role user refused]  No modules record. As nr1 POST /api/v1/modules {id: system_modules, finance false}.",
+    "success_symptom": "Not 2xx; still no record.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "59",
+    "description": "[FB5111 section L: modules bootstrap: only the id system_modules]  As inv1 POST /api/v1/modules {id: other_modules}.",
+    "success_symptom": "403; still no record.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "60",
+    "description": "[FB5112 section L: modules bootstrap works with defaults]  As inv1 POST /api/v1/modules {id: system_modules, finance false, orderManagement false} (what the app does at first login).",
+    "success_symptom": "2xx; one record system_modules; finance and orderManagement are NOT false (defaults apply). Before the fix: switched off.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "61",
+    "description": "[FB5113 section L: after the modules bootstrap the same user is refused]  As inv1 PUT modules {finance false}.",
+    "success_symptom": "403; nothing stored.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "62",
+    "description": "[FB5114 section L: no second modules bootstrap]  As fin1 POST /api/v1/modules {id: system_modules} again.",
+    "success_symptom": "403; one record, unchanged.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "63",
+    "description": "[FB5115 section L: admin saves the bootstrapped modules]  As adm1 PUT modules {finance false}.",
+    "success_symptom": "200; stored.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "64",
+    "description": "[FB5120 section M: N1: blank body id on the settings bootstrap]  No records. As inv1 PUT /api/v1/settings/system_settings {id: \"\", companyName}.",
+    "success_symptom": "2xx; the one stored record has id system_settings. Before: id \"\" stored.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "65",
+    "description": "[FB5121 section M: N1: admin saves after it]  As adm1 PUT settings companyName.",
+    "success_symptom": "200 (not 409); stored.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "66",
+    "description": "[FB5122 section M: N1: blank body id on the modules bootstrap]  As om1 PUT /api/v1/modules/system_modules {id: \"\", finance false}.",
+    "success_symptom": "2xx; the one stored record has id system_modules.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "67",
+    "description": "[FB5123 section M: N1: admin saves modules after it]  As adm1 PUT modules {finance false}.",
+    "success_symptom": "200; stored.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "68",
+    "description": "[FB5124 section M: N1: admin blank body id on settings]  As adm1 PUT /api/v1/settings/system_settings {id: \"\", companyName}; then a normal save.",
+    "success_symptom": "Both 200; still one record with id system_settings; the second save stored.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "69",
+    "description": "[FB5125 section M: N1: admin other body id on modules]  As adm1 PUT /api/v1/modules/system_modules {id: other_modules}; then {shipping true}.",
+    "success_symptom": "Both 200; still one record with id system_modules; shipping stored.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "70",
+    "description": "[FB5130 section N: N2: bare settings bootstrap]  No records. As inv1 PUT settings {companyName, roleMappings giving inventory crm and orders, delivery override on, margin 1}.",
+    "success_symptom": "2xx; the record has none of these keys. Before: all stored.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "71",
+    "description": "[FB5131 section N: N2: no escalation through the bootstrap]  As inv1 POST /api/v1/customers.",
+    "success_symptom": "403.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "72",
+    "description": "[FB5132 section N: N2: usable system with server default mappings]  As crm1 POST /api/v1/customers.",
+    "success_symptom": "2xx.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "73",
+    "description": "[FB5133 section N: N2: bare modules bootstrap]  As fin1 PUT modules {finance false, orderManagement false}.",
+    "success_symptom": "2xx; the record has neither key (no module switched off). Before: both off.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "74",
+    "description": "[FB5134 section N: N2: records found by the screen]  As mgr1 GET /api/v1/settings and /api/v1/modules.",
+    "success_symptom": "Both 200; first records have ids system_settings and system_modules (the app does not bootstrap again).",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "75",
+    "description": "[FB5135 section N: N2: admin saves settings after it]  As adm1 PUT settings {companyName \"FB5000 Admin Co\", margin 9}.",
+    "success_symptom": "200; both stored.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "76",
+    "description": "[FB5136 section N: N2: admin saves modules after it]  As adm1 PUT modules {orderManagement true, finance true, shipping false, inventory true}.",
+    "success_symptom": "200; stored.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "77",
+    "description": "[FB5140 section Q: admin first settings create with blank id]  No records. As adm1 POST /api/v1/settings {id: \"\", companyName \"FB5000 admin boot\"}.",
+    "success_symptom": "2xx; one record system_settings with his company.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "78",
+    "description": "[FB5141 section Q: admin first modules create without id]  As adm1 POST /api/v1/modules {finance false}.",
+    "success_symptom": "2xx; one record system_modules with finance false.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "79",
+    "description": "[FB5142 section Q: admin saves both again]  As adm1 PUT settings companyName and PUT modules {finance true}.",
+    "success_symptom": "Both 200 (no 409); stored.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "80",
+    "description": "[FB5150 section O: API key create stays admin only]  As inv1 POST /api/v1/api-keys {name}.",
+    "success_symptom": "403; no key.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "81",
+    "description": "[FB5151 section O: API key change / delete stay admin only]  As fin1 PUT and DELETE /api/v1/api-keys/k1.",
+    "success_symptom": "Both 403.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "82",
+    "description": "[FB5152 section O: user create stays admin only]  As om1 POST /api/v1/users {roles [admin]}.",
+    "success_symptom": "403; no user.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "83",
+    "description": "[FB5153 section O: restore (writes modules) stays admin only]  As inv1 POST /api/v1/restore with a modules list switching finance off.",
+    "success_symptom": "403; modules unchanged.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "84",
+    "description": "[FB5154 section O: CnP accounts stay finance work]  As inv1 POST /api/v1/finance/cnp-accounts {name}.",
+    "success_symptom": "403; no account.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "85",
+    "description": "[FB5155 section O: finance still creates a CnP account]  As fin1 POST /api/v1/finance/cnp-accounts {name}.",
+    "success_symptom": "201; stored.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "86",
+    "description": "[FB5156 section O: admin still creates an API key]  As adm1 POST /api/v1/api-keys {name}.",
+    "success_symptom": "2xx.",
+    "points": 1,
+    "record": "status"
+  }
+]
