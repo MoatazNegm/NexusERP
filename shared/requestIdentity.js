@@ -35,6 +35,7 @@
 //   sign-in sent to the sandbox) stays in its sandbox whatever the header says; a key session that signed in to live
 //   ends (401 LIVE_ACCESS_ENDED) once its user loses live access, as password sessions and direct keys already do.
 import crypto from 'node:crypto';
+import { roleRefusalAr } from './roleRefusalAr.js';
 
 export const SESSION_COOKIE = 'nexus_sid';
 export const SESSION_IDLE_MS = 12 * 60 * 60 * 1000;      // 12 h without a request ends the session
@@ -339,6 +340,13 @@ export function createIdentityGate({ findApiKey, readLiveDb, writeLiveDb, now = 
         }
         if (!READ_METHODS.has(String(req.method || '').toUpperCase()) && rolesOf(username, keyRec).length === 0) {
             // G3: no roles, no writes (order create keeps its own wording)
+            // ERP-NOROLE-GATE-TEXT: the refusal names the user, in the same words as the server's role gates (NO_ROLE_REFUSAL in server.js),
+            // so a signed-in no-role user reads one text whichever check answers first. Without a name the older texts stay.
+            const whoNR = String(username || '').trim();
+            if (whoNR) {
+                const enNR = `Refused: your user ${whoNR} has no role assigned, so it may not do this. Ask an admin to assign a role to your user (Settings > Users). Nothing was changed.`;
+                return refuse(res, 403, 'NO_ROLE', enNR, roleRefusalAr(enNR) || NO_ROLE_WRITE_TEXT_AR, false);
+            }
             if (isOrderCreate(req.method, req.path)) return refuse(res, 403, 'NO_ROLE', NO_ROLE_TEXT, NO_ROLE_TEXT_AR, false);
             return refuse(res, 403, 'NO_ROLE', NO_ROLE_WRITE_TEXT, NO_ROLE_WRITE_TEXT_AR, false);
         }
