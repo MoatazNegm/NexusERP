@@ -2235,7 +2235,7 @@
   {
     "step_number": "320",
     "description": "[FB4092 section T: T1-10 hard delete of the stock order] Pay 228.00 naming PO-K9-1; ORD-E9 takes 3 of k9, delivered; hard-delete-order ORD-K9.",
-    "success_symptom": "200; the stock order's own 91.20 is reverted with it as before (payment 228.00 -> 136.80); the 136.80 the AP counts on ORD-E9's delivered entry stays on it: ORD-E9 136.80 / 136.80; the views agree (v1.0001342: payment deleted, entry 136.80 due).",
+    "success_symptom": "200; the stock order's own undelivered 91.20 goes to the supplier general wallet (payment stays 228.00, the supplier general wallet in the position view rises by 91.20; changed in v1.0001349, ERP-HARDDEL-UNDELIVERED-PAY: before the payment was cut to 136.80); the 136.80 the AP counts on ORD-E9's delivered entry stays on it: ORD-E9 136.80 / 136.80; the views agree (v1.0001342: payment deleted, entry 136.80 due).",
     "points": 1,
     "record": "status"
   },

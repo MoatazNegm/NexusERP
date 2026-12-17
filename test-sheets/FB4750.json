@@ -1,0 +1,114 @@
+[
+  {
+    "step_number": "1",
+    "description": "[FB4750 section A: normal path: paid undelivered PO, the money is kept] Version: the build after v1.0001348 that carries critical batch C1 and the critical fixes ERP-HARDDEL-UNDELIVERED-PAY (an admin hard delete moves the money paid on the order's undelivered supplier POs to the supplier general wallet instead of erasing it) and ERP-ORDER-CREATE-NOGATE (the order create takes the order line role gate). Private test copy only, made-up data (runner seed.mjs), Turso / Dropbox / mail off, no outside network; requests name a made-up user in the x-user header (one user per role: adm1 admin, mgr1 management, fin1 finance, sales1 sales, om1 order_management, fac1 factory, wh1 warehouse, inv1 inventory, shp1 shipment, crm1 crm, gov1 Gov.EInvoice, pln1 planning, proc1 procurement, src1 sourcing, sup1 suppliers; norole with no role; salfac with sales + factory; clerk1 with role clerk, which Settings maps to the Order Management menu). Supplier payments are read from GET /api/v1/supplierPayments as [amount, unallocated advance (supplier general wallet), allocations]. As adm1 POST /api/v1/orders/oh1/dispatch-action {action: hard-delete-order}. Read the order list and sp_h1 (amount, unallocated advance, allocations, allocation moves).",
+    "success_symptom": "200; ORD-H1 gone; sp_h1 is [228, 228, no allocations] with one RELEASE move of 228 for ORD-H1. Before the fix: sp_h1 was deleted, so the 228 paid to Alpha Parts vanished from the AP, the supplier ledger and the statement.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "2",
+    "description": "[FB4751 section A: neighbouring views: AP and supplier ledger after that delete]  After FB4750: GET /api/v1/ap?supplierId=supa and GET /api/v1/supplier-ledger/supa as fin1.",
+    "success_symptom": "The AP has no row for ORD-H1 (the order is gone); the supplier ledger answers 200 and still lists payment sp_h1. Before the fix: sp_h1 was missing from the ledger.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "3",
+    "description": "[FB4752 section A: edge: one payment shared by two orders]  As adm1 hard-delete-order on oh2. Read sp_h23 and the order list.",
+    "success_symptom": "200; sp_h23 is [228, 114, h3: 114]: ORD-H3 keeps its 114 and ORD-H2's 114 goes to the supplier general wallet; ORD-H3 still there. Before the fix: sp_h23 was cut to 114 (the other 114 vanished).",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "4",
+    "description": "[FB4753 section A: edge: payment that already holds supplier general wallet money]  As adm1 hard-delete-order on oh4. Read sp_h4.",
+    "success_symptom": "200; sp_h4 is [164, 164, no allocations]. Before the fix: sp_h4 was deleted, so even the 50 that was never allocated to ORD-H4 vanished.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "5",
+    "description": "[FB4754 section A: negative (N3 kept): one delivered paid PO and one undelivered paid PO]  As adm1 hard-delete-order on oh5. Read the order list and sp_h5.",
+    "success_symptom": "400 \"Refused: order ORD-H5 cannot be hard deleted while supplier payments are recorded on its delivered supplier POs (PO-H5A-1: 114.00). A hard delete would erase those payments. Cancel the order instead: ...\" (English and Arabic); ORD-H5 still there; sp_h5 [228, 0, h5a: 114, h5b: 114]. Same as before the fix (C1 N3 refusal unchanged).",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "6",
+    "description": "[FB4755 section A: wording: an already cancelled order is not told to cancel]  As adm1 hard-delete-order on oh6 (REJECTED, kept delivered PO-H6-1 paid 114). Read errorAr, the order list and sp_h6.",
+    "success_symptom": "400 naming \"PO-H6-1: 114.00\" and saying \"The order is already cancelled: its delivered POs and their payments stay on it as kept records; keep the order.\" (no \"Cancel the order instead\"); errorAr says \"الطلب ملغى بالفعل ...\" (no \"قم بإلغاء الطلب بدلاً من ذلك\"); ORD-H6 still there; sp_h6 [114, 0, h6: 114]. Before the fix: the text told the user to cancel the cancelled order.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "7",
+    "description": "[FB4756 section A: regression / role variant: unpaid order and non-admin]  Read all supplier payments. As fin1 hard-delete-order on oh7, then as adm1 the same. Read the order list and the payments again.",
+    "success_symptom": "fin1: 403 \"Refused: only an admin can hard delete an order.\"; adm1: 200 and ORD-H7 gone; no supplier payment made or changed.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "8",
+    "description": "[FB4757 section A: consistency: cancel and hard delete end the same]  As adm1 dispatch reject-order {reason: made-up cancel} on oh8; hard-delete-order on oh9. Read sp_h8 and sp_h9.",
+    "success_symptom": "Both 200; sp_h8 and sp_h9 are both [228, 228, no allocations]: a cancel and a hard delete put the paid undelivered PO money in the supplier general wallet alike. Before the fix: the cancel kept 228 but the hard delete erased sp_h9.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "9",
+    "description": "[FB4760 section B: negative: roles with no Order Management screen may not create orders]  Count the orders. As each of wh1, crm1, shp1, fac1, gov1, sup1, inv1: create an order. Count again.",
+    "success_symptom": "Every call answers 403 \"Refused: your role may not create orders (Order Management). Nothing was created.\" with errorAr \"مرفوض: دورك لا يسمح بإنشاء الطلبات ...\"; the order count is unchanged. Before the fix: 201 and a LOGGED order with AR for every one of them.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "10",
+    "description": "[FB4761 section B: role variant: a user with no role]  As norole: create an order. Count the orders before and after.",
+    "success_symptom": "403 with the no-role text (\"... has no role assigned ...\"); nothing created. Before the fix: 201.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "11",
+    "description": "[FB4762 section B: normal path: the roles that edit orders still create them]  As each of om1, sales1, pln1, proc1, src1, fin1, adm1, mgr1: create an order.",
+    "success_symptom": "Each answers 201 with status LOGGED (same as before the fix).",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "12",
+    "description": "[FB4763 section B: role variants: Settings mapping and mixed roles]  As clerk1 (role clerk, mapped to Order Management in Settings) and as salfac (sales + factory): create an order.",
+    "success_symptom": "Both 201, status LOGGED.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "13",
+    "description": "[FB4764 section B: money: a refused create adds no receivable]  Read GET /api/v1/ar?customerName=Bravo Co. As wh1 create an order; read the AR again. As om1 create an order; read the AR again.",
+    "success_symptom": "wh1: 403 and the AR of Bravo Co unchanged; om1: 201 and its new order appears in the AR. Before the fix: the wh1 order added 3,420 of AR.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "14",
+    "description": "[FB4765 section B: flow: blanket call-off create]  As wh1 create an order with blanketContractId ORD-BR1; then as om1 the same.",
+    "success_symptom": "wh1: 403 with the create text; om1: 201 and the new order carries blanketContractId ORD-BR1. Before the fix: wh1 201.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "15",
+    "description": "[FB4766 section B: flow: stock order create (customer Internal Stock)]  As inv1 create an order for customer Internal Stock (reference STOCK-inv1); then as proc1 the same (reference STOCK-proc1).",
+    "success_symptom": "inv1: 403 with the create text; proc1: 201. Before the fix: inv1 201.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "16",
+    "description": "[FB4767 section B: order: the order lock still answers order management]  As om1 create an order with status MANUFACTURING; as wh1 the same.",
+    "success_symptom": "om1: 403 \"This order is locked: it has passed Technical Review and can no longer be edited.\" (CREATE-LOCK unchanged); wh1: 403 with the create role text. Before the fix: wh1 201.",
+    "points": 1,
+    "record": "status"
+  }
+]

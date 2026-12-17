@@ -23,6 +23,7 @@ const EXACT = new Map([
     // v1.0001349 (ERP-CONSUME-NO-ROLEGATE, ERP-1339-O4)
     ['refused: factory role required (Factory Build)', 'مرفوض: يلزم دور المصنع (factory) - شاشة التصنيع.'],
     ['Refused: your role may not change the lines or prices of an order (Order Management). Nothing was changed.', 'مرفوض: دورك لا يسمح بتغيير بنود الأمر أو أسعارها (إدارة الطلبات). لم يتغير شيء.'],
+    ['Refused: your role may not create orders (Order Management). Nothing was created.', 'مرفوض: دورك لا يسمح بإنشاء الطلبات (إدارة الطلبات). لم يتم إنشاء أي شيء.'], // ERP-ORDER-CREATE-NOGATE
     ['refused: wrong role: merging customers is for crm / finance / management / admin', 'مرفوض: دور غير مناسب: دمج العملاء من صلاحية علاقات العملاء أو المالية أو الإدارة أو المسؤول فقط.'],
 ]);
 
