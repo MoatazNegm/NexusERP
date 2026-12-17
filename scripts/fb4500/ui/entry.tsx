@@ -3,11 +3,11 @@
 // uiU.py to one private test server (made-up data). The user comes from localStorage (no sign-in).
 import React, { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { OrderDetailsModal } from '../../components/OrderDetailsModal';
-import { FactoryModule } from '../../components/FactoryModule';
-import { unreadableFigures, UnreadableNotice } from '../../components/UnreadableFigures';
-import { FinanceModule } from '../../components/FinanceModule';
-import { INITIAL_CONFIG } from '../../constants';
+import { OrderDetailsModal } from '../../../components/OrderDetailsModal';
+import { FactoryModule } from '../../../components/FactoryModule';
+import { unreadableFigures, UnreadableNotice } from '../../../components/UnreadableFigures';
+import { FinanceModule } from '../../../components/FinanceModule';
+import { INITIAL_CONFIG } from '../../../constants';
 const user = JSON.parse(localStorage.getItem('nexus_user') || '{}');
 const cfg: any = { ...INITIAL_CONFIG, modules: { ...(INITIAL_CONFIG as any).modules } };
 (window as any).alert = (m: any) => { (window as any).__alerts = [...((window as any).__alerts || []), String(m)]; };

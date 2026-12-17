@@ -14,7 +14,7 @@ case "$W" in /*/fb4500-*) ;; *) echo "no throwaway folder made; stop"; exit 2;; 
 mkdir -p "$W/app" "$W/data/uploads" "$W/out"
 XD="--exclude=dist"; [ "${WITH_DIST:-0}" = 1 ] && XD=""
 tar -C "$APP" --exclude=.git --exclude=node_modules $XD --exclude='db.sandbox.*' --exclude=uploads -cf - . | tar -C "$W/app" -xf -
-mkdir -p "$W/app/scripts/fb4500"; cp "$HERE/ui/entry.tsx" "$HERE/ui/page.html" "$W/app/scripts/fb4500/" # the screen harness (section U), also for an older tree
+mkdir -p "$W/app/scripts/fb4500/ui"; cp "$HERE/ui/entry.tsx" "$HERE/ui/page.html" "$W/app/scripts/fb4500/ui/" # the screen harness (section U), also for an older tree
 ln -sfn "$APP/node_modules" "$W/app/node_modules" 2>/dev/null
 [ -e "$W/app/node_modules/esbuild" ] || ln -sfn /home/erp/NexusERP/node_modules "$W/app/node_modules"
 sed -i 's|^app.use(createIdentityGate(|// throwaway copy: identity gate off // app.use(createIdentityGate(|' "$W/app/server.js"
