@@ -1934,6 +1934,13 @@ const ACTION_ROLE_GATES = {
   // sets the status LOGGED uses the same gate. The UI hides the rollback buttons for the other roles (shared/orderPermissions.js).
   'rollback-to-logged': { roles: ORDER_CANCEL_ROLES, msg: ROLLBACK_TO_LOGGED_DENIED },
   'hard-delete-order': { roles: [], msg: 'Unauthorized: Only an admin can hard delete an order', raw: true },
+  // ERP-CONSUME-NO-ROLEGATE (v1.0001349, permissions + stock): the factory production actions were ungated, so any signed-in role (sales,
+  // finance, crm ...) could consume stock into an order or start / register / finish production. Their only screen is Factory Build
+  // (components/FactoryModule.tsx, menu role 'factory'), so they take the factory role (admin and management pass as for every gate).
+  'consume-factory-component': { roles: ['factory'], msg: 'factory role required (Factory Build)' },
+  'start-production': { roles: ['factory'], msg: 'factory role required (Factory Build)' },
+  'register-manufacturing': { roles: ['factory'], msg: 'factory role required (Factory Build)' },
+  'finish-production': { roles: ['factory'], msg: 'factory role required (Factory Build)' },
 };
 // ERP-LIVE-ROLES-EMPTY (v1.0001328): req.roles is now filled for a signed-in live session too (multi-tenant middleware), so these gates
 // apply to every signed-in user. Empty roles of a known caller = refused with NO_ROLE_REFUSAL (before: let through as "unknown").
