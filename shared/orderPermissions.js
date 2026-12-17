@@ -492,11 +492,29 @@ export const stockPartPoStatusRefusal = (stored, sent) => {
     const from = canonStatus(stored.status), to = ownPF(sent, 'status') ? canonStatus(sent.status) : from;
     if (!OWN_STOCK_SRC.includes(toSrc) && !OWN_STOCK_SRC.includes(fromSrc)) return null;
     if (!PO_RECEIPT_ST.includes(to) || (to === from && toSrc === fromSrc)) return null;
-    const name = String(stored.description || stored.componentNumber || stored.id || '').slice(0, 80);
+    const name = String(stored.description || stored.componentNumber || stored.id || sent.description || sent.componentNumber || sent.id || '').slice(0, 80);
     return {
         error: `Refused: part "${name}" is taken from warehouse stock (source ${toSrc || fromSrc}); it is not on a supplier PO, so its status cannot be set to ${to}. Stock parts are never ordered or received. Nothing was changed.`,
         errorAr: `مرفوض: البند "${name}" مأخوذ من مخزون المخزن (المصدر ${toSrc || fromSrc})؛ ليس على أمر شراء من مورد، فلا يمكن جعل حالته ${to}. بنود المخزون لا تُطلب ولا تُستلم. لم يتغير شيء.`,
     };
+};
+// C8 (same item): the order save and the line edit judge every sent part the same way: a part paired by id to a stored part of the
+// order (any line) with stockPartPoStatusRefusal; a new part (no stored part with its id) sent as own stock in a PO / receipt status is
+// refused too. A stored part sent back unchanged (older data already in such a status) passes. Returns a 400 body or null.
+export const stockPartsStatusRefusal = (storedItems, sentItems) => {
+    if (!Array.isArray(sentItems)) return null;
+    const stored = new Map();
+    (Array.isArray(storedItems) ? storedItems : []).forEach(l => { if (isObjPart(l) && Array.isArray(l.components)) l.components.forEach(c => { if (isObjPart(c) && c.id !== undefined && c.id !== null && c.id !== '' && !stored.has(String(c.id))) stored.set(String(c.id), c); }); });
+    for (const l of sentItems) {
+        if (!isObjPart(l) || !Array.isArray(l.components)) continue;
+        for (const p of l.components) {
+            if (!isObjPart(p)) continue;
+            const st = (p.id !== undefined && p.id !== null && p.id !== '') ? stored.get(String(p.id)) : undefined;
+            const r = stockPartPoStatusRefusal(st || {}, p);
+            if (r) return r;
+        }
+    }
+    return null;
 };
 // C8 (critical ERP-RECV-STOCK-DELETE, judge J-N9, stored stock): receive-component accepts only goods bought on a supplier PO and still
 // open on it. Refused (400, English and Arabic, nothing changed): (1) a part taken from own stock (source STOCK / CONSUMED), on any order;
