@@ -729,7 +729,7 @@ const App: React.FC = () => {
       case 'sourcing': return <SourcingModule config={config} refreshKey={refreshKey} currentUser={currentUser} />;
       case 'procurement': return <ProcurementModule config={config} refreshKey={refreshKey} currentUser={currentUser} />;
       case 'factory': return <FactoryModule config={config} refreshKey={refreshKey} currentUser={currentUser} />;
-      case 'inventory': return <InventoryModule config={config} refreshKey={refreshKey} currentUser={currentUser} />;
+      case 'inventory': return <InventoryModule config={config} refreshKey={refreshKey} currentUser={currentUser} userRoles={effectiveRoles} />;
       case 'shipment': return <ShipmentModule config={config} refreshKey={refreshKey} currentUser={currentUser} />;
       case 'suppliers': return <SupplierModule currentUser={currentUser} userRoles={effectiveRoles} refreshKey={refreshKey} config={config} />;
       case 'crm': return <CRMModule refreshKey={refreshKey} currentUser={currentUser} />;
