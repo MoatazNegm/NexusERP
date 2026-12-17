@@ -575,7 +575,10 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
         const ownName = current?.internalOrderNumber || current?.customerReferenceNumber || editingOrderId;
         // R38 B8 fix G1: only a server duplicate blocks Save; a looser match says that Save is allowed
         const saveNote = duplicate ? '' : ' Save is allowed: only another order of the same customer (not rejected) with this PO reference blocks Save.';
-        setMessage({
+        // ERP-FB970-S1-WARNING: the 5-second refresh re-runs this look-up; a red 'Not saved: PO reference ...' of a refused Save for
+        // this same reference and customer stays on screen (it is cleared when the reference or the customer changes, above).
+        const keepRefusedE = refusedSaveKeyRef.current !== null && refusedSaveKeyRef.current === saveKey(customerReferenceNumber, customerForSave());
+        setMessage(m => (keepRefusedE && m && m.type === 'error' && m.text.startsWith('Not saved: PO reference')) ? m : {
           type: 'warning',
           text: `PO reference "${customerReferenceNumber.trim()}" already identifies order ${otherName} (${other.customerName || '-'}). This form still edits order ${ownName}: it was not switched and nothing was loaded. Change the PO reference, or close this record and open order ${otherName}.${saveNote}`
         });
@@ -596,7 +599,9 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
         : match;
       if (!target) {
         const otherName = match.internalOrderNumber || match.customerReferenceNumber || match.id;
-        setMessage({
+        // ERP-FB970-S1-WARNING: as above, a refused Save's red message for this same reference and customer is kept
+        const keepRefusedN = refusedSaveKeyRef.current !== null && refusedSaveKeyRef.current === saveKey(customerReferenceNumber, customerForSave());
+        setMessage(m => (keepRefusedN && m && m.type === 'error' && m.text.startsWith('Not saved: PO reference')) ? m : {
           type: 'warning',
           text: `PO reference "${customerReferenceNumber.trim()}" already identifies order ${otherName} of customer ${match.customerName || '-'}, not ${customerForSave().trim()}. Nothing was loaded: This form stays a new order for ${customerForSave().trim()}. To edit order ${otherName}, open it from its list or enter its own customer.`
         });
