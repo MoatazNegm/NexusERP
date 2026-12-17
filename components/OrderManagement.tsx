@@ -1143,7 +1143,10 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
       } else if (extracted.customer?.name) {
         console.log('[AI Scan] Found customer:', extracted.customer.name);
         const t_crm_start = performance.now();
-        const existingCust = customers.find(c => String(c.name ?? '').toLowerCase() === String(extracted.customer.name ?? '').toLowerCase());
+        // NC3 (ERP-B5-OBS-REDO): white space and case ignored when looking for the customer; the order takes the STORED name
+        const wsKey = (x: unknown) => String(x ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
+        const existingCust = customers.find(c => wsKey(c.name) === wsKey(extracted.customer.name));
+        let storedCustName = existingCust ? String(existingCust.name ?? '') : String(extracted.customer.name ?? '');
         if (!existingCust) {
           console.log('[AI Scan] Creating new customer...');
           const newCust = await dataService.addCustomer({
@@ -1158,12 +1161,13 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
             contactAddress: extracted.customer.address || ''
           });
           console.log('[AI Scan] New customer created:', newCust);
+          if (newCust && typeof newCust.name === 'string' && newCust.name) storedCustName = newCust.name; // the name the server stored
           setCustomers(prev => [...prev, newCust]);
           setIsNewCustomerCreated(true);
         } else {
           console.log('[AI Scan] Existing customer found:', existingCust.name);
         }
-        setCustomerName(String(extracted.customer.name ?? '')); // R38 B9: never a non-text customer name
+        setCustomerName(storedCustName); // R38 B9: never a non-text customer name; NC3: the stored spelling
         if (existingCust) {
           setAppliesWithholdingTax(existingCust.appliesWithholdingTax || false);
         }

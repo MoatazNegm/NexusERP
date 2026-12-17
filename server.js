@@ -7710,6 +7710,33 @@ const orderFraction = (o) => {
     (o.items || []).forEach(i => { if (i && i.quantity !== undefined) q.push(i.quantity); (i ? partListOf(i) : []).forEach(c => c && c.quantity !== undefined && q.push(c.quantity)); }); // ERP-NULL-PART (G5): parts that are not a list count as none
     return firstFraction(q);
 };
+// NC3 (ERP-B5-OBS-REDO): a party name as it is stored: outer spaces cut, inner runs of white space made one (as a customer rename
+// already stores it). Wallets, receivables and statements find a customer by the EXACT stored name, so a typed order / contract
+// customer name that differs from a stored customer name in white space only takes that stored spelling (old customers stored
+// with their spaces keep their orders), and a new customer takes the spelling its existing orders already use. Case is not changed.
+const wsPartyName = (s) => String(s ?? '').trim().replace(/\s+/g, ' ');
+const usedOrderCustomerNames = (db, t, self) => [...(db.orders || []), ...(db.contracts || [])]
+    .filter(o => o && o !== self && typeof o.customerName === 'string' && wsPartyName(o.customerName) === t).map(o => o.customerName);
+const orderCustomerNameAsStored = (db, raw, self) => {
+    if (typeof raw !== 'string') return raw;
+    const t = wsPartyName(raw);
+    if (!t || t.toLowerCase() === 'internal stock') return raw; // empty names keep their refusal; stock orders unchanged
+    const custs = (db.customers || []).filter(c => c && typeof c.name === 'string');
+    if (custs.some(c => c.name === raw)) return raw;
+    const hits = custs.filter(c => wsPartyName(c.name) === t);
+    if (hits.length === 1) return hits[0].name;
+    if (hits.length > 1) return raw;
+    const used = usedOrderCustomerNames(db, t, self);
+    if (!used.length || used.includes(t)) return t;
+    return used.includes(raw) ? raw : used[0];
+};
+const customerNameAsStored = (db, raw) => {
+    const t = wsPartyName(raw);
+    const used = usedOrderCustomerNames(db, t, null);
+    if (!used.length || used.includes(t)) return t;
+    return used.includes(raw) ? raw : used[0];
+};
+
 const addToCollection = (col) => (req, res) => {
     // R36 round 3 (validation 2, V2-G2 / V2-G5): the ledger type is stored in upper case (trimmed) before any gate, so the role gate,
     // the order payment booking, Cash / Bank and the operations log all read the same type; other types are refused in ledgerCreateRefusal.
@@ -7739,6 +7766,10 @@ const addToCollection = (col) => (req, res) => {
     }
     const db = getDb(req);
     if (!db[col]) db[col] = [];
+    // NC3 (ERP-B5-OBS-REDO): names stored as checked (orderCustomerNameAsStored / customerNameAsStored above).
+    if ((col === 'orders' || col === 'contracts') && req.body && typeof req.body.customerName === 'string') req.body.customerName = orderCustomerNameAsStored(db, req.body.customerName, null);
+    if (col === 'customers' && req.body && typeof req.body.name === 'string' && wsPartyName(req.body.name)) req.body.name = customerNameAsStored(db, req.body.name);
+    if (col === 'suppliers' && req.body && typeof req.body.name === 'string' && wsPartyName(req.body.name)) req.body.name = wsPartyName(req.body.name); // suppliers are linked by id
     // v1.0001238 (P8): a client ENC: value in a sensitive settings field is dropped (no stored record on create).
     if (col === 'settings') { req.body = prepareSettingsSave(req.body, null); settingsSecretsWrapJson(res); } // ERP-R37-SETTINGSLEAK: no set flags stored, replies redacted
     if (col === 'settings') req.body = stripClientCipher(req.body, null).body;
@@ -8127,6 +8158,8 @@ const updateInCollection = (col) => (req, res) => {
     const db = getDb(req);
     if (!db[col]) db[col] = [];
     let index = db[col].findIndex(it => it.id === req.params.id);
+    // NC3 (ERP-B5-OBS-REDO): an edited order / contract customer name is stored as checked (an unchanged name is left as stored).
+    if ((col === 'orders' || col === 'contracts') && index !== -1 && req.body && typeof req.body.customerName === 'string' && req.body.customerName !== db[col][index].customerName) req.body.customerName = orderCustomerNameAsStored(db, req.body.customerName, db[col][index]);
     // v1.0001238 (P8): a client ENC: value in a sensitive settings field keeps the stored secret (dropped on create).
     // ERP-R37-SETTINGSLEAK: a secret sent back blank with its set flag true keeps the stored value; no set flags stored; replies redacted
     if (col === 'settings') { req.body = prepareSettingsSave(req.body, index === -1 ? null : db[col][index]); settingsSecretsWrapJson(res); }
