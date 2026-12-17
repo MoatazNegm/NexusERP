@@ -468,13 +468,13 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
   const refIdentifiesOrder = (o: CustomerOrder, ref: string, cust: string): boolean => {
     const normalizedRef = ref.trim().toLowerCase();
     if (!normalizedRef) return false;
-    const normalizedCustomerName = cust.trim().toLowerCase();
+    const normalizedCustomerName = orderCustomerKey(cust);
     const oCustRef = o.customerReferenceNumber?.trim().toLowerCase();
     const oIntNum = o.internalOrderNumber?.trim().toLowerCase();
     if (oIntNum && oIntNum === normalizedRef) return true;
     if (oCustRef && oCustRef === normalizedRef) {
       if (!normalizedCustomerName) return true;
-      const oCust = o.customerName?.trim().toLowerCase() || '';
+      const oCust = orderCustomerKey(o.customerName);
       return (
         oCust === normalizedCustomerName ||
         oCust.includes(normalizedCustomerName) ||
@@ -518,7 +518,7 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
   useEffect(() => { setCustomerTyping(false); }, [activeTab, blanketSubTab]);
   // Gap a: the customer a fresh-form look-up compares with (a stock form compares as "Internal Stock").
   const lookupCustomerOf = (o: CustomerOrder): string =>
-    (isStockOrder(o) ? 'Internal Stock' : (o.customerName || '')).trim().toLowerCase();
+    orderCustomerKey(isStockOrder(o) ? 'Internal Stock' : (o.customerName || ''));
   const isOneCharEdit = (prev: string, next: string): boolean => {
     if (Math.abs(prev.length - next.length) !== 1) return false;
     const [shorter, longer] = prev.length < next.length ? [prev, next] : [next, prev];
@@ -593,7 +593,7 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
       // lower case, the server's duplicate rule). A looser match (customer names containing each other, another
       // customer's internal number) opens nothing: a warning names that order and the form stays a new order.
       // With no customer on the form, the reference alone opens its order, as before.
-      const formCust = customerForSave().trim().toLowerCase();
+      const formCust = orderCustomerKey(customerForSave());
       const target = formCust
         ? (lookupCustomerOf(match) === formCust ? match : existingOrders.find(o => lookupCustomerOf(o) === formCust && refIdentifiesOrder(o, customerReferenceNumber, customerName)))
         : match;
@@ -1615,7 +1615,7 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
 
 
   const handleCustomerBlur = () => {
-    if (customerName && !customers.some(c => String(c.name ?? '').toLowerCase() === customerName.toLowerCase())) {
+    if (customerName && !customers.some(c => orderCustomerKey(c.name) === orderCustomerKey(customerName))) {
       setShowAddCustomerModal(true);
     }
   };
@@ -2037,13 +2037,13 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
                           ) : customerName && (
                             <span className={`text-[8px] px-2 py-0.5 rounded-full border transition-all ${isNewCustomerCreated
                               ? 'bg-emerald-100 text-emerald-700 border-emerald-200 animate-pulse'
-                              : (customers.some(c => String(c.name ?? '').toLowerCase() === customerName.toLowerCase())
+                              : (customers.some(c => orderCustomerKey(c.name) === orderCustomerKey(customerName))
                                 ? 'bg-blue-100 text-blue-700 border-blue-200'
                                 : 'bg-slate-100 text-slate-400 border-slate-200')
                               }`}>
                               {isNewCustomerCreated
                                 ? 'New Auto-Registered Entity'
-                                : (customers.some(c => String(c.name ?? '').toLowerCase() === customerName.toLowerCase())
+                                : (customers.some(c => orderCustomerKey(c.name) === orderCustomerKey(customerName))
                                   ? 'Matched with CRM Profile'
                                   : 'Manual/Unmapped Entity')}
                             </span>
@@ -2240,7 +2240,7 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
                             >
                               <option value="">— None (No Contract Linked) —</option>
                               {contracts
-                                .filter(c => String(c.customerName ?? '').trim().toLowerCase() === customerName.trim().toLowerCase())
+                                .filter(c => orderCustomerKey(c.customerName) === orderCustomerKey(customerName))
                                 .map(c => (
                                   <option key={c.id} value={c.id}>{c.id} — {c.customerName}</option>
                                 ))}
@@ -2249,7 +2249,7 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
                               <div className="text-[9px] font-black text-amber-600 uppercase tracking-widest ml-1 flex items-center gap-1 mt-1">
                                 <i className="fa-solid fa-triangle-exclamation"></i> Please enter/select a customer name to filter available contracts.
                               </div>
-                            ) : contracts.filter(c => String(c.customerName ?? '').trim().toLowerCase() === customerName.trim().toLowerCase()).length === 0 ? (
+                            ) : contracts.filter(c => orderCustomerKey(c.customerName) === orderCustomerKey(customerName)).length === 0 ? (
                               <div className="text-[9px] font-black text-rose-500 uppercase tracking-widest ml-1 flex items-center gap-1 mt-1">
                                 <i className="fa-solid fa-circle-xmark"></i> No logged contracts found for customer "{customerName}".
                               </div>
