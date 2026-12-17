@@ -134,12 +134,14 @@ export const rollbackToLoggedPoRefusal = (order, orders) => {
 const partIdKey = (c) => (c.id !== undefined && c.id !== null && c.id !== '') ? 'id:' + String(c.id) : null;
 const poPartChangeWhy = (p, c) => {
     if (String(c.source || '').trim().toUpperCase() !== 'PROCUREMENT') return { en: 'its source changed', ar: 'تغيّر مصدره' };
+    // ERP-3007-RELOAD-HINT: a status set back to a pre-PO status (a stale copy) is named first, so the refusal says to reload the order
+    // (the same parts are refused as before; only the reason named changes).
+    const st = canonStatus(c.status);
+    if (PRE_PO_STATUSES.includes(st)) return { en: `its status set back to ${st || 'empty'}`, ar: 'أُعيدت حالته إلى ما قبل أمر الشراء', stale: true };
     if (p.poNumber && String(c.poNumber ?? '') !== String(p.poNumber)) return { en: 'its PO number changed', ar: 'تغيّر رقم أمر الشراء' };
     // Round 1326 (ERP-PART-RECEIVED-CLIENT (2)): its PO group (sendPoId) is server-owned too (issue PO sets it; PO Extension & Amendment,
     // Cancel PO and Remove work on it). Before: a line edit or save moving the part to another group (or clearing it) answered 200.
     if (p.sendPoId !== undefined && p.sendPoId !== null && p.sendPoId !== '' && String(c.sendPoId ?? '') !== String(p.sendPoId)) return { en: 'its PO group changed', ar: 'تغيّرت مجموعة أمر الشراء' };
-    const st = canonStatus(c.status);
-    if (PRE_PO_STATUSES.includes(st)) return { en: `its status set back to ${st || 'empty'}`, ar: 'أُعيدت حالته إلى ما قبل أمر الشراء', stale: true };
     if (!p.allocatedFromStockOrderId && c.allocatedFromStockOrderId) return { en: 'it was marked as a stock allocation', ar: 'عُلّم كتخصيص من المخزون' };
     return null;
 };
