@@ -6,7 +6,7 @@ import json, os, re, subprocess, sys, urllib.request, urllib.error
 from playwright.sync_api import sync_playwright
 BASE = os.environ['BASE']; APP = os.environ['APP_DIR']; OUT = os.environ['OUT_DIR']
 CHROME = os.environ.get('CHROME') or '/home/qlean/pw/browsers/chromium-1223/chrome-linux64/chrome'
-H = os.path.join(APP, 'scripts', 'fb4500')
+H = os.path.join(APP, 'scripts', 'fb4500', 'ui')  # NC3: entry.tsx imports from ../../../ (its place in the repo)
 def check(sid, name, cond, info=''):
     print(('PASS ' if cond else 'FAIL ') + sid + ' ' + name + ((' :: ' + str(info)[:700]) if not cond else ''), flush=True)
 def api(path, user='adm1', body=None):
