@@ -1912,6 +1912,8 @@ const isAdminUser = (req) => {
 // First-login bootstrap (App.tsx updateSettings / updateModules while the record does not exist yet): the fixed id only
 // ('system_settings' / 'system_modules'), a caller with at least one role, never over an existing record.
 //  - N1: the stored id is always the fixed one; a PUT keeps the path id, so a body id (blank or other) can never replace the stored id;
+//  - N2: a non-admin cannot choose the contents: his body is replaced by the bare record { id }, so the server defaults
+//    (resolveSettings defaults, boot migrations) and the app defaults (INITIAL_CONFIG, merged by the browser) apply. An admin keeps his body.
 const SETTINGS_ADMIN_ERROR = 'Admin privileges are required to change the settings.';
 const SETTINGS_ADMIN_ERROR_AR = 'مرفوض: تغيير الإعدادات يتطلب صلاحيات المدير. لم يُحفظ شيء.';
 const MODULES_ADMIN_ERROR = 'Admin privileges are required to change the modules.';
@@ -1935,7 +1937,7 @@ const configWriteRefusal = (col, req, db, isPut) => {
     return null;
   }
   const hasRole = Array.isArray(req.roles) && req.roles.some(r => typeof r === 'string' && r.trim());
-  if (firstLogin && hasRole) { if (body && isPut) body.id = req.params.id; return null; } // N1: the stored id is the path id
+  if (firstLogin && hasRole) { req.body = { id: rec.id }; return null; } // N1 + N2: fixed id; server / app defaults, not the caller's contents
   return { status: 403, body: { error: rec.error, errorAr: rec.errorAr } };
 };
 
