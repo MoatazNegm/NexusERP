@@ -7700,6 +7700,10 @@ const addToCollection = (col) => (req, res) => {
     // CREATE-LOCK (supervisor ruling 2026-12-09): the order create obeys the order lock of the save. A caller the lock would refuse on a
     // save of an order in the status this create would store gets the same 403 and text, right after the money gate and before any
     // data-shape 400; callers the lock lets through and creates in an editable status are unchanged.
+    // ERP-ORDER-CREATE-NOGATE (v1.0001349, permissions + money): the create takes the same role gate as the order line writes
+    // (ORDER_LINE_WRITE_DENIED): before, warehouse, crm, shipment, factory, Gov.EInvoice, suppliers and inventory users created LOGGED orders
+    // with lines and prices (and so AR). Only the Order Management screen creates orders (New Order, stock orders, blanket call-offs).
+    if (col === 'orders') { const cd = ORDER_CREATE_DENIED(req, getDb(req)); if (cd) return res.status(403).json({ error: cd }); }
     if (col === 'orders') { const cl = ORDER_CREATE_LOCKED_REASON(req); if (cl) return res.status(403).json({ error: cl }); }
     { const sr = systemMoneyRowRefusal(col, null, req.body); if (sr) return res.status(400).json({ error: sr }); }
     if (col === 'ledger') { // R36 item P, round 2 (G1, G3, G4): role gate from what the row really is; no system ids, money flags or void marker
@@ -7987,6 +7991,13 @@ const ORDER_LINE_WRITE_DENIED = (req, db) => {
     const mapped = (st.roleMappings && Array.isArray(st.roleMappings.orders)) ? st.roleMappings.orders : [];
     if (roles.some(r => ORDER_LINE_WRITE_ROLES.includes(r) || mapped.includes(r))) return null;
     return 'Refused: your role may not change the lines or prices of an order (Order Management). Nothing was changed.';
+};
+// ERP-ORDER-CREATE-NOGATE (v1.0001349): who may create an order = who may write its lines (same roles, same Settings mapping, admin /
+// management); a caller with no stored role gets the no-role text. Own text: a create changes nothing, it creates nothing.
+const ORDER_CREATE_DENIED = (req, db) => {
+    const d = ORDER_LINE_WRITE_DENIED(req, db);
+    if (!d || (req.roles || []).length === 0) return d;
+    return 'Refused: your role may not create orders (Order Management). Nothing was created.';
 };
 // CREATE-LOCK (supervisor ruling 2026-12-09): the order lock on the generic create (POST /api/v1/orders). The order is judged in the
 // status the create would store: no status, null or "" starts it as LOGGED (editable, no lock); a status that is not an order status gets
