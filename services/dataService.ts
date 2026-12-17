@@ -967,6 +967,11 @@ class DataService {
     return await response.json();
   }
 
+  // ERP-R49-NONCRIT N3: file the signed delivery note later on a delivery record that has none (keeper deliveries)
+  async attachDeliveryNote(id: string, deliveryId: string, podFilePath: string) {
+    return this.dispatchAction(id, 'attach-delivery-note', { deliveryId, podFilePath });
+  }
+
   async confirmOrderDelivery(id: string, podFilePath: string, items: { itemId: string, qty: number }[]) {
     return this.dispatchAction(id, 'confirm-delivery', { podFilePath, items });
   }

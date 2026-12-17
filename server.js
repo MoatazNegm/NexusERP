@@ -12279,6 +12279,47 @@ app.get('/api/v1/finance/operations-log', (req, res) => {
     res.json({ generatedAt: new Date().toISOString(), from: from || null, to: to || null, types, total: rows.length, counts, rows, reviewCustomers: Array.from(oMarks.values()), asoLeftOut: Array.from(asoLeftOut) });
 });
 
+// ERP-CONTRACTS-NOTIF-ROLE (permissions): role checks for the writes of contract templates and notifications, registered before the
+// collection routes. Before, any caller with a role (crm, warehouse, factory ...) could create, change or delete them.
+//  - Contract templates (POST /api/v1/contracts, PUT /api/v1/contracts/:id, DELETE /api/v1/contracts/:id): only the Order Management
+//    screen writes them (New Contract, Delete), so they take the order line write gate (ORDER_LINE_WRITE_DENIED: admin, management,
+//    order management, sales, planning, procurement, sourcing, finance and the roles mapped to Order Management in Settings). A caller with
+//    no stored role gets the no-role text as before. Reads are unchanged.
+//  - Notifications (POST /api/v1/notifications, PUT /api/v1/notifications/:id): the alert journal the server writes itself (alert runs,
+//    order delete); no screen writes it through these routes. An admin only (other roles 403). Reads are unchanged.
+//    Roles of the user's groups count here (as on the screens, and as before this check, so a user whose Order Management role comes
+//    through a group keeps creating contract templates).
+const CONTRACT_WRITE_DENIED = (req, db) => {
+    const d = ORDER_LINE_WRITE_DENIED(req, db);
+    if (!d) return null;
+    const cwRoles = new Set(req.roles || []);
+    const cwName = String(req.headers['x-user'] || '').trim().toLowerCase();
+    const cwFind = (x) => ((x && x.users) || []).find(u => String(u.username || '').trim().toLowerCase() === cwName);
+    const cwLive = readDb(DB_PATH);
+    const cwUser = cwName ? (cwFind(cwLive) || cwFind(db)) : null;
+    const cwGroups = (cwLive.userGroups && cwLive.userGroups.length) ? cwLive.userGroups : ((db && db.userGroups) || []);
+    if (cwUser) cwGroups.forEach(g => { if (g && (cwUser.groupIds || []).includes(g.id)) (g.roles || []).forEach(r => cwRoles.add(r)); });
+    if (cwRoles.size === 0) return d; // no role at all: the no-role text (or the old answer for an unknown caller)
+    const st = ((db && db.settings) || []).find(s => s && s.id === 'system_settings') || ((db && db.settings) || [])[0] || {};
+    const mapped = (st.roleMappings && Array.isArray(st.roleMappings.orders)) ? st.roleMappings.orders : [];
+    if ([...cwRoles].some(r => r === 'admin' || r === 'management' || ORDER_LINE_WRITE_ROLES.includes(r) || mapped.includes(r))) return null;
+    return 'Refused: contract templates are written by the Order Management roles (order management, sales, planning, procurement, sourcing, finance), management or an admin. Nothing was changed.';
+};
+const contractWriteGate = (req, res, next) => {
+    const d = CONTRACT_WRITE_DENIED(req, getDb(req));
+    if (d) return res.status(403).json({ error: d, errorAr: 'مرفوض: قوالب العقود يكتبها أدوار إدارة الأوامر أو الإدارة أو المسؤول؛ لم يتغير شيء.' });
+    return next();
+};
+const notificationWriteGate = (req, res, next) => {
+    if (isAdminUser(req)) return next();
+    if ((req.roles || []).length === 0) { const nr = noRoleRefusal(req, req.roles || []); if (nr) return res.status(403).json({ error: nr }); }
+    return res.status(403).json({ error: 'Refused: notifications are written by the server (alerts) or an admin. Nothing was changed.', errorAr: 'مرفوض: التنبيهات يكتبها الخادم أو المسؤول فقط؛ لم يتغير شيء.' });
+};
+app.post('/api/v1/contracts', contractWriteGate);
+app.put('/api/v1/contracts/:id', contractWriteGate);
+app.delete('/api/v1/contracts/:id', contractWriteGate);
+app.post('/api/v1/notifications', notificationWriteGate);
+app.put('/api/v1/notifications/:id', notificationWriteGate);
 const COLLECTIONS = ['customers', 'orders', 'inventory', 'suppliers', 'procurement', 'userGroups', 'users', 'notifications', 'settings', 'modules', 'ledger', 'contracts'];
 COLLECTIONS.forEach(col => {
     app.get(`/api/v1/${col}`, getCollection(col));
@@ -16158,7 +16199,10 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
             case 'issue-invoice':
                 // CX16: an invoice is issued once; a repeat is refused and not logged.
                 if (order.invoiceNumber) throw new Error(`Refused: already invoiced (${order.invoiceNumber})`);
-                order.status = OrderStatus.INVOICED;
+                // ERP-R49-NONCRIT N4: the status never moves backward because of invoicing. An order already released from the hub,
+                // delivered, waiting for the Gov. e-invoice or fulfilled keeps its status; the invoice (number, L.E. amounts, log line) is
+                // still recorded. Every earlier status moves to INVOICED as before.
+                if (![OrderStatus.HUB_RELEASED, OrderStatus.DELIVERED, OrderStatus.WAITING_GOVE, OrderStatus.FULFILLED].includes(order.status)) order.status = OrderStatus.INVOICED;
                 if (!order.invoiceNumber) {
                     const datePart = new Date().toISOString().slice(2, 10).replace(/-/g, '');
                     const randomPart = Math.floor(Math.random() * 1000).toString().padStart(3, '0');
@@ -16310,7 +16354,13 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     });
                 }
                 if (!order.deliveries) order.deliveries = [];
-                const deliveryId = `DEL-${Date.now()}`;
+                // ERP-R49-NONCRIT N8: a delivery id is never reused on an order. DEL-<ms> as before; when this order already holds that
+                // id (two deliveries in the same millisecond), a counter is added (DEL-<ms>-2, -3 ...). Stored older records are not changed.
+                let deliveryId = `DEL-${Date.now()}`;
+                {
+                    const usedDelIds = new Set((Array.isArray(order.deliveries) ? order.deliveries : []).filter(d => d && typeof d === 'object').map(d => String(d.id)));
+                    if (usedDelIds.has(deliveryId)) { const baseDelId = deliveryId; let n = 2; while (usedDelIds.has(`${baseDelId}-${n}`)) n++; deliveryId = `${baseDelId}-${n}`; }
+                }
 
                 let deliveryDetails = [];
                 const deliveredRecItems = [];
@@ -16714,6 +16764,40 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     order.status,
                     user
                 ));
+                break;
+            }
+
+            case 'attach-delivery-note': {
+                // ERP-R49-NONCRIT N3: the signed delivery note (proof of delivery) filed later for a delivery record that has none yet (a
+                // keeper delivery under the finance delegation is recorded without it: the keeper prints the note for the customer to
+                // sign). Optional; only adds the file reference to that record and one log line: no quantity, stock, money or status
+                // changes. Allowed for the roles that confirm deliveries: an admin or management, an inventory role (Settings
+                // roleMappings.inventory, default ['inventory']) or a Shipment role (roleMappings.shipment, default ['shipment']); roles of
+                // the user's groups count. A record that already holds a signed note is not overwritten.
+                {
+                    const anRoles = new Set(finRolesOf(req));
+                    const anName = String(req.headers['x-user'] || '').trim().toLowerCase();
+                    const anFind = (d) => ((d && d.users) || []).find(u => String(u.username || '').toLowerCase() === anName);
+                    const anLive = readDb(DB_PATH);
+                    const anUser = anName ? (anFind(anLive) || anFind(db)) : null;
+                    const anGroups = (anLive.userGroups && anLive.userGroups.length) ? anLive.userGroups : (db.userGroups || []);
+                    if (anUser) anGroups.forEach(g => { if ((anUser.groupIds || []).includes(g.id)) (g.roles || []).forEach(r => anRoles.add(r)); });
+                    const anMap = (resolveSettings(db, isSandbox(req)) || {}).roleMappings || {};
+                    const anShip = Array.isArray(anMap.shipment) && anMap.shipment.length ? anMap.shipment : ['shipment'];
+                    const anOk = isAdminUser(req) || anRoles.has('management') || !r49InventoryRoleRefusal(req, db) || anShip.some(r => anRoles.has(r));
+                    if (!anOk) { const e = new Error(`Refused: the signed delivery note is filed by the inventory roles, the Shipment roles (${anShip.join(', ')}), management or an admin; nothing was changed.`); e.errorAr = 'مرفوض: إذن التسليم الموقّع يرفعه أدوار المخزون أو الشحن أو الإدارة أو المسؤول؛ لم يتغير شيء.'; e.httpStatus = 403; throw e; }
+                }
+                const anP = (payload && typeof payload === 'object' && !Array.isArray(payload)) ? payload : {};
+                const anPod = typeof anP.podFilePath === 'string' ? anP.podFilePath.trim() : '';
+                if (!anPod || anPod.length > 500) { const e = new Error('Refused: the signed delivery note file (uploaded file path, up to 500 characters) is required; nothing was changed.'); e.errorAr = 'مرفوض: ملف إذن التسليم الموقّع مطلوب؛ لم يتغير شيء.'; throw e; }
+                const anDid = (typeof anP.deliveryId === 'string' || typeof anP.deliveryId === 'number') ? String(anP.deliveryId) : '';
+                const anRec = anDid ? (Array.isArray(order.deliveries) ? order.deliveries : []).find(d => d && typeof d === 'object' && !Array.isArray(d) && String(d.id) === anDid) : null;
+                if (!anRec) { const e = new Error('Refused: the delivery was not found on this order; nothing was changed.'); e.errorAr = 'مرفوض: التسليم غير موجود في هذا الأمر؛ لم يتغير شيء.'; e.httpStatus = 404; throw e; }
+                if (typeof anRec.podFilePath === 'string' && anRec.podFilePath.trim() !== '') { const e = new Error(`Refused: delivery ${anDid} already has a signed delivery note; nothing was changed.`); e.errorAr = `مرفوض: التسليم ${anDid} له إذن تسليم موقّع بالفعل؛ لم يتغير شيء.`; e.httpStatus = 409; throw e; }
+                anRec.podFilePath = anPod;
+                anRec.podAttachedBy = String(user);
+                anRec.podAttachedAt = new Date().toISOString();
+                order.logs.push(createAuditLog(`Signed delivery note filed for delivery ${anDid}: ${anPod}`, order.status, user));
                 break;
             }
 
@@ -17593,6 +17677,16 @@ app.post('/api/v1/admin/switch-sandbox', (req, res) => {
   });
 });
 
+// ERP-APPBUGS (key-login 500): a sign-in request whose body is missing or not a JSON object, or whose environment, user name or password
+// is not text, got 500
+// (seen with an API key sign-in). It is refused 400 before the sign-in handler; every well-formed sign-in (password or API key) is unchanged.
+app.post('/api/v1/login', (req, res, next) => {
+    const b = req.body;
+    if (!b || typeof b !== 'object' || Array.isArray(b)) return res.status(400).json({ error: 'Refused: the sign-in request needs a JSON body (user name and password, or an API key).', errorAr: 'مرفوض: طلب الدخول يحتاج إلى بيانات JSON (اسم المستخدم وكلمة المرور أو مفتاح API).' });
+    for (const f of ['username', 'password']) if (b[f] !== undefined && b[f] !== null && typeof b[f] !== 'string') return res.status(400).json({ error: `Refused: the sign-in ${f === 'username' ? 'user name' : 'password'} must be text.`, errorAr: 'مرفوض: بيانات الدخول يجب أن تكون نصاً.' });
+    if (b.environment !== undefined && b.environment !== null && typeof b.environment !== 'string') return res.status(400).json({ error: 'Refused: the sign-in environment must be text (for example "live").', errorAr: 'مرفوض: بيئة الدخول يجب أن تكون نصاً (مثل "live").' });
+    return next();
+});
 app.post('/api/v1/login', (req, res) => {
   const { password, environment, apiKey } = req.body;
   let username = String(req.body.username || '').trim();

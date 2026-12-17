@@ -1145,7 +1145,10 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
         const t_crm_start = performance.now();
         // NC3 (ERP-B5-OBS-REDO): white space and case ignored when looking for the customer; the order takes the STORED name
         const wsKey = (x: unknown) => String(x ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
-        const existingCust = customers.find(c => wsKey(c.name) === wsKey(extracted.customer.name));
+        // ERP-SCAN-NAME-EXACT-FIRST: the exact stored spelling first (older case twins exist), then the trimmed exact one, then case / spaces ignored
+        const existingCust = customers.find(c => String(c.name ?? '') === String(extracted.customer.name ?? ''))
+          || customers.find(c => String(c.name ?? '').trim() === String(extracted.customer.name ?? '').trim())
+          || customers.find(c => wsKey(c.name) === wsKey(extracted.customer.name));
         let storedCustName = existingCust ? String(existingCust.name ?? '') : String(extracted.customer.name ?? '');
         if (!existingCust) {
           console.log('[AI Scan] Creating new customer...');

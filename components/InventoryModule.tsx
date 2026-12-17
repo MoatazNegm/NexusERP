@@ -22,6 +22,8 @@ interface InventoryModuleProps {
   config: AppConfig;
   refreshKey?: number;
   currentUser: User;
+  // ERP-R49-NONCRIT N1: the user's effective roles (own roles plus the roles of his groups, as App and the server resolve them)
+  userRoles?: string[];
 }
 
 const ThresholdTimer: React.FC<{ order: CustomerOrder, limitHrs: number }> = ({ order, limitHrs }) => {
@@ -896,7 +898,7 @@ const ReceptionCountdown: React.FC<{ targetDate?: string }> = ({ targetDate }) =
   );
 };
 
-const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshKey, currentUser }) => {
+const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshKey, currentUser, userRoles }) => {
   const { t, language } = useLanguage();
   const isAr = language === 'ar';
   const [activeTab, setActiveTab] = useState<InventoryTab>('inventory');
@@ -938,11 +940,13 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
   const [r49, setR49] = useState<R49State | null>(null);
   const r49On = useMemo(() => {
     if ((config.settings as any)?.inventoryDeliveryOverrideEnabled === false) return false;
-    const roles: string[] = (currentUser && Array.isArray(currentUser.roles)) ? currentUser.roles as string[] : [];
+    // ERP-R49-NONCRIT N1: roles of the user's groups count (as on the server); before, a keeper or admin through a group saw no button
+    const own: string[] = (currentUser && Array.isArray(currentUser.roles)) ? currentUser.roles as string[] : [];
+    const roles: string[] = Array.from(new Set([...own, ...(Array.isArray(userRoles) ? userRoles : [])]));
     const map = (config.settings as any)?.roleMappings?.inventory;
     const allowed: string[] = Array.isArray(map) && map.length ? map : ['inventory'];
     return roles.includes('admin') || roles.some(r => allowed.includes(r));
-  }, [config.settings, currentUser]);
+  }, [config.settings, currentUser, userRoles]);
   const r49NewRequest = () => `r49-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
   const r49Needs = (it: CustomerOrderItem) => Math.max(0, getItemEffectiveQty(it) - (Number(it.dispatchedQty) || 0));
   const r49BlockedStatus = (o: CustomerOrder) => ['LOGGED', 'REJECTED', 'TECHNICAL_REVIEW', 'NEGATIVE_MARGIN', 'IN_HOLD'].includes(String(o.status));

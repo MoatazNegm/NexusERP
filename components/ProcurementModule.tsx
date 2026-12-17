@@ -2513,7 +2513,8 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
 
 
   return (
-    <div className="space-y-6">
+    // ERP-T70-S10: the screen reads right-to-left in Arabic (as Inventory & Hub does); English stays left-to-right
+    <div className="space-y-6" dir={isAr ? 'rtl' : 'ltr'}>
       {/* Tab Bar */}
       <div className="flex items-center gap-3">
         <LanguageToggle />

@@ -219,6 +219,45 @@ export const OrderDetailsModal: React.FC<OrderDetailsModalProps> = ({ order: ini
   const holdInfo = getOrderHoldInfo(order);
   // R38 B11 fix (validation G1): the stored deliveries and lines read safely for the Deliveries section (older or hand-made data).
   const deliveryRows: any[] = Array.isArray((order as any).deliveries) ? (order as any).deliveries.filter((d: any) => d && typeof d === 'object' && !Array.isArray(d)) : [];
+  // ERP-R49-NONCRIT N7 / N3: the delivery note buttons follow the server's role checks, with the roles of the user's groups counted as the
+  // server counts them. Download: an admin or an inventory role (Settings roleMappings.inventory, default ['inventory']; group roles count),
+  // or the user's own role management, finance, order management, sales, warehouse, logistics (others get 403: button hidden). Filing the signed note later
+  // (a delivery without one, e.g. a keeper delivery): an admin, management, an inventory role or a Shipment role (roleMappings.shipment).
+  const [dnGroups, setDnGroups] = useState<any[]>([]);
+  useEffect(() => {
+    if (deliveryRows.length === 0) return;
+    let live = true;
+    dataService.getUserGroups().then((g: any) => { if (live && Array.isArray(g)) setDnGroups(g); }).catch(() => {});
+    return () => { live = false; };
+  }, [deliveryRows.length > 0]);
+  const dnOwn: string[] = Array.isArray(currentUser?.roles) ? currentUser.roles.filter((r: any) => typeof r === 'string') : [];
+  const dnRoles: string[] = (() => {
+    const set = new Set<string>(dnOwn);
+    const gids: any[] = Array.isArray(currentUser?.groupIds) ? currentUser.groupIds : [];
+    dnGroups.forEach((g: any) => { if (g && gids.includes(g.id) && Array.isArray(g.roles)) g.roles.forEach((r: any) => { if (typeof r === 'string') set.add(r); }); });
+    return Array.from(set);
+  })();
+  const dnMap: any = (config && (config.settings as any) && (config.settings as any).roleMappings) || {};
+  const dnInv: string[] = Array.isArray(dnMap.inventory) && dnMap.inventory.length ? dnMap.inventory : ['inventory'];
+  const dnShip: string[] = Array.isArray(dnMap.shipment) && dnMap.shipment.length ? dnMap.shipment : ['shipment'];
+  const dnIsAdmin = dnRoles.includes('admin');
+  // as the server: group roles count for admin and the inventory roles; the other note roles are the user's own stored roles
+  const canDownloadNote = dnIsAdmin || dnRoles.some(r => dnInv.includes(r)) || dnOwn.some(r => ['management', 'finance', 'order_management', 'sales', 'warehouse', 'logistics'].includes(r));
+  const canAttachNote = dnIsAdmin || dnRoles.includes('management') || dnRoles.some(r => dnInv.includes(r) || dnShip.includes(r));
+  const [dnBusy, setDnBusy] = useState<string | null>(null);
+  const attachSignedNote = async (deliveryId: string, file: File | undefined) => {
+    if (!file || dnBusy) return;
+    setDnBusy(deliveryId);
+    try {
+      const up: any = await dataService.uploadProofOfDelivery(file);
+      const saved: any = await dataService.attachDeliveryNote(order.id, deliveryId, up && up.filePath);
+      if (saved && typeof saved === 'object' && saved.id === order.id) setOrder(saved);
+    } catch (e: any) {
+      alert((isAr && e && e.errorAr) || (e && e.message) || 'Failed');
+    } finally {
+      setDnBusy(null);
+    }
+  };
   const orderLines: any[] = Array.isArray(order.items) ? order.items.filter((i: any) => i && typeof i === 'object') : [];
   const { language } = useLanguage();
   const isAr = language === 'ar';
@@ -633,7 +672,13 @@ export const OrderDetailsModal: React.FC<OrderDetailsModalProps> = ({ order: ini
                         {pod && <a href={pod} target="_blank" rel="noreferrer" className="text-blue-600 font-bold">{isAr ? 'إثبات التسليم' : 'Proof of delivery'}</a>}
                         {/* R49 (ERP-DELIVERY-OVERRIDE): a keeper delivery under the finance delegation is marked; any delivery's note can be downloaded again */}
                         {(d as any).delegated === true && <div data-testid="delivery-delegated" className="text-violet-700 font-bold">{isAr ? 'تسليم بتفويض أمين المخزن (دون اعتماد المالية)' : 'Keeper delivery (finance approval delegated)'}{plainText((d as any).keeper) ? ` · ${plainText((d as any).keeper)}` : ''}</div>}
-                        {did && <button type="button" data-testid="delivery-note-download" onClick={() => dataService.downloadDeliveryNote(order.id, did).catch((e: any) => alert((isAr && e.errorAr) || e.message))} className={`text-blue-600 font-bold underline ${isAr ? 'mr-2' : 'ml-2'}`}>{isAr ? 'إذن التسليم' : 'Delivery note'}</button>}
+                        {!pod && did && canAttachNote && (
+                          <label data-testid="delivery-note-attach" className={`text-emerald-700 font-bold underline cursor-pointer ${isAr ? 'mr-2' : 'ml-2'}`}>
+                            {dnBusy === did ? (isAr ? 'جارٍ الرفع...' : 'Uploading...') : (isAr ? 'إرفاق إذن التسليم الموقّع' : 'Attach signed delivery note')}
+                            <input type="file" className="hidden" disabled={dnBusy !== null} onChange={(e) => { const f = e.target.files && e.target.files[0]; e.target.value = ''; attachSignedNote(did, f || undefined); }} />
+                          </label>
+                        )}
+                        {did && canDownloadNote && <button type="button" data-testid="delivery-note-download" onClick={() => dataService.downloadDeliveryNote(order.id, did).catch((e: any) => alert((isAr && e.errorAr) || e.message))} className={`text-blue-600 font-bold underline ${isAr ? 'mr-2' : 'ml-2'}`}>{isAr ? 'إذن التسليم' : 'Delivery note'}</button>}
                       </div>
                     );
                   })}
