@@ -47,7 +47,7 @@ import { registerAccountMoveGuards } from './shared/accountMovesRoutes.js'; // R
 import { registerCnpRoutes } from './shared/cnpRoutes.js'; // R47: CnP (Cost & Profit) accounts
 import { cnpOfEntry, cnpAccountList, normalizeCnpLines, cnpAutoOfRow, cnpAutoOfSupplierRecord, cnpAutoCopyOf, cnpValueAccountList, lockedKindsOf, kindOfValueId, DIMENSION_LABELS, correctedPartiesOf } from './shared/cnp.js'; // R47: reverse / correct carry the CnP; R48: automatic analysis tags
 import { poDueLE } from './shared/accountMoves.js'; // R47 A2: what a PO still owes (party entry order fill)
-import { ORDER_CANCEL_ROLES, ROLLBACK_TO_LOGGED_DENIED, rollbackToLoggedStateRefusal, rollbackToLoggedPoRefusal, poPartsDropRefusal, dupPartLinkRefusal, poPartTermsRefusal, allocPartClientRefusal, isRealStockAllocation, allocPartActionRefusal, rfpAwardStateRefusal, issuedPoPartsOf, consumedPoPartsOf, consumedPoQtyHeld, idlessIssuedPoPairs, exemptFlagsKeepStored, EXEMPT_FLAG_FIELDS, poFieldsKeepStored, newPartsServerFields, newLinesServerCounts, droppedLineCountsLogText, LINE_PROGRESS_COUNTS, addedPartServerFields, receiptFieldsRefusal, lineReceiptRefusal, droppedFieldsLogText, reallyDroppedCount, PO_OWNED_FIELDS, stockCopyHoldsPo, stockDupFree, stockDupText, stockDupPartRefusal, stockPartBaseOf, stockIdCopies, primaryStockCopy, dupLineIdRefusal, pairLinesAndParts, ownStockDupPartRefusal } from './shared/orderPermissions.js';
+import { ORDER_CANCEL_ROLES, ROLLBACK_TO_LOGGED_DENIED, rollbackToLoggedStateRefusal, rollbackToLoggedPoRefusal, poPartsDropRefusal, dupPartLinkRefusal, poPartTermsRefusal, allocPartClientRefusal, isRealStockAllocation, allocPartActionRefusal, rfpAwardStateRefusal, issuedPoPartsOf, consumedPoPartsOf, consumedPoQtyHeld, idlessIssuedPoPairs, exemptFlagsKeepStored, EXEMPT_FLAG_FIELDS, poFieldsKeepStored, newPartsServerFields, newLinesServerCounts, droppedLineCountsLogText, LINE_PROGRESS_COUNTS, addedPartServerFields, receiptFieldsRefusal, receiveComponentRefusal, stockPartsStatusRefusal, lineReceiptRefusal, droppedFieldsLogText, reallyDroppedCount, PO_OWNED_FIELDS, stockCopyHoldsPo, stockDupFree, stockDupText, stockDupPartRefusal, stockPartBaseOf, stockIdCopies, primaryStockCopy, dupLineIdRefusal, pairLinesAndParts, ownStockDupPartRefusal } from './shared/orderPermissions.js';
 import { mergeBackgroundChanges } from './shared/backgroundMerge.js';
 import { AI_PROVIDERS, CLAUDE_MODELS, CLAUDE_MODEL_IDS, DEFAULT_CLAUDE_MODEL, AI_MODEL_NAME_RE, MAX_AI_MODELS, normalizeModelList, effectiveOpenAiModels, isOpenRouterUrl, modelListInputError } from './shared/aiModels.js';
 import { computeStockValue } from './shared/stockValue.js';
@@ -8347,6 +8347,9 @@ const updateInCollection = (col) => (req, res) => {
         // v1.0001319 (ERP-ITEMS-PUT-NOLOCK, money): the save may not drop or replace a part holding an issued supplier PO (Cancel PO first)
         const poS = poPartsDropRefusal(oldItem, Array.isArray(req.body.items) ? req.body.items : [], db.orders || []);
         if (poS) return res.status(400).json(poS);
+        // C8 (critical ERP-RECV-STOCK-DELETE, J-N9): a part taken from own stock is not put on a PO / receipt status by the save (it would
+        // be listed for receipt); a stored part sent back unchanged passes (shared/orderPermissions.js stockPartsStatusRefusal)
+        { const spS = stockPartsStatusRefusal(oldItem.items, Array.isArray(req.body.items) ? req.body.items : []); if (spS) return res.status(400).json(spS); }
         // v1.0001319 (validator 1319 round 2): one part id may not appear twice where a copy could take a stock-allocation link over
         const dupS = dupPartLinkRefusal(oldItem, Array.isArray(req.body.items) ? req.body.items : []);
         if (dupS) return res.status(400).json(dupS);
@@ -10085,6 +10088,8 @@ app.put('/api/v1/orders/:id/items/:itemId', (req, res) => {
     if (req.body && Object.prototype.hasOwnProperty.call(req.body, 'id') && (req.body.id === null || req.body.id === undefined || String(req.body.id).trim() === '')) delete req.body.id;
     // Round 1329 (ERP-1326-NICE N1): a stored part is marked received only by Receive (no receivedQty / RECEIVED from a line edit)
     { const rr = lineReceiptRefusal(oldItem, req.body.components); if (rr) return res.status(400).json(rr); }
+    // C8 (critical ERP-RECV-STOCK-DELETE, J-N9): a new part of the line edit sent as own stock in a PO / receipt status is refused too
+    { const spL = stockPartsStatusRefusal(order.items, [{ components: Array.isArray(req.body.components) ? req.body.components : [] }]); if (spL) return res.status(400).json(spL); }
     // Round 1329 (ERP-1326-NICE N4): a part quantity sent as a fraction is refused (a stored part sent back with its stored quantity is kept)
     if (Array.isArray(req.body.components)) {
         const storedQ = new Map(((oldItem && oldItem.components) || []).filter(c => c && c.id !== undefined).map(c => [String(c.id), c.quantity]));
@@ -14255,6 +14260,10 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                         }
                     }
                 }
+                // C8 (critical ERP-RECV-STOCK-DELETE, judge J-N9): only goods bought on a supplier PO and still open on it are received
+                // (own-stock parts, parts not on a PO, non-procurement trading parts are refused, 400, nothing changed); services as before.
+                // It sits after the quantity checks above, so a fully received part keeps its old "Cannot receive more than ordered" text.
+                { const rcR = receiveComponentRefusal(order, item, compToReceive, isStockOrder(order)); if (rcR) { const e = new Error(rcR.error); e.errorAr = rcR.errorAr; throw e; } }
 
                 // Stock internal orders are ALWAYS components for warehouse stock, never customer trading products
                 const isTradingItem = !isStockOrder(order) && item.productionType === 'TRADING' && compToReceive.status !== 'ORDERED_FOR_STOCK' && !compToReceive.forStock;
@@ -14269,12 +14278,11 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     updateInventoryItem(db, compToReceive, 'RECEIVE', order, qtyToProcess);
                     compToReceive.viaWarehouse = true;
                 } else {
-                    if (compToReceive.inventoryItemId) {
-                        if (db.inventory) {
-                            db.inventory = db.inventory.filter(inv => inv.id !== compToReceive.inventoryItemId && inv.orderRef !== order.internalOrderNumber);
-                        }
-                        delete compToReceive.inventoryItemId;
-                    }
+                    // C8 (critical ERP-RECV-STOCK-DELETE, judge J-N9, stored stock): a receipt never deletes warehouse rows. Before, this
+                    // branch removed the part's own row AND every row whose orderRef was this order number (stamped on shared rows by any
+                    // warehouse receipt of the order): stock counts, other orders' reservations and costs were lost. The refusal above now
+                    // keeps every part that is not bought on a PO out of here; an odd older part that still reaches it only drops its link.
+                    if (compToReceive.inventoryItemId) delete compToReceive.inventoryItemId;
                 }
 
                 compToReceive.receivedQty = alreadyReceived + qtyToProcess;
