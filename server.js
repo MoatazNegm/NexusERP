@@ -7663,6 +7663,8 @@ const addToCollection = (col) => (req, res) => {
         if ((db[col] || []).some(x => normName(x.name) === nn)) {
             return res.status(400).json({ error: `Refused: duplicate name already exists ("${String(req.body.name).trim()}")` });
         }
+        // NC2b (ERP-B5-OBS): stored as checked (outer spaces cut, inner runs of spaces made one), as a rename already stores it
+        newItem.name = String(req.body.name).trim().replace(/\s+/g, ' ');
     }
 
     if (col === 'orders' && req.body.orderDate !== undefined && req.body.orderDate !== null && req.body.orderDate !== '' && isNaN(new Date(req.body.orderDate).getTime())) {
