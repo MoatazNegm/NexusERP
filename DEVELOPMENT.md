@@ -3099,3 +3099,10 @@ Each change was reproduced twice on a9c1477 (v1.0001346) on a private copy (made
 - **ERP-HARNESS-ENTRY-IMPORTS:** the fb4500 screen harness imports from its place in the repo (../../../); tsc errors 74 -> 69.
 - **Non-critical batch summary (rounds 1-2):** 24 + 3 non-critical fixes released (23 in 1350 plus the B5 redo, stray allocations and the harness path in 1351); the B5 first attempt was reverted in 1350. No reverts in this round, trial merge clean.
 - No new test sheet this round (nothing to upload). Release test: FB4750, FB4700, FB4600, FB4200, FB3710 and the regression runners (see REL1351 notes).
+
+## Release 1352 (v1.0001352: non-critical batch round 3, merged on v1.0001351)
+
+- **ERP-FB1256-S5-LOOKUP-WS (branch fix-nc3, V-NC3 ACCEPT):** the order form's customer-name look-ups (9 compares in `components/OrderManagement.tsx`) now use `orderCustomerKey`, the same normalisation the server uses for the same-customer rule (trim, every run of white space one space, lower case). A typed name that differs from the stored customer only in white space now matches that customer (no Add Customer window, the existing order opens) and the server stores the customer's exact spelling.
+- **Iteration 1351 result:** B01-B20 clean; FB1344 step 1 intended behaviour; FB1253 step 1 stale sheet text.
+- **Advice only (not changed):** the client matches names without regard to case but the server maps white space only and is case-sensitive; a case-only variant is stored as typed.
+- No new test sheet this round (nothing to upload). Release test: FB4750, FB4700, FB4600, FB4200, FB3710 and the regression runners (see REL1352 notes).
