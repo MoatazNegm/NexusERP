@@ -5110,6 +5110,17 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
     if (!Number.isFinite(Number(order.conversionRate)) || Number(order.conversionRate) <= 0) {
         order.conversionRate = 1;
     }
+    // ERP-RATE-EDIT-NOLOG: a change of an existing order's conversion rate (or currency) writes an order-log line naming the change and
+    // the user (and the reason, when the save sent one as editReason). Log only; the rate itself is stored as before.
+    if (!isNew && oldOrder && typeof oldOrder === 'object') {
+        const oldCur = oldOrder.currency || 'L.E.';
+        const oldRate = (Number.isFinite(Number(oldOrder.conversionRate)) && Number(oldOrder.conversionRate) > 0) ? Number(oldOrder.conversionRate) : 1;
+        const newRate = Number(order.conversionRate);
+        if (oldCur !== order.currency || oldRate !== newRate) {
+            const why = (typeof order.editReason === 'string' && order.editReason.trim()) ? ` Reason: ${order.editReason.trim()}` : '';
+            order.logs.push(createAuditLog(`Conversion rate changed from ${oldRate} (${oldCur}) to ${newRate} (${order.currency}) by ${(typeof user === 'string' && user) || (user && user.username) || 'unknown'}.${why}`, order.status, user));
+        }
+    }
 
     // 2. Handle New Order specific side-effects
     if (isNew) {
