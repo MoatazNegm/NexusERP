@@ -7455,9 +7455,14 @@ function paidDeliveredPoDeleteRefusal(order, db) {
     if (!byPo.size) return null;
     const ref = order.internalOrderNumber || order.customerReferenceNumber || order.id;
     const list = [...byPo.entries()].map(([po, amt]) => `${po}: ${amt.toFixed(2)}`).join(', ');
+    // ERP-HARDDEL-UNDELIVERED-PAY (V-CRIT1 wording note): an order that is already cancelled is not told to cancel again; its delivered
+    // POs and their payments already stay on it as kept records, so it is simply kept.
+    const cancelled = order.status === OrderStatus.REJECTED || order.status === 'REJECTED';
+    const hint = cancelled ? 'The order is already cancelled: its delivered POs and their payments stay on it as kept records; keep the order.' : 'Cancel the order instead: its delivered POs and their payments are kept.';
+    const hintAr = cancelled ? 'الطلب ملغى بالفعل: أوامر الشراء المستلمة ومدفوعاتها محفوظة عليه كسجلات قائمة، لذا يبقى الطلب كما هو.' : 'قم بإلغاء الطلب بدلاً من ذلك.';
     return {
-        error: `Refused: order ${ref} cannot be hard deleted while supplier payments are recorded on its delivered supplier POs (${list}). A hard delete would erase those payments. Cancel the order instead: its delivered POs and their payments are kept. Nothing was changed.`,
-        errorAr: `مرفوض: لا يمكن الحذف النهائي للطلب ${ref} لوجود مدفوعات للموردين مسجلة على أوامر الشراء المستلمة الخاصة به (${list}). الحذف النهائي سيمحو هذه المدفوعات. قم بإلغاء الطلب بدلاً من ذلك. لم يتم تغيير أي شيء.`,
+        error: `Refused: order ${ref} cannot be hard deleted while supplier payments are recorded on its delivered supplier POs (${list}). A hard delete would erase those payments. ${hint} Nothing was changed.`,
+        errorAr: `مرفوض: لا يمكن الحذف النهائي للطلب ${ref} لوجود مدفوعات للموردين مسجلة على أوامر الشراء المستلمة الخاصة به (${list}). الحذف النهائي سيمحو هذه المدفوعات. ${hintAr} لم يتم تغيير أي شيء.`,
     };
 }
 function orphanDeliveredEntryRefusal(order, db) {
@@ -13299,22 +13304,21 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 // v1.0001344 (F1): the route is named (hardDelete); v1.0001345 (O2): the inventory revert above leaves in-transit entries alone
                 orderPoComponents(order).forEach(({ comp }) => { if (isInTransitEntry(comp)) entryLeavesOrder(db, order, comp, user, { hardDelete: true }); });
                 pinLinkedEntryMoney(db, order); // v1.0001343: a stock order's money that covers owed in-transit entries of other orders stays on them
+                // ERP-HARDDEL-UNDELIVERED-PAY (v1.0001349, money): the money still allocated to this order's own supplier POs (paid, nothing
+                // delivered: delivered paid POs are refused above, N3) is released to the supplier general wallet (unallocated advance), as
+                // the cancel does (releaseSupplierAllocationsOfOrder; ruling 2026-10-22: supplier excess goes to the supplier general wallet).
+                // Before, these payments were deleted (or cut) with the order: made-up ORD-E9, PO-E9-1 ORDERED, paid 228 -> the 228 left the
+                // AP, the supplier ledger and the statement. A real supplier payment never disappears: its amount, date and account stay.
                 if (db.supplierPayments) {
-                    db.supplierPayments = db.supplierPayments.filter(payment => {
-                        const hasOurOrder = payment.allocations?.some(a => a.orderId === order.id);
-                        const hasOtherOrder = payment.allocations?.some(a => a.orderId !== order.id);
-                        
-                        if (hasOurOrder && !hasOtherOrder) {
-                            return false; // Deleted entirely as it was exclusively for this PO
-                        } else if (hasOurOrder && hasOtherOrder) {
-                            const ourAmount = payment.allocations
-                                .filter(a => a.orderId === order.id)
-                                .reduce((sum, a) => sum + a.amount, 0);
-                            payment.amount = Math.max(0, payment.amount - ourAmount);
-                            payment.allocations = payment.allocations.filter(a => a.orderId !== order.id);
-                            return payment.amount > 0;
-                        }
-                        return true;
+                    const ownIds = new Set(orderPoComponents(order).map(x => x && x.comp && x.comp.id).filter(id => id !== undefined && id !== null && id !== ''));
+                    db.supplierPayments.forEach(sp => {
+                        if (!sp || !Array.isArray(sp.allocations)) return;
+                        const mine = sp.allocations.filter(a => a && (a.orderId === order.id || (!a.orderId && ownIds.has(a.componentId))));
+                        if (!mine.length) return;
+                        const back = mine.reduce((t, a) => t + (Number(a.amount) || 0), 0);
+                        sp.allocations = sp.allocations.filter(a => !mine.includes(a));
+                        sp.unallocatedAdvance = Math.round(((Number(sp.unallocatedAdvance) || 0) + back) * 100) / 100;
+                        mine.forEach(a => spRecordMove(sp, Number(a.amount) || 0, { kind: 'RELEASE', orderId: a.orderId || order.id, orderNumber: a.orderNumber || order.internalOrderNumber, componentId: a.componentId }));
                     });
                 }
 
