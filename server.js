@@ -15873,11 +15873,16 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 const deliveryId = `DEL-${Date.now()}`;
 
                 let deliveryDetails = [];
+                const deliveredRecItems = [];
                 for (const dItem of payload.items) {
                     // ERP-1331-DELIVERY-QTY-TEXT: a numeric text quantity (accepted by the check above) is stored as a number
                     if (typeof dItem.qty === 'string') dItem.qty = Number(dItem.qty);
                     const oItem = order.items.find(i => i.id === dItem.itemId);
                     if (oItem && dItem.qty > 0) {
+                        // ERP-1345-DELIVERY-HISTORY: an older line without an id gets its id now (the same form the order save gives it) and the
+                        // delivery record names that id, so Delivery History still finds the line after the save.
+                        if (!oItem.id) oItem.id = `item_${Date.now()}_${order.items.indexOf(oItem)}_${Math.random().toString(36).substr(2, 5)}`;
+                        deliveredRecItems.push({ ...dItem, itemId: oItem.id });
                         const delivered = Number(oItem.deliveredQty) || 0;
                         const shipped = Number(oItem.shippedQty) || 0;
 
@@ -15903,10 +15908,11 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     }
                 }
 
-                order.deliveries.push({
+                // ERP-1345-DELIVERY-HISTORY: the record lists only the lines really delivered (with their line id); no record when no line matched
+                if (deliveredRecItems.length > 0) order.deliveries.push({
                     id: deliveryId,
                     date: new Date().toISOString(),
-                    items: payload.items,
+                    items: deliveredRecItems,
                     podFilePath: payload.podFilePath
                 });
 
