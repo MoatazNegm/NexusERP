@@ -753,6 +753,34 @@ class DataService {
     return response.json();
   }
 
+  // R49 (ERP-DELIVERY-OVERRIDE): the inventory keeper delivers to the customer under the finance delegation (switch in Settings)
+  async keeperDeliver(orderId: string, items: { itemId: string, qty: number }[], requestId: string) {
+    return this.dispatchAction(orderId, 'keeper-deliver', { items, requestId });
+  }
+  async keeperReceiveDeliver(orderId: string, itemId: string, compId: string, qty: number, requestId: string) {
+    return this.dispatchAction(orderId, 'keeper-receive-deliver', { itemId, compId, qty, requestId });
+  }
+  // R49: download the delivery note (printable HTML, English and Arabic) of one delivery record of the order
+  async downloadDeliveryNote(orderId: string, deliveryId: string) {
+    const backendUrl = import.meta.env.VITE_BACKEND_URL || '';
+    const res = await fetch(`${backendUrl}/api/v1/orders/${encodeURIComponent(orderId)}/delivery-note/${encodeURIComponent(deliveryId)}`, { headers: this.getAuthHeaders() });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      const e: any = new Error(err.error || `Delivery note download failed (${res.status})`);
+      if (err.errorAr) e.errorAr = err.errorAr;
+      throw e;
+    }
+    const cd = res.headers.get('content-disposition') || '';
+    const m = /filename="([^"]+)"/.exec(cd);
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = m ? m[1] : `DeliveryNote-${deliveryId}.html`;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+    return a.download;
+  }
+
   async toggleItemAcceptance(orderId: string, itemId: string) {
     return this.dispatchAction(orderId, 'toggle-acceptance', { itemId });
   }

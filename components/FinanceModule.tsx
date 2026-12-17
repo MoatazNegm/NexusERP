@@ -8564,6 +8564,12 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                                     ) : (
                                       <span className="text-slate-400 opacity-50 block text-center">{language === 'ar' ? 'لا يوجد' : 'None'}</span>
                                     )}
+                                    {/* R49 (ERP-DELIVERY-OVERRIDE): the part approved under the inventory keeper's delegation is shown as such */}
+                                    {(Number(it.delegatedDispatchQty) || 0) > 0 && (
+                                      <span data-testid="dispatch-delegated" className="block mt-1 text-[9px] font-bold text-violet-700">
+                                        {language === 'ar' ? `منها ${Number(it.delegatedDispatchQty)} بتفويض أمين المخزن` : `${Number(it.delegatedDispatchQty)} delegated to keeper`}
+                                      </span>
+                                    )}
                                   </div>
                                   <div className="col-span-1 text-center font-black text-slate-400 text-xs">{dispatched}</div>
                                   <div className="col-span-3 flex justify-end gap-2 items-center">
