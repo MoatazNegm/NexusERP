@@ -10318,7 +10318,15 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                                 const maxApplicable = Math.min(outstanding, applicableCredit); // order currency (L.E. order: the L.E. credit as before)
                                 setPaymentAmount(maxApplicable.toFixed(2));
                                 setWalletTickSnap({ key: wv.key, foreign: oc.foreign, filled: maxApplicable.toFixed(2), credit: applicableCredit, full: wv.loaded }); // usdwfix, usdwfix2
-                                if (!comment) setComment(language === 'ar' ? `تسوية من رصيد محفظة العميل (${projName || 'دفعة مقدمة'})` : `Settled from customer wallet credit (${projName || 'Advance Prepayment'})`);
+                                // NC2b (ERP-PAYACCT-RCPT): the note names the wallets that give the money (the project wallet first, then the general
+                                // wallet, as the server takes it); before it named only the project even when the general wallet gave all or part
+                                const needLE = applicableCredit > 0 ? (maxApplicable / applicableCredit) * totalCustomerWallet : 0;
+                                const fromProj = isRealProjectName(projName) ? Math.min(Math.max(0, projectWallet), needLE) : 0;
+                                const fromGen = isRealProjectName(projName) && needLE - fromProj > 0.004;
+                                const wName = !isRealProjectName(projName) ? null : fromProj > 0.004 ? (fromGen ? 'both' : 'project') : 'general';
+                                const lblEn = wName === 'both' ? `${projName} + general wallet` : wName === 'general' ? 'general wallet' : (projName || 'Advance Prepayment');
+                                const lblAr = wName === 'both' ? `${projName} + المحفظة العامة` : wName === 'general' ? 'المحفظة العامة' : (projName || 'دفعة مقدمة');
+                                if (!comment) setComment(language === 'ar' ? `تسوية من رصيد محفظة العميل (${lblAr})` : `Settled from customer wallet credit (${lblEn})`);
                               }
                             }}
                             className="w-4 h-4 text-emerald-600 rounded focus:ring-emerald-500"
