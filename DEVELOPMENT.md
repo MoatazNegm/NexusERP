@@ -3106,3 +3106,10 @@ Each change was reproduced twice on a9c1477 (v1.0001346) on a private copy (made
 - **Iteration 1351 result:** B01-B20 clean; FB1344 step 1 intended behaviour; FB1253 step 1 stale sheet text.
 - **Advice only (not changed):** the client matches names without regard to case but the server maps white space only and is case-sensitive; a case-only variant is stored as typed.
 - No new test sheet this round (nothing to upload). Release test: FB4750, FB4700, FB4600, FB4200, FB3710 and the regression runners (see REL1352 notes).
+
+## Release 1353 (v1.0001353: critical fix ERP-ORDERNAME-CASE-VARIANT, merged on v1.0001352)
+
+- **ERP-ORDERNAME-CASE-VARIANT (branch fix-crit3, V-CRIT3 / V-CRIT3b APPROVE):** a customer name typed on an order, contract or call-off in another case or spacing than the stored customer is stored under the stored spelling when the match is unique; when no stored customer matches, the name takes the spelling most existing orders and contracts use (case-insensitive). Old case twins (two stored customers differing only in case) stay apart and are not re-pointed; stock orders ('internal stock') and supplier names are untouched; no fuzzy matching. Effect: one receivable row per customer, payments and wallets are no longer split between case variants.
+- **Known:** orders already stored split under two spellings stay split until their customer name is re-saved.
+- **New test sheet FB4800** (29 steps, sections A-H; runner `scripts/fb4800`, run `bash scripts/fb4800/run.sh <tree> <out> all`; sheet in `test-sheets/FB4800.md` / `.json`).
+- Release test: FB4800, FB4750, FB4700, FB4600, FB4200, FB3710 and the regression runners (see REL1353 notes).
