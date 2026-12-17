@@ -1906,15 +1906,32 @@ const isAdminUser = (req) => {
 // routes have their own admin checks). Before, any signed-in user with a role could rewrite roleMappings and so give himself rights
 // the server gates read (customer and order create). One exception: the first-login bootstrap (App.tsx), which creates the record
 // 'system_settings' while NO settings record exists yet; it needs a caller with at least one role and can never overwrite a record.
+// ERP-MODULES-ANY-ROLE (critical, permissions): the Modules record (which app modules are switched on for everyone) has the same
+// rule as Settings: admin only on every write route (POST /api/v1/modules, PUT /api/v1/modules/:id; no PATCH or DELETE route;
+// restore / full-restore are admin-gated; the sandbox stub and sandbox reset write server-made copies only).
+// First-login bootstrap (App.tsx updateSettings / updateModules while the record does not exist yet): the fixed id only
+// ('system_settings' / 'system_modules'), a caller with at least one role, never over an existing record.
 const SETTINGS_ADMIN_ERROR = 'Admin privileges are required to change the settings.';
 const SETTINGS_ADMIN_ERROR_AR = 'مرفوض: تغيير الإعدادات يتطلب صلاحيات المدير. لم يُحفظ شيء.';
-const settingsWriteRefusal = (req, db, id) => {
-  if (isAdminUser(req)) return null;
-  const list = Array.isArray(db && db.settings) ? db.settings : [];
+const MODULES_ADMIN_ERROR = 'Admin privileges are required to change the modules.';
+const MODULES_ADMIN_ERROR_AR = 'مرفوض: تغيير الوحدات يتطلب صلاحيات المدير. لم يُحفظ شيء.';
+const CONFIG_RECORDS = {
+  settings: { id: 'system_settings', error: SETTINGS_ADMIN_ERROR, errorAr: SETTINGS_ADMIN_ERROR_AR },
+  modules: { id: 'system_modules', error: MODULES_ADMIN_ERROR, errorAr: MODULES_ADMIN_ERROR_AR }
+};
+// col: 'settings' | 'modules'; isPut: PUT /<col>/:id (else POST /<col>). Returns null (go on; req.body may be normalised) or a refusal.
+const configWriteRefusal = (col, req, db, isPut) => {
+  const rec = CONFIG_RECORDS[col];
+  if (!rec) return null;
+  const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : null;
+  const id = isPut ? req.params.id : (body ? body.id : undefined);
+  const list = Array.isArray(db && db[col]) ? db[col] : [];
   const noRecord = !list.some(s => s && typeof s === 'object' && s.id);
+  const firstLogin = noRecord && id === rec.id;
+  if (isAdminUser(req)) return null;
   const hasRole = Array.isArray(req.roles) && req.roles.some(r => typeof r === 'string' && r.trim());
-  if (noRecord && hasRole && id === 'system_settings') return null;
-  return { status: 403, body: { error: SETTINGS_ADMIN_ERROR, errorAr: SETTINGS_ADMIN_ERROR_AR } };
+  if (firstLogin && hasRole) return null;
+  return { status: 403, body: { error: rec.error, errorAr: rec.errorAr } };
 };
 
 
@@ -7812,7 +7829,7 @@ const addToCollection = (col) => (req, res) => {
     if (col === 'customers' && req.body && typeof req.body.name === 'string' && wsPartyName(req.body.name)) req.body.name = customerNameAsStored(db, req.body.name);
     if (col === 'suppliers' && req.body && typeof req.body.name === 'string' && wsPartyName(req.body.name)) req.body.name = wsPartyName(req.body.name); // suppliers are linked by id
     // v1.0001238 (P8): a client ENC: value in a sensitive settings field is dropped (no stored record on create).
-    if (col === 'settings') { const sw = settingsWriteRefusal(req, db, req.body && req.body.id); if (sw) return res.status(sw.status).json(sw.body); } // ERP-SETTINGS-ANY-ROLE (also behind the pre-handler)
+    if (col === 'settings' || col === 'modules') { const sw = configWriteRefusal(col, req, db, false); if (sw) return res.status(sw.status).json(sw.body); } // ERP-SETTINGS-ANY-ROLE (also behind the pre-handler)
     if (col === 'settings') { req.body = prepareSettingsSave(req.body, null); settingsSecretsWrapJson(res); } // ERP-R37-SETTINGSLEAK: no set flags stored, replies redacted
     if (col === 'settings') req.body = stripClientCipher(req.body, null).body;
     // R37: relay settings on create: admin only when they differ, replies masked.
@@ -8204,7 +8221,7 @@ const updateInCollection = (col) => (req, res) => {
     if ((col === 'orders' || col === 'contracts') && index !== -1 && req.body && typeof req.body.customerName === 'string' && req.body.customerName !== db[col][index].customerName) req.body.customerName = orderCustomerNameAsStored(db, req.body.customerName, db[col][index]);
     // v1.0001238 (P8): a client ENC: value in a sensitive settings field keeps the stored secret (dropped on create).
     // ERP-R37-SETTINGSLEAK: a secret sent back blank with its set flag true keeps the stored value; no set flags stored; replies redacted
-    if (col === 'settings') { const sw = settingsWriteRefusal(req, db, req.params.id); if (sw) return res.status(sw.status).json(sw.body); } // ERP-SETTINGS-ANY-ROLE (also behind the pre-handler)
+    if (col === 'settings' || col === 'modules') { const sw = configWriteRefusal(col, req, db, true); if (sw) return res.status(sw.status).json(sw.body); } // ERP-SETTINGS-ANY-ROLE (also behind the pre-handler)
     if (col === 'settings') { req.body = prepareSettingsSave(req.body, index === -1 ? null : db[col][index]); settingsSecretsWrapJson(res); }
     if (col === 'settings') req.body = stripClientCipher(req.body, index === -1 ? null : db[col][index]).body;
     // R37: relay settings: admin only when they differ; blank password keeps the saved one for the same destination only.
@@ -10680,7 +10697,7 @@ const ledgerNameClash = (db, rec, list, before) => {
     return null;
 };
 app.post("/api/v1/settings", (req, res, next) => {
-    { const sw = settingsWriteRefusal(req, getDb(req), req.body && req.body.id); if (sw) return res.status(sw.status).json(sw.body); } // ERP-SETTINGS-ANY-ROLE
+    { const sw = configWriteRefusal('settings', req, getDb(req), false); if (sw) return res.status(sw.status).json(sw.body); } // ERP-SETTINGS-ANY-ROLE
     const b = req.body || {};
     // R36 B3d fix: ledgerAccountsBefore is a hint of the screen for the check below, never stored.
     const before = b.ledgerAccountsBefore;
@@ -10693,7 +10710,7 @@ app.post("/api/v1/settings", (req, res, next) => {
     return next();
 });
 app.put("/api/v1/settings/:id", (req, res, next) => {
-    { const sw = settingsWriteRefusal(req, getDb(req), req.params.id); if (sw) return res.status(sw.status).json(sw.body); } // ERP-SETTINGS-ANY-ROLE
+    { const sw = configWriteRefusal('settings', req, getDb(req), true); if (sw) return res.status(sw.status).json(sw.body); } // ERP-SETTINGS-ANY-ROLE
     const b = req.body || {};
     // R36 B3d fix: ledgerAccountsBefore is a hint of the screen for the check below, never stored.
     const before = b.ledgerAccountsBefore;
@@ -10703,6 +10720,16 @@ app.put("/api/v1/settings/:id", (req, res, next) => {
     const s = db.settings || [];
     const m = ledgerNameClash(db, s.find(x => x && x.id === req.params.id) || s[0], b.ledgerAccounts, before);
     if (m) return res.status(400).json(m.body);
+    return next();
+});
+// ERP-MODULES-ANY-ROLE: the Modules record is admin-only (first-login bootstrap exception, see configWriteRefusal); the collection
+// stores repeat the check as a backstop.
+app.post("/api/v1/modules", (req, res, next) => {
+    const sw = configWriteRefusal('modules', req, getDb(req), false); if (sw) return res.status(sw.status).json(sw.body);
+    return next();
+});
+app.put("/api/v1/modules/:id", (req, res, next) => {
+    const sw = configWriteRefusal('modules', req, getDb(req), true); if (sw) return res.status(sw.status).json(sw.body);
     return next();
 });
 // Treasury & Bank report: per money account opening, in, out, closing and dated movements for a day range (Account Status day rule).
