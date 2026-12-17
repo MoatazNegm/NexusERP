@@ -3120,3 +3120,13 @@ Each change was reproduced twice on a9c1477 (v1.0001346) on a private copy (made
 - **Advice only (non-critical notes, not changed):** group-derived roles do not show the buttons (N1); any role can PUT settings in the gate-off copy (N2, pre-existing); no later upload of a signed note for keeper deliveries (N3); delivery before invoice sets status back on invoicing (N4, pre-existing); FB4974 is weak (N6); "Download delivery note" shown to roles that get 403 (N7); delivery ids `DEL-<ms>` (N8, pre-existing).
 - **New test sheet FB4900** (49 steps, sections A-H and U (screens); runner `scripts/fb4900`, run `bash scripts/fb4900/run.sh <tree> <out> all`; section U needs the built dist; sheet in `test-sheets/FB4900.md` / `.json`).
 - Release test: FB4900, FB4800, FB4750, FB4700, FB4600, FB4200, FB3710 and the regression runners (see REL1354 notes).
+
+## Release 1355 (v1.0001355: critical permission fixes ERP-SETTINGS-ANY-ROLE and ERP-MODULES-ANY-ROLE, merged on v1.0001354)
+
+- **ERP-SETTINGS-ANY-ROLE and ERP-MODULES-ANY-ROLE (branch fix-crit5, V-CRIT5 / V-CRIT6 APPROVE):** saving the Settings record or the Modules record is admin-only on every write route (POST and PUT pre-handlers plus the collection stores, shared `configWriteRefusal`); a non-admin gets 403 with a clear text. Admin (own role or live admin group) still saves.
+- **First-login exception:** only id `system_settings` / `system_modules`, only while no record with an id exists, only for a caller with a role.
+- **N1:** a PUT keeps the path id (a blank or other body id can no longer replace the stored id and lock later saves); a first record created by POST with a blank id gets the fixed id.
+- **N2:** a first-login non-admin stores only the bare record `{ id }`; the system uses its defaults (app INITIAL_CONFIG and server defaults); an admin bootstrap keeps its body.
+- **New test sheet FB5000** (86 checks, sections A-Q; runner `scripts/fb5000`, identity gate ON, run `bash scripts/fb5000/run.sh <tree> <out> all`; sheet in `test-sheets/FB5000.md` / `.json`).
+- **Noted for later (non-critical):** role checks for contract templates and notifications (any signed-in user with a role can write them, like other business collections); FB4900 section U needs the gate-off copy to reach the warehouse screen (test setup, not the app).
+- Release test: FB5000, FB4900 (gate-off copy), FB4800, FB4750, FB4700, FB4600, FB4200, FB3710 and the regression runners (see REL1355 notes).
