@@ -3130,3 +3130,10 @@ Each change was reproduced twice on a9c1477 (v1.0001346) on a private copy (made
 - **New test sheet FB5000** (86 checks, sections A-Q; runner `scripts/fb5000`, identity gate ON, run `bash scripts/fb5000/run.sh <tree> <out> all`; sheet in `test-sheets/FB5000.md` / `.json`).
 - **Noted for later (non-critical):** role checks for contract templates and notifications (any signed-in user with a role can write them, like other business collections); FB4900 section U needs the gate-off copy to reach the warehouse screen (test setup, not the app).
 - Release test: FB5000, FB4900 (gate-off copy), FB4800, FB4750, FB4700, FB4600, FB4200, FB3710 and the regression runners (see REL1355 notes).
+
+## Release 1356 (v1.0001356: round 4 of the non-critical batch NC5, 9 of 9 items, merged on v1.0001355)
+
+- **Items (branch fix-nc5, V-NC5 ACCEPT, 0 of 9 left, 0 critical errors):** group-role keeper buttons in the warehouse screen; attach-delivery-note action (signed note attached later, 500 characters at most, 409 when a note exists); an invoice after delivery keeps the delivered status; the note button follows the server roles; DEL id counter; role checks for contract templates (order-management class roles) and notifications (admin only); AI scan tries the exact spelling first; sign-in pre-check answers 400 for malformed requests (key-login no longer 500); Procurement screen right-to-left in Arabic.
+- **V-NC5 notes (open, non-critical):** a late invoice after delivery cannot be voided (void needs INVOICED: ruling open); group-only Order Management users get 403 on contract-template writes.
+- No new test sheet this round (nothing uploaded); the release test uses the existing runners.
+- Release test: FB5000, FB4900 (gate-off copy), FB4800, FB4750, FB4700, FB4600, FB4200, FB3710 and the regression runners (see REL1356 notes).
