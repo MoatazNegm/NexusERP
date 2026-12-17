@@ -342,8 +342,9 @@ export function createIdentityGate({ findApiKey, readLiveDb, writeLiveDb, now = 
             // G3: no roles, no writes (order create keeps its own wording)
             // ERP-NOROLE-GATE-TEXT: the refusal names the user, in the same words as the server's role gates (NO_ROLE_REFUSAL in server.js),
             // so a signed-in no-role user reads one text whichever check answers first. Without a name the older texts stay.
+            // Order create keeps its own wording (G3; proven by runner fb3510 D4).
             const whoNR = String(username || '').trim();
-            if (whoNR) {
+            if (whoNR && !isOrderCreate(req.method, req.path)) {
                 const enNR = `Refused: your user ${whoNR} has no role assigned, so it may not do this. Ask an admin to assign a role to your user (Settings > Users). Nothing was changed.`;
                 return refuse(res, 403, 'NO_ROLE', enNR, roleRefusalAr(enNR) || NO_ROLE_WRITE_TEXT_AR, false);
             }
