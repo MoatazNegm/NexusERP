@@ -294,7 +294,7 @@ Every state transition and operational mutation uses this endpoint:
 |---|---|---|
 | \`POST\` | \`/api/v1/orders/:id/dispatch-action\` (\`action: 'request-einvoice'\`) | Request tax authority e-invoice clearance. |
 | \`POST\` | \`/api/upload-einvoice\` | Upload official government XML/PDF e-invoice document (\`multipart/form-data\`). |
-| \`POST\` | \`/api/v1/orders/:id/dispatch-action\` (\`action: 'attach-einvoice'\`) | Attach cleared e-invoice document UUID and URL to order (\`{ einvoiceUrl, submissionUuid }\`). |
+| \`POST\` | \`/api/v1/orders/:id/dispatch-action\` (\`action: 'attach-einvoice'\`) | Attach the cleared e-invoice document to the order: \`{ action: 'attach-einvoice', payload: { einvoiceFile } }\` (\`einvoiceFile\` = the path returned by \`/api/upload-einvoice\`; required). |
 
 ---
 
