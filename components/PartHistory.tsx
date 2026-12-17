@@ -207,7 +207,8 @@ export const PartHistory: React.FC<PartHistoryProps> = ({ orders, suppliers }) =
                         orderRef: order.internalOrderNumber || '',
                         // Detail fields
                         customerName: isStockOrder ? (isAr ? 'طلب مخزن' : 'Internal Stock') : (order.customerName || ''),
-                        poNumber: plainText(comp.poNumber),
+                        // NC2b (ERP-APPBUGS): a part released by a cancel (reject-order) keeps its PO number in releasedPoNumber; before, it was gone here
+                        poNumber: plainText(comp.poNumber) || plainText((comp as any).releasedPoNumber),
                         status: plainText(partStatus), // raw-render sweep: every shown field of a part row is stored text (or number) only
                         cancellationReason: plainText(comp.cancellationReason),
                         revertReason: plainText(comp.revertReason),

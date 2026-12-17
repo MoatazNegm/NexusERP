@@ -13300,7 +13300,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                             // reservation is released once by reconcileInventory after the switch
                             comp.status = 'IN_STOCK'; // Or specific status indicating released
                             // v1.0001217: a supplier PO that was delivered keeps its PO number and supplier, so the supplier ledger keeps the delivered value.
-                            if (comp.source !== 'PROCUREMENT' || !((deliveredBeforeCancel[comp.id] || 0) > 0)) { delete comp.poNumber; delete comp.supplierId; delete comp.supplierName; }
+                            if (comp.source !== 'PROCUREMENT' || !((deliveredBeforeCancel[comp.id] || 0) > 0)) { if (comp.poNumber) comp.releasedPoNumber = comp.poNumber; /* NC2b (ERP-APPBUGS): Part History keeps the PO number */ delete comp.poNumber; delete comp.supplierId; delete comp.supplierName; }
                             comp.receivedQty = 0;
                         }
                     });
