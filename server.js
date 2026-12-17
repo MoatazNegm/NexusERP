@@ -7733,23 +7733,31 @@ const orderCustomerNameAsStored = (db, raw, self) => {
     const ci = custs.filter(c => wsPartyName(c.name).toLowerCase() === lc);
     if (ci.length === 1) return ci[0].name;
     const used = usedOrderCustomerNames(db, t, self);
-    if (!used.length || used.includes(t)) return t;
-    return used.includes(raw) ? raw : used[0];
+    if (used.length) return used.includes(t) ? t : (used.includes(raw) ? raw : used[0]);
+    // C3b (M1): no stored customer of that name yet: the name takes the spelling most existing orders / contracts use in any case
+    // (the first one on a tie), the same rule as customerNameAsStored, so orders typed in other cases before the customer exists
+    // share one spelling and all link once the customer is created. Old case twins (ci.length > 1) keep the name as typed.
+    if (!ci.length) { const best = mostUsedSpelling(usedOrderCustomerNamesCi(db, t, self)); if (best !== undefined) return best; }
+    return t;
 };
 // C3 (ERP-ORDERNAME-CASE-VARIANT): a new customer whose existing orders / contracts use the same name in another case takes the
 // spelling most of them use (the first one on a tie), so those orders link to it. A white-space-only match still wins first.
-const usedOrderCustomerNamesCi = (db, t) => [...(db.orders || []), ...(db.contracts || [])]
-    .filter(o => o && typeof o.customerName === 'string' && wsPartyName(o.customerName).toLowerCase() === t.toLowerCase()).map(o => o.customerName);
+const usedOrderCustomerNamesCi = (db, t, self) => [...(db.orders || []), ...(db.contracts || [])]
+    .filter(o => o && o !== self && typeof o.customerName === 'string' && wsPartyName(o.customerName).toLowerCase() === t.toLowerCase()).map(o => o.customerName);
+// the spelling most entries of the list use (the first one on a tie); undefined for an empty list
+function mostUsedSpelling(list) {
+    if (!list.length) return undefined;
+    const n = new Map(); list.forEach(x => n.set(x, (n.get(x) || 0) + 1));
+    let best = list[0]; n.forEach((v, k) => { if (v > n.get(best)) best = k; });
+    return best;
+}
 const customerNameAsStored = (db, raw) => {
     const t = wsPartyName(raw);
     const used = usedOrderCustomerNames(db, t, null);
     if (used.includes(t)) return t;
     if (!used.length) {
-        const ci = usedOrderCustomerNamesCi(db, t);
-        if (!ci.length) return t;
-        const n = new Map(); ci.forEach(x => n.set(x, (n.get(x) || 0) + 1));
-        let best = ci[0]; n.forEach((v, k) => { if (v > n.get(best)) best = k; });
-        return best;
+        const best = mostUsedSpelling(usedOrderCustomerNamesCi(db, t, null));
+        return best === undefined ? t : best;
     }
     return used.includes(raw) ? raw : used[0];
 };
