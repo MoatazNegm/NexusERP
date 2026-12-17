@@ -8519,6 +8519,18 @@ const updateInCollection = (col) => (req, res) => {
     if (col === 'customers' || col === 'suppliers') {
         if (!updated.logs) updated.logs = [];
         updated.logs.push(createAuditLog('Profile updated', undefined, user));
+        // ERP-PARTHIST: a part added to the price list through the supplier profile save gets the same history line as the
+        // add-part route ("Part added to price list: ..."); before, only "Profile updated" was written. Log only, nothing else changes.
+        if (col === 'suppliers' && Array.isArray(updated.priceList)) {
+            const oldParts = Array.isArray(oldItem.priceList) ? oldItem.priceList.filter(x => x && typeof x === 'object') : [];
+            const oldIds = new Set(oldParts.map(x => x.id).filter(x => x !== undefined && x !== null && x !== ''));
+            const oldKeys = new Set(oldParts.map(x => `${String(x.partNumber ?? '')}|${String(x.description ?? '')}`));
+            updated.priceList.forEach(part => {
+                if (!part || typeof part !== 'object') return;
+                const known = (part.id !== undefined && part.id !== null && part.id !== '') ? oldIds.has(part.id) : oldKeys.has(`${String(part.partNumber ?? '')}|${String(part.description ?? '')}`);
+                if (!known) updated.logs.push(createAuditLog(`Part added to price list: ${part.partNumber || part.description}`, undefined, user));
+            });
+        }
 
         if (updated.isHold !== oldItem.isHold) {
             updated.logs.push(createAuditLog(`${updated.isHold ? 'Hold Engaged' : 'Hold Released'}: ${updated.holdReason || 'Manual update'}`, undefined, user));
