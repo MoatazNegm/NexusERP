@@ -12279,6 +12279,47 @@ app.get('/api/v1/finance/operations-log', (req, res) => {
     res.json({ generatedAt: new Date().toISOString(), from: from || null, to: to || null, types, total: rows.length, counts, rows, reviewCustomers: Array.from(oMarks.values()), asoLeftOut: Array.from(asoLeftOut) });
 });
 
+// ERP-CONTRACTS-NOTIF-ROLE (permissions): role checks for the writes of contract templates and notifications, registered before the
+// collection routes. Before, any caller with a role (crm, warehouse, factory ...) could create, change or delete them.
+//  - Contract templates (POST /api/v1/contracts, PUT /api/v1/contracts/:id, DELETE /api/v1/contracts/:id): only the Order Management
+//    screen writes them (New Contract, Delete), so they take the order line write gate (ORDER_LINE_WRITE_DENIED: admin, management,
+//    order management, sales, planning, procurement, sourcing, finance and the roles mapped to Order Management in Settings). A caller with
+//    no stored role gets the no-role text as before. Reads are unchanged.
+//  - Notifications (POST /api/v1/notifications, PUT /api/v1/notifications/:id): the alert journal the server writes itself (alert runs,
+//    order delete); no screen writes it through these routes. An admin only (other roles 403). Reads are unchanged.
+//    Roles of the user's groups count here (as on the screens, and as before this check, so a user whose Order Management role comes
+//    through a group keeps creating contract templates).
+const CONTRACT_WRITE_DENIED = (req, db) => {
+    const d = ORDER_LINE_WRITE_DENIED(req, db);
+    if (!d) return null;
+    const cwRoles = new Set(req.roles || []);
+    const cwName = String(req.headers['x-user'] || '').trim().toLowerCase();
+    const cwFind = (x) => ((x && x.users) || []).find(u => String(u.username || '').trim().toLowerCase() === cwName);
+    const cwLive = readDb(DB_PATH);
+    const cwUser = cwName ? (cwFind(cwLive) || cwFind(db)) : null;
+    const cwGroups = (cwLive.userGroups && cwLive.userGroups.length) ? cwLive.userGroups : ((db && db.userGroups) || []);
+    if (cwUser) cwGroups.forEach(g => { if (g && (cwUser.groupIds || []).includes(g.id)) (g.roles || []).forEach(r => cwRoles.add(r)); });
+    if (cwRoles.size === 0) return d; // no role at all: the no-role text (or the old answer for an unknown caller)
+    const st = ((db && db.settings) || []).find(s => s && s.id === 'system_settings') || ((db && db.settings) || [])[0] || {};
+    const mapped = (st.roleMappings && Array.isArray(st.roleMappings.orders)) ? st.roleMappings.orders : [];
+    if ([...cwRoles].some(r => r === 'admin' || r === 'management' || ORDER_LINE_WRITE_ROLES.includes(r) || mapped.includes(r))) return null;
+    return 'Refused: contract templates are written by the Order Management roles (order management, sales, planning, procurement, sourcing, finance), management or an admin. Nothing was changed.';
+};
+const contractWriteGate = (req, res, next) => {
+    const d = CONTRACT_WRITE_DENIED(req, getDb(req));
+    if (d) return res.status(403).json({ error: d, errorAr: 'مرفوض: قوالب العقود يكتبها أدوار إدارة الأوامر أو الإدارة أو المسؤول؛ لم يتغير شيء.' });
+    return next();
+};
+const notificationWriteGate = (req, res, next) => {
+    if (isAdminUser(req)) return next();
+    if ((req.roles || []).length === 0) { const nr = noRoleRefusal(req, req.roles || []); if (nr) return res.status(403).json({ error: nr }); }
+    return res.status(403).json({ error: 'Refused: notifications are written by the server (alerts) or an admin. Nothing was changed.', errorAr: 'مرفوض: التنبيهات يكتبها الخادم أو المسؤول فقط؛ لم يتغير شيء.' });
+};
+app.post('/api/v1/contracts', contractWriteGate);
+app.put('/api/v1/contracts/:id', contractWriteGate);
+app.delete('/api/v1/contracts/:id', contractWriteGate);
+app.post('/api/v1/notifications', notificationWriteGate);
+app.put('/api/v1/notifications/:id', notificationWriteGate);
 const COLLECTIONS = ['customers', 'orders', 'inventory', 'suppliers', 'procurement', 'userGroups', 'users', 'notifications', 'settings', 'modules', 'ledger', 'contracts'];
 COLLECTIONS.forEach(col => {
     app.get(`/api/v1/${col}`, getCollection(col));
