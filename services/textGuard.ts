@@ -47,7 +47,8 @@ const BUSINESS = ['orders', 'customers', 'suppliers', 'inventory', 'contracts', 
   'ar', 'ap', 'finance', 'procurement', 'supplier-ledger', 'supplier', 'wht-missing'];
 
 // What was stored in each field that was handed over as empty text, per record and row.
-const stored = new Map<string, Map<string, { had: boolean; value: any }>>();
+// `shown` = the text handed to the screens when it is not '' (a stored number is shown as its digits: ERP-1389 / ERP-1394).
+const stored = new Map<string, Map<string, { had: boolean; value: any; shown?: string }>>();
 
 const isRec = (v: any): v is Rec => !!v && typeof v === 'object' && !Array.isArray(v);
 
@@ -60,8 +61,16 @@ const clean = (v: any, shape: Shape | undefined, key: string | null): void => {
     return;
   }
   if (!isRec(v)) return;
-  const kept = new Map<string, { had: boolean; value: any }>();
+  const kept = new Map<string, { had: boolean; value: any; shown?: string }>();
   const blank = (f: string) => {
+    // ERP-1389-NUMBER-DESC / ERP-1394-PROC-NUMBER-DESC: a stored finite number is handed over as its digits (search, Expand All
+    // and the lists show it); on saving, the same digits go back as the stored number, so stored data is not touched.
+    if (typeof v[f] === 'number' && Number.isFinite(v[f])) {
+      const shown = String(v[f]);
+      kept.set(f, { had: true, value: v[f], shown });
+      v[f] = shown;
+      return;
+    }
     kept.set(f, { had: Object.prototype.hasOwnProperty.call(v, f), value: v[f] });
     v[f] = '';
   };
@@ -85,7 +94,7 @@ const putBack = (v: any, shape: Shape, key: string): boolean => {
   if (!isRec(v)) return false;
   let changed = false;
   stored.get(key)?.forEach((was, f) => {
-    if (v[f] !== '') return;
+    if (v[f] !== (was.shown ?? '')) return;
     if (was.had) v[f] = was.value;
     else delete v[f];
     changed = true;
@@ -140,8 +149,8 @@ export const guardComponentEdit = (orderId: string, body: string): string => {
   if (!p || !isRec(p.updates)) return body;
   const was = stored.get(`orders:${orderId}/items:${p.itemId}/components:${p.compId}`);
   let changed = false;
-  was?.forEach((_, f) => {
-    if (p.updates[f] !== '') return;
+  was?.forEach((w, f) => {
+    if (p.updates[f] !== (w.shown ?? '')) return;
     delete p.updates[f];
     changed = true;
   });

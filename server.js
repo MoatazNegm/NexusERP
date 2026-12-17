@@ -1933,7 +1933,8 @@ const ACTION_ROLE_GATES = {
   // for the roles that may cancel the order (the reject-order gate: ORDER_CANCEL_ROLES, plus admin and management); the generic order edit that
   // sets the status LOGGED uses the same gate. The UI hides the rollback buttons for the other roles (shared/orderPermissions.js).
   'rollback-to-logged': { roles: ORDER_CANCEL_ROLES, msg: ROLLBACK_TO_LOGGED_DENIED },
-  'hard-delete-order': { roles: [], msg: 'Unauthorized: Only an admin can hard delete an order', raw: true },
+  // ERP-HARDDEL-REFUSAL-TEXT: the same refusal text for every role (as the admin check in the hard-delete case gives management)
+  'hard-delete-order': { roles: [], msg: 'Refused: only an admin can hard delete an order.', msgAr: 'مرفوض: الحذف النهائي للأمر مسموح للمسؤول (admin) فقط.', raw: true },
   // ERP-CONSUME-NO-ROLEGATE (v1.0001349, permissions + stock): the factory production actions were ungated, so any signed-in role (sales,
   // finance, crm ...) could consume stock into an order or start / register / finish production. Their only screen is Factory Build
   // (components/FactoryModule.tsx, menu role 'factory'), so they take the factory role (admin and management pass as for every gate).
@@ -5184,6 +5185,17 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
     if (!Number.isFinite(Number(order.conversionRate)) || Number(order.conversionRate) <= 0) {
         order.conversionRate = 1;
     }
+    // ERP-RATE-EDIT-NOLOG: a change of an existing order's conversion rate (or currency) writes an order-log line naming the change and
+    // the user (and the reason, when the save sent one as editReason). Log only; the rate itself is stored as before.
+    if (!isNew && oldOrder && typeof oldOrder === 'object') {
+        const oldCur = oldOrder.currency || 'L.E.';
+        const oldRate = (Number.isFinite(Number(oldOrder.conversionRate)) && Number(oldOrder.conversionRate) > 0) ? Number(oldOrder.conversionRate) : 1;
+        const newRate = Number(order.conversionRate);
+        if (oldCur !== order.currency || oldRate !== newRate) {
+            const why = (typeof order.editReason === 'string' && order.editReason.trim()) ? ` Reason: ${order.editReason.trim()}` : '';
+            order.logs.push(createAuditLog(`Conversion rate changed from ${oldRate} (${oldCur}) to ${newRate} (${order.currency}) by ${(typeof user === 'string' && user) || (user && user.username) || 'unknown'}.${why}`, order.status, user));
+        }
+    }
 
     // 2. Handle New Order specific side-effects
     if (isNew) {
@@ -7399,6 +7411,13 @@ const stockPartDueSync = (so, comp, db, user) => {
             so.logs.push(createAuditLog('All internal stock components received into inventory. Stock order auto-fulfilled.', so.status, user || 'System'));
         }
     }
+    // NC2b (ERP-1345-NOTES, status label only): the mirror of the auto-fulfil above. A FULFILLED stock order whose part has units due from
+    // the supplier again (a holder's hard delete or roll back returned in-transit units) reads WAITING_SUPPLIERS again; the receipt of the
+    // due units fulfils it as before. Before: it stayed FULFILLED with 1 unit due (part ORDERED, 2 of 3 received). No money or units move.
+    if (to === 'ORDERED' && so.status === OrderStatus.FULFILLED) {
+        so.status = OrderStatus.WAITING_SUPPLIERS;
+        so.logs.push(createAuditLog(`[AUTO] Stock order reverted from FULFILLED to WAITING_SUPPLIERS: ${due} ${comp.unit || 'pcs'} of "${comp.description || comp.id}" are due from the supplier again.`, so.status, user || 'System'));
+    }
 };
 // the stock orders a write touched: the order itself when it is one, those its stock allocations (lines, kept POs) and its used / held
 // records name (old and new copies of the order)
@@ -7716,7 +7735,7 @@ const addToCollection = (col) => (req, res) => {
         // R38 B11 (row 79): an entry made through the API without a date gets the time it was written (the screens showed "Invalid Date");
         // a date that cannot be read is refused.
         if (req.body.date === undefined || req.body.date === null || String(req.body.date).trim() === '') req.body.date = new Date().toISOString();
-        else if (!ledgerDateTextOk(req.body.date)) return res.status(400).json({ error: `Refused: date "${String(req.body.date)}" is not a date (use YYYY-MM-DD or an ISO time).`, errorAr: `مرفوض: التاريخ "${String(req.body.date)}" ليس تاريخًا صالحًا (استخدم YYYY-MM-DD).` });
+        else if (!ledgerDateTextOk(req.body.date)) return res.status(400).json({ error: `Refused: date "${String(req.body.date)}" is not a date (use YYYY-MM-DD or an ISO time).`, errorAr: `مرفوض: التاريخ "${String(req.body.date)}" ليس تاريخًا صالحًا (استخدم YYYY-MM-DD أو وقتًا بصيغة ISO).` });
     }
     const db = getDb(req);
     if (!db[col]) db[col] = [];
@@ -7765,6 +7784,8 @@ const addToCollection = (col) => (req, res) => {
         if ((db[col] || []).some(x => normName(x.name) === nn)) {
             return res.status(400).json({ error: `Refused: duplicate name already exists ("${String(req.body.name).trim()}")` });
         }
+        // NC2b (ERP-B5-OBS): stored as checked (outer spaces cut, inner runs of spaces made one), as a rename already stores it
+        newItem.name = String(req.body.name).trim().replace(/\s+/g, ' ');
     }
 
     if (col === 'orders' && req.body.orderDate !== undefined && req.body.orderDate !== null && req.body.orderDate !== '' && isNaN(new Date(req.body.orderDate).getTime())) {
@@ -9382,7 +9403,9 @@ const ledgerCreateRefusal = (db, body) => {
     if (typeof b.type !== 'string' || !LEDGER_POST_TYPES.includes(b.type)) return `Refused: the ledger entry type must be one of ${LEDGER_POST_TYPES.join(', ')} (got "${b.type === undefined ? '' : String(b.type)}").`;
     { const okType = typeof b.amount === 'number' || (typeof b.amount === 'string' && b.amount.trim() !== '');
       const amt = okType ? Number(b.amount) : NaN;
-      if (!Number.isFinite(amt) || !(amt > 0)) return `Refused: the amount of a ledger entry must be a number above 0 (got "${b.amount === undefined ? '' : String(b.amount)}"); a correction is a new entry of the other type.`; }
+      if (!Number.isFinite(amt) || !(amt > 0)) return `Refused: the amount of a ledger entry must be a number above 0 (got "${b.amount === undefined ? '' : String(b.amount)}"); a correction is a new entry of the other type.`;
+      // ERP-1347-NONCRIT (1e12 cap): the same limit as the money entry routes (MONEY_AMOUNT_MAX); before, 5e12 was booked here
+      if (amt > 1e12) return `Refused: the amount of a ledger entry is above the limit 1,000,000,000,000 (got "${String(b.amount)}"). Nothing was recorded.`; }
     { const catN = String(b.category || '').trim().replace(/\s+/g, ' ').toLowerCase();
       if (LEDGER_SUPPLIER_CATEGORIES.includes(catN)) return `Refused: the category "${String(b.category).trim()}" is written only by the supplier ${catN === 'supplier payment' ? 'payment' : 'refund'} action (Finance > Supplier Accounts); the generic ledger entry cannot use it.`; }
     if (b.id !== undefined && b.id !== null && b.id !== '') {
@@ -10807,6 +10830,10 @@ const computeFinanceAccounts = (db, opts = {}) => {
         push({ key: `LEDGER:${name}`, group: 'ledger', kind: 'other', configured: (settings.ledgerAccounts || []).includes(name), label: name, labelAr: name, balance: flow + openingSumFor(ledger, `LEDGER:${name}`) });
     });
     const sum = (f) => r2w(accounts.filter(f).reduce((s, a) => s + a.balance, 0));
+    // ERP-RECEIVABLES-SPLIT (judge J27): receivables of orders whose customer name has no customer record (no AR:<id> account) count in
+    // the summary too, as GET /api/v1/ar counts them (by the order's customer name). Before: 0 here and 570 in /ar. Accounts unchanged.
+    const arNoRecord = (ar.byCustomer || []).filter(r => r && r.customerName && !finIsInternalCustomerName(r.customerName)
+        && !(db.customers || []).some(c => c && c.name && c.name === r.customerName)).reduce((s, r) => s + (Number(r.receivable) || 0), 0);
     const summary = {
         cashBank: sum(a => a.key === 'BANK'),
         taxes: sum(a => a.key === 'TAX_VAT' || a.key === 'TAX_WHT'),
@@ -10815,7 +10842,7 @@ const computeFinanceAccounts = (db, opts = {}) => {
         // 'Customer Wallets & Advances'; PO wallets (money paid on a PO minus its supplier cost) sit in AR / open orders there.
         customerWalletsOutsidePOs: sum(a => a.group === 'customer' && ['self', 'project'].includes(a.walletType)),
         poWallets: sum(a => a.group === 'customer' && a.walletType === 'po'),
-        receivables: sum(a => a.walletType === 'ar'),
+        receivables: r2w(sum(a => a.walletType === 'ar') + arNoRecord),
         supplierWallets: sum(a => a.walletType === 'supplier_general'),
         payables: sum(a => a.walletType === 'ap'),
         otherLedger: sum(a => a.group === 'ledger'),
@@ -12851,7 +12878,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
         if (order.status === OrderStatus.REJECTED && action === 'receive-component') {
             throw new Error('Refused: receive-component is not possible on a cancelled (REJECTED) order; its supplier POs keep only what was delivered before the cancel.');
         }
-        { const denied = actionRoleDenied(req, action); if (denied) return res.status(403).json({ error: denied }); }
+        { const denied = actionRoleDenied(req, action); if (denied) { const g = ACTION_ROLE_GATES[action]; return res.status(403).json(g && g.msgAr && denied === g.msg ? { error: denied, errorAr: g.msgAr } : { error: denied }); } }
         // v1.0001338 (ERP-1338-LOCK, permissions): the actions that change an order's lines or parts obey the order lock of the order save
         // (an Order Management / Sales-only caller, order past Technical Review: 403, same text, before any data refusal); before, sales1
         // added, changed and removed parts and changed a line's quantity or type on a locked order (200). Other roles, the editable
@@ -13418,7 +13445,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                             // reservation is released once by reconcileInventory after the switch
                             comp.status = 'IN_STOCK'; // Or specific status indicating released
                             // v1.0001217: a supplier PO that was delivered keeps its PO number and supplier, so the supplier ledger keeps the delivered value.
-                            if (comp.source !== 'PROCUREMENT' || !((deliveredBeforeCancel[comp.id] || 0) > 0)) { delete comp.poNumber; delete comp.supplierId; delete comp.supplierName; }
+                            if (comp.source !== 'PROCUREMENT' || !((deliveredBeforeCancel[comp.id] || 0) > 0)) { if (comp.poNumber) comp.releasedPoNumber = comp.poNumber; /* NC2b (ERP-APPBUGS): Part History keeps the PO number */ delete comp.poNumber; delete comp.supplierId; delete comp.supplierName; }
                             comp.receivedQty = 0;
                         }
                     });
@@ -13901,6 +13928,20 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 // used (no screen sends one), so it can never take an id the line already holds.
                 newComp.id = acNewId;
 
+                // ERP-CX03-HELD (supervisor decision 2026-12-14: keep the one-part limit, refuse clearly): a normal (non-blanket) TRADING line
+                // keeps one part unless the line is split into stock and procurement; the save's single-part cap dropped a second part added
+                // here without a word (200). The same test as that cap, on the line as it would be: refused before anything changes.
+                if (acItem.productionType === 'TRADING' && !order.blanketOrder) {
+                    const acAfter = [...acItem.components, newComp].filter(c => c != null);
+                    const acSplit = acAfter.some(c => c.allocatedFromStockOrderId || c.isExtension || c.splitFromExtensionPo || c.source === 'STOCK' || c.forStock || c.status === 'ORDERED_FOR_STOCK');
+                    if (!acSplit && acAfter.length > 1) {
+                        const acNum = order.internalOrderNumber || order.id;
+                        const e = new Error(`Refused: line ${acItemIdx + 1} of order ${acNum} is a trading line and keeps one part; a second part (${newComp.description || 'new part'}) is not added. For surplus units for stock use a stock order (or take units from stock). Nothing was changed.`);
+                        e.errorAr = `مرفوض: البند ${acItemIdx + 1} في الطلب ${acNum} بند تجاري له مكوّن واحد فقط؛ لم يُضف مكوّن ثانٍ. للكميات الزائدة للمخزون استخدم أمر مخزون (أو خذ وحدات من المخزون). لم يتغير شيء.`;
+                        throw e;
+                    }
+                }
+
                 // Generate component number ONLY if not provided
                 if (!newComp.componentNumber) {
                     // Priority: Supplier Part Number -> Generated ID
@@ -14062,6 +14103,19 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 if (payload.updates && typeof payload.updates === 'object' && !stockCopyHoldsPo(ucComp)) PO_OWNED_FIELDS.forEach(f => { delete payload.updates[f]; });
                 // Round 1329 (ERP-1326-NICE N1): a stored part is marked received only by Receive (no receivedQty / RECEIVED from an update)
                 { const rr = (payload.updates && typeof payload.updates === 'object') ? receiptFieldsRefusal(ucComp, payload.updates) : null; if (rr) { const e = new Error(rr.error); e.errorAr = rr.errorAr; throw e; } }
+                // ERP-1347-NONCRIT: an update that makes a part AWARDED names a known supplier, as the award action does (v1.0001347
+                // ERP-AWARD-NOSUPPLIER); a part on an OUTSOURCING line may stay with no supplier (user ruling 2026-12-14). Nothing changes on refusal.
+                if (payload.updates && typeof payload.updates === 'object' && String(payload.updates.status || '').trim().toUpperCase() === 'AWARDED'
+                    && String(ucComp.status || '').trim().toUpperCase() !== 'AWARDED') {
+                    const supU = Object.prototype.hasOwnProperty.call(payload.updates, 'supplierId') ? payload.updates.supplierId : ucComp.supplierId;
+                    const supUT = (supU === undefined || supU === null) ? '' : String(supU).trim();
+                    const outsU = String(order.items[ucItemIdx].productionType || '').toUpperCase().trim() === 'OUTSOURCING';
+                    if ((!supUT && !outsU) || (supUT && !(db.suppliers || []).some(sp => sp && String(sp.id) === supUT))) {
+                        const e = new Error(supUT ? `Refused: supplier ${supUT.slice(0, 40)} was not found; the part was not changed.` : 'Refused: a part is set AWARDED only with its supplier (supplierId); the part was not changed.');
+                        e.errorAr = supUT ? `مرفوض: المورد ${supUT.slice(0, 40)} غير موجود؛ لم يتغير المكوّن.` : 'مرفوض: لا يُرسى المكوّن (AWARDED) إلا مع تحديد المورد؛ لم يتغير المكوّن.';
+                        throw e;
+                    }
+                }
                 // CX03: raising a stock reservation needs free stock for the extra quantity.
                 if (ucComp.source === 'STOCK' && ucComp.inventoryItemId && payload.updates && Number(payload.updates.quantity) > (Number(ucComp.quantity) || 0)) {
                     const ucInv = (db.inventory || []).find(i => i.id === ucComp.inventoryItemId);
@@ -14219,7 +14273,10 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                         if (targetComponent) {
                             comp.status = 'AWARDED';
                             comp.awardId = awardId;
-                            comp.supplierId = payload.supplierId;
+                            // ERP-1347-NONCRIT: a blank supplier id (outsourcing award with no supplier) is not stored as '' / spaces; a
+                            // named supplier id is stored trimmed (the check above found it by its trimmed text)
+                            { const supIdW = (payload.supplierId === undefined || payload.supplierId === null) ? '' : String(payload.supplierId).trim();
+                              if (supIdW) comp.supplierId = (typeof payload.supplierId === 'string') ? supIdW : payload.supplierId; else delete comp.supplierId; }
                             comp.supplierName = payload.supplierName;
                             comp.unitCost = targetComponent.unitCost || 0;
                             { const tpIn = (targetComponent.taxPercent !== undefined && targetComponent.taxPercent !== null && targetComponent.taxPercent !== '') ? targetComponent.taxPercent : payload.taxPercent; const tpNum = Number(tpIn); comp.taxPercent = (tpIn === undefined || tpIn === null || tpIn === '' || !Number.isFinite(tpNum)) ? 14 : tpNum; } // CX13: a typed 0 percent stays 0
@@ -14423,6 +14480,14 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 }
                 if (!['ORDERED', 'WAITING_CONTRACT_START', 'RUNNING_CONTRACT', 'RECEIVED', 'STOCKED', 'RESERVED'].includes(comp.status)) {
                     throw new Error("Component is not in a PO or received status");
+                }
+                // NC2b (ERP-1339-FINDINGS rest): an own-stock part (source STOCK / RESERVED) with no PO number has no PO to revert; before, it became
+                // AWARDED with no supplier and its stock reservation was dropped. Refused, nothing changed.
+                if (!String(comp.poNumber || '').trim() && (comp.source === 'STOCK' || comp.status === 'RESERVED')) {
+                    const num = order.internalOrderNumber || order.customerReferenceNumber || order.id;
+                    const e = new Error(`Refused: Revert PO to award (revert-po) on order ${num} cannot act on ${comp.description || comp.id} (id ${comp.id}): this part has no PO number (status ${comp.status}), so there is no PO to revert. Nothing was changed.`);
+                    e.errorAr = `مرفوض: لا يمكن إرجاع المكوّن ${comp.id} في الطلب ${num} إلى الترسية: لا يوجد له رقم أمر شراء (الحالة ${comp.status})، فلا يوجد أمر شراء لإرجاعه. لم يتغير شيء.`;
+                    throw e;
                 }
                 const oldStatus = comp.status;
                 const oldPoNumber = comp.poNumber || 'N/A';
@@ -15968,10 +16033,12 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
 
                 let shipDetails = [];
                 for (const sItem of payload.items) {
+                    // ERP-1331-DELIVERY-QTY-TEXT: a numeric text quantity is stored as a number ('01' + 0 gave the text '01')
+                    if (sItem && typeof sItem === 'object' && typeof sItem.qty === 'string' && sItem.qty.trim() !== '' && Number.isFinite(Number(sItem.qty))) sItem.qty = Number(sItem.qty);
                     const oItem = order.items.find(i => i.id === sItem.itemId);
                     if (oItem && sItem.qty > 0) {
-                        const shipped = oItem.shippedQty || 0;
-                        const dispatched = oItem.dispatchedQty || 0;
+                        const shipped = Number(oItem.shippedQty) || 0;
+                        const dispatched = Number(oItem.dispatchedQty) || 0;
 
                         if (sItem.qty > (dispatched - shipped)) {
                             throw new Error(`Cannot ship ${sItem.qty} units of ${oItem.description}. Only ${dispatched - shipped} units are awaiting transit.`);
@@ -16016,11 +16083,18 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 const deliveryId = `DEL-${Date.now()}`;
 
                 let deliveryDetails = [];
+                const deliveredRecItems = [];
                 for (const dItem of payload.items) {
+                    // ERP-1331-DELIVERY-QTY-TEXT: a numeric text quantity (accepted by the check above) is stored as a number
+                    if (typeof dItem.qty === 'string') dItem.qty = Number(dItem.qty);
                     const oItem = order.items.find(i => i.id === dItem.itemId);
                     if (oItem && dItem.qty > 0) {
-                        const delivered = oItem.deliveredQty || 0;
-                        const shipped = oItem.shippedQty || 0;
+                        // ERP-1345-DELIVERY-HISTORY: an older line without an id gets its id now (the same form the order save gives it) and the
+                        // delivery record names that id, so Delivery History still finds the line after the save.
+                        if (!oItem.id) oItem.id = `item_${Date.now()}_${order.items.indexOf(oItem)}_${Math.random().toString(36).substr(2, 5)}`;
+                        deliveredRecItems.push({ ...dItem, itemId: oItem.id });
+                        const delivered = Number(oItem.deliveredQty) || 0;
+                        const shipped = Number(oItem.shippedQty) || 0;
 
                         if (dItem.qty > (shipped - delivered)) {
                             throw new Error(`Cannot deliver ${dItem.qty} units of ${oItem.description}. Only ${shipped - delivered} units are in transit on a truck.`);
@@ -16044,10 +16118,11 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     }
                 }
 
-                order.deliveries.push({
+                // ERP-1345-DELIVERY-HISTORY: the record lists only the lines really delivered (with their line id); no record when no line matched
+                if (deliveredRecItems.length > 0) order.deliveries.push({
                     id: deliveryId,
                     date: new Date().toISOString(),
-                    items: payload.items,
+                    items: deliveredRecItems,
                     podFilePath: payload.podFilePath
                 });
 

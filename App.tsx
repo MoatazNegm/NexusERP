@@ -719,7 +719,8 @@ const App: React.FC = () => {
               <OrderReport config={config} dashboardFilter={dashboardStatusFilter} />
             </div>
 
-            {selectedOrderForModal && <OrderDetailsModal order={selectedOrderForModal} config={config} onClose={() => setSelectedOrderForModal(null)} />}
+            {/* ERP-DASH-MODAL-LANG: inside a LanguageProvider so the details follow the dashboard language (English) instead of the Arabic fallback */}
+            {selectedOrderForModal && <LanguageProvider pageId="dashboard"><OrderDetailsModal order={selectedOrderForModal} config={config} onClose={() => setSelectedOrderForModal(null)} /></LanguageProvider>}
           </div>
         );
       case 'orders': return <OrderManagement config={config} refreshKey={refreshKey} currentUser={currentUser} />;

@@ -33,6 +33,22 @@ import { kindOfValueId } from '../shared/cnp';
 import { CnpEntryEditModal, cnpAccountName } from './CnpEntryEditModal'; // R47 WP3
 import { LedgerEntryModal } from './LedgerEntryModal'; // R47 WP2: the new Ledger > Add entry popup (payer, receiver, CnP lines)
 import { CnpPositionsView } from './CnpPositionsView'; // R47 WP4: Finance > CnP positions
+import { CnpAccountsEditor, cnpCanEdit } from './CnpAccountsEditor';
+// ERP-CNP-SETTINGS-REACH: finance and management reach the CnP accounts editor from Finance > CnP positions (before only in Settings,
+// an admin-only menu). The editor and the server gates are the same as in Settings; only the place it is offered from is new.
+const CnpEditorReachNC: React.FC<{ roles: string[]; isAr: boolean }> = ({ roles, isAr }) => {
+  const [open, setOpen] = useState(false);
+  if (!cnpCanEdit(roles)) return null;
+  return (
+    <div className="mt-6 space-y-4" data-testid="fin-cnp-editor-reach">
+      <button type="button" data-testid="fin-cnp-editor-toggle" onClick={() => setOpen(o => !o)}
+        className="px-4 py-2 rounded-xl text-xs font-bold border border-slate-300 bg-white text-slate-700 hover:bg-slate-50">
+        {open ? (isAr ? 'إخفاء تعديل حسابات التحليل' : 'Hide CnP accounts editor') : (isAr ? 'تعديل حسابات التحليل (CnP)' : 'Edit CnP accounts')}
+      </button>
+      {open && <CnpAccountsEditor roles={roles} />}
+    </div>
+  );
+};
 import { buildMoveAccounts, planMove, MoveAccount } from '../shared/accountMoves'; // R46
 import { printReport, exportReportExcel, ReportMeta, ReportTable, fileStamp, stampOf } from '../utils/reportExport';
 import { computeOperationsLog, filterOperations, opsDay, OPS_TYPES, OPS_TYPE_LABELS, OPS_DIRECTION_LABELS } from '../shared/operationsLog';
@@ -1435,7 +1451,12 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
   const glSorted = glSort.sort('gl', glFiltered, {
     date: (e: any) => asDate(e.date), description: (e: any) => e.description,
     from: (e: any) => cnpOfRowR47.get(String(e.id || ''))?.payer ?? (e.fromAccount || e.category), to: (e: any) => cnpOfRowR47.get(String(e.id || ''))?.receiver ?? e.toAccount,
-    nature: (e: any) => natureLabelR47(cnpOfRowR47.get(String(e.id || ''))?.nature ?? null), cnp: (e: any) => cnpTextR47(String(e.id || '')),
+    nature: (e: any) => natureLabelR47(cnpOfRowR47.get(String(e.id || ''))?.nature ?? null), cnp: (e: any) => {   // ERP-FB248-CNP-SORT: sort on the text the cell shows (line chips + the row's document / derived tags)
+      const id = String(e.id || ''); const c = cnpOfRowR47.get(id);
+      const lineText = c && c.counted && c.lines.length ? cnpTextR47(id) : '';
+      const docText = c && c.counted ? cnpDocTextR48(id) : '';
+      return [lineText, docText === '-' ? '' : docText].filter(Boolean).join('; ') || '-';
+    },
     source: (e: any) => e.source, type: (e: any) => e.type, amount: (e: any) => Number(e.amount), user: (e: any) => e.user,
   });
   // R36 item B: the printed / exported rows are the rows on the screen (filters, search and sort applied) and the totals cards.
@@ -7487,8 +7508,9 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
       ) : activeTab === 'account_status' ? (
         <AccountStatusView refreshKey={refreshKey} companyName={config.settings.companyName} printedBy={currentUser?.username} />
       ) : activeTab === 'cnp' ? (
-        canSeeCnpR47 ? <CnpPositionsView lastMoveById={cnpLastMoveUi1331} refreshKey={refreshKey} companyName={config.settings.companyName} printedBy={currentUser?.username}
-          onOpenLedger={(ledgerId) => { setActiveTab('ledger'); setSearch(ledgerId.startsWith('sp_ledg_') ? `supp_${ledgerId.slice(8)}` : ledgerId); }} /> : null
+        canSeeCnpR47 ? <><CnpPositionsView lastMoveById={cnpLastMoveUi1331} refreshKey={refreshKey} companyName={config.settings.companyName} printedBy={currentUser?.username}
+          onOpenLedger={(ledgerId) => { setActiveTab('ledger'); setSearch(ledgerId.startsWith('sp_ledg_') ? `supp_${ledgerId.slice(8)}` : ledgerId); }} />
+          <CnpEditorReachNC roles={(((currentUser as any)?.roles || []) as string[])} isAr={language === 'ar'} /></> : null
       ) : activeTab === 'treasury_bank' ? (
         <TreasuryBankView onOtherMove={() => setMoveModal({ mode: 'transfer' })} refreshKey={refreshKey} companyName={config.settings.companyName} printedBy={currentUser?.username} roles={(currentUser?.roles || []) as string[]} />
       ) : activeTab !== 'ledger' && activeTab !== 'history' && activeTab !== 'contracts' && activeTab !== 'customer_wallets' && activeTab !== 'blanket_history' && activeTab !== 'stock_orders' ? (
@@ -7625,7 +7647,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                 onClick={() => setOrderMetricFilter(orderMetricFilter === 'wip' ? 'gross_revenue' : 'wip')}
               />
 
-              {/* 5. Committed Supplier AP */}
+              {/* 5. Committed Supplier AP (ERP-CARD-KPI-STOCKORDERS: the description says where stock-order AP is shown) */}
               <OrdersKPICard
                 title={language === 'ar' ? 'مستحقات الموردين (AP)' : 'Committed Supplier AP'}
                 balloonTitle={language === 'ar' ? 'حسابات الموردين الدائنة الملتزم بها' : 'Committed Supplier Accounts Payable'}
@@ -7639,7 +7661,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                 subtext={language === 'ar' ? 'التزامات للموردين' : 'Owed for Sourced Parts'}
                 badge={language === 'ar' ? 'دائنون' : 'Payable'}
                 badgeClass="bg-purple-100 text-purple-700"
-                description={language === 'ar' ? 'حسابات الموردين الدائنة: إجمالي الالتزامات المستحقة أو الملتزم بها للموردين عن المواد والمكونات المشتراة لهذه الأوامر. أجزاء مخزون الشركة وأجزاء التعهيد بلا مورد تكلفة وليست دائنًا للموردين.' : 'Accounts Payable: Total obligations committed or owed to suppliers for materials and components bought for active orders. Parts from own stock and outsourcing parts with no supplier are a cost, not a supplier payable.'}
+                description={language === 'ar' ? 'حسابات الموردين الدائنة: إجمالي الالتزامات المستحقة أو الملتزم بها للموردين عن المواد والمكونات المشتراة لهذه الأوامر. أجزاء مخزون الشركة وأجزاء التعهيد بلا مورد تكلفة وليست دائنًا للموردين. مستحقات الموردين عن أوامر المخزون الداخلية ليست في هذه البطاقة: تظهر في تبويب أوامر المخزون وفي حسابات الموردين (AP) وفي سطر الدائنين في دفتر الأستاذ.' : 'Accounts Payable: Total obligations committed or owed to suppliers for materials and components bought for active orders. Parts from own stock and outsourcing parts with no supplier are a cost, not a supplier payable. Supplier AP of internal stock orders is not in this card: it is in the Stock Orders tab, the Suppliers AP tab and the Ledger AP line.'}
                 formula={language === 'ar' ? 'المعادلة: Σ (إجمالي تكلفة أجزاء الموردين - سدادات الموردين)' : 'Formula: Σ (Gross Cost of Supplier Parts - Supplier Payments)'}
                 alignBalloon="center"
                 isSelected={orderMetricFilter === 'supplier_ap'}
@@ -10296,7 +10318,15 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                                 const maxApplicable = Math.min(outstanding, applicableCredit); // order currency (L.E. order: the L.E. credit as before)
                                 setPaymentAmount(maxApplicable.toFixed(2));
                                 setWalletTickSnap({ key: wv.key, foreign: oc.foreign, filled: maxApplicable.toFixed(2), credit: applicableCredit, full: wv.loaded }); // usdwfix, usdwfix2
-                                if (!comment) setComment(language === 'ar' ? `تسوية من رصيد محفظة العميل (${projName || 'دفعة مقدمة'})` : `Settled from customer wallet credit (${projName || 'Advance Prepayment'})`);
+                                // NC2b (ERP-PAYACCT-RCPT): the note names the wallets that give the money (the project wallet first, then the general
+                                // wallet, as the server takes it); before it named only the project even when the general wallet gave all or part
+                                const needLE = applicableCredit > 0 ? (maxApplicable / applicableCredit) * totalCustomerWallet : 0;
+                                const fromProj = isRealProjectName(projName) ? Math.min(Math.max(0, projectWallet), needLE) : 0;
+                                const fromGen = isRealProjectName(projName) && needLE - fromProj > 0.004;
+                                const wName = !isRealProjectName(projName) ? null : fromProj > 0.004 ? (fromGen ? 'both' : 'project') : 'general';
+                                const lblEn = wName === 'both' ? `${projName} + general wallet` : wName === 'general' ? 'general wallet' : (projName || 'Advance Prepayment');
+                                const lblAr = wName === 'both' ? `${projName} + المحفظة العامة` : wName === 'general' ? 'المحفظة العامة' : (projName || 'دفعة مقدمة');
+                                if (!comment) setComment(language === 'ar' ? `تسوية من رصيد محفظة العميل (${lblAr})` : `Settled from customer wallet credit (${lblEn})`);
                               }
                             }}
                             className="w-4 h-4 text-emerald-600 rounded focus:ring-emerald-500"

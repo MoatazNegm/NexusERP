@@ -374,7 +374,8 @@ export const registerAccountMoveGuards = (app, deps) => {
     const b = isObj(req.body) ? req.body : {};
     const db = getDb(req);
     const amount = Number(b.amount);
-    if (!Number.isFinite(amount) || amount <= 0 || Math.abs(Math.round(amount * 100) - amount * 100) > 1e-6) {
+    // ERP-1347-NONCRIT (1e12 cap): above 1,000,000,000,000 is refused as on the money entry routes (MONEY_AMOUNT_MAX in server.js)
+    if (!Number.isFinite(amount) || amount <= 0 || amount > 1e12 || Math.abs(Math.round(amount * 100) - amount * 100) > 1e-6) {
       return refuse(res, T('Refused: the amount must be a positive L.E. figure with at most two decimals.', 'مرفوض: يجب أن يكون المبلغ رقماً موجباً بالجنيه بحد أقصى منزلتين عشريتين.'));
     }
     const memo = txt(b.memo);
