@@ -7336,6 +7336,13 @@ const stockPartDueSync = (so, comp, db, user) => {
             so.logs.push(createAuditLog('All internal stock components received into inventory. Stock order auto-fulfilled.', so.status, user || 'System'));
         }
     }
+    // NC2b (ERP-1345-NOTES, status label only): the mirror of the auto-fulfil above. A FULFILLED stock order whose part has units due from
+    // the supplier again (a holder's hard delete or roll back returned in-transit units) reads WAITING_SUPPLIERS again; the receipt of the
+    // due units fulfils it as before. Before: it stayed FULFILLED with 1 unit due (part ORDERED, 2 of 3 received). No money or units move.
+    if (to === 'ORDERED' && so.status === OrderStatus.FULFILLED) {
+        so.status = OrderStatus.WAITING_SUPPLIERS;
+        so.logs.push(createAuditLog(`[AUTO] Stock order reverted from FULFILLED to WAITING_SUPPLIERS: ${due} ${comp.unit || 'pcs'} of "${comp.description || comp.id}" are due from the supplier again.`, so.status, user || 'System'));
+    }
 };
 // the stock orders a write touched: the order itself when it is one, those its stock allocations (lines, kept POs) and its used / held
 // records name (old and new copies of the order)
