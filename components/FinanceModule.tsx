@@ -33,6 +33,22 @@ import { kindOfValueId } from '../shared/cnp';
 import { CnpEntryEditModal, cnpAccountName } from './CnpEntryEditModal'; // R47 WP3
 import { LedgerEntryModal } from './LedgerEntryModal'; // R47 WP2: the new Ledger > Add entry popup (payer, receiver, CnP lines)
 import { CnpPositionsView } from './CnpPositionsView'; // R47 WP4: Finance > CnP positions
+import { CnpAccountsEditor, cnpCanEdit } from './CnpAccountsEditor';
+// ERP-CNP-SETTINGS-REACH: finance and management reach the CnP accounts editor from Finance > CnP positions (before only in Settings,
+// an admin-only menu). The editor and the server gates are the same as in Settings; only the place it is offered from is new.
+const CnpEditorReachNC: React.FC<{ roles: string[]; isAr: boolean }> = ({ roles, isAr }) => {
+  const [open, setOpen] = useState(false);
+  if (!cnpCanEdit(roles)) return null;
+  return (
+    <div className="mt-6 space-y-4" data-testid="fin-cnp-editor-reach">
+      <button type="button" data-testid="fin-cnp-editor-toggle" onClick={() => setOpen(o => !o)}
+        className="px-4 py-2 rounded-xl text-xs font-bold border border-slate-300 bg-white text-slate-700 hover:bg-slate-50">
+        {open ? (isAr ? 'إخفاء تعديل حسابات التحليل' : 'Hide CnP accounts editor') : (isAr ? 'تعديل حسابات التحليل (CnP)' : 'Edit CnP accounts')}
+      </button>
+      {open && <CnpAccountsEditor roles={roles} />}
+    </div>
+  );
+};
 import { buildMoveAccounts, planMove, MoveAccount } from '../shared/accountMoves'; // R46
 import { printReport, exportReportExcel, ReportMeta, ReportTable, fileStamp, stampOf } from '../utils/reportExport';
 import { computeOperationsLog, filterOperations, opsDay, OPS_TYPES, OPS_TYPE_LABELS, OPS_DIRECTION_LABELS } from '../shared/operationsLog';
@@ -7492,8 +7508,9 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
       ) : activeTab === 'account_status' ? (
         <AccountStatusView refreshKey={refreshKey} companyName={config.settings.companyName} printedBy={currentUser?.username} />
       ) : activeTab === 'cnp' ? (
-        canSeeCnpR47 ? <CnpPositionsView lastMoveById={cnpLastMoveUi1331} refreshKey={refreshKey} companyName={config.settings.companyName} printedBy={currentUser?.username}
-          onOpenLedger={(ledgerId) => { setActiveTab('ledger'); setSearch(ledgerId.startsWith('sp_ledg_') ? `supp_${ledgerId.slice(8)}` : ledgerId); }} /> : null
+        canSeeCnpR47 ? <><CnpPositionsView lastMoveById={cnpLastMoveUi1331} refreshKey={refreshKey} companyName={config.settings.companyName} printedBy={currentUser?.username}
+          onOpenLedger={(ledgerId) => { setActiveTab('ledger'); setSearch(ledgerId.startsWith('sp_ledg_') ? `supp_${ledgerId.slice(8)}` : ledgerId); }} />
+          <CnpEditorReachNC roles={(((currentUser as any)?.roles || []) as string[])} isAr={language === 'ar'} /></> : null
       ) : activeTab === 'treasury_bank' ? (
         <TreasuryBankView onOtherMove={() => setMoveModal({ mode: 'transfer' })} refreshKey={refreshKey} companyName={config.settings.companyName} printedBy={currentUser?.username} roles={(currentUser?.roles || []) as string[]} />
       ) : activeTab !== 'ledger' && activeTab !== 'history' && activeTab !== 'contracts' && activeTab !== 'customer_wallets' && activeTab !== 'blanket_history' && activeTab !== 'stock_orders' ? (
