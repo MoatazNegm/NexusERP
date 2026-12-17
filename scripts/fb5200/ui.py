@@ -1,4 +1,4 @@
-# FB5100 section U (R50 inventory opening balance, screens): headless Chromium against the private server of launch.sh (made-up data
+# FB5200 section U (R50 inventory opening balance, screens): headless Chromium against the private server of launch.sh (made-up data
 # of seed.mjs, identity gate off in the throwaway copy, so the app is opened as a made-up user put in localStorage, no password).
 # Prints 'PASS FBnnnn name' / 'FAIL FBnnnn name: detail' per check. Env: BASE, OUT_DIR (the data folder is next to it).
 import json, os, sys, urllib.request

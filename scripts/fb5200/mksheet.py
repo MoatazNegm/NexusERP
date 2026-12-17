@@ -1,9 +1,9 @@
-# FB5100 sheet (R50 inventory opening balance + admin switches of the opening tabs): writes FB5100.md and FB5100.json from the check
+# FB5200 sheet (R50 inventory opening balance + admin switches of the opening tabs): writes FB5200.md and FB5200.json from the check
 # names of api.mjs and ui.py (each name: '<step> <what is done>: <success symptom>'). usage: python3 -I mksheet.py <out dir>
 import json, os, re, sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 V = ('Version: the build after v1.0001356 that carries R50 (inventory opening balance): Inventory & Hub > Opening Balance lets the '
-     'inventory keeper (a role the Inventory screen is shown to, Settings roleMappings.inventory, group roles count), management or an '
+     'inventory keeper (a role the Inventory screen is shown to, Settings roleMappings.inventory, group roles count only when the sign-in gate is off; with the gate on only the admin role comes from groups, older behaviour), management or an '
      'admin enter the parts held before starting, part by part: part number, description, cost, price, quantity (GET / POST '
      '/api/v1/inventory/opening-balance, PUT / DELETE /api/v1/inventory/opening-balance/<line id>). A new part number makes an Inventory '
      'row; an existing one (matched without case) gets the quantity added and keeps its own non-zero cost / price. The stock is free stock '
@@ -16,7 +16,7 @@ V = ('Version: the build after v1.0001356 that carries R50 (inventory opening ba
      'add-component {source STOCK, inventoryItemId, status RESERVED} by plan1 (Technical Review).')
 DATA = ('Inventory EX-100 existing bolt 5 on hand cost 10 no price; EX-200 existing nut 0 on hand cost 0; EX-300 reserved washer 4 on hand '
         '2 reserved cost 3; orders ORD-M1, ORD-M2, ORD-M3 (Alpha Trading, TECHNICAL_REVIEW, one manufacturing line each); no switch stored')
-SEC = {'A': 'add a new part', 'B': 'add to an existing part', 'C': 'validation refusals', 'D': 'roles and group roles',
+SEC = {'A': 'add a new part', 'B': 'add to an existing part', 'C': 'validation refusals', 'D': 'roles and group roles (sign-in gate off)',
        'E': 'edit / remove before use, lock after use', 'F': 'opening stock taken by an order', 'G': 'reports, no money effect',
        'H': 'close / reopen by the admin', 'V': 'opening tab switches', 'P': 'persistence after restart', 'U': 'screens'}
 S = []
@@ -32,12 +32,12 @@ S.sort(key=lambda x: (order.index(x[1]), 0))
 out = sys.argv[1]
 js = [{'step_number': str(i + 1), 'description': '[%s section %s (%s), %s] %s%s' % (sid, sec, SEC[sec], code, (V + ' Seed: ' + DATA + '. ') if i == 0 else '', what),
        'success_symptom': sym, 'points': 1, 'record': 'status'} for i, (sid, sec, code, what, sym) in enumerate(S)]
-json.dump(js, open(os.path.join(out, 'FB5100.json'), 'w'), ensure_ascii=False, indent=2)
-md = ['# NexusERP-AI FB5100 R50: inventory opening balance (part by part), lock after use, admin close and the opening tab switches', '',
+json.dump(js, open(os.path.join(out, 'FB5200.json'), 'w'), ensure_ascii=False, indent=2)
+md = ['# NexusERP-AI FB5200 R50: inventory opening balance (part by part), lock after use, admin close and the opening tab switches', '',
       '- **Area / version / common data:** ' + V, '- **Seed:** ' + DATA + '.',
-      '- **Ids:** FB5100-FB5105, FB5110-FB5114, FB5120-FB5125, FB5130-FB5135, FB5140-FB5146, FB5150-FB5154, FB5160-FB5164, FB5170-FB5174, FB5180-FB5186, FB5190-FB5194, FB5195-FB5199 and FB5175-FB5178 (%d steps, one grouped sheet, 11 sections); each section starts from the seed data on its own private copy; within a section the steps run in order.' % len(S),
-      '- **Runner:** scripts/fb5100/run.sh <app tree> <out dir> [A..H,V,P,U|all] (summary only; full detail in <out dir>/full-<section>.log; section P restarts its private server twice; section U needs the built dist/ and the headless browser). Expect %d of %d.' % (len(S), len(S)), '']
+      '- **Ids:** FB5200-FB5205, FB5210-FB5214, FB5220-FB5225, FB5230-FB5235, FB5240-FB5246, FB5250-FB5254, FB5260-FB5264, FB5270-FB5274, FB5280-FB5286, FB5290-FB5294, FB5295-FB5299 and FB5275-FB5278 (%d steps, one grouped sheet, 11 sections); each section starts from the seed data on its own private copy; within a section the steps run in order.' % len(S),
+      '- **Runner:** scripts/fb5200/run.sh <app tree> <out dir> [A..H,V,P,U|all] (summary only; full detail in <out dir>/full-<section>.log; section P restarts its private server twice; section U needs the built dist/ and the headless browser). Expect %d of %d.' % (len(S), len(S)), '']
 for i, (sid, sec, code, what, sym) in enumerate(S):
     md += ['## Step %d (%s, section %s: %s, %s)' % (i + 1, sid, sec, SEC[sec], code), '', '**Description:** ' + what, '', '**Success symptom:** ' + sym, '']
-open(os.path.join(out, 'FB5100.md'), 'w').write('\n'.join(md))
+open(os.path.join(out, 'FB5200.md'), 'w').write('\n'.join(md))
 print(len(S), 'steps')

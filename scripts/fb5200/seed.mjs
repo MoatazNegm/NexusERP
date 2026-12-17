@@ -1,4 +1,4 @@
-// FB5100 (R50 inventory opening balance + opening tab switches) made-up data only. usage: node seed.mjs <db.json>
+// FB5200 (R50 inventory opening balance + opening tab switches) made-up data only. usage: node seed.mjs <db.json>
 // Users (made-up): adm1 admin, inv1 inventory (the keeper), mgr1 management, fin1 finance, sales1 sales, crm1 crm, wh1 warehouse
 // (not an inventory screen role here), plan1 planning (Technical Review), grp1 (no own role, group 'Store team' with role inventory),
 // grpadm (no own role, group 'Admins' with role admin).

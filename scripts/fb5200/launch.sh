@@ -1,5 +1,5 @@
 #!/bin/bash
-# FB5100 launcher (copied from the FB4800 launcher): ONE private test server on made-up data (seed.mjs), then one check script against it.
+# FB5200 launcher (copied from the FB4800 launcher): ONE private test server on made-up data (seed.mjs), then one check script against it.
 # usage: TMPDIR=<folder under /home> NODE=<node> [SEED_VARIANT=stale] launch.sh <app tree> <port> <script.mjs|script.py> [section]
 # It copies <app tree> into a throwaway folder (identity gate line commented out there only), seeds made-up data, starts the server
 # with Turso off, no Dropbox, mail off, loopback only (as root: unshare -m -n, the secret key folders hidden from this server only),
@@ -9,8 +9,8 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 APP=$(cd "${1:?app tree}" && pwd); P=${2:?port}; S=${3:?script}; SEC=${4:-all}; NODE=${NODE:-node}
 [ -n "${TMPDIR:-}" ] && [ -d "$TMPDIR" ] || { echo "set TMPDIR to an existing folder (not the root disk); stop"; exit 2; }
 case "$(df -P "$TMPDIR" | awk 'NR==2{print $6}')" in /) echo "TMPDIR is on the root disk; stop"; exit 2;; esac
-W=$(mktemp -d "$TMPDIR/fb5100-XXXXXX") || exit 2
-case "$W" in /*/fb5100-*) ;; *) echo "no throwaway folder made; stop"; exit 2;; esac
+W=$(mktemp -d "$TMPDIR/fb5200-XXXXXX") || exit 2
+case "$W" in /*/fb5200-*) ;; *) echo "no throwaway folder made; stop"; exit 2;; esac
 mkdir -p "$W/app" "$W/data/uploads" "$W/out"
 XD="--exclude=dist"; [ "${WITH_DIST:-0}" = 1 ] && XD=""
 tar -C "$APP" --exclude=.git --exclude=node_modules $XD --exclude='db.sandbox.*' --exclude=uploads -cf - . | tar -C "$W/app" -xf -
