@@ -169,10 +169,13 @@ if (SEC === 'S1') {
   check('FB4068', 'S1-16 hard delete of the using order ORD-Y2 after its stock order ORD-Z2 was cancelled: the 3 used rods come back to the stock order, PO-Z2-1 stays 228.00 with its 228.00 paid (228/228), the wallet unchanged; the views agree',
     hd.s === 200 && r2((vh.po['PO-Z2-1'] || []).reduce((t2, x) => t2 + x[1], 0)) === 228 && r2((vh.po['PO-Z2-1'] || []).reduce((t2, x) => t2 + x[2], 0)) === 228 && r2(spb2.unallocatedAdvance) === 0 && vh.posGen === vg2.posGen && agree(vh),
     { hd: brief(hd), po: vh.po['PO-Z2-1'], un: spb2.unallocatedAdvance, z2parts, v: short(vh) });
-  // hard delete of the cancelled stock order ORD-Z3 (partly paid 100): the payment made only for it is removed (existing rule)
-  const hz = await act('oz3', 'hard-delete-order', {}); const vz = await views(); const gone = !(await pays()).some(p => p.id === pc.id);
-  check('FB4069', 'S1-17 hard delete of the cancelled stock order ORD-Z3 (its 100.00 payment named only PO-Z3-1): the order and its payment are removed as before (money paid out -100.00), PO-Z3-1 is in no view, the wallet unchanged; the views agree',
-    hz.s === 200 && gone && !vz.po['PO-Z3-1'] && r2(vh.out - vz.out) === 100 && vz.posGen === vh.posGen && agree(vz), { hz: brief(hz), gone, po: vz.po['PO-Z3-1'], v: short(vz) });
+  // hard delete of the cancelled stock order ORD-Z3 (partly paid 100). Changed in v1.0001349 (ERP-1340-R2-NOTES N3, supervisor decision
+  // 2026-12-17): an admin hard delete is refused while the order's delivered (kept) POs carry supplier payments, so the 100.00 stays.
+  // Before v1.0001349: 200, the order and its payment were removed (money paid out -100.00).
+  const hz = await act('oz3', 'hard-delete-order', {}); const vz = await views(); const kept = (await pays()).some(p => p.id === pc.id);
+  const z3there = (((await req('GET', '/api/v1/orders')).j) || []).some(o => o.id === 'oz3');
+  check('FB4069', 'S1-17 hard delete of the cancelled stock order ORD-Z3 (its 100.00 payment named only PO-Z3-1) is refused (400, names PO-Z3-1: 100.00; changed in v1.0001349, before: 200 and the payment erased): the order and its payment stay, PO-Z3-1 and the money paid out unchanged, the wallet unchanged; the views agree',
+    hz.s === 400 && /PO-Z3-1: 100\.00/.test(String(hz.j && hz.j.error)) && kept && z3there && JSON.stringify(vz.po['PO-Z3-1']) === JSON.stringify(vh.po['PO-Z3-1']) && r2(vh.out - vz.out) === 0 && vz.posGen === vh.posGen && agree(vz), { hz: brief(hz), kept, z3there, po: vz.po['PO-Z3-1'], v: short(vz) });
   // payment PO list and Allocate after the cancel: the unpaid kept PO-Z5-1
   const led5 = (((await req('GET', '/api/v1/supplier-ledger/supb', undefined, 'fin1')).j || {}).components || []).filter(c => c.poNumber === 'PO-Z5-1').map(c => r2(c.unallocatedBalance));
   const p5 = await pay(50, 'PO-Z5-1'); const w5 = await pay(200, null);

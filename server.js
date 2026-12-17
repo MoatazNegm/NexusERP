@@ -51,7 +51,7 @@ import { ORDER_CANCEL_ROLES, ROLLBACK_TO_LOGGED_DENIED, rollbackToLoggedStateRef
 import { mergeBackgroundChanges } from './shared/backgroundMerge.js';
 import { AI_PROVIDERS, CLAUDE_MODELS, CLAUDE_MODEL_IDS, DEFAULT_CLAUDE_MODEL, AI_MODEL_NAME_RE, MAX_AI_MODELS, normalizeModelList, effectiveOpenAiModels, isOpenRouterUrl, modelListInputError } from './shared/aiModels.js';
 import { computeStockValue } from './shared/stockValue.js';
-import { ownRowAllocIndex, heldAwayQty, poReleasedQty, settleReleasedRaise, poReleasedRaiseRefusal, isTakenFromStockEntry, partStatusAP, isOlderUsedUpShape, isOlderUsedUpStockPart } from './shared/allocHeld.js'; // ERP-ALLOC-DUPBLOCK: the PO a stock part keeps after allocations
+import { ownRowAllocIndex, heldAwayQty, poReleasedQty, settleReleasedRaise, poReleasedRaiseRefusal, releasedLotAfter, isTakenFromStockEntry, partStatusAP, isOlderUsedUpShape, isOlderUsedUpStockPart } from './shared/allocHeld.js'; // ERP-ALLOC-DUPBLOCK: the PO a stock part keeps after allocations
 import { safeMailError, mailSentWith } from './shared/mailError.js';
 import { computeCashBank, cashBankMovements, legacyVoidOrigin, legacyVoidGroups, isLegacyVoidReversal } from './shared/cashBank.js';
 import { accountMatches } from './shared/accountSearch.js';
@@ -1934,6 +1934,13 @@ const ACTION_ROLE_GATES = {
   // sets the status LOGGED uses the same gate. The UI hides the rollback buttons for the other roles (shared/orderPermissions.js).
   'rollback-to-logged': { roles: ORDER_CANCEL_ROLES, msg: ROLLBACK_TO_LOGGED_DENIED },
   'hard-delete-order': { roles: [], msg: 'Unauthorized: Only an admin can hard delete an order', raw: true },
+  // ERP-CONSUME-NO-ROLEGATE (v1.0001349, permissions + stock): the factory production actions were ungated, so any signed-in role (sales,
+  // finance, crm ...) could consume stock into an order or start / register / finish production. Their only screen is Factory Build
+  // (components/FactoryModule.tsx, menu role 'factory'), so they take the factory role (admin and management pass as for every gate).
+  'consume-factory-component': { roles: ['factory'], msg: 'factory role required (Factory Build)' },
+  'start-production': { roles: ['factory'], msg: 'factory role required (Factory Build)' },
+  'register-manufacturing': { roles: ['factory'], msg: 'factory role required (Factory Build)' },
+  'finish-production': { roles: ['factory'], msg: 'factory role required (Factory Build)' },
 };
 // ERP-LIVE-ROLES-EMPTY (v1.0001328): req.roles is now filled for a signed-in live session too (multi-tenant middleware), so these gates
 // apply to every signed-in user. Empty roles of a known caller = refused with NO_ROLE_REFUSAL (before: let through as "unknown").
@@ -4499,6 +4506,65 @@ const compReservedQty = (order, comp) => {
     }
     return null;
 };
+// ERP-1334-NONCRIT (a) (v1.0001349, stored stock): production released the unused units of a bought PO lot to free stock (register-
+// manufacturing: part quantity down to the consumed units, poReleasedQty up, the stock row's reservation given back). A later raise of that
+// part takes the released units back out of poReleasedQty (settleReleasedRaise, M2), but the stock row kept them as free stock, so the same
+// units were counted on the order AND as free stock (made-up M1: part 4 with 2 unconsumed, stock row 2 on hand / 0 reserved). A part in
+// that state ('Manufactured', or any status the reservation rule compReservedQty does not track) now reserves the units it takes back
+// (2 on hand / 2 reserved), and a lowering gives them back to free stock. Parts the reservation rule tracks already move by their
+// quantity in reconcileInventory and are left alone here. The raise is refused (releasedRaiseStockRefusal) when fewer released units are
+// still free than it takes back.
+const partMapById = (order) => {
+    const m = new Map();
+    ((order && order.items) || []).forEach(it => partListOf(it).forEach(c => { if (isPartObject(c) && c.id !== undefined && c.id !== null && c.id !== '' && !m.has(String(c.id))) m.set(String(c.id), c); }));
+    return m;
+};
+const hasOwnReleased = (c) => isPartObject(c) && Object.prototype.hasOwnProperty.call(c, 'poReleasedQty');
+const releasedTakeBacks = (oldOrder, newOrder) => {
+    const out = [];
+    if (!oldOrder || !newOrder) return out;
+    if (oldOrder.status === OrderStatus.REJECTED || newOrder.status === OrderStatus.REJECTED) return out;
+    const before = partMapById(oldOrder);
+    partMapById(newOrder).forEach((c, id) => {
+        const s = before.get(id);
+        if (!s || !hasOwnReleased(s) || !hasOwnReleased(c) || !c.inventoryItemId || String(s.inventoryItemId || '') !== String(c.inventoryItemId)) return;
+        const d = Number((poReleasedQty(s) - poReleasedQty(c)).toFixed(3));
+        if (!d) return;
+        if (compReservedQty(oldOrder, s) !== null || compReservedQty(newOrder, c) !== null) return; // the reservation rule moves it already
+        out.push({ invId: c.inventoryItemId, d, comp: c });
+    });
+    return out;
+};
+const releasedRaiseStockRefusal = (db, storedOrder, newItems) => {
+    if (!storedOrder || storedOrder.status === OrderStatus.REJECTED) return null;
+    const before = partMapById(storedOrder);
+    const need = new Map(); const parts = [];
+    (Array.isArray(newItems) ? newItems : []).forEach(it => partListOf(it).forEach(c => {
+        if (!isPartObject(c) || c.id === undefined || c.id === null || c.id === '') return;
+        const s = before.get(String(c.id));
+        if (!s || !hasOwnReleased(s) || !s.inventoryItemId || compReservedQty(storedOrder, s) !== null) return;
+        const r = releasedLotAfter(s, c.quantity);
+        if (!r) return;
+        const take = Number((poReleasedQty(s) - r.rel).toFixed(3));
+        if (take <= 0) return;
+        need.set(s.inventoryItemId, (need.get(s.inventoryItemId) || 0) + take); parts.push(s);
+    }));
+    const bad = [];
+    need.forEach((take, invId) => {
+        const inv = (db.inventory || []).find(i => i.id === invId);
+        if (!inv) return;
+        const free = Math.max(0, (Number(inv.quantityInStock) || 0) - (Number(inv.quantityReserved) || 0));
+        if (take > free + 1e-9) bad.push({ inv, take, free, part: parts.find(p => p.inventoryItemId === invId) });
+    });
+    if (!bad.length) return null;
+    const ref = storedOrder.internalOrderNumber || storedOrder.customerReferenceNumber || storedOrder.id;
+    const list = bad.map(b => `${(b.part && b.part.description) || 'part'} (${b.inv.sku || b.inv.id}: takes back ${b.take} released units, only ${b.free} still free)`).join('; ');
+    const listAr = bad.map(b => `${b.inv.sku || b.inv.id} (المطلوب ${b.take}، المتاح ${b.free})`).join('؛ ');
+    return {
+        error: `Refused: order ${ref} would raise a part whose unused PO units production released to free stock, but those units are no longer all free: ${list}. Raise it only by the units still free, or allocate other stock. Nothing was changed.`,
+        errorAr: `مرفوض: الطلب ${ref} سيرفع كمية مكوّن أعاد الإنتاج وحداته غير المستخدمة إلى المخزون الحر، لكن هذه الوحدات لم تعد كلها حرة: ${listAr}. لم يتم تغيير أي شيء.`,
+    };
+};
 const reconcileInventory = (oldOrder, newOrder, db) => {
     keepUsedAllocUnits(oldOrder, newOrder, db); // v1.0001336 (ERP-1336-C1)
     settleLeavingEntries(oldOrder, newOrder, db); // v1.0001343 (ERP-STOCKCANCEL-DELIVERED-ENTRY): money of an in-transit entry that left the order
@@ -4531,6 +4597,15 @@ const reconcileInventory = (oldOrder, newOrder, db) => {
         if (delta !== 0) inventoryUpdates.set(id, delta);
     });
 
+    // ERP-1334-NONCRIT (a): released PO units a raise takes back are reserved again (a lowering gives them back), see releasedTakeBacks
+    let tookBack = false;
+    releasedTakeBacks(oldOrder, newOrder).forEach(({ invId, d }) => {
+        const invItem = (db.inventory || []).find(inv => inv.id === invId);
+        if (!invItem) return;
+        const st = Number(invItem.quantityInStock) || 0, rs = Number(invItem.quantityReserved) || 0;
+        invItem.quantityReserved = Number((d > 0 ? Math.max(rs, Math.min(st, rs + d)) : Math.max(0, rs + d)).toFixed(3));
+        tookBack = true;
+    });
     // Apply updates to db.inventory
     if (inventoryUpdates.size > 0 && db.inventory) {
         inventoryUpdates.forEach((delta, id) => {
@@ -4545,7 +4620,7 @@ const reconcileInventory = (oldOrder, newOrder, db) => {
         });
         return true;
     }
-    return false;
+    return tookBack;
 };
 
 // (Global updateInventoryItem definition removed - moved to dispatch-action scope)
@@ -7355,6 +7430,36 @@ const settleStockParts = (db, ids, user) => {
 // that takes such an entry off its order is already refused by the supplier PO lock (rollback, remove-component, line delete, a save
 // without it). The hard delete is now refused too (400, English and Arabic, nothing changed) while the order holds such an entry with
 // delivered units that the AP still counts (on the lines or kept); an undelivered one is handled as before (its money to the wallet).
+// ERP-1340-R2-NOTES N3 (v1.0001349, money; supervisor decision 2026-12-17, the user accepts the recommendation): an admin hard delete
+// removed the supplier payments allocated to this order's own delivered supplier POs (received units, or POs kept at a cancel), so money
+// paid to a supplier for goods that arrived vanished from the AP, the supplier ledger and the statement. The hard delete is now refused
+// while such payments exist (cancel the order instead: its delivered POs and their payments are kept). Money of in-transit or
+// taken-from-stock entries belongs to the stock PO and moves there on delete as before, so it does not block.
+const PAID_DELIVERED_ST = ['RECEIVED', 'STOCKED', 'IN_STOCK', 'DELIVERED'];
+function paidDeliveredPoDeleteRefusal(order, db) {
+    const delivered = new Map();
+    ((order && order.items) || []).forEach(it => partListOf(it).forEach(c => {
+        if (!isPartObject(c) || !c.poNumber || isTakenFromStockEntry(c) || isInTransitEntry(c) || c.allocatedFromStockOrderId) return;
+        const st = String(c.status || '').toUpperCase();
+        if ((Number(c.receivedQty) || 0) > 0 || isKeptDeliveredPo(c) || (c.source === 'PROCUREMENT' && PAID_DELIVERED_ST.includes(st))) delivered.set(String(c.id), c);
+    }));
+    if (!delivered.size) return null;
+    const byPo = new Map();
+    (db.supplierPayments || []).forEach(sp => (sp.allocations || []).forEach(a => {
+        if (!a || a.orderId !== order.id || a.componentId === undefined || a.componentId === null) return;
+        const c = delivered.get(String(a.componentId));
+        const amt = Number(a.amount) || 0;
+        if (!c || !(amt > 0)) return;
+        byPo.set(c.poNumber, r2w((byPo.get(c.poNumber) || 0) + amt));
+    }));
+    if (!byPo.size) return null;
+    const ref = order.internalOrderNumber || order.customerReferenceNumber || order.id;
+    const list = [...byPo.entries()].map(([po, amt]) => `${po}: ${amt.toFixed(2)}`).join(', ');
+    return {
+        error: `Refused: order ${ref} cannot be hard deleted while supplier payments are recorded on its delivered supplier POs (${list}). A hard delete would erase those payments. Cancel the order instead: its delivered POs and their payments are kept. Nothing was changed.`,
+        errorAr: `مرفوض: لا يمكن الحذف النهائي للطلب ${ref} لوجود مدفوعات للموردين مسجلة على أوامر الشراء المستلمة الخاصة به (${list}). الحذف النهائي سيمحو هذه المدفوعات. قم بإلغاء الطلب بدلاً من ذلك. لم يتم تغيير أي شيء.`,
+    };
+}
 function orphanDeliveredEntryRefusal(order, db) {
     const orders = Array.isArray(db && db.orders) ? db.orders : [];
     const hit = [];
@@ -7863,6 +7968,21 @@ const ORDER_EDIT_LOCKED_REASON = (req, order) => {
     if (!order || ORDER_EDIT_EDITABLE_STATUSES.includes(String(order.status))) return null;
     return 'This order is locked: it has passed Technical Review and can no longer be edited.';
 };
+// ERP-1339-O4 (v1.0001349, permissions + money): writing an order's lines (quantities, prices) had no role gate, so warehouse,
+// inventory, shipment, crm, factory and Gov.EInvoice users could rewrite the lines and prices of any order (FULFILLED included) and so
+// move AR. The only screen that sends lines is the Order Management save; the roles below are the ones whose screens or rollback
+// flows edit orders (order management / sales under the lock above, Technical Review, procurement / sourcing, finance), plus the
+// roles mapped to the Order Management menu in Settings, plus admin / management. A caller with no stored role gets the no-role text.
+const ORDER_LINE_WRITE_ROLES = ['order_management', 'sales', 'planning', 'procurement', 'sourcing', 'finance'];
+const ORDER_LINE_WRITE_DENIED = (req, db) => {
+    const roles = req.roles || [];
+    if (roles.length === 0) return noRoleRefusal(req, roles);
+    if (roles.includes('admin') || roles.includes('management')) return null;
+    const st = ((db && db.settings) || []).find(s => s && s.id === 'system_settings') || ((db && db.settings) || [])[0] || {};
+    const mapped = (st.roleMappings && Array.isArray(st.roleMappings.orders)) ? st.roleMappings.orders : [];
+    if (roles.some(r => ORDER_LINE_WRITE_ROLES.includes(r) || mapped.includes(r))) return null;
+    return 'Refused: your role may not change the lines or prices of an order (Order Management). Nothing was changed.';
+};
 // CREATE-LOCK (supervisor ruling 2026-12-09): the order lock on the generic create (POST /api/v1/orders). The order is judged in the
 // status the create would store: no status, null or "" starts it as LOGGED (editable, no lock); a status that is not an order status gets
 // the create's own 400 further on (no lock here); any other spelling is read as canonicalOrderStatus reads it. A create always writes the
@@ -8004,6 +8124,10 @@ const updateInCollection = (col) => (req, res) => {
     // its 403 here, right after the money permission gate and before the order date, project name, stock-money and customer / PO
     // reference 400s. It reads only the caller's roles, the body's lines key and the stored status; nothing is written before it.
     // The same check further down is left as it was (it no longer fires first).
+    if (col === 'orders' && req.body.items !== undefined) { // ERP-1339-O4: order line gate; a PUT to LOGGED keeps its own rollback refusal first (same text as below)
+        if (req.body.status !== undefined && canonicalOrderStatus(req.body.status) === OrderStatus.LOGGED && String(oldItem.status) !== OrderStatus.LOGGED) { const dL = actionRoleDenied(req, 'rollback-to-logged'); if (dL) return res.status(403).json({ error: dL }); }
+        const lw = ORDER_LINE_WRITE_DENIED(req, db); if (lw) return res.status(403).json({ error: lw });
+    }
     if (col === 'orders' && req.body.items !== undefined && ORDER_EDIT_LOCKED_REASON(req, oldItem)) {
         return res.status(403).json({ error: ORDER_EDIT_LOCKED_REASON(req, oldItem) });
     }
@@ -8099,6 +8223,7 @@ const updateInCollection = (col) => (req, res) => {
         // v1.0001334 round 2 (ERP-MFG-RELEASE-PO-AP-DROP, M2): a released PO lot may come back up by its released units only
         const rrS = poReleasedRaiseRefusal(oldItem, Array.isArray(req.body.items) ? req.body.items : []);
         if (rrS) return res.status(400).json(rrS);
+        { const rsS = releasedRaiseStockRefusal(db, oldItem, Array.isArray(req.body.items) ? req.body.items : []); if (rsS) return res.status(400).json(rsS); } // ERP-1334-NONCRIT (a)
         // v1.0001335 (ERP-P1-LINE-LOWER-STOCK, stored stock): manufactured / used figures are server-owned; no line below its manufactured
         // units, no line with manufactured units dropped, no part below the units production used
         if (Array.isArray(req.body.items)) madeUsedKeepStored(oldItem.items, req.body.items);
@@ -9729,6 +9854,7 @@ app.post('/api/v1/orders/:id/items', (req, res) => {
     if (!order) return res.status(404).json({ error: "Order not found" });
     // v1.0001337 round 2 (validator 1337 V10, lock): add-line obeys the order lock of the order save (an Order Management / Sales-only
     // caller may not add a line to an order past Technical Review: same 403 and text, before any data refusal); other roles unchanged.
+    { const lw = ORDER_LINE_WRITE_DENIED(req, db); if (lw) return res.status(403).json({ error: lw }); } // ERP-1339-O4: line routes take the order-line role gate
     { const lk = ORDER_EDIT_LOCKED_REASON(req, order); if (lk) return res.status(403).json({ error: lk }); }
 
     { const rootN = closedRootOfCallOff(order, db.orders || []); if (rootN) return res.status(400).json({ error: `Refused: order ${order.internalOrderNumber} is a call-off of the closed blanket contract ${rootN.internalOrderNumber}; the closed settlement is final - no line can be added.` }); }
@@ -9796,6 +9922,7 @@ app.put('/api/v1/orders/:id/items/:itemId', (req, res) => {
     // v1.0001338 (ERP-1338-LOCK, permissions): the line edit obeys the order lock of the order save and add-line (an Order Management /
     // Sales-only caller may not change a line of an order past Technical Review: same 403 and text, before any data refusal); before,
     // sales1 changed a line of an IN_PRODUCT_HUB order (200). Other roles and the editable statuses are unchanged.
+    { const lw = ORDER_LINE_WRITE_DENIED(req, db); if (lw) return res.status(403).json({ error: lw }); } // ERP-1339-O4: line routes take the order-line role gate
     { const lk = ORDER_EDIT_LOCKED_REASON(req, order); if (lk) return res.status(403).json({ error: lk }); }
 
     order.items = order.items || [];
@@ -9849,6 +9976,7 @@ app.put('/api/v1/orders/:id/items/:itemId', (req, res) => {
       const sdL = stockDupPartRefusal(order, nextItems, isStockOrder(order)); if (sdL) return res.status(400).json(sdL); // Round 1325 (ERP-STOCK-DUPPART-ALLOC)
       const trL = poPartTermsRefusal(order, nextItems, db.orders || []); if (trL) return res.status(400).json(trL); // v1.0001320 (ERP-UPDATECOMP-COSTQTY)
       const rrL = poReleasedRaiseRefusal(order, nextItems); if (rrL) return res.status(400).json(rrL); // v1.0001334 round 2 (M2): a released PO lot comes back up by its released units only
+      { const rsL = releasedRaiseStockRefusal(db, order, nextItems); if (rsL) return res.status(400).json(rsL); } // ERP-1334-NONCRIT (a)
       const ubL = usedLowerRefusal(order, nextItems.map((it, k) => (k === itemIdx ? { ...it, id: oldItem.id } : it))); if (ubL) return res.status(400).json(ubL); // v1.0001335 (ERP-P1-LINE-LOWER-STOCK)
       const alL = allocPartClientRefusal(order, nextItems, db.orders || []); if (alL) return res.status(400).json(alL); // v1.0001320 (ERP-ALLOC-RAISE-DRAIN, ERP-ALLOC-PART-REAWARD)
       const miL = tradingMirrorPoRefusal(order, nextItems, db.orders || []); if (miL) return res.status(400).json(miL); } // v1.0001320 round 2 (ERP-UPDATECOMP-COSTQTY (a))
@@ -9882,6 +10010,7 @@ app.delete('/api/v1/orders/:id/items/:itemId', (req, res) => {
     const order = (db.orders || []).find(o => o.id === req.params.id);
     if (!order) return res.status(404).json({ error: "Order not found" });
     // v1.0001338 (ERP-1338-LOCK, permissions): the line delete obeys the order lock too (same roles, statuses, 403 and text)
+    { const lw = ORDER_LINE_WRITE_DENIED(req, db); if (lw) return res.status(403).json({ error: lw }); } // ERP-1339-O4: line routes take the order-line role gate
     { const lk = ORDER_EDIT_LOCKED_REASON(req, order); if (lk) return res.status(403).json({ error: lk }); }
 
     order.items = order.items || [];
@@ -13128,6 +13257,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 // v1.0001344 (F2, money): refused before any change while this order holds supplier-delivered units of an in-transit entry
                 // whose stock order no longer exists (it was hard deleted): this order is then the only record of that delivered debt
                 { const orphanR = orphanDeliveredEntryRefusal(order, db); if (orphanR) return res.status(400).json(orphanR); }
+                { const paidR = paidDeliveredPoDeleteRefusal(order, db); if (paidR) return res.status(400).json(paidR); } // ERP-1340-R2-NOTES N3
                 // 1. Revert Inventory
                 // v1.0001345 (O1, stored stock): a part of this order that reserves a stock row (the reconcile rule, compReservedQty) gives
                 // that reservation back here as well. Before, only a taken-from-stock part (source STOCK) gave it back: an in-transit entry
@@ -13935,6 +14065,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     const ucItems = order.items.map(it => (it && Array.isArray(it.components) && it.components.includes(ucComp) ? { ...it, components: it.components.map(c => (c === ucComp ? ucNext : c)) } : it));
                     const trU = poPartTermsRefusal(order, ucItems, db.orders || []); if (trU) return res.status(400).json(trU);
                     const rrU = poReleasedRaiseRefusal(order, ucItems); if (rrU) return res.status(400).json(rrU); // v1.0001334 round 2 (M2): released PO units only
+                    { const rsU = releasedRaiseStockRefusal(db, order, ucItems); if (rsU) return res.status(400).json(rsU); } // ERP-1334-NONCRIT (a)
                     const ubU = usedLowerRefusal(order, ucItems); if (ubU) return res.status(400).json(ubU); // v1.0001335 (ERP-P1-LINE-LOWER-STOCK): not below the used units
                     // v1.0001320 (ERP-ALLOC-RAISE-DRAIN, ERP-ALLOC-PART-REAWARD): a stock-allocation part keeps status / PO / source; a raise only by what the stock part holds
                     const alU = allocPartClientRefusal(order, ucItems, db.orders || []); if (alU) return res.status(400).json(alU); }
@@ -15975,13 +16106,13 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 // R34 round 12 (validator 11, defect 2): the call-offs by the shared link rule, the same as every guard and the
                 // realized-sale test (a call-off linked by the contract's customer reference, or with stray spaces, is settled too).
                 const calls = callOffsOfBlanket(order, db.orders || []);
+                // ERP-T73-ROUNDING (v1.0001349, money): the delivered gross is the sum of each call-off's AR commitment
+                // (orderCommitmentGross, the whole call-off rounded once), the figure AR shows. Before, each line's net and VAT were rounded
+                // first (5 x 2.449 at 14%: 13.97 against AR 13.96; two lines 1 x 1.004: 2.28 against AR 2.29), so a call-off paid in full
+                // was closed with a phantom 0.01 under- or overpayment (the overpayment went to the customer general wallet and the ledger).
                 let deliveredGross = 0;
-                calls.forEach(o => (o.items || []).forEach(it => {
-                    const r2c = x => Math.round((x + Number.EPSILON) * 100) / 100;
-                    const lineNet = r2c((getItemEffectiveQty(it) || 0) * (it.pricePerUnit || 0));
-                    deliveredGross += lineNet + r2c(lineNet * (it.taxPercent || 0) / 100);
-                }));
-                deliveredGross = Math.round(deliveredGross * 100) / 100;
+                calls.forEach(o => { deliveredGross += orderCommitmentGross(o); });
+                deliveredGross = r2w(deliveredGross);
                 const paidAll = [order, ...calls].reduce((t, o) => t + (o.payments || []).reduce((s, p) => s + (Number(p.amount) || 0), 0), 0);
                 const roundedPaid = Math.round(paidAll * 100) / 100;
                 // R27: closing is a finance decision. Whether the customer paid more or less than the delivered gross value,
@@ -15992,14 +16123,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 // rate: 200 USD paid, 114 USD called off at rate 50 -> 86 USD = 4,300.00 L.E. (not 86 L.E.).
                 const paidAllLE = r2w([order, ...calls].reduce((t, o) => t + orderPaymentsLE(o), 0));
                 let deliveredGrossLE = 0;
-                calls.forEach(o => {
-                    const fxC = orderFx(o);
-                    (o.items || []).forEach(it => {
-                        const r2c = x => Math.round((x + Number.EPSILON) * 100) / 100;
-                        const lineNet = r2c((getItemEffectiveQty(it) || 0) * (it.pricePerUnit || 0));
-                        deliveredGrossLE += (lineNet + r2c(lineNet * (it.taxPercent || 0) / 100)) * fxC;
-                    });
-                });
+                calls.forEach(o => { deliveredGrossLE += orderCommitmentGross(o) * orderFx(o); }); // ERP-T73-ROUNDING: same figure x its rate
                 deliveredGrossLE = r2w(deliveredGrossLE);
                 const diffLE = r2w(paidAllLE - deliveredGrossLE);
                 const fxClose = orderFx(order);

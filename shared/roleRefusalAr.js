@@ -20,6 +20,9 @@ const EXACT = new Map([
     ['refused: wrong role: supplier refunds are finance', 'مرفوض: دور غير مناسب: مرتجعات الموردين من صلاحية المالية (finance) أو الإدارة أو المسؤول فقط.'],
     ['Only management can release a margin block', 'فك حجز الهامش السالب من صلاحية الإدارة (management) أو المسؤول فقط.'],
     ['This order is locked: it has passed Technical Review and can no longer be edited.', 'هذا الأمر مقفل: اجتاز المراجعة الفنية ولم يعد من الممكن تعديله.'],
+    // v1.0001349 (ERP-CONSUME-NO-ROLEGATE, ERP-1339-O4)
+    ['refused: factory role required (Factory Build)', 'مرفوض: يلزم دور المصنع (factory) - شاشة التصنيع.'],
+    ['Refused: your role may not change the lines or prices of an order (Order Management). Nothing was changed.', 'مرفوض: دورك لا يسمح بتغيير بنود الأمر أو أسعارها (إدارة الطلبات). لم يتغير شيء.'],
     ['refused: wrong role: merging customers is for crm / finance / management / admin', 'مرفوض: دور غير مناسب: دمج العملاء من صلاحية علاقات العملاء أو المالية أو الإدارة أو المسؤول فقط.'],
 ]);
 

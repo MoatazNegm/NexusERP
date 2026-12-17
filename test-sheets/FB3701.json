@@ -2074,7 +2074,7 @@
   {
     "step_number": "297",
     "description": "[FB4069 section S: S1-17 hard delete of the cancelled stock order] hard-delete-order ORD-Z3 (its 100.00 payment named only PO-Z3-1).",
-    "success_symptom": "200; the order and its payment removed as before (money paid out -100.00); PO-Z3-1 in no view; wallet unchanged; the views agree.",
+    "success_symptom": "400 'Refused: order ORD-Z3 cannot be hard deleted while supplier payments are recorded on its delivered supplier POs (PO-Z3-1: 100.00) ...' with an Arabic text; the order and its 100.00 payment stay; PO-Z3-1 and the money paid out unchanged; wallet unchanged; the views agree. Changed in the next release (v1.0001349, ERP-1340-R2-NOTES N3: an admin hard delete is refused while the order's delivered POs carry supplier payments); before: 200, the order and its payment removed (money paid out -100.00).",
     "points": 1,
     "record": "status"
   },
