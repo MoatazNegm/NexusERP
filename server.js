@@ -16001,13 +16001,13 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 // R34 round 12 (validator 11, defect 2): the call-offs by the shared link rule, the same as every guard and the
                 // realized-sale test (a call-off linked by the contract's customer reference, or with stray spaces, is settled too).
                 const calls = callOffsOfBlanket(order, db.orders || []);
+                // ERP-T73-ROUNDING (v1.0001349, money): the delivered gross is the sum of each call-off's AR commitment
+                // (orderCommitmentGross, the whole call-off rounded once), the figure AR shows. Before, each line's net and VAT were rounded
+                // first (5 x 2.449 at 14%: 13.97 against AR 13.96; two lines 1 x 1.004: 2.28 against AR 2.29), so a call-off paid in full
+                // was closed with a phantom 0.01 under- or overpayment (the overpayment went to the customer general wallet and the ledger).
                 let deliveredGross = 0;
-                calls.forEach(o => (o.items || []).forEach(it => {
-                    const r2c = x => Math.round((x + Number.EPSILON) * 100) / 100;
-                    const lineNet = r2c((getItemEffectiveQty(it) || 0) * (it.pricePerUnit || 0));
-                    deliveredGross += lineNet + r2c(lineNet * (it.taxPercent || 0) / 100);
-                }));
-                deliveredGross = Math.round(deliveredGross * 100) / 100;
+                calls.forEach(o => { deliveredGross += orderCommitmentGross(o); });
+                deliveredGross = r2w(deliveredGross);
                 const paidAll = [order, ...calls].reduce((t, o) => t + (o.payments || []).reduce((s, p) => s + (Number(p.amount) || 0), 0), 0);
                 const roundedPaid = Math.round(paidAll * 100) / 100;
                 // R27: closing is a finance decision. Whether the customer paid more or less than the delivered gross value,
@@ -16018,14 +16018,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 // rate: 200 USD paid, 114 USD called off at rate 50 -> 86 USD = 4,300.00 L.E. (not 86 L.E.).
                 const paidAllLE = r2w([order, ...calls].reduce((t, o) => t + orderPaymentsLE(o), 0));
                 let deliveredGrossLE = 0;
-                calls.forEach(o => {
-                    const fxC = orderFx(o);
-                    (o.items || []).forEach(it => {
-                        const r2c = x => Math.round((x + Number.EPSILON) * 100) / 100;
-                        const lineNet = r2c((getItemEffectiveQty(it) || 0) * (it.pricePerUnit || 0));
-                        deliveredGrossLE += (lineNet + r2c(lineNet * (it.taxPercent || 0) / 100)) * fxC;
-                    });
-                });
+                calls.forEach(o => { deliveredGrossLE += orderCommitmentGross(o) * orderFx(o); }); // ERP-T73-ROUNDING: same figure x its rate
                 deliveredGrossLE = r2w(deliveredGrossLE);
                 const diffLE = r2w(paidAllLE - deliveredGrossLE);
                 const fxClose = orderFx(order);
