@@ -16717,6 +16717,40 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 break;
             }
 
+            case 'attach-delivery-note': {
+                // ERP-R49-NONCRIT N3: the signed delivery note (proof of delivery) filed later for a delivery record that has none yet (a
+                // keeper delivery under the finance delegation is recorded without it: the keeper prints the note for the customer to
+                // sign). Optional; only adds the file reference to that record and one log line: no quantity, stock, money or status
+                // changes. Allowed for the roles that confirm deliveries: an admin or management, an inventory role (Settings
+                // roleMappings.inventory, default ['inventory']) or a Shipment role (roleMappings.shipment, default ['shipment']); roles of
+                // the user's groups count. A record that already holds a signed note is not overwritten.
+                {
+                    const anRoles = new Set(finRolesOf(req));
+                    const anName = String(req.headers['x-user'] || '').trim().toLowerCase();
+                    const anFind = (d) => ((d && d.users) || []).find(u => String(u.username || '').toLowerCase() === anName);
+                    const anLive = readDb(DB_PATH);
+                    const anUser = anName ? (anFind(anLive) || anFind(db)) : null;
+                    const anGroups = (anLive.userGroups && anLive.userGroups.length) ? anLive.userGroups : (db.userGroups || []);
+                    if (anUser) anGroups.forEach(g => { if ((anUser.groupIds || []).includes(g.id)) (g.roles || []).forEach(r => anRoles.add(r)); });
+                    const anMap = (resolveSettings(db, isSandbox(req)) || {}).roleMappings || {};
+                    const anShip = Array.isArray(anMap.shipment) && anMap.shipment.length ? anMap.shipment : ['shipment'];
+                    const anOk = isAdminUser(req) || anRoles.has('management') || !r49InventoryRoleRefusal(req, db) || anShip.some(r => anRoles.has(r));
+                    if (!anOk) { const e = new Error(`Refused: the signed delivery note is filed by the inventory roles, the Shipment roles (${anShip.join(', ')}), management or an admin; nothing was changed.`); e.errorAr = 'مرفوض: إذن التسليم الموقّع يرفعه أدوار المخزون أو الشحن أو الإدارة أو المسؤول؛ لم يتغير شيء.'; e.httpStatus = 403; throw e; }
+                }
+                const anP = (payload && typeof payload === 'object' && !Array.isArray(payload)) ? payload : {};
+                const anPod = typeof anP.podFilePath === 'string' ? anP.podFilePath.trim() : '';
+                if (!anPod || anPod.length > 500) { const e = new Error('Refused: the signed delivery note file (uploaded file path, up to 500 characters) is required; nothing was changed.'); e.errorAr = 'مرفوض: ملف إذن التسليم الموقّع مطلوب؛ لم يتغير شيء.'; throw e; }
+                const anDid = (typeof anP.deliveryId === 'string' || typeof anP.deliveryId === 'number') ? String(anP.deliveryId) : '';
+                const anRec = anDid ? (Array.isArray(order.deliveries) ? order.deliveries : []).find(d => d && typeof d === 'object' && !Array.isArray(d) && String(d.id) === anDid) : null;
+                if (!anRec) { const e = new Error('Refused: the delivery was not found on this order; nothing was changed.'); e.errorAr = 'مرفوض: التسليم غير موجود في هذا الأمر؛ لم يتغير شيء.'; e.httpStatus = 404; throw e; }
+                if (typeof anRec.podFilePath === 'string' && anRec.podFilePath.trim() !== '') { const e = new Error(`Refused: delivery ${anDid} already has a signed delivery note; nothing was changed.`); e.errorAr = `مرفوض: التسليم ${anDid} له إذن تسليم موقّع بالفعل؛ لم يتغير شيء.`; e.httpStatus = 409; throw e; }
+                anRec.podFilePath = anPod;
+                anRec.podAttachedBy = String(user);
+                anRec.podAttachedAt = new Date().toISOString();
+                order.logs.push(createAuditLog(`Signed delivery note filed for delivery ${anDid}: ${anPod}`, order.status, user));
+                break;
+            }
+
             case 'void-action':
                 // Generic audit logging without status change
                 if (payload.message) {
