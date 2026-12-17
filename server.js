@@ -13780,6 +13780,20 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 // used (no screen sends one), so it can never take an id the line already holds.
                 newComp.id = acNewId;
 
+                // ERP-CX03-HELD (supervisor decision 2026-12-14: keep the one-part limit, refuse clearly): a normal (non-blanket) TRADING line
+                // keeps one part unless the line is split into stock and procurement; the save's single-part cap dropped a second part added
+                // here without a word (200). The same test as that cap, on the line as it would be: refused before anything changes.
+                if (acItem.productionType === 'TRADING' && !order.blanketOrder) {
+                    const acAfter = [...acItem.components, newComp].filter(c => c != null);
+                    const acSplit = acAfter.some(c => c.allocatedFromStockOrderId || c.isExtension || c.splitFromExtensionPo || c.source === 'STOCK' || c.forStock || c.status === 'ORDERED_FOR_STOCK');
+                    if (!acSplit && acAfter.length > 1) {
+                        const acNum = order.internalOrderNumber || order.id;
+                        const e = new Error(`Refused: line ${acItemIdx + 1} of order ${acNum} is a trading line and keeps one part; a second part (${newComp.description || 'new part'}) is not added. For surplus units for stock use a stock order (or take units from stock). Nothing was changed.`);
+                        e.errorAr = `مرفوض: البند ${acItemIdx + 1} في الطلب ${acNum} بند تجاري له مكوّن واحد فقط؛ لم يُضف مكوّن ثانٍ. للكميات الزائدة للمخزون استخدم أمر مخزون (أو خذ وحدات من المخزون). لم يتغير شيء.`;
+                        throw e;
+                    }
+                }
+
                 // Generate component number ONLY if not provided
                 if (!newComp.componentNumber) {
                     // Priority: Supplier Part Number -> Generated ID
