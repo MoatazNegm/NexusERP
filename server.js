@@ -12532,6 +12532,118 @@ app.delete('/api/v1/sandbox/:owner/members/:username', (req, res) => {
   res.json({ success: true });
 });
 
+// R49 (ERP-DELIVERY-OVERRIDE, user request 2026-12-17, for one customer; switched off in Settings for the others): two added
+// dispatch actions for the inventory keeper. Nothing of the normal path changes (finance approval, release, shipment, delivery
+// confirmation with the signed note): these actions RUN those same steps (the existing switch cases) one after the other in one
+// request, so the stock movement, statuses, delivered quantities and the customer figures are exactly what the normal steps give.
+// - keeper-deliver { items: [{ itemId, qty }], requestId }: goods already at the hub for the order are delivered to the customer;
+//   the part of the quantity finance has not approved yet is approved under the keeper's delegation (marked delegatedDispatchQty).
+// - keeper-receive-deliver { itemId, compId, qty, requestId }: the supplier ships straight to the customer: the keeper's receipt
+//   (receive-component) and the delivery of the same quantity, in one step.
+// All or nothing: the database is read fresh for every request and written only after every step passed, so when any step is
+// refused (a role, a quantity) nothing at all is stored (no half receipt). A repeated requestId is refused (409).
+const R49_ACTIONS = ['keeper-deliver', 'keeper-receive-deliver'];
+const R49_NOTE = 'Delivered under inventory-keeper delegation (finance approval waived)';
+const R49_NOTE_AR = 'تم التسليم بتفويض أمين المخزن (تم التنازل عن اعتماد المالية)';
+const R49_POD_TEXT = 'delivery note issued by the inventory keeper (to be signed by the customer)';
+const R49_BLOCKED_STATUSES = ['LOGGED', 'REJECTED', 'TECHNICAL_REVIEW', 'NEGATIVE_MARGIN', 'IN_HOLD'];
+const r49Enabled = (db, req) => ((resolveSettings(db, isSandbox(req)) || {}).inventoryDeliveryOverrideEnabled !== false); // on by default
+// the hub release gate (release-delivery): an admin, or a role the Inventory & Hub screen is shown to (roles of the user's groups count)
+const r49InventoryRoleRefusal = (req, db) => {
+    const relRoles = new Set(finRolesOf(req));
+    const relName = String(req.headers['x-user'] || '').trim().toLowerCase();
+    const relFind = (d) => ((d && d.users) || []).find(u => String(u.username || '').toLowerCase() === relName);
+    const relLive = readDb(DB_PATH);
+    const relUser = relName ? (relFind(relLive) || relFind(db)) : null;
+    const relGroups = (relLive.userGroups && relLive.userGroups.length) ? relLive.userGroups : (db.userGroups || []);
+    if (relUser) relGroups.forEach(g => { if ((relUser.groupIds || []).includes(g.id)) (g.roles || []).forEach(r => relRoles.add(r)); });
+    const relMap = ((resolveSettings(db, isSandbox(req)) || {}).roleMappings || {}).inventory;
+    const relAllowed = Array.isArray(relMap) && relMap.length ? relMap : ['inventory'];
+    if (isAdminUser(req) || relAllowed.some(r => relRoles.has(r))) return null;
+    return { error: `Refused: delivering to the customer under the finance delegation is done by the inventory roles (${relAllowed.join(', ')}) or an admin.`, errorAr: `مرفوض: التسليم للعميل بتفويض المالية يتم بأدوار المخزون (${relAllowed.join(', ')}) أو المسؤول فقط.` };
+};
+// returns { refuse: { status, body } } or { steps, lines, rid, delCountBefore }
+const r49Prepare = (req, db, order, action, payload) => {
+    const no = (status, en, ar) => ({ refuse: { status, body: { error: en, errorAr: ar } } });
+    if (!r49Enabled(db, req)) return no(403, 'Refused: the inventory keeper delivery (finance delegated) is switched off in Settings; nothing was changed.', 'مرفوض: تسليم أمين المخزن (بتفويض المالية) غير مفعّل في الإعدادات؛ لم يتغير شيء.');
+    const roleNo = r49InventoryRoleRefusal(req, db);
+    if (roleNo) return { refuse: { status: 403, body: roleNo } };
+    if (action === 'keeper-receive-deliver') { const d = actionRoleDenied(req, 'receive-component'); if (d) return no(403, d, 'مرفوض: الاستلام من المورد لأدوار المخزون فقط.'); }
+    const p = (payload && typeof payload === 'object' && !Array.isArray(payload)) ? payload : {};
+    const rid = typeof p.requestId === 'string' ? p.requestId.trim() : '';
+    if (!rid || rid.length > 100) return no(400, 'Refused: a request id (text, up to 100 characters) is required; nothing was changed.', 'مرفوض: مطلوب معرّف للطلب (نص حتى 100 حرف)؛ لم يتغير شيء.');
+    if (isStockOrder(order)) return no(400, 'Refused: an internal stock order has no customer to deliver to; nothing was changed.', 'مرفوض: أمر المخزون الداخلي ليس له عميل للتسليم؛ لم يتغير شيء.');
+    if (R49_BLOCKED_STATUSES.includes(order.status)) return no(400, `Refused: an order in ${order.status} status cannot be delivered; nothing was changed.`, `مرفوض: لا يمكن تسليم أمر في حالة ${order.status}؛ لم يتغير شيء.`);
+    if ((Array.isArray(order.keeperDeliveryRequests) ? order.keeperDeliveryRequests : []).includes(rid)) return no(409, 'Refused: this delivery was already recorded (the same request was sent again); nothing was changed.', 'مرفوض: تم تسجيل هذا التسليم من قبل (أُرسل الطلب نفسه مرة أخرى)؛ لم يتغير شيء.');
+    const whole = (v) => { const n = typeof v === 'string' && v.trim() !== '' ? Number(v) : v; return (typeof n === 'number' && Number.isInteger(n) && n > 0) ? n : null; };
+    const items = Array.isArray(order.items) ? order.items : [];
+    const lines = [];
+    const delegatedOf = (it, qty) => Math.max(0, qty - Math.max(0, (Number(it.approvedForDispatchQty) || 0) - (Number(it.dispatchedQty) || 0)));
+    const needsOf = (it) => Math.max(0, getItemEffectiveQty(it) - (Number(it.dispatchedQty) || 0));
+    const desc = (it) => String((it && it.description) || (it && it.id) || 'line');
+    if (action === 'keeper-deliver') {
+        if (!Array.isArray(p.items) || p.items.length === 0) return no(400, 'Refused: the lines to deliver (itemId and qty) are required; nothing was changed.', 'مرفوض: بنود التسليم (المعرّف والكمية) مطلوبة؛ لم يتغير شيء.');
+        const seen = new Set();
+        for (const x of p.items) {
+            const it = x && typeof x === 'object' ? items.find(i => i && i.id !== undefined && i.id === x.itemId) : null;
+            if (!it) return no(400, 'Refused: a delivery line names no line of this order; nothing was changed.', 'مرفوض: سطر تسليم لا يطابق أي بند في هذا الأمر؛ لم يتغير شيء.');
+            if (seen.has(it.id)) return no(400, `Refused: ${desc(it)} is named twice; nothing was changed.`, `مرفوض: البند ${desc(it)} مذكور مرتين؛ لم يتغير شيء.`);
+            seen.add(it.id);
+            const qty = whole(x.qty);
+            if (qty === null) return no(400, `Refused: the quantity for ${desc(it)} must be a whole number above 0; nothing was changed.`, `مرفوض: كمية ${desc(it)} يجب أن تكون عدداً صحيحاً أكبر من 0؛ لم يتغير شيء.`);
+            const inStock = Math.max(0, (Number(it.hubReceivedQty) || 0) - (Number(it.dispatchedQty) || 0));
+            if (qty > inStock) return no(400, `Refused: ${qty} of ${desc(it)} is more than the ${inStock} in stock for this order; nothing was delivered.`, `مرفوض: ${qty} من ${desc(it)} أكثر من المتاح بالمخزن لهذا الأمر (${inStock})؛ لم يتم التسليم.`);
+            const needs = needsOf(it);
+            if (qty > needs) return no(400, `Refused: ${qty} of ${desc(it)} is more than the order still needs (${needs}); nothing was delivered.`, `مرفوض: ${qty} من ${desc(it)} أكثر مما يحتاجه الأمر (${needs})؛ لم يتم التسليم.`);
+            lines.push({ itemId: it.id, qty, del: delegatedOf(it, qty) });
+        }
+    } else {
+        const it = items.find(i => i && i.id !== undefined && i.id === p.itemId);
+        if (!it) return no(400, 'Refused: the line was not found on this order; nothing was changed.', 'مرفوض: البند غير موجود في هذا الأمر؛ لم يتغير شيء.');
+        const parts = (Array.isArray(it.components) ? it.components : []).filter(c => c && typeof c === 'object' && !Array.isArray(c));
+        const comp = parts.find(c => c.id !== undefined && c.id === p.compId);
+        if (!comp) return no(400, 'Refused: the supplier part was not found on this line; nothing was changed.', 'مرفوض: جزء المورد غير موجود في هذا البند؛ لم يتغير شيء.');
+        if (it.productionType !== 'TRADING') return no(400, 'Refused: receive and deliver in one step is only for trading lines (goods bought for the customer); use the normal receipt.', 'مرفوض: الاستلام والتسليم في خطوة واحدة لبنود التجارة فقط (بضاعة مشتراة للعميل)؛ استخدم الاستلام العادي.');
+        if (comp.forStock || comp.status === 'ORDERED_FOR_STOCK' || comp.source === 'STOCK') return no(400, 'Refused: this part is not bought for the customer (stock part); use the normal receipt.', 'مرفوض: هذا الجزء ليس مشترى للعميل (جزء مخزون)؛ استخدم الاستلام العادي.');
+        if (parts.some(c => c !== comp && c.source !== 'STOCK')) return no(400, 'Refused: this line has several supplier parts; receive them with the normal receipt, then deliver from the hub.', 'مرفوض: هذا البند له أكثر من جزء من الموردين؛ استلمها بالاستلام العادي ثم سلّم من المخزن.');
+        const qty = whole(p.qty);
+        if (qty === null) return no(400, 'Refused: the quantity must be a whole number above 0; nothing was changed.', 'مرفوض: الكمية يجب أن تكون عدداً صحيحاً أكبر من 0؛ لم يتغير شيء.');
+        const left = Math.max(0, (Number(comp.quantity) || 0) - (Number(comp.receivedQty) || 0));
+        if (qty > left) return no(400, `Refused: ${qty} is more than the ${left} still expected from the supplier; nothing was received or delivered.`, `مرفوض: ${qty} أكثر من المتبقي من المورد (${left})؛ لم يتم استلام أو تسليم شيء.`);
+        const needs = needsOf(it);
+        if (qty > needs) return no(400, `Refused: ${qty} of ${desc(it)} is more than the order still needs (${needs}); nothing was received or delivered.`, `مرفوض: ${qty} من ${desc(it)} أكثر مما يحتاجه الأمر (${needs})؛ لم يتم استلام أو تسليم شيء.`);
+        lines.push({ itemId: it.id, compId: comp.id, qty, del: delegatedOf(it, qty) });
+    }
+    const dl = lines.map(l => ({ itemId: l.itemId, qty: l.qty }));
+    const steps = [];
+    if (action === 'keeper-receive-deliver') steps.push({ action: 'receive-component', payload: { itemId: lines[0].itemId, compId: lines[0].compId, qty: lines[0].qty } });
+    if (lines.some(l => l.del > 0)) steps.push({ action: 'approve-dispatch-receipt', payload: { items: lines.filter(l => l.del > 0).map(l => ({ itemId: l.itemId, qty: l.del })), notes: `delegated to the inventory keeper (finance approval waived)` } });
+    steps.push({ action: 'release-delivery', payload: { items: dl.map(x => ({ ...x })) } });
+    steps.push({ action: 'ship-items', payload: { items: dl.map(x => ({ ...x })) } });
+    steps.push({ action: 'confirm-delivery', payload: { items: dl.map(x => ({ ...x })), podFilePath: R49_POD_TEXT } });
+    return { steps, lines, rid, delCountBefore: Array.isArray(order.deliveries) ? order.deliveries.length : 0 };
+};
+// after the steps: mark the delivery record and the delegated quantities, one clear log line
+const r49Finish = (order, prep, action, user) => {
+    const recs = Array.isArray(order.deliveries) ? order.deliveries : [];
+    const rec = recs.length > prep.delCountBefore ? recs[recs.length - 1] : null;
+    if (!rec) throw new Error('No delivery was recorded; nothing was changed.');
+    delete rec.podFilePath; // no signed note yet: the keeper prints the delivery note for the customer to sign
+    Object.assign(rec, { delegated: true, keeper: String(user), requestId: prep.rid, mode: action === 'keeper-deliver' ? 'from-stock' : 'receive-and-deliver', note: R49_NOTE, noteAr: R49_NOTE_AR });
+    const parts = [];
+    let delTotal = 0;
+    prep.lines.forEach(l => {
+        const it = order.items.find(i => i && i.id === l.itemId);
+        if (!it) return;
+        if (l.del > 0) it.delegatedDispatchQty = (Number(it.delegatedDispatchQty) || 0) + l.del;
+        delTotal += l.del;
+        parts.push(`${l.qty} ${it.unit || 'pcs'} of ${it.description || it.id}${l.del > 0 ? ` (${l.del} approved under the delegation)` : ''}`);
+    });
+    order.keeperDeliveryRequests = [...(Array.isArray(order.keeperDeliveryRequests) ? order.keeperDeliveryRequests : []), prep.rid].slice(-200);
+    const how = action === 'keeper-deliver' ? 'from the stock at the hub' : 'received from the supplier and delivered in one step';
+    order.logs.push(createAuditLog(`${R49_NOTE}: ${parts.join(', ')} ${how}, by ${user}; ${delTotal > 0 ? `finance approval delegated for ${delTotal} unit(s)` : 'already approved by finance'}; delivery note ${rec.id}`, order.status, user));
+    return rec;
+};
 
 app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
     const { action, payload } = req.body;
@@ -12940,6 +13052,11 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
         // added, changed and removed parts and changed a line's quantity or type on a locked order (200). Other roles, the editable
         // statuses and all other actions (cancel, rollback, receipts, dispatch steps) are unchanged.
         if (ORDER_LINE_LOCK_ACTIONS.includes(action)) { const lk = ORDER_EDIT_LOCKED_REASON(req, order); if (lk) return res.status(403).json({ error: lk }); }
+        // R49 (ERP-DELIVERY-OVERRIDE): the keeper actions run the existing steps below one after the other (one write at the end);
+        // every other action is one step with its own action and payload, as before.
+        let r49Prep = null;
+        if (R49_ACTIONS.includes(action)) { const r = r49Prepare(req, db, order, action, payload); if (r.refuse) return res.status(r.refuse.status).json(r.refuse.body); r49Prep = r; }
+        for (const r49Step of (r49Prep ? r49Prep.steps : [{ action, payload }])) { const action = r49Step.action; const payload = r49Step.payload;
         switch (action) {
             case 'finalize-study':
                 if (order.items.some(it => !it.isAccepted)) throw new Error("All items must be accepted before finalizing study");
@@ -16556,6 +16673,8 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
             default:
                 throw new Error(`Unknown action: ${action}`);
         }
+        } // R49: end of the step loop
+        if (r49Prep) r49Finish(order, r49Prep, action, user);
 
         // Run through status processor (handles margin evaluation etc)
         // Skip status eval for rollback-to-logged to prevent auto-advancement
@@ -16583,6 +16702,55 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
     } catch (e) {
         res.status(e.httpStatus || 400).json({ error: e.message, ...(e.code ? { code: e.code } : {}), ...(e.errorAr ? { errorAr: e.errorAr } : {}) });
     }
+});
+
+// R49 (ERP-DELIVERY-OVERRIDE): the delivery note of one delivery record of an order (the paper the customer signs), as a printable
+// HTML file in English and Arabic: company, order and customer PO reference, customer, date, lines with the delivered quantity, the
+// keeper (and the delegation text when finance approval was delegated), signature lines. Read only; nothing is changed. Allowed for an
+// admin, the inventory roles and the roles that follow the order's delivery and money (management, finance, order management, sales,
+// warehouse, logistics); other roles get 403.
+const R49_NOTE_ROLES = ['management', 'finance', 'order_management', 'sales', 'warehouse', 'logistics'];
+const r49Esc = (v) => String(v === undefined || v === null ? '' : v).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+app.get('/api/v1/orders/:id/delivery-note/:deliveryId', (req, res) => {
+    const db = getDb(req);
+    if (r49InventoryRoleRefusal(req, db) && !finRolesOf(req).some(r => R49_NOTE_ROLES.includes(r))) {
+        return res.status(403).json({ error: 'Refused: the delivery note is for the inventory, delivery and finance roles or an admin.', errorAr: 'مرفوض: إذن التسليم لأدوار المخزون والتسليم والمالية أو المسؤول فقط.' });
+    }
+    const order = (db.orders || []).find(o => o && o.id === req.params.id);
+    if (!order) return res.status(404).json({ error: 'Order not found', errorAr: 'الأمر غير موجود' });
+    const rec = (Array.isArray(order.deliveries) ? order.deliveries : []).find(d => d && typeof d === 'object' && String(d.id) === String(req.params.deliveryId));
+    if (!rec) return res.status(404).json({ error: 'Delivery not found on this order', errorAr: 'التسليم غير موجود في هذا الأمر' });
+    const s = resolveSettings(db, isSandbox(req)) || {};
+    const dt = new Date(rec.date);
+    const dateText = Number.isNaN(dt.getTime()) ? '' : dt.toISOString().slice(0, 10);
+    const lines = (Array.isArray(rec.items) ? rec.items : []).filter(x => x && typeof x === 'object').map(x => {
+        const it = (order.items || []).find(i => i && i.id === x.itemId) || {};
+        return `<tr><td>${r49Esc(it.description || x.itemId)}</td><td class="c">${r49Esc(it.unit || 'pcs')}</td><td class="n">${r49Esc(x.qty)}</td></tr>`;
+    }).join('');
+    const keeper = rec.keeper || '';
+    const html = `<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Delivery Note ${r49Esc(rec.id)}</title>
+<style>body{font-family:Arial,Helvetica,sans-serif;color:#0f172a;margin:32px}h1{margin:0;font-size:26px}.ar{direction:rtl;text-align:right}
+.top{display:flex;justify-content:space-between;align-items:flex-start;border-bottom:2px solid #0f172a;padding-bottom:12px;margin-bottom:16px}
+table{width:100%;border-collapse:collapse;margin:16px 0}th,td{border:1px solid #cbd5e1;padding:8px;font-size:14px}th{background:#0f172a;color:#fff}
+.c{text-align:center}.n{text-align:right;font-weight:bold}.box{border:1px solid #e2e8f0;padding:10px;margin:8px 0}.sig{display:flex;gap:32px;margin-top:40px}
+.sig div{flex:1;border-top:1px solid #94a3b8;padding-top:8px;min-height:90px}@media print{body{margin:10mm}}</style></head>
+<body>
+<div class="top"><div><div><b>${r49Esc(s.companyName || '')}</b></div><div style="white-space:pre-line">${r49Esc(s.companyAddress || '')}</div></div>
+<div style="text-align:right"><h1>Delivery Note</h1><h1 class="ar">إذن تسليم</h1><div>No. / رقم: <b data-k="note-no">${r49Esc(rec.id)}</b></div><div>Date / التاريخ: <b data-k="date">${r49Esc(dateText)}</b></div></div></div>
+<div class="box"><div>Deliver to / التسليم إلى: <b data-k="customer">${r49Esc(order.customerName)}</b></div>
+<div>Customer PO / أمر شراء العميل: <b data-k="customer-po">${r49Esc(order.customerReferenceNumber || '')}</b></div>
+<div>Order / الأمر: <b data-k="order">${r49Esc(order.internalOrderNumber || order.id)}</b></div></div>
+<table><thead><tr><th>Item / البند</th><th>Unit / الوحدة</th><th>Delivered qty / الكمية المسلّمة</th></tr></thead><tbody data-k="lines">${lines}</tbody></table>
+${rec.delegated ? `<div class="box" data-k="delegation">${r49Esc(R49_NOTE)}<div class="ar">${r49Esc(R49_NOTE_AR)}</div></div>` : ''}
+<div class="box">Issued by (inventory keeper) / صادر من (أمين المخزن): <b data-k="keeper">${r49Esc(keeper)}</b></div>
+<div class="sig"><div>Keeper signature &amp; date<div class="ar">توقيع أمين المخزن والتاريخ</div></div>
+<div>Received by (customer): name, signature &amp; date<div class="ar">المستلم (العميل): الاسم والتوقيع والتاريخ</div></div></div>
+</body></html>`;
+    const fname = `DeliveryNote-${String(order.internalOrderNumber || order.id).replace(/[^A-Za-z0-9._-]/g, '_')}-${String(rec.id).replace(/[^A-Za-z0-9._-]/g, '_')}.html`;
+    res.set('Content-Type', 'text/html; charset=utf-8');
+    res.set('Content-Disposition', `attachment; filename="${fname}"`);
+    res.send(html);
 });
 
 // v1.0001238 (validator P8): a backup holds every record and the encrypted secrets (ENC: blobs, Claude key included), so the
