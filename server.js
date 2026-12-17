@@ -7614,7 +7614,7 @@ const addToCollection = (col) => (req, res) => {
         // R38 B11 (row 79): an entry made through the API without a date gets the time it was written (the screens showed "Invalid Date");
         // a date that cannot be read is refused.
         if (req.body.date === undefined || req.body.date === null || String(req.body.date).trim() === '') req.body.date = new Date().toISOString();
-        else if (!ledgerDateTextOk(req.body.date)) return res.status(400).json({ error: `Refused: date "${String(req.body.date)}" is not a date (use YYYY-MM-DD or an ISO time).`, errorAr: `مرفوض: التاريخ "${String(req.body.date)}" ليس تاريخًا صالحًا (استخدم YYYY-MM-DD).` });
+        else if (!ledgerDateTextOk(req.body.date)) return res.status(400).json({ error: `Refused: date "${String(req.body.date)}" is not a date (use YYYY-MM-DD or an ISO time).`, errorAr: `مرفوض: التاريخ "${String(req.body.date)}" ليس تاريخًا صالحًا (استخدم YYYY-MM-DD أو وقتًا بصيغة ISO).` });
     }
     const db = getDb(req);
     if (!db[col]) db[col] = [];
