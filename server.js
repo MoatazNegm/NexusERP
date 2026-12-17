@@ -14012,9 +14012,6 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
 
                 const item = order.items[itemIdx];
                 const compToReceive = order.items[itemIdx].components[compIdx];
-                // C8 (critical ERP-RECV-STOCK-DELETE, judge J-N9): only goods bought on a supplier PO and still open on it are received
-                // (own-stock parts, parts not on a PO, non-procurement trading parts are refused, 400, nothing changed); services as before
-                { const rcR = receiveComponentRefusal(order, item, compToReceive, isStockOrder(order)); if (rcR) { const e = new Error(rcR.error); e.errorAr = rcR.errorAr; throw e; } }
                 const totalOrdered = compToReceive.quantity || 0;
                 const alreadyReceived = compToReceive.receivedQty || 0;
                 // v1.0001345 round 2 (N1, stored stock): a stock part on a supplier PO receives what is still due on it (stockPartDue), not its
@@ -14043,6 +14040,11 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                         }
                     }
                 }
+
+                // C8 (critical ERP-RECV-STOCK-DELETE, judge J-N9): only goods bought on a supplier PO and still open on it are received
+                // (own-stock parts, parts not on a PO, non-procurement trading parts are refused, 400, nothing changed); services as before.
+                // It sits after the quantity checks above, so a fully received part keeps its old "Cannot receive more than ordered" text.
+                { const rcR = receiveComponentRefusal(order, item, compToReceive, isStockOrder(order)); if (rcR) { const e = new Error(rcR.error); e.errorAr = rcR.errorAr; throw e; } }
 
                 // Stock internal orders are ALWAYS components for warehouse stock, never customer trading products
                 const isTradingItem = !isStockOrder(order) && item.productionType === 'TRADING' && compToReceive.status !== 'ORDERED_FOR_STOCK' && !compToReceive.forStock;
