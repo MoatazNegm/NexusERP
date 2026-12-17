@@ -10686,6 +10686,10 @@ const computeFinanceAccounts = (db, opts = {}) => {
         push({ key: `LEDGER:${name}`, group: 'ledger', kind: 'other', configured: (settings.ledgerAccounts || []).includes(name), label: name, labelAr: name, balance: flow + openingSumFor(ledger, `LEDGER:${name}`) });
     });
     const sum = (f) => r2w(accounts.filter(f).reduce((s, a) => s + a.balance, 0));
+    // ERP-RECEIVABLES-SPLIT (judge J27): receivables of orders whose customer name has no customer record (no AR:<id> account) count in
+    // the summary too, as GET /api/v1/ar counts them (by the order's customer name). Before: 0 here and 570 in /ar. Accounts unchanged.
+    const arNoRecord = (ar.byCustomer || []).filter(r => r && r.customerName && !finIsInternalCustomerName(r.customerName)
+        && !(db.customers || []).some(c => c && c.name && c.name === r.customerName)).reduce((s, r) => s + (Number(r.receivable) || 0), 0);
     const summary = {
         cashBank: sum(a => a.key === 'BANK'),
         taxes: sum(a => a.key === 'TAX_VAT' || a.key === 'TAX_WHT'),
@@ -10694,7 +10698,7 @@ const computeFinanceAccounts = (db, opts = {}) => {
         // 'Customer Wallets & Advances'; PO wallets (money paid on a PO minus its supplier cost) sit in AR / open orders there.
         customerWalletsOutsidePOs: sum(a => a.group === 'customer' && ['self', 'project'].includes(a.walletType)),
         poWallets: sum(a => a.group === 'customer' && a.walletType === 'po'),
-        receivables: sum(a => a.walletType === 'ar'),
+        receivables: r2w(sum(a => a.walletType === 'ar') + arNoRecord),
         supplierWallets: sum(a => a.walletType === 'supplier_general'),
         payables: sum(a => a.walletType === 'ap'),
         otherLedger: sum(a => a.group === 'ledger'),
