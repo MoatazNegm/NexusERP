@@ -1435,7 +1435,12 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
   const glSorted = glSort.sort('gl', glFiltered, {
     date: (e: any) => asDate(e.date), description: (e: any) => e.description,
     from: (e: any) => cnpOfRowR47.get(String(e.id || ''))?.payer ?? (e.fromAccount || e.category), to: (e: any) => cnpOfRowR47.get(String(e.id || ''))?.receiver ?? e.toAccount,
-    nature: (e: any) => natureLabelR47(cnpOfRowR47.get(String(e.id || ''))?.nature ?? null), cnp: (e: any) => cnpTextR47(String(e.id || '')),
+    nature: (e: any) => natureLabelR47(cnpOfRowR47.get(String(e.id || ''))?.nature ?? null), cnp: (e: any) => {   // ERP-FB248-CNP-SORT: sort on the text the cell shows (line chips + the row's document / derived tags)
+      const id = String(e.id || ''); const c = cnpOfRowR47.get(id);
+      const lineText = c && c.counted && c.lines.length ? cnpTextR47(id) : '';
+      const docText = c && c.counted ? cnpDocTextR48(id) : '';
+      return [lineText, docText === '-' ? '' : docText].filter(Boolean).join('; ') || '-';
+    },
     source: (e: any) => e.source, type: (e: any) => e.type, amount: (e: any) => Number(e.amount), user: (e: any) => e.user,
   });
   // R36 item B: the printed / exported rows are the rows on the screen (filters, search and sort applied) and the totals cards.
