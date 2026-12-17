@@ -13,13 +13,15 @@ const settings = { id: 'system_settings', dbSchemaVersion: 11, companyName: 'Mad
   emailConfig: { smtpServer: '', smtpPort: 0 }, minimumMarginPct: 5, inventoryDeliveryOverrideEnabled: false, storageBackend: 'local',
   tursoUrl: 'libsql://madeup-fb5000.invalid', useTurso: false, dropboxConfig: { appKey: 'madeup-start' },
   roleMappings: { dashboard: ['management'], orders: ['order_management'], technicalReview: ['planning'], finance: ['finance'], crm: ['crm'], inventory: ['inventory'], procurement: ['procurement'], reporting: ['management'] } };
+// C6 (ERP-MODULES-ANY-ROLE): the Modules record 'system_modules' (values of INITIAL_CONFIG.modules); variant 'empty' has none either.
+const MODULES = { id: 'system_modules', orderManagement: true, procurement: true, crm: true, inventory: true, technicalReview: true, suppliers: true, shipping: false, reception: true, finance: true, factory: true, govEInvoice: true };
 const db = {
   settings: variant === 'empty' ? [] : [settings],
-  users, userGroups: [], modules: [], notifications: [], contracts: [], apiKeys: [], inventory: [], supplierPayments: [], ledger: [],
+  users, userGroups: [], modules: variant === 'empty' ? [] : [MODULES], notifications: [], contracts: [], apiKeys: [], inventory: [], supplierPayments: [], ledger: [],
   moneyAccounts: [{ id: 'ma_cash', name: 'Main Cash', kind: 'cash', active: true }, { id: 'ma_bank', name: 'Bank A', kind: 'bank', active: true }],
   customers: [{ id: 'c1', name: 'Alpha Trading', email: '', phone: '', walletBalances: {}, walletBalance: 0, logs: [] }],
   suppliers: [{ id: 's1', name: 'Sup Y', priceList: [], logs: [] }],
   orders: [],
 };
 fs.writeFileSync(dbPath, JSON.stringify(db, null, 1));
-console.log('seeded', users.length, 'made-up users, settings records:', db.settings.length);
+console.log('seeded', users.length, 'made-up users, settings records:', db.settings.length, 'modules records:', db.modules.length);
