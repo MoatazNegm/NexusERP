@@ -1933,7 +1933,8 @@ const ACTION_ROLE_GATES = {
   // for the roles that may cancel the order (the reject-order gate: ORDER_CANCEL_ROLES, plus admin and management); the generic order edit that
   // sets the status LOGGED uses the same gate. The UI hides the rollback buttons for the other roles (shared/orderPermissions.js).
   'rollback-to-logged': { roles: ORDER_CANCEL_ROLES, msg: ROLLBACK_TO_LOGGED_DENIED },
-  'hard-delete-order': { roles: [], msg: 'Unauthorized: Only an admin can hard delete an order', raw: true },
+  // ERP-HARDDEL-REFUSAL-TEXT: the same refusal text for every role (as the admin check in the hard-delete case gives management)
+  'hard-delete-order': { roles: [], msg: 'Refused: only an admin can hard delete an order.', msgAr: 'مرفوض: الحذف النهائي للأمر مسموح للمسؤول (admin) فقط.', raw: true },
 };
 // ERP-LIVE-ROLES-EMPTY (v1.0001328): req.roles is now filled for a signed-in live session too (multi-tenant middleware), so these gates
 // apply to every signed-in user. Empty roles of a known caller = refused with NO_ROLE_REFUSAL (before: let through as "unknown").
@@ -12706,7 +12707,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
         if (order.status === OrderStatus.REJECTED && action === 'receive-component') {
             throw new Error('Refused: receive-component is not possible on a cancelled (REJECTED) order; its supplier POs keep only what was delivered before the cancel.');
         }
-        { const denied = actionRoleDenied(req, action); if (denied) return res.status(403).json({ error: denied }); }
+        { const denied = actionRoleDenied(req, action); if (denied) { const g = ACTION_ROLE_GATES[action]; return res.status(403).json(g && g.msgAr && denied === g.msg ? { error: denied, errorAr: g.msgAr } : { error: denied }); } }
         // v1.0001338 (ERP-1338-LOCK, permissions): the actions that change an order's lines or parts obey the order lock of the order save
         // (an Order Management / Sales-only caller, order past Technical Review: 403, same text, before any data refusal); before, sales1
         // added, changed and removed parts and changed a line's quantity or type on a locked order (200). Other roles, the editable
