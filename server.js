@@ -7430,6 +7430,36 @@ const settleStockParts = (db, ids, user) => {
 // that takes such an entry off its order is already refused by the supplier PO lock (rollback, remove-component, line delete, a save
 // without it). The hard delete is now refused too (400, English and Arabic, nothing changed) while the order holds such an entry with
 // delivered units that the AP still counts (on the lines or kept); an undelivered one is handled as before (its money to the wallet).
+// ERP-1340-R2-NOTES N3 (v1.0001349, money; supervisor decision 2026-12-17, the user accepts the recommendation): an admin hard delete
+// removed the supplier payments allocated to this order's own delivered supplier POs (received units, or POs kept at a cancel), so money
+// paid to a supplier for goods that arrived vanished from the AP, the supplier ledger and the statement. The hard delete is now refused
+// while such payments exist (cancel the order instead: its delivered POs and their payments are kept). Money of in-transit or
+// taken-from-stock entries belongs to the stock PO and moves there on delete as before, so it does not block.
+const PAID_DELIVERED_ST = ['RECEIVED', 'STOCKED', 'IN_STOCK', 'DELIVERED'];
+function paidDeliveredPoDeleteRefusal(order, db) {
+    const delivered = new Map();
+    ((order && order.items) || []).forEach(it => partListOf(it).forEach(c => {
+        if (!isPartObject(c) || !c.poNumber || isTakenFromStockEntry(c) || isInTransitEntry(c) || c.allocatedFromStockOrderId) return;
+        const st = String(c.status || '').toUpperCase();
+        if ((Number(c.receivedQty) || 0) > 0 || isKeptDeliveredPo(c) || (c.source === 'PROCUREMENT' && PAID_DELIVERED_ST.includes(st))) delivered.set(String(c.id), c);
+    }));
+    if (!delivered.size) return null;
+    const byPo = new Map();
+    (db.supplierPayments || []).forEach(sp => (sp.allocations || []).forEach(a => {
+        if (!a || a.orderId !== order.id || a.componentId === undefined || a.componentId === null) return;
+        const c = delivered.get(String(a.componentId));
+        const amt = Number(a.amount) || 0;
+        if (!c || !(amt > 0)) return;
+        byPo.set(c.poNumber, r2w((byPo.get(c.poNumber) || 0) + amt));
+    }));
+    if (!byPo.size) return null;
+    const ref = order.internalOrderNumber || order.customerReferenceNumber || order.id;
+    const list = [...byPo.entries()].map(([po, amt]) => `${po}: ${amt.toFixed(2)}`).join(', ');
+    return {
+        error: `Refused: order ${ref} cannot be hard deleted while supplier payments are recorded on its delivered supplier POs (${list}). A hard delete would erase those payments. Cancel the order instead: its delivered POs and their payments are kept. Nothing was changed.`,
+        errorAr: `مرفوض: لا يمكن الحذف النهائي للطلب ${ref} لوجود مدفوعات للموردين مسجلة على أوامر الشراء المستلمة الخاصة به (${list}). الحذف النهائي سيمحو هذه المدفوعات. قم بإلغاء الطلب بدلاً من ذلك. لم يتم تغيير أي شيء.`,
+    };
+}
 function orphanDeliveredEntryRefusal(order, db) {
     const orders = Array.isArray(db && db.orders) ? db.orders : [];
     const hit = [];
@@ -13224,6 +13254,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 // v1.0001344 (F2, money): refused before any change while this order holds supplier-delivered units of an in-transit entry
                 // whose stock order no longer exists (it was hard deleted): this order is then the only record of that delivered debt
                 { const orphanR = orphanDeliveredEntryRefusal(order, db); if (orphanR) return res.status(400).json(orphanR); }
+                { const paidR = paidDeliveredPoDeleteRefusal(order, db); if (paidR) return res.status(400).json(paidR); } // ERP-1340-R2-NOTES N3
                 // 1. Revert Inventory
                 // v1.0001345 (O1, stored stock): a part of this order that reserves a stock row (the reconcile rule, compReservedQty) gives
                 // that reservation back here as well. Before, only a taken-from-stock part (source STOCK) gave it back: an in-transit entry
