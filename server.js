@@ -14326,6 +14326,14 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 if (!['ORDERED', 'WAITING_CONTRACT_START', 'RUNNING_CONTRACT', 'RECEIVED', 'STOCKED', 'RESERVED'].includes(comp.status)) {
                     throw new Error("Component is not in a PO or received status");
                 }
+                // NC2b (ERP-1339-FINDINGS rest): an own-stock part (source STOCK / RESERVED) with no PO number has no PO to revert; before, it became
+                // AWARDED with no supplier and its stock reservation was dropped. Refused, nothing changed.
+                if (!String(comp.poNumber || '').trim() && (comp.source === 'STOCK' || comp.status === 'RESERVED')) {
+                    const num = order.internalOrderNumber || order.customerReferenceNumber || order.id;
+                    const e = new Error(`Refused: Revert PO to award (revert-po) on order ${num} cannot act on ${comp.description || comp.id} (id ${comp.id}): this part has no PO number (status ${comp.status}), so there is no PO to revert. Nothing was changed.`);
+                    e.errorAr = `مرفوض: لا يمكن إرجاع المكوّن ${comp.id} في الطلب ${num} إلى الترسية: لا يوجد له رقم أمر شراء (الحالة ${comp.status})، فلا يوجد أمر شراء لإرجاعه. لم يتغير شيء.`;
+                    throw e;
+                }
                 const oldStatus = comp.status;
                 const oldPoNumber = comp.poNumber || 'N/A';
                 const revertReason = (payload.reason || '').trim() || 'Reverted to award by user';
