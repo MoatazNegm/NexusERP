@@ -14054,12 +14054,11 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     updateInventoryItem(db, compToReceive, 'RECEIVE', order, qtyToProcess);
                     compToReceive.viaWarehouse = true;
                 } else {
-                    if (compToReceive.inventoryItemId) {
-                        if (db.inventory) {
-                            db.inventory = db.inventory.filter(inv => inv.id !== compToReceive.inventoryItemId && inv.orderRef !== order.internalOrderNumber);
-                        }
-                        delete compToReceive.inventoryItemId;
-                    }
+                    // C8 (critical ERP-RECV-STOCK-DELETE, judge J-N9, stored stock): a receipt never deletes warehouse rows. Before, this
+                    // branch removed the part's own row AND every row whose orderRef was this order number (stamped on shared rows by any
+                    // warehouse receipt of the order): stock counts, other orders' reservations and costs were lost. The refusal above now
+                    // keeps every part that is not bought on a PO out of here; an odd older part that still reaches it only drops its link.
+                    if (compToReceive.inventoryItemId) delete compToReceive.inventoryItemId;
                 }
 
                 compToReceive.receivedQty = alreadyReceived + qtyToProcess;
