@@ -15823,10 +15823,12 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
 
                 let shipDetails = [];
                 for (const sItem of payload.items) {
+                    // ERP-1331-DELIVERY-QTY-TEXT: a numeric text quantity is stored as a number ('01' + 0 gave the text '01')
+                    if (sItem && typeof sItem === 'object' && typeof sItem.qty === 'string' && sItem.qty.trim() !== '' && Number.isFinite(Number(sItem.qty))) sItem.qty = Number(sItem.qty);
                     const oItem = order.items.find(i => i.id === sItem.itemId);
                     if (oItem && sItem.qty > 0) {
-                        const shipped = oItem.shippedQty || 0;
-                        const dispatched = oItem.dispatchedQty || 0;
+                        const shipped = Number(oItem.shippedQty) || 0;
+                        const dispatched = Number(oItem.dispatchedQty) || 0;
 
                         if (sItem.qty > (dispatched - shipped)) {
                             throw new Error(`Cannot ship ${sItem.qty} units of ${oItem.description}. Only ${dispatched - shipped} units are awaiting transit.`);
@@ -15872,10 +15874,12 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
 
                 let deliveryDetails = [];
                 for (const dItem of payload.items) {
+                    // ERP-1331-DELIVERY-QTY-TEXT: a numeric text quantity (accepted by the check above) is stored as a number
+                    if (typeof dItem.qty === 'string') dItem.qty = Number(dItem.qty);
                     const oItem = order.items.find(i => i.id === dItem.itemId);
                     if (oItem && dItem.qty > 0) {
-                        const delivered = oItem.deliveredQty || 0;
-                        const shipped = oItem.shippedQty || 0;
+                        const delivered = Number(oItem.deliveredQty) || 0;
+                        const shipped = Number(oItem.shippedQty) || 0;
 
                         if (dItem.qty > (shipped - delivered)) {
                             throw new Error(`Cannot deliver ${dItem.qty} units of ${oItem.description}. Only ${shipped - delivered} units are in transit on a truck.`);
