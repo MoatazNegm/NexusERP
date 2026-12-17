@@ -2163,6 +2163,8 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
   const { list: maListInnerR39 } = useMoneyAccounts(); // R39: names of the cash boxes / banks (operations log, payment history, receipt)
   const { t, language } = useLanguage();
   const [activeTab, setActiveTab] = useState<FinanceTab>('orders');
+  // R50: the admin may hide Initial Balances (Settings showFinanceOpeningTab); an open tab then goes back to Orders
+  useEffect(() => { if (activeTab === 'initial_balances' && (config.settings as any)?.showFinanceOpeningTab === false) setActiveTab('orders'); }, [activeTab, (config.settings as any)?.showFinanceOpeningTab]);
   // R47 WP3 (design 3.5): the CnP positions tab is for finance / management / admin only
   const canSeeCnpR47 = (((currentUser as any)?.roles || []) as string[]).some(r => ['finance', 'management', 'admin'].includes(r));
   const fs = useTableSort();
@@ -4938,7 +4940,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
         <div className="flex flex-col md:flex-row items-start md:items-center gap-4 w-full xl:w-auto overflow-hidden">
           <LanguageToggle />
           <div className="flex gap-1 p-1 bg-slate-200 rounded-2xl w-full shadow-inner overflow-x-auto" style={{ scrollbarWidth: 'thin' }}>
-          {(['orders', 'stock_orders', 'history', 'blacklist_hold', 'tax_clearances', 'supplier_reporting', 'ledger', 'contracts', 'blanket_history', 'customer_wallets', 'project_wallets', 'initial_balances', 'financial_position', 'account_status', 'treasury_bank', 'cnp'] as const).filter(tab => tab !== 'cnp' || canSeeCnpR47).map(tab => (
+          {(['orders', 'stock_orders', 'history', 'blacklist_hold', 'tax_clearances', 'supplier_reporting', 'ledger', 'contracts', 'blanket_history', 'customer_wallets', 'project_wallets', 'initial_balances', 'financial_position', 'account_status', 'treasury_bank', 'cnp'] as const).filter(tab => tab !== 'cnp' || canSeeCnpR47).filter(tab => tab !== 'initial_balances' || (config.settings as any)?.showFinanceOpeningTab !== false).map(tab => (
             <button
               key={tab}
               data-testid={`finance-tab-${tab}`}
@@ -7501,7 +7503,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
           getItemEffectiveStatus={getItemEffectiveStatus}
           getCustomerWalletBalance={getCustomerWalletBalance}
         />
-      ) : activeTab === 'initial_balances' ? (
+      ) : activeTab === 'initial_balances' && (config.settings as any)?.showFinanceOpeningTab !== false ? (
         <InitialBalancesView refreshKey={refreshKey} onChanged={fetchData} />
       ) : activeTab === 'financial_position' ? (
         <FinancialPositionView refreshKey={refreshKey} />

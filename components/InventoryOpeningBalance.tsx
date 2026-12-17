@@ -1,0 +1,197 @@
+import React, { useEffect, useState } from 'react';
+import { dataService } from '../services/dataService';
+import { useLanguage } from '../contexts/LanguageContext';
+
+// R50 (user request 2026-12-17): Inventory > Opening Balance. The inventory keeper enters the parts he already holds before starting
+// with the app, part by part (part number, description, cost, price, quantity), with a review step before saving, like Finance >
+// Initial Balances. The server decides who may write (inventory roles, management, admin), refuses when the admin closed or hid the
+// opening balance (Settings), and locks a line once its stock is used. Nothing here moves money.
+
+interface OpeningLine {
+  id: string; partNumber: string; description: string; cost: number; price: number; quantity: number; unit: string;
+  user: string; date: string; editedBy?: string; editedAt?: string; createdPart?: boolean;
+  inventoryItemId: string; onHand: number; reserved: number; locked: boolean; lockReason?: string;
+}
+interface OpeningState { lines: OpeningLine[]; visible: boolean; closed: boolean; canEdit: boolean; isAdmin: boolean; totals: { lines: number; quantity: number; cost: number } }
+
+const EMPTY = { partNumber: '', description: '', cost: '', price: '', quantity: '', unit: 'pcs' };
+const money = (n: number) => (Number(n) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+export const InventoryOpeningBalance: React.FC<{ refreshKey?: number; onChanged?: () => void }> = ({ refreshKey, onChanged }) => {
+  const { language } = useLanguage();
+  const isAr = language === 'ar';
+  const L = (en: string, ar: string) => (isAr ? ar : en);
+  const [data, setData] = useState<OpeningState | null>(null);
+  const [loadError, setLoadError] = useState('');
+  const [form, setForm] = useState({ ...EMPTY });
+  const [review, setReview] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [editing, setEditing] = useState<{ id: string; description: string; cost: string; price: string; quantity: string } | null>(null);
+  const [removing, setRemoving] = useState<OpeningLine | null>(null);
+
+  const errText = (e: any) => (isAr && e && e.errorAr) ? e.errorAr : ((e && e.message) || String(e));
+  const load = async () => {
+    try { setData(await dataService.getInventoryOpening()); setLoadError(''); } catch (e: any) { setData(null); setLoadError(errText(e)); }
+  };
+  useEffect(() => { load(); }, [refreshKey]);
+
+  const formError = (): string => {
+    if (!form.partNumber.trim()) return L('Enter the part number.', 'أدخل رقم الصنف.');
+    if (!form.description.trim()) return L('Enter the part description.', 'أدخل وصف الصنف.');
+    const num = (v: string) => /^\s*\d+(\.\d{1,2})?\s*$/.test(v);
+    if (!num(form.cost)) return L('Cost must be a number of zero or more (up to 2 decimals).', 'التكلفة رقم صفر أو أكثر (حتى منزلتين عشريتين).');
+    if (!num(form.price)) return L('Price must be a number of zero or more (up to 2 decimals).', 'السعر رقم صفر أو أكثر (حتى منزلتين عشريتين).');
+    if (!/^\s*\d+\s*$/.test(form.quantity) || Number(form.quantity) <= 0) return L('Quantity must be a whole number above zero.', 'الكمية رقم صحيح أكبر من صفر.');
+    return '';
+  };
+  const startReview = (e: React.FormEvent) => { e.preventDefault(); setNotice(''); const fe = formError(); setError(fe); if (!fe) setReview(true); };
+  const existing = data && data.lines.find(l => l.partNumber.trim().toLowerCase() === form.partNumber.trim().toLowerCase());
+
+  const save = async () => {
+    setBusy(true); setError('');
+    try {
+      const r = await dataService.addInventoryOpening({ partNumber: form.partNumber.trim(), description: form.description.trim(), cost: form.cost.trim(), price: form.price.trim(), quantity: form.quantity.trim(), unit: form.unit.trim() || 'pcs' });
+      setNotice(`${L('Saved', 'تم الحفظ')}: ${r.line.partNumber} +${r.line.quantity}${r.notes && r.notes.length ? ' (' + r.notes.join('; ') + ')' : ''}`);
+      setForm({ ...EMPTY }); setReview(false);
+      await load(); onChanged && onChanged();
+    } catch (e: any) { setError(errText(e)); setReview(false); }
+    setBusy(false);
+  };
+  const saveEdit = async () => {
+    if (!editing) return;
+    setBusy(true); setError('');
+    try {
+      await dataService.updateInventoryOpening(editing.id, { description: editing.description, cost: editing.cost, price: editing.price, quantity: editing.quantity });
+      setEditing(null); setNotice(L('Opening line changed.', 'تم تعديل سطر الرصيد الافتتاحي.'));
+      await load(); onChanged && onChanged();
+    } catch (e: any) { setError(errText(e)); }
+    setBusy(false);
+  };
+  const doRemove = async () => {
+    if (!removing) return;
+    setBusy(true); setError('');
+    try {
+      await dataService.removeInventoryOpening(removing.id);
+      setRemoving(null); setNotice(L('Opening line removed.', 'تم حذف سطر الرصيد الافتتاحي.'));
+      await load(); onChanged && onChanged();
+    } catch (e: any) { setError(errText(e)); setRemoving(null); }
+    setBusy(false);
+  };
+
+  const input = 'w-full px-3 py-2 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-blue-200';
+  const label = 'block text-[10px] font-black uppercase text-slate-500 mb-1';
+
+  if (loadError) return <div data-testid="r50-load-error" className="p-6 bg-rose-50 text-rose-700 rounded-2xl text-sm">{loadError}</div>;
+  if (!data) return <div className="p-6 text-slate-400 text-sm">{L('Loading...', 'جار التحميل...')}</div>;
+
+  return (
+    <div data-testid="r50-opening" className="space-y-6">
+      <div className="p-6 bg-white rounded-3xl border border-slate-100 shadow-sm space-y-2">
+        <h3 className="text-sm font-black text-slate-800 uppercase">{L('Inventory Opening Balance', 'الرصيد الافتتاحي للمخزون')}</h3>
+        <p className="text-xs text-slate-500">{L('Enter the parts you already hold before starting with the system, part by part. Each part becomes free stock (not reserved for any order) at the cost you enter; no money account moves. A line can be changed or removed until its stock is used.', 'أدخل الأصناف الموجودة لديك قبل بدء العمل على النظام، صنفًا صنفًا. يصبح كل صنف مخزونًا حرًا (غير محجوز لأي أمر) بالتكلفة المدخلة؛ لا يتحرك أي حساب مالي. يمكن تعديل السطر أو حذفه حتى يُستخدم مخزونه.')}</p>
+        {data.closed && <div data-testid="r50-closed" className="p-3 bg-amber-50 text-amber-800 rounded-xl text-xs font-bold">{L('The opening balance is closed by the administrator (Settings). Lines are shown read-only.', 'الرصيد الافتتاحي مغلق من المسؤول (الإعدادات). تُعرض السطور للقراءة فقط.')}</div>}
+        {!data.closed && !data.canEdit && <div data-testid="r50-readonly" className="p-3 bg-slate-50 text-slate-600 rounded-xl text-xs font-bold">{L('You can view the opening balance; entering it is for the inventory roles, management and admins.', 'يمكنك عرض الرصيد الافتتاحي؛ الإدخال لأدوار المخزون والإدارة والمسؤول.')}</div>}
+        {data.isAdmin && <div className="text-[10px] text-slate-400">{L('Admin: close / reopen this opening balance or hide this tab in Settings.', 'المسؤول: أغلق / أعد فتح هذا الرصيد الافتتاحي أو أخفِ هذا التبويب من الإعدادات.')}</div>}
+      </div>
+
+      {error && <div data-testid="r50-error" className="p-3 bg-rose-50 text-rose-700 rounded-xl text-sm">{error}</div>}
+      {notice && <div data-testid="r50-notice" className="p-3 bg-emerald-50 text-emerald-700 rounded-xl text-sm">{notice}</div>}
+
+      {data.canEdit && (
+        <form data-testid="r50-form" onSubmit={startReview} className="p-6 bg-white rounded-3xl border border-slate-100 shadow-sm grid grid-cols-1 md:grid-cols-6 gap-3 items-end">
+          <div className="md:col-span-1"><label className={label}>{L('Part number', 'رقم الصنف')}</label><input data-testid="r50-pn" className={input} value={form.partNumber} disabled={review} onChange={e => setForm({ ...form, partNumber: e.target.value })} /></div>
+          <div className="md:col-span-2"><label className={label}>{L('Part description', 'وصف الصنف')}</label><input data-testid="r50-desc" className={input} value={form.description} disabled={review} onChange={e => setForm({ ...form, description: e.target.value })} /></div>
+          <div><label className={label}>{L('Cost (per unit)', 'التكلفة (للوحدة)')}</label><input data-testid="r50-cost" inputMode="decimal" className={input} value={form.cost} disabled={review} onChange={e => setForm({ ...form, cost: e.target.value })} /></div>
+          <div><label className={label}>{L('Price (per unit)', 'السعر (للوحدة)')}</label><input data-testid="r50-price" inputMode="decimal" className={input} value={form.price} disabled={review} onChange={e => setForm({ ...form, price: e.target.value })} /></div>
+          <div className="grid grid-cols-2 gap-2">
+            <div><label className={label}>{L('Quantity', 'الكمية')}</label><input data-testid="r50-qty" inputMode="numeric" className={input} value={form.quantity} disabled={review} onChange={e => setForm({ ...form, quantity: e.target.value })} /></div>
+            <div><label className={label}>{L('Unit', 'الوحدة')}</label><input data-testid="r50-unit" className={input} value={form.unit} disabled={review} onChange={e => setForm({ ...form, unit: e.target.value })} /></div>
+          </div>
+          {!review ? (
+            <div className="md:col-span-6"><button data-testid="r50-review" type="submit" className="px-6 py-3 bg-blue-600 text-white rounded-xl text-[10px] font-black uppercase tracking-widest">{L('Review (step 1 of 2)', 'مراجعة (الخطوة 1 من 2)')}</button></div>
+          ) : (
+            <div data-testid="r50-review-box" className="md:col-span-6 p-4 bg-blue-50 rounded-2xl text-sm space-y-2">
+              <div>{L('Add to stock', 'إضافة للمخزون')}: <b>{form.quantity.trim()} {form.unit.trim() || 'pcs'}</b> {L('of', 'من')} <b>{form.partNumber.trim()}</b> ({form.description.trim()}) {L('at cost', 'بتكلفة')} <b>{money(Number(form.cost))}</b>, {L('price', 'سعر')} <b>{money(Number(form.price))}</b> = {L('stock value', 'قيمة المخزون')} <b>{money(Number(form.cost) * Number(form.quantity))}</b></div>
+              {existing && <div className="text-amber-700 text-xs">{L('This part already has an opening line; edit that line instead.', 'لهذا الصنف سطر رصيد افتتاحي بالفعل؛ عدّل ذلك السطر.')}</div>}
+              <div className="flex gap-2">
+                <button data-testid="r50-confirm" type="button" disabled={busy} onClick={save} className="px-6 py-3 bg-emerald-600 text-white rounded-xl text-[10px] font-black uppercase tracking-widest disabled:opacity-50">{L('Confirm and save (step 2 of 2)', 'تأكيد وحفظ (الخطوة 2 من 2)')}</button>
+                <button data-testid="r50-back" type="button" disabled={busy} onClick={() => setReview(false)} className="px-6 py-3 bg-slate-200 text-slate-700 rounded-xl text-[10px] font-black uppercase tracking-widest">{L('Back', 'رجوع')}</button>
+              </div>
+            </div>
+          )}
+        </form>
+      )}
+
+      <div className="bg-white rounded-3xl border border-slate-100 shadow-sm overflow-x-auto">
+        <table data-testid="r50-table" className="w-full text-sm">
+          <thead className="bg-slate-50 text-[10px] uppercase text-slate-500">
+            <tr>
+              <th className="p-3 text-start">{L('Part number', 'رقم الصنف')}</th><th className="p-3 text-start">{L('Description', 'الوصف')}</th>
+              <th className="p-3 text-end">{L('Quantity', 'الكمية')}</th><th className="p-3 text-end">{L('Cost', 'التكلفة')}</th><th className="p-3 text-end">{L('Price', 'السعر')}</th>
+              <th className="p-3 text-end">{L('Value at cost', 'القيمة بالتكلفة')}</th><th className="p-3 text-end">{L('On hand now', 'المتاح حاليًا')}</th>
+              <th className="p-3 text-start">{L('Entered', 'أُدخل')}</th><th className="p-3 text-start">{L('State', 'الحالة')}</th><th className="p-3"></th>
+            </tr>
+          </thead>
+          <tbody>
+            {data.lines.length === 0 && <tr><td colSpan={10} className="p-6 text-center text-slate-400">{L('No opening lines yet.', 'لا توجد سطور رصيد افتتاحي بعد.')}</td></tr>}
+            {data.lines.map(l => (
+              <tr key={l.id} data-testid={`r50-row-${l.partNumber}`} className="border-t border-slate-100">
+                {editing && editing.id === l.id ? (
+                  <>
+                    <td className="p-3 font-mono">{l.partNumber}</td>
+                    <td className="p-2"><input data-testid="r50-edit-desc" className={input} value={editing.description} onChange={e => setEditing({ ...editing, description: e.target.value })} /></td>
+                    <td className="p-2"><input data-testid="r50-edit-qty" className={input} value={editing.quantity} onChange={e => setEditing({ ...editing, quantity: e.target.value })} /></td>
+                    <td className="p-2"><input data-testid="r50-edit-cost" className={input} value={editing.cost} onChange={e => setEditing({ ...editing, cost: e.target.value })} /></td>
+                    <td className="p-2"><input data-testid="r50-edit-price" className={input} value={editing.price} onChange={e => setEditing({ ...editing, price: e.target.value })} /></td>
+                    <td colSpan={4}></td>
+                    <td className="p-2 whitespace-nowrap">
+                      <button data-testid="r50-edit-save" disabled={busy} onClick={saveEdit} className="px-3 py-2 bg-emerald-600 text-white rounded-lg text-[10px] font-black uppercase">{L('Save', 'حفظ')}</button>
+                      <button onClick={() => setEditing(null)} className="ms-2 px-3 py-2 bg-slate-200 rounded-lg text-[10px] font-black uppercase">{L('Cancel', 'إلغاء')}</button>
+                    </td>
+                  </>
+                ) : (
+                  <>
+                    <td className="p-3 font-mono">{l.partNumber}</td>
+                    <td className="p-3">{l.description}</td>
+                    <td className="p-3 text-end">{l.quantity} {l.unit}</td>
+                    <td className="p-3 text-end">{money(l.cost)}</td>
+                    <td className="p-3 text-end">{money(l.price)}</td>
+                    <td className="p-3 text-end">{money(l.cost * l.quantity)}</td>
+                    <td className="p-3 text-end">{l.onHand}{l.reserved ? ` (${l.reserved} ${L('reserved', 'محجوز')})` : ''}</td>
+                    <td className="p-3 text-xs text-slate-500">{l.user}, {new Date(l.date).toLocaleDateString()}{l.editedBy ? ` / ${L('edited by', 'عدّله')} ${l.editedBy}` : ''}</td>
+                    <td className="p-3 text-xs">{l.locked ? <span data-testid="r50-locked" className="text-amber-700" title={l.lockReason}>{L('Used: ', 'مستخدم: ')}{l.lockReason}</span> : <span className="text-emerald-700">{L('Opening, unused', 'افتتاحي، غير مستخدم')}</span>}</td>
+                    <td className="p-3 whitespace-nowrap">
+                      {data.canEdit && !l.locked && (
+                        <>
+                          <button data-testid={`r50-edit-${l.partNumber}`} onClick={() => { setError(''); setNotice(''); setEditing({ id: l.id, description: l.description, cost: String(l.cost), price: String(l.price), quantity: String(l.quantity) }); }} className="px-3 py-2 bg-blue-50 text-blue-700 rounded-lg text-[10px] font-black uppercase">{L('Edit', 'تعديل')}</button>
+                          <button data-testid={`r50-remove-${l.partNumber}`} onClick={() => { setError(''); setNotice(''); setRemoving(l); }} className="ms-2 px-3 py-2 bg-rose-50 text-rose-700 rounded-lg text-[10px] font-black uppercase">{L('Remove', 'حذف')}</button>
+                        </>
+                      )}
+                    </td>
+                  </>
+                )}
+              </tr>
+            ))}
+          </tbody>
+          {data.lines.length > 0 && (
+            <tfoot className="bg-slate-50 font-bold">
+              <tr data-testid="r50-totals"><td className="p-3" colSpan={2}>{L('Total', 'الإجمالي')}: {data.totals.lines} {L('lines', 'سطور')}</td><td className="p-3 text-end">{data.totals.quantity}</td><td colSpan={2}></td><td className="p-3 text-end">{money(data.totals.cost)}</td><td colSpan={4}></td></tr>
+            </tfoot>
+          )}
+        </table>
+      </div>
+
+      {removing && (
+        <div data-testid="r50-remove-box" className="p-4 bg-rose-50 rounded-2xl text-sm space-y-2">
+          <div>{L('Remove the opening line of', 'حذف سطر الرصيد الافتتاحي للصنف')} <b>{removing.partNumber}</b>? {L('Its stock goes down by', 'ينقص مخزونه بمقدار')} {removing.quantity} {removing.unit}.</div>
+          <button data-testid="r50-remove-confirm" disabled={busy} onClick={doRemove} className="px-4 py-2 bg-rose-600 text-white rounded-lg text-[10px] font-black uppercase">{L('Remove', 'حذف')}</button>
+          <button onClick={() => setRemoving(null)} className="ms-2 px-4 py-2 bg-slate-200 rounded-lg text-[10px] font-black uppercase">{L('Cancel', 'إلغاء')}</button>
+        </div>
+      )}
+    </div>
+  );
+};
+
+export default InventoryOpeningBalance;

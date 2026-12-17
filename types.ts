@@ -461,6 +461,9 @@ export interface InventoryItem {
   poNumber?: string;
   orderRef?: string;
   logs?: LogEntry[];
+  sellingPrice?: number; // R50: price per unit entered with the inventory opening balance
+  openingLots?: { id: string; partNumber: string; description: string; cost: number; price: number; quantity: number; unit: string; user: string; date: string; editedBy?: string; editedAt?: string; edits?: number; createdPart?: boolean }[]; // R50, server-owned
+  openingBaseline?: number; // R50: on hand right after the last opening change (server-owned)
 }
 
 export interface ProcurementLine {
@@ -710,6 +713,9 @@ export interface AppConfig {
     thresholdNotifications: Record<string, string[]>;
     enableNewOrderAlerts: boolean;
     inventoryDeliveryOverrideEnabled?: boolean; // R49: inventory keeper may deliver under the finance delegation (on when not stored)
+    showFinanceOpeningTab?: boolean; // R50: Finance > Initial Balances shown (shown when not stored); admin switch
+    showInventoryOpeningTab?: boolean; // R50: Inventory > Opening Balance shown (shown when not stored); admin switch
+    inventoryOpeningClosed?: boolean; // R50: inventory opening balance closed by the admin (read only)
     newOrderAlertGroupIds: string[];
     enableRollbackAlerts: boolean;
     rollbackAlertGroupIds: string[];
