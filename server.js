@@ -17677,6 +17677,16 @@ app.post('/api/v1/admin/switch-sandbox', (req, res) => {
   });
 });
 
+// ERP-APPBUGS (key-login 500): a sign-in request whose body is missing or not a JSON object, or whose environment, user name or password
+// is not text, got 500
+// (seen with an API key sign-in). It is refused 400 before the sign-in handler; every well-formed sign-in (password or API key) is unchanged.
+app.post('/api/v1/login', (req, res, next) => {
+    const b = req.body;
+    if (!b || typeof b !== 'object' || Array.isArray(b)) return res.status(400).json({ error: 'Refused: the sign-in request needs a JSON body (user name and password, or an API key).', errorAr: 'مرفوض: طلب الدخول يحتاج إلى بيانات JSON (اسم المستخدم وكلمة المرور أو مفتاح API).' });
+    for (const f of ['username', 'password']) if (b[f] !== undefined && b[f] !== null && typeof b[f] !== 'string') return res.status(400).json({ error: `Refused: the sign-in ${f === 'username' ? 'user name' : 'password'} must be text.`, errorAr: 'مرفوض: بيانات الدخول يجب أن تكون نصاً.' });
+    if (b.environment !== undefined && b.environment !== null && typeof b.environment !== 'string') return res.status(400).json({ error: 'Refused: the sign-in environment must be text (for example "live").', errorAr: 'مرفوض: بيئة الدخول يجب أن تكون نصاً (مثل "live").' });
+    return next();
+});
 app.post('/api/v1/login', (req, res) => {
   const { password, environment, apiKey } = req.body;
   let username = String(req.body.username || '').trim();
