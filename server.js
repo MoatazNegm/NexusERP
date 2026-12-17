@@ -7870,6 +7870,21 @@ const ORDER_EDIT_LOCKED_REASON = (req, order) => {
     if (!order || ORDER_EDIT_EDITABLE_STATUSES.includes(String(order.status))) return null;
     return 'This order is locked: it has passed Technical Review and can no longer be edited.';
 };
+// ERP-1339-O4 (v1.0001349, permissions + money): writing an order's lines (quantities, prices) had no role gate, so warehouse,
+// inventory, shipment, crm, factory and Gov.EInvoice users could rewrite the lines and prices of any order (FULFILLED included) and so
+// move AR. The only screen that sends lines is the Order Management save; the roles below are the ones whose screens or rollback
+// flows edit orders (order management / sales under the lock above, Technical Review, procurement / sourcing, finance), plus the
+// roles mapped to the Order Management menu in Settings, plus admin / management. A caller with no stored role gets the no-role text.
+const ORDER_LINE_WRITE_ROLES = ['order_management', 'sales', 'planning', 'procurement', 'sourcing', 'finance'];
+const ORDER_LINE_WRITE_DENIED = (req, db) => {
+    const roles = req.roles || [];
+    if (roles.length === 0) return noRoleRefusal(req, roles);
+    if (roles.includes('admin') || roles.includes('management')) return null;
+    const st = ((db && db.settings) || []).find(s => s && s.id === 'system_settings') || ((db && db.settings) || [])[0] || {};
+    const mapped = (st.roleMappings && Array.isArray(st.roleMappings.orders)) ? st.roleMappings.orders : [];
+    if (roles.some(r => ORDER_LINE_WRITE_ROLES.includes(r) || mapped.includes(r))) return null;
+    return 'Refused: your role may not change the lines or prices of an order (Order Management). Nothing was changed.';
+};
 // CREATE-LOCK (supervisor ruling 2026-12-09): the order lock on the generic create (POST /api/v1/orders). The order is judged in the
 // status the create would store: no status, null or "" starts it as LOGGED (editable, no lock); a status that is not an order status gets
 // the create's own 400 further on (no lock here); any other spelling is read as canonicalOrderStatus reads it. A create always writes the
@@ -8011,6 +8026,7 @@ const updateInCollection = (col) => (req, res) => {
     // its 403 here, right after the money permission gate and before the order date, project name, stock-money and customer / PO
     // reference 400s. It reads only the caller's roles, the body's lines key and the stored status; nothing is written before it.
     // The same check further down is left as it was (it no longer fires first).
+    if (col === 'orders' && req.body.items !== undefined) { const lw = ORDER_LINE_WRITE_DENIED(req, db); if (lw) return res.status(403).json({ error: lw }); } // ERP-1339-O4
     if (col === 'orders' && req.body.items !== undefined && ORDER_EDIT_LOCKED_REASON(req, oldItem)) {
         return res.status(403).json({ error: ORDER_EDIT_LOCKED_REASON(req, oldItem) });
     }
@@ -9736,6 +9752,7 @@ app.post('/api/v1/orders/:id/items', (req, res) => {
     if (!order) return res.status(404).json({ error: "Order not found" });
     // v1.0001337 round 2 (validator 1337 V10, lock): add-line obeys the order lock of the order save (an Order Management / Sales-only
     // caller may not add a line to an order past Technical Review: same 403 and text, before any data refusal); other roles unchanged.
+    { const lw = ORDER_LINE_WRITE_DENIED(req, db); if (lw) return res.status(403).json({ error: lw }); } // ERP-1339-O4: line routes take the order-line role gate
     { const lk = ORDER_EDIT_LOCKED_REASON(req, order); if (lk) return res.status(403).json({ error: lk }); }
 
     { const rootN = closedRootOfCallOff(order, db.orders || []); if (rootN) return res.status(400).json({ error: `Refused: order ${order.internalOrderNumber} is a call-off of the closed blanket contract ${rootN.internalOrderNumber}; the closed settlement is final - no line can be added.` }); }
@@ -9803,6 +9820,7 @@ app.put('/api/v1/orders/:id/items/:itemId', (req, res) => {
     // v1.0001338 (ERP-1338-LOCK, permissions): the line edit obeys the order lock of the order save and add-line (an Order Management /
     // Sales-only caller may not change a line of an order past Technical Review: same 403 and text, before any data refusal); before,
     // sales1 changed a line of an IN_PRODUCT_HUB order (200). Other roles and the editable statuses are unchanged.
+    { const lw = ORDER_LINE_WRITE_DENIED(req, db); if (lw) return res.status(403).json({ error: lw }); } // ERP-1339-O4: line routes take the order-line role gate
     { const lk = ORDER_EDIT_LOCKED_REASON(req, order); if (lk) return res.status(403).json({ error: lk }); }
 
     order.items = order.items || [];
@@ -9889,6 +9907,7 @@ app.delete('/api/v1/orders/:id/items/:itemId', (req, res) => {
     const order = (db.orders || []).find(o => o.id === req.params.id);
     if (!order) return res.status(404).json({ error: "Order not found" });
     // v1.0001338 (ERP-1338-LOCK, permissions): the line delete obeys the order lock too (same roles, statuses, 403 and text)
+    { const lw = ORDER_LINE_WRITE_DENIED(req, db); if (lw) return res.status(403).json({ error: lw }); } // ERP-1339-O4: line routes take the order-line role gate
     { const lk = ORDER_EDIT_LOCKED_REASON(req, order); if (lk) return res.status(403).json({ error: lk }); }
 
     order.items = order.items || [];
