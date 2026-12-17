@@ -7713,7 +7713,7 @@ const orderFraction = (o) => {
 // NC3 (ERP-B5-OBS-REDO): a party name as it is stored: outer spaces cut, inner runs of white space made one (as a customer rename
 // already stores it). Wallets, receivables and statements find a customer by the EXACT stored name, so a typed order / contract
 // customer name that differs from a stored customer name in white space only takes that stored spelling (old customers stored
-// with their spaces keep their orders), and a new customer takes the spelling its existing orders already use. Case is not changed.
+// with their spaces keep their orders), and a new customer takes the spelling its existing orders already use. Case: see C3 below.
 const wsPartyName = (s) => String(s ?? '').trim().replace(/\s+/g, ' ');
 const usedOrderCustomerNames = (db, t, self) => [...(db.orders || []), ...(db.contracts || [])]
     .filter(o => o && o !== self && typeof o.customerName === 'string' && wsPartyName(o.customerName) === t).map(o => o.customerName);
@@ -7726,14 +7726,39 @@ const orderCustomerNameAsStored = (db, raw, self) => {
     const hits = custs.filter(c => wsPartyName(c.name) === t);
     if (hits.length === 1) return hits[0].name;
     if (hits.length > 1) return raw;
+    // C3 (ERP-ORDERNAME-CASE-VARIANT): a name that differs from ONE stored customer only in case (and / or white space) takes that
+    // customer's stored spelling, so the order is in that customer's AR, wallets, statement and Account Status. Two or more stored
+    // customers that differ only in case (old case twins from before CX16) are not merged: the name is kept as typed (below).
+    const lc = t.toLowerCase();
+    const ci = custs.filter(c => wsPartyName(c.name).toLowerCase() === lc);
+    if (ci.length === 1) return ci[0].name;
     const used = usedOrderCustomerNames(db, t, self);
-    if (!used.length || used.includes(t)) return t;
-    return used.includes(raw) ? raw : used[0];
+    if (used.length) return used.includes(t) ? t : (used.includes(raw) ? raw : used[0]);
+    // C3b (M1): no stored customer of that name yet: the name takes the spelling most existing orders / contracts use in any case
+    // (the first one on a tie), the same rule as customerNameAsStored, so orders typed in other cases before the customer exists
+    // share one spelling and all link once the customer is created. Old case twins (ci.length > 1) keep the name as typed.
+    if (!ci.length) { const best = mostUsedSpelling(usedOrderCustomerNamesCi(db, t, self)); if (best !== undefined) return best; }
+    return t;
 };
+// C3 (ERP-ORDERNAME-CASE-VARIANT): a new customer whose existing orders / contracts use the same name in another case takes the
+// spelling most of them use (the first one on a tie), so those orders link to it. A white-space-only match still wins first.
+const usedOrderCustomerNamesCi = (db, t, self) => [...(db.orders || []), ...(db.contracts || [])]
+    .filter(o => o && o !== self && typeof o.customerName === 'string' && wsPartyName(o.customerName).toLowerCase() === t.toLowerCase()).map(o => o.customerName);
+// the spelling most entries of the list use (the first one on a tie); undefined for an empty list
+function mostUsedSpelling(list) {
+    if (!list.length) return undefined;
+    const n = new Map(); list.forEach(x => n.set(x, (n.get(x) || 0) + 1));
+    let best = list[0]; n.forEach((v, k) => { if (v > n.get(best)) best = k; });
+    return best;
+}
 const customerNameAsStored = (db, raw) => {
     const t = wsPartyName(raw);
     const used = usedOrderCustomerNames(db, t, null);
-    if (!used.length || used.includes(t)) return t;
+    if (used.includes(t)) return t;
+    if (!used.length) {
+        const best = mostUsedSpelling(usedOrderCustomerNamesCi(db, t, null));
+        return best === undefined ? t : best;
+    }
     return used.includes(raw) ? raw : used[0];
 };
 
