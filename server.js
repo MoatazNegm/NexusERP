@@ -51,7 +51,7 @@ import { ORDER_CANCEL_ROLES, ROLLBACK_TO_LOGGED_DENIED, rollbackToLoggedStateRef
 import { mergeBackgroundChanges } from './shared/backgroundMerge.js';
 import { AI_PROVIDERS, CLAUDE_MODELS, CLAUDE_MODEL_IDS, DEFAULT_CLAUDE_MODEL, AI_MODEL_NAME_RE, MAX_AI_MODELS, normalizeModelList, effectiveOpenAiModels, isOpenRouterUrl, modelListInputError } from './shared/aiModels.js';
 import { computeStockValue } from './shared/stockValue.js';
-import { ownRowAllocIndex, heldAwayQty, poReleasedQty, settleReleasedRaise, poReleasedRaiseRefusal, isTakenFromStockEntry, partStatusAP, isOlderUsedUpShape, isOlderUsedUpStockPart } from './shared/allocHeld.js'; // ERP-ALLOC-DUPBLOCK: the PO a stock part keeps after allocations
+import { ownRowAllocIndex, heldAwayQty, poReleasedQty, settleReleasedRaise, poReleasedRaiseRefusal, releasedLotAfter, isTakenFromStockEntry, partStatusAP, isOlderUsedUpShape, isOlderUsedUpStockPart } from './shared/allocHeld.js'; // ERP-ALLOC-DUPBLOCK: the PO a stock part keeps after allocations
 import { safeMailError, mailSentWith } from './shared/mailError.js';
 import { computeCashBank, cashBankMovements, legacyVoidOrigin, legacyVoidGroups, isLegacyVoidReversal } from './shared/cashBank.js';
 import { accountMatches } from './shared/accountSearch.js';
@@ -4506,6 +4506,65 @@ const compReservedQty = (order, comp) => {
     }
     return null;
 };
+// ERP-1334-NONCRIT (a) (v1.0001349, stored stock): production released the unused units of a bought PO lot to free stock (register-
+// manufacturing: part quantity down to the consumed units, poReleasedQty up, the stock row's reservation given back). A later raise of that
+// part takes the released units back out of poReleasedQty (settleReleasedRaise, M2), but the stock row kept them as free stock, so the same
+// units were counted on the order AND as free stock (made-up M1: part 4 with 2 unconsumed, stock row 2 on hand / 0 reserved). A part in
+// that state ('Manufactured', or any status the reservation rule compReservedQty does not track) now reserves the units it takes back
+// (2 on hand / 2 reserved), and a lowering gives them back to free stock. Parts the reservation rule tracks already move by their
+// quantity in reconcileInventory and are left alone here. The raise is refused (releasedRaiseStockRefusal) when fewer released units are
+// still free than it takes back.
+const partMapById = (order) => {
+    const m = new Map();
+    ((order && order.items) || []).forEach(it => partListOf(it).forEach(c => { if (isPartObject(c) && c.id !== undefined && c.id !== null && c.id !== '' && !m.has(String(c.id))) m.set(String(c.id), c); }));
+    return m;
+};
+const hasOwnReleased = (c) => isPartObject(c) && Object.prototype.hasOwnProperty.call(c, 'poReleasedQty');
+const releasedTakeBacks = (oldOrder, newOrder) => {
+    const out = [];
+    if (!oldOrder || !newOrder) return out;
+    if (oldOrder.status === OrderStatus.REJECTED || newOrder.status === OrderStatus.REJECTED) return out;
+    const before = partMapById(oldOrder);
+    partMapById(newOrder).forEach((c, id) => {
+        const s = before.get(id);
+        if (!s || !hasOwnReleased(s) || !hasOwnReleased(c) || !c.inventoryItemId || String(s.inventoryItemId || '') !== String(c.inventoryItemId)) return;
+        const d = Number((poReleasedQty(s) - poReleasedQty(c)).toFixed(3));
+        if (!d) return;
+        if (compReservedQty(oldOrder, s) !== null || compReservedQty(newOrder, c) !== null) return; // the reservation rule moves it already
+        out.push({ invId: c.inventoryItemId, d, comp: c });
+    });
+    return out;
+};
+const releasedRaiseStockRefusal = (db, storedOrder, newItems) => {
+    if (!storedOrder || storedOrder.status === OrderStatus.REJECTED) return null;
+    const before = partMapById(storedOrder);
+    const need = new Map(); const parts = [];
+    (Array.isArray(newItems) ? newItems : []).forEach(it => partListOf(it).forEach(c => {
+        if (!isPartObject(c) || c.id === undefined || c.id === null || c.id === '') return;
+        const s = before.get(String(c.id));
+        if (!s || !hasOwnReleased(s) || !s.inventoryItemId || compReservedQty(storedOrder, s) !== null) return;
+        const r = releasedLotAfter(s, c.quantity);
+        if (!r) return;
+        const take = Number((poReleasedQty(s) - r.rel).toFixed(3));
+        if (take <= 0) return;
+        need.set(s.inventoryItemId, (need.get(s.inventoryItemId) || 0) + take); parts.push(s);
+    }));
+    const bad = [];
+    need.forEach((take, invId) => {
+        const inv = (db.inventory || []).find(i => i.id === invId);
+        if (!inv) return;
+        const free = Math.max(0, (Number(inv.quantityInStock) || 0) - (Number(inv.quantityReserved) || 0));
+        if (take > free + 1e-9) bad.push({ inv, take, free, part: parts.find(p => p.inventoryItemId === invId) });
+    });
+    if (!bad.length) return null;
+    const ref = storedOrder.internalOrderNumber || storedOrder.customerReferenceNumber || storedOrder.id;
+    const list = bad.map(b => `${(b.part && b.part.description) || 'part'} (${b.inv.sku || b.inv.id}: takes back ${b.take} released units, only ${b.free} still free)`).join('; ');
+    const listAr = bad.map(b => `${b.inv.sku || b.inv.id} (المطلوب ${b.take}، المتاح ${b.free})`).join('؛ ');
+    return {
+        error: `Refused: order ${ref} would raise a part whose unused PO units production released to free stock, but those units are no longer all free: ${list}. Raise it only by the units still free, or allocate other stock. Nothing was changed.`,
+        errorAr: `مرفوض: الطلب ${ref} سيرفع كمية مكوّن أعاد الإنتاج وحداته غير المستخدمة إلى المخزون الحر، لكن هذه الوحدات لم تعد كلها حرة: ${listAr}. لم يتم تغيير أي شيء.`,
+    };
+};
 const reconcileInventory = (oldOrder, newOrder, db) => {
     keepUsedAllocUnits(oldOrder, newOrder, db); // v1.0001336 (ERP-1336-C1)
     settleLeavingEntries(oldOrder, newOrder, db); // v1.0001343 (ERP-STOCKCANCEL-DELIVERED-ENTRY): money of an in-transit entry that left the order
@@ -4538,6 +4597,15 @@ const reconcileInventory = (oldOrder, newOrder, db) => {
         if (delta !== 0) inventoryUpdates.set(id, delta);
     });
 
+    // ERP-1334-NONCRIT (a): released PO units a raise takes back are reserved again (a lowering gives them back), see releasedTakeBacks
+    let tookBack = false;
+    releasedTakeBacks(oldOrder, newOrder).forEach(({ invId, d }) => {
+        const invItem = (db.inventory || []).find(inv => inv.id === invId);
+        if (!invItem) return;
+        const st = Number(invItem.quantityInStock) || 0, rs = Number(invItem.quantityReserved) || 0;
+        invItem.quantityReserved = Number((d > 0 ? Math.max(rs, Math.min(st, rs + d)) : Math.max(0, rs + d)).toFixed(3));
+        tookBack = true;
+    });
     // Apply updates to db.inventory
     if (inventoryUpdates.size > 0 && db.inventory) {
         inventoryUpdates.forEach((delta, id) => {
@@ -4552,7 +4620,7 @@ const reconcileInventory = (oldOrder, newOrder, db) => {
         });
         return true;
     }
-    return false;
+    return tookBack;
 };
 
 // (Global updateInventoryItem definition removed - moved to dispatch-action scope)
@@ -8122,6 +8190,7 @@ const updateInCollection = (col) => (req, res) => {
         // v1.0001334 round 2 (ERP-MFG-RELEASE-PO-AP-DROP, M2): a released PO lot may come back up by its released units only
         const rrS = poReleasedRaiseRefusal(oldItem, Array.isArray(req.body.items) ? req.body.items : []);
         if (rrS) return res.status(400).json(rrS);
+        { const rsS = releasedRaiseStockRefusal(db, oldItem, Array.isArray(req.body.items) ? req.body.items : []); if (rsS) return res.status(400).json(rsS); } // ERP-1334-NONCRIT (a)
         // v1.0001335 (ERP-P1-LINE-LOWER-STOCK, stored stock): manufactured / used figures are server-owned; no line below its manufactured
         // units, no line with manufactured units dropped, no part below the units production used
         if (Array.isArray(req.body.items)) madeUsedKeepStored(oldItem.items, req.body.items);
@@ -9874,6 +9943,7 @@ app.put('/api/v1/orders/:id/items/:itemId', (req, res) => {
       const sdL = stockDupPartRefusal(order, nextItems, isStockOrder(order)); if (sdL) return res.status(400).json(sdL); // Round 1325 (ERP-STOCK-DUPPART-ALLOC)
       const trL = poPartTermsRefusal(order, nextItems, db.orders || []); if (trL) return res.status(400).json(trL); // v1.0001320 (ERP-UPDATECOMP-COSTQTY)
       const rrL = poReleasedRaiseRefusal(order, nextItems); if (rrL) return res.status(400).json(rrL); // v1.0001334 round 2 (M2): a released PO lot comes back up by its released units only
+      { const rsL = releasedRaiseStockRefusal(db, order, nextItems); if (rsL) return res.status(400).json(rsL); } // ERP-1334-NONCRIT (a)
       const ubL = usedLowerRefusal(order, nextItems.map((it, k) => (k === itemIdx ? { ...it, id: oldItem.id } : it))); if (ubL) return res.status(400).json(ubL); // v1.0001335 (ERP-P1-LINE-LOWER-STOCK)
       const alL = allocPartClientRefusal(order, nextItems, db.orders || []); if (alL) return res.status(400).json(alL); // v1.0001320 (ERP-ALLOC-RAISE-DRAIN, ERP-ALLOC-PART-REAWARD)
       const miL = tradingMirrorPoRefusal(order, nextItems, db.orders || []); if (miL) return res.status(400).json(miL); } // v1.0001320 round 2 (ERP-UPDATECOMP-COSTQTY (a))
@@ -13961,6 +14031,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     const ucItems = order.items.map(it => (it && Array.isArray(it.components) && it.components.includes(ucComp) ? { ...it, components: it.components.map(c => (c === ucComp ? ucNext : c)) } : it));
                     const trU = poPartTermsRefusal(order, ucItems, db.orders || []); if (trU) return res.status(400).json(trU);
                     const rrU = poReleasedRaiseRefusal(order, ucItems); if (rrU) return res.status(400).json(rrU); // v1.0001334 round 2 (M2): released PO units only
+                    { const rsU = releasedRaiseStockRefusal(db, order, ucItems); if (rsU) return res.status(400).json(rsU); } // ERP-1334-NONCRIT (a)
                     const ubU = usedLowerRefusal(order, ucItems); if (ubU) return res.status(400).json(ubU); // v1.0001335 (ERP-P1-LINE-LOWER-STOCK): not below the used units
                     // v1.0001320 (ERP-ALLOC-RAISE-DRAIN, ERP-ALLOC-PART-REAWARD): a stock-allocation part keeps status / PO / source; a raise only by what the stock part holds
                     const alU = allocPartClientRefusal(order, ucItems, db.orders || []); if (alU) return res.status(400).json(alU); }
