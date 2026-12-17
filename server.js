@@ -13380,9 +13380,12 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 // AP, the supplier ledger and the statement. A real supplier payment never disappears: its amount, date and account stay.
                 if (db.supplierPayments) {
                     const ownIds = new Set(orderPoComponents(order).map(x => x && x.comp && x.comp.id).filter(id => id !== undefined && id !== null && id !== ''));
+                    // NC3 (ERP-HARDDEL-STRAY-ALLOC, V-CRIT2 O1): an allocation on one of this order's own parts whose orderId names no live
+                    // order is released too (the cancel matches on the part alone); one naming another live order stays with it.
+                    const liveIds = new Set((db.orders || []).filter(o => o && o.id !== order.id).map(o => o.id));
                     db.supplierPayments.forEach(sp => {
                         if (!sp || !Array.isArray(sp.allocations)) return;
-                        const mine = sp.allocations.filter(a => a && (a.orderId === order.id || (!a.orderId && ownIds.has(a.componentId))));
+                        const mine = sp.allocations.filter(a => a && (a.orderId === order.id || (ownIds.has(a.componentId) && (!a.orderId || !liveIds.has(a.orderId)))));
                         if (!mine.length) return;
                         const back = mine.reduce((t, a) => t + (Number(a.amount) || 0), 0);
                         sp.allocations = sp.allocations.filter(a => !mine.includes(a));
