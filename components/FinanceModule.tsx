@@ -7647,7 +7647,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                 onClick={() => setOrderMetricFilter(orderMetricFilter === 'wip' ? 'gross_revenue' : 'wip')}
               />
 
-              {/* 5. Committed Supplier AP */}
+              {/* 5. Committed Supplier AP (ERP-CARD-KPI-STOCKORDERS: the description says where stock-order AP is shown) */}
               <OrdersKPICard
                 title={language === 'ar' ? 'مستحقات الموردين (AP)' : 'Committed Supplier AP'}
                 balloonTitle={language === 'ar' ? 'حسابات الموردين الدائنة الملتزم بها' : 'Committed Supplier Accounts Payable'}
@@ -7661,7 +7661,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                 subtext={language === 'ar' ? 'التزامات للموردين' : 'Owed for Sourced Parts'}
                 badge={language === 'ar' ? 'دائنون' : 'Payable'}
                 badgeClass="bg-purple-100 text-purple-700"
-                description={language === 'ar' ? 'حسابات الموردين الدائنة: إجمالي الالتزامات المستحقة أو الملتزم بها للموردين عن المواد والمكونات المشتراة لهذه الأوامر. أجزاء مخزون الشركة وأجزاء التعهيد بلا مورد تكلفة وليست دائنًا للموردين.' : 'Accounts Payable: Total obligations committed or owed to suppliers for materials and components bought for active orders. Parts from own stock and outsourcing parts with no supplier are a cost, not a supplier payable.'}
+                description={language === 'ar' ? 'حسابات الموردين الدائنة: إجمالي الالتزامات المستحقة أو الملتزم بها للموردين عن المواد والمكونات المشتراة لهذه الأوامر. أجزاء مخزون الشركة وأجزاء التعهيد بلا مورد تكلفة وليست دائنًا للموردين. مستحقات الموردين عن أوامر المخزون الداخلية ليست في هذه البطاقة: تظهر في تبويب أوامر المخزون وفي حسابات الموردين (AP) وفي سطر الدائنين في دفتر الأستاذ.' : 'Accounts Payable: Total obligations committed or owed to suppliers for materials and components bought for active orders. Parts from own stock and outsourcing parts with no supplier are a cost, not a supplier payable. Supplier AP of internal stock orders is not in this card: it is in the Stock Orders tab, the Suppliers AP tab and the Ledger AP line.'}
                 formula={language === 'ar' ? 'المعادلة: Σ (إجمالي تكلفة أجزاء الموردين - سدادات الموردين)' : 'Formula: Σ (Gross Cost of Supplier Parts - Supplier Payments)'}
                 alignBalloon="center"
                 isSelected={orderMetricFilter === 'supplier_ap'}
