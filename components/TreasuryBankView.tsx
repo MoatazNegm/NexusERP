@@ -172,10 +172,11 @@ export const TreasuryBankView: React.FC<{ refreshKey?: number; companyName?: str
       [isAr ? 'النقدية / البنك (حالة الحسابات)' : 'Cash / Bank (Account Status)', '', data.cashBank.openingBalance, data.cashBank.entered, data.cashBank.paid, data.cashBank.closingBalance, '']] : undefined,
     emptyText: isAr ? 'لا توجد حسابات نقدية' : 'No money accounts'
   });
+  // ERP-TREASURY-OPENROW-DATE: the opening balance row carries the range start day (not the first movement day)
   const accTable = (a: TrAccount): ReportTable => ({
     sheetName: (isAr ? 'كشف ' : 'Statement ') + accName(a).slice(0, 20),
     columns: [{ label: isAr ? 'التاريخ' : 'Date' }, { label: isAr ? 'البيان' : 'Description' }, { label: isAr ? 'وارد' : 'In', align: 'end' }, { label: isAr ? 'منصرف' : 'Out', align: 'end' }, { label: isAr ? 'الرصيد' : 'Balance', align: 'end' }],
-    rows: [[a.movements.length ? a.movements[0].day : applied.from, isAr ? 'رصيد أول الفترة' : 'Opening balance', '', '', a.openingBalance], ...a.movements.map(m => [m.day, moveText(m), m.entered || '', m.paid || '', m.balance])],
+    rows: [[(data?.from || applied.from || (a.movements.length ? a.movements[0].day : '')), isAr ? 'رصيد أول الفترة' : 'Opening balance', '', '', a.openingBalance], ...a.movements.map(m => [m.day, moveText(m), m.entered || '', m.paid || '', m.balance])],
     footer: [[isAr ? 'الإجمالي' : 'Total', '', a.entered, a.paid, a.closingBalance]],
     emptyText: isAr ? 'لا توجد حركات' : 'No movements'
   });
