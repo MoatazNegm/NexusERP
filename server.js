@@ -1911,6 +1911,7 @@ const isAdminUser = (req) => {
 // restore / full-restore are admin-gated; the sandbox stub and sandbox reset write server-made copies only).
 // First-login bootstrap (App.tsx updateSettings / updateModules while the record does not exist yet): the fixed id only
 // ('system_settings' / 'system_modules'), a caller with at least one role, never over an existing record.
+//  - N1: the stored id is always the fixed one; a PUT keeps the path id, so a body id (blank or other) can never replace the stored id;
 const SETTINGS_ADMIN_ERROR = 'Admin privileges are required to change the settings.';
 const SETTINGS_ADMIN_ERROR_AR = 'مرفوض: تغيير الإعدادات يتطلب صلاحيات المدير. لم يُحفظ شيء.';
 const MODULES_ADMIN_ERROR = 'Admin privileges are required to change the modules.';
@@ -1928,9 +1929,13 @@ const configWriteRefusal = (col, req, db, isPut) => {
   const list = Array.isArray(db && db[col]) ? db[col] : [];
   const noRecord = !list.some(s => s && typeof s === 'object' && s.id);
   const firstLogin = noRecord && id === rec.id;
-  if (isAdminUser(req)) return null;
+  if (isAdminUser(req)) {
+    if (body && isPut) body.id = req.params.id; // N1: the stored id is the path id
+    else if (body && noRecord && (typeof body.id !== 'string' || !body.id.trim())) body.id = rec.id; // N1: first record, blank id
+    return null;
+  }
   const hasRole = Array.isArray(req.roles) && req.roles.some(r => typeof r === 'string' && r.trim());
-  if (firstLogin && hasRole) return null;
+  if (firstLogin && hasRole) { if (body && isPut) body.id = req.params.id; return null; } // N1: the stored id is the path id
   return { status: 403, body: { error: rec.error, errorAr: rec.errorAr } };
 };
 
