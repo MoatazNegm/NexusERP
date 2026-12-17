@@ -530,6 +530,7 @@ export const receiveComponentRefusal = (order, item, comp, stockOrder) => {
 };
 export const receiptFieldsRefusal = (stored, sent) => {
     if (!isObjPart(stored) || !isObjPart(sent)) return null;
+    { const sp = stockPartPoStatusRefusal(stored, sent); if (sp) return sp; } // C8 (ERP-RECV-STOCK-DELETE, J-N9)
     const what = [];
     if (ownPF(sent, 'receivedQty') && !(rqNum(sent.receivedQty) === rqNum(stored.receivedQty))) what.push(`received quantity ${JSON.stringify(sent.receivedQty)}`);
     if (ownPF(sent, 'status')) {
