@@ -455,6 +455,21 @@ export const registerCnpRoutes = (app, deps) => {
     // R47 lines that said where the money of a customer / supplier row went (order / project / wallet) stay stored with the row
     const fixedKinds = ['ORDER', 'PROJECT', 'WALLET'];
     const fixed = partyRow(row) ? old.lines.filter((l) => fixedKinds.includes(kindOfValueId(l.cnpId)) && lk.locked.has(kindOfValueId(l.cnpId))) : [];
+    // ERP-CNP-PARTY-EDIT (judge J30): on a customer / supplier party row, where the money went (order / project / wallet) and its
+    // nature come from the party entry. A manual order / project / wallet line (e.g. ORDER on the wallet part: CnP positions then showed
+    // the order while the money sat in the general wallet) and a nature switch (INCOME <-> EXPENSE) are refused; other kinds stay editable.
+    if (partyRow(row)) {
+      const odd = manual.find((l) => isObj(l) && fixedKinds.includes(kindOfValueId(txt(l.cnpId))) && !fixed.some((f) => f.cnpId === txt(l.cnpId)));
+      if (odd) {
+        const kOdd = kindOfValueId(txt(odd.cnpId)); const lbO = DIMENSION_LABELS[kOdd] || T(kOdd, kOdd);
+        return refuse(res, R(`the ${lbO.en} of a customer / supplier entry is where its money went and is fixed by the party entry; it cannot be added here. Correct it with the money action (reverse or correct the entry); you can still add lines of other kinds.`,
+          `${lbO.ar} في قيد عميل / مورد هو المكان الذي ذهب إليه المال ويحدده قيد الطرف؛ لا يمكن إضافته هنا. صححه بإجراء المال (عكس القيد أو تصحيحه)؛ يمكنك إضافة بنود من أنواع أخرى.`));
+      }
+      if (old.nature && b.nature !== old.nature) {
+        return refuse(res, R(`the nature of a customer / supplier entry follows its money direction (${old.nature}) and cannot be changed here.`,
+          `نوع قيد العميل / المورد يتبع اتجاه المال (${old.nature === 'INCOME' ? 'إيراد' : 'مصروف'}) ولا يمكن تغييره هنا.`));
+      }
+    }
     const valueAccounts = cnpValueAccountList(db, { supplierIdsOf: (o) => supplierIdsOf(db, o) }); // the same resolver as Correct (server.js)
     const nl = normalizeCnpLines(manual, amount, valueAccounts); // fix1: a disabled account is refused by its name
     if (!nl.ok) return refuse(res, nl.refusal);
