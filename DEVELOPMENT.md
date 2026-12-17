@@ -3091,3 +3091,11 @@ Each change was reproduced twice on a9c1477 (v1.0001346) on a private copy (made
 - **Reverted (back in the non-critical queue):** ERP-B5-OBS (commit 56fd6b8, names trimmed at create). V-NC1 found it splits a customer from its orders when the order keeps the raw typed name (a critical customer/order link fault); the redo must trim the order's customerName in the same way or use the name the server returns.
 - **Changed sheet step:** FB3701 step FB4092 (section T, T1-10 hard delete of the stock order) expects the new C2 behaviour (payment stays 228.00; the undelivered 91.20 goes to the supplier general wallet). The platform copy of FB3701 (test 3402) is not patched: stored results are final.
 - Release test: FB4750, FB4700, FB4600, FB4200, FB3710 and the regression runners (see REL1350 notes).
+
+## Release 1351 (v1.0001351: non-critical batch round 2, merged on v1.0001350)
+
+- **ERP-B5-OBS redo (branch fix-nc2, V-NC2 ACCEPT):** a new customer or supplier name is stored trimmed (outer spaces cut, inner spaces made one) by server-side normalisation, and the link to the customer's orders is kept: the order's customerName is normalised the same way, so a customer is never split from its orders. The AI scan uses the stored spelling. The first attempt was reverted in 1350 because it split the link.
+- **ERP-HARDDEL-STRAY-ALLOC:** hard delete of an order also releases the stock allocations on its own parts whose orderId names no live order.
+- **ERP-HARNESS-ENTRY-IMPORTS:** the fb4500 screen harness imports from its place in the repo (../../../); tsc errors 74 -> 69.
+- **Non-critical batch summary (rounds 1-2):** 24 + 3 non-critical fixes released (23 in 1350 plus the B5 redo, stray allocations and the harness path in 1351); the B5 first attempt was reverted in 1350. No reverts in this round, trial merge clean.
+- No new test sheet this round (nothing to upload). Release test: FB4750, FB4700, FB4600, FB4200, FB3710 and the regression runners (see REL1351 notes).
