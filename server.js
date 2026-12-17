@@ -16158,7 +16158,10 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
             case 'issue-invoice':
                 // CX16: an invoice is issued once; a repeat is refused and not logged.
                 if (order.invoiceNumber) throw new Error(`Refused: already invoiced (${order.invoiceNumber})`);
-                order.status = OrderStatus.INVOICED;
+                // ERP-R49-NONCRIT N4: the status never moves backward because of invoicing. An order already released from the hub,
+                // delivered, waiting for the Gov. e-invoice or fulfilled keeps its status; the invoice (number, L.E. amounts, log line) is
+                // still recorded. Every earlier status moves to INVOICED as before.
+                if (![OrderStatus.HUB_RELEASED, OrderStatus.DELIVERED, OrderStatus.WAITING_GOVE, OrderStatus.FULFILLED].includes(order.status)) order.status = OrderStatus.INVOICED;
                 if (!order.invoiceNumber) {
                     const datePart = new Date().toISOString().slice(2, 10).replace(/-/g, '');
                     const randomPart = Math.floor(Math.random() * 1000).toString().padStart(3, '0');
