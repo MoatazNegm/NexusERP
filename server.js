@@ -16313,7 +16313,13 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     });
                 }
                 if (!order.deliveries) order.deliveries = [];
-                const deliveryId = `DEL-${Date.now()}`;
+                // ERP-R49-NONCRIT N8: a delivery id is never reused on an order. DEL-<ms> as before; when this order already holds that
+                // id (two deliveries in the same millisecond), a counter is added (DEL-<ms>-2, -3 ...). Stored older records are not changed.
+                let deliveryId = `DEL-${Date.now()}`;
+                {
+                    const usedDelIds = new Set((Array.isArray(order.deliveries) ? order.deliveries : []).filter(d => d && typeof d === 'object').map(d => String(d.id)));
+                    if (usedDelIds.has(deliveryId)) { const baseDelId = deliveryId; let n = 2; while (usedDelIds.has(`${baseDelId}-${n}`)) n++; deliveryId = `${baseDelId}-${n}`; }
+                }
 
                 let deliveryDetails = [];
                 const deliveredRecItems = [];
