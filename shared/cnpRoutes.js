@@ -112,6 +112,8 @@ export const registerCnpRoutes = (app, deps) => {
     if (!plan.ok) return { refusal: plan.refusal };
     const amount = Number(b.amount);
     if (!Number.isFinite(amount) || amount <= 0 || r2(amount) !== amount) return { refusal: R('the amount must be above 0 with at most 2 decimals.', 'المبلغ يجب أن يكون أكبر من 0 بخانتين عشريتين على الأكثر.') };
+    // ERP-1347-NONCRIT (1e12 cap): the limit of the money entry routes (MONEY_AMOUNT_MAX in server.js)
+    if (amount > 1e12) return { refusal: R('the amount is above the limit 1,000,000,000,000.', 'المبلغ أكبر من الحد 1,000,000,000,000.') };
     if (!plan.cnpAllowed) {
       if (arr(b.cnp).length || (b.nature !== undefined && b.nature !== null && b.nature !== '')) return { refusal: R('a money transfer between own accounts and a direct payment (customer paid supplier) carry no CnP and no Expense / Income.', 'التحويل بين حسابات الشركة والدفع المباشر (العميل دفع للمورد) بلا بنود تكلفة وربح وبلا مصروف / إيراد.') };
       return { payer: pa.ref, receiver: re.ref, plan, nature: null, lines: [], amount };

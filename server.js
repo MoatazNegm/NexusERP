@@ -9265,7 +9265,9 @@ const ledgerCreateRefusal = (db, body) => {
     if (typeof b.type !== 'string' || !LEDGER_POST_TYPES.includes(b.type)) return `Refused: the ledger entry type must be one of ${LEDGER_POST_TYPES.join(', ')} (got "${b.type === undefined ? '' : String(b.type)}").`;
     { const okType = typeof b.amount === 'number' || (typeof b.amount === 'string' && b.amount.trim() !== '');
       const amt = okType ? Number(b.amount) : NaN;
-      if (!Number.isFinite(amt) || !(amt > 0)) return `Refused: the amount of a ledger entry must be a number above 0 (got "${b.amount === undefined ? '' : String(b.amount)}"); a correction is a new entry of the other type.`; }
+      if (!Number.isFinite(amt) || !(amt > 0)) return `Refused: the amount of a ledger entry must be a number above 0 (got "${b.amount === undefined ? '' : String(b.amount)}"); a correction is a new entry of the other type.`;
+      // ERP-1347-NONCRIT (1e12 cap): the same limit as the money entry routes (MONEY_AMOUNT_MAX); before, 5e12 was booked here
+      if (amt > 1e12) return `Refused: the amount of a ledger entry is above the limit 1,000,000,000,000 (got "${String(b.amount)}"). Nothing was recorded.`; }
     { const catN = String(b.category || '').trim().replace(/\s+/g, ' ').toLowerCase();
       if (LEDGER_SUPPLIER_CATEGORIES.includes(catN)) return `Refused: the category "${String(b.category).trim()}" is written only by the supplier ${catN === 'supplier payment' ? 'payment' : 'refund'} action (Finance > Supplier Accounts); the generic ledger entry cannot use it.`; }
     if (b.id !== undefined && b.id !== null && b.id !== '') {
@@ -13959,6 +13961,19 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 if (payload.updates && typeof payload.updates === 'object' && !stockCopyHoldsPo(ucComp)) PO_OWNED_FIELDS.forEach(f => { delete payload.updates[f]; });
                 // Round 1329 (ERP-1326-NICE N1): a stored part is marked received only by Receive (no receivedQty / RECEIVED from an update)
                 { const rr = (payload.updates && typeof payload.updates === 'object') ? receiptFieldsRefusal(ucComp, payload.updates) : null; if (rr) { const e = new Error(rr.error); e.errorAr = rr.errorAr; throw e; } }
+                // ERP-1347-NONCRIT: an update that makes a part AWARDED names a known supplier, as the award action does (v1.0001347
+                // ERP-AWARD-NOSUPPLIER); a part on an OUTSOURCING line may stay with no supplier (user ruling 2026-12-14). Nothing changes on refusal.
+                if (payload.updates && typeof payload.updates === 'object' && String(payload.updates.status || '').trim().toUpperCase() === 'AWARDED'
+                    && String(ucComp.status || '').trim().toUpperCase() !== 'AWARDED') {
+                    const supU = Object.prototype.hasOwnProperty.call(payload.updates, 'supplierId') ? payload.updates.supplierId : ucComp.supplierId;
+                    const supUT = (supU === undefined || supU === null) ? '' : String(supU).trim();
+                    const outsU = String(order.items[ucItemIdx].productionType || '').toUpperCase().trim() === 'OUTSOURCING';
+                    if ((!supUT && !outsU) || (supUT && !(db.suppliers || []).some(sp => sp && String(sp.id) === supUT))) {
+                        const e = new Error(supUT ? `Refused: supplier ${supUT.slice(0, 40)} was not found; the part was not changed.` : 'Refused: a part is set AWARDED only with its supplier (supplierId); the part was not changed.');
+                        e.errorAr = supUT ? `مرفوض: المورد ${supUT.slice(0, 40)} غير موجود؛ لم يتغير المكوّن.` : 'مرفوض: لا يُرسى المكوّن (AWARDED) إلا مع تحديد المورد؛ لم يتغير المكوّن.';
+                        throw e;
+                    }
+                }
                 // CX03: raising a stock reservation needs free stock for the extra quantity.
                 if (ucComp.source === 'STOCK' && ucComp.inventoryItemId && payload.updates && Number(payload.updates.quantity) > (Number(ucComp.quantity) || 0)) {
                     const ucInv = (db.inventory || []).find(i => i.id === ucComp.inventoryItemId);
@@ -14115,7 +14130,10 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                         if (targetComponent) {
                             comp.status = 'AWARDED';
                             comp.awardId = awardId;
-                            comp.supplierId = payload.supplierId;
+                            // ERP-1347-NONCRIT: a blank supplier id (outsourcing award with no supplier) is not stored as '' / spaces; a
+                            // named supplier id is stored trimmed (the check above found it by its trimmed text)
+                            { const supIdW = (payload.supplierId === undefined || payload.supplierId === null) ? '' : String(payload.supplierId).trim();
+                              if (supIdW) comp.supplierId = (typeof payload.supplierId === 'string') ? supIdW : payload.supplierId; else delete comp.supplierId; }
                             comp.supplierName = payload.supplierName;
                             comp.unitCost = targetComponent.unitCost || 0;
                             { const tpIn = (targetComponent.taxPercent !== undefined && targetComponent.taxPercent !== null && targetComponent.taxPercent !== '') ? targetComponent.taxPercent : payload.taxPercent; const tpNum = Number(tpIn); comp.taxPercent = (tpIn === undefined || tpIn === null || tpIn === '' || !Number.isFinite(tpNum)) ? 14 : tpNum; } // CX13: a typed 0 percent stays 0
