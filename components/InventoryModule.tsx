@@ -930,6 +930,70 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
   const [pendingDispatch, setPendingDispatch] = useState<CustomerOrder | null>(null);
   const [dispatchInputs, setDispatchInputs] = useState<Record<string, string>>({});
 
+  // R49 (ERP-DELIVERY-OVERRIDE): the inventory keeper delivers to the customer under the finance delegation. Shown when the Settings
+  // switch is on (on when not stored) to an admin or an inventory role (Settings roleMappings.inventory, default ['inventory']); the
+  // server checks the same and refuses otherwise. Button 1 (Product Hub tab): goods at the hub for the order; button 2 (Reception tab):
+  // receive from the supplier and deliver the same quantity in one step. Both offer the delivery note download after success.
+  type R49State = { mode: 'deliver' | 'receive'; order: CustomerOrder; item: CustomerOrderItem; comp?: ManufacturingComponent; max: number; qty: string; requestId: string; busy: boolean; error?: string; done?: { deliveryId: string } };
+  const [r49, setR49] = useState<R49State | null>(null);
+  const r49On = useMemo(() => {
+    if ((config.settings as any)?.inventoryDeliveryOverrideEnabled === false) return false;
+    const roles: string[] = (currentUser && Array.isArray(currentUser.roles)) ? currentUser.roles as string[] : [];
+    const map = (config.settings as any)?.roleMappings?.inventory;
+    const allowed: string[] = Array.isArray(map) && map.length ? map : ['inventory'];
+    return roles.includes('admin') || roles.some(r => allowed.includes(r));
+  }, [config.settings, currentUser]);
+  const r49NewRequest = () => `r49-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+  const r49Needs = (it: CustomerOrderItem) => Math.max(0, getItemEffectiveQty(it) - (Number(it.dispatchedQty) || 0));
+  const r49BlockedStatus = (o: CustomerOrder) => ['LOGGED', 'REJECTED', 'TECHNICAL_REVIEW', 'NEGATIVE_MARGIN', 'IN_HOLD'].includes(String(o.status));
+  // button 2 is offered on a trading line's own supplier part (not a stock part), when the line has no other supplier part
+  const r49ReceiveMax = (o: CustomerOrder, it: CustomerOrderItem, c: ManufacturingComponent): number => {
+    if (!r49On || isStockOrder(o) || r49BlockedStatus(o) || it.productionType !== 'TRADING') return 0;
+    if ((c as any).forStock || c.status === 'ORDERED_FOR_STOCK' || (c as any).source === 'STOCK') return 0;
+    const parts = objList<ManufacturingComponent>(it.components);
+    if (parts.some(p => p !== c && (p as any).source !== 'STOCK')) return 0;
+    const left = Math.max(0, (Number(c.quantity) || 0) - (Number(c.receivedQty) || 0));
+    return Math.min(left, r49Needs(it));
+  };
+  const r49DeliverRows = useMemo(() => {
+    const list: { order: CustomerOrder; item: CustomerOrderItem; max: number }[] = [];
+    if (!r49On) return list;
+    allOrders.forEach(o => {
+      if (isStockOrder(o) || r49BlockedStatus(o)) return;
+      objList<CustomerOrderItem>(o.items).forEach(it => {
+        const inStock = Math.max(0, (Number(it.hubReceivedQty) || 0) - (Number(it.dispatchedQty) || 0));
+        const max = Math.min(inStock, r49Needs(it));
+        if (max > 0) list.push({ order: o, item: it, max });
+      });
+    });
+    return list;
+  }, [allOrders, r49On]);
+  const r49Open = (mode: 'deliver' | 'receive', order: CustomerOrder, item: CustomerOrderItem, max: number, comp?: ManufacturingComponent) =>
+    setR49({ mode, order, item, comp, max, qty: String(max), requestId: r49NewRequest(), busy: false });
+  const r49Submit = async () => {
+    if (!r49 || r49.busy || r49.done) return;
+    const qty = Number(r49.qty);
+    if (!Number.isInteger(qty) || qty <= 0 || qty > r49.max) {
+      setR49({ ...r49, error: isAr ? `أدخل عدداً صحيحاً من 1 إلى ${r49.max}` : `Enter a whole number from 1 to ${r49.max}` });
+      return;
+    }
+    setR49({ ...r49, busy: true, error: undefined });
+    try {
+      const saved: any = r49.mode === 'deliver'
+        ? await dataService.keeperDeliver(r49.order.id, [{ itemId: r49.item.id, qty }], r49.requestId)
+        : await dataService.keeperReceiveDeliver(r49.order.id, r49.item.id, r49.comp!.id, qty, r49.requestId);
+      const rec = (Array.isArray(saved?.deliveries) ? saved.deliveries : []).filter((d: any) => d && d.requestId === r49.requestId).pop();
+      setR49(s => s ? { ...s, busy: false, done: { deliveryId: rec ? String(rec.id) : '' } } : s);
+      await loadData();
+    } catch (e: any) {
+      setR49(s => s ? { ...s, busy: false, error: (isAr && e.errorAr) || e.message || 'Failed' } : s);
+    }
+  };
+  const r49Download = async (orderId: string, deliveryId: string) => {
+    try { await dataService.downloadDeliveryNote(orderId, deliveryId); }
+    catch (e: any) { alert((isAr && e.errorAr) || e.message); }
+  };
+
   const loadData = async () => {
     const [invData, orderData, suppData] = await Promise.all([
       dataService.getInventory(),
@@ -2798,7 +2862,10 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
                 headerClassName: 'px-8 py-4 text-white text-right',
                 cellClassName: 'px-8 py-6 text-right',
                 sortable: false,
-                render: r => (
+                render: r => {
+                  const r49Max = r49ReceiveMax(r.order, r.item, r.comp);
+                  return (
+                  <div className={`flex flex-col gap-2 ${isAr ? 'items-start' : 'items-end'}`}>
                   <button
                     onClick={() => {
                       setPendingConfirm({ type: 'material', order: r.order, item: r.item, comp: r.comp });
@@ -2808,7 +2875,18 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
                   >
                     {t('inventory.actions.processReception')}
                   </button>
-                )
+                  {r49Max > 0 && (
+                    <button
+                      data-testid="r49-receive-deliver"
+                      onClick={() => r49Open('receive', r.order, r.item, r49Max, r.comp)}
+                      className="px-4 py-2 bg-violet-600 text-white font-black text-[9px] uppercase rounded-xl shadow hover:bg-violet-700 transition-all whitespace-nowrap"
+                    >
+                      <i className="fa-solid fa-truck-fast"></i> {isAr ? 'استلام وتسليم للعميل' : 'Receive and deliver to customer'}
+                    </button>
+                  )}
+                  </div>
+                  );
+                }
               },
             ]}
           />
@@ -2889,6 +2967,34 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
               ]}
             />
           </div>
+
+          {r49On && (
+            <div data-testid="r49-hub-deliver" className="bg-white rounded-3xl border border-violet-200 shadow-sm overflow-hidden">
+              <div className="p-8 border-b border-violet-100 bg-violet-50/50">
+                <h3 className="text-xl font-black text-slate-800 uppercase tracking-tight">{isAr ? 'تسليم للعميل من المخزن (بتفويض المالية)' : 'Deliver to customer from stock (finance delegated)'}</h3>
+                <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mt-1">{isAr ? 'البضاعة المستلمة لكل أمر؛ التسليم دون انتظار اعتماد المالية' : 'Received goods per order; deliver without waiting for the finance approval'}</p>
+              </div>
+              <SortableTable<{ order: CustomerOrder; item: CustomerOrderItem; max: number }>
+                storageKey="inv-r49-deliver"
+                theadClassName="bg-slate-900 text-[10px] font-black uppercase text-slate-400 tracking-widest"
+                rowClassName="hover:bg-violet-50/30 transition-colors"
+                data={r49DeliverRows}
+                rowKey={(r) => `${r.order.id}-${r.item.id}`}
+                emptyMessage={isAr ? 'لا توجد بضاعة مستلمة بانتظار التسليم.' : 'No received goods waiting for delivery.'}
+                columns={[
+                  { key: 'ref', label: isAr ? 'المرجع / العميل' : 'Reference / Customer', headerClassName: 'px-8 py-4 text-white', cellClassName: 'px-8 py-4', sortValue: r => r.order.internalOrderNumber, render: r => (<><div className="font-mono text-xs font-black text-blue-600">{r.order.internalOrderNumber}</div><div className="font-bold text-slate-800 text-sm">{r.order.customerName}</div><div className="text-[9px] font-bold text-slate-400">{t('inventory.labels.custPo')}: {r.order.customerReferenceNumber}</div></>) },
+                  { key: 'line', label: isAr ? 'بند الطلب' : 'Line Item', headerClassName: 'px-8 py-4 text-white', cellClassName: 'px-8 py-4', sortValue: r => plainText(r.item.description), render: r => <div className="font-bold text-slate-700 text-xs">{plainText(r.item.description)}</div> },
+                  { key: 'stock', label: isAr ? 'بالمخزن / المعتمد' : 'In stock / Approved', headerClassName: 'px-8 py-4 text-white text-center', cellClassName: 'px-8 py-4 text-center', sortValue: r => r.max, render: r => (<><div className="font-black text-slate-900 text-xs">{Math.max(0, (r.item.hubReceivedQty || 0) - (r.item.dispatchedQty || 0))} {plainText(r.item.unit)}</div><div className="text-[9px] font-bold text-slate-400">{isAr ? 'معتمد من المالية:' : 'Finance approved:'} {Math.max(0, (r.item.approvedForDispatchQty || 0) - (r.item.dispatchedQty || 0))}</div></>) },
+                  { key: 'action', label: t('inventory.labels.action'), headerClassName: `px-8 py-4 text-white ${isAr ? 'text-left' : 'text-right'}`, cellClassName: `px-8 py-4 ${isAr ? 'text-left' : 'text-right'}`, sortable: false, render: r => (
+                    <button data-testid="r49-deliver" onClick={() => r49Open('deliver', r.order, r.item, r.max)}
+                      className="px-4 py-2 bg-violet-600 text-white font-black text-[9px] uppercase rounded-xl shadow hover:bg-violet-700 transition-all whitespace-nowrap">
+                      <i className="fa-solid fa-truck"></i> {isAr ? 'تسليم للعميل (بتفويض المالية)' : 'Deliver to customer (finance delegated)'}
+                    </button>
+                  ) },
+                ]}
+              />
+            </div>
+          )}
 
           <div className="bg-white rounded-3xl border border-slate-200 shadow-sm overflow-hidden opacity-80">
             <div className="p-8 border-b border-slate-100 flex justify-between items-center">
@@ -3340,6 +3446,55 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* R49: keeper delivery under the finance delegation (button 1) / receive and deliver in one step (button 2) */}
+      {r49 && (
+        <div className="fixed inset-0 bg-slate-900/80 backdrop-blur-md z-[100] flex items-center justify-center p-4">
+          <div data-testid="r49-modal" dir={isAr ? 'rtl' : 'ltr'} className="bg-white rounded-[2.5rem] shadow-2xl w-full max-w-md p-8">
+            <h3 className="text-xl font-black text-slate-800">
+              {r49.mode === 'deliver' ? (isAr ? 'تسليم للعميل (بتفويض المالية)' : 'Deliver to customer (finance delegated)') : (isAr ? 'استلام وتسليم للعميل' : 'Receive and deliver to customer')}
+            </h3>
+            <p className="text-[10px] font-bold text-slate-500 mt-1">
+              {r49.mode === 'deliver'
+                ? (isAr ? 'يتم التسليم من المخزن كما لو اعتمدت المالية الكمية (تفويض لأمين المخزن).' : 'Delivered from the stock as if finance had approved the quantity (delegated to the inventory keeper).')
+                : (isAr ? 'المورد يشحن مباشرة إلى العميل: تؤكد استلام هذه الكمية ويتم تسليمها للعميل في خطوة واحدة.' : 'The supplier ships straight to the customer: you confirm this quantity is received and it is delivered to the customer in one step.')}
+            </p>
+            <div className="p-4 bg-slate-50 rounded-2xl border border-slate-100 my-5 text-xs space-y-1">
+              <div><span className="font-black">{r49.order.internalOrderNumber}</span> · {r49.order.customerName}</div>
+              <div className="text-slate-500">{t('inventory.labels.custPo')}: {r49.order.customerReferenceNumber}</div>
+              <div className="font-bold">{plainText(r49.item.description)}{r49.comp ? ` · ${plainText(r49.comp.description)}` : ''}</div>
+              <div className="text-slate-500">{isAr ? 'الحد الأقصى:' : 'Maximum:'} <span data-testid="r49-max" className="font-black text-slate-800">{r49.max}</span> {plainText(r49.item.unit)}</div>
+            </div>
+            {!r49.done ? (
+              <>
+                <label className="text-[10px] font-black uppercase text-slate-400">{isAr ? 'الكمية المسلّمة' : 'Quantity delivered'}</label>
+                <input data-testid="r49-qty" type="number" min={1} max={r49.max} step={1} value={r49.qty} disabled={r49.busy}
+                  onChange={e => setR49({ ...r49, qty: e.target.value, error: undefined })}
+                  className="w-full mt-1 px-4 py-3 border border-slate-200 rounded-2xl font-black text-slate-800" />
+                {r49.error && <div data-testid="r49-error" className="mt-3 text-xs font-bold text-rose-600">{r49.error}</div>}
+                <div className="flex gap-3 mt-6">
+                  <button onClick={() => setR49(null)} disabled={r49.busy} className="flex-1 py-3 bg-slate-100 text-slate-600 font-black rounded-2xl text-[10px] uppercase">{isAr ? 'إلغاء' : 'Cancel'}</button>
+                  <button data-testid="r49-confirm" onClick={r49Submit} disabled={r49.busy} className="flex-[2] py-3 bg-violet-600 text-white font-black rounded-2xl text-[10px] uppercase hover:bg-violet-700">
+                    {r49.busy ? <i className="fa-solid fa-spinner fa-spin"></i> : (isAr ? 'تأكيد التسليم' : 'Confirm delivery')}
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                <div data-testid="r49-done" className="p-4 bg-emerald-50 border border-emerald-100 rounded-2xl text-xs font-bold text-emerald-700">
+                  {isAr ? `تم تسليم ${r49.qty} للعميل. حمّل إذن التسليم ليوقّع عليه العميل.` : `${r49.qty} delivered to the customer. Download the delivery note for the customer to sign.`}
+                </div>
+                <div className="flex gap-3 mt-6">
+                  <button onClick={() => setR49(null)} className="flex-1 py-3 bg-slate-100 text-slate-600 font-black rounded-2xl text-[10px] uppercase">{isAr ? 'إغلاق' : 'Close'}</button>
+                  <button data-testid="r49-note" disabled={!r49.done.deliveryId} onClick={() => r49Download(r49.order.id, r49.done!.deliveryId)} className="flex-[2] py-3 bg-blue-600 text-white font-black rounded-2xl text-[10px] uppercase hover:bg-blue-700">
+                    <i className="fa-solid fa-download"></i> {isAr ? 'تحميل إذن التسليم' : 'Download delivery note'}
+                  </button>
+                </div>
+              </>
+            )}
           </div>
         </div>
       )}

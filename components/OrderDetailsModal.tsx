@@ -631,6 +631,9 @@ export const OrderDetailsModal: React.FC<OrderDetailsModalProps> = ({ order: ini
                           return <div key={k}>{plainText(line && line.description) || plainText(di2.itemId) || '-'}: {isAr ? 'الكمية' : 'qty'} {plainText(di2.qty) || '-'}</div>;
                         })}
                         {pod && <a href={pod} target="_blank" rel="noreferrer" className="text-blue-600 font-bold">{isAr ? 'إثبات التسليم' : 'Proof of delivery'}</a>}
+                        {/* R49 (ERP-DELIVERY-OVERRIDE): a keeper delivery under the finance delegation is marked; any delivery's note can be downloaded again */}
+                        {(d as any).delegated === true && <div data-testid="delivery-delegated" className="text-violet-700 font-bold">{isAr ? 'تسليم بتفويض أمين المخزن (دون اعتماد المالية)' : 'Keeper delivery (finance approval delegated)'}{plainText((d as any).keeper) ? ` · ${plainText((d as any).keeper)}` : ''}</div>}
+                        {did && <button type="button" data-testid="delivery-note-download" onClick={() => dataService.downloadDeliveryNote(order.id, did).catch((e: any) => alert((isAr && e.errorAr) || e.message))} className={`text-blue-600 font-bold underline ${isAr ? 'mr-2' : 'ml-2'}`}>{isAr ? 'إذن التسليم' : 'Delivery note'}</button>}
                       </div>
                     );
                   })}

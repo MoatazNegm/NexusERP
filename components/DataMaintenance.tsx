@@ -2805,6 +2805,22 @@ export const DataMaintenance: React.FC<DataMaintenanceProps> = ({ config, onConf
                     </button>
                   </div>
                 </div>
+                {/* R49 (ERP-DELIVERY-OVERRIDE): the inventory keeper may deliver to the customer under the finance delegation (Inventory >
+                    Product Hub: deliver from stock; Reception: receive and deliver in one step). On when not stored; off hides both buttons and
+                    the server refuses both actions. */}
+                <div data-testid="r49-setting" className="p-6 bg-violet-50/50 rounded-3xl border border-violet-100 flex flex-col md:flex-row md:items-center justify-between gap-6">
+                  <div className="space-y-1">
+                    <h4 className="text-sm font-black text-violet-900 uppercase">{language === 'ar' ? 'تسليم أمين المخزن (بتفويض المالية)' : 'Inventory Keeper Delivery (Finance Delegated)'}</h4>
+                    <p className="text-[10px] text-violet-700 font-medium">{language === 'ar' ? 'يسمح لأمين المخزن بتسليم البضاعة المستلمة للعميل دون انتظار اعتماد المالية، وبالاستلام والتسليم في خطوة واحدة، مع إذن تسليم للتوقيع.' : 'Lets the inventory keeper deliver received goods to the customer without waiting for the finance approval, and receive and deliver in one step, with a delivery note to sign.'}</p>
+                  </div>
+                  <button
+                    data-testid="r49-setting-toggle"
+                    onClick={() => updateSetting('settings', 'inventoryDeliveryOverrideEnabled', (config.settings as any).inventoryDeliveryOverrideEnabled === false)}
+                    className={`relative w-14 h-8 rounded-full transition-colors duration-300 ${(config.settings as any).inventoryDeliveryOverrideEnabled !== false ? 'bg-violet-600' : 'bg-slate-300'}`}
+                  >
+                    <div className={`absolute top-1.5 w-5 h-5 bg-white rounded-full transition-all duration-300 ${(config.settings as any).inventoryDeliveryOverrideEnabled !== false ? 'left-8 shadow-sm' : 'left-1'}`}></div>
+                  </button>
+                </div>
               </div>
 
               <div className="space-y-6">

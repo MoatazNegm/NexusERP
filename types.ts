@@ -430,6 +430,7 @@ export interface CustomerOrderItem {
   manufacturedQty?: number;
   hubReceivedQty?: number;
   approvedForDispatchQty?: number;
+  delegatedDispatchQty?: number; // R49: the part of approvedForDispatchQty approved under the inventory keeper's delegation
   dispatchedQty?: number;
   shippedQty?: number;
   deliveredQty?: number;
@@ -497,7 +498,8 @@ export interface CustomerOrder {
     timestamp: string;
     type: 'HOLD_RELEASE' | 'MARGIN_RELEASE';
   };
-  deliveries?: { id: string, date: string, items: { itemId: string, qty: number }[], podFilePath?: string }[];
+  deliveries?: { id: string, date: string, items: { itemId: string, qty: number }[], podFilePath?: string, delegated?: boolean, keeper?: string, requestId?: string, mode?: string, note?: string, noteAr?: string }[];
+  keeperDeliveryRequests?: string[]; // R49: request ids of the keeper deliveries (a repeat is refused)
   loggingComplianceViolation?: boolean;
   isOverdue?: boolean;
   einvoiceRequested?: boolean;
@@ -707,6 +709,7 @@ export interface AppConfig {
     loggingDelayThresholdDays: number;
     thresholdNotifications: Record<string, string[]>;
     enableNewOrderAlerts: boolean;
+    inventoryDeliveryOverrideEnabled?: boolean; // R49: inventory keeper may deliver under the finance delegation (on when not stored)
     newOrderAlertGroupIds: string[];
     enableRollbackAlerts: boolean;
     rollbackAlertGroupIds: string[];

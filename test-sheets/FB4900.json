@@ -1,0 +1,345 @@
+[
+  {
+    "step_number": "1",
+    "description": "[FB4900 section A: keeper delivers part of the hub stock] Version: the build after v1.0001353 that carries R49 ERP-DELIVERY-OVERRIDE (for one customer; Settings switch \"Inventory Keeper Delivery (Finance Delegated)\", on when not stored): the inventory keeper may deliver goods at the hub to the customer without waiting for the finance approval (dispatch-action keeper-deliver {items:[{itemId, qty}], requestId}: the part finance has not approved is approved under the keeper's delegation and kept as delegatedDispatchQty, then the normal release, shipment and delivery steps run), and may receive from the supplier and deliver the same quantity in one step (keeper-receive-deliver {itemId, compId, qty, requestId}: the normal receipt, then the same chain); one write at the end, so a refusal at any step stores nothing; a repeated requestId is refused 409; each delivery gets a delivery note (GET /api/v1/orders/<id>/delivery-note/<delivery id>, HTML file in English and Arabic). Private test copy only, made-up data (runner seed.mjs), Turso / Dropbox / mail off, no outside network; requests name a made-up user in the x-user header (adm1 admin, inv1 inventory keeper, fin1 finance, mgr1 management, sales1 sales, om1 order management, crm1 crm). \"Receive\" = the normal receipt dispatch-action receive-component by inv1; \"normal path\" = fin1 approve-dispatch-receipt, inv1 release-delivery, ship-items and confirm-delivery with a signed note file. Seed: customers c1 Alpha Trading, c2 Beta Co; supplier s1; trading orders ORD-<K> (id o<k>, line i<k> \"widget <k>\", 10 x 100 tax 14 unless said, one supplier part p<k> ORDERED on SPO-p<k>) in WAITING_SUPPLIERS; ORD-B2: older line of 3 with 5 at the hub; ORD-B3: on hold with 2 at the hub; ORD-C2 (Beta Co, 6); ORD-D2: line 5 with a part of 8; ORD-D3: older line of 5 with 2 delivered and none shipped; ORD-D4: kit line with two supplier parts; ORD-D5: manufacturing line; ORD-H1 / H2 (Beta Co, 4) and ORD-H3 / H4 (Beta Co, 3) twins; the Settings switch is not stored. Receive 10 on ORD-A1; as inv1 keeper-deliver 4 (new request id).",
+    "success_symptom": "200; line hub 10, approved 4, dispatched 4, shipped 4, delivered 4, delegatedDispatchQty 4; stock row CMP-pa1 10 -> 6; one delivery record (lines ia1 x 4, delegated, keeper inv1, mode from-stock, no signed note file); status not DELIVERED. Before the fix: 400 Unknown action.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "2",
+    "description": "[FB4901 section A: keeper delivers the rest]  Keeper-deliver 6 more (new request id).",
+    "success_symptom": "200; delivered 10, approved 10 of which 10 delegated; stock row 0; status DELIVERED (not paid); two delivery records.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "3",
+    "description": "[FB4902 section A: finance approval is used first]  Receive 10 on ORD-A2; fin1 approves 3 (approve-dispatch-receipt); inv1 keeper-deliver 5.",
+    "success_symptom": "200; approved 5 of which 2 delegated; delivered 5; the order log has one line \"Delivered under inventory-keeper delegation (finance approval waived): 5 pcs of widget a2 (2 approved under the delegation) ... finance approval delegated for 2 unit(s)\".",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "4",
+    "description": "[FB4903 section A: an admin may use it]  Receive 5 on ORD-A3; adm1 keeper-deliver 5.",
+    "success_symptom": "200; delivered 5.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "5",
+    "description": "[FB4910 section B: more than the stock for the order]  Receive 5 on ORD-B1; keeper-deliver 6.",
+    "success_symptom": "400 \"... 6 of widget b1 is more than the 5 in stock for this order; nothing was delivered.\" with an Arabic text; nothing changed (the order's lines, status, deliveries, log count and request list and the stock row are as before).",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "6",
+    "description": "[FB4911 section B: more than the order still needs]  ORD-B2 (line 3, 5 at the hub): keeper-deliver 4, then 3.",
+    "success_symptom": "4: 400 \"... more than the order still needs (3) ...\"; nothing changed (the order's lines, status, deliveries, log count and request list and the stock row are as before). 3: 200, delivered 3.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "7",
+    "description": "[FB4912 section B: roles without the right]  Receive 5 on ORD-B4; keeper-deliver 1 as sales1, fin1, mgr1, crm1 and om1.",
+    "success_symptom": "Each 403 \"Refused: delivering to the customer under the finance delegation is done by the inventory roles (inventory) or an admin.\" with an Arabic text; nothing changed (the order's lines, status, deliveries, log count and request list and the stock row are as before).",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "8",
+    "description": "[FB4913 section B: Settings switch off]  As adm1 save the settings with inventoryDeliveryOverrideEnabled false; inv1 keeper-deliver 1 on ORD-B4.",
+    "success_symptom": "403 \"... switched off in Settings; nothing was changed.\"; nothing changed (the order's lines, status, deliveries, log count and request list and the stock row are as before).",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "9",
+    "description": "[FB4914 section B: repeat press]  Receive 5 on ORD-B5; keeper-deliver 2 with request id R; again 2 with the same R.",
+    "success_symptom": "First 200; second 409 \"Refused: this delivery was already recorded (the same request was sent again); nothing was changed.\"; delivered stays 2, one delivery record.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "10",
+    "description": "[FB4915 section B: bad requests]  On ORD-B5 keeper-deliver with quantity 1.5, with 0, without a request id, with an unknown line; on ORD-B3 (on hold) 1.",
+    "success_symptom": "Each 400 (the hold one names IN_HOLD); nothing changed (the order's lines, status, deliveries, log count and request list and the stock row are as before).",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "11",
+    "description": "[FB4920 section C: receive and deliver part in one step]  ORD-C1: as inv1 keeper-receive-deliver 4 of part pc1.",
+    "success_symptom": "200; part received 4; line hub 4, approved 4 (4 delegated), dispatched / shipped / delivered 4; stock row CMP-pc1 in 4, out 4 = 0; delivery record mode receive-and-deliver, keeper inv1; the normal \"Trading Component Receipt: 4\" log and one delegation log line \"... received from the supplier and delivered in one step, by inv1 ...\"; status not DELIVERED.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "12",
+    "description": "[FB4921 section C: receive and deliver the rest]  Keeper-receive-deliver 6 more.",
+    "success_symptom": "200; part received 10; delivered 10; status DELIVERED; stock row 0.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "13",
+    "description": "[FB4922 section C: an admin, whole order]  ORD-C2 (Beta Co, 6): adm1 keeper-receive-deliver 6.",
+    "success_symptom": "200; delivered 6; status DELIVERED.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "14",
+    "description": "[FB4930 section D: more than still expected from the supplier]  ORD-D2 (part 8): keeper-receive-deliver 9.",
+    "success_symptom": "400 \"... 9 is more than the 8 still expected from the supplier; nothing was received or delivered.\" with Arabic; nothing changed (the order's lines, status, deliveries, log count and request list and the stock row are as before).",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "15",
+    "description": "[FB4931 section D: more than the order still needs]  ORD-D2 (line 5, part 8): keeper-receive-deliver 6.",
+    "success_symptom": "400 \"... more than the order still needs (5) ...\"; nothing changed (the order's lines, status, deliveries, log count and request list and the stock row are as before).",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "16",
+    "description": "[FB4932 section D: all or nothing]  ORD-D3 (older line: 2 delivered, none shipped): keeper-receive-deliver 3.",
+    "success_symptom": "400 \"Cannot deliver 3 units of widget d3. Only 1 units are in transit on a truck.\" (the delivery step refuses after the receipt step passed); NO receipt stored (part received 0), no stock row change, no log, no delivery: nothing changed (the order's lines, status, deliveries, log count and request list and the stock row are as before). Design: one write at the end, so the receipt is not left half done; the keeper uses the normal receipt for such a line.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "17",
+    "description": "[FB4933 section D: kit and manufacturing lines]  Keeper-receive-deliver 1 on ORD-D4 part pd4a (kit line, two supplier parts) and on ORD-D5 (manufacturing).",
+    "success_symptom": "Kit: 400 \"... this line has several supplier parts; receive them with the normal receipt, then deliver from the hub.\"; manufacturing: 400 \"... only for trading lines ...\"; nothing changed (the order's lines, status, deliveries, log count and request list and the stock row are as before).",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "18",
+    "description": "[FB4934 section D: roles, repeat, switch off]  ORD-D6: keeper-receive-deliver 1 as sales1, fin1, mgr1; inv1 2 with request id R; again with R; switch off; inv1 1.",
+    "success_symptom": "Roles 403; first 200; repeat 409; switch off 403 \"... switched off ...\"; after each refusal nothing changed (the order's lines, status, deliveries, log count and request list and the stock row are as before); part received stays 2.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "19",
+    "description": "[FB4940 section E: delivery note of a keeper delivery]  Receive 10 on ORD-E1; keeper-deliver 4; as inv1 GET the delivery note of that delivery.",
+    "success_symptom": "200 text/html, attachment \"DeliveryNote-ORD-E1-DEL-<n>.html\"; titles \"Delivery Note\" and \"إذن تسليم\"; company Made Up Trading; deliver to Alpha Trading; customer PO CPO-ORD-E1; order ORD-E1; line widget e1, pcs, 4; note number = the delivery id; keeper inv1; the delegation text in English and Arabic; signature lines for the keeper and the customer.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "20",
+    "description": "[FB4941 section E: delivery note of a receive-and-deliver]  Keeper-receive-deliver 3 on ORD-E2; GET its note.",
+    "success_symptom": "200; line widget e2 x 3; customer PO CPO-ORD-E2; the delegation text.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "21",
+    "description": "[FB4942 section E: who may download]  GET the ORD-E1 note as fin1, sales1, crm1; GET an unknown delivery id and an unknown order.",
+    "success_symptom": "fin1 200, sales1 200, crm1 403 (with Arabic text); unknown delivery 404; unknown order 404.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "22",
+    "description": "[FB4943 section E: note of a normal delivery; re-download]  Normal path for the other 6 of ORD-E1 (signed note uploads/pod-e1.pdf); GET its note; GET the first note twice.",
+    "success_symptom": "The normal record keeps its signed note file and is not delegated; its note shows 6 and no delegation text; the first note downloads again unchanged (quantity 4).",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "23",
+    "description": "[FB4950 section F: normal path: keeper cannot approve or release early]  Receive 10 on ORD-F1; inv1 approve-dispatch-receipt 5; inv1 release-delivery 5.",
+    "success_symptom": "Approve 403 (finance only, as before); release 400 \"... Finance receipt required ...\" (as before).",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "24",
+    "description": "[FB4951 section F: normal path: release]  fin1 approves 5; sales1 release 5; inv1 release 6; inv1 release 5.",
+    "success_symptom": "sales1 403; 6: 400; 5: 200; line 10 / 5 / 5 / 0 / 0.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "25",
+    "description": "[FB4952 section F: normal path: signed note still required]  Ship 5; confirm-delivery 5 without a note; with uploads/pod-f1.pdf.",
+    "success_symptom": "Without: 400 \"Signed Delivery Note is required to confirm delivery.\"; with: 200, delivered 5, record with the note file, no delegation, no delegatedDispatchQty, no delegation log, no request list.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "26",
+    "description": "[FB4953 section F: normal path: whole order]  Receive 10 on ORD-F2; normal path for 10.",
+    "success_symptom": "Status DELIVERED, delivered 10, stock row 0, no keeper traces.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "27",
+    "description": "[FB4960 section G: switch on by default]  Read the settings; receive 10 on ORD-G1; keeper-deliver 2.",
+    "success_symptom": "The switch is not stored (or true); 200.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "28",
+    "description": "[FB4961 section G: switch off refuses both]  adm1 saves the switch false; keeper-deliver 1 on ORD-G1; keeper-receive-deliver 1 on ORD-G2.",
+    "success_symptom": "Stored false; both 403 with English \"switched off\" and Arabic \"غير مفعّل\" texts; nothing changed (the order's lines, status, deliveries, log count and request list and the stock row are as before).",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "29",
+    "description": "[FB4962 section G: switch off leaves the normal path]  Normal path for 3 on ORD-G1.",
+    "success_symptom": "Delivered 5 (2 + 3).",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "30",
+    "description": "[FB4963 section G: switch on again]  adm1 saves the switch true; keeper-deliver 1 on ORD-G1.",
+    "success_symptom": "200; delivered 6.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "31",
+    "description": "[FB4970 section H: twins: keeper delivery = normal path]  Receive 4 on ORD-H1 and keeper-deliver 4; receive 4 on ORD-H2 and normal path 4. Compare.",
+    "success_symptom": "Same status, same line counts (hub / approved / dispatched / shipped / delivered), same stock row figures, same Finance Position PO account numbers and same Account Status PO account numbers.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "32",
+    "description": "[FB4971 section H: twins: receive-and-deliver = receipt + normal path]  Keeper-receive-deliver 3 on ORD-H3; receive 3 on ORD-H4 and normal path 3. Compare.",
+    "success_symptom": "As FB4970.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "33",
+    "description": "[FB4972 section H: order log and approval shown as delegated]  Read ORD-H1.",
+    "success_symptom": "One log line \"Delivered under inventory-keeper delegation (finance approval waived): 4 pcs of widget h1 (4 approved under the delegation) from the stock at the hub, by inv1; finance approval delegated for 4 unit(s); delivery note <the delivery id>\" by user inv1, plus the normal step lines (Delivery Authorization Receipt ... - delegated to the inventory keeper (finance approval waived), Shipment Released from Hub: 4, Items transitioned to IN TRANSIT: 4, Customer Delivery Confirmed (Complete)); approvedForDispatchQty 4 and delegatedDispatchQty 4.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "34",
+    "description": "[FB4973 section H: twins after payment]  fin1 records a payment of 456 (4 x 100 + 14% tax) on ORD-H1 and on ORD-H2. Compare again.",
+    "success_symptom": "Both 200; same status and the same figures as in FB4970.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "35",
+    "description": "[FB4974 section H: customer AR]  Read the AR row of Beta Co and Finance Position.",
+    "success_symptom": "Paid 912 (both payments); both twin pairs keep equal Finance Position numbers.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "36",
+    "description": "[FB4980 section U: Product Hub table and button]  Screens (headless browser, built screens of the same tree; the app is opened as a made-up user without a password): receive 10 on ORD-A1; as inv1 open Inventory & Hub > Product Hub.",
+    "success_symptom": "A card \"Deliver to customer from stock (finance delegated)\" lists ORD-A1 with the button \"Deliver to customer (finance delegated)\".",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "37",
+    "description": "[FB4981 section U: dialog maximum]  Click the button; type 11; Confirm.",
+    "success_symptom": "The dialog shows maximum 10 and says \"Enter a whole number from 1 to 10\"; nothing is sent (delivered stays 0).",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "38",
+    "description": "[FB4982 section U: dialog delivers]  Type 4; Confirm.",
+    "success_symptom": "A success panel; ORD-A1 has 4 delivered, 4 delegated.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "39",
+    "description": "[FB4983 section U: download the note]  Click \"Download delivery note\".",
+    "success_symptom": "A file DeliveryNote-ORD-A1-DEL-<n>.html downloads, with \"Delivery Note\", \"إذن تسليم\", Alpha Trading, quantity 4 and keeper inv1.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "40",
+    "description": "[FB4984 section U: row after delivery]  Close the dialog.",
+    "success_symptom": "The ORD-A1 row shows 6 pcs in stock.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "41",
+    "description": "[FB4985 section U: Reception button]  Open the Reception tab.",
+    "success_symptom": "\"Receive and deliver to customer\" shows on the ORD-C1 row (SPO-pc1); not on the kit line ORD-D4 nor the manufacturing line ORD-D5; the normal receipt button stays on every row.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "42",
+    "description": "[FB4986 section U: receive and deliver on the screen]  Click it on ORD-C1; type 3; Confirm.",
+    "success_symptom": "Maximum 10; success panel; part received 3, delivered 3, delegated 3.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "43",
+    "description": "[FB4987 section U: its note]  Download the delivery note.",
+    "success_symptom": "File DeliveryNote-ORD-C1-DEL-<n>.html with quantity 3 and the delegation text.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "44",
+    "description": "[FB4988 section U: no page error]  During FB4980-FB4987.",
+    "success_symptom": "No page error.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "45",
+    "description": "[FB4989 section U: Arabic]  Open the screens in Arabic (Product Hub, Reception).",
+    "success_symptom": "Texts \"تسليم للعميل من المخزن (بتفويض المالية)\", \"تسليم للعميل (بتفويض المالية)\" and \"استلام وتسليم للعميل\".",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "46",
+    "description": "[FB4990 section U: Settings switch shown]  As adm1 open Settings.",
+    "success_symptom": "A switch \"Inventory Keeper Delivery (Finance Delegated)\", shown on.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "47",
+    "description": "[FB4991 section U: Settings switch off]  Click it.",
+    "success_symptom": "The settings store inventoryDeliveryOverrideEnabled false.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "48",
+    "description": "[FB4992 section U: buttons hidden when off]  As inv1 open Product Hub and Reception.",
+    "success_symptom": "No hub delivery card and no \"Receive and deliver to customer\" button; the normal Reception row stays.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "49",
+    "description": "[FB4993 section U: switch on again]  As adm1 click the switch again; as inv1 open Product Hub.",
+    "success_symptom": "Stored true; the card is back.",
+    "points": 1,
+    "record": "status"
+  }
+]
