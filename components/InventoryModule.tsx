@@ -6,8 +6,9 @@ import { getItemEffectiveQty, isStockOrder, getOrderPoType, getPoTypeConfig, PoC
 import { SortableTable, ColumnDef } from './SortableTable';
 import { useLanguage, LanguageProvider } from '../contexts/LanguageContext';
 import { LanguageToggle } from './LanguageToggle';
+import { InventoryOpeningBalance } from './InventoryOpeningBalance';
 
-type InventoryTab = 'inventory' | 'reception' | 'hub' | 'dispatch';
+type InventoryTab = 'inventory' | 'reception' | 'hub' | 'dispatch' | 'opening';
 type InventorySubTab = 'component-stock' | 'product-stock' | 'total-stock';
 type StockMetricFilter = 'total' | 'linked' | 'reserved' | 'stocked' | 'free';
 
@@ -902,6 +903,8 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
   const { t, language } = useLanguage();
   const isAr = language === 'ar';
   const [activeTab, setActiveTab] = useState<InventoryTab>('inventory');
+  // R50: the admin may hide the inventory opening balance tab (Settings showInventoryOpeningTab; shown when not stored)
+  const r50Shown = (config.settings as any)?.showInventoryOpeningTab !== false;
   const [inventorySubTab, setInventorySubTab] = useState<InventorySubTab>('component-stock');
   const [stockMetricFilter, setStockMetricFilter] = useState<StockMetricFilter>('total');
   const [viewMode, setViewMode] = useState<'cards' | 'table'>('cards');
@@ -1567,20 +1570,24 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
       <div className="flex items-center gap-3">
         <LanguageToggle />
         <div className="flex flex-wrap gap-1 p-1 bg-slate-200 rounded-2xl w-fit">
-          {(['inventory', 'reception', 'hub', 'dispatch'] as const).map(tab => (
+          {(['inventory', 'reception', 'hub', 'dispatch', 'opening'] as const).filter(tab => tab !== 'opening' || r50Shown).map(tab => (
             <button
               key={tab}
+              data-testid={`inventory-tab-${tab}`}
               onClick={() => setActiveTab(tab)}
               className={`px-8 py-3 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${activeTab === tab ? 'bg-white text-blue-600 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}
             >
               {tab === 'reception' && transitComponents.length > 0 && <span className={`${isAr ? 'ml-2' : 'mr-2'} px-1.5 py-0.5 bg-rose-500 text-white rounded-full`}>{transitComponents.length}</span>}
               {tab === 'hub' && finishedGoodsAwaitingHub.length > 0 && <span className={`${isAr ? 'ml-2' : 'mr-2'} px-1.5 py-0.5 bg-amber-500 text-white rounded-full`}>{finishedGoodsAwaitingHub.length}</span>}
               {tab === 'dispatch' && invoicedAwaitingDispatch.length > 0 && <span className={`${isAr ? 'ml-2' : 'mr-2'} px-1.5 py-0.5 bg-sky-500 text-white rounded-full animate-bounce`}>{invoicedAwaitingDispatch.length}</span>}
-              {tab === 'inventory' ? t('inventory.tabs.inventory') : tab === 'reception' ? t('inventory.tabs.reception') : tab === 'hub' ? t('inventory.tabs.hub') : t('inventory.tabs.dispatch')}
+              {tab === 'inventory' ? t('inventory.tabs.inventory') : tab === 'reception' ? t('inventory.tabs.reception') : tab === 'hub' ? t('inventory.tabs.hub') : tab === 'opening' ? (isAr ? 'الرصيد الافتتاحي' : 'Opening Balance') : t('inventory.tabs.dispatch')}
             </button>
           ))}
         </div>
       </div>
+
+      {/* R50: Inventory > Opening Balance (hidden when the admin switches it off in Settings) */}
+      {activeTab === 'opening' && r50Shown && <InventoryOpeningBalance refreshKey={refreshKey} onChanged={loadData} />}
 
       {activeTab === 'inventory' && (
         <div className="bg-white rounded-3xl border border-slate-200 shadow-sm overflow-hidden">

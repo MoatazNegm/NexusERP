@@ -1,0 +1,464 @@
+[
+  {
+    "step_number": "1",
+    "description": "[FB5200 section A (add a new part), A1] Version: the build after v1.0001356 that carries R50 (inventory opening balance): Inventory & Hub > Opening Balance lets the inventory keeper (a role the Inventory screen is shown to, Settings roleMappings.inventory, group roles count only when the sign-in gate is off; with the gate on only the admin role comes from groups, older behaviour), management or an admin enter the parts held before starting, part by part: part number, description, cost, price, quantity (GET / POST /api/v1/inventory/opening-balance, PUT / DELETE /api/v1/inventory/opening-balance/<line id>). A new part number makes an Inventory row; an existing one (matched without case) gets the quantity added and keeps its own non-zero cost / price. The stock is free stock usable by the normal stock take; no ledger, bank, wallet, customer or supplier figure moves. A line is changed / removed only while its stock is untouched (409 after). Settings (admin only): \"Show finance opening balance tab\", \"Show inventory opening balance tab\" (shown when not stored; hidden = tab gone and writes refused 403, data kept) and \"Close the inventory opening balance\" (409 on writes). Private test copy only, made-up data (runner seed.mjs), Turso / Dropbox / mail off, no outside network; requests name a made-up user in the x-user header (adm1 admin, inv1 inventory, mgr1 management, fin1 finance, sales1 sales, crm1 crm, wh1 warehouse, plan1 planning, grp1 inventory through group Store team, grpadm admin through group Admins). \"Stock take\" = dispatch-action add-component {source STOCK, inventoryItemId, status RESERVED} by plan1 (Technical Review). Seed: Inventory EX-100 existing bolt 5 on hand cost 10 no price; EX-200 existing nut 0 on hand cost 0; EX-300 reserved washer 4 on hand 2 reserved cost 3; orders ORD-M1, ORD-M2, ORD-M3 (Alpha Trading, TECHNICAL_REVIEW, one manufacturing line each); no switch stored. keeper adds a new part NP-1 (10 at cost 20, price 35)",
+    "success_symptom": "201, Inventory row made with the part number, description, 10 on hand, cost 20, price 35, nothing reserved",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "2",
+    "description": "[FB5201 section A (add a new part), A2] the opening line carries the opening marker, who and when, and the line values",
+    "success_symptom": "the opening line carries the opening marker, who and when, and the line values",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "3",
+    "description": "[FB5202 section A (add a new part), A3] the opening list shows the line, its totals (1 line, 10 units, cost value 200) and that the keeper may edit",
+    "success_symptom": "the opening list shows the line, its totals (1 line, 10 units, cost value 200) and that the keeper may edit",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "4",
+    "description": "[FB5203 section A (add a new part), A4] text numbers and spaces",
+    "success_symptom": "\" NP-2 \" with cost \"12.50\", price \"0\", quantity \"3\" is stored as NP-2, 12.5, 0, 3, unit pcs",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "5",
+    "description": "[FB5204 section A (add a new part), A5] the row log names the opening (+10 of NP-1 at cost 20, price 35, on hand 0 -> 10) and the keeper",
+    "success_symptom": "the row log names the opening (+10 of NP-1 at cost 20, price 35, on hand 0 -> 10) and the keeper",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "6",
+    "description": "[FB5205 section A (add a new part), A6] management and an admin may also add (NP-3 by mgr1, NP-4 by adm1, unit box kept)",
+    "success_symptom": "management and an admin may also add (NP-3 by mgr1, NP-4 by adm1, unit box kept)",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "7",
+    "description": "[FB5210 section B (add to an existing part), B1] opening on an existing part EX-100 (5 on hand, cost 10)",
+    "success_symptom": "+7 gives 12, no second row, the row keeps cost 10 and says so",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "8",
+    "description": "[FB5211 section B (add to an existing part), B2] the existing part had no price",
+    "success_symptom": "the opening price 18 becomes its price; the line keeps cost 11 and the log names both",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "9",
+    "description": "[FB5212 section B (add to an existing part), B3] the part number is matched without case",
+    "success_symptom": "\"ex-200\" (0 on hand, cost 0) gets 4 units and the opening cost 9 as its cost",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "10",
+    "description": "[FB5213 section B (add to an existing part), B4] opening on EX-300 (4 on hand, 2 reserved for orders)",
+    "success_symptom": "on hand 7, reserved still 2; the line shows locked (stock in use)",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "11",
+    "description": "[FB5214 section B (add to an existing part), B5] a second opening line for the same part (EX-100, or \"Ex-100\") is refused 409 and nothing changes",
+    "success_symptom": "a second opening line for the same part (EX-100, or \"Ex-100\") is refused 409 and nothing changes",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "12",
+    "description": "[FB5220 section C (validation refusals), C1] part number missing or blank, or description missing",
+    "success_symptom": "400 with a clear text, nothing stored",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "13",
+    "description": "[FB5221 section C (validation refusals), C2] cost below zero or with 3 decimals, or written 1e3",
+    "success_symptom": "400, nothing stored",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "14",
+    "description": "[FB5222 section C (validation refusals), C3] price as text \"abc\" or true",
+    "success_symptom": "400 \"price must be a number\", nothing stored",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "15",
+    "description": "[FB5223 section C (validation refusals), C4] quantity 0, -2 or 1.5 (whole units only)",
+    "success_symptom": "400, nothing stored",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "16",
+    "description": "[FB5224 section C (validation refusals), C5] part number as an object or over 100 characters, or a list as the body",
+    "success_symptom": "400, nothing stored",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "17",
+    "description": "[FB5225 section C (validation refusals), C6] edit with a bad value (quantity 0, cost \"x\") or an unknown line",
+    "success_symptom": "400 / 404 and the line is unchanged",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "18",
+    "description": "[FB5230 section D (roles and group roles (sign-in gate off)), D1] sales, crm and warehouse users may not add",
+    "success_symptom": "403, nothing stored",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "19",
+    "description": "[FB5231 section D (roles and group roles (sign-in gate off)), D2] finance may read the list but not add, edit or remove (403)",
+    "success_symptom": "finance may read the list but not add, edit or remove (403)",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "20",
+    "description": "[FB5232 section D (roles and group roles (sign-in gate off)), D3] (sign-in gate off, as in this runner) a user whose only inventory role comes from his group (grp1, group Store team) may add, edit and remove; with the sign-in gate on this group-only role is refused (older behaviour, board item)",
+    "success_symptom": "(sign-in gate off, as in this runner) a user whose only inventory role comes from his group (grp1, group Store team) may add, edit and remove; with the sign-in gate on this group-only role is refused (older behaviour, board item)",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "21",
+    "description": "[FB5233 section D (roles and group roles (sign-in gate off)), D4] an admin through a group (grpadm, group Admins) may add",
+    "success_symptom": "an admin through a group (grpadm, group Admins) may add",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "22",
+    "description": "[FB5234 section D (roles and group roles (sign-in gate off)), D5] no user name (401 / 403) or an unknown user (403)",
+    "success_symptom": "list and add refused",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "23",
+    "description": "[FB5235 section D (roles and group roles (sign-in gate off)), D6] when Settings maps the Inventory screen to warehouse, wh1 may add and inv1 may not",
+    "success_symptom": "when Settings maps the Inventory screen to warehouse, wh1 may add and inv1 may not",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "24",
+    "description": "[FB5240 section E (edit / remove before use, lock after use), E1] edit before use",
+    "success_symptom": "NP-E quantity 10 -> 6 lowers on hand to 6; the line keeps who entered it and records who edited",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "25",
+    "description": "[FB5241 section E (edit / remove before use, lock after use), E2] edit cost, price and description of a part the opening created",
+    "success_symptom": "the Inventory row follows (cost 25, price 40)",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "26",
+    "description": "[FB5242 section E (edit / remove before use, lock after use), E3] edit cost of a line on a part that existed before (EX-100)",
+    "success_symptom": "the line changes, the row keeps cost 10 and description",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "27",
+    "description": "[FB5243 section E (edit / remove before use, lock after use), E4] the part number of a line is not changed (400) and nothing moves",
+    "success_symptom": "the part number of a line is not changed (400) and nothing moves",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "28",
+    "description": "[FB5244 section E (edit / remove before use, lock after use), E5] remove before use",
+    "success_symptom": "NP-H line gone, on hand back to 0, the row stays with the removal in its log",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "29",
+    "description": "[FB5245 section E (edit / remove before use, lock after use), E6] after stock moved out (Inventory adjust -1) the line is locked",
+    "success_symptom": "edit and remove refused 409, nothing changes",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "30",
+    "description": "[FB5246 section E (edit / remove before use, lock after use), E7] the opening line cannot be written through the plain Inventory save",
+    "success_symptom": "PUT with other openingLots and POST with openingLots are ignored",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "31",
+    "description": "[FB5250 section F (opening stock taken by an order), F1] opening stock is taken by a Technical Review stock take",
+    "success_symptom": "NP-S 10 on hand, 4 taken for order ORD-M1 -> reserved 4, part RESERVED from stock",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "32",
+    "description": "[FB5251 section F (opening stock taken by an order), F2] the opening line now shows locked, naming order ORD-M1",
+    "success_symptom": "the opening line now shows locked, naming order ORD-M1",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "33",
+    "description": "[FB5252 section F (opening stock taken by an order), F3] edit and remove of that line are refused 409 and nothing changes (on hand 10, reserved 4)",
+    "success_symptom": "edit and remove of that line are refused 409 and nothing changes (on hand 10, reserved 4)",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "34",
+    "description": "[FB5253 section F (opening stock taken by an order), F4] a second take for ORD-M2 above what is free (7 of 6 free) is refused by the normal stock check; 6 is taken",
+    "success_symptom": "a second take for ORD-M2 above what is free (7 of 6 free) is refused by the normal stock check; 6 is taken",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "35",
+    "description": "[FB5254 section F (opening stock taken by an order), F5] an untouched opening line (NP-T) stays editable beside the used one; after its stock is taken it locks too",
+    "success_symptom": "an untouched opening line (NP-T) stays editable beside the used one; after its stock is taken it locks too",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "36",
+    "description": "[FB5260 section G (reports, no money effect), G1] Finance > Balances & Stock Value lists the opening part as free stock at cost (NP-V 10 x 20 = 200) and the on-hand total rises by 200",
+    "success_symptom": "Finance > Balances & Stock Value lists the opening part as free stock at cost (NP-V 10 x 20 = 200) and the on-hand total rises by 200",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "37",
+    "description": "[FB5261 section G (reports, no money effect), G2] no money moves",
+    "success_symptom": "ledger, supplier payments and the Cash / Bank balance are unchanged after openings, an edit and a removal",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "38",
+    "description": "[FB5262 section G (reports, no money effect), G3] customer and supplier balances are untouched (receivables, payables and the customer record the same)",
+    "success_symptom": "customer and supplier balances are untouched (receivables, payables and the customer record the same)",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "39",
+    "description": "[FB5263 section G (reports, no money effect), G4] the Inventory list shows the opening part with its stock, cost and price and an opening marker on its row",
+    "success_symptom": "the Inventory list shows the opening part with its stock, cost and price and an opening marker on its row",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "40",
+    "description": "[FB5264 section G (reports, no money effect), G5] the finance opening balances list (ledger OPENING entries) stays empty",
+    "success_symptom": "an inventory opening is no finance opening",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "41",
+    "description": "[FB5270 section H (close / reopen by the admin), H1] the admin closes the inventory opening balance in Settings",
+    "success_symptom": "the list says closed, nobody may edit; the Settings log names it",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "42",
+    "description": "[FB5271 section H (close / reopen by the admin), H2] while closed",
+    "success_symptom": "add, edit and remove are refused 409 for the keeper, management and the admin; nothing changes",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "43",
+    "description": "[FB5272 section H (close / reopen by the admin), H3] the keeper, management and finance cannot close or reopen it (Settings save 403), the flag stays",
+    "success_symptom": "the keeper, management and finance cannot close or reopen it (Settings save 403), the flag stays",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "44",
+    "description": "[FB5273 section H (close / reopen by the admin), H4] the stock of the closed opening stays usable",
+    "success_symptom": "a stock take of 2 for ORD-M1 works",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "45",
+    "description": "[FB5274 section H (close / reopen by the admin), H5] the admin reopens it",
+    "success_symptom": "the keeper may add again (NP-C3); the Settings log names the reopening",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "46",
+    "description": "[FB5280 section V (opening tab switches), V1] default (switches never saved)",
+    "success_symptom": "both opening tabs shown; the keeper adds a part and finance books an opening on Cash / Bank",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "47",
+    "description": "[FB5281 section V (opening tab switches), V2] the admin hides only the inventory tab",
+    "success_symptom": "inventory add / edit / remove refused 403 \"hidden\", finance opening still works",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "48",
+    "description": "[FB5282 section V (opening tab switches), V3] the admin hides both",
+    "success_symptom": "the finance review and confirm are refused 403 \"hidden\" too, no ledger entry is written",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "49",
+    "description": "[FB5283 section V (opening tab switches), V4] hidden data stays and keeps working",
+    "success_symptom": "the inventory lines still listed, the finance openings still listed and in Cash / Bank, the stock value still counts them",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "50",
+    "description": "[FB5284 section V (opening tab switches), V5] the keeper, management and finance cannot change the switches (Settings save 403), the switches stay hidden",
+    "success_symptom": "the keeper, management and finance cannot change the switches (Settings save 403), the switches stay hidden",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "51",
+    "description": "[FB5285 section V (opening tab switches), V6] the admin shows only the finance tab again",
+    "success_symptom": "finance works, inventory still refused; the Settings log names each change",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "52",
+    "description": "[FB5286 section V (opening tab switches), V7] the admin shows the inventory tab again",
+    "success_symptom": "the keeper adds, edits and removes as before",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "53",
+    "description": "[FB5290 section P (persistence after restart), P1] after a server restart the opening lines are the same (ids, values, who / when, the edit)",
+    "success_symptom": "after a server restart the opening lines are the same (ids, values, who / when, the edit)",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "54",
+    "description": "[FB5291 section P (persistence after restart), P2] after the restart the Inventory rows are the same (PS-1 8 on hand, EX-100 8 on hand cost 10, logs kept)",
+    "success_symptom": "after the restart the Inventory rows are the same (PS-1 8 on hand, EX-100 8 on hand cost 10, logs kept)",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "55",
+    "description": "[FB5292 section P (persistence after restart), P3] after the restart the used line (PS-2, taken by ORD-M1) is still locked",
+    "success_symptom": "after the restart the used line (PS-2, taken by ORD-M1) is still locked",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "56",
+    "description": "[FB5293 section P (persistence after restart), P4] after the restart the switches hold",
+    "success_symptom": "inventory opening closed (409), finance tab hidden (403)",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "57",
+    "description": "[FB5294 section P (persistence after restart), P5] after the restart the admin reopens and the keeper edits the PS-1 line (8 -> 9); a second restart keeps it",
+    "success_symptom": "after the restart the admin reopens and the keeper edits the PS-1 line (8 -> 9); a second restart keeps it",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "58",
+    "description": "[FB5195 section U (screens), U1] keeper",
+    "success_symptom": "Inventory & Hub has the tab \"Opening Balance\" with the entry form and an empty list",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "59",
+    "description": "[FB5196 section U (screens), U2] quantity 1.5 is refused on the screen (\"whole number\"), nothing is stored",
+    "success_symptom": "quantity 1.5 is refused on the screen (\"whole number\"), nothing is stored",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "60",
+    "description": "[FB5197 section U (screens), U3] Review (step 1 of 2) shows 10 pcs of NP-U1 at cost 20.00, price 35.00, stock value 200.00 and saves nothing; Confirm (step 2 of 2) saves",
+    "success_symptom": "Saved notice, the row with value 200.00, Inventory 10 on hand",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "61",
+    "description": "[FB5198 section U (screens), U4] Edit the line to 12",
+    "success_symptom": "the row shows 12 pcs, Inventory has 12 on hand, the line names the editor",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "62",
+    "description": "[FB5199 section U (screens), U5] after 2 units are taken for ORD-M1 the row shows \"Used\" naming ORD-M1 and 2 reserved, without Edit / Remove",
+    "success_symptom": "after 2 units are taken for ORD-M1 the row shows \"Used\" naming ORD-M1 and 2 reserved, without Edit / Remove",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "63",
+    "description": "[FB5175 section U (screens), U5b] no page errors on the keeper screens",
+    "success_symptom": "no page errors on the keeper screens",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "64",
+    "description": "[FB5176 section U (screens), U6] Arabic",
+    "success_symptom": "the tab reads \"الرصيد الافتتاحي\", the button \"مراجعة (الخطوة 1 من 2)\", the page is right-to-left",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "65",
+    "description": "[FB5177 section U (screens), U7] Settings (admin)",
+    "success_symptom": "card \"Opening Balances\" with the switches Show finance tab (on), Show inventory tab (on), Close (off); switching the inventory one off stores false and the keeper no longer sees the tab",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "66",
+    "description": "[FB5178 section U (screens), U8] hiding the finance opening tab in Settings removes Finance > Initial Balances for finance; showing it again brings it back",
+    "success_symptom": "hiding the finance opening tab in Settings removes Finance > Initial Balances for finance; showing it again brings it back",
+    "points": 1,
+    "record": "status"
+  }
+]

@@ -266,6 +266,23 @@ class DataService {
   async confirmOpeningBalance(reviewToken: string): Promise<any> {
     return this.post<any>('finance/opening-balances/confirm', { reviewToken, confirm: true });
   }
+  // R50: inventory opening balance (Inventory > Opening Balance)
+  async getInventoryOpening(): Promise<any> {
+    const res = await fetch(`${BACKEND_URL}/api/v1/inventory/opening-balance`, { headers: this.getAuthHeaders() });
+    if (!res.ok) { const err = await res.json().catch(() => ({})); const e: any = new Error(err.error || `Failed to fetch the inventory opening balance: ${res.statusText}`); if (err.errorAr) e.errorAr = err.errorAr; throw e; }
+    return res.json();
+  }
+  async addInventoryOpening(line: { partNumber: string; description: string; cost: number | string; price: number | string; quantity: number | string; unit?: string }): Promise<any> {
+    return this.post<any>('inventory/opening-balance', line);
+  }
+  async updateInventoryOpening(id: string, changes: { description?: string; cost?: number | string; price?: number | string; quantity?: number | string }): Promise<any> {
+    return this.put<any>('inventory/opening-balance', encodeURIComponent(id), changes);
+  }
+  async removeInventoryOpening(id: string): Promise<any> {
+    const res = await fetch(`${BACKEND_URL}/api/v1/inventory/opening-balance/${encodeURIComponent(id)}`, { method: 'DELETE', headers: this.getAuthHeaders() });
+    if (!res.ok) { const err = await res.json().catch(() => ({})); const e: any = new Error(err.error || `Failed to remove the opening line: ${res.statusText}`); if (err.errorAr) e.errorAr = err.errorAr; throw e; }
+    return res.json();
+  }
   async getMissingWht(): Promise<any> {
     const res = await fetch(`${BACKEND_URL}/api/v1/wht-missing`, { headers: this.getAuthHeaders() });
     if (!res.ok) throw new Error(`Failed to fetch missing withholding certificates: ${res.statusText}`);

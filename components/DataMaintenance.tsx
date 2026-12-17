@@ -2821,6 +2821,35 @@ export const DataMaintenance: React.FC<DataMaintenanceProps> = ({ config, onConf
                     <div className={`absolute top-1.5 w-5 h-5 bg-white rounded-full transition-all duration-300 ${(config.settings as any).inventoryDeliveryOverrideEnabled !== false ? 'left-8 shadow-sm' : 'left-1'}`}></div>
                   </button>
                 </div>
+                {/* R50: admin switches of the opening balances. Shown = default (not stored). Hidden: the tab is not shown to anyone and the
+                    server refuses its writes; stored openings stay and keep counting. Closed: the inventory opening balance is read only. */}
+                <div data-testid="r50-settings" className="p-6 bg-teal-50/50 rounded-3xl border border-teal-100 space-y-4">
+                  <div className="space-y-1">
+                    <h4 className="text-sm font-black text-teal-900 uppercase">{language === 'ar' ? 'الأرصدة الافتتاحية' : 'Opening Balances'}</h4>
+                    <p className="text-[10px] text-teal-700 font-medium">{language === 'ar' ? 'بعد إدخال الأرصدة الافتتاحية يمكن للمسؤول إخفاء تبويباتها؛ تبقى البيانات المحفوظة كما هي وتظل محسوبة في التقارير، ويمكن إظهارها لاحقًا.' : 'After the opening balances are entered the admin can hide their tabs; saved openings stay and keep counting in the reports, and a tab can be shown again later.'}</p>
+                  </div>
+                  {([
+                    ['showFinanceOpeningTab', language === 'ar' ? 'إظهار تبويب الأرصدة الافتتاحية للمالية' : 'Show finance opening balance tab', true],
+                    ['showInventoryOpeningTab', language === 'ar' ? 'إظهار تبويب الرصيد الافتتاحي للمخزون' : 'Show inventory opening balance tab', true],
+                    ['inventoryOpeningClosed', language === 'ar' ? 'إغلاق الرصيد الافتتاحي للمخزون (للقراءة فقط)' : 'Close the inventory opening balance (read only)', false],
+                  ] as [string, string, boolean][]).map(([key, text, def]) => {
+                    const v = (config.settings as any)[key];
+                    const onNow = v === undefined ? def : v === true;
+                    return (
+                      <div key={key} className="flex items-center justify-between gap-6">
+                        <span className="text-xs font-bold text-teal-900">{text}</span>
+                        <button
+                          data-testid={`r50-setting-${key}`}
+                          aria-pressed={onNow}
+                          onClick={() => updateSetting('settings', key, !onNow)}
+                          className={`relative w-14 h-8 rounded-full transition-colors duration-300 shrink-0 ${onNow ? 'bg-teal-600' : 'bg-slate-300'}`}
+                        >
+                          <div className={`absolute top-1.5 w-5 h-5 bg-white rounded-full transition-all duration-300 ${onNow ? 'left-8 shadow-sm' : 'left-1'}`}></div>
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
 
               <div className="space-y-6">

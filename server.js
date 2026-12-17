@@ -7969,6 +7969,7 @@ const addToCollection = (col) => (req, res) => {
         reconcileInventory(null, newItem, db);
     }
 
+    if (col === 'inventory') { delete newItem.openingLots; delete newItem.openingBaseline; } // R50: opening lines only through /api/v1/inventory/opening-balance
     if (['customers', 'suppliers', 'inventory', 'users', 'userGroups', 'settings'].includes(col)) {
         if (!newItem.logs) newItem.logs = [createAuditLog('Entity registered', undefined, user)];
         if (col === 'suppliers' && !newItem.priceList) newItem.priceList = [];
@@ -8790,6 +8791,15 @@ const updateInCollection = (col) => (req, res) => {
     if (['inventory', 'users', 'userGroups', 'settings'].includes(col)) {
         if (!updated.logs) updated.logs = [];
         updated.logs.push(createAuditLog('Record updated', undefined, user));
+    }
+    // R50: the opening lines of an inventory row are written only by /api/v1/inventory/opening-balance (a client echo never changes them)
+    if (col === 'inventory') ['openingLots', 'openingBaseline'].forEach(f => { if (oldItem && oldItem[f] !== undefined) updated[f] = oldItem[f]; else delete updated[f]; });
+    // R50: the admin switches of the opening balances are named in the Settings log
+    if (col === 'settings' && oldItem) {
+        [['showFinanceOpeningTab', 'Finance opening balance tab', 'shown', 'hidden', true], ['showInventoryOpeningTab', 'Inventory opening balance tab', 'shown', 'hidden', true], ['inventoryOpeningClosed', 'Inventory opening balance', 'closed', 'open', false]].forEach(([k, label, yes, no, def]) => {
+            const was = oldItem[k] === undefined ? def : oldItem[k] === true, now = updated[k] === undefined ? def : updated[k] === true;
+            if (was !== now) updated.logs.push(createAuditLog(`${label} ${now ? yes : no} by ${user}`, undefined, user));
+        });
     }
 
     db[col][index] = updated;
@@ -10997,6 +11007,7 @@ app.get('/api/v1/finance/opening-balances', (req, res) => {
 app.post('/api/v1/finance/opening-balances/review', (req, res) => {
     const roles = finRolesOf(req);
     if (!roles.includes('finance')) return res.status(403).json({ error: 'Refused: only finance users may enter opening balances' });
+    { const dbH = getDb(req); if (!r50FinShown(dbH, req)) return res.status(403).json(R50_FIN_HIDDEN); } // R50: hidden by the admin = no writes
     const { accountKey, amount, reason } = req.body || {};
     const chk = finCheckAmount(amount);
     if (chk.error) return res.status(400).json({ error: chk.error });
@@ -11018,6 +11029,7 @@ app.post('/api/v1/finance/opening-balances/review', (req, res) => {
 app.post('/api/v1/finance/opening-balances/confirm', (req, res) => {
     const roles = finRolesOf(req);
     if (!roles.includes('finance')) return res.status(403).json({ error: 'Refused: only finance users may enter opening balances' });
+    { const dbH = getDb(req); if (!r50FinShown(dbH, req)) return res.status(403).json(R50_FIN_HIDDEN); } // R50: hidden by the admin = no writes
     const { reviewToken, confirm } = req.body || {};
     if (confirm !== true) return res.status(400).json({ error: 'Refused: the second confirmation is missing (confirm must be true)' });
     const rv = reviewToken ? finReviewTokens.get(String(reviewToken)) : null;
@@ -11078,6 +11090,209 @@ app.post('/api/v1/finance/opening-balances/confirm', (req, res) => {
     if (!writeDb(db, getDbPath(req))) return res.status(503).json({ error: 'Refused: the database is read-only, nothing was saved' });
     const after = finAccountByKey(db, acc.key);
     res.json({ ok: true, entry, account: acc.label, oldBalance: acc.balance, delta: rv.amount, newBalance: after ? after.balance : newBalance });
+});
+// ===== R50 INVENTORY OPENING BALANCE (user request 2026-12-17, v1.0001357) =====
+// The inventory keeper enters the parts he already holds before starting with the app, part by part: part number, description,
+// cost, price, quantity. Each part gets ONE opening line, stored on its Inventory row (`openingLots`, server-owned: who / when /
+// edits). A new part number creates the Inventory row (same shape as Inventory > Add item); an existing one gets the quantity
+// added to its stock and keeps its own non-zero cost / price (the response and the row log say so). The stock is own free stock
+// (STOCKED, reserved for no order): the normal Technical Review / Studying stock take (add-component, source STOCK) uses it.
+// No ledger entry, no bank / cash / wallet / customer / supplier money: the app never posts stock to the ledger; the stock shows in
+// Finance > Balances & Stock Value (free stock at cost) as any other stock row.
+// A line is changed or removed only while its stock is untouched (no order part names the row, nothing reserved, on hand not below
+// what the last opening change left) and the inventory opening balance is not closed. Admin switches (Settings): show / hide the
+// finance opening tab (showFinanceOpeningTab), show / hide the inventory opening tab (showInventoryOpeningTab), close the inventory
+// opening balance (inventoryOpeningClosed). Hidden = no tab and every write refused; closed = read only. Stored data stays.
+const r50Settings = (db, req) => resolveSettings(db, isSandbox(req)) || {};
+const r50FinShown = (db, req) => r50Settings(db, req).showFinanceOpeningTab !== false;
+const r50InvShown = (db, req) => r50Settings(db, req).showInventoryOpeningTab !== false;
+const r50InvClosed = (db, req) => r50Settings(db, req).inventoryOpeningClosed === true;
+const R50_FIN_HIDDEN = { error: 'Refused: the finance opening balance (Finance > Initial Balances) is hidden by the administrator in Settings; nothing was changed.', errorAr: 'مرفوض: الأرصدة الافتتاحية للمالية مخفية من المسؤول في الإعدادات؛ لم يتغير شيء.' };
+const R50_INV_HIDDEN = { error: 'Refused: the inventory opening balance is hidden by the administrator in Settings; nothing was changed.', errorAr: 'مرفوض: الرصيد الافتتاحي للمخزون مخفي من المسؤول في الإعدادات؛ لم يتغير شيء.' };
+const R50_INV_CLOSED = { error: 'Refused: the inventory opening balance is closed by the administrator (Settings); nothing was changed.', errorAr: 'مرفوض: الرصيد الافتتاحي للمخزون مغلق من المسؤول (الإعدادات)؛ لم يتغير شيء.' };
+// who may: write = admin, management or a role the Inventory & Hub screen is shown to (settings roleMappings.inventory, default
+// ['inventory']; roles of the user's groups count, as the hub release gate r49InventoryRoleRefusal); read = those plus finance.
+const r50Access = (req, db) => {
+    const roles = new Set(finRolesOf(req));
+    const name = String(req.headers['x-user'] || '').trim().toLowerCase();
+    const find = (d) => ((d && d.users) || []).find(u => String(u.username || '').toLowerCase() === name);
+    const live = readDb(DB_PATH);
+    const user = name ? (find(live) || find(db)) : null;
+    const groups = (live.userGroups && live.userGroups.length) ? live.userGroups : (db.userGroups || []);
+    if (user) groups.forEach(g => { if ((user.groupIds || []).includes(g.id)) (g.roles || []).forEach(r => roles.add(r)); });
+    const map = (r50Settings(db, req).roleMappings || {}).inventory;
+    const invRoles = Array.isArray(map) && map.length ? map : ['inventory'];
+    const admin = isAdminUser(req) || roles.has('admin');
+    const write = admin || roles.has('management') || invRoles.some(r => roles.has(r));
+    return { write, read: write || roles.has('finance'), admin, invRoles };
+};
+const r50Refuse = (res, status, en, ar) => res.status(status).json({ error: en, errorAr: ar || en });
+const r50Text = (v, name, max, required) => {
+    if (v === undefined || v === null || (typeof v === 'string' && v.trim() === '')) return required ? { error: `Refused: the ${name} is required; nothing was changed.` } : { v: undefined };
+    if (typeof v !== 'string' && !(typeof v === 'number' && Number.isFinite(v))) return { error: `Refused: the ${name} must be text; nothing was changed.` };
+    const s = String(v).trim();
+    if (s.length > max) return { error: `Refused: the ${name} is longer than ${max} characters; nothing was changed.` };
+    return { v: s };
+};
+// a JSON number or a plain decimal text; money: >= 0, at most 2 decimals; quantity: whole units (ruling: no fractional receipts), > 0
+const r50Num = (v, name, qty) => {
+    let n;
+    if (typeof v === 'number') n = v;
+    else if (typeof v === 'string' && /^\s*\d+(\.\d+)?\s*$/.test(v)) n = Number(v);
+    else return { error: `Refused: the ${name} must be a number; nothing was changed.` };
+    if (!Number.isFinite(n) || n < 0) return { error: `Refused: the ${name} must be zero or more; nothing was changed.` };
+    if (qty) {
+        if (n <= 0) return { error: `Refused: the ${name} must be more than zero; nothing was changed.` };
+        if (!Number.isInteger(n)) return { error: `Refused: the ${name} must be a whole number of units; nothing was changed.` };
+        if (n > 1e9) return { error: `Refused: the ${name} is too large; nothing was changed.` };
+    } else {
+        if (Math.abs(n * 100 - Math.round(n * 100)) > 1e-6) return { error: `Refused: the ${name} has more than 2 decimals; nothing was changed.` };
+        if (n > 1e12) return { error: `Refused: the ${name} is too large; nothing was changed.` };
+        n = Math.round(n * 100) / 100;
+    }
+    return { n };
+};
+const r50OnHand = (item) => Number(item.quantityInStock !== undefined ? item.quantityInStock : item.quantity) || 0;
+// why the stock of this row is no longer the untouched opening (null = untouched)
+const r50InUse = (db, item) => {
+    const ref = (db.orders || []).find(o => (o.items || []).some(it => partListOf(it).some(c => isPartObject(c) && c.inventoryItemId === item.id)));
+    if (ref) return `its stock is taken by order ${ref.internalOrderNumber || ref.customerReferenceNumber || ref.id}`;
+    const rs = Number(item.quantityReserved) || 0;
+    if (rs > 0) return `${rs} of its units are reserved for orders`;
+    const base = Number(item.openingBaseline);
+    if (Number.isFinite(base) && r50OnHand(item) < base) return `stock moved out after the opening (on hand ${r50OnHand(item)}, opening left ${base})`;
+    return null;
+};
+const r50View = (db, item, lot) => {
+    const why = r50InUse(db, item);
+    return { ...lot, opening: true, inventoryItemId: item.id, sku: item.sku, onHand: r50OnHand(item), reserved: Number(item.quantityReserved) || 0, itemCost: Number(item.lastCost) || 0, itemPrice: item.sellingPrice !== undefined ? Number(item.sellingPrice) || 0 : null, locked: Boolean(why), lockReason: why || undefined };
+};
+const r50Find = (db, lineId) => {
+    for (const item of (db.inventory || [])) {
+        if (!item || !Array.isArray(item.openingLots)) continue;
+        const lot = item.openingLots.find(l => l && l.id === lineId);
+        if (lot) return { item, lot };
+    }
+    return null;
+};
+// writes: role, then visibility, then closed (403 / 403 / 409)
+const r50WriteGate = (req, res, db) => {
+    const a = r50Access(req, db);
+    if (!a.write) { r50Refuse(res, 403, `Refused: the inventory opening balance is entered by the inventory roles (${a.invRoles.join(', ')}), management or an admin; nothing was changed.`, 'مرفوض: الرصيد الافتتاحي للمخزون يُدخل بأدوار المخزون أو الإدارة أو المسؤول؛ لم يتغير شيء.'); return false; }
+    if (!r50InvShown(db, req)) { res.status(403).json(R50_INV_HIDDEN); return false; }
+    if (r50InvClosed(db, req)) { res.status(409).json(R50_INV_CLOSED); return false; }
+    return true;
+};
+app.get('/api/v1/inventory/opening-balance', (req, res) => {
+    const db = getDb(req);
+    const a = r50Access(req, db);
+    if (!a.read) return r50Refuse(res, 403, 'Refused: the inventory opening balance is shown to the inventory roles, management, finance and admins.', 'مرفوض: الرصيد الافتتاحي للمخزون متاح لأدوار المخزون والإدارة والمالية والمسؤول.');
+    const lines = [];
+    (db.inventory || []).forEach(item => { if (item && Array.isArray(item.openingLots)) item.openingLots.forEach(l => { if (l) lines.push(r50View(db, item, l)); }); });
+    lines.sort((x, y) => String(x.date).localeCompare(String(y.date)));
+    const s = r50Settings(db, req);
+    res.json({ lines, visible: s.showInventoryOpeningTab !== false, closed: s.inventoryOpeningClosed === true, canEdit: a.write && s.showInventoryOpeningTab !== false && s.inventoryOpeningClosed !== true, isAdmin: a.admin,
+        totals: { lines: lines.length, quantity: lines.reduce((t, l) => t + (Number(l.quantity) || 0), 0), cost: r2w(lines.reduce((t, l) => t + (Number(l.quantity) || 0) * (Number(l.cost) || 0), 0)) } });
+});
+app.post('/api/v1/inventory/opening-balance', (req, res) => {
+    const db = getDb(req);
+    if (!r50WriteGate(req, res, db)) return;
+    const b = (req.body && typeof req.body === 'object' && !Array.isArray(req.body)) ? req.body : null;
+    if (!b) return r50Refuse(res, 400, 'Refused: send the part number, description, cost, price and quantity; nothing was changed.');
+    const pn = r50Text(b.partNumber, 'part number', 100, true); if (pn.error) return r50Refuse(res, 400, pn.error);
+    const ds = r50Text(b.description, 'part description', 300, true); if (ds.error) return r50Refuse(res, 400, ds.error);
+    const un = r50Text(b.unit, 'unit', 20, false); if (un.error) return r50Refuse(res, 400, un.error);
+    const co = r50Num(b.cost, 'cost', false); if (co.error) return r50Refuse(res, 400, co.error);
+    const pr = r50Num(b.price, 'price', false); if (pr.error) return r50Refuse(res, 400, pr.error);
+    const qt = r50Num(b.quantity, 'quantity', true); if (qt.error) return r50Refuse(res, 400, qt.error);
+    db.inventory = Array.isArray(db.inventory) ? db.inventory : [];
+    const key = pn.v.toLowerCase();
+    let item = db.inventory.find(i => i && String(i.sku ?? '').trim().toLowerCase() === key);
+    if (item && Array.isArray(item.openingLots) && item.openingLots.length) return r50Refuse(res, 409, `Refused: part ${pn.v} already has an opening line; edit that line instead; nothing was changed.`, `مرفوض: للصنف ${pn.v} سطر رصيد افتتاحي بالفعل؛ عدّل ذلك السطر؛ لم يتغير شيء.`);
+    const user = String(req.headers['x-user'] || 'System');
+    const now = new Date().toISOString();
+    let lotId = `obl_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+    while (r50Find(db, lotId)) lotId = `obl_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+    const notes = [];
+    const created = !item;
+    let before = 0;
+    if (created) {
+        let id = `inventory_${Date.now()}`; let k = 0; const base = id;
+        while (db.inventory.some(x => x && x.id === id)) id = `${base}_${++k}`;
+        item = { id, sku: pn.v, description: ds.v, category: 'Mechanical', quantityInStock: qt.n, quantityReserved: 0, unit: un.v || 'pcs', lastCost: co.n, sellingPrice: pr.n, logs: [createAuditLog('Entity registered (inventory opening balance)', undefined, user)] };
+        db.inventory.push(item);
+    } else {
+        before = r50OnHand(item);
+        item.quantityInStock = before + qt.n;
+        if (item.quantity !== undefined) delete item.quantity;
+        if (!(Number(item.lastCost) > 0)) { item.lastCost = co.n; notes.push(`cost set to ${co.n} (the part had no cost)`); }
+        else if (Number(item.lastCost) !== co.n) notes.push(`the part keeps its cost ${Number(item.lastCost)}; the opening cost ${co.n} is kept on the opening line`);
+        if (!(Number(item.sellingPrice) > 0)) { item.sellingPrice = pr.n; notes.push(`price set to ${pr.n}`); }
+        else if (Number(item.sellingPrice) !== pr.n) notes.push(`the part keeps its price ${Number(item.sellingPrice)}; the opening price ${pr.n} is kept on the opening line`);
+        if (!Array.isArray(item.logs)) item.logs = [];
+    }
+    const lot = { id: lotId, partNumber: pn.v, description: ds.v, cost: co.n, price: pr.n, quantity: qt.n, unit: un.v || item.unit || 'pcs', user, date: now, createdPart: created };
+    item.openingLots = [lot];
+    item.openingBaseline = r50OnHand(item);
+    item.logs.push(createAuditLog(`Inventory opening balance: +${qt.n} ${lot.unit} of ${pn.v} at cost ${co.n}, price ${pr.n} (on hand ${before} -> ${r50OnHand(item)})${notes.length ? '; ' + notes.join('; ') : ''}`, 'OPENING_STOCK', user));
+    if (!writeDb(db, getDbPath(req))) return res.status(503).json({ error: 'Refused: the database is read-only, nothing was saved' });
+    console.log(`[R50] opening line ${lotId} ${pn.v} +${qt.n} by ${user}`);
+    res.status(201).json({ ok: true, createdPart: created, notes, line: r50View(db, item, lot), item });
+});
+app.put('/api/v1/inventory/opening-balance/:lineId', (req, res) => {
+    const db = getDb(req);
+    if (!r50WriteGate(req, res, db)) return;
+    const f = r50Find(db, String(req.params.lineId || ''));
+    if (!f) return r50Refuse(res, 404, 'Refused: opening line not found; nothing was changed.');
+    const { item, lot } = f;
+    const b = (req.body && typeof req.body === 'object' && !Array.isArray(req.body)) ? req.body : {};
+    if (b.partNumber !== undefined && String(b.partNumber).trim().toLowerCase() !== String(lot.partNumber).trim().toLowerCase()) return r50Refuse(res, 400, 'Refused: the part number of an opening line is not changed; remove the line and add the right part; nothing was changed.');
+    const why = r50InUse(db, item);
+    if (why) return r50Refuse(res, 409, `Refused: the opening line of ${lot.partNumber} can no longer be changed: ${why}; nothing was changed.`, `مرفوض: لا يمكن تعديل سطر الرصيد الافتتاحي للصنف ${lot.partNumber} بعد استخدام مخزونه؛ لم يتغير شيء.`);
+    const next = { description: lot.description, cost: lot.cost, price: lot.price, quantity: lot.quantity };
+    let any = false;
+    if (b.description !== undefined) { const d = r50Text(b.description, 'part description', 300, true); if (d.error) return r50Refuse(res, 400, d.error); next.description = d.v; any = true; }
+    if (b.cost !== undefined) { const c = r50Num(b.cost, 'cost', false); if (c.error) return r50Refuse(res, 400, c.error); next.cost = c.n; any = true; }
+    if (b.price !== undefined) { const p = r50Num(b.price, 'price', false); if (p.error) return r50Refuse(res, 400, p.error); next.price = p.n; any = true; }
+    if (b.quantity !== undefined) { const q = r50Num(b.quantity, 'quantity', true); if (q.error) return r50Refuse(res, 400, q.error); next.quantity = q.n; any = true; }
+    if (!any) return r50Refuse(res, 400, 'Refused: nothing to change (description, cost, price or quantity); nothing was changed.');
+    const before = r50OnHand(item);
+    const after = before + (next.quantity - lot.quantity);
+    if (after < 0) return r50Refuse(res, 409, `Refused: on hand would go below zero (${after}); nothing was changed.`);
+    const user = String(req.headers['x-user'] || 'System');
+    const old = { description: lot.description, cost: lot.cost, price: lot.price, quantity: lot.quantity };
+    item.quantityInStock = after;
+    if (item.quantity !== undefined) delete item.quantity;
+    // a part the opening created follows its line; a part that existed before keeps its own description / cost / price
+    if (lot.createdPart) { item.description = next.description; item.lastCost = next.cost; item.sellingPrice = next.price; }
+    Object.assign(lot, next, { editedBy: user, editedAt: new Date().toISOString(), edits: (Number(lot.edits) || 0) + 1 });
+    item.openingBaseline = after;
+    if (!Array.isArray(item.logs)) item.logs = [];
+    item.logs.push(createAuditLog(`Inventory opening line of ${lot.partNumber} changed: ${Object.keys(old).filter(k => old[k] !== next[k]).map(k => `${k} ${old[k]} -> ${next[k]}`).join(', ') || 'no change'} (on hand ${before} -> ${after})`, 'OPENING_STOCK', user));
+    if (!writeDb(db, getDbPath(req))) return res.status(503).json({ error: 'Refused: the database is read-only, nothing was saved' });
+    res.json({ ok: true, line: r50View(db, item, lot), item });
+});
+app.delete('/api/v1/inventory/opening-balance/:lineId', (req, res) => {
+    const db = getDb(req);
+    if (!r50WriteGate(req, res, db)) return;
+    const f = r50Find(db, String(req.params.lineId || ''));
+    if (!f) return r50Refuse(res, 404, 'Refused: opening line not found; nothing was changed.');
+    const { item, lot } = f;
+    const why = r50InUse(db, item);
+    if (why) return r50Refuse(res, 409, `Refused: the opening line of ${lot.partNumber} can no longer be removed: ${why}; nothing was changed.`, `مرفوض: لا يمكن حذف سطر الرصيد الافتتاحي للصنف ${lot.partNumber} بعد استخدام مخزونه؛ لم يتغير شيء.`);
+    const before = r50OnHand(item);
+    const after = before - (Number(lot.quantity) || 0);
+    if (after < 0) return r50Refuse(res, 409, `Refused: on hand would go below zero (${after}); nothing was changed.`);
+    const user = String(req.headers['x-user'] || 'System');
+    item.quantityInStock = after;
+    if (item.quantity !== undefined) delete item.quantity;
+    item.openingLots = item.openingLots.filter(l => l && l.id !== lot.id);
+    delete item.openingBaseline;
+    // the row stays (its log keeps the audit trail); a row the opening created keeps on hand 0
+    if (!Array.isArray(item.logs)) item.logs = [];
+    item.logs.push(createAuditLog(`Inventory opening line of ${lot.partNumber} removed: -${lot.quantity} (on hand ${before} -> ${after}); line was entered by ${lot.user} on ${lot.date}`, 'OPENING_STOCK', user));
+    if (!writeDb(db, getDbPath(req))) return res.status(503).json({ error: 'Refused: the database is read-only, nothing was saved' });
+    res.json({ ok: true, removed: lot.id, item });
 });
 // Opening entries are written only by the two-step flow above and never edited afterwards (audit trail).
 app.post('/api/v1/ledger', (req, res, next) => {
