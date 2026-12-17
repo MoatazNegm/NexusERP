@@ -480,6 +480,54 @@ export const addedPartServerFields = (part) => {
 // part's own status) is not a change. Returns a 400 body (English and Arabic) or null.
 const rqNum = (v) => (v === null || v === undefined || v === '') ? 0 : Number(v);
 const partOnIssuedPo = (c) => isObjPart(c) && typeof c.poNumber === 'string' && c.poNumber.trim() !== '' && String(c.source || '').toUpperCase() === 'PROCUREMENT';
+// C8 (critical ERP-RECV-STOCK-DELETE, judge J-N9, stored stock): a part taken from own warehouse stock (source STOCK / CONSUMED) is
+// never on a supplier PO, so it is never received. Its status may not be moved (update-component, line edit) to a PO / receipt status
+// (ORDERED, ORDERED_FOR_STOCK, PARTIALLY_RECEIVED, RECEIVED, STOCKED): before, ORDERED put it on the reception screens and a Receive
+// click there deleted warehouse rows. A part made own stock by the same update is checked the same way. Returns a 400 body or null.
+const OWN_STOCK_SRC = ['STOCK', 'CONSUMED'];
+const PO_RECEIPT_ST = ['ORDERED', 'ORDERED_FOR_STOCK', 'PARTIALLY_RECEIVED', 'RECEIVED', 'STOCKED'];
+export const stockPartPoStatusRefusal = (stored, sent) => {
+    if (!isObjPart(stored) || !isObjPart(sent)) return null;
+    const fromSrc = canonStatus(stored.source), toSrc = ownPF(sent, 'source') ? canonStatus(sent.source) : fromSrc;
+    const from = canonStatus(stored.status), to = ownPF(sent, 'status') ? canonStatus(sent.status) : from;
+    if (!OWN_STOCK_SRC.includes(toSrc) && !OWN_STOCK_SRC.includes(fromSrc)) return null;
+    if (!PO_RECEIPT_ST.includes(to) || (to === from && toSrc === fromSrc)) return null;
+    const name = String(stored.description || stored.componentNumber || stored.id || '').slice(0, 80);
+    return {
+        error: `Refused: part "${name}" is taken from warehouse stock (source ${toSrc || fromSrc}); it is not on a supplier PO, so its status cannot be set to ${to}. Stock parts are never ordered or received. Nothing was changed.`,
+        errorAr: `مرفوض: البند "${name}" مأخوذ من مخزون المخزن (المصدر ${toSrc || fromSrc})؛ ليس على أمر شراء من مورد، فلا يمكن جعل حالته ${to}. بنود المخزون لا تُطلب ولا تُستلم. لم يتغير شيء.`,
+    };
+};
+// C8 (critical ERP-RECV-STOCK-DELETE, judge J-N9, stored stock): receive-component accepts only goods bought on a supplier PO and still
+// open on it. Refused (400, English and Arabic, nothing changed): (1) a part taken from own stock (source STOCK / CONSUMED), on any order;
+// (2) a goods part (every line but a customer order's OUTSOURCING service) that is not open on a PO: status other than ORDERED,
+// ORDERED_FOR_STOCK, PARTIALLY_RECEIVED (the screens list only ORDERED / ORDERED_FOR_STOCK); (3) a customer order's TRADING part bought
+// for the customer whose source is not PROCUREMENT (before, it fell into a branch that deleted warehouse rows). A service part (CX06,
+// received per period, no stock) keeps its own statuses. Returns a 400 body or null.
+const RECEIVABLE_ST = ['ORDERED', 'ORDERED_FOR_STOCK', 'PARTIALLY_RECEIVED'];
+export const receiveComponentRefusal = (order, item, comp, stockOrder) => {
+    if (!isObjPart(comp)) return null;
+    const name = String(comp.description || comp.componentNumber || comp.id || '').slice(0, 80);
+    const num = String((order && (order.internalOrderNumber || order.customerReferenceNumber || order.id)) || '');
+    const src = canonStatus(comp.source), st = canonStatus(comp.status);
+    const ptype = canonStatus(item && item.productionType);
+    const service = !stockOrder && ptype === 'OUTSOURCING';
+    const forStock = Boolean(comp.forStock) || st === 'ORDERED_FOR_STOCK';
+    if (OWN_STOCK_SRC.includes(src)) return {
+        error: `Refused: part "${name}" on order ${num} is taken from warehouse stock (source ${src}); it is already in the warehouse and is not received from a supplier. Nothing was changed.`,
+        errorAr: `مرفوض: البند "${name}" في الطلب ${num} مأخوذ من مخزون المخزن (المصدر ${src})؛ هو موجود بالمخزن بالفعل ولا يُستلم من مورد. لم يتغير شيء.`,
+    };
+    if (service) return null;
+    if (!RECEIVABLE_ST.includes(st)) return {
+        error: `Refused: part "${name}" on order ${num} is not open on a supplier PO (status ${st || 'none'}); only ordered parts (ORDERED, ORDERED_FOR_STOCK, PARTIALLY_RECEIVED) are received. Nothing was changed.`,
+        errorAr: `مرفوض: البند "${name}" في الطلب ${num} ليس مفتوحًا على أمر شراء من مورد (الحالة ${st || 'لا شيء'})؛ تُستلم فقط البنود المطلوبة من المورد. لم يتغير شيء.`,
+    };
+    if (!stockOrder && ptype === 'TRADING' && !forStock && src !== 'PROCUREMENT') return {
+        error: `Refused: trading part "${name}" on order ${num} is not bought on a supplier PO (source ${src || 'none'}); only procurement parts are received. Nothing was changed.`,
+        errorAr: `مرفوض: بند التجارة "${name}" في الطلب ${num} غير مشترى بأمر شراء من مورد (المصدر ${src || 'لا شيء'})؛ تُستلم فقط بنود المشتريات. لم يتغير شيء.`,
+    };
+    return null;
+};
 export const receiptFieldsRefusal = (stored, sent) => {
     if (!isObjPart(stored) || !isObjPart(sent)) return null;
     const what = [];
