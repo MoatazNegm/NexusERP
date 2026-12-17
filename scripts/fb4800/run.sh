@@ -3,7 +3,7 @@
 # run.sh <app tree> <out dir> [A..H|all|A,C,...]
 # A (4 checks FB4800-FB4803) order typed in another case links to the customer; B (3, FB4810-FB4812) case + spaces;
 # C (3, FB4820-FB4822) PUT edit of an order name; D (3, FB4830-FB4832) old case twins stay apart; E (3, FB4840-FB4842) exact names unchanged;
-# F (3, FB4850-FB4852) customer created after case-variant orders; G (3, FB4860-FB4862) payment on a case-variant order lands on the
+# F (7, FB4850-FB4856) orders typed before their customer exists and a customer created after case-variant orders; G (3, FB4860-FB4862) payment on a case-variant order lands on the
 # customer; H (3, FB4870-FB4872) contracts and blanket call-offs.
 # Every section runs on its own fresh private server (made-up data, Turso / Dropbox / mail off, loopback only, secret folders hidden, see
 # launch.sh). First port: FB4800_PORT (default 12900; each section uses the next one). Full detail: <out dir>/full-<section>.log; prints
@@ -16,7 +16,7 @@ case "$SEC" in all) LIST="A B C D E F G H";; *) LIST=$(echo "$SEC" | tr ',' ' ')
 P=${FB4800_PORT:-12900}
 : > "$OUT/summary.txt"
 for S in $LIST; do
-  case "$S" in A) EXP=4;; B|C|D|E|F|G|H) EXP=3;; *) echo "unknown section $S"; exit 2;; esac
+  case "$S" in A) EXP=4;; F) EXP=7;; B|C|D|E|G|H) EXP=3;; *) echo "unknown section $S"; exit 2;; esac
   P=$((P + 1))
   bash "$HERE/launch.sh" "$TREE" $P "$HERE/api.mjs" "$S" > "$OUT/full-$S.log" 2>&1
   grep -E '^(PASS|FAIL) FB' "$OUT/full-$S.log" >> "$OUT/summary.txt"

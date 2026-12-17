@@ -112,33 +112,65 @@ if (on('E')) {
   });
 }
 if (on('F')) {
-  await check('FB4850', "customer 'Gamma Co' created after orders typed 'GAMMA CO' (2) and 'gamma co' (1) takes the spelling most orders use", async (ok) => {
+  // runs first in F: no customer Gamma exists yet (seed: ORD-G1 / ORD-G2 'GAMMA CO', ORD-G3 'gamma co')
+  await check('FB4853', "an order typed 'gamma CO' BEFORE customer Gamma exists is stored as 'GAMMA CO' (the spelling most orders use)", async (ok) => {
+    const r = await mk('of0', 'gamma CO'); ok(r.s === 201, 'create ' + r.s);
+    ok((await getO('of0')).customerName === 'GAMMA CO', 'stored ' + J((await getO('of0')).customerName));
+    ok(!(await ar()).some(x => x.customerName === 'gamma CO'), 'AR row with the typed name exists');
+  });
+  await check('FB4850', "customer 'Gamma Co' created after orders typed 'GAMMA CO' (3) and 'gamma co' (1) takes the spelling most orders use", async (ok) => {
     const r = await req('POST', '/api/v1/customers', { id: 'c5', name: 'Gamma Co', email: '', phone: '' }, 'adm1'); ok(r.s === 201, 'create ' + r.s + J(r.j && r.j.error));
     ok(r.j && r.j.name === 'GAMMA CO', 'stored ' + J(r.j && r.j.name));
   });
-  await check('FB4851', 'ORD-G1 and ORD-G2 are now in that customer (AR row c5 with 200, position PO accounts, statement)', async (ok) => {
-    const a = arOf(await ar(), 'GAMMA CO'); ok(a.customerId === 'c5' && n2(a.committed) === 200, 'AR ' + J(a));
-    for (const oid of ['og1', 'og2']) { const p = (await pos()).find(x => x.key === 'PO:' + oid); ok(p && p.customerId === 'c5', 'position ' + oid + ' ' + J(p && p.customerId)); }
-    const refs = stRefs(await stmt('c5')); ok(refs.includes('og1') && refs.includes('og2'), 'statement ' + J(refs));
+  await check('FB4851', 'ORD-G1, ORD-G2 and the order of FB4853 are now in that customer (AR row c5 with 400, position PO accounts, statement)', async (ok) => {
+    const a = arOf(await ar(), 'GAMMA CO'); ok(a.customerId === 'c5' && n2(a.committed) === 400, 'AR ' + J([a.customerId, a.committed]) + ' (want c5, 400)');
+    for (const oid of ['og1', 'og2', 'of0']) { const p = (await pos()).find(x => x.key === 'PO:' + oid); ok(p && p.customerId === 'c5', 'position ' + oid + ' ' + J(p && p.customerId)); }
+    const refs = stRefs(await stmt('c5')); ok(['og1', 'og2', 'of0'].every(x => refs.includes(x)), 'statement ' + J(refs));
   });
   await check('FB4852', "a new order typed 'gamma CO' after that is stored as 'GAMMA CO' and linked to c5", async (ok) => {
     ok((await mk('of1', 'gamma CO')).s === 201, 'create'); await linked(ok, 'of1', 'c5', 'GAMMA CO');
   });
+  await check('FB4854', "old split seed order ORD-G3 stored 'gamma co' stays as stored (no case-folded reads); an edit of its name relinks it to c5", async (ok) => {
+    ok((await getO('og3')).customerName === 'gamma co', 'og3 stored ' + J((await getO('og3')).customerName));
+    const a = arOf(await ar(), 'gamma co'); ok(n2(a.committed) === 100 && !a.customerId, 'old split AR row ' + J([a.customerId, a.committed]) + ' (want no id, 100)');
+    ok(!stRefs(await stmt('c5')).includes('og3'), 'og3 in the c5 statement before the edit');
+    const p = await req('PUT', '/api/v1/orders/og3', { customerName: 'Gamma Co' }, 'om1'); ok(p.s === 200, 'put ' + p.s + J(p.j && p.j.error));
+    await linked(ok, 'og3', 'c5', 'GAMMA CO');
+    ok(!(await ar()).some(x => x.customerName === 'gamma co'), 'gamma co AR row left after the edit');
+  });
+  await check('FB4855', "orders 'Delta Ltd' then 'DELTA LTD' typed before the customer exists share one spelling; customer 'Delta Ltd' created later has both (one AR row, 200)", async (ok) => {
+    ok((await mk('pd1', 'Delta Ltd', { q: 1 })).s === 201, 'create pd1'); ok((await mk('pd2', 'DELTA LTD', { q: 1 })).s === 201, 'create pd2');
+    ok((await getO('pd2')).customerName === 'Delta Ltd', 'pd2 stored ' + J((await getO('pd2')).customerName));
+    const r = await req('POST', '/api/v1/customers', { id: 'c6', name: 'Delta Ltd', email: '', phone: '' }, 'adm1'); ok(r.s === 201 && r.j && r.j.name === 'Delta Ltd', 'customer ' + r.s + J(r.j && (r.j.name || r.j.error)));
+    const rows = (await ar()).filter(x => String(x.customerName).toLowerCase() === 'delta ltd'); ok(rows.length === 1 && rows[0].customerId === 'c6' && n2(rows[0].committed) === 200, 'AR rows ' + J(rows.map(x => [x.customerName, x.customerId, x.committed])));
+    for (const oid of ['pd1', 'pd2']) await linked(ok, oid, 'c6', 'Delta Ltd');
+  });
+  await check('FB4856', "reverse: orders 'EPSILON LLC' then 'Epsilon Llc' before the customer exists; customer 'Epsilon Llc' created later is stored 'EPSILON LLC' with both (one AR row, 200)", async (ok) => {
+    ok((await mk('pe1', 'EPSILON LLC', { q: 1 })).s === 201, 'create pe1'); ok((await mk('pe2', 'Epsilon Llc', { q: 1 })).s === 201, 'create pe2');
+    ok((await getO('pe2')).customerName === 'EPSILON LLC', 'pe2 stored ' + J((await getO('pe2')).customerName));
+    const r = await req('POST', '/api/v1/customers', { id: 'c7', name: 'Epsilon Llc', email: '', phone: '' }, 'adm1'); ok(r.s === 201 && r.j && r.j.name === 'EPSILON LLC', 'customer ' + r.s + J(r.j && (r.j.name || r.j.error)));
+    const rows = (await ar()).filter(x => String(x.customerName).toLowerCase() === 'epsilon llc'); ok(rows.length === 1 && rows[0].customerId === 'c7' && n2(rows[0].committed) === 200, 'AR rows ' + J(rows.map(x => [x.customerName, x.customerId, x.committed])));
+    for (const oid of ['pe1', 'pe2']) await linked(ok, oid, 'c7', 'EPSILON LLC');
+  });
 }
 if (on('G')) {
+  const G0 = {}; // Alpha Trading AR row before og9 (FB4860), for the deltas of FB4861
   await check('FB4860', "payment of 50 on an order typed 'ALPHA TRADING' lands on Alpha Trading's wallet (plus an advance of 60)", async (ok) => {
-    const w = await wallet('c1');
+    const w = await wallet('c1'); const a = arOf(await ar(), 'Alpha Trading'); G0.committed = n2(a.committed); G0.paid = n2(a.paid); G0.receivable = n2(a.receivable); G0.credit = stCredit(await stmt('c1'));
     ok((await mk('og9', 'ALPHA TRADING')).s === 201, 'create'); ok((await pay('og9', 50)).s === 200, 'pay');
     const adv = await req('POST', '/api/v1/customers/c1/advance-payment', { amount: 60, moneyAccount: 'ma_bank', date: '2026-12-11' }, 'fin1'); ok(adv.s === 200, 'advance ' + adv.s);
     ok(n2((await wallet('c1')) - w) === 110, 'wallet delta ' + n2((await wallet('c1')) - w) + ' (want 110)');
   });
   await check('FB4861', 'Alpha Trading AR row: paid +50, receivable +150 for that order; Finance Position PO:og9 balance 50 under c1', async (ok) => {
-    const a = arOf(await ar(), 'Alpha Trading'); ok(a.customerId === 'c1' && n2(a.paid) === 50, 'AR ' + J([a.customerId, a.committed, a.paid, a.receivable]));
+    const a = arOf(await ar(), 'Alpha Trading'); const d = [n2(a.committed - G0.committed), n2(a.paid - G0.paid), n2(a.receivable - G0.receivable)];
+    ok(a.customerId === 'c1' && d[0] === 200 && d[1] === 50 && d[2] === 150, 'AR c1 deltas committed/paid/receivable ' + J(d) + ' (want [200,50,150]) id ' + J(a.customerId));
     const p = (await pos()).find(x => x.key === 'PO:og9'); ok(p && p.customerId === 'c1' && n2(p.balance) === 50, 'position ' + J(p && [p.customerId, p.balance]));
     await noStray(ok, ['ALPHA TRADING']);
   });
   await check('FB4862', 'statement of c1 shows the 50 received; (No Project) wallet of c1 holds the 50', async (ok) => {
-    const st = await stmt('c1'); ok(stCredit(st) >= 50 && stRefs(st).includes('og9'), 'statement ' + J(st.map(x => [x.orderId || x.ref, x.debit, x.credit])).slice(0, 300));
+    const st = await stmt('c1'); const o9 = st.filter(x => (x.orderId || x.ref) === 'og9' || String(x.description || '').includes('(REF-og9)')); // order row + its payment row
+    ok(stCredit(o9) === 50 && n2(o9.reduce((t, x) => t + (Number(x.debit) || 0), 0)) === 200, 'statement og9 rows debit/credit ' + J(o9.map(x => [x.orderId || x.ref, x.debit, x.credit])).slice(0, 300) + ' (want debit 200, credit 50)');
+    ok(n2(stCredit(st) - G0.credit) === 50, 'statement credit delta ' + n2(stCredit(st) - G0.credit) + ' (want 50, the payment)');
     ok((await pwOf('c1')) === 50, 'project wallet ' + (await pwOf('c1')));
   });
 }
