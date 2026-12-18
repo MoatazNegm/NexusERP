@@ -493,9 +493,14 @@ export const stockPartPoStatusRefusal = (stored, sent) => {
     if (!OWN_STOCK_SRC.includes(toSrc) && !OWN_STOCK_SRC.includes(fromSrc)) return null;
     if (!PO_RECEIPT_ST.includes(to) || (to === from && toSrc === fromSrc)) return null;
     const name = String(stored.description || stored.componentNumber || stored.id || sent.description || sent.componentNumber || sent.id || '').slice(0, 80);
+    // ERP-C8-NOTES N2: the text names the own-stock source the part really has: the stored one when the stored part is own stock (a
+    // switch STOCK -> PROCUREMENT into ORDERED, or a duplicate-id pairing, printed the sent PROCUREMENT before), else the sent one.
+    const ownSrc = OWN_STOCK_SRC.includes(fromSrc) ? fromSrc : toSrc;
+    const sw = (toSrc && ownSrc !== toSrc) ? `, sent as ${toSrc}` : '';
+    const swAr = (toSrc && ownSrc !== toSrc) ? `، وأُرسل بالمصدر ${toSrc}` : '';
     return {
-        error: `Refused: part "${name}" is taken from warehouse stock (source ${toSrc || fromSrc}); it is not on a supplier PO, so its status cannot be set to ${to}. Stock parts are never ordered or received. Nothing was changed.`,
-        errorAr: `مرفوض: البند "${name}" مأخوذ من مخزون المخزن (المصدر ${toSrc || fromSrc})؛ ليس على أمر شراء من مورد، فلا يمكن جعل حالته ${to}. بنود المخزون لا تُطلب ولا تُستلم. لم يتغير شيء.`,
+        error: `Refused: part "${name}" is taken from warehouse stock (source ${ownSrc}${sw}); it is not on a supplier PO, so its status cannot be set to ${to}. Stock parts are never ordered or received. Nothing was changed.`,
+        errorAr: `مرفوض: البند "${name}" مأخوذ من مخزون المخزن (المصدر ${ownSrc}${swAr})؛ ليس على أمر شراء من مورد، فلا يمكن جعل حالته ${to}. بنود المخزون لا تُطلب ولا تُستلم. لم يتغير شيء.`,
     };
 };
 // C8 (same item): the order save and the line edit judge every sent part the same way: a part paired by id to a stored part of the
