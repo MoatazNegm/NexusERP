@@ -7511,8 +7511,19 @@ function paidDeliveredPoDeleteRefusal(order, db) {
         if (!c || !(amt > 0)) return;
         byPo.set(c.poNumber, r2w((byPo.get(c.poNumber) || 0) + amt));
     }));
-    if (!byPo.size) return null;
     const ref = order.internalOrderNumber || order.customerReferenceNumber || order.id;
+    if (!byPo.size) {
+        // ERP-HARDDEL-UNPAID-DELIVERED (supervisor ruling 2026-12-17 (5)): a delivered but UNPAID own supplier PO is a debt to the supplier
+        // that a hard delete would remove from what is owed (AP, supplier ledger, statement). Refused too (400, nothing changed).
+        const pos = [...new Set([...delivered.values()].map(c => String(c.poNumber)))].join(', ');
+        const cancelledU = order.status === OrderStatus.REJECTED || order.status === 'REJECTED';
+        const hintU = cancelledU ? 'The order is already cancelled: its delivered POs stay on it as kept records; keep the order.' : 'Cancel the order instead: its delivered POs are kept.';
+        const hintUAr = cancelledU ? 'الطلب ملغى بالفعل: أوامر الشراء المستلمة محفوظة عليه كسجلات قائمة، لذا يبقى الطلب كما هو.' : 'قم بإلغاء الطلب بدلاً من ذلك، فأوامر الشراء المستلمة تبقى محفوظة.';
+        return {
+            error: `Refused: order ${ref} cannot be hard deleted while it holds delivered supplier POs that are not paid yet (${pos}). A hard delete would remove that debt from what is owed to the supplier. ${hintU} Nothing was changed.`,
+            errorAr: `مرفوض: لا يمكن الحذف النهائي للطلب ${ref} لأنه يحتوي على أوامر شراء مستلمة من الموردين لم تُدفع بعد (${pos}). الحذف النهائي سيزيل هذا الدين من المستحق للمورد. ${hintUAr} لم يتم تغيير أي شيء.`,
+        };
+    }
     const list = [...byPo.entries()].map(([po, amt]) => `${po}: ${amt.toFixed(2)}`).join(', ');
     // ERP-HARDDEL-UNDELIVERED-PAY (V-CRIT1 wording note): an order that is already cancelled is not told to cancel again; its delivered
     // POs and their payments already stay on it as kept records, so it is simply kept.
