@@ -4606,6 +4606,56 @@ const releasedRaiseStockRefusal = (db, storedOrder, newItems) => {
         errorAr: `مرفوض: الطلب ${ref} سيرفع كمية مكوّن أعاد الإنتاج وحداته غير المستخدمة إلى المخزون الحر، لكن هذه الوحدات لم تعد كلها حرة: ${listAr}. لم يتم تغيير أي شيء.`,
     };
 };
+// ERP-OWNSTOCK-RAISE-RESERVE (supervisor ruling 2026-12-17 (4), stored stock): an own-stock part that production used up (source CONSUMED)
+// is not tracked by the reservation rule (compReservedQty, R23), so raising its quantity (order save, line edit, update-component) added
+// units to the order that the stock row kept as free stock (free stock looked higher than it is). The raised part is now taken from stock
+// again: it goes back to source STOCK with its used units kept (consumedQty = the units already used), so the reservation rule reserves
+// the extra units for the order (reconcileInventory), and a lowering or a hard delete gives them back as for any stock part. The raise is
+// refused (400, English and Arabic, nothing changed) when the stock row has fewer free units than the raise reserves. A part sent with
+// another source, another stock row or no raise is left to the other rules.
+const ownStockRaises = (storedOrder, newItems) => {
+    const out = [];
+    if (!storedOrder || storedOrder.status === OrderStatus.REJECTED || storedOrder.status === 'REJECTED') return out;
+    const before = partMapById(storedOrder);
+    const cs = (v) => String(v === undefined || v === null ? '' : v).trim().toUpperCase();
+    (Array.isArray(newItems) ? newItems : []).forEach(it => partListOf(it).forEach(c => {
+        if (!isPartObject(c) || c.id === undefined || c.id === null || c.id === '') return;
+        const s = before.get(String(c.id));
+        if (!s || cs(s.source) !== 'CONSUMED' || !s.inventoryItemId) return;
+        // only a part taken from own stock: a part bought on a supplier PO and then used up (consume-factory-component marks it CONSUMED
+        // too), a released PO lot (poReleasedQty, ERP-1334-NONCRIT (a)) or a stock-allocation part keeps its own rules
+        if ((typeof s.poNumber === 'string' && s.poNumber.trim() !== '') || hasOwnReleased(s) || s.allocatedFromStockOrderId || s.supplierId) return;
+        if (Object.prototype.hasOwnProperty.call(c, 'source') && !['CONSUMED', 'STOCK'].includes(cs(c.source))) return;
+        if (Object.prototype.hasOwnProperty.call(c, 'inventoryItemId') && String(c.inventoryItemId || '') !== String(s.inventoryItemId)) return;
+        const nq = Number(c.quantity), sq = Number(s.quantity) || 0;
+        if (!Number.isFinite(nq) || !(nq > sq)) return;
+        const used = Math.max(Number(s.consumedQty) || 0, sq);
+        const need = Number((nq - used).toFixed(3));
+        if (!(need > 0)) return;
+        out.push({ comp: c, stored: s, need, used });
+    }));
+    return out;
+};
+const ownStockRaiseRefusal = (db, storedOrder, raises) => {
+    if (!raises || !raises.length) return null;
+    const need = new Map();
+    raises.forEach(r => need.set(String(r.stored.inventoryItemId), (need.get(String(r.stored.inventoryItemId)) || 0) + r.need));
+    const bad = [];
+    need.forEach((take, invId) => {
+        const inv = (db.inventory || []).find(i => i && String(i.id) === invId);
+        const free = inv ? Math.max(0, (Number(inv.quantityInStock) || 0) - (Number(inv.quantityReserved) || 0)) : 0;
+        if (take > free + 1e-9) bad.push({ inv, invId, take, free, part: (raises.find(r => String(r.stored.inventoryItemId) === invId) || {}).stored });
+    });
+    if (!bad.length) return null;
+    const ref = storedOrder.internalOrderNumber || storedOrder.customerReferenceNumber || storedOrder.id;
+    const list = bad.map(b => `${(b.part && b.part.description) || 'part'} (${(b.inv && (b.inv.sku || b.inv.id)) || b.invId}: the raise reserves ${b.take}, only ${b.free} free)`).join('; ');
+    const listAr = bad.map(b => `${(b.inv && (b.inv.sku || b.inv.id)) || b.invId} (المطلوب ${b.take}، المتاح ${b.free})`).join('؛ ');
+    return {
+        error: `Refused: order ${ref} would raise a part taken from warehouse stock that production already used, but the stock row has too few free units for the extra quantity: ${list}. Raise it only by the free units. Nothing was changed.`,
+        errorAr: `مرفوض: الطلب ${ref} سيرفع كمية مكوّن مأخوذ من المخزون استخدمه الإنتاج بالفعل، لكن المخزون الحر لا يكفي للكمية الإضافية: ${listAr}. لم يتم تغيير أي شيء.`,
+    };
+};
+const applyOwnStockRaises = (raises) => (raises || []).forEach(r => { r.comp.source = 'STOCK'; r.comp.consumedQty = r.used; r.comp.inventoryItemId = r.stored.inventoryItemId; });
 const reconcileInventory = (oldOrder, newOrder, db) => {
     keepUsedAllocUnits(oldOrder, newOrder, db); // v1.0001336 (ERP-1336-C1)
     settleLeavingEntries(oldOrder, newOrder, db); // v1.0001343 (ERP-STOCKCANCEL-DELIVERED-ENTRY): money of an in-transit entry that left the order
@@ -8394,6 +8444,8 @@ const updateInCollection = (col) => (req, res) => {
         if (pr) return res.status(400).json(pr);
         const qr = lineQuantityRefusal(req.body.items, oldItem); // v1.0001318 (ERP-PUT-QTY0)
         if (qr) return res.status(400).json(qr);
+        // ERP-OWNSTOCK-RAISE-RESERVE: a raised used-up own-stock part is taken from stock again and reserves the extra units
+        { const osRs = ownStockRaises(oldItem, Array.isArray(req.body.items) ? req.body.items : []); const osR = ownStockRaiseRefusal(db, oldItem, osRs); if (osR) return res.status(400).json(osR); applyOwnStockRaises(osRs); }
     }
 
     if (col === 'users' && !isAdminUser(req)) {
@@ -10144,7 +10196,9 @@ app.put('/api/v1/orders/:id/items/:itemId', (req, res) => {
       { const rsL = releasedRaiseStockRefusal(db, order, nextItems); if (rsL) return res.status(400).json(rsL); } // ERP-1334-NONCRIT (a)
       const ubL = usedLowerRefusal(order, nextItems.map((it, k) => (k === itemIdx ? { ...it, id: oldItem.id } : it))); if (ubL) return res.status(400).json(ubL); // v1.0001335 (ERP-P1-LINE-LOWER-STOCK)
       const alL = allocPartClientRefusal(order, nextItems, db.orders || []); if (alL) return res.status(400).json(alL); // v1.0001320 (ERP-ALLOC-RAISE-DRAIN, ERP-ALLOC-PART-REAWARD)
-      const miL = tradingMirrorPoRefusal(order, nextItems, db.orders || []); if (miL) return res.status(400).json(miL); } // v1.0001320 round 2 (ERP-UPDATECOMP-COSTQTY (a))
+      const miL = tradingMirrorPoRefusal(order, nextItems, db.orders || []); if (miL) return res.status(400).json(miL); // v1.0001320 round 2 (ERP-UPDATECOMP-COSTQTY (a))
+      // ERP-OWNSTOCK-RAISE-RESERVE: a raised used-up own-stock part is taken from stock again and reserves the extra units
+      { const osRs = ownStockRaises(order, [nextItems[itemIdx]]); const osR = ownStockRaiseRefusal(db, order, osRs); if (osR) return res.status(400).json(osR); applyOwnStockRaises(osRs); } }
     const compKeepSnap = JSON.parse(JSON.stringify(order)); // ERP-COMPKEEP: the order before this request
     order.items[itemIdx] = { ...oldItem, ...req.body };
     ORDER_SAVE_KEEPS_ODD_QTY.add(order); // v1.0001319 (ERP-ITEMS-QTY-STORE1): a line's unchanged odd stored quantity stays as stored
@@ -14675,7 +14729,10 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     { const rsU = releasedRaiseStockRefusal(db, order, ucItems); if (rsU) return res.status(400).json(rsU); } // ERP-1334-NONCRIT (a)
                     const ubU = usedLowerRefusal(order, ucItems); if (ubU) return res.status(400).json(ubU); // v1.0001335 (ERP-P1-LINE-LOWER-STOCK): not below the used units
                     // v1.0001320 (ERP-ALLOC-RAISE-DRAIN, ERP-ALLOC-PART-REAWARD): a stock-allocation part keeps status / PO / source; a raise only by what the stock part holds
-                    const alU = allocPartClientRefusal(order, ucItems, db.orders || []); if (alU) return res.status(400).json(alU); }
+                    const alU = allocPartClientRefusal(order, ucItems, db.orders || []); if (alU) return res.status(400).json(alU);
+                    // ERP-OWNSTOCK-RAISE-RESERVE: a raised used-up own-stock part is taken from stock again and reserves the extra units
+                    { const osRs = ownStockRaises(order, ucItems); const osR = ownStockRaiseRefusal(db, order, osRs); if (osR) return res.status(400).json(osR);
+                      osRs.forEach(r => { if (r.comp === ucNext) { payload.updates.source = 'STOCK'; payload.updates.consumedQty = r.used; } }); } }
                 Object.assign(ucComp, payload.updates);
                 if (ucComp.source === 'STOCK' && ['NEW', 'PENDING_OFFER', 'RUNNING_OUTSOURCING_CONTRACT'].includes(ucComp.status)) ucComp.status = 'RESERVED'; // R30: a part taken from stock is RESERVED
                 // X the order on the supplier path: WAITING_SUPPLIERS until the last item is delivered.
