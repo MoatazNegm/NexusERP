@@ -7806,6 +7806,7 @@ const addToCollection = (col) => (req, res) => {
     // R36 round 3 (validation 2, V2-G2 / V2-G5): the ledger type is stored in upper case (trimmed) before any gate, so the role gate,
     // the order payment booking, Cash / Bank and the operations log all read the same type; other types are refused in ledgerCreateRefusal.
     if (col === 'ledger' && req.body && typeof req.body.type === 'string') req.body.type = req.body.type.trim().toUpperCase();
+    if (col === 'inventory') { const iw = inventoryWriteRefusal(req, getDb(req)); if (iw) return res.status(403).json(iw); } // ERP-INV-WRITE-NOROLEGATE
     if (col === 'customers') { const cc = customerCreateRefusal(req, getDb(req)); if (cc) return res.status(403).json(typeof cc === 'string' ? { error: cc } : cc); } // ERP-CUST-CREATE-NOGATE (v1.0001330)
     { const gm = genericMoneyWriteGate(req, col, null, req.body); if (gm) return res.status(403).json({ error: gm }); }
     // CREATE-LOCK (supervisor ruling 2026-12-09): the order create obeys the order lock of the save. A caller the lock would refuse on a
@@ -8223,6 +8224,7 @@ const callOffLinesChange = (oldItems, newItems) => {
 const updateInCollection = (col) => (req, res) => {
     let poDroppedS = 0, lineCntS = 0; const rcvOutS = []; // Round 1326 (ERP-PART-RECEIVED-CLIENT (3)): parts whose client-sent PO number / PO group was not stored
     const db = getDb(req);
+    if (col === 'inventory') { const iw = inventoryWriteRefusal(req, db); if (iw) return res.status(403).json(iw); } // ERP-INV-WRITE-NOROLEGATE
     if (!db[col]) db[col] = [];
     let index = db[col].findIndex(it => it.id === req.params.id);
     // NC3 (ERP-B5-OBS-REDO): an edited order / contract customer name is stored as checked (an unchanged name is left as stored).
@@ -10378,6 +10380,7 @@ app.post('/api/v1/suppliers/:id/blacklist', (req, res) => {
 
 app.post('/api/v1/inventory/adjust', (req, res) => {
     const db = getDb(req);
+    { const iw = inventoryWriteRefusal(req, db); if (iw) return res.status(403).json(iw); } // ERP-INV-WRITE-NOROLEGATE
     const user = req.headers['x-user'] || 'System';
     const { id, sku, delta, reason } = req.body;
     const numDelta = Number(delta);
@@ -11131,7 +11134,25 @@ const r50Access = (req, db) => {
     const write = admin || roles.has('management') || invRoles.some(r => roles.has(r));
     return { write, read: write || roles.has('finance'), admin, invRoles };
 };
-const r50Refuse = (res, status, en, ar) => res.status(status).json({ error: en, errorAr: ar || en });
+// ERP-INV-WRITE-NOROLEGATE (critical, permissions + stored stock; V-R50 N8): the Inventory row writes had no role check, so any caller
+// (sales, crm, finance ...) changed the quantity on hand, cost, price or reserved quantity of a part (POST /api/v1/inventory/adjust 200).
+// Who may write an Inventory row through POST /api/v1/inventory (Inventory > Add item), PUT /api/v1/inventory/:id,
+// POST /api/v1/inventory/adjust and DELETE /api/v1/inventory/:id: the same people as the inventory opening balance (r50Access: admin,
+// management, the roles the Inventory & Hub screen is shown to, settings roleMappings.inventory, default ['inventory']; roles of the
+// user's groups count where the identity gate lets the user through). Reads are unchanged. Stock moved by order work (reception, hub,
+// stock take, dispatch, cancel) keeps its own action gates and does not use these routes. A caller with no role gets the no-role text.
+// Refused = 403 in English and Arabic, nothing changed.
+const inventoryWriteRefusal = (req, db) => {
+    const a = r50Access(req, db);
+    if (a.write) return null;
+    const nr = finRolesOf(req).length === 0 ? noRoleRefusal(req, []) : null;
+    if (nr) return { error: nr, errorAr: 'مرفوض: مستخدمك ليس له دور، فلا يمكنه تغيير المخزون. اطلب من المسؤول تعيين دور (الإعدادات > المستخدمون). لم يتغير شيء.' };
+    return {
+        error: `Refused: Inventory rows (quantity on hand, cost, price, reserved) are written by the inventory roles (${a.invRoles.join(', ')}), management or an admin; nothing was changed.`,
+        errorAr: 'مرفوض: صفوف المخزون (الكمية المتاحة والتكلفة والسعر والمحجوز) تكتبها أدوار المخزون أو الإدارة أو المسؤول فقط؛ لم يتغير شيء.'
+    };
+};
+const r50Refuse =(res, status, en, ar) => res.status(status).json({ error: en, errorAr: ar || en });
 const r50Text = (v, name, max, required) => {
     if (v === undefined || v === null || (typeof v === 'string' && v.trim() === '')) return required ? { error: `Refused: the ${name} is required; nothing was changed.` } : { v: undefined };
     if (typeof v !== 'string' && !(typeof v === 'number' && Number.isFinite(v))) return { error: `Refused: the ${name} must be text; nothing was changed.` };
@@ -12540,6 +12561,13 @@ app.put('/api/v1/contracts/:id', contractWriteGate);
 app.delete('/api/v1/contracts/:id', contractWriteGate);
 app.post('/api/v1/notifications', notificationWriteGate);
 app.put('/api/v1/notifications/:id', notificationWriteGate);
+// ERP-INV-WRITE-NOROLEGATE: there is no Inventory delete route; a delete by a role that may not write Inventory rows is refused (403)
+// before anything else answers, the others get the same answer as before.
+app.delete('/api/v1/inventory/:id', (req, res, next) => {
+    const iw = inventoryWriteRefusal(req, getDb(req));
+    if (iw) return res.status(403).json(iw);
+    return next();
+});
 const COLLECTIONS = ['customers', 'orders', 'inventory', 'suppliers', 'procurement', 'userGroups', 'users', 'notifications', 'settings', 'modules', 'ledger', 'contracts'];
 COLLECTIONS.forEach(col => {
     app.get(`/api/v1/${col}`, getCollection(col));
