@@ -3177,3 +3177,15 @@ User request 2026-12-17: the inventory / stock keeper enters the parts he alread
   - N4: `add-component` can still store an own-stock part with status ORDERED; apply `stockPartsStatusRefusal` to add-component too.
   - N5 (minor): update-component cannot move an older own-stock part already in ORDERED to source PROCUREMENT while it stays ORDERED, which blocks one clean-up of odd old data.
 - Release test: FB5300, FB5200, FB5000, FB4900 (gate-off copy), FB4800, FB4750, FB4700, FB4600, FB4200, FB3710 and the regression runners (see REL1358 notes).
+
+## Release 1359 (v1.0001359: critical fix, role check on the inventory write routes; merged fix-crit9 on v1.0001358)
+
+- **Critical fix (branch fix-crit9, validator V-C9: ACCEPT, 0 critical errors; judged fault V-R50 N8):** the inventory write routes had no role gate, so any signed-in user (a sales user in the proof) could change `quantityInStock`. New helper `inventoryWriteRefusal(req, db)` (server.js, reuses `r50Access`) is called before any write at four points: `POST /api/v1/inventory` (add), `PUT /api/v1/inventory/:id` (edit, before the unknown-id 404), `POST /api/v1/inventory/adjust` (before the body checks) and `DELETE /api/v1/inventory/:id` (new gate that passes allowed roles on to the old answer, 404).
+  - **Who is allowed:** admin (own role, by group, or a live admin), management, and the roles in Settings `roleMappings.inventory` (default `['inventory']`); group roles count. Everyone else gets 403 with English and Arabic text (a caller with no role gets the no-role text). Reads and the R50 opening-balance and receipt routes are unchanged. The Inventory screen is shown to a subset of these roles, so nobody who sees Add item is refused.
+- **Sheet FB5400** (`test-sheets/FB5400.md/.json`, ids FB5400-FB5485, 56 steps, 9 sections A8 B7 C6 D7 E6 F6 G5 H5 I6), runner `scripts/fb5400/run.sh <tree> <out dir> [sections|all]` (own private server, sign-in ON by its launcher). Base f214ed7: 23 of 56; fix: 56 of 56.
+- **V-C9 non-critical notes (open, board items):**
+  - N1 (older behaviour): a user whose only inventory role comes from a group (no own role) sees the Inventory screen and Add item, but the identity gate's existing no-role refusal answers 403 (also on the old code); align the client or the gate.
+  - N2 (screen): InventoryModule `handleAdd` has no try/catch, so a refused or failed Add item shows no alert (only allowed roles see the button).
+  - N3 (cosmetic): `const r50Refuse =(res` lost a space in e7af5b3.
+  - N4 (note): stock still changes through order save, production start (processedOrderInternal) and dispatch actions; they keep their own gates and are outside this fault, review them when order-save gates are reviewed.
+- Release test: FB5400, FB5300, FB5200, FB5000, FB4900 (gate-off copy), FB4800, FB4750, FB4700, FB4600, FB4200, FB3710 and the regression runners (see REL1359 notes).
