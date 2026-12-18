@@ -1964,6 +1964,7 @@ const ACTION_ROLE_GATES = {
   'receive-component': { roles: ['inventory', 'warehouse', 'sourcing', 'logistics'], msg: 'reception is for inv1' },
   'receive-hub-partial': { roles: ['inventory', 'warehouse', 'sourcing', 'logistics'], msg: 'reception is for inv1' },
   'issue-invoice': { roles: ['finance'], msg: 'invoicing is finance' },
+  'correct-invoice': { roles: ['finance'], msg: 'invoicing is finance' }, // ERP-LATE-INVOICE-CORRECTION
   'record-payment': { roles: ['finance'], msg: 'wrong role: payments are finance' },
   // R34 round 7 (validator 6, defect 10): voiding a payment is a payment write too (same gate as record-payment).
   'cancel-payment': { roles: ['finance'], msg: 'wrong role: cancelling a payment is finance' },
@@ -16518,6 +16519,45 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 order.status = OrderStatus.ISSUE_INVOICE;
                 order.logs = order.logs || [];
                 order.logs.push(createAuditLog(`Invoice ${invV} voided (order back to Issue Invoice). Reason: ${reasonV}`, order.status, user));
+                break;
+            }
+            case 'correct-invoice': {
+                // ERP-LATE-INVOICE-CORRECTION (supervisor ruling 2026-12-17 (2)): an invoice issued after the goods left the hub (the order stays
+                // HUB_RELEASED / DELIVERED / WAITING_GOVE / FULFILLED, ERP-R49-NONCRIT N4) cannot be voided: void-invoice still needs INVOICED.
+                // A wrong late invoice is corrected credit-note style instead: finance / management / admin, reason required, no Gov. e-invoice
+                // attached (same test as the void). The wrong invoice is cancelled by a credit note (kept in order.voidedInvoices with its
+                // credit note number, L.E. figures, reason, user and time, and in order.creditNotes) and a corrected invoice is issued at once from
+                // the order's current lines and rate (the issue-invoice figures). The order status, payments, wallets and ledger rows are not
+                // touched (the receivable comes from the order lines, never from the invoice figures). Refused (400, nothing changed) otherwise.
+                const rC = finRolesOf(req);
+                if (!(rC.some(x => ['finance', 'management', 'admin'].includes(x)) || isAdminUser(req))) { const e = new Error(`Refused: invoices are corrected by finance / management / admin; ${user} (role ${rC.length ? rC.join(', ') : 'none'}) is refused.`); e.errorAr = 'مرفوض: تصحيح الفواتير للمالية / الإدارة / المسؤول فقط. لم يتغير شيء.'; throw e; }
+                const reasonC = String((payload && payload.reason) || '').trim();
+                if (!reasonC || reasonC.length > 500) { const e = new Error('Refused: a reason (up to 500 characters) is required to correct the invoice. Nothing was changed.'); e.errorAr = 'مرفوض: يلزم ذكر سبب (حتى 500 حرف) لتصحيح الفاتورة. لم يتغير شيء.'; throw e; }
+                if (!order.invoiceNumber) { const e = new Error(`Refused: order ${order.internalOrderNumber} has no issued invoice to correct. Nothing was changed.`); e.errorAr = `مرفوض: الطلب ${order.internalOrderNumber} ليس له فاتورة صادرة لتصحيحها. لم يتغير شيء.`; throw e; }
+                const lateC = [OrderStatus.HUB_RELEASED, OrderStatus.DELIVERED, OrderStatus.WAITING_GOVE, OrderStatus.FULFILLED];
+                if (!lateC.includes(order.status)) { const e = new Error(`Refused: the invoice of order ${order.internalOrderNumber} is corrected only after the goods left the hub (HUB_RELEASED, DELIVERED, WAITING_GOVE, FULFILLED); it is now ${order.status}${order.status === OrderStatus.INVOICED ? ': use Void instead' : ''}. Nothing was changed.`); e.errorAr = `مرفوض: تصحيح فاتورة الطلب ${order.internalOrderNumber} يتم فقط بعد خروج البضاعة من المخزن؛ حالته الآن ${order.status}. لم يتغير شيء.`; throw e; }
+                if (Boolean(order.einvoiceFile) || (order.logs || []).some(l => l && l.message && String(l.message).includes('Gov. E-Invoice Attached'))) { const e = new Error(`Refused: the invoice of order ${order.internalOrderNumber} has a Gov. e-invoice attached; it is corrected on the Gov. e-invoice system first. Nothing was changed.`); e.errorAr = `مرفوض: فاتورة الطلب ${order.internalOrderNumber} مرفق بها فاتورة إلكترونية حكومية؛ تُصحح على منظومة الفاتورة الإلكترونية أولاً. لم يتغير شيء.`; throw e; }
+                const nowC = new Date().toISOString();
+                const dpC = nowC.slice(2, 10).replace(/-/g, '');
+                const rnd3 = () => Math.floor(Math.random() * 1000).toString().padStart(3, '0');
+                const invOld = order.invoiceNumber;
+                const usedNums = new Set([invOld, ...((order.voidedInvoices || []).map(v => v && v.invoiceNumber)), ...((order.creditNotes || []).map(v => v && v.creditNoteNumber))]);
+                let cnNo = `CN-${dpC}-${rnd3()}`; for (let k = 0; k < 50 && usedNums.has(cnNo); k++) cnNo = `CN-${dpC}-${rnd3()}`;
+                let invNew = `INV-${dpC}-${rnd3()}`; for (let k = 0; k < 50 && usedNums.has(invNew); k++) invNew = `INV-${dpC}-${rnd3()}`;
+                const oldFig = { invoiceNumber: invOld, invoiceCurrency: order.invoiceCurrency, invoiceRate: order.invoiceRate, invoiceNetLE: order.invoiceNetLE, invoiceVatLE: order.invoiceVatLE, invoiceGrossLE: order.invoiceGrossLE };
+                order.voidedInvoices = Array.isArray(order.voidedInvoices) ? order.voidedInvoices : [];
+                order.voidedInvoices.push({ invoiceNumber: invOld, invoiceNetLE: oldFig.invoiceNetLE, invoiceVatLE: oldFig.invoiceVatLE, invoiceGrossLE: oldFig.invoiceGrossLE, voidedAt: nowC, user, reason: reasonC, creditNoteNumber: cnNo, correctedBy: invNew });
+                order.creditNotes = Array.isArray(order.creditNotes) ? order.creditNotes : [];
+                order.creditNotes.push({ creditNoteNumber: cnNo, invoiceNumber: invOld, invoiceCurrency: oldFig.invoiceCurrency, invoiceRate: oldFig.invoiceRate, netLE: oldFig.invoiceNetLE, vatLE: oldFig.invoiceVatLE, grossLE: oldFig.invoiceGrossLE, issuedAt: nowC, user, reason: reasonC, correctedInvoiceNumber: invNew });
+                {
+                    const fxC = orderFx(order); let netC = 0, vatC = 0;
+                    (order.items || []).forEach(it => { const l = (getItemEffectiveQty(it) || 0) * (it.pricePerUnit || 0); netC += l; vatC += l * ((it.taxPercent || 0) / 100); });
+                    order.invoiceNumber = invNew; order.invoiceCurrency = 'L.E.'; order.invoiceRate = fxC;
+                    order.invoiceNetLE = Math.round(netC * fxC * 100) / 100; order.invoiceVatLE = Math.round(vatC * fxC * 100) / 100; order.invoiceGrossLE = Math.round((netC + vatC) * fxC * 100) / 100;
+                }
+                order.logs = order.logs || [];
+                order.logs.push(createAuditLog(`Credit note ${cnNo} issued: invoice ${invOld} cancelled (gross ${oldFig.invoiceGrossLE} L.E.). Reason: ${reasonC}`, order.status, user));
+                order.logs.push(createAuditLog(`Corrected Tax Invoice Generated: ${invNew} (replaces ${invOld}; gross ${order.invoiceGrossLE} L.E.). Status unchanged; payments and ledger unchanged.`, order.status, user));
                 break;
             }
             case 'issue-invoice':

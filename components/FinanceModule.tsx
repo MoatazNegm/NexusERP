@@ -2256,7 +2256,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
   // R46: Move wallet money (customer wallet -> its PO or project) and the all-accounts money movement of Treasury & Bank
   const [moveModal, setMoveModal] = useState<null | { mode: 'transfer' | 'wallet'; customerId?: string; orderId?: string }>(null);
   const [decisionModal, setDecisionModal] = useState<{
-    type: 'orderHold' | 'orderReject' | 'customerHold' | 'supplierBlacklist' | 'marginRelease' | 'billing' | 'payment' | 'cancelInvoice' | 'cancelPayment' | 'revertToSourcing';
+    type: 'orderHold' | 'orderReject' | 'customerHold' | 'supplierBlacklist' | 'marginRelease' | 'billing' | 'payment' | 'cancelInvoice' | 'correctInvoice' | 'cancelPayment' | 'revertToSourcing';
     entityId: string;
     entityName: string;
     currentValue?: boolean;
@@ -4296,6 +4296,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
           break;
         }
         case 'cancelInvoice': await dataService.cancelInvoice(decisionModal.entityId, comment); break;
+        case 'correctInvoice': await dataService.correctInvoice(decisionModal.entityId, comment); break; // ERP-LATE-INVOICE-CORRECTION
         case 'cancelPayment': await dataService.cancelPayment(decisionModal.entityId, decisionModal.extraData.index, comment, decisionModal.extraData.receiptNumber ?? '', Number(decisionModal.extraData.amount)); break; // R36 round 2 (G5)
         case 'revertToSourcing': await dataService.revertInvoicedOrderToSourcing(decisionModal.entityId, comment); break;
       }
@@ -8171,6 +8172,17 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                                     <i className="fa-solid fa-file-circle-xmark text-[10px] mb-0.5"></i>
                                     <span>{language === 'ar' ? 'إلغاء' : 'Void'}</span>
                                   </button>
+                                  {o.invoiceNumber && o.status !== OrderStatus.INVOICED && (
+                                    <button
+                                      data-testid="correct-invoice"
+                                      onClick={() => setDecisionModal({ type: 'correctInvoice', entityId: o.id, entityName: o.internalOrderNumber })}
+                                      className="w-8 h-8 bg-amber-50 text-amber-700 border border-amber-200 rounded-lg text-[8px] font-black uppercase hover:bg-amber-100 transition-all flex flex-col items-center justify-center text-center leading-none shrink-0"
+                                      title={language === 'ar' ? 'تصحيح الفاتورة بإشعار دائن وإصدار فاتورة مصححة (الحالة لا تتغير)' : 'Correct the invoice: a credit note cancels it and a corrected invoice is issued (status unchanged)'}
+                                    >
+                                      <i className="fa-solid fa-file-pen text-[10px] mb-0.5"></i>
+                                      <span>{language === 'ar' ? 'تصحيح' : 'Fix'}</span>
+                                    </button>
+                                  )}
                                 </>
                               )}
                               {o.status === OrderStatus.NEGATIVE_MARGIN && (
@@ -10025,6 +10037,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                   decisionModal.type === 'payment' ? 'fa-receipt' :
                     decisionModal.type === 'marginRelease' ? 'fa-chart-line-down' :
                       decisionModal.type === 'cancelInvoice' ? 'fa-file-circle-xmark' :
+                      decisionModal.type === 'correctInvoice' ? 'fa-file-pen' :
                         decisionModal.type === 'revertToSourcing' ? 'fa-rotate-left' : 'fa-shield-halved'
                   }`}></i>
               </div>
@@ -10032,6 +10045,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                 <h3 className="text-xl font-black text-slate-800 uppercase tracking-tight">
                   {decisionModal.type === 'payment' ? (t("finance.orders.receivePayment") || (language === 'ar' ? 'استلام دفعة' : "Receive Payment")) :
                     decisionModal.type === 'cancelInvoice' ? (language === 'ar' ? 'إلغاء الفاتورة الضريبية الرسمية' : 'Void Official Invoice') :
+                    decisionModal.type === 'correctInvoice' ? (language === 'ar' ? 'تصحيح الفاتورة (إشعار دائن)' : 'Correct invoice (credit note)') :
                     decisionModal.type === 'cancelPayment' ? (language === 'ar' ? 'إلغاء الدفعة' : 'Void payment') :
                     decisionModal.type === 'revertToSourcing' ? (language === 'ar' ? 'إرجاع استراتيجي لمرحلة التوريد' : 'Strategic Lifecycle Revert') :
                     decisionModal.type === 'supplierBlacklist' ? (decisionModal.currentValue ? t("finance.entities.restoreVendor") : t("finance.entities.blacklistVendor")) :
@@ -10471,6 +10485,15 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                       </p>
                     </div>
                   )}
+                  {decisionModal.type === 'correctInvoice' && (
+                    <div className="p-4 bg-amber-50 rounded-2xl border border-amber-100 mb-2" data-testid="correct-invoice-dialog">
+                      <p className="text-xs font-bold text-amber-800 leading-relaxed">
+                        {language === 'ar'
+                          ? 'سيصدر إشعار دائن يلغي الفاتورة الحالية، ثم تصدر فاتورة مصححة من بنود الطلب الحالية. حالة الطلب والمدفوعات والقيود لا تتغير. يتم تسجيل ذلك لأغراض التدقيق.'
+                          : 'A credit note cancels the current invoice and a corrected invoice is issued from the order\'s current lines. The order status, payments and ledger do not change. Recorded for audit.'}
+                      </p>
+                    </div>
+                  )}
                   {decisionModal.type === 'cancelPayment' && (
                     <div className="p-4 bg-rose-50 rounded-2xl border border-rose-100 mb-2 space-y-1" data-testid="void-payment-dialog" dir={language === 'ar' ? 'rtl' : 'ltr'}>
                       <p className="text-xs font-black text-rose-900" data-testid="void-payment-target">
@@ -10508,7 +10531,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                     </div>
                   )}
                   <div className="space-y-1.5">
-                    <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest ml-1">{decisionModal.type === 'cancelPayment' || decisionModal.type === 'cancelInvoice' ? (language === 'ar' ? 'سبب الإلغاء (إلزامي)' : 'Reason for the void (required)') : !['payment', 'billing'].includes(decisionModal.type) ? (language === 'ar' ? 'السبب (إلزامي)' : 'Reason (required)') : (t("finance.orders.paymentMemo") || (language === 'ar' ? 'بيان / مرجع السداد' : "Payment Memo / Reference"))}</label>
+                    <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest ml-1">{decisionModal.type === 'cancelPayment' || decisionModal.type === 'cancelInvoice' ? (language === 'ar' ? 'سبب الإلغاء (إلزامي)' : 'Reason for the void (required)') : decisionModal.type === 'correctInvoice' ? (language === 'ar' ? 'سبب التصحيح (إلزامي)' : 'Reason for the correction (required)') : !['payment', 'billing'].includes(decisionModal.type) ? (language === 'ar' ? 'السبب (إلزامي)' : 'Reason (required)') : (t("finance.orders.paymentMemo") || (language === 'ar' ? 'بيان / مرجع السداد' : "Payment Memo / Reference"))}</label>
                     <textarea data-testid="decision-comment"
                       placeholder={t("finance.ledger.whatIsThisFor") || (language === 'ar' ? 'البيان / الغرض...' : "What is this for?")}
                       className="w-full p-4 border rounded-2xl bg-slate-50 text-sm font-bold outline-none focus:ring-4 focus:ring-blue-50 focus:bg-white h-24"
@@ -10530,6 +10553,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                     {isProcessing ? <i className="fa-solid fa-spinner fa-spin"></i> : <i className="fa-solid fa-check-double"></i>}
                     {decisionModal.type === 'cancelInvoice' ? (t('finance.orders.cancelInvoice') || (language === 'ar' ? 'إلغاء الفاتورة' : 'Cancel Invoice')) :
                       decisionModal.type === 'cancelPayment' ? (language === 'ar' ? 'تأكيد إلغاء الدفعة' : 'Confirm void') :
+                      decisionModal.type === 'correctInvoice' ? (language === 'ar' ? 'تصحيح الفاتورة' : 'Correct invoice') :
                       decisionModal.type === 'revertToSourcing' ? (t('finance.orders.revertToSourcing') || (language === 'ar' ? 'إرجاع للتوريد' : 'Revert to Sourcing')) : (t('finance.orders.authActions') || (language === 'ar' ? 'اعتماد' : 'Authorize'))}
                   </button>
                 </div>
