@@ -202,9 +202,10 @@ if (on('E')) {
     ok(await exists('oe1'), 'order gone'); const p = await sp('sp_e1'); ok(p && Number(p.amount) === 228 && p.allocations.length === 1, 'payment ' + J(p && p.amount));
     ok(J(await I('inE1')) === J([2, 2]), 'stock ' + J(await I('inE1')));
   });
-  await check('FB4741', 'same order shape with no supplier payment: the admin hard delete still works (order gone, received units leave stock)', async (ok) => {
-    const r = await del('oe2'); ok(r.s === 200, 'delete ' + r.s + J(r.j && r.j.error));
-    ok(!(await exists('oe2')), 'order still there'); ok(J(await I('inE2')) === J([0, 0]), 'stock ' + J(await I('inE2')));
+  // changed in the NC6 batch (ERP-HARDDEL-UNPAID-DELIVERED, ruling 2026-12-17 (5)): before, 200 and the order was deleted
+  await check('FB4741', 'same order shape with no supplier payment (delivered, unpaid): the admin hard delete is refused, nothing changed', async (ok) => {
+    const r = await del('oe2'); ok(r.s === 400 && /not paid yet \(PO-E2-1\)/.test(String(r.j && r.j.error)) && Boolean(r.j && r.j.errorAr), 'delete ' + r.s + J(r.j && r.j.error));
+    ok(await exists('oe2'), 'order gone'); ok(J(await I('inE2')) === J([2, 2]), 'stock ' + J(await I('inE2')));
   });
   await check('FB4742', 'cancelled order with a paid kept delivered PO (114): hard delete refused, payment kept', async (ok) => {
     const r = await del('oe3'); ok(r.s === 400 && /PO-E3-1: 114\.00/.test(String(r.j && r.j.error)), 'delete ' + r.s + J(r.j && r.j.error));

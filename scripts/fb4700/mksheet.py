@@ -100,9 +100,11 @@ st('FB4740', E, 'negative: paid delivered PO blocks the hard delete',
    '400 "Refused: order ORD-E1 cannot be hard deleted while supplier payments are recorded on its delivered supplier POs (PO-E1-1: 228.00). '
    'A hard delete would erase those payments. Cancel the order instead ... Nothing was changed." with an Arabic errorAr. ORD-E1 still there, '
    'sp_e1 228 with its allocation, inE1 2 / 2. Before the fix: 200, order and payment gone.')
-st('FB4741', E, 'normal path: an unpaid order is still hard deleted',
+st('FB4741', E, 'delivered but unpaid order: the hard delete is refused',
    'As adm1 hard-delete-order on oe2.',
-   '200; ORD-E2 gone; inE2 0 on hand / 0 reserved (its received units leave stock as before).')
+   '400 "Refused: order ORD-E2 cannot be hard deleted while it holds delivered supplier POs that are not paid yet (PO-E2-1). ... Nothing was changed." '
+   '(with errorAr); ORD-E2 still there; inE2 2 on hand / 2 reserved (unchanged). Changed in the NC6 batch (ERP-HARDDEL-UNPAID-DELIVERED, '
+   'ruling 2026-12-17 (5)); before: 200, ORD-E2 gone, inE2 0 / 0.')
 st('FB4742', E, 'edge: cancelled order with a kept delivered PO',
    'As adm1 hard-delete-order on oe3 (REJECTED, part e3 kept on cancel, paid 114).',
    '400 with "PO-E3-1: 114.00"; ORD-E3 still there; sp_e3 114.')

@@ -47,7 +47,7 @@ import { registerAccountMoveGuards } from './shared/accountMovesRoutes.js'; // R
 import { registerCnpRoutes } from './shared/cnpRoutes.js'; // R47: CnP (Cost & Profit) accounts
 import { cnpOfEntry, cnpAccountList, normalizeCnpLines, cnpAutoOfRow, cnpAutoOfSupplierRecord, cnpAutoCopyOf, cnpValueAccountList, lockedKindsOf, kindOfValueId, DIMENSION_LABELS, correctedPartiesOf } from './shared/cnp.js'; // R47: reverse / correct carry the CnP; R48: automatic analysis tags
 import { poDueLE } from './shared/accountMoves.js'; // R47 A2: what a PO still owes (party entry order fill)
-import { ORDER_CANCEL_ROLES, ROLLBACK_TO_LOGGED_DENIED, rollbackToLoggedStateRefusal, rollbackToLoggedPoRefusal, poPartsDropRefusal, dupPartLinkRefusal, poPartTermsRefusal, allocPartClientRefusal, isRealStockAllocation, allocPartActionRefusal, rfpAwardStateRefusal, issuedPoPartsOf, consumedPoPartsOf, consumedPoQtyHeld, idlessIssuedPoPairs, exemptFlagsKeepStored, EXEMPT_FLAG_FIELDS, poFieldsKeepStored, newPartsServerFields, newLinesServerCounts, droppedLineCountsLogText, LINE_PROGRESS_COUNTS, addedPartServerFields, receiptFieldsRefusal, receiveComponentRefusal, stockPartsStatusRefusal, lineReceiptRefusal, droppedFieldsLogText, reallyDroppedCount, PO_OWNED_FIELDS, stockCopyHoldsPo, stockDupFree, stockDupText, stockDupPartRefusal, stockPartBaseOf, stockIdCopies, primaryStockCopy, dupLineIdRefusal, pairLinesAndParts, ownStockDupPartRefusal } from './shared/orderPermissions.js';
+import { ORDER_CANCEL_ROLES, ROLLBACK_TO_LOGGED_DENIED, rollbackToLoggedStateRefusal, rollbackToLoggedPoRefusal, poPartsDropRefusal, dupPartLinkRefusal, poPartTermsRefusal, allocPartClientRefusal, isRealStockAllocation, allocPartActionRefusal, rfpAwardStateRefusal, issuedPoPartsOf, consumedPoPartsOf, consumedPoQtyHeld, idlessIssuedPoPairs, exemptFlagsKeepStored, EXEMPT_FLAG_FIELDS, poFieldsKeepStored, newPartsServerFields, newLinesServerCounts, droppedLineCountsLogText, LINE_PROGRESS_COUNTS, addedPartServerFields, receiptFieldsRefusal, receiveComponentRefusal, stockPartsStatusRefusal, stockPartPoStatusRefusal, lineReceiptRefusal, droppedFieldsLogText, reallyDroppedCount, PO_OWNED_FIELDS, stockCopyHoldsPo, stockDupFree, stockDupText, stockDupPartRefusal, stockPartBaseOf, stockIdCopies, primaryStockCopy, dupLineIdRefusal, pairLinesAndParts, ownStockDupPartRefusal } from './shared/orderPermissions.js';
 import { mergeBackgroundChanges } from './shared/backgroundMerge.js';
 import { AI_PROVIDERS, CLAUDE_MODELS, CLAUDE_MODEL_IDS, DEFAULT_CLAUDE_MODEL, AI_MODEL_NAME_RE, MAX_AI_MODELS, normalizeModelList, effectiveOpenAiModels, isOpenRouterUrl, modelListInputError } from './shared/aiModels.js';
 import { computeStockValue } from './shared/stockValue.js';
@@ -1964,6 +1964,7 @@ const ACTION_ROLE_GATES = {
   'receive-component': { roles: ['inventory', 'warehouse', 'sourcing', 'logistics'], msg: 'reception is for inv1' },
   'receive-hub-partial': { roles: ['inventory', 'warehouse', 'sourcing', 'logistics'], msg: 'reception is for inv1' },
   'issue-invoice': { roles: ['finance'], msg: 'invoicing is finance' },
+  'correct-invoice': { roles: ['finance'], msg: 'invoicing is finance' }, // ERP-LATE-INVOICE-CORRECTION
   'record-payment': { roles: ['finance'], msg: 'wrong role: payments are finance' },
   // R34 round 7 (validator 6, defect 10): voiding a payment is a payment write too (same gate as record-payment).
   'cancel-payment': { roles: ['finance'], msg: 'wrong role: cancelling a payment is finance' },
@@ -4606,6 +4607,56 @@ const releasedRaiseStockRefusal = (db, storedOrder, newItems) => {
         errorAr: `مرفوض: الطلب ${ref} سيرفع كمية مكوّن أعاد الإنتاج وحداته غير المستخدمة إلى المخزون الحر، لكن هذه الوحدات لم تعد كلها حرة: ${listAr}. لم يتم تغيير أي شيء.`,
     };
 };
+// ERP-OWNSTOCK-RAISE-RESERVE (supervisor ruling 2026-12-17 (4), stored stock): an own-stock part that production used up (source CONSUMED)
+// is not tracked by the reservation rule (compReservedQty, R23), so raising its quantity (order save, line edit, update-component) added
+// units to the order that the stock row kept as free stock (free stock looked higher than it is). The raised part is now taken from stock
+// again: it goes back to source STOCK with its used units kept (consumedQty = the units already used), so the reservation rule reserves
+// the extra units for the order (reconcileInventory), and a lowering or a hard delete gives them back as for any stock part. The raise is
+// refused (400, English and Arabic, nothing changed) when the stock row has fewer free units than the raise reserves. A part sent with
+// another source, another stock row or no raise is left to the other rules.
+const ownStockRaises = (storedOrder, newItems) => {
+    const out = [];
+    if (!storedOrder || storedOrder.status === OrderStatus.REJECTED || storedOrder.status === 'REJECTED') return out;
+    const before = partMapById(storedOrder);
+    const cs = (v) => String(v === undefined || v === null ? '' : v).trim().toUpperCase();
+    (Array.isArray(newItems) ? newItems : []).forEach(it => partListOf(it).forEach(c => {
+        if (!isPartObject(c) || c.id === undefined || c.id === null || c.id === '') return;
+        const s = before.get(String(c.id));
+        if (!s || cs(s.source) !== 'CONSUMED' || !s.inventoryItemId) return;
+        // only a part taken from own stock: a part bought on a supplier PO and then used up (consume-factory-component marks it CONSUMED
+        // too), a released PO lot (poReleasedQty, ERP-1334-NONCRIT (a)) or a stock-allocation part keeps its own rules
+        if ((typeof s.poNumber === 'string' && s.poNumber.trim() !== '') || hasOwnReleased(s) || s.allocatedFromStockOrderId || s.supplierId) return;
+        if (Object.prototype.hasOwnProperty.call(c, 'source') && !['CONSUMED', 'STOCK'].includes(cs(c.source))) return;
+        if (Object.prototype.hasOwnProperty.call(c, 'inventoryItemId') && String(c.inventoryItemId || '') !== String(s.inventoryItemId)) return;
+        const nq = Number(c.quantity), sq = Number(s.quantity) || 0;
+        if (!Number.isFinite(nq) || !(nq > sq)) return;
+        const used = Math.max(Number(s.consumedQty) || 0, sq);
+        const need = Number((nq - used).toFixed(3));
+        if (!(need > 0)) return;
+        out.push({ comp: c, stored: s, need, used });
+    }));
+    return out;
+};
+const ownStockRaiseRefusal = (db, storedOrder, raises) => {
+    if (!raises || !raises.length) return null;
+    const need = new Map();
+    raises.forEach(r => need.set(String(r.stored.inventoryItemId), (need.get(String(r.stored.inventoryItemId)) || 0) + r.need));
+    const bad = [];
+    need.forEach((take, invId) => {
+        const inv = (db.inventory || []).find(i => i && String(i.id) === invId);
+        const free = inv ? Math.max(0, (Number(inv.quantityInStock) || 0) - (Number(inv.quantityReserved) || 0)) : 0;
+        if (take > free + 1e-9) bad.push({ inv, invId, take, free, part: (raises.find(r => String(r.stored.inventoryItemId) === invId) || {}).stored });
+    });
+    if (!bad.length) return null;
+    const ref = storedOrder.internalOrderNumber || storedOrder.customerReferenceNumber || storedOrder.id;
+    const list = bad.map(b => `${(b.part && b.part.description) || 'part'} (${(b.inv && (b.inv.sku || b.inv.id)) || b.invId}: the raise reserves ${b.take}, only ${b.free} free)`).join('; ');
+    const listAr = bad.map(b => `${(b.inv && (b.inv.sku || b.inv.id)) || b.invId} (المطلوب ${b.take}، المتاح ${b.free})`).join('؛ ');
+    return {
+        error: `Refused: order ${ref} would raise a part taken from warehouse stock that production already used, but the stock row has too few free units for the extra quantity: ${list}. Raise it only by the free units. Nothing was changed.`,
+        errorAr: `مرفوض: الطلب ${ref} سيرفع كمية مكوّن مأخوذ من المخزون استخدمه الإنتاج بالفعل، لكن المخزون الحر لا يكفي للكمية الإضافية: ${listAr}. لم يتم تغيير أي شيء.`,
+    };
+};
+const applyOwnStockRaises = (raises) => (raises || []).forEach(r => { r.comp.source = 'STOCK'; r.comp.consumedQty = r.used; r.comp.inventoryItemId = r.stored.inventoryItemId; });
 const reconcileInventory = (oldOrder, newOrder, db) => {
     keepUsedAllocUnits(oldOrder, newOrder, db); // v1.0001336 (ERP-1336-C1)
     settleLeavingEntries(oldOrder, newOrder, db); // v1.0001343 (ERP-STOCKCANCEL-DELIVERED-ENTRY): money of an in-transit entry that left the order
@@ -7511,8 +7562,19 @@ function paidDeliveredPoDeleteRefusal(order, db) {
         if (!c || !(amt > 0)) return;
         byPo.set(c.poNumber, r2w((byPo.get(c.poNumber) || 0) + amt));
     }));
-    if (!byPo.size) return null;
     const ref = order.internalOrderNumber || order.customerReferenceNumber || order.id;
+    if (!byPo.size) {
+        // ERP-HARDDEL-UNPAID-DELIVERED (supervisor ruling 2026-12-17 (5)): a delivered but UNPAID own supplier PO is a debt to the supplier
+        // that a hard delete would remove from what is owed (AP, supplier ledger, statement). Refused too (400, nothing changed).
+        const pos = [...new Set([...delivered.values()].map(c => String(c.poNumber)))].join(', ');
+        const cancelledU = order.status === OrderStatus.REJECTED || order.status === 'REJECTED';
+        const hintU = cancelledU ? 'The order is already cancelled: its delivered POs stay on it as kept records; keep the order.' : 'Cancel the order instead: its delivered POs are kept.';
+        const hintUAr = cancelledU ? 'الطلب ملغى بالفعل: أوامر الشراء المستلمة محفوظة عليه كسجلات قائمة، لذا يبقى الطلب كما هو.' : 'قم بإلغاء الطلب بدلاً من ذلك، فأوامر الشراء المستلمة تبقى محفوظة.';
+        return {
+            error: `Refused: order ${ref} cannot be hard deleted while it holds delivered supplier POs that are not paid yet (${pos}). A hard delete would remove that debt from what is owed to the supplier. ${hintU} Nothing was changed.`,
+            errorAr: `مرفوض: لا يمكن الحذف النهائي للطلب ${ref} لأنه يحتوي على أوامر شراء مستلمة من الموردين لم تُدفع بعد (${pos}). الحذف النهائي سيزيل هذا الدين من المستحق للمورد. ${hintUAr} لم يتم تغيير أي شيء.`,
+        };
+    }
     const list = [...byPo.entries()].map(([po, amt]) => `${po}: ${amt.toFixed(2)}`).join(', ');
     // ERP-HARDDEL-UNDELIVERED-PAY (V-CRIT1 wording note): an order that is already cancelled is not told to cancel again; its delivered
     // POs and their payments already stay on it as kept records, so it is simply kept.
@@ -8383,6 +8445,8 @@ const updateInCollection = (col) => (req, res) => {
         if (pr) return res.status(400).json(pr);
         const qr = lineQuantityRefusal(req.body.items, oldItem); // v1.0001318 (ERP-PUT-QTY0)
         if (qr) return res.status(400).json(qr);
+        // ERP-OWNSTOCK-RAISE-RESERVE: a raised used-up own-stock part is taken from stock again and reserves the extra units
+        { const osRs = ownStockRaises(oldItem, Array.isArray(req.body.items) ? req.body.items : []); const osR = ownStockRaiseRefusal(db, oldItem, osRs); if (osR) return res.status(400).json(osR); applyOwnStockRaises(osRs); }
     }
 
     if (col === 'users' && !isAdminUser(req)) {
@@ -10133,7 +10197,9 @@ app.put('/api/v1/orders/:id/items/:itemId', (req, res) => {
       { const rsL = releasedRaiseStockRefusal(db, order, nextItems); if (rsL) return res.status(400).json(rsL); } // ERP-1334-NONCRIT (a)
       const ubL = usedLowerRefusal(order, nextItems.map((it, k) => (k === itemIdx ? { ...it, id: oldItem.id } : it))); if (ubL) return res.status(400).json(ubL); // v1.0001335 (ERP-P1-LINE-LOWER-STOCK)
       const alL = allocPartClientRefusal(order, nextItems, db.orders || []); if (alL) return res.status(400).json(alL); // v1.0001320 (ERP-ALLOC-RAISE-DRAIN, ERP-ALLOC-PART-REAWARD)
-      const miL = tradingMirrorPoRefusal(order, nextItems, db.orders || []); if (miL) return res.status(400).json(miL); } // v1.0001320 round 2 (ERP-UPDATECOMP-COSTQTY (a))
+      const miL = tradingMirrorPoRefusal(order, nextItems, db.orders || []); if (miL) return res.status(400).json(miL); // v1.0001320 round 2 (ERP-UPDATECOMP-COSTQTY (a))
+      // ERP-OWNSTOCK-RAISE-RESERVE: a raised used-up own-stock part is taken from stock again and reserves the extra units
+      { const osRs = ownStockRaises(order, [nextItems[itemIdx]]); const osR = ownStockRaiseRefusal(db, order, osRs); if (osR) return res.status(400).json(osR); applyOwnStockRaises(osRs); } }
     const compKeepSnap = JSON.parse(JSON.stringify(order)); // ERP-COMPKEEP: the order before this request
     order.items[itemIdx] = { ...oldItem, ...req.body };
     ORDER_SAVE_KEEPS_ODD_QTY.add(order); // v1.0001319 (ERP-ITEMS-QTY-STORE1): a line's unchanged odd stored quantity stays as stored
@@ -14301,7 +14367,9 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     // no inventory movement for a service
                 } else if (!isTradingItem) {
                     updateInventoryItem(db, compToReceive, 'RECEIVE', order, qtyToProcess);
-                } else if (compToReceive.source === 'PROCUREMENT') {
+                } else if (String(compToReceive.source || '').trim().toUpperCase() === 'PROCUREMENT') {
+                    // ERP-C8-NOTES N3: the source is compared canonically, as receiveComponentRefusal does: a part stored as 'procurement'
+                    // passed the refusal but skipped this branch, so it reached the hub with no warehouse booking.
                     // R30 ruling 19:06: a supplier part always enters the warehouse (on hand grows) and stays reserved for the order it was bought for.
                     updateInventoryItem(db, compToReceive, 'RECEIVE', order, qtyToProcess);
                     compToReceive.viaWarehouse = true;
@@ -14449,6 +14517,9 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 // ERP-COMPKEEP gaps (G2): an added component always gets the server's own new id; an id in the request is not
                 // used (no screen sends one), so it can never take an id the line already holds.
                 newComp.id = acNewId;
+                // ERP-C8-NOTES N4: a new part taken from own stock (source STOCK / CONSUMED) is never stored in a PO / receipt status
+                // (ORDERED etc.): the same refusal as update-component, the line edit and the order save (400, nothing changed).
+                { const acSp = stockPartPoStatusRefusal({}, newComp); if (acSp) { const e = new Error(acSp.error); e.errorAr = acSp.errorAr; throw e; } }
 
                 // ERP-CX03-HELD (supervisor decision 2026-12-14: keep the one-part limit, refuse clearly): a normal (non-blanket) TRADING line
                 // keeps one part unless the line is split into stock and procurement; the save's single-part cap dropped a second part added
@@ -14659,7 +14730,10 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     { const rsU = releasedRaiseStockRefusal(db, order, ucItems); if (rsU) return res.status(400).json(rsU); } // ERP-1334-NONCRIT (a)
                     const ubU = usedLowerRefusal(order, ucItems); if (ubU) return res.status(400).json(ubU); // v1.0001335 (ERP-P1-LINE-LOWER-STOCK): not below the used units
                     // v1.0001320 (ERP-ALLOC-RAISE-DRAIN, ERP-ALLOC-PART-REAWARD): a stock-allocation part keeps status / PO / source; a raise only by what the stock part holds
-                    const alU = allocPartClientRefusal(order, ucItems, db.orders || []); if (alU) return res.status(400).json(alU); }
+                    const alU = allocPartClientRefusal(order, ucItems, db.orders || []); if (alU) return res.status(400).json(alU);
+                    // ERP-OWNSTOCK-RAISE-RESERVE: a raised used-up own-stock part is taken from stock again and reserves the extra units
+                    { const osRs = ownStockRaises(order, ucItems); const osR = ownStockRaiseRefusal(db, order, osRs); if (osR) return res.status(400).json(osR);
+                      osRs.forEach(r => { if (r.comp === ucNext) { payload.updates.source = 'STOCK'; payload.updates.consumedQty = r.used; } }); } }
                 Object.assign(ucComp, payload.updates);
                 if (ucComp.source === 'STOCK' && ['NEW', 'PENDING_OFFER', 'RUNNING_OUTSOURCING_CONTRACT'].includes(ucComp.status)) ucComp.status = 'RESERVED'; // R30: a part taken from stock is RESERVED
                 // X the order on the supplier path: WAITING_SUPPLIERS until the last item is delivered.
@@ -16447,6 +16521,45 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 order.logs.push(createAuditLog(`Invoice ${invV} voided (order back to Issue Invoice). Reason: ${reasonV}`, order.status, user));
                 break;
             }
+            case 'correct-invoice': {
+                // ERP-LATE-INVOICE-CORRECTION (supervisor ruling 2026-12-17 (2)): an invoice issued after the goods left the hub (the order stays
+                // HUB_RELEASED / DELIVERED / WAITING_GOVE / FULFILLED, ERP-R49-NONCRIT N4) cannot be voided: void-invoice still needs INVOICED.
+                // A wrong late invoice is corrected credit-note style instead: finance / management / admin, reason required, no Gov. e-invoice
+                // attached (same test as the void). The wrong invoice is cancelled by a credit note (kept in order.voidedInvoices with its
+                // credit note number, L.E. figures, reason, user and time, and in order.creditNotes) and a corrected invoice is issued at once from
+                // the order's current lines and rate (the issue-invoice figures). The order status, payments, wallets and ledger rows are not
+                // touched (the receivable comes from the order lines, never from the invoice figures). Refused (400, nothing changed) otherwise.
+                const rC = finRolesOf(req);
+                if (!(rC.some(x => ['finance', 'management', 'admin'].includes(x)) || isAdminUser(req))) { const e = new Error(`Refused: invoices are corrected by finance / management / admin; ${user} (role ${rC.length ? rC.join(', ') : 'none'}) is refused.`); e.errorAr = 'مرفوض: تصحيح الفواتير للمالية / الإدارة / المسؤول فقط. لم يتغير شيء.'; throw e; }
+                const reasonC = String((payload && payload.reason) || '').trim();
+                if (!reasonC || reasonC.length > 500) { const e = new Error('Refused: a reason (up to 500 characters) is required to correct the invoice. Nothing was changed.'); e.errorAr = 'مرفوض: يلزم ذكر سبب (حتى 500 حرف) لتصحيح الفاتورة. لم يتغير شيء.'; throw e; }
+                if (!order.invoiceNumber) { const e = new Error(`Refused: order ${order.internalOrderNumber} has no issued invoice to correct. Nothing was changed.`); e.errorAr = `مرفوض: الطلب ${order.internalOrderNumber} ليس له فاتورة صادرة لتصحيحها. لم يتغير شيء.`; throw e; }
+                const lateC = [OrderStatus.HUB_RELEASED, OrderStatus.DELIVERED, OrderStatus.WAITING_GOVE, OrderStatus.FULFILLED];
+                if (!lateC.includes(order.status)) { const e = new Error(`Refused: the invoice of order ${order.internalOrderNumber} is corrected only after the goods left the hub (HUB_RELEASED, DELIVERED, WAITING_GOVE, FULFILLED); it is now ${order.status}${order.status === OrderStatus.INVOICED ? ': use Void instead' : ''}. Nothing was changed.`); e.errorAr = `مرفوض: تصحيح فاتورة الطلب ${order.internalOrderNumber} يتم فقط بعد خروج البضاعة من المخزن؛ حالته الآن ${order.status}. لم يتغير شيء.`; throw e; }
+                if (Boolean(order.einvoiceFile) || (order.logs || []).some(l => l && l.message && String(l.message).includes('Gov. E-Invoice Attached'))) { const e = new Error(`Refused: the invoice of order ${order.internalOrderNumber} has a Gov. e-invoice attached; it is corrected on the Gov. e-invoice system first. Nothing was changed.`); e.errorAr = `مرفوض: فاتورة الطلب ${order.internalOrderNumber} مرفق بها فاتورة إلكترونية حكومية؛ تُصحح على منظومة الفاتورة الإلكترونية أولاً. لم يتغير شيء.`; throw e; }
+                const nowC = new Date().toISOString();
+                const dpC = nowC.slice(2, 10).replace(/-/g, '');
+                const rnd3 = () => Math.floor(Math.random() * 1000).toString().padStart(3, '0');
+                const invOld = order.invoiceNumber;
+                const usedNums = new Set([invOld, ...((order.voidedInvoices || []).map(v => v && v.invoiceNumber)), ...((order.creditNotes || []).map(v => v && v.creditNoteNumber))]);
+                let cnNo = `CN-${dpC}-${rnd3()}`; for (let k = 0; k < 50 && usedNums.has(cnNo); k++) cnNo = `CN-${dpC}-${rnd3()}`;
+                let invNew = `INV-${dpC}-${rnd3()}`; for (let k = 0; k < 50 && usedNums.has(invNew); k++) invNew = `INV-${dpC}-${rnd3()}`;
+                const oldFig = { invoiceNumber: invOld, invoiceCurrency: order.invoiceCurrency, invoiceRate: order.invoiceRate, invoiceNetLE: order.invoiceNetLE, invoiceVatLE: order.invoiceVatLE, invoiceGrossLE: order.invoiceGrossLE };
+                order.voidedInvoices = Array.isArray(order.voidedInvoices) ? order.voidedInvoices : [];
+                order.voidedInvoices.push({ invoiceNumber: invOld, invoiceNetLE: oldFig.invoiceNetLE, invoiceVatLE: oldFig.invoiceVatLE, invoiceGrossLE: oldFig.invoiceGrossLE, voidedAt: nowC, user, reason: reasonC, creditNoteNumber: cnNo, correctedBy: invNew });
+                order.creditNotes = Array.isArray(order.creditNotes) ? order.creditNotes : [];
+                order.creditNotes.push({ creditNoteNumber: cnNo, invoiceNumber: invOld, invoiceCurrency: oldFig.invoiceCurrency, invoiceRate: oldFig.invoiceRate, netLE: oldFig.invoiceNetLE, vatLE: oldFig.invoiceVatLE, grossLE: oldFig.invoiceGrossLE, issuedAt: nowC, user, reason: reasonC, correctedInvoiceNumber: invNew });
+                {
+                    const fxC = orderFx(order); let netC = 0, vatC = 0;
+                    (order.items || []).forEach(it => { const l = (getItemEffectiveQty(it) || 0) * (it.pricePerUnit || 0); netC += l; vatC += l * ((it.taxPercent || 0) / 100); });
+                    order.invoiceNumber = invNew; order.invoiceCurrency = 'L.E.'; order.invoiceRate = fxC;
+                    order.invoiceNetLE = Math.round(netC * fxC * 100) / 100; order.invoiceVatLE = Math.round(vatC * fxC * 100) / 100; order.invoiceGrossLE = Math.round((netC + vatC) * fxC * 100) / 100;
+                }
+                order.logs = order.logs || [];
+                order.logs.push(createAuditLog(`Credit note ${cnNo} issued: invoice ${invOld} cancelled (gross ${oldFig.invoiceGrossLE} L.E.). Reason: ${reasonC}`, order.status, user));
+                order.logs.push(createAuditLog(`Corrected Tax Invoice Generated: ${invNew} (replaces ${invOld}; gross ${order.invoiceGrossLE} L.E.). Status unchanged; payments and ledger unchanged.`, order.status, user));
+                break;
+            }
             case 'issue-invoice':
                 // CX16: an invoice is issued once; a repeat is refused and not logged.
                 if (order.invoiceNumber) throw new Error(`Refused: already invoiced (${order.invoiceNumber})`);
@@ -17041,6 +17154,11 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 const anP = (payload && typeof payload === 'object' && !Array.isArray(payload)) ? payload : {};
                 const anPod = typeof anP.podFilePath === 'string' ? anP.podFilePath.trim() : '';
                 if (!anPod || anPod.length > 500) { const e = new Error('Refused: the signed delivery note file (uploaded file path, up to 500 characters) is required; nothing was changed.'); e.errorAr = 'مرفوض: ملف إذن التسليم الموقّع مطلوب؛ لم يتغير شيء.'; throw e; }
+                // ERP-NC5-NOTES 3: only the path the POD upload route (/api/upload-pod) gives back is filed: 'uploads/pod/pod-<time>-<n>.<pdf|jpg|jpeg|png>'
+                // (a sandbox upload: 'uploads/sandbox/<user>/pod/...'). Before, any text up to 500 characters was taken, also https URLs and
+                // '//host' paths. Delivery records that already hold a note are not touched (409 as before).
+                const POD_UPLOAD_SHAPE = /^uploads\/(?:sandbox\/[a-z0-9_]{1,32}\/)?pod\/pod-\d{1,16}-\d{1,12}\.(?:pdf|jpg|jpeg|png)$/i;
+                if (anPod && anPod.length <= 500 && !POD_UPLOAD_SHAPE.test(anPod)) { const e = new Error('Refused: the signed delivery note must be a file uploaded with the Upload button (uploads/pod/...); links and other paths are not filed. Nothing was changed.'); e.errorAr = 'مرفوض: يجب أن يكون إذن التسليم الموقع ملفًا مرفوعًا بزر الرفع (uploads/pod/...)؛ لا تُحفظ الروابط أو المسارات الأخرى. لم يتغير شيء.'; throw e; }
                 const anDid = (typeof anP.deliveryId === 'string' || typeof anP.deliveryId === 'number') ? String(anP.deliveryId) : '';
                 const anRec = anDid ? (Array.isArray(order.deliveries) ? order.deliveries : []).find(d => d && typeof d === 'object' && !Array.isArray(d) && String(d.id) === anDid) : null;
                 if (!anRec) { const e = new Error('Refused: the delivery was not found on this order; nothing was changed.'); e.errorAr = 'مرفوض: التسليم غير موجود في هذا الأمر؛ لم يتغير شيء.'; e.httpStatus = 404; throw e; }

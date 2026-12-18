@@ -1451,7 +1451,10 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
         return;
       }
     }
-    await dataService.addInventoryItem({ ...newItem, sku: trimmedSku, description: newItem.description.trim() });
+    // V-C9 N2: a refused or failed Add item shows its message (before, the error was thrown with no message on the screen)
+    try {
+      await dataService.addInventoryItem({ ...newItem, sku: trimmedSku, description: newItem.description.trim() });
+    } catch (err: any) { alert((isAr && err && err.errorAr) || (err && err.message) || (isAr ? 'تعذر إضافة الصنف' : 'Add item failed')); return; }
     await loadData();
     setIsAdding(false);
     setNewItem({ sku: '', description: '', quantityInStock: 0, unit: 'pcs', lastCost: 0, category: 'Mechanical' });

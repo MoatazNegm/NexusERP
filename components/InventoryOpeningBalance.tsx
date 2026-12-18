@@ -46,7 +46,20 @@ export const InventoryOpeningBalance: React.FC<{ refreshKey?: number; onChanged?
     if (!/^\s*\d+\s*$/.test(form.quantity) || Number(form.quantity) <= 0) return L('Quantity must be a whole number above zero.', 'الكمية رقم صحيح أكبر من صفر.');
     return '';
   };
-  const startReview = (e: React.FormEvent) => { e.preventDefault(); setNotice(''); const fe = formError(); setError(fe); if (!fe) setReview(true); };
+  // ERP-R50-NOTES N5: the review shows the stock row the server will add the quantity to (same part number match as the server: trimmed,
+  // case ignored), with its current on hand and reserved units, so stock that is already counted is not entered twice
+  const [stockRow, setStockRow] = useState<{ sku: string; onHand: number; reserved: number; unit: string } | null>(null);
+  const startReview = async (e: React.FormEvent) => {
+    e.preventDefault(); setNotice(''); const fe = formError(); setError(fe); if (fe) return;
+    setStockRow(null);
+    try {
+      const key = form.partNumber.trim().toLowerCase();
+      const inv: any[] = await dataService.getInventory();
+      const row = (Array.isArray(inv) ? inv : []).find(i => i && String(i.sku ?? '').trim().toLowerCase() === key);
+      if (row) setStockRow({ sku: String(row.sku), onHand: Number(row.quantityInStock ?? row.quantity) || 0, reserved: Number(row.quantityReserved) || 0, unit: String(row.unit || 'pcs') });
+    } catch { /* the review still opens; the server decides */ }
+    setReview(true);
+  };
   const existing = data && data.lines.find(l => l.partNumber.trim().toLowerCase() === form.partNumber.trim().toLowerCase());
 
   const save = async () => {
@@ -114,6 +127,7 @@ export const InventoryOpeningBalance: React.FC<{ refreshKey?: number; onChanged?
           ) : (
             <div data-testid="r50-review-box" className="md:col-span-6 p-4 bg-blue-50 rounded-2xl text-sm space-y-2">
               <div>{L('Add to stock', 'إضافة للمخزون')}: <b>{form.quantity.trim()} {form.unit.trim() || 'pcs'}</b> {L('of', 'من')} <b>{form.partNumber.trim()}</b> ({form.description.trim()}) {L('at cost', 'بتكلفة')} <b>{money(Number(form.cost))}</b>, {L('price', 'سعر')} <b>{money(Number(form.price))}</b> = {L('stock value', 'قيمة المخزون')} <b>{money(Number(form.cost) * Number(form.quantity))}</b></div>
+              {stockRow && <div data-testid="r50-review-onhand" className="text-amber-700 text-xs font-bold">{L(`This part is already in stock: ${stockRow.onHand} ${stockRow.unit} on hand (${stockRow.reserved} reserved). The quantity is ADDED to it: ${stockRow.onHand + (Number(form.quantity) || 0)} on hand after saving. Do not enter units already counted.`, `هذا الصنف موجود بالمخزون بالفعل: ${stockRow.onHand} ${stockRow.unit} متاح بالمخزن (${stockRow.reserved} محجوز). تُضاف الكمية إليه: ${stockRow.onHand + (Number(form.quantity) || 0)} بعد الحفظ. لا تُدخل وحدات محسوبة بالفعل.`)}</div>}
               {existing && <div className="text-amber-700 text-xs">{L('This part already has an opening line; edit that line instead.', 'لهذا الصنف سطر رصيد افتتاحي بالفعل؛ عدّل ذلك السطر.')}</div>}
               <div className="flex gap-2">
                 <button data-testid="r50-confirm" type="button" disabled={busy} onClick={save} className="px-6 py-3 bg-emerald-600 text-white rounded-xl text-[10px] font-black uppercase tracking-widest disabled:opacity-50">{L('Confirm and save (step 2 of 2)', 'تأكيد وحفظ (الخطوة 2 من 2)')}</button>

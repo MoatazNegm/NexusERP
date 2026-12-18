@@ -1272,6 +1272,11 @@ class DataService {
     return this.dispatchAction(id, 'void-invoice', { reason });
   }
 
+  // ERP-LATE-INVOICE-CORRECTION: credit note + corrected invoice for an invoice issued after the goods left the hub
+  async correctInvoice(id: string, reason: string) {
+    return this.dispatchAction(id, 'correct-invoice', { reason });
+  }
+
   // R36 round 2 (G5): the receipt and amount of the payment the Void window shows go with the index; the server refuses the void when
   // the payment at that index is no longer that payment (another user voided one meanwhile).
   async cancelPayment(id: string, index: number, reason: string, receiptNumber?: string, amount?: number) {
