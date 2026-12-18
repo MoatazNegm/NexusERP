@@ -46,7 +46,7 @@ const flow = async (oid, iid) => [
   (await act(oid, 'approve-dispatch-receipt', { items: [{ itemId: iid, qty: 2 }] }, 'fin1')).s,
   (await act(oid, 'release-delivery', { items: [{ itemId: iid, qty: 2 }] })).s,
   (await act(oid, 'ship-items', { items: [{ itemId: iid, qty: 2 }] })).s,
-  (await act(oid, 'confirm-delivery', { items: [{ itemId: iid, qty: 1 }], podFilePath: 'made-up-pod.pdf' })).s];
+  (await act(oid, 'confirm-delivery', { items: [{ itemId: iid, qty: 1 }], podFilePath: 'uploads/pod/pod-1700000000000-1.pdf' /* NC7: upload-route shape (ERP-NC7-1) */ })).s];
 
 // ---------- A+B stock ----------
 // L1 (reported, validator V6 without delivery): ORD-X1 own-stock trading line moved to the hub, cancelled, reopened

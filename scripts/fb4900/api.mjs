@@ -14,7 +14,9 @@ const krd = (k, qty, u = 'inv1', r = rid()) => act('o' + k, 'keeper-receive-deli
 const appr = (k, qty, u = 'fin1') => act('o' + k, 'approve-dispatch-receipt', { items: [{ itemId: 'i' + k, qty }] }, u);
 const rel = (k, qty, u = 'inv1') => act('o' + k, 'release-delivery', { items: [{ itemId: 'i' + k, qty }] }, u);
 const ship = (k, qty, u = 'inv1') => act('o' + k, 'ship-items', { items: [{ itemId: 'i' + k, qty }] }, u);
-const conf = (k, qty, pod = 'uploads/pod-' + k + '.pdf', u = 'inv1') => act('o' + k, 'confirm-delivery', { items: [{ itemId: 'i' + k, qty }], ...(pod ? { podFilePath: pod } : {}) }, u);
+// NC7 (ERP-NC7-1): confirm-delivery files only the upload-route shape uploads/pod/pod-<time>-<n>.<ext>; one made-up number per order key
+const podOf = (k) => 'uploads/pod/pod-1700000000000-' + [...String(k)].map(c => c.charCodeAt(0)).join('') + '.pdf';
+const conf = (k, qty, pod = podOf(k), u = 'inv1') => act('o' + k, 'confirm-delivery', { items: [{ itemId: 'i' + k, qty }], ...(pod ? { podFilePath: pod } : {}) }, u);
 const normal = async (ok, k, qty) => { for (const [n, r] of [['approve', await appr(k, qty)], ['release', await rel(k, qty)], ['ship', await ship(k, qty)], ['confirm', await conf(k, qty)]]) ok(r.s === 200, `normal ${n} ${k} ${r.s} ${J(r.j && r.j.error)}`); };
 const invRows = async () => { const r = await req('GET', '/api/v1/inventory'); return (r.j && (r.j.data || r.j)) || []; };
 const stock = async (pid) => { const row = (await invRows()).find(x => x.sku === 'CMP-' + pid); return row ? [n2(row.quantityInStock), n2(row.quantityReserved)] : [0, 0]; };
@@ -184,7 +186,7 @@ if (on('E')) {
     ok((await note('oe1', 'DEL-nope')).s === 404, 'unknown delivery'); ok((await note('onope', d1.id)).s === 404, 'unknown order');
   });
   await check('FB4943', 'E4 a normal (finance approved, signed note) delivery also gets a note: quantity 6, no delegation text; re-download of the first note is the same file', async (ok) => {
-    await normal(ok, 'e1', 6); const d = lastDel(await getO('oe1')); ok(d.podFilePath === 'uploads/pod-e1.pdf' && !d.delegated, 'record ' + J(d));
+    await normal(ok, 'e1', 6); const d = lastDel(await getO('oe1')); ok(d.podFilePath === podOf('e1') && !d.delegated, 'record ' + J(d));
     const r = await note('oe1', d.id); ok(r.s === 200 && r.t.includes('<td class="n">6</td>') && !r.t.includes('data-k="delegation"'), 'note ' + r.s);
     const again = await note('oe1', d1.id); const first = await note('oe1', d1.id); ok(again.t === first.t && again.t.includes('<td class="n">4</td>'), 're-download differs');
   });
@@ -203,7 +205,7 @@ if (on('F')) {
   await check('FB4952', 'F3 ship 5; confirm without the signed note refused (400); with it delivered 5, record with the note, nothing delegated', async (ok) => {
     ok((await ship('f1', 5)).s === 200, 'ship'); const c0 = await conf('f1', 5, null); ok(c0.s === 400 && /Signed Delivery Note is required/.test(c0.j && c0.j.error), 'no pod ' + c0.s);
     ok((await conf('f1', 5)).s === 200, 'confirm'); const o = await getO('of1'); const d = lastDel(o);
-    ok(o.items[0].deliveredQty === 5 && !o.items[0].delegatedDispatchQty && d.podFilePath === 'uploads/pod-f1.pdf' && !d.delegated, 'state ' + J(lineOf(o.items[0])) + J(d));
+    ok(o.items[0].deliveredQty === 5 && !o.items[0].delegatedDispatchQty && d.podFilePath === podOf('f1') && !d.delegated, 'state ' + J(lineOf(o.items[0])) + J(d));
     ok(r49Logs(o).length === 0 && !o.keeperDeliveryRequests, 'R49 traces on a normal delivery');
   });
   await check('FB4953', 'F4 whole normal path for 10: DELIVERED, stock row 0, no keeper traces', async (ok) => {

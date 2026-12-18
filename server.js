@@ -16693,6 +16693,21 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
 
             case 'confirm-delivery': {
                 if (!payload.podFilePath) throw new Error("Signed Delivery Note is required to confirm delivery.");
+                // ERP-NC7-1: the signed note path at delivery time takes the same upload-route shape as attach-delivery-note
+                // ('uploads/pod/pod-<time>-<n>.<pdf|jpg|jpeg|png>', a sandbox upload 'uploads/sandbox/<user>/pod/...'). Before, any text was
+                // filed (https links, '//host' paths). The keeper delivery (R49) runs this step itself with its built-in placeholder text
+                // (r49Prep set by the server, never from the caller), which the finish step removes; that internal step stays accepted.
+                {
+                    const podC = typeof payload.podFilePath === 'string' ? payload.podFilePath.trim() : '';
+                    const r49Own = Boolean(r49Prep) && payload.podFilePath === R49_POD_TEXT;
+                    if (!r49Own && (podC.length > 500 || !/^uploads\/(?:sandbox\/[a-z0-9_]{1,32}\/)?pod\/pod-\d{1,16}-\d{1,12}\.(?:pdf|jpg|jpeg|png)$/i.test(podC))) {
+                        return res.status(400).json({
+                            error: 'Refused: the signed delivery note must be a file uploaded with the Upload button (uploads/pod/...); links and other paths are not filed. Nothing was delivered.',
+                            errorAr: 'مرفوض: يجب أن يكون إذن التسليم الموقع ملفًا مرفوعًا بزر الرفع (uploads/pod/...)؛ لا تُحفظ الروابط أو المسارات الأخرى. لم يتم تسليم شيء.'
+                        });
+                    }
+                    if (!r49Own) payload.podFilePath = podC;
+                }
                 if (!payload.items || !Array.isArray(payload.items) || payload.items.length === 0) {
                     throw new Error("Items array is required to confirm partial/full delivery");
                 }

@@ -57,12 +57,12 @@ st('FB4940', 'section E', 'delivery note of a keeper delivery', 'Receive 10 on O
 st('FB4941', 'section E', 'delivery note of a receive-and-deliver', 'Keeper-receive-deliver 3 on ORD-E2; GET its note.', '200; line widget e2 x 3; customer PO CPO-ORD-E2; the delegation text.')
 st('FB4942', 'section E', 'who may download', 'GET the ORD-E1 note as fin1, sales1, crm1; GET an unknown delivery id and an unknown order.',
    'fin1 200, sales1 200, crm1 403 (with Arabic text); unknown delivery 404; unknown order 404.')
-st('FB4943', 'section E', 'note of a normal delivery; re-download', 'Normal path for the other 6 of ORD-E1 (signed note uploads/pod-e1.pdf); GET its note; GET the first note twice.',
+st('FB4943', 'section E', 'note of a normal delivery; re-download', 'Normal path for the other 6 of ORD-E1 (signed note uploads/pod/pod-1700000000000-10149.pdf); GET its note; GET the first note twice.',
    'The normal record keeps its signed note file and is not delegated; its note shows 6 and no delegation text; the first note downloads again unchanged (quantity 4).')
 st('FB4950', 'section F', 'normal path: keeper cannot approve or release early', 'Receive 10 on ORD-F1; inv1 approve-dispatch-receipt 5; inv1 release-delivery 5.',
    'Approve 403 (finance only, as before); release 400 "... Finance receipt required ..." (as before).')
 st('FB4951', 'section F', 'normal path: release', 'fin1 approves 5; sales1 release 5; inv1 release 6; inv1 release 5.', 'sales1 403; 6: 400; 5: 200; line 10 / 5 / 5 / 0 / 0.')
-st('FB4952', 'section F', 'normal path: signed note still required', 'Ship 5; confirm-delivery 5 without a note; with uploads/pod-f1.pdf.',
+st('FB4952', 'section F', 'normal path: signed note still required', 'Ship 5; confirm-delivery 5 without a note; with uploads/pod/pod-1700000000000-10249.pdf.',
    'Without: 400 "Signed Delivery Note is required to confirm delivery."; with: 200, delivered 5, record with the note file, no delegation, no delegatedDispatchQty, no delegation log, no request list.')
 st('FB4953', 'section F', 'normal path: whole order', 'Receive 10 on ORD-F2; normal path for 10.', 'Status DELIVERED, delivered 10, stock row 0, no keeper traces.')
 st('FB4960', 'section G', 'switch on by default', 'Read the settings; receive 10 on ORD-G1; keeper-deliver 2.', 'The switch is not stored (or true); 200.')

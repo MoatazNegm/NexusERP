@@ -8172,7 +8172,8 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                                     <i className="fa-solid fa-file-circle-xmark text-[10px] mb-0.5"></i>
                                     <span>{language === 'ar' ? 'إلغاء' : 'Void'}</span>
                                   </button>
-                                  {o.invoiceNumber && o.status !== OrderStatus.INVOICED && (
+                                  {/* ERP-NC7-3: only where the server accepts the correction (late statuses, no Gov. e-invoice attached) */}
+                                  {o.invoiceNumber && [OrderStatus.HUB_RELEASED, OrderStatus.DELIVERED, OrderStatus.WAITING_GOVE, OrderStatus.FULFILLED].includes(o.status) && !o.einvoiceFile && !(Array.isArray(o.logs) ? o.logs : []).some((l: any) => l && l.message && String(l.message).includes('Gov. E-Invoice Attached')) && (
                                     <button
                                       data-testid="correct-invoice"
                                       onClick={() => setDecisionModal({ type: 'correctInvoice', entityId: o.id, entityName: o.internalOrderNumber })}

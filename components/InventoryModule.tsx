@@ -1115,7 +1115,7 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
 
   const recentDispatches = useMemo(() => {
     return allOrders.filter(o => [OrderStatus.HUB_RELEASED, OrderStatus.DELIVERED, OrderStatus.FULFILLED].includes(o.status))
-      .sort((a, b) => b.dataEntryTimestamp.localeCompare(a.dataEntryTimestamp))
+      .sort((a, b) => String(b.dataEntryTimestamp || '').localeCompare(String(a.dataEntryTimestamp || ''))) // ERP-NC7-4: older orders without dataEntryTimestamp sort last (blanked the screen)
       .slice(0, 10);
   }, [allOrders]);
 

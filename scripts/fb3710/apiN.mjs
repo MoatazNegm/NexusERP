@@ -40,7 +40,7 @@ const cts = (oid, iid, pid, u = 'proc1') => act(oid, 'convert-to-stock-order', {
 const appr = (oid, iid, q) => act(oid, 'approve-dispatch-receipt', { items: [{ itemId: iid, qty: q }] }, 'fin1');
 const rel = (oid, iid, q) => act(oid, 'release-delivery', { items: [{ itemId: iid, qty: q }] }, 'inv1');
 const ship = (oid, iid, q) => act(oid, 'ship-items', { items: [{ itemId: iid, qty: q }] });
-const conf = (oid, iid, q) => act(oid, 'confirm-delivery', { items: [{ itemId: iid, qty: q }], podFilePath: 'made-up-pod.pdf' });
+const conf = (oid, iid, q) => act(oid, 'confirm-delivery', { items: [{ itemId: iid, qty: q }], podFilePath: 'uploads/pod/pod-1700000000000-1.pdf' /* NC7: upload-route shape (ERP-NC7-1) */ });
 const PO1 = 68.4; // 2 x 30 x 1.14
 
 // ---- F1 (money) ----
