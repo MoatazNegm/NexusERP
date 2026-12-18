@@ -3196,3 +3196,9 @@ User request 2026-12-17: the inventory / stock keeper enters the parts he alread
 - **Open item 8 (stays in the queue):** confirm-delivery podFilePath shape (attach-delivery-note files only the POD upload-route path shape; the confirm-delivery path is not yet aligned).
 - **Runner change:** `scripts/fb4700` (api.mjs, mksheet.py) and sheet FB4700 changed on purpose in item 3; the proven runner copy is refreshed in `/home/erp/runners/`.
 - Release test: the standard regression set on the merged tree (see REL1360 notes).
+
+## Release 1361 (v1.0001361: non-critical batch NC7; merged fix-nc7 on v1.0001360)
+
+- **Non-critical batch NC7 (branch fix-nc7, validator V-NC7: ACCEPT, 0 critical, 0 of 4 items still open):** 3 fixed, 1 dropped (item 2, not reproduced on the base in three independent runs). No new sheets; the validator re-checked each item with the existing runners. Items: confirm-delivery files only an upload-route signed-note path (keeper placeholder step exempt); Finance > Orders Fix invoice button only for late statuses without a Gov. e-invoice (as the server accepts); Inventory recent dispatches sort guards a missing dataEntryTimestamp (the screen went blank).
+- **Runner / sheet change:** `scripts/fb4900` (api.mjs, mksheet.py), `scripts/fb3710` (apiL, apiM, apiN) and sheet FB4900 (`test-sheets/FB4900.json`, `.md`) use upload-route pod paths on purpose; the proven runner copies are refreshed in `/home/erp/runners/` and the FB4900 sheet text is re-uploaded to platform test 3805.
+- Release test: the standard regression set on the merged tree (see REL1361 notes).
