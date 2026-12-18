@@ -492,6 +492,13 @@ export const stockPartPoStatusRefusal = (stored, sent) => {
     const from = canonStatus(stored.status), to = ownPF(sent, 'status') ? canonStatus(sent.status) : from;
     if (!OWN_STOCK_SRC.includes(toSrc) && !OWN_STOCK_SRC.includes(fromSrc)) return null;
     if (!PO_RECEIPT_ST.includes(to) || (to === from && toSrc === fromSrc)) return null;
+    // ERP-C8-NOTES N5: an older own-stock part that already sits in this PO / receipt status AND really holds a supplier PO (PO number and
+    // supplier stored) may have its source corrected to PROCUREMENT while its status stays as stored (a data clean-up: it is then an
+    // ordinary part on that PO). Without a stored PO it stays refused (it would be received with no PO); the clean-up for such a part
+    // is source PROCUREMENT with a status before the PO (e.g. PENDING_OFFER), which was never refused.
+    const holdsPo = typeof stored.poNumber === 'string' && stored.poNumber.trim() !== '' && String(stored.supplierId || stored.supplierName || '').trim() !== ''
+        && (!ownPF(sent, 'poNumber') || sent.poNumber === stored.poNumber);
+    if (OWN_STOCK_SRC.includes(fromSrc) && toSrc === 'PROCUREMENT' && to === from && holdsPo) return null;
     const name = String(stored.description || stored.componentNumber || stored.id || sent.description || sent.componentNumber || sent.id || '').slice(0, 80);
     // ERP-C8-NOTES N2: the text names the own-stock source the part really has: the stored one when the stored part is own stock (a
     // switch STOCK -> PROCUREMENT into ORDERED, or a duplicate-id pairing, printed the sent PROCUREMENT before), else the sent one.
@@ -499,8 +506,8 @@ export const stockPartPoStatusRefusal = (stored, sent) => {
     const sw = (toSrc && ownSrc !== toSrc) ? `, sent as ${toSrc}` : '';
     const swAr = (toSrc && ownSrc !== toSrc) ? `، وأُرسل بالمصدر ${toSrc}` : '';
     return {
-        error: `Refused: part "${name}" is taken from warehouse stock (source ${ownSrc}${sw}); it is not on a supplier PO, so its status cannot be set to ${to}. Stock parts are never ordered or received. Nothing was changed.`,
-        errorAr: `مرفوض: البند "${name}" مأخوذ من مخزون المخزن (المصدر ${ownSrc}${swAr})؛ ليس على أمر شراء من مورد، فلا يمكن جعل حالته ${to}. بنود المخزون لا تُطلب ولا تُستلم. لم يتغير شيء.`,
+        error: `Refused: part "${name}" is taken from warehouse stock (source ${ownSrc}${sw}); it is not on a supplier PO, so its status cannot be set to ${to}. Stock parts are never ordered or received.${OWN_STOCK_SRC.includes(fromSrc) && toSrc === 'PROCUREMENT' && to === from ? ' To clean up an older part with no supplier PO, set source PROCUREMENT with a status before the PO (e.g. PENDING_OFFER).' : ''} Nothing was changed.`,
+        errorAr: `مرفوض: البند "${name}" مأخوذ من مخزون المخزن (المصدر ${ownSrc}${swAr})؛ ليس على أمر شراء من مورد، فلا يمكن جعل حالته ${to}. بنود المخزون لا تُطلب ولا تُستلم.${OWN_STOCK_SRC.includes(fromSrc) && toSrc === 'PROCUREMENT' && to === from ? ' لتنظيف بند قديم بلا أمر شراء، اجعل المصدر PROCUREMENT مع حالة قبل أمر الشراء (مثل PENDING_OFFER).' : ''} لم يتغير شيء.`,
     };
 };
 // C8 (same item): the order save and the line edit judge every sent part the same way: a part paired by id to a stored part of the
