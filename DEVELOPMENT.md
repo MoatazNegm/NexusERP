@@ -3189,3 +3189,10 @@ User request 2026-12-17: the inventory / stock keeper enters the parts he alread
   - N3 (cosmetic): `const r50Refuse =(res` lost a space in e7af5b3.
   - N4 (note): stock still changes through order save, production start (processedOrderInternal) and dispatch actions; they keep their own gates and are outside this fault, review them when order-save gates are reviewed.
 - Release test: FB5400, FB5300, FB5200, FB5000, FB4900 (gate-off copy), FB4800, FB4750, FB4700, FB4600, FB4200, FB3710 and the regression runners (see REL1359 notes).
+
+## Release 1360 (v1.0001360: non-critical batch NC6; merged fix-nc6 on v1.0001359)
+
+- **Non-critical batch NC6 (branch fix-nc6, validator V-NC6: ACCEPT with changes, 0 critical, 1 of 11 items still open):** 9 fixed, 2 dropped. No new sheets; the validator re-checked each item with the existing runners. Items: late invoice correction (credit note + corrected invoice, status/payments/ledger unchanged, Finance > Orders Fix button); raised used-up own-stock part goes back to STOCK and reserves the extra units; admin hard delete refused for an order holding delivered unpaid own supplier POs; canonical source compare in the receive warehouse branch; add-component refuses a new own-stock part in a PO / receipt status; own-stock refusal text names the stored source; older own-stock ORDERED part with a supplier PO may be corrected to PROCUREMENT; Opening Balance review shows current on hand of an existing part; Add item shows a refused or failed save.
+- **Open item 8 (stays in the queue):** confirm-delivery podFilePath shape (attach-delivery-note files only the POD upload-route path shape; the confirm-delivery path is not yet aligned).
+- **Runner change:** `scripts/fb4700` (api.mjs, mksheet.py) and sheet FB4700 changed on purpose in item 3; the proven runner copy is refreshed in `/home/erp/runners/`.
+- Release test: the standard regression set on the merged tree (see REL1360 notes).
