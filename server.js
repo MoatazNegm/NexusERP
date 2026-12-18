@@ -14312,7 +14312,9 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     // no inventory movement for a service
                 } else if (!isTradingItem) {
                     updateInventoryItem(db, compToReceive, 'RECEIVE', order, qtyToProcess);
-                } else if (compToReceive.source === 'PROCUREMENT') {
+                } else if (String(compToReceive.source || '').trim().toUpperCase() === 'PROCUREMENT') {
+                    // ERP-C8-NOTES N3: the source is compared canonically, as receiveComponentRefusal does: a part stored as 'procurement'
+                    // passed the refusal but skipped this branch, so it reached the hub with no warehouse booking.
                     // R30 ruling 19:06: a supplier part always enters the warehouse (on hand grows) and stays reserved for the order it was bought for.
                     updateInventoryItem(db, compToReceive, 'RECEIVE', order, qtyToProcess);
                     compToReceive.viaWarehouse = true;
