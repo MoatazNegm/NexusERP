@@ -17057,6 +17057,11 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 const anP = (payload && typeof payload === 'object' && !Array.isArray(payload)) ? payload : {};
                 const anPod = typeof anP.podFilePath === 'string' ? anP.podFilePath.trim() : '';
                 if (!anPod || anPod.length > 500) { const e = new Error('Refused: the signed delivery note file (uploaded file path, up to 500 characters) is required; nothing was changed.'); e.errorAr = 'مرفوض: ملف إذن التسليم الموقّع مطلوب؛ لم يتغير شيء.'; throw e; }
+                // ERP-NC5-NOTES 3: only the path the POD upload route (/api/upload-pod) gives back is filed: 'uploads/pod/pod-<time>-<n>.<pdf|jpg|jpeg|png>'
+                // (a sandbox upload: 'uploads/sandbox/<user>/pod/...'). Before, any text up to 500 characters was taken, also https URLs and
+                // '//host' paths. Delivery records that already hold a note are not touched (409 as before).
+                const POD_UPLOAD_SHAPE = /^uploads\/(?:sandbox\/[a-z0-9_]{1,32}\/)?pod\/pod-\d{1,16}-\d{1,12}\.(?:pdf|jpg|jpeg|png)$/i;
+                if (anPod && anPod.length <= 500 && !POD_UPLOAD_SHAPE.test(anPod)) { const e = new Error('Refused: the signed delivery note must be a file uploaded with the Upload button (uploads/pod/...); links and other paths are not filed. Nothing was changed.'); e.errorAr = 'مرفوض: يجب أن يكون إذن التسليم الموقع ملفًا مرفوعًا بزر الرفع (uploads/pod/...)؛ لا تُحفظ الروابط أو المسارات الأخرى. لم يتغير شيء.'; throw e; }
                 const anDid = (typeof anP.deliveryId === 'string' || typeof anP.deliveryId === 'number') ? String(anP.deliveryId) : '';
                 const anRec = anDid ? (Array.isArray(order.deliveries) ? order.deliveries : []).find(d => d && typeof d === 'object' && !Array.isArray(d) && String(d.id) === anDid) : null;
                 if (!anRec) { const e = new Error('Refused: the delivery was not found on this order; nothing was changed.'); e.errorAr = 'مرفوض: التسليم غير موجود في هذا الأمر؛ لم يتغير شيء.'; e.httpStatus = 404; throw e; }
