@@ -15,6 +15,15 @@ PORT=5195 DB_PATH=/tmp/pd/db.json UPLOADS_PATH=/tmp/pd/uploads node server.js & 
 BASE_URL=http://localhost:5195 node test-sheets/procurement-dashboard/ui.test.cjs     # writes results/ui-results.md and screenshots
 ```
 
+## Try it by hand
+
+```bash
+PD_T0=$(node -e "console.log(new Date().toISOString())") node test-sheets/procurement-dashboard/seed.cjs /tmp/pd/db.json   # seeds relative to now
+PORT=5195 DB_PATH=/tmp/pd/db.json UPLOADS_PATH=/tmp/pd/uploads node server.js
+```
+
+Open http://localhost:5195, sign in as `proc1` / `Test@1234` (Environment: Live), click Procurement in the left menu. Other users: `admin1`, `super1` (see the dashboard); `fin1`, `mgr1` (no Procurement menu); `src1` (Procurement opens, no dashboard tab). Colours are relative to the moment you seed, so seed again if they go stale.
+
 ## Common data (a private test copy, made-up data only)
 
 - SLA limits: pending offer 2 h, RFP sent 24 h, awarded (issue PO) 1 h, ordered 72 h. A line is **at risk** when 25 % or less of its limit is left, **overdue** when the limit is passed. Contract and received statuses carry no SLA ("No SLA", grey).

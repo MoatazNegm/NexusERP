@@ -5,7 +5,7 @@
 const fs = require('fs');
 const crypto = require('crypto');
 
-const T0 = '2026-12-20T12:00:00.000Z';
+const T0 = process.env.PD_T0 || '2026-12-20T12:00:00.000Z'; // PD_T0=<ISO time> seeds relative to that moment (use the current time to try the screen by hand)
 const T0_MS = new Date(T0).getTime();
 const ago = (hours) => new Date(T0_MS - hours * 3600000).toISOString();
 const daysFromT0 = (days) => new Date(T0_MS + days * 86400000).toISOString().slice(0, 10);
