@@ -1,0 +1,338 @@
+[
+  {
+    "step_number": "1",
+    "description": "[FB5500 section A: sales saves FULFILLED on a LOGGED order: refused (403), nothing changed] Version: v1.0001362 or later (critical fix ERP-ORDER-STATUS-ROLES). Before, a plain order save or a create stored any valid status for every role, and several order actions had no role or status check. Now a plain save changes the status only for admin and management (the rollback to LOGGED keeps its own checks), an order starts in LOGGED, and the named actions check the role and the current status; a refusal changes nothing. Private test copy only, made-up data (runner seed.mjs), Turso / Dropbox / mail off, no outside network, identity gate ON: every user signs in with POST /api/v1/login and sends only the session cookie. Stored values are read back from the copy's data file. Seed: made-up users adm1 admin, mgr1 management, om1 order_management, sales1 sales, pln1 planning, proc1 procurement, src1 sourcing, fin1 finance, inv1 inventory, wh1 warehouse, log1 logistics, shp1 shipment, fac1 factory, gov1 Gov.EInvoice, crm1 crm, grpf crm + group finance, grpm crm + group management, nor1 no role; orders with one line each: olog LOGGED; owait, onote, ohold, oown, ogrp, oodd, oback WAITING_SUPPLIERS; odone FULFILLED; omade MANUFACTURING_COMPLETED; ofac WAITING_FACTORY; osvch (service) IN_HOLD; osvcd (service) FULFILLED; orej REJECTED; olow NEGATIVE_MARGIN. PUT /api/v1/orders/<id> {status: \"FULFILLED\"} on olog as sales1.",
+    "success_symptom": "403 with an English and an Arabic text; every stored order is byte for byte as before. The text names LOGGED and FULFILLED. Before: 200 and FULFILLED stored.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "2",
+    "description": "[FB5501 section A: order management saves FULFILLED on a LOGGED order: refused (403), nothing changed]  PUT /api/v1/orders/<id> {status: \"fulfilled\"} on olog as om1.",
+    "success_symptom": "403 with an English and an Arabic text; every stored order is byte for byte as before.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "3",
+    "description": "[FB5502 section A: sales moves a locked WAITING_SUPPLIERS order back to \"technical review\": refused (403)]  PUT /api/v1/orders/<id> {status: \"technical review\"} on owait as sales1.",
+    "success_symptom": "403 with an English and an Arabic text; every stored order is byte for byte as before. Before: 200.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "4",
+    "description": "[FB5503 section A: every other role saves INVOICED: refused (403)]  PUT /api/v1/orders/<id> {status: \"INVOICED\"} on owait as pln1, proc1, src1, fin1, inv1, wh1, log1, shp1, fac1, gov1, crm1.",
+    "success_symptom": "Each 403 with an English and an Arabic text; every stored order is byte for byte as before.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "5",
+    "description": "[FB5504 section A: a user with no role saves INVOICED: refused (403)]  The same save as nor1.",
+    "success_symptom": "403 with the no-role text; nothing changed.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "6",
+    "description": "[FB5505 section A: management held only through a group: the plain save is refused (403), like the older gates]  The same save as grpm.",
+    "success_symptom": "403 with an English and an Arabic text; every stored order is byte for byte as before.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "7",
+    "description": "[FB5506 section A: the older answers stay: an unknown status and REJECTED are 400]  PUT /api/v1/orders/<id> {status: \"Cancelled\"}, then {status: \"REJECTED\"} on owait as sales1.",
+    "success_symptom": "400 each, as before the fix; nothing changed.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "8",
+    "description": "[FB5510 section B: an admin corrects a status by a plain save]  PUT /api/v1/orders/<id> {status: \"IN_PRODUCT_HUB\"} on owait as adm1.",
+    "success_symptom": "200; IN_PRODUCT_HUB stored.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "9",
+    "description": "[FB5511 section B: management corrects a status by a plain save]  The same on oodd as mgr1.",
+    "success_symptom": "200; IN_PRODUCT_HUB stored.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "10",
+    "description": "[FB5512 section B: sales saves a note, with and without the unchanged status]  PUT /api/v1/orders/<id> {notes} and then {notes, status: \"waiting suppliers\"} on onote as sales1.",
+    "success_symptom": "200 each; the note is stored, the status stays WAITING_SUPPLIERS.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "11",
+    "description": "[FB5513 section B: sales saves LOGGED (the rollback) on an order without an issued PO: works as before]  PUT /api/v1/orders/<id> {status: \"LOGGED\"} on oback as sales1.",
+    "success_symptom": "200; LOGGED.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "12",
+    "description": "[FB5514 section B: the inventory role saves LOGGED: refused (403) by the rollback check]  PUT /api/v1/orders/<id> {status: \"LOGGED\"} on onote as inv1.",
+    "success_symptom": "403 (the rollback role check); nothing changed.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "13",
+    "description": "[FB5520 section C: sales and order management create a normal order: it starts in LOGGED]  POST /api/v1/orders as sales1 without a status and as om1 with LOGGED.",
+    "success_symptom": "201 each; status LOGGED.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "14",
+    "description": "[FB5521 section C: planning, procurement, sourcing and finance create an order in FULFILLED: refused (403), no order added]  POST /api/v1/orders {..., status: \"FULFILLED\"} as pln1, proc1, src1, fin1.",
+    "success_symptom": "Each 403 with an English and an Arabic text; no order added.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "15",
+    "description": "[FB5522 section C: sales and order management create an order in IN_HOLD or REJECTED: refused (403), no order added]  POST /api/v1/orders with IN_HOLD and with REJECTED as sales1 and om1.",
+    "success_symptom": "Each 403 with an English and an Arabic text; no order added.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "16",
+    "description": "[FB5523 section C: an admin and management create an order in WAITING_SUPPLIERS]  POST /api/v1/orders {..., status: \"WAITING_SUPPLIERS\"} as adm1 and mgr1.",
+    "success_symptom": "201 each.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "17",
+    "description": "[FB5524 section C: a create cannot store statusBeforeHold or marginReleasedSig]  POST /api/v1/orders {..., statusBeforeHold: \"FULFILLED\", marginReleasedSig: \"x\"} as sales1.",
+    "success_symptom": "201; neither field is stored.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "18",
+    "description": "[FB5530 section D: finance, sales and order management hold and release: back to the status before]  POST /api/v1/orders/<id>/dispatch-action toggle-hold {hold: true, reason}, then {hold: false} on ohold as fin1, sales1, om1.",
+    "success_symptom": "200 each; IN_HOLD, then WAITING_SUPPLIERS.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "19",
+    "description": "[FB5531 section D: the other roles hold an order: refused (403)]  POST /api/v1/orders/<id>/dispatch-action toggle-hold {hold: true} on ohold as proc1, pln1, inv1, shp1, crm1.",
+    "success_symptom": "Each 403 with an English and an Arabic text; every stored order is byte for byte as before.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "20",
+    "description": "[FB5532 section D: sales sends statusBeforeHold FULFILLED on a held order: not stored, the release returns to the real status]  Hold oown as fin1; PUT /api/v1/orders/<id> {statusBeforeHold: \"FULFILLED\"} as sales1; release as fin1.",
+    "success_symptom": "The save is 200 and stores no other value; the release gives WAITING_SUPPLIERS. Before: FULFILLED.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "21",
+    "description": "[FB5533 section D: sales sends marginReleasedSig on a NEGATIVE_MARGIN order: not stored, the margin block stays]  PUT /api/v1/orders/<id> {marginReleasedSig: \"x\", notes} on olow as sales1.",
+    "success_symptom": "200; still NEGATIVE_MARGIN, the field is not stored.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "22",
+    "description": "[FB5534 section D: finance held only through a group holds and releases (the Finance screen shows it)]  Hold and release ogrp as grpf.",
+    "success_symptom": "200 each; IN_HOLD, then WAITING_SUPPLIERS.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "23",
+    "description": "[FB5535 section D: a cancelled (REJECTED) order cannot be put on hold (400), an admin included]  POST /api/v1/orders/<id>/dispatch-action toggle-hold {hold: true} on orej as fin1 and adm1.",
+    "success_symptom": "Each 400 with an English and an Arabic text; every stored order is byte for byte as before.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "24",
+    "description": "[FB5540 section E: crm, shipment and inventory change lines or parts of an order: refused (403)]  POST /api/v1/orders/<id>/dispatch-action add-component, update-component, remove-component, alter-line-item-qty, set-production-type on onote as crm1, shp1, inv1.",
+    "success_symptom": "Each 403 with an English and an Arabic text; every stored order is byte for byte as before.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "25",
+    "description": "[FB5541 section E: procurement and planning still change a part note]  POST /api/v1/orders/<id>/dispatch-action update-component {updates: {notes}} on onote as proc1 and pln1.",
+    "success_symptom": "200 each; the status stays WAITING_SUPPLIERS.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "26",
+    "description": "[FB5542 section E: crm and sales take the order into the hub: refused (403); the inventory role may]  POST /api/v1/orders/<id>/dispatch-action receive-hub on omade as crm1 and sales1, then as inv1.",
+    "success_symptom": "403 twice, nothing changed; then 200, IN_PRODUCT_HUB.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "27",
+    "description": "[FB5543 section E: sales and finance confirm a delivery: refused (403)]  POST /api/v1/orders/<id>/dispatch-action confirm-delivery on owait as sales1 and fin1.",
+    "success_symptom": "Each 403 with an English and an Arabic text; every stored order is byte for byte as before.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "28",
+    "description": "[FB5544 section E: finance and sales attach a Gov. e-invoice: refused (403); the Gov.EInvoice role may]  POST /api/v1/orders/<id>/dispatch-action attach-einvoice {einvoiceFile} on owait as fin1 and sales1, then as gov1.",
+    "success_symptom": "403 twice, nothing changed; then 200.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "29",
+    "description": "[FB5545 section E: sales files a cost sheet or takes parts from a stock order: refused (403)]  POST /api/v1/orders/<id>/dispatch-action upload-cost-sheet and allocate-stock-component on onote as sales1.",
+    "success_symptom": "Each 403 with an English and an Arabic text; every stored order is byte for byte as before.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "30",
+    "description": "[FB5546 section E: Settings shows the Shipment screen to the warehouse role: that role passes the role check of confirm-delivery]  confirm-delivery with no lines on owait as wh1; as adm1 set roleMappings.shipment to [shipment, warehouse]; the same call as wh1.",
+    "success_symptom": "403 first; after the change 400 \"Items array\" (the role check passed); nothing changed.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "31",
+    "description": "[FB5550 section F: finalize-study on a FULFILLED order: refused (400), an admin included]  POST /api/v1/orders/<id>/dispatch-action finalize-study on odone as pln1 and adm1.",
+    "success_symptom": "Each 400 with an English and an Arabic text; every stored order is byte for byte as before. Before: 200, the order went back to an earlier status.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "32",
+    "description": "[FB5551 section F: start-production on WAITING_SUPPLIERS and finish-production on WAITING_FACTORY: refused (400)]  POST /api/v1/orders/<id>/dispatch-action start-production on owait and finish-production on ofac as fac1.",
+    "success_symptom": "Each 400 with an English and an Arabic text; every stored order is byte for byte as before.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "33",
+    "description": "[FB5552 section F: hub intake with nothing made (WAITING_SUPPLIERS) and of a FULFILLED order: refused (400)]  POST /api/v1/orders/<id>/dispatch-action receive-hub on owait and odone as inv1.",
+    "success_symptom": "Each 400 with an English and an Arabic text; every stored order is byte for byte as before.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "34",
+    "description": "[FB5553 section F: a delivery is not confirmed while the order is on hold (400)]  Hold ohold as fin1; POST /api/v1/orders/<id>/dispatch-action confirm-delivery as shp1.",
+    "success_symptom": "400 with an English and an Arabic text; every stored order is byte for byte as before.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "35",
+    "description": "[FB5554 section F: a cost sheet is filed on a held and on a FULFILLED service order, the status stays]  POST /api/v1/orders/<id>/dispatch-action upload-cost-sheet {itemId, costSheetFile} on osvch and osvcd as proc1.",
+    "success_symptom": "200 each; the sheet is filed, the status stays IN_HOLD / FULFILLED. Before: RUNNING_OUTSOURCING_CONTRACT.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "36",
+    "description": "[FB5555 section F: the factory role starts and finishes production from the right statuses]  POST /api/v1/orders/<id>/dispatch-action start-production, then finish-production on ofac as fac1.",
+    "success_symptom": "200 each; MANUFACTURING, then MANUFACTURING_COMPLETED.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "37",
+    "description": "[FB5560 section G: sales creates the order: LOGGED]  POST /api/v1/orders with one trading line (2 x 100, 14%) as sales1.",
+    "success_symptom": "201; LOGGED.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "38",
+    "description": "[FB5561 section G: planning accepts the line and finishes the review: WAITING_SUPPLIERS]  POST /api/v1/orders/<id>/dispatch-action toggle-acceptance {itemId}, then finalize-study as pln1.",
+    "success_symptom": "TECHNICAL_REVIEW, then WAITING_SUPPLIERS.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "39",
+    "description": "[FB5562 section G: procurement sends the RFP, awards it and issues the PO]  POST /api/v1/orders/<id>/dispatch-action send-rfp-batch, award-tender-batch (Sup Y), issue-po-batch (PO-FB5500) as proc1.",
+    "success_symptom": "200 each; WAITING_SUPPLIERS.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "40",
+    "description": "[FB5563 section G: inventory receives the goods: IN_PRODUCT_HUB (automatic move)]  POST /api/v1/orders/<id>/dispatch-action receive-component {qty: 2} as inv1.",
+    "success_symptom": "200; IN_PRODUCT_HUB.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "41",
+    "description": "[FB5564 section G: finance issues the invoice (INVOICED) and clears the dispatch]  POST /api/v1/orders/<id>/dispatch-action issue-invoice, approve-dispatch-receipt {qty: 2} as fin1.",
+    "success_symptom": "200 each; INVOICED after the invoice.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "42",
+    "description": "[FB5565 section G: inventory releases (HUB_RELEASED), shipment confirms the delivery: DELIVERED]  POST /api/v1/orders/<id>/dispatch-action release-delivery and ship-items as inv1, confirm-delivery as shp1 (2 units each).",
+    "success_symptom": "HUB_RELEASED after the release, DELIVERED at the end.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "43",
+    "description": "[FB5566 section G: finance records the full payment: WAITING_GOVE (automatic move)]  POST /api/v1/orders/<id>/dispatch-action record-payment {amount: 228} as fin1.",
+    "success_symptom": "200; WAITING_GOVE.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "44",
+    "description": "[FB5567 section G: the Gov.EInvoice role attaches the e-invoice: FULFILLED]  POST /api/v1/orders/<id>/dispatch-action attach-einvoice as gov1.",
+    "success_symptom": "200; FULFILLED.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "45",
+    "description": "[FB5570 section H: with an API key of a sales user the save of FULFILLED is refused (403)]  As adm1 make an API key for sales1 (never printed); with it PUT /api/v1/orders/<id> {status: \"FULFILLED\"} on olog.",
+    "success_symptom": "403 with an English and an Arabic text; every stored order is byte for byte as before.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "46",
+    "description": "[FB5571 section H: before the restart: finance puts an order on hold, a sales save of FULFILLED is refused]  Hold ohold as fin1; PUT /api/v1/orders/<id> {status: \"FULFILLED\"} as sales1. Then the server is stopped and started again on the same data.",
+    "success_symptom": "IN_HOLD; then 403 with an English and an Arabic text; every stored order is byte for byte as before.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "47",
+    "description": "[FB5572 section H: after the restart: the hold is kept, the refused status is not there]  Read ohold and olog.",
+    "success_symptom": "IN_HOLD and LOGGED.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "48",
+    "description": "[FB5573 section H: after the restart: finance releases to WAITING_SUPPLIERS, a sales save of FULFILLED is still refused]  Release ohold as fin1; PUT /api/v1/orders/<id> {status: \"FULFILLED\"} as sales1.",
+    "success_symptom": "WAITING_SUPPLIERS; then 403 with an English and an Arabic text; every stored order is byte for byte as before.",
+    "points": 1,
+    "record": "status"
+  }
+]

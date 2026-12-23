@@ -127,8 +127,8 @@ const apiGuide = await dataService.get_user_guide('json', false);
 |---|---|---|
 | \`GET\` | \`/api/v1/orders\` | Retrieve all orders with calculated health and SLA status. |
 | \`GET\` | \`/api/v1/orders/:id\` | Retrieve single order with item details, BoM, and audit log. |
-| \`POST\` | \`/api/v1/orders\` | Create new order (standard customer order, internal stock order, or blanket contract). |
-| \`PUT\` | \`/api/v1/orders/:id\` | Update order fields. Unlocks Technical Review if rolled back. |
+| \`POST\` | \`/api/v1/orders\` | Create new order (standard customer order, internal stock order, or blanket contract). The order starts in \`LOGGED\`; only admin and management may send another \`status\` (other roles: 403, nothing created). |
+| \`PUT\` | \`/api/v1/orders/:id\` | Update order fields. Unlocks Technical Review if rolled back. Only admin and management change \`status\` here, except the rollback to \`LOGGED\`, which keeps its own role and state checks; other roles use the action of the step (403, nothing changed). \`statusBeforeHold\` and \`marginReleasedSig\` are written by the server only. |
 | \`DELETE\` | \`/api/v1/orders/:id\` | Remove order. |
 | \`POST\` | \`/api/v1/orders/:id/items\` | Add a line item directly to an existing order. |
 | \`PUT\` | \`/api/v1/orders/:id/items/:itemId\` | Update a specific line item in an order. |
@@ -153,7 +153,7 @@ Every state transition and operational mutation uses this endpoint:
 \`\`\`
 
 **Available Actions:**
-- \`finalize-study\`: Finalize Technical Review; transitions order to \`WAITING_SUPPLIERS\`.
+- \`finalize-study\`: Finalize Technical Review; transitions order to \`WAITING_SUPPLIERS\`. Possible from \`LOGGED\`, \`TECHNICAL_REVIEW\` and \`NEGATIVE_MARGIN\` (400 otherwise).
 - \`rollback-to-logged\`: Rollback order to \`LOGGED\` status for logging team review; freezes Technical Review with lock badge until updated.
 - \`toggle-acceptance\`: Toggle item acceptance in Technical Review (\`{ itemId, isAccepted }\`).
 - \`set-production-type\`: Switch item production mode (\`{ itemId, type: 'MANUFACTURING' | 'TRADING' | 'OUTSOURCING' }\`). The field is \`type\`; a missing or other value is refused (400).
@@ -163,10 +163,21 @@ Every state transition and operational mutation uses this endpoint:
 - \`remove-component\`: Remove component from BoM (\`{ itemId, componentId }\`).
 - \`alter-line-item-qty\`: Alter line item quantity with automatic BoM and price scaling (\`{ itemId, newQty, reason }\`).
 - \`reject-order\`: Reject customer order (\`{ reason }\`); safely releases any received goods to general warehouse stock.
-- \`toggle-hold\`: Strategic hold (\`{ hold: true, reason }\`, status \`IN_HOLD\`, the reason is stored as \`holdReason\`) or release (\`{ hold: false }\`: back to the status before the hold; also clears an API hold set by \`POST /api/v1/orders/:id/hold\`).
+- \`toggle-hold\`: Strategic hold (\`{ hold: true, reason }\`, status \`IN_HOLD\`, the reason is stored as \`holdReason\`) or release (\`{ hold: false }\`: back to the status before the hold; also clears an API hold set by \`POST /api/v1/orders/:id/hold\`). A \`REJECTED\` order cannot be put on hold (400).
 - \`release-margin\`: Authorize margin breach approval for orders blocked by customer minimum margin policy.
 - \`convert-to-stock-order\`: Convert external order into an internal stock replenishment order.
 - \`hard-delete-order\`: Permanent deletion (Admin role required).
+
+**Roles of the actions that move or change an order** (admin and management always pass; a role the named screen is mapped to in Settings passes too, and a role held through a user group counts; other roles get 403 with an English and an Arabic text, nothing changed):
+
+| Action | Roles | Screens |
+|---|---|---|
+| \`toggle-hold\` | finance, sales, order_management | Finance |
+| \`receive-hub\` | inventory, warehouse, sourcing, logistics | Inventory |
+| \`confirm-delivery\` | shipment, inventory | Shipment, Inventory |
+| \`attach-einvoice\` | Gov.EInvoice | Gov. E-Invoice |
+| \`upload-cost-sheet\`, \`allocate-stock-component\` | planning, procurement, sourcing | Technical Review, Procurement, Sourcing |
+| \`add-component\`, \`update-component\`, \`remove-component\`, \`alter-line-item-qty\`, \`set-production-type\` | order_management, sales, planning, procurement, sourcing, finance (the order lock stays) | Orders, Technical Review, Procurement, Sourcing |
 
 ---
 
@@ -209,7 +220,7 @@ Every state transition and operational mutation uses this endpoint:
 | \`DELETE\` | \`/api/v1/inventory/:id\` | Delete inventory SKU. |
 | \`POST\` | \`/api/v1/inventory/adjust\` | Adjust inventory stock levels directly (\`{ id?, sku?, delta: number, reason: string }\`). |
 | \`POST\` | \`/api/v1/orders/:id/dispatch-action\` (\`action: 'receive-component'\`) | Receive component into warehouse stock (\`{ itemId, componentId, quantityReceived, binLocation, batchNumber }\`). |
-| \`POST\` | \`/api/v1/orders/:id/dispatch-action\` (\`action: 'receive-hub'\`) | Receive complete trading goods into Product Hub. |
+| \`POST\` | \`/api/v1/orders/:id/dispatch-action\` (\`action: 'receive-hub'\`) | Receive complete trading goods into Product Hub. Possible from \`MANUFACTURING_COMPLETED\` and \`IN_PRODUCT_HUB\` (400 otherwise). |
 | \`POST\` | \`/api/v1/orders/:id/dispatch-action\` (\`action: 'receive-hub-partial'\`) | Receive partial quantity into Product Hub (\`{ itemId, qty }\`). |
 
 ---
@@ -218,10 +229,10 @@ Every state transition and operational mutation uses this endpoint:
 
 | Method | Endpoint | Description |
 |---|---|---|
-| \`POST\` | \`/api/v1/orders/:id/dispatch-action\` (\`action: 'start-production'\`) | Start manufacturing floor execution; moves order to \`MANUFACTURING\`. |
+| \`POST\` | \`/api/v1/orders/:id/dispatch-action\` (\`action: 'start-production'\`) | Start manufacturing floor execution; moves order to \`MANUFACTURING\`. Possible from \`WAITING_FACTORY\` and \`MANUFACTURING\` (400 otherwise). |
 | \`POST\` | \`/api/v1/orders/:id/dispatch-action\` (\`action: 'register-manufacturing'\`) | Log production progress, batch notes, or stage completions. |
 | \`POST\` | \`/api/v1/orders/:id/dispatch-action\` (\`action: 'consume-factory-component'\`) | Record raw material consumption or scrap on factory floor (\`{ componentId, quantityConsumed, scrapQty }\`). |
-| \`POST\` | \`/api/v1/orders/:id/dispatch-action\` (\`action: 'finish-production'\`) | Finalize production run; transitions order to \`READY_FOR_DELIVERY\`. |
+| \`POST\` | \`/api/v1/orders/:id/dispatch-action\` (\`action: 'finish-production'\`) | Finalize production run; transitions order to \`MANUFACTURING_COMPLETED\`. Possible from \`MANUFACTURING\` and \`MANUFACTURING_COMPLETED\` (400 otherwise). |
 
 ---
 
@@ -233,7 +244,7 @@ Every state transition and operational mutation uses this endpoint:
 | \`POST\` | \`/api/v1/orders/:id/dispatch-action\` (\`action: 'approve-dispatch-receipt'\`) | Finance approval for delivery release. |
 | \`POST\` | \`/api/v1/orders/:id/dispatch-action\` (\`action: 'ship-items'\`) | Mark items as in-transit with carrier & tracking details (\`{ carrier, trackingNumber, dispatchedItems }\`). |
 | \`POST\` | \`/api/upload-pod\` | Upload Proof of Delivery (POD) document/photo (\`multipart/form-data\`, field: \`pod\`). |
-| \`POST\` | \`/api/v1/orders/:id/dispatch-action\` (\`action: 'confirm-delivery'\`) | Confirm delivery to customer with POD image URL; moves order to \`DELIVERED\`. Payload \`{ podFilePath, items: [{ itemId, qty }] }\`: each \`itemId\` is text (or a number) and each \`qty\` a number (or a numeric text); any other value is refused (400) and nothing is recorded. |
+| \`POST\` | \`/api/v1/orders/:id/dispatch-action\` (\`action: 'confirm-delivery'\`) | Confirm delivery to customer with POD image URL; moves order to \`DELIVERED\`. Payload \`{ podFilePath, items: [{ itemId, qty }] }\`: each \`itemId\` is text (or a number) and each \`qty\` a number (or a numeric text); any other value is refused (400) and nothing is recorded. Not possible from \`IN_HOLD\` or \`REJECTED\` (400). |
 
 ---
 
