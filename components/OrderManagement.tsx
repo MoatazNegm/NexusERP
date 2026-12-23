@@ -3,6 +3,7 @@ import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react'
 import { isInternalStockOrder } from '../shared/orderMoney';
 import { orderCustomerKey, orderRefKey, duplicateOrderOf, CUSTOMER_REQUIRED, orderCustomerMissing } from '../shared/orderInput';
 import { dataService } from '../services/dataService';
+import { useLanguage } from '../contexts/LanguageContext';
 import { CustomerOrderItem, OrderStatus, Customer, AppConfig, CustomerOrder, User, Currency, DEFAULT_CURRENCY, SUPPORTED_CURRENCIES } from '../types';
 import { GoogleGenAI } from "@google/genai";
 import { getDocument, GlobalWorkerOptions } from 'pdfjs-dist';
@@ -219,6 +220,9 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
     if (activeTab !== 'blanket' || blanketSubTab !== 'logged_contracts') setContractListMessage(null);
   }, [activeTab, blanketSubTab]);
   const [editingOrderId, setEditingOrderId] = useState<string | null>(null);
+  // Revision of the order as loaded into the edit form; a later reload of the list does not change it.
+  const [loadedRecordRev, setLoadedRecordRev] = useState<string | undefined>(undefined);
+  const { language } = useLanguage();
   const [isScanning, setIsScanning] = useState(false);
   const [isNewCustomerCreated, setIsNewCustomerCreated] = useState(false);
   const [externalSubmissionFile, setExternalSubmissionFile] = useState<File | null>(null);
@@ -702,6 +706,7 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
     }));
 
     setEditingOrderId(match.id);
+    setLoadedRecordRev((match as any).recordRev);
     if (isStock) {
       setActiveTab('stock');
       setBlanketOrder(false);
@@ -1326,6 +1331,7 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
     setConversionRate(1);
     setItems([{ id: 'temp_1', description: '', quantity: 1, unit: 'pcs', pricePerUnit: 0, taxPercent: DEFAULT_TAX_PERCENT, taxDetected: true, logs: [] }]);
     setEditingOrderId(null);
+    setLoadedRecordRev(undefined);
     setCustomerTyping(false); // v1.0001299 (G1): a fresh form never starts with a stale customer-field flag
     if (clearMessage) setMessage(null);
     setIsNewCustomerCreated(false);
@@ -1514,7 +1520,8 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
           conversionRate: finalConversionRate,
           targetDeliveryDays: finalTargetDeliveryDays,
           targetDeliveryDate: finalTargetDeliveryDate,
-          items: normalizedItems as any
+          items: normalizedItems as any,
+          ...({ recordRev: loadedRecordRev } as any)
         });
         try {
           const uploadResult = await tryStorageUpload(updatedOrder as any);
@@ -1607,6 +1614,12 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
       resetForm(false); // order fixes v1.0001296: reset BEFORE the reload, so the reloaded list never meets the saved reference on a fresh form (it opened the order just saved and replaced the result message)
       await fetchData();
     } catch (err: any) {
+      // Saved from an old copy: the form stays as typed; only the list is reloaded, so opening the order again gives the current copy.
+      if (err && err.code === 'STALE_COPY') {
+        setMessage({ type: 'error', text: String((language === 'ar' && err.errorAr) || err.message) });
+        await fetchData();
+        return;
+      }
       // R36 round 3e (validation 6, OB2): show the server's reason (e.g. the refusal of an edit that would make a paid order an internal
       // stock order); dataService passes the server's error text in err.message.
       // R38 B9: the server's text is shown as it is (no "Transaction failed:" in front); the bare words only when it sent none.

@@ -1,0 +1,191 @@
+[
+  {
+    "step_number": "1",
+    "description": "[FB5600 section A: A saves price 110, B saves the old copy with quantity 12: refused (409), 10 x 110 stays] Version: v1.0001363 or later (critical fix ERP-ORDER-STALE-SAVE). Before, a save made from an old copy of an order was accepted and silently reverted what another user had saved in between. Now every order reply carries recordRev (computed from the stored order, never stored); a save that sends the recordRev of an old copy is refused and changes nothing. Private test copy only, made-up data (runner seed.mjs), Turso / Dropbox / mail off, no outside network, identity gate ON: every user signs in with POST /api/v1/login and sends only the session cookie. Stored values are read back from the copy's data file. Seed: made-up users adm1 admin, sales1 sales, om1 order_management, fin1 finance, shp1 shipment; orders of Alpha Trading, status LOGGED, one line 10 x 100.00: oprice, oagain, ohead, owhole, orev, oadd, ochg, odel, odrop, oback, oplain, ohold, orace, okey, oboot; olocked WAITING_SUPPLIERS; oold1 and oold2 old records with few fields. Open oprice (GET /api/v1/orders/<id>) as sales1 (A) and as adm1 (B). A saves (PUT /api/v1/orders/<id>, whole form with the recordRev of the copy) price 110; B saves the old copy with quantity 12.",
+    "success_symptom": "A 200. B 409 with code STALE_COPY, an English and an Arabic text (\"open the order again\"); every stored order is byte for byte as before. Stored 10 x 110. Before: 200 and 12 x 100.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "2",
+    "description": "[FB5601 section A: B opens the order again and saves quantity 12: stored 12 x 110]  B opens oprice again and saves quantity 12.",
+    "success_symptom": "200; stored 12 x 110.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "3",
+    "description": "[FB5602 section A: a normal save, and a second one with the revision of the first reply, both work]  Open oagain as sales1, save quantity 11, then save quantity 13 with the recordRev of the first reply.",
+    "success_symptom": "200 each; stored quantity 13.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "4",
+    "description": "[FB5603 section A: another user changed only a header field: the old copy is refused (409)]  Open ohead as om1; sales1 saves {notes}; om1 saves the old copy with quantity 12.",
+    "success_symptom": "409 with code STALE_COPY, an English and an Arabic text (\"open the order again\"); every stored order is byte for byte as before. The note stays.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "5",
+    "description": "[FB5604 section A: the whole order object of an old copy (logs, status, all fields) is refused (409)]  Open owhole as adm1; sales1 saves price 110; adm1 sends the whole order object it had read.",
+    "success_symptom": "409 with code STALE_COPY, an English and an Arabic text (\"open the order again\"); every stored order is byte for byte as before.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "6",
+    "description": "[FB5605 section A: the list and the single order carry the same recordRev; it is never stored, also not from a create]  GET /api/v1/orders as sales1, GET /api/v1/orders/<id> for orev as adm1, then POST /api/v1/orders {..., recordRev: \"made-up\"} as sales1.",
+    "success_symptom": "Every order has recordRev, the same in the list and alone; the create is 201 with its own recordRev; the data file holds no recordRev.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "7",
+    "description": "[FB5610 section B: add a line from an old copy: refused (409); from a fresh copy: added]  Open the order as adm1 (B); as sales1 (A) save price 110; as adm1 POST /api/v1/orders/<id>/items on oadd with the old recordRev, then with the one of a fresh copy.",
+    "success_symptom": "First 409 with code STALE_COPY, an English and an Arabic text (\"open the order again\"); every stored order is byte for byte as before. Then 201, two lines.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "8",
+    "description": "[FB5611 section B: change a line from an old copy: refused (409); from a fresh copy: 12 x 110]  Open the order as adm1 (B); as sales1 (A) save price 110; as adm1 PUT /api/v1/orders/<id>/items/ichg {quantity: 12} with the old recordRev, then with a fresh one.",
+    "success_symptom": "First 409 with code STALE_COPY, an English and an Arabic text (\"open the order again\"); every stored order is byte for byte as before. Then 200, stored 12 x 110.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "9",
+    "description": "[FB5612 section B: delete a line from an old copy, recordRev in the header x-record-rev: refused (409); from a fresh copy: deleted]  Add a second line to odel. Open the order as adm1 (B); as sales1 (A) save price 110; as adm1 DELETE /api/v1/orders/<id>/items/<second line> without a body, header x-record-rev old, then fresh.",
+    "success_symptom": "First 409 with code STALE_COPY, an English and an Arabic text (\"open the order again\"); every stored order is byte for byte as before. Then 200, one line left.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "10",
+    "description": "[FB5613 section B: delete a line, recordRev in the body: old copy refused (409), fresh copy deleted]  The same with recordRev in the body of the DELETE.",
+    "success_symptom": "First 409 with code STALE_COPY, an English and an Arabic text (\"open the order again\"); every stored order is byte for byte as before. Then 200, one line left.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "11",
+    "description": "[FB5614 section B: A adds a line, B saves the old copy without it: refused (409), the line of A stays]  sales1 and adm1 open odrop; sales1 saves it with one more line; adm1 saves the old copy with quantity 12.",
+    "success_symptom": "409 with code STALE_COPY, an English and an Arabic text (\"open the order again\"); every stored order is byte for byte as before. The added line stays.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "12",
+    "description": "[FB5615 section B: A removes a line, B saves the old copy that still has it: refused (409), the line stays removed]  Add a second line to oback; sales1 and adm1 open it; sales1 saves it without the second line; adm1 saves the old copy with both lines.",
+    "success_symptom": "409 with code STALE_COPY, an English and an Arabic text (\"open the order again\"); every stored order is byte for byte as before. The removed line does not come back.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "13",
+    "description": "[FB5620 section C: reading the orders changes no stored record; old records get a recordRev in the reply]  GET /api/v1/orders and GET /api/v1/orders/<id> for oold1 and oold2 as sales1.",
+    "success_symptom": "recordRev in the replies; the stored orders are byte for byte as before.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "14",
+    "description": "[FB5621 section C: an old order without the marker loads and saves; then its old copy is refused (409)]  As om1 open oold1 and oold2 and save quantity 7; as adm1 save the copy from before with quantity 8.",
+    "success_symptom": "200 and quantity 7 stored; then 409 with code STALE_COPY, an English and an Arabic text (\"open the order again\"); every stored order is byte for byte as before.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "15",
+    "description": "[FB5622 section C: a save without recordRev (or null, or empty) works as before]  PUT /api/v1/orders/<id> on oplain as sales1 with {notes} only, with recordRev null and with recordRev \"\"; then PUT /api/v1/orders/<id>/items/iplain {quantity: 9}.",
+    "success_symptom": "200 each; the notes are stored; the data file holds no recordRev.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "16",
+    "description": "[FB5623 section C: every made-up order saves from a fresh copy]  As adm1 open every order and save {notes, recordRev of that copy}.",
+    "success_symptom": "200 each.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "17",
+    "description": "[FB5630 section D: a locked order: the 403 comes before the 409, on the save and the three line routes]  As sales1 on olocked with recordRev \"old\": save {items: []}, add a line, change the line, delete the line.",
+    "success_symptom": "403 each (the order lock); nothing changed.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "18",
+    "description": "[FB5631 section D: a role that may not write lines gets the 403, not the 409]  As shp1 on oplain with recordRev \"old\": save {items: []}, add a line.",
+    "success_symptom": "403 each (the role check).",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "19",
+    "description": "[FB5632 section D: finance puts the order on hold: the reply carries the current recordRev, a save of the copy from before is refused (409)]  Open ohold as adm1; as fin1 POST /api/v1/orders/<id>/dispatch-action toggle-hold {hold: true}; adm1 saves the copy from before.",
+    "success_symptom": "The hold is 200 and its reply carries the current recordRev; then 409 with code STALE_COPY, an English and an Arabic text (\"open the order again\"); every stored order is byte for byte as before.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "20",
+    "description": "[FB5633 section D: five saves of the same copy at the same time: one is stored, four are refused (409)]  Open orace as adm1; send five saves of that copy at the same time (quantity 21 to 25).",
+    "success_symptom": "One 200, four 409; the stored quantity is the one of the accepted save.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "21",
+    "description": "[FB5634 section D: other records are not touched: a customer reply has no recordRev]  GET /api/v1/customers as adm1.",
+    "success_symptom": "200; no recordRev.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "22",
+    "description": "[FB5640 section E: with an API key: an old copy is refused (409), a fresh copy is saved]  Make an API key for adm1 (live allowed, never printed); with it open okey; sales1 saves price 110; with the key save the old copy, then a fresh one.",
+    "success_symptom": "First 409 with code STALE_COPY, an English and an Arabic text (\"open the order again\"); every stored order is byte for byte as before. Then 200.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "23",
+    "description": "[FB5641 section E: in a sandbox: an old copy is refused (409), a fresh copy is saved, the live orders stay as they are]  Make an API key for adm1 without live access (its calls go to the personal sandbox); create a customer and an order there, open it, save price 6, save the old copy with quantity 2, then a fresh copy.",
+    "success_symptom": "The old copy is 409 and the sandbox order stays 1 x 6; the fresh copy 200; the live orders are byte for byte as before.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "24",
+    "description": "[FB5642 section E: before the restart: two users open the order, one saves price 110]  Open oboot as adm1; sales1 saves price 110. Then the server is stopped and started again on the same data.",
+    "success_symptom": "200; both replies carry recordRev.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "25",
+    "description": "[FB5643 section E: after the restart: the order has the same recordRev as before]  Open oboot as adm1.",
+    "success_symptom": "The same recordRev as in the reply of the save before the restart.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "26",
+    "description": "[FB5644 section E: after the restart: the copy opened before the change is still refused (409)]  As adm1 save the copy opened before the change, quantity 12.",
+    "success_symptom": "409 with code STALE_COPY, an English and an Arabic text (\"open the order again\"); every stored order is byte for byte as before.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "27",
+    "description": "[FB5645 section E: after the restart: a current copy opened before the restart is saved: 12 x 110]  As sales1 save the current copy from before the restart, quantity 12.",
+    "success_symptom": "200; stored 12 x 110.",
+    "points": 1,
+    "record": "status"
+  }
+]

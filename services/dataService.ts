@@ -180,6 +180,7 @@ class DataService {
       // R36 B3c: keep the Arabic text of a refusal (errorAr) on the error, for an Arabic screen
       const e: any = new Error(err.error || `Failed to update ${endpoint}/${id}: ${res.statusText}`);
       if (err.errorAr) e.errorAr = err.errorAr;
+      if (err.code) e.code = err.code;
       throw e;
     }
     return await res.json();

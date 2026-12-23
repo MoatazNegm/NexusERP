@@ -48,6 +48,7 @@ import { registerCnpRoutes } from './shared/cnpRoutes.js'; // R47: CnP (Cost & P
 import { cnpOfEntry, cnpAccountList, normalizeCnpLines, cnpAutoOfRow, cnpAutoOfSupplierRecord, cnpAutoCopyOf, cnpValueAccountList, lockedKindsOf, kindOfValueId, DIMENSION_LABELS, correctedPartiesOf } from './shared/cnp.js'; // R47: reverse / correct carry the CnP; R48: automatic analysis tags
 import { poDueLE } from './shared/accountMoves.js'; // R47 A2: what a PO still owes (party entry order fill)
 import { ORDER_CANCEL_ROLES, ROLLBACK_TO_LOGGED_DENIED, rollbackToLoggedStateRefusal, rollbackToLoggedPoRefusal, poPartsDropRefusal, dupPartLinkRefusal, poPartTermsRefusal, allocPartClientRefusal, isRealStockAllocation, allocPartActionRefusal, rfpAwardStateRefusal, issuedPoPartsOf, consumedPoPartsOf, consumedPoQtyHeld, idlessIssuedPoPairs, exemptFlagsKeepStored, EXEMPT_FLAG_FIELDS, poFieldsKeepStored, newPartsServerFields, newLinesServerCounts, droppedLineCountsLogText, LINE_PROGRESS_COUNTS, addedPartServerFields, receiptFieldsRefusal, receiveComponentRefusal, stockPartsStatusRefusal, stockPartPoStatusRefusal, lineReceiptRefusal, droppedFieldsLogText, reallyDroppedCount, PO_OWNED_FIELDS, stockCopyHoldsPo, stockDupFree, stockDupText, stockDupPartRefusal, stockPartBaseOf, stockIdCopies, primaryStockCopy, dupLineIdRefusal, pairLinesAndParts, ownStockDupPartRefusal } from './shared/orderPermissions.js';
+import { recordRevMiddleware, staleRefusal } from './shared/orderRev.js'; // a save from an old copy of an order is refused
 import { mergeBackgroundChanges } from './shared/backgroundMerge.js';
 import { AI_PROVIDERS, CLAUDE_MODELS, CLAUDE_MODEL_IDS, DEFAULT_CLAUDE_MODEL, AI_MODEL_NAME_RE, MAX_AI_MODELS, normalizeModelList, effectiveOpenAiModels, isOpenRouterUrl, modelListInputError } from './shared/aiModels.js';
 import { computeStockValue } from './shared/stockValue.js';
@@ -6182,6 +6183,7 @@ const PORT = process.env.PORT || 5005;
 
 app.use(cors());
 app.use(bodyParser.json({ limit: '50mb' }));
+app.use(recordRevMiddleware((req) => getDb(req).orders || [])); // every order reply carries recordRev
 
 // v1.0001200: no-auth health probe (Render health check). Never exposes secrets, URLs or paths.
 app.get('/api/health', (req, res) => {
@@ -7915,6 +7917,7 @@ const addToCollection = (col) => (req, res) => {
     }
 
     let newItem = { id: `${col}_${Date.now()}`, ...req.body };
+    if (col === 'orders') delete newItem.recordRev; // computed when sent, never stored
     if (col === 'orders') delete newItem.keptSupplierPos; // v1.0001218: server-owned (reopen of a cancelled order)
     if (col === 'orders') delete newItem.movedLeftoverShared; // v1.0001223: server-owned share-model marker (validator 17 G3d)
     if (col === 'orders') { delete newItem.surplusAtSpread; delete newItem.surplusAtSpreadLE; } // v1.0001225: server-owned (validator 19 G3f)
@@ -8289,6 +8292,8 @@ const updateInCollection = (col) => (req, res) => {
     if (col === 'inventory') { const iw = inventoryWriteRefusal(req, db); if (iw) return res.status(403).json(iw); } // ERP-INV-WRITE-NOROLEGATE
     if (!db[col]) db[col] = [];
     let index = db[col].findIndex(it => it.id === req.params.id);
+    // recordRev says which copy the caller edited: taken out of the body here (never merged), compared before the merge.
+    let sentRev; if (col === 'orders') { sentRev = req.body.recordRev; delete req.body.recordRev; }
     // NC3 (ERP-B5-OBS-REDO): an edited order / contract customer name is stored as checked (an unchanged name is left as stored).
     if ((col === 'orders' || col === 'contracts') && index !== -1 && req.body && typeof req.body.customerName === 'string' && req.body.customerName !== db[col][index].customerName) req.body.customerName = orderCustomerNameAsStored(db, req.body.customerName, db[col][index]);
     // v1.0001238 (P8): a client ENC: value in a sensitive settings field keeps the stored secret (dropped on create).
@@ -8331,6 +8336,7 @@ const updateInCollection = (col) => (req, res) => {
     if (col === 'orders' && req.body.items !== undefined && ORDER_EDIT_LOCKED_REASON(req, oldItem)) {
         return res.status(403).json({ error: ORDER_EDIT_LOCKED_REASON(req, oldItem) });
     }
+    if (col === 'orders') { const st = staleRefusal(oldItem, sentRev); if (st) return res.status(409).json(st); } // after the role / lock 403s
     // R34 round 10 (validator 9, defect 5): the id of a ledger row is its key (orders point at it by ledgerEntryId, the system rows are
     // recognised by it); the generic edit sends it only unchanged.
     if (col === 'ledger' && req.body && req.body.id !== undefined && String(req.body.id) !== String(oldItem.id)) {
@@ -10072,6 +10078,7 @@ app.post('/api/v1/orders/:id/items', (req, res) => {
     // caller may not add a line to an order past Technical Review: same 403 and text, before any data refusal); other roles unchanged.
     { const lw = ORDER_LINE_WRITE_DENIED(req, db); if (lw) return res.status(403).json({ error: lw }); } // ERP-1339-O4: line routes take the order-line role gate
     { const lk = ORDER_EDIT_LOCKED_REASON(req, order); if (lk) return res.status(403).json({ error: lk }); }
+    { const st = staleRefusal(order, req.body.recordRev); if (st) return res.status(409).json(st); delete req.body.recordRev; } // never stored on a line
 
     { const rootN = closedRootOfCallOff(order, db.orders || []); if (rootN) return res.status(400).json({ error: `Refused: order ${order.internalOrderNumber} is a call-off of the closed blanket contract ${rootN.internalOrderNumber}; the closed settlement is final - no line can be added.` }); }
     const item = req.body;
@@ -10140,6 +10147,7 @@ app.put('/api/v1/orders/:id/items/:itemId', (req, res) => {
     // sales1 changed a line of an IN_PRODUCT_HUB order (200). Other roles and the editable statuses are unchanged.
     { const lw = ORDER_LINE_WRITE_DENIED(req, db); if (lw) return res.status(403).json({ error: lw }); } // ERP-1339-O4: line routes take the order-line role gate
     { const lk = ORDER_EDIT_LOCKED_REASON(req, order); if (lk) return res.status(403).json({ error: lk }); }
+    { const st = staleRefusal(order, req.body.recordRev); if (st) return res.status(409).json(st); delete req.body.recordRev; } // never stored on a line
 
     order.items = order.items || [];
     const itemIdx = order.items.findIndex(it => it.id === req.params.itemId);
@@ -10232,6 +10240,7 @@ app.delete('/api/v1/orders/:id/items/:itemId', (req, res) => {
     // v1.0001338 (ERP-1338-LOCK, permissions): the line delete obeys the order lock too (same roles, statuses, 403 and text)
     { const lw = ORDER_LINE_WRITE_DENIED(req, db); if (lw) return res.status(403).json({ error: lw }); } // ERP-1339-O4: line routes take the order-line role gate
     { const lk = ORDER_EDIT_LOCKED_REASON(req, order); if (lk) return res.status(403).json({ error: lk }); }
+    { const st = staleRefusal(order, req.body?.recordRev || req.headers['x-record-rev']); if (st) return res.status(409).json(st); }
 
     order.items = order.items || [];
     const itemIdx = order.items.findIndex(it => it.id === req.params.itemId);
