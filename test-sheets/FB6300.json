@@ -1,0 +1,51 @@
+[
+  {
+    "step_number": "1",
+    "description": "[FB6300 section A: a new part with a bad figure is refused] Version: the first release holding t125. Private test copy only, made-up data, Turso / Dropbox / mail off, no outside network. Seed: made-up admin user with an API key; customer 'Acme Test'; supplier s1 'Sup One'. Unless said, each case is its own order in WAITING_SUPPLIERS (review finished) with one line (price 1000) holding part A (quantity 2, unit cost 50, AWARDED, supplier s1) and part B (quantity 2, unit cost 50, NEW). 'Refused' = HTTP 400 'Refused: the quantity and unit cost of a part must be numbers, 0 or more. Nothing was changed.' with an Arabic errorAr, and the stored order unchanged. Add a part to the line (dispatch action add-component): unit cost -1; quantity -3; unit cost 'abc'.",
+    "success_symptom": "Each is refused; no part is added.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "2",
+    "description": "[FB6301 section B: an update to a bad figure is refused] Update part B (dispatch action update-component): unit cost -500; unit cost '1e3'; quantity -1.",
+    "success_symptom": "Each is refused.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "3",
+    "description": "[FB6302 section C: a bad cost cannot lift a margin hold] On an order with line price 40 (below the 15 percent minimum margin): issue a PO for part A; update part B to unit cost -500; issue the PO again.",
+    "success_symptom": "The first PO is refused with 400, the update is refused, the second PO is still refused and part A stays AWARDED.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "4",
+    "description": "[FB6303 section D: line edit, order save and new line] Line edit (PUT /api/v1/orders/:id/items/:itemId) with part B unit cost -5; order save (PUT /api/v1/orders/:id) with part B quantity -2; new line (POST /api/v1/orders/:id/items) holding a part with unit cost -4.",
+    "success_symptom": "Each is refused; no line is added.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "5",
+    "description": "[FB6304 section E: award with a bad price] On an order that is not held, award part B (dispatch action award-tender-batch, supplier s1) with unit cost -500, then 'abc'.",
+    "success_symptom": "Each is refused.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "6",
+    "description": "[FB6305 section F: normal figures work as before] Update part B to unit cost '12.5' (text), 0, then 7.25; line edit quantity 3; award part B at 60.",
+    "success_symptom": "Each answers 200 and is stored.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "7",
+    "description": "[FB6306 section G: an older bad figure does not block other work] On an order where part A already stores unit cost -3 (status NEW): line edit that leaves -3 unchanged and renames part B; then update part A to -4; then update part A to 9.",
+    "success_symptom": "The line edit answers 200 and keeps -3; -4 is refused; 9 is saved.",
+    "points": "1",
+    "record": "status"
+  }
+]

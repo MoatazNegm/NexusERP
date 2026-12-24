@@ -43,6 +43,11 @@ import net from 'net';
 import { promises as dns } from 'dns';
 import multer from 'multer';
 import { isMarginBreach } from './shared/margin.js';
+import { partFigureRefusal } from './shared/partFigures.js';
+// t125: all parts of all lines; anything that is not a list is skipped
+const pfPartsOf = items => (Array.isArray(items) ? items : []).flatMap(item => (Array.isArray(item?.components) ? item.components : []));
+// t125: an award entry names a price when its unitCost is not absent, null or blank text
+const pfNamesPrice = sent => sent?.unitCost != null && !(typeof sent.unitCost === 'string' && sent.unitCost.trim() === '');
 import { isLineMadeHere, madeCountRefusal } from './shared/madeCountRules.js';
 import { madeQtyRefusal } from './shared/madeQtyRules.js';
 import { registerAccountMoveGuards } from './shared/accountMovesRoutes.js'; // R46: money moves between accounts
@@ -8566,6 +8571,7 @@ const updateInCollection = (col) => (req, res) => {
     if (col === 'orders' && req.body.items !== undefined) {
         const le = oddLineEntryRefusal(req.body.items); // v1.0001319 (ERP-ITEMS-QTY-STORE1): a null or text entry in the lines
         if (le) return res.status(400).json(le);
+        { const pf = partFigureRefusal(pfPartsOf(oldItem.items), pfPartsOf(req.body.items)); if (pf) return res.status(400).json(pf); } // t125
         // v1.0001337 round 2 (validator 1337 V10 / V11, stored stock): no second line with an id already on the order (a copy of a stored line)
         { const dl = dupLineIdRefusal(oldItem, req.body.items, oldItem.internalOrderNumber || oldItem.id); if (dl) return res.status(400).json(dl); }
         // v1.0001338 (ERP-1338-MINOR (e), stored stock): no copy of an own-stock part with the same id (it would reserve the same stock again)
@@ -10264,6 +10270,7 @@ app.post('/api/v1/orders/:id/items', (req, res) => {
         return res.status(400).json({ error: "Item description and unit are required" });
     }
     { const why = oddPartsInRequest(item.components, undefined); if (why) return res.status(400).json(partsRefusalBody((order.items || []).length + 1, why)); } // ERP-NULL-PART (G6)
+    { const pf = partFigureRefusal([], item?.components); if (pf) return res.status(400).json(pf); } // t125
     const newItem = {
         id: item.id || `item_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
         description: String(item.description).trim(),
@@ -10367,6 +10374,7 @@ app.put('/api/v1/orders/:id/items/:itemId', (req, res) => {
             const refusal = partChangeRefusal(order, oldItem.components, req.body.components);
             if (refusal) return res.status(400).json(refusal);
         }
+        { const pf = partFigureRefusal(pfPartsOf(order.items), req.body?.components); if (pf) return res.status(400).json(pf); } // t125
         EXEMPT_FLAG_FIELDS.forEach(f => { delete req.body[f]; });
         // v1.0001335 (ERP-P1-LINE-LOWER-STOCK): manufacturedQty / consumedQty are server-owned (the line and its stored parts keep theirs)
         { const lineB = { ...req.body, id: oldItem.id }; madeUsedKeepStored([oldItem], [lineB]); LINE_PROGRESS_COUNTS.forEach(f => { if (Object.prototype.hasOwnProperty.call(lineB, f)) req.body[f] = lineB[f]; else delete req.body[f]; }); } // v1.0001337 (ERP-1337-C5): all line progress counts
@@ -14775,6 +14783,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 // ERP-C8-NOTES N4: a new part taken from own stock (source STOCK / CONSUMED) is never stored in a PO / receipt status
                 // (ORDERED etc.): the same refusal as update-component, the line edit and the order save (400, nothing changed).
                 { const acSp = stockPartPoStatusRefusal({}, newComp); if (acSp) { const e = new Error(acSp.error); e.errorAr = acSp.errorAr; throw e; } }
+                { const pf = partFigureRefusal([], [newComp]); if (pf) return res.status(400).json(pf); } // t125
                 const acGated = cleanNewPart(newComp, buyingClosed(order));
 
                 // ERP-CX03-HELD (supervisor decision 2026-12-14: keep the one-part limit, refuse clearly): a normal (non-blanket) TRADING line
@@ -14972,6 +14981,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                         throw e;
                     }
                 }
+                { const pf = partFigureRefusal([ucComp], [{ ...ucComp, ...payload.updates }]); if (pf) return res.status(400).json(pf); } // t125: no negative or unreadable quantity / unit cost
                 // CX03: raising a stock reservation needs free stock for the extra quantity.
                 if (ucComp.source === 'STOCK' && ucComp.inventoryItemId && payload.updates && Number(payload.updates.quantity) > (Number(ucComp.quantity) || 0)) {
                     const ucInv = (db.inventory || []).find(i => i.id === ucComp.inventoryItemId);
@@ -15128,6 +15138,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
 
                 let updatedCount = 0;
                 const mhHeldBeforeAward = mhOrderHeldForMargin(db, order);
+                if (!mhHeldBeforeAward) { const pf = partFigureRefusal(pfPartsOf(order.items), payload.components.filter(pfNamesPrice).map(({ id, unitCost }) => ({ id, unitCost }))); if (pf) return res.status(400).json(pf); } // t125
                 order.items.forEach(item => {
                     item.components?.forEach(comp => {
                         const targetComponent = comp == null ? undefined : payload.components.find(c => c.id === comp.id);
