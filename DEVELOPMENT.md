@@ -3211,6 +3211,7 @@ User request 2026-12-17: the inventory / stock keeper enters the parts he alread
   - **Screen (Order Management):** the form keeps the `recordRev` of the moment the order was opened (the 5-second list refresh does not change it) and sends it with the save. After a refusal the form stays open as typed and only the list is reloaded; opening the order again gives the current copy.
   - The revision covers the whole record, logs and flags included: any change to the order after it was opened makes the copy old.
 - **Sheet FB5600** (`test-sheets/FB5600.md/.json`, ids FB5600-FB5645, 27 steps, 5 sections A6 B6 C4 D5 E6), runner `scripts/fb5600/run.sh <tree> <out dir> [sections|all]` (own private server, sign-in ON). Base 2ceaae9: 4 of 27; fix: 27 of 27.
+- **Runner change:** `scripts/fb3710` (apiS.mjs FB4075, apiT.mjs FB4097) compares orders of a GET reply with the stored fixture; it now leaves out `recordRev` next to `isOverdue` (both computed when sent, not stored). The sheet text is unchanged.
 - **Open, separate task (not critical):**
   - A `PUT` of an order or a line, or an added line, with no body at all answers 500 in three cases that were 400 / 404 before (`req.body.recordRev` is read without a body); nothing is stored.
   - `OrderManagement` is shown without a `LanguageProvider`, so the refusal appears in Arabic unless the browser holds a saved English setting.

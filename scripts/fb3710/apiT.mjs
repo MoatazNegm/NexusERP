@@ -134,7 +134,7 @@ if (SEC === 'T2') {
   // older data: the base code (v1.0001342) cancelled ORD-K14 (ORD-E14 live) and ORD-E15 then ORD-K15 (oldt-make.mjs)
   const fs = await import('node:fs'); const fx = JSON.parse(fs.readFileSync(new URL('./oldt-db.json', import.meta.url), 'utf8'));
   const os = await orders(); const sps = await pays();
-  const pick = (list, id) => { const o = { ...(list.find(x => x.id === id) || {}) }; delete o.isOverdue; return JSON.stringify(o); }; // isOverdue: computed by GET /orders, not stored
+  const pick = (list, id) => { const o = { ...(list.find(x => x.id === id) || {}) }; delete o.isOverdue; delete o.recordRev; return JSON.stringify(o); }; // isOverdue, recordRev: computed by GET /orders, not stored
   const asStored = ['ok14', 'ok15', 'oe14', 'oe15'].every(id => pick(os, id) === pick(fx.orders, id)) && ['PO-K14-1', 'PO-K15-1'].every(po => JSON.stringify(sps.find(p => p.poNumber === po)) === JSON.stringify(fx.supplierPayments.find(p => p.poNumber === po)));
   const v0 = await views(); const p14 = sps.find(p => p.poNumber === 'PO-K14-1') || {}, p15 = sps.find(p => p.poNumber === 'PO-K15-1') || {};
   check('FB4097', 'T2-1 older data (cancelled by v1.0001342): read as stored, nothing rewritten (orders ORD-K14 / ORD-K15 / ORD-E14 / ORD-E15 and their payments byte-equal to the fixture); the delivered entries read 136.80 due (ORD-E14 136.80 / 0, rej_ORD-E15 136.80 / 0) with each 228.00 payment in the Beta Metals general wallet; the views agree',
