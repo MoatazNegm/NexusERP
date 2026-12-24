@@ -31,7 +31,7 @@ D = {
  'FB5830': ('As sales1 on olog and oneg: hold, save price 120, release.', '200 each; price 120; LOGGED and NEGATIVE_MARGIN after the release.'),
  'FB5831': ('As sales1 on oold and ooldb: read, save price 130, release.', '200 each; price 130; no longer IN_HOLD.'), 'FB5832': ('As sales1 on ooldi: read, save price 130, release.', '200 each.'),
  'FB5833': ('rollback-to-logged on oold2 as sales1.', '200; no longer IN_HOLD.'),
- 'FB5840': (PUT + '{status: "in hold"} on oadm as adm1; price 999 as sales1; release as sales1.', 'IN_HOLD; the price save ' + H3 + ' The release gives WAITING_SUPPLIERS. Before: the price was stored and the release gave LOGGED.'),
+ 'FB5840': (PUT + '{status: "in hold"} on oadm as adm1; price 999 as sales1; release as sales1.', 'IN_HOLD; the price save ' + H3 + ' The release gives WAITING_SUPPLIERS. Before: the price was stored and the release did not return to WAITING_SUPPLIERS.'),
  'FB5841': ('Hold oadm2 as sales1; ' + PUT + '{status: "IN_HOLD", notes} as adm1; release as sales1.', '200 each; WAITING_SUPPLIERS at the end.'),
  'FB5842': ('Hold oexp as sales1; as adm1 save IN_PRODUCT_HUB, then IN_HOLD; release as sales1.', '200 each; no statusBeforeHold after the first save; IN_PRODUCT_HUB at the end.'),
  'FB5843': ('On orejh: record-payment as fin1, reject-order as sales1, receive-component as inv1, rollback-to-logged and ' + PUT + '{status: "LOGGED"} as sales1; release as fin1.', 'Each ' + H4 + ' The release gives REJECTED.'),

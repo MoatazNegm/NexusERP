@@ -142,7 +142,7 @@
   {
     "step_number": "21",
     "description": "[FB5840 section E: an admin sets IN_HOLD by a plain save: the lock holds, the release gives WAITING_SUPPLIERS]  PUT /api/v1/orders/<id> {status: \"in hold\"} on oadm as adm1; price 999 as sales1; release as sales1.",
-    "success_symptom": "IN_HOLD; the price save 403; the text ends with \"The order is on hold: its status before the hold counts.\"; every stored order is byte for byte as before. The release gives WAITING_SUPPLIERS. Before: the price was stored and the release gave LOGGED.",
+    "success_symptom": "IN_HOLD; the price save 403; the text ends with \"The order is on hold: its status before the hold counts.\"; every stored order is byte for byte as before. The release gives WAITING_SUPPLIERS. Before: the price was stored and the release did not return to WAITING_SUPPLIERS.",
     "points": 1,
     "record": "status"
   },

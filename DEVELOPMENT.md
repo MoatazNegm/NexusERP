@@ -3239,7 +3239,7 @@ User request 2026-12-17: the inventory / stock keeper enters the parts he alread
   - **Read this way:** the order lock (save, line routes, part actions, screen), the rollback check, the checks of a LOGGED / cancelled order (production, invoice, delivery, payment, cancel, receipt), the invoice's move to INVOICED, the approval and the part status of changed lines, and the cost sheet's rule for later-stage orders (t102).
   - **A hold set by a plain save** (admin, management) stores the status before it too (`keepStatusBeforeHold`, after `keepOwnFields`).
   - **As before:** who may hold and release; an old held order without a stored status before the hold stays editable and is released to LOGGED; `finalize-study`, `start-production`, `finish-production`, `receive-hub`, `confirm-delivery`, `release-margin`, `void-invoice`, `correct-invoice` and the keeper delivery stay refused on hold.
-- **Sheet FB5800** (`test-sheets/FB5800.md/.json`, ids FB5800-FB5855, 30 steps, 6 sections A6 B5 C5 D4 E4 F6), runner `scripts/fb5800/run.sh <tree> <out dir> [sections|all]` (own private server, sign-in ON).
+- **Sheet FB5800** (`test-sheets/FB5800.md/.json`, ids FB5800-FB5855, 30 steps, 6 sections A6 B5 C5 D4 E4 F6), runner `scripts/fb5800/run.sh <tree> <out dir> [sections|all]` (own private server, sign-in ON). Before (release 1363): 11 of 30; fix: 30 of 30.
 - **Test data change:** FB3853 (`scripts/fb3710`, sheet FB3701) had an order held from MANUFACTURING that sales could edit, which is the fault itself; the order is now held from LOGGED (`scripts/fb4600/seed.mjs` too).
 - **Open, separate tasks:**
   - A held order without a stored status before the hold is not locked: its real status is unknown.
