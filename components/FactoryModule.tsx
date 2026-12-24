@@ -5,6 +5,7 @@ import { getItemEffectiveQty, objList, plainText } from '../utils';
 import { STATUS_CONFIG } from '../constants';
 import { LanguageProvider, useLanguage } from '../contexts/LanguageContext';
 import { LanguageToggle } from './LanguageToggle';
+import { isLineMadeHere, madeCountRefusal } from '../shared/madeCountRules.js';
 
 interface FactoryModuleProps {
   config: AppConfig;
@@ -64,8 +65,9 @@ const FactoryScreen: React.FC<FactoryModuleProps> = ({ config, refreshKey, curre
       const current = item.manufacturedQty || 0;
       let confirmRelease = false;
 
-      if (current + qty >= target) {
-        const hasUnconsumed = (item.components || []).some(c => (c.consumedQty || 0) < (c.quantity || 0));
+      if (isLineMadeHere(item) && current + qty >= target) {
+        const parts = Array.isArray(item.components) ? item.components : [];
+        const hasUnconsumed = parts.some(c => c && (c.consumedQty || 0) < (c.quantity || 0));
         if (hasUnconsumed) {
           if (!confirm(t('factory.confirmRelease'))) {
              setProcessingId(null);
@@ -258,7 +260,9 @@ const FactoryScreen: React.FC<FactoryModuleProps> = ({ config, refreshKey, curre
                             <div className={`h-1.5 rounded-full ${isComplete ? 'bg-emerald-500' : 'bg-blue-500'}`} style={{ width: `${target > 0 ? Math.min(100, (current / target) * 100) : (isComplete ? 100 : 0)}%` }}></div>
                           </div>
                         </div>
-                        {!isComplete && (
+                        {!isComplete && (madeCountRefusal(item, 1) ? (
+                          <span className="text-[10px] font-bold text-slate-400">{t('factory.notMadeHere')}</span>
+                        ) : (
                           <div className="flex items-center gap-1.5">
                             <input
                               type="number"
@@ -286,7 +290,7 @@ const FactoryScreen: React.FC<FactoryModuleProps> = ({ config, refreshKey, curre
                               {isProcessingThis ? <i className="fa-solid fa-spinner fa-spin text-xs"></i> : <i className="fa-solid fa-check text-xs"></i>}
                             </button>
                           </div>
-                        )}
+                        ))}
                         {isComplete && (
                           <div className="flex-none px-3 py-1 bg-emerald-50 text-emerald-600 rounded drop-shadow-sm text-[10px] font-black uppercase">
                             <i className="fa-solid fa-check-double mr-1"></i> {t('factory.done')}

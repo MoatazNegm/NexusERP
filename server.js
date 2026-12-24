@@ -43,6 +43,7 @@ import net from 'net';
 import { promises as dns } from 'dns';
 import multer from 'multer';
 import { isMarginBreach } from './shared/margin.js';
+import { isLineMadeHere, madeCountRefusal } from './shared/madeCountRules.js';
 import { registerAccountMoveGuards } from './shared/accountMovesRoutes.js'; // R46: money moves between accounts
 import { registerCnpRoutes } from './shared/cnpRoutes.js'; // R47: CnP (Cost & Profit) accounts
 import { cnpOfEntry, cnpAccountList, normalizeCnpLines, cnpAutoOfRow, cnpAutoOfSupplierRecord, cnpAutoCopyOf, cnpValueAccountList, lockedKindsOf, kindOfValueId, DIMENSION_LABELS, correctedPartiesOf } from './shared/cnp.js'; // R47: reverse / correct carry the CnP; R48: automatic analysis tags
@@ -16498,6 +16499,11 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 const mItem = order.items.find(i => i.id === payload.itemId);
                 if (!mItem) throw new Error("Item not found");
 
+                const refusal = madeCountRefusal(mItem, payload.qty);
+                if (refusal) throw Object.assign(new Error(refusal.error), { errorAr: refusal.errorAr });
+                const madeHere = isLineMadeHere(mItem);
+                const mParts = (Array.isArray(mItem.components) ? mItem.components : []).filter(c => c && typeof c === 'object');
+
                 const prevQty = mItem.manufacturedQty || 0;
                 const targetQty = mItem.quantity;
                 const maxMfg = Math.max(0, targetQty - prevQty);
@@ -16515,7 +16521,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 // R23 (C12): consume the components in proportion to what was manufactured (only what production uses)
                 if (mItem.productionType === 'MANUFACTURING') {
                     const effQ = getItemEffectiveQty(mItem) || targetQty || 0;
-                    (mItem.components || []).forEach(comp => {
+                    mParts.forEach(comp => {
                         if (!comp.inventoryItemId || comp.source === 'CONSUMED' || !db.inventory || comp.manualConsumption) return; // CX07: what the factory consumed by hand is final; no proportional top-up
                         const invItem = db.inventory.find(inv => inv.id === comp.inventoryItemId);
                         if (!invItem) return;
@@ -16531,8 +16537,11 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
 
                 // Component Release Logic: If fully manufactured and user confirmed release
                 // R22 (C02): outsourced lines consume nothing from the factory, so there is nothing to release (it zeroed cost, COGS and profit).
-                if (mItem.manufacturedQty >= targetQty && payload.confirmRelease && mItem.productionType !== 'OUTSOURCING') {
-                    (mItem.components || []).forEach(comp => {
+                // Only a line made here releases parts: a bought or outsourced line keeps every part as it is.
+                if (mItem.manufacturedQty >= targetQty && payload.confirmRelease && !madeHere) {
+                    order.logs.push(createAuditLog(`[Factory] ${mItem.description} is not made here: none of its parts were released.`, order.status, user));
+                } else if (mItem.manufacturedQty >= targetQty && payload.confirmRelease) {
+                    mParts.forEach(comp => {
                         const allocated = comp.quantity || 0;
                         const consumed = comp.consumedQty || 0;
                         const remaining = Math.max(0, allocated - consumed);
@@ -16564,7 +16573,8 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 }
 
                 // Auto-transition if all items are fully manufactured
-                if (order.items.every(i => (i.manufacturedQty || 0) >= getItemEffectiveQty(i))) {
+                // A line whose made count is refused does not hold the order back.
+                if (order.items.every(i => madeCountRefusal(i, 1) !== null || (i.manufacturedQty || 0) >= getItemEffectiveQty(i))) {
                     order.status = OrderStatus.MANUFACTURING_COMPLETED;
                     order.logs.push(createAuditLog(`All items manufactured. Auto-transitioned to Ready for QC/Hub`, order.status, user));
                 }
