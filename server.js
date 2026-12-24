@@ -947,6 +947,74 @@ const canIssuePoForOrder = (order, minMargin) => {
     return markupPct >= minMargin;
 };
 
+// Margin hold: an order under its minimum margin takes no new order to a supplier.
+const mhMinimumMarginPct = (db, order) => {
+    const settings = Array.isArray(db.settings) ? db.settings[0] : db.settings;
+    const customer = (db.customers || []).find(c => c && c.name === order.customerName);
+    if (customer && customer.minimumMarginPct !== undefined && customer.minimumMarginPct !== null) return customer.minimumMarginPct;
+    return settings?.minimumMarginPct || 15;
+};
+
+// same margin figures as canIssuePoForOrder
+const mhOrderHeldForMargin = (db, order) => {
+    if (isStockOrder(order) || order.blanketOrder || order.contractId || order.blanketContractId) return false;
+    const minMargin = mhMinimumMarginPct(db, order);
+    const rate = marginFx(order);
+    if (order.marginReleasedSig && order.marginReleasedSig === marginReleaseSig(order.items, minMargin, rate)) return false;
+    let revenue = 0, cost = 0;
+    (order.items || []).forEach(item => {
+        revenue += (getItemEffectiveQty(item) || 0) * (item.pricePerUnit || 0);
+        partListOf(item).forEach(comp => { if (comp) cost += (comp.quantity || 0) * (comp.unitCost || 0); });
+    });
+    revenue *= rate;
+    const markupPct = cost > 0 ? ((revenue - cost) / cost) * 100 : (revenue > 0 ? 100 : 0);
+    return isMarginBreach(cost, markupPct, minMargin);
+};
+
+const mhPartOwesSupplier = (comp) => {
+    if (!isOwnSupplierPoRowAP(comp)) return false;
+    const status = String(comp.status || '').toUpperCase();
+    return status !== '' && !['CANCELLED', 'NEW', 'PENDING_OFFER', 'RFP_SENT', 'AWARDED'].includes(status);
+};
+
+// how many owing parts stand under each part id (parts with no id: under their place)
+const mhOwingCounts = (lines) => {
+    const counts = new Map();
+    (lines || []).forEach((item, li) => partListOf(item).forEach((comp, ci) => {
+        if (!mhPartOwesSupplier(comp)) return;
+        const hasId = comp.id !== undefined && comp.id !== null && comp.id !== '';
+        const key = hasId ? `id:${comp.id}` : `at:${li}:${ci}`;
+        counts.set(key, (counts.get(key) || 0) + 1);
+    }));
+    return counts;
+};
+
+// true when the request, leaving the lines as nextItems, must be refused; reads only
+const mhRequestRefused = (db, order, nextItems) => {
+    const before = mhOwingCounts(order.items);
+    const newlyOwing = [...mhOwingCounts(nextItems)].some(([key, n]) => n > (before.get(key) || 0));
+    return newlyOwing && (mhOrderHeldForMargin(db, order) || mhOrderHeldForMargin(db, { ...order, items: nextItems }));
+};
+
+const mhRefusalBody = () => ({
+    error: 'This order is held for margin until management releases it or the margin recovers.',
+    errorAr: 'هذا الطلب موقوف بسبب هامش الربح حتى تعتمده الإدارة أو يعود الهامش إلى الحد الأدنى.'
+});
+
+// the parts that owe nothing before a step, with the status each one had
+const mhNotOwingParts = (lines) => (lines || []).flatMap(item => partListOf(item))
+    .filter(comp => comp && typeof comp === 'object' && !mhPartOwesSupplier(comp))
+    .map(comp => ({ comp, hadStatus: Object.hasOwn(comp, 'status'), status: comp.status }));
+
+// after the step: on a held order, a part that would now owe gets its old status back
+const mhKeepOldStatus = (db, order, notOwingBefore) => {
+    if (!mhOrderHeldForMargin(db, order)) return;
+    notOwingBefore.forEach(({ comp, hadStatus, status }) => {
+        if (!mhPartOwesSupplier(comp)) return;
+        if (hadStatus) comp.status = status; else delete comp.status;
+    });
+};
+
 const orderWhtAmount = (order) => {
     let net = 0;
     (order.items || []).forEach(it => { net += Math.round(((getItemEffectiveQty(it) || 0) * (it.pricePerUnit || 0) + Number.EPSILON) * 100) / 100; });
@@ -5551,7 +5619,8 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
                     partListOf(item).forEach(comp => { // ERP-NULL-PART (G5): parts that are not a list get no default part and are kept as stored
                         if (comp == null || typeof comp !== 'object') return; // ERP-NULL-PART round 2 (G1); odd-parts leftovers: a null or plain-value part (text, true, number) is skipped and kept as stored, as in finalize-study
                         if (comp.noRfpNeeded === undefined) comp.noRfpNeeded = true;
-                        if (isOrderApproved && !buyingClosed(order) && comp.noRfpNeeded && comp.source !== 'STOCK' && (comp.status === 'PENDING_OFFER' || !comp.status || comp.status === 'NEW')) {
+                        if (isOrderApproved && !buyingClosed(order) && comp.noRfpNeeded && comp.source !== 'STOCK' && (comp.status === 'PENDING_OFFER' || !comp.status || comp.status === 'NEW')
+                            && !(isOwnSupplierPoRowAP({ ...comp, status: 'RUNNING_OUTSOURCING_CONTRACT' }) && mhOrderHeldForMargin(db, order))) {
                             comp.status = 'RUNNING_OUTSOURCING_CONTRACT';
                         }
                     });
@@ -10316,6 +10385,7 @@ app.put('/api/v1/orders/:id/items/:itemId', (req, res) => {
       const ubL = usedLowerRefusal(order, nextItems.map((it, k) => (k === itemIdx ? { ...it, id: oldItem.id } : it))); if (ubL) return res.status(400).json(ubL); // v1.0001335 (ERP-P1-LINE-LOWER-STOCK)
       const alL = allocPartClientRefusal(order, nextItems, db.orders || []); if (alL) return res.status(400).json(alL); // v1.0001320 (ERP-ALLOC-RAISE-DRAIN, ERP-ALLOC-PART-REAWARD)
       const miL = tradingMirrorPoRefusal(order, nextItems, db.orders || []); if (miL) return res.status(400).json(miL); // v1.0001320 round 2 (ERP-UPDATECOMP-COSTQTY (a))
+      if (mhRequestRefused(db, order, nextItems)) return res.status(400).json(mhRefusalBody());
       // ERP-OWNSTOCK-RAISE-RESERVE: a raised used-up own-stock part is taken from stock again and reserves the extra units
       { const osRs = ownStockRaises(order, [nextItems[itemIdx]]); const osR = ownStockRaiseRefusal(db, order, osRs); if (osR) return res.status(400).json(osR); applyOwnStockRaises(osRs); } }
     const compKeepSnap = JSON.parse(JSON.stringify(order)); // ERP-COMPKEEP: the order before this request
@@ -13657,6 +13727,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                       errorAr: `مرفوض: البند رقم ${noPartIdx + 1} في الأمر ${order.internalOrderNumber || order.id} ${order.items[noPartIdx].productionType === 'MANUFACTURING' ? 'بند تصنيع' : (order.items[noPartIdx].productionType === 'OUTSOURCING' ? 'بند تعهيد' : 'بند تجارة')} وقائمة مكوناته لا تحتوي على أي مكوّن (قيم فارغة أو بسيطة فقط)؛ صحّح مكونات البند في المراجعة الفنية أولاً. لم يتم تغيير أي شيء.` });
                 }
 
+    const mhFin = mhNotOwingParts(order.items);
                 // Ensure all items have their procurement components and transition properly
                 order.items.forEach((item, idx) => {
                     const isOutsourcing = item.productionType === 'OUTSOURCING';
@@ -13723,6 +13794,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     });
                 });
 
+    mhKeepOldStatus(db, order, mhFin);
                 // Check if the order is purely outsourcing with no RFP needed -> RUNNING_OUTSOURCING_CONTRACT
                 const allProcComps = order.items.flatMap(it => partListOf(it)).filter(c => c != null && c.source === 'PROCUREMENT');
                 const anyNeedsRfp = allProcComps.some(c => !c.noRfpNeeded && ['NEW', 'PENDING_OFFER', 'RFP_SENT', 'AWARDED'].includes(c.status));
@@ -14394,6 +14466,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 // While the review is not finished the sheet and figures are stored, but no status or part flag changes.
                 const ucsUnderReview = stillUnderReview(oldOrder);
 
+                const mhUp = mhNotOwingParts([ucsItem]);
                 // Sync to components of this item
                 partListOf(ucsItem).forEach(comp => { if (comp == null || typeof comp !== 'object') return; // ERP-NULL-PART (O1 follow-up): a null or plain-value part is skipped and stays stored
                     comp.workingResourceCount = ucsItem.workingResourceCount;
@@ -14409,6 +14482,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     }
                 });
 
+                mhKeepOldStatus(db, order, mhUp);
                 // Check order status: if pure outsourcing or all components are in running outsourcing contract / done
                 const allProcComps = order.items.flatMap(it => partListOf(it)).filter(c => c != null && c.source === 'PROCUREMENT');
                 const anyNeedsRfp = allProcComps.some(c => !c.noRfpNeeded && ['NEW', 'PENDING_OFFER', 'RFP_SENT', 'AWARDED'].includes(c.status));
@@ -14660,6 +14734,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     e.errorAr = ctsRefusal.errorAr;
                     throw e;
                 }
+                if (mhRequestRefused(db, order, order.items.map(it => ({ ...it, components: partListOf(it).map(c => (c === ctsComp ? { ...ctsComp, status: 'ORDERED_FOR_STOCK' } : c)) })))) return res.status(400).json(mhRefusalBody());
                 ctsComp.status = 'ORDERED_FOR_STOCK';
                 ctsComp.statusUpdatedAt = new Date().toISOString();
                 order.logs.push(createAuditLog(`Component "${ctsComp.description}" converted to stock order (PO: ${ctsComp.poNumber || 'N/A'}) â€” awaiting supplier delivery via Reception`, order.status, user));
@@ -14737,6 +14812,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 }
 
                 if (newComp.source === 'STOCK' && acItem.productionType === 'OUTSOURCING' && (!newComp.status || newComp.status === 'NEW')) newComp.status = 'RESERVED'; // R30: stock part of an outsourcing item is RESERVED
+                if (mhRequestRefused(db, order, order.items.map(it => (it === acItem ? { ...it, components: [...partListOf(it), newComp] } : it)))) return res.status(400).json(mhRefusalBody());
                 acItem.components.push(newComp);
                 
                 // Build detailed audit log message for procurement components
@@ -14916,6 +14992,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     // ERP-OWNSTOCK-RAISE-RESERVE: a raised used-up own-stock part is taken from stock again and reserves the extra units
                     { const osRs = ownStockRaises(order, ucItems); const osR = ownStockRaiseRefusal(db, order, osRs); if (osR) return res.status(400).json(osR);
                       osRs.forEach(r => { if (r.comp === ucNext) { payload.updates.source = 'STOCK'; payload.updates.consumedQty = r.used; } }); } }
+                if (mhRequestRefused(db, order, order.items.map(it => ({ ...it, components: partListOf(it).map(c => (c === ucComp ? Object.assign({}, ucComp, payload.updates) : c)) })))) return res.status(400).json(mhRefusalBody());
                 Object.assign(ucComp, payload.updates);
                 if (ucComp.source === 'STOCK' && ['NEW', 'PENDING_OFFER', 'RUNNING_OUTSOURCING_CONTRACT'].includes(ucComp.status)) ucComp.status = 'RESERVED'; // R30: a part taken from stock is RESERVED
                 // X the order on the supplier path: WAITING_SUPPLIERS until the last item is delivered.
@@ -15045,6 +15122,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                   if (supIdA && !(db.suppliers || []).some(sp => sp && String(sp.id) === supIdA)) { const e = new Error(`Refused: supplier ${supIdA.slice(0, 40)} was not found; no part was changed.`); e.errorAr = `مرفوض: المورد ${supIdA.slice(0, 40)} غير موجود؛ لم يتغير أي مكوّن.`; throw e; } }
 
                 let updatedCount = 0;
+                const mhHeldBeforeAward = mhOrderHeldForMargin(db, order);
                 order.items.forEach(item => {
                     item.components?.forEach(comp => {
                         const targetComponent = comp == null ? undefined : payload.components.find(c => c.id === comp.id);
@@ -15056,7 +15134,9 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                             { const supIdW = (payload.supplierId === undefined || payload.supplierId === null) ? '' : String(payload.supplierId).trim();
                               if (supIdW) comp.supplierId = (typeof payload.supplierId === 'string') ? supIdW : payload.supplierId; else delete comp.supplierId; }
                             comp.supplierName = payload.supplierName;
-                            comp.unitCost = targetComponent.unitCost || 0;
+                            // a held order is not lifted by an award that names no price
+                            if (!mhHeldBeforeAward) comp.unitCost = targetComponent.unitCost || 0;
+                            else if (Number.isFinite(Number(targetComponent.unitCost)) && Number(targetComponent.unitCost) > 0) comp.unitCost = targetComponent.unitCost;
                             { const tpIn = (targetComponent.taxPercent !== undefined && targetComponent.taxPercent !== null && targetComponent.taxPercent !== '') ? targetComponent.taxPercent : payload.taxPercent; const tpNum = Number(tpIn); comp.taxPercent = (tpIn === undefined || tpIn === null || tpIn === '' || !Number.isFinite(tpNum)) ? 14 : tpNum; } // CX13: a typed 0 percent stays 0
                             comp.leadTimeDays = payload.leadTimeDays;
                             comp.statusUpdatedAt = new Date().toISOString();
