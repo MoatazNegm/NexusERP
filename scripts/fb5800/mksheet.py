@@ -39,8 +39,8 @@ D = {
  'FB5851': ('Open olog as sales1; hold it as fin1; save price 150 with the recordRev of the opened copy, then with a fresh one.', 'First 409, nothing changed; then 200, price 150, still IN_HOLD.'),
  'FB5852': ('Hold odone as sales1; ' + PUT + '{status: "LOGGED", recordRev: "old"} as inv1 and as sales1; the same with a fresh recordRev as sales1.', '403, 409, 400 (the hold text); nothing changed.'),
  'FB5853': (ACT + 'upload-cost-sheet {itemId, costSheetFile} on ofmade as proc1.', '200; the sheet is filed; MANUFACTURING; the part stays RECEIVED.'),
- 'FB5854': ('The same on ofmadh; release as fin1.', '200; the sheet is filed; IN_HOLD; the part stays RECEIVED; then MANUFACTURING.'),
- 'FB5855': ('The same on ofnew and ofwaith.', '200 each; both parts are RUNNING_OUTSOURCING_CONTRACT; ofnew is RUNNING_OUTSOURCING_CONTRACT, ofwaith stays IN_HOLD.'),
+ 'FB5854': ('The same on ofmadh; release as fin1.', '400 (not possible in status IN_HOLD); nothing changed; the part stays RECEIVED; then MANUFACTURING.'),
+ 'FB5855': ('The same on ofnew and ofwaith.', 'ofnew: 200, part and order RUNNING_OUTSOURCING_CONTRACT. ofwaith: 400, nothing changed (order IN_HOLD, part as before).'),
 }
 SEC = {'0': 'A', '1': 'B', '2': 'C', '3': 'D', '4': 'E', '5': 'F'}
 T = re.findall(r"check\('(FB58\d\d)', '((?:[^'\\]|\\.)*)'", open(os.path.join(HERE, 'api.mjs'), encoding='utf-8').read())

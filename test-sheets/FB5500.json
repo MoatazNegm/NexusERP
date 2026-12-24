@@ -239,8 +239,8 @@
   },
   {
     "step_number": "35",
-    "description": "[FB5554 section F: a cost sheet is filed on a held and on a FULFILLED service order, the status stays]  POST /api/v1/orders/<id>/dispatch-action upload-cost-sheet {itemId, costSheetFile} on osvch and osvcd as proc1.",
-    "success_symptom": "200 each; the sheet is filed, the status stays IN_HOLD / FULFILLED. Before: RUNNING_OUTSOURCING_CONTRACT.",
+    "description": "[FB5554 section F: a cost sheet is refused (400) on a held service order and filed on a FULFILLED one, the status stays]  POST /api/v1/orders/<id>/dispatch-action upload-cost-sheet {itemId, costSheetFile} on osvch and osvcd as proc1.",
+    "success_symptom": "osvch: 400 (not possible in status IN_HOLD, t104), nothing changed. osvcd: 200; the sheet is filed, the status stays FULFILLED.",
     "points": 1,
     "record": "status"
   },

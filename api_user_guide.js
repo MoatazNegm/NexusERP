@@ -188,7 +188,7 @@ Every state transition and operational mutation uses this endpoint:
 | Method | Endpoint | Description |
 |---|---|---|
 | \`POST\` | \`/api/upload-cost-sheet\` | Upload binary Excel/PDF cost sheet (\`multipart/form-data\`, field: \`costSheet\`). |
-| \`POST\` | \`/api/v1/orders/:id/dispatch-action\` (\`action: 'upload-cost-sheet'\`) | Associate uploaded cost sheet to order item (\`{ itemId, costSheetFile, workingResourceCount, realCost, invoiceTotal, cells }\`). |
+| \`POST\` | \`/api/v1/orders/:id/dispatch-action\` (\`action: 'upload-cost-sheet'\`) | Associate uploaded cost sheet to order item (\`{ itemId, costSheetFile, workingResourceCount, realCost, invoiceTotal, cells }\`). Refused (400, nothing changed) on an IN_HOLD or REJECTED order, also for a removal. |
 | \`POST\` | \`/api/v1/orders/:id/dispatch-action\` (\`action: 'update-cost-sheet-text'\`) | Update cost sheet text or metadata notes. |
 | \`POST\` | \`/api/v1/orders/:id/dispatch-action\` (\`action: 'delete-cost-sheet-record'\`) | Delete latest cost sheet and restore previous revision metrics. |
 

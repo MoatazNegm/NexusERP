@@ -47,7 +47,7 @@ D = {
  'FB5550': (ACT + 'finalize-study on odone as pln1 and adm1.', 'Each ' + R4 + ' Before: 200, the order went back to an earlier status.'),
  'FB5551': (ACT + 'start-production on owait and finish-production on ofac as fac1.', 'Each ' + R4), 'FB5552': (ACT + 'receive-hub on owait and odone as inv1.', 'Each ' + R4),
  'FB5553': ('Hold ohold as fin1; ' + ACT + 'confirm-delivery as shp1.', R4),
- 'FB5554': (ACT + 'upload-cost-sheet {itemId, costSheetFile} on osvch and osvcd as proc1.', '200 each; the sheet is filed, the status stays IN_HOLD / FULFILLED. Before: RUNNING_OUTSOURCING_CONTRACT.'),
+ 'FB5554': (ACT + 'upload-cost-sheet {itemId, costSheetFile} on osvch and osvcd as proc1.', 'osvch: 400 (not possible in status IN_HOLD, t104), nothing changed. osvcd: 200; the sheet is filed, the status stays FULFILLED.'),
  'FB5555': (ACT + 'start-production, then finish-production on ofac as fac1.', '200 each; MANUFACTURING, then MANUFACTURING_COMPLETED.'),
  'FB5560': ('POST /api/v1/orders with one trading line (2 x 100, 14%) as sales1.', '201; LOGGED.'), 'FB5561': (ACT + 'toggle-acceptance {itemId}, then finalize-study as pln1.', 'TECHNICAL_REVIEW, then WAITING_SUPPLIERS.'),
  'FB5562': (ACT + 'send-rfp-batch, award-tender-batch (Sup Y), issue-po-batch (PO-FB5500) as proc1.', '200 each; WAITING_SUPPLIERS.'),
