@@ -5757,9 +5757,16 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
         if (order.status === OrderStatus.MANUFACTURING_COMPLETED) {
             const leftUnmanufactured = [];
             (order.items || []).forEach(item => {
-                item.status = 'Manufactured';
+                // a TRADING or OUTSOURCING line is not made here; any other value (or none) is
+                const madeHere = item.productionType !== 'TRADING' && item.productionType !== 'OUTSOURCING';
+                if (madeHere) item.status = 'Manufactured';
                 (item.components || []).forEach(comp => {
                     if (!isPartObject(comp)) return; // v1.0001318 (ERP-TRADING-PLAINPART-400 sweep): a null, plain-value or list part is skipped, stored as it is
+                    // not made here: only a STOCK part is marked and taken; any other stays as it is (still named in the log below)
+                    if (!madeHere && comp.source !== 'STOCK') {
+                        if (keepsStatusAtCompletion(comp)) leftUnmanufactured.push(comp);
+                        return;
+                    }
                     // v1.0001334 (ERP-MFG-COMPLETE-UNBOUGHT-PARTS): a part never bought (no issued supplier PO) or CANCELLED keeps its status
                     // (no AP, no supplier ledger, no input VAT, no report cost); the stock auto-consume below is unchanged
                     if (keepsStatusAtCompletion(comp)) leftUnmanufactured.push(comp);
