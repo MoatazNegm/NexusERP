@@ -1,0 +1,44 @@
+[
+  {
+    "step_number": "1",
+    "description": "[FB6090 section A: a save carrying a bad status is refused] Version: the first release holding t120. Private test copy only, made-up data, Turso / Dropbox / mail off, no outside network. Stored values are read from the copy's data file. Seed: made-up users and API keys for admin, procurement and finance; customer 'Acme Test'; supplier s1 'Sup One'; manufacturing orders with one line (quantity 2) and one bought part (quantity 2) from s1. A bad value means a status that is not text, for example {\"toString\":1}, [{\"toString\":1}], 5 or true. Send a line edit (PUT /api/v1/orders/{id}/items/{itemId}) whose part status is a bad value, then an order save (PUT /api/v1/orders/{id}) whose order status, line status and part status is a bad value, each on its own order.",
+    "success_symptom": "Every request answers 400 with an error message. The stored order is byte for byte as before and no order is added.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "2",
+    "description": "[FB6090 section B: new orders, added lines and component updates] Version: the first release holding t120. Private test copy only, made-up data, Turso / Dropbox / mail off, no outside network. Stored values are read from the copy's data file. Seed: made-up users and API keys for admin, procurement and finance; customer 'Acme Test'; supplier s1 'Sup One'; manufacturing orders with one line (quantity 2) and one bought part (quantity 2) from s1. A bad value means a status that is not text, for example {\"toString\":1}, [{\"toString\":1}], 5 or true. Create an order (POST /api/v1/orders) carrying a bad order, line or part status; add a line (POST /api/v1/orders/{id}/items) with a bad status; dispatch update-component with updates.status set to a bad value.",
+    "success_symptom": "Each answers 400; nothing is stored. The order list still answers 200.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "3",
+    "description": "[FB6090 section C: a stored bad part status does not stop reads] Version: the first release holding t120. Private test copy only, made-up data, Turso / Dropbox / mail off, no outside network. Stored values are read from the copy's data file. Seed: made-up users and API keys for admin, procurement and finance; customer 'Acme Test'; supplier s1 'Sup One'; manufacturing orders with one line (quantity 2) and one bought part (quantity 2) from s1. A bad value means a status that is not text, for example {\"toString\":1}, [{\"toString\":1}], 5 or true. Put a bad part status in one order in the data file (with a PO number on the part), restart, then read orders, the order, ap, ar, customers, suppliers, order-wallets, the order wallet, finance/position, finance/treasury-report and reports/orders?q=a.",
+    "success_symptom": "Every read answers 200, no TypeError or 'Error in runThresholdAudit' is in the server log, and the stored record is not rewritten by reading.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "4",
+    "description": "[FB6090 section D: supplier payments beside a bad record] Version: the first release holding t120. Private test copy only, made-up data, Turso / Dropbox / mail off, no outside network. Stored values are read from the copy's data file. Seed: made-up users and API keys for admin, procurement and finance; customer 'Acme Test'; supplier s1 'Sup One'; manufacturing orders with one line (quantity 2) and one bought part (quantity 2) from s1. A bad value means a status that is not text, for example {\"toString\":1}, [{\"toString\":1}], 5 or true. With a stored bad order status (also copied into a log entry), record a supplier payment of 10 for a good order, without an order, and for the bad order.",
+    "success_symptom": "Each payment is recorded (200 or 201); the bad record's items and status are unchanged in the data file.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "5",
+    "description": "[FB6090 section E: editing around and repairing a bad record] Version: the first release holding t120. Private test copy only, made-up data, Turso / Dropbox / mail off, no outside network. Stored values are read from the copy's data file. Seed: made-up users and API keys for admin, procurement and finance; customer 'Acme Test'; supplier s1 'Sup One'; manufacturing orders with one line (quantity 2) and one bought part (quantity 2) from s1. A bad value means a status that is not text, for example {\"toString\":1}, [{\"toString\":1}], 5 or true. With a stored bad line status: edit the unit cost on another order; save the bad record with only its customer reference changed; send its parts back unchanged in a line edit; then read the list.",
+    "success_symptom": "All answer 200. (A bad order status is put right by saving a valid status.)",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "6",
+    "description": "[FB6090 section F: neighbours and normal use] Version: the first release holding t120. Private test copy only, made-up data, Turso / Dropbox / mail off, no outside network. Stored values are read from the copy's data file. Seed: made-up users and API keys for admin, procurement and finance; customer 'Acme Test'; supplier s1 'Sup One'; manufacturing orders with one line (quantity 2) and one bought part (quantity 2) from s1. A bad value means a status that is not text, for example {\"toString\":1}, [{\"toString\":1}], 5 or true. On good data: create an order, edit a part cost, dispatch update-component, put the order on hold and release it, search reports/orders by a status word, and send the same save through /API/V1/Orders/{id} with a bad status.",
+    "success_symptom": "Normal actions work as before and the status search finds the order; the differently-cased path with a bad status answers 400.",
+    "points": "1",
+    "record": "status"
+  }
+]
