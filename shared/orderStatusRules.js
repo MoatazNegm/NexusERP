@@ -104,6 +104,17 @@ const checkOpen = (order) => {
     return lastCheck >= 0 && timeOf(logs[lastCheck].timestamp) > timeOf(endedAt);
 };
 
+// Did the review of this order ever end? The finish time tells; without it the log does: the end entry, with no later entry
+// that puts the order back in review. A margin block after the end does not reopen it.
+export const reviewEnded = (order) => {
+    if (!isRecord(order)) return false;
+    const endedAt = order.technicalReviewFinishedAt;
+    if (endedAt !== undefined && endedAt !== null && endedAt !== '') return true;
+    const logs = records(order.logs);
+    const lastEnded = logs.findLastIndex(e => e.message === ENDED_WORDS);
+    return lastEnded >= 0 && !logs.slice(lastEnded + 1).some(e => ['LOGGED', 'TECHNICAL_REVIEW'].includes(canonStage(e.status)));
+};
+
 // Does a part of the order still wait for the end of the check, so that the buyers do not see it yet?
 const partWaits = (order) => records(order.items).some(l => l.productionType !== 'OUTSOURCING' &&
     records(l.components).some(p => p.source === 'PROCUREMENT' && p.status === 'NEW'));
@@ -129,10 +140,10 @@ const STATE_RULES = {
         if (['RUNNING_OUTSOURCING_CONTRACT', 'WAITING_SUPPLIERS', 'WAITING_FACTORY'].includes(from)) return checkOpen(order);
         return WAITING_PART_STAGES.includes(from) && checkOpen(order) && partWaits(order);
     },
-    // No buying before the review ended.
-    'send-rfp-batch': (from, payload, order) => !underReview(from, order),
-    'award-tender-batch': (from, payload, order) => !underReview(from, order),
-    'issue-po-batch': (from, payload, order) => !underReview(from, order),
+    // No buying before the review ended, and none on a cancelled order.
+    'send-rfp-batch': (from, payload, order) => from !== 'REJECTED' && !underReview(from, order),
+    'award-tender-batch': (from, payload, order) => from !== 'REJECTED' && !underReview(from, order),
+    'issue-po-batch': (from, payload, order) => from !== 'REJECTED' && !underReview(from, order),
     'start-production': (from) => ['WAITING_FACTORY', 'MANUFACTURING'].includes(from),
     'finish-production': (from) => ['MANUFACTURING', 'MANUFACTURING_COMPLETED'].includes(from),
     'receive-hub': (from) => ['MANUFACTURING_COMPLETED', 'IN_PRODUCT_HUB'].includes(from),

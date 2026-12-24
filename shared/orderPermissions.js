@@ -1083,3 +1083,62 @@ export const rfpAwardStateRefusal = (order, parts, actionLabel) => {
         errorAr: `مرفوض: لا يمكن تنفيذ ${actionLabel} في الطلب ${num} على ${bad.slice(0, 3).map(c => `${c.id} (${c.status || 'بدون حالة'}${c.poNumber ? '، ' + c.poNumber : ''})`).join('، ')}: المكوّن تجاوز مرحلة العروض (صدر له أمر شراء مورد أو تقدمت البضاعة). لا تتغير الكمية أو سعر الوحدة أو الضريبة أو المورد لأمر شراء صادر إلا عبر مسار تمديد وتعديل أمر الشراء؛ للشراء من مورد آخر ألغِ أمر الشراء على هذا المكوّن أولاً (يعود إلى انتظار العروض) ثم أرسل طلب العروض ورسِّ من جديد. لم يتم تغيير أي شيء.`
     };
 };
+
+// The save of a whole record does not write buying fields: only the named actions bring a part to money owed.
+// Statuses a plain save may set (exact text); RESERVED only for a part from stock.
+const isFreeStatus = (status, source) => ['NEW', 'PENDING_OFFER', 'CANCELLED'].includes(status) || (status === 'RESERVED' && source === 'STOCK');
+// Up to these statuses a plain save may move a part to procurement.
+const OPEN_SOURCE_STATUS = ['CANCELLED', 'NEW', 'PENDING_OFFER', 'RFP_SENT', 'AWARDED'];
+const BUYING_STORED_FIELDS = ['supplierId', 'supplierName', 'receivedQty', 'receivedValueNet'];
+const sameValue = (a, b) => a === b || (a !== null && b !== null && typeof a === 'object' && typeof b === 'object' && JSON.stringify(a) === JSON.stringify(b));
+const holdsValue = (v) => v !== undefined && v !== null && v !== '';
+const namesSupplier = (c) => [c.supplierId, c.supplierName].some(v => (typeof v === 'string' && v.trim() !== '') || Number.isFinite(v));
+
+// Puts the field of the part back to the stored one (sp null or without the field: removes it). true when a sent value was lost.
+const keepStoredField = (p, sp, f) => {
+    const had = ownPF(p, f), sent = had ? p[f] : undefined;
+    if (sp && ownPF(sp, f)) {
+        if (had && sameValue(sent, sp[f])) return false;
+        p[f] = sp[f];
+        return !sameValue(sent, sp[f]);
+    }
+    if (!had) return false;
+    delete p[f];
+    return holdsValue(sent);
+};
+
+// A part paired with a stored one.
+const keepPairedPart = (p, sp) => {
+    let lost = false;
+    BUYING_STORED_FIELDS.forEach(f => { if (keepStoredField(p, sp, f)) lost = true; });
+    // The source comes first here because the status rule depends on the source the part ends with.
+    const changed = !sameValue(p.status, sp.status);
+    const statusWith = (source) => (changed && !isFreeStatus(p.status, source)) ? sp.status : p.status;
+    const toProcurement = canonStatus(p.source) === 'PROCUREMENT' && !sameValue(p.source, sp.source);
+    const sourceBack = toProcurement && !OPEN_SOURCE_STATUS.includes(statusWith(p.source)) && !(stockCopyHoldsPo(sp) && namesSupplier(sp));
+    if (sourceBack && keepStoredField(p, sp, 'source')) lost = true;
+    if (changed && !isFreeStatus(p.status, p.source) && keepStoredField(p, sp, 'status')) lost = true;
+    return lost;
+};
+
+// A part the request adds (or a copy): no supplier, and no status that only an action may set.
+const cleanAddedPart = (p) => {
+    let lost = false;
+    ['supplierId', 'supplierName'].forEach(f => { if (keepStoredField(p, null, f)) lost = true; });
+    if (holdsValue(p.status)) {
+        if (!isFreeStatus(p.status, p.source)) { p.status = 'NEW'; lost = true; }
+    } else if (p.source !== 'STOCK') p.status = 'NEW';
+    return lost;
+};
+
+// Changes newItems in place, never storedItems; returns how many parts lost something that was sent.
+export const buyingFieldsKeepStored = (storedItems, newItems) => {
+    if (!Array.isArray(newItems)) return 0;
+    const { sentLines, partOf, entries } = pairSentToStored(storedItems, newItems, [...EXEMPT_FLAG_FIELDS, ...PO_OWNED_FIELDS]);
+    let n = 0;
+    sentLines.forEach(({ x }) => entries(x.components).forEach(({ x: p }) => {
+        const sp = partOf.get(p);
+        if (sp ? keepPairedPart(p, sp) : cleanAddedPart(p)) n++;
+    }));
+    return n;
+};

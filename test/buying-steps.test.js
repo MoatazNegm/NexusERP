@@ -77,7 +77,7 @@ test('statusBeforeHold is ignored off hold, and without an order only the stored
 });
 
 test('every other status keeps buying possible as before', () => {
-    for (const from of STAGES.filter(s => !['LOGGED', 'TECHNICAL_REVIEW', 'NEGATIVE_MARGIN', 'IN_HOLD'].includes(s))) {
+    for (const from of STAGES.filter(s => !['LOGGED', 'TECHNICAL_REVIEW', 'NEGATIVE_MARGIN', 'IN_HOLD', 'REJECTED'].includes(s))) {
         allowed(from, {}, from);
         allowed(from, undefined, `${from} without order`);
     }

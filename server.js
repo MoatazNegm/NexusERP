@@ -48,8 +48,8 @@ import { registerCnpRoutes } from './shared/cnpRoutes.js'; // R47: CnP (Cost & P
 import { cnpOfEntry, cnpAccountList, normalizeCnpLines, cnpAutoOfRow, cnpAutoOfSupplierRecord, cnpAutoCopyOf, cnpValueAccountList, lockedKindsOf, kindOfValueId, DIMENSION_LABELS, correctedPartiesOf } from './shared/cnp.js'; // R47: reverse / correct carry the CnP; R48: automatic analysis tags
 import { poDueLE } from './shared/accountMoves.js'; // R47 A2: what a PO still owes (party entry order fill)
 import { statusForChecks, orderHoldNote, keepStatusBeforeHold } from './shared/orderHoldRules.js'; // t99b: a hold does not open what the status before it keeps shut
-import { saveRefusal, createRefusal, actionRefusal, sheetMayMove, keepOwnFields } from './shared/orderStatusRules.js';
-import { ORDER_CANCEL_ROLES, ROLLBACK_TO_LOGGED_DENIED, rollbackToLoggedStateRefusal, rollbackToLoggedPoRefusal, poPartsDropRefusal, dupPartLinkRefusal, poPartTermsRefusal, allocPartClientRefusal, isRealStockAllocation, allocPartActionRefusal, rfpAwardStateRefusal, issuedPoPartsOf, consumedPoPartsOf, consumedPoQtyHeld, idlessIssuedPoPairs, exemptFlagsKeepStored, EXEMPT_FLAG_FIELDS, poFieldsKeepStored, newPartsServerFields, newLinesServerCounts, droppedLineCountsLogText, LINE_PROGRESS_COUNTS, addedPartServerFields, receiptFieldsRefusal, receiveComponentRefusal, stockPartsStatusRefusal, stockPartPoStatusRefusal, lineReceiptRefusal, droppedFieldsLogText, reallyDroppedCount, PO_OWNED_FIELDS, stockCopyHoldsPo, stockDupFree, stockDupText, stockDupPartRefusal, stockPartBaseOf, stockIdCopies, primaryStockCopy, dupLineIdRefusal, pairLinesAndParts, ownStockDupPartRefusal } from './shared/orderPermissions.js';
+import { saveRefusal, createRefusal, actionRefusal, sheetMayMove, keepOwnFields, reviewEnded } from './shared/orderStatusRules.js';
+import { buyingFieldsKeepStored, ORDER_CANCEL_ROLES, ROLLBACK_TO_LOGGED_DENIED, rollbackToLoggedStateRefusal, rollbackToLoggedPoRefusal, poPartsDropRefusal, dupPartLinkRefusal, poPartTermsRefusal, allocPartClientRefusal, isRealStockAllocation, allocPartActionRefusal, rfpAwardStateRefusal, issuedPoPartsOf, consumedPoPartsOf, consumedPoQtyHeld, idlessIssuedPoPairs, exemptFlagsKeepStored, EXEMPT_FLAG_FIELDS, poFieldsKeepStored, newPartsServerFields, newLinesServerCounts, droppedLineCountsLogText, LINE_PROGRESS_COUNTS, addedPartServerFields, receiptFieldsRefusal, receiveComponentRefusal, stockPartsStatusRefusal, stockPartPoStatusRefusal, lineReceiptRefusal, droppedFieldsLogText, reallyDroppedCount, PO_OWNED_FIELDS, stockCopyHoldsPo, stockDupFree, stockDupText, stockDupPartRefusal, stockPartBaseOf, stockIdCopies, primaryStockCopy, dupLineIdRefusal, pairLinesAndParts, ownStockDupPartRefusal } from './shared/orderPermissions.js';
 import { recordRevMiddleware, staleRefusal } from './shared/orderRev.js'; // a save from an old copy of an order is refused
 import { mergeBackgroundChanges } from './shared/backgroundMerge.js';
 import { AI_PROVIDERS, CLAUDE_MODELS, CLAUDE_MODEL_IDS, DEFAULT_CLAUDE_MODEL, AI_MODEL_NAME_RE, MAX_AI_MODELS, normalizeModelList, effectiveOpenAiModels, isOpenRouterUrl, modelListInputError } from './shared/aiModels.js';
@@ -8542,6 +8542,8 @@ const updateInCollection = (col) => (req, res) => {
         const qr = lineQuantityRefusal(req.body.items, oldItem); // v1.0001318 (ERP-PUT-QTY0)
         if (qr) return res.status(400).json(qr);
         // ERP-OWNSTOCK-RAISE-RESERVE: a raised used-up own-stock part is taken from stock again and reserves the extra units
+        // Last of the field rules, so the refusals above judge the values as sent: a plain save writes no buying fields.
+        if (Array.isArray(req.body.items)) buyingFieldsKeepStored(oldItem.items, req.body.items);
         { const osRs = ownStockRaises(oldItem, Array.isArray(req.body.items) ? req.body.items : []); const osR = ownStockRaiseRefusal(db, oldItem, osRs); if (osR) return res.status(400).json(osR); applyOwnStockRaises(osRs); }
     }
 
@@ -16196,7 +16198,8 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
             case 'release-margin':
                 if (!isAdminUser(req) && !(req.roles || []).includes('management')) throw new Error("Only management can release a margin block");
                 if (order.status !== OrderStatus.NEGATIVE_MARGIN) throw new Error("Order does not have a margin block");
-                order.status = ((order.items || []).length > 0 && order.items.every(i => i.productionType === 'OUTSOURCING')) ? OrderStatus.RUNNING_OUTSOURCING_CONTRACT : OrderStatus.WAITING_SUPPLIERS; // Return to procurement flow (R30 19:24: outsourcing never WAITING_SUPPLIERS)
+                if (!reviewEnded(order)) order.status = OrderStatus.TECHNICAL_REVIEW; // review never ended: back to it, so it can still be finished and nothing is bought before
+                else order.status = ((order.items || []).length > 0 && order.items.every(i => i.productionType === 'OUTSOURCING')) ? OrderStatus.RUNNING_OUTSOURCING_CONTRACT : OrderStatus.WAITING_SUPPLIERS; // Return to procurement flow (R30 19:24: outsourcing never WAITING_SUPPLIERS)
                 {
                     const dbS = (db.settings && Array.isArray(db.settings) && db.settings.length > 0) ? db.settings[0] : (db.settings || {});
                     let mm = dbS.minimumMarginPct || 15;
