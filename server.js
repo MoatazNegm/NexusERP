@@ -13475,7 +13475,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
             throw new Error('Refused: receive-component is not possible on a cancelled (REJECTED) order; its supplier POs keep only what was delivered before the cancel.');
         }
         { const denied = actionRoleDenied(req, action); if (denied) { const g = ACTION_ROLE_GATES[action]; return res.status(403).json(g && g.msgAr && denied === g.msg ? { error: denied, errorAr: g.msgAr } : { error: denied }); } }
-        { const sr = actionRefusal(statusRuleActionWho(req, db), action, payload, order.status); if (sr) return statusRuleReply(res, sr); }
+        { const sr = actionRefusal(statusRuleActionWho(req, db), action, payload, order.status, order); if (sr) return statusRuleReply(res, sr); }
         // v1.0001338 (ERP-1338-LOCK, permissions): the actions that change an order's lines or parts obey the order lock of the order save
         // (an Order Management / Sales-only caller, order past Technical Review: 403, same text, before any data refusal); before, sales1
         // added, changed and removed parts and changed a line's quantity or type on a locked order (200). Other roles, the editable

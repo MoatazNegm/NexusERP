@@ -1,5 +1,5 @@
 // Order status changes per role on the plain save, the create and the order actions (t99).
-// The fixed words of this slice: stages, the canonical spelling of a stage, and the refusal texts.
+// The fixed words of the rules: statuses, the canonical spelling of a status, and the refusal texts.
 export const STAGES = [
     'LOGGED', 'TECHNICAL_REVIEW', 'NEGATIVE_MARGIN', 'IN_HOLD', 'REJECTED', 'WAITING_SUPPLIERS', 'WAITING_FACTORY', 'DELIVERY', 'MANUFACTURING', 'MANUFACTURING_COMPLETED',
     'UNDER_TEST', 'TRANSITION_TO_STOCK', 'IN_PRODUCT_HUB', 'ISSUE_INVOICE', 'INVOICED', 'HUB_RELEASED', 'DELIVERED', 'WAITING_GOVE', 'FULFILLED', 'RUNNING_OUTSOURCING_CONTRACT'
@@ -28,10 +28,10 @@ export const TEXT = {
     })
 };
 
-// Who may change the stage of a card, from which stage, on each way in. flow.js calls these five functions; TASK.md states
-// the rules. Pure functions: no store, no clock, no request object.
+// Who may change the status of an order, from which status, on each way in. server.js calls these five functions.
+// Pure functions: no store, no clock, no request object.
 
-// A stored stage that is missing or blank counts as LOGGED.
+// A stored status that is missing or blank counts as LOGGED.
 const storedStage = (from) => canonStage(from) ?? 'LOGGED';
 
 // May this user do what only the listed roles may? null = go on; else the 403 reply.
@@ -42,7 +42,7 @@ const roleRefusal = (who, allowed, text) => {
     return { status: 403, ...text };
 };
 
-// A plain save. who = { roles, noRole }, from = the stored stage, to = the stage in the request as sent (undefined: none sent).
+// A plain save. who = { roles, noRole }, from = the stored status, to = the status in the request as sent (undefined: none sent).
 // null = go on; else { status, error, errorAr }.
 export const saveRefusal = (who, from, to) => {
     const was = storedStage(from), next = canonStage(to);
@@ -51,7 +51,7 @@ export const saveRefusal = (who, from, to) => {
     return roleRefusal(who, [], TEXT.save(was, next));
 };
 
-// A create. to = the stage in the request as sent (undefined: none sent). null = go on; else { status, error, errorAr }.
+// A create. to = the status in the request as sent (undefined: none sent). null = go on; else { status, error, errorAr }.
 export const createRefusal = (who, to) => {
     const st = canonStage(to);
     if (!STAGES.includes(st) || st === 'LOGGED') return null;
@@ -79,9 +79,43 @@ const ROLE_RULES = {
     'set-production-type': LINE_RULE
 };
 
-// Actions limited by the stage of the card, for every role: is the action possible from this stage?
+// The statuses in which an order is being checked.
+const CHECK_STAGES = ['LOGGED', 'TECHNICAL_REVIEW', 'NEGATIVE_MARGIN'];
+// The words of the log entry that the end of a check writes.
+const ENDED_WORDS = 'Technical study finalized and pushed to Procurement';
+
+// Old or imported data: anything may stand where a list or an entry is expected.
+const isRecord = (x) => x !== null && typeof x === 'object' && !Array.isArray(x);
+const records = (x) => Array.isArray(x) ? x.filter(isRecord) : [];
+// A time as a number; NaN when it is not a readable time.
+const timeOf = (v) => typeof v === 'string' ? Date.parse(v) : NaN;
+
+// Is the check of the order open: never ended, or the order was back in a check status after the end?
+const checkOpen = (order) => {
+    if (!isRecord(order)) return false;
+    const logs = records(order.logs);
+    const lastEnded = logs.findLastIndex(e => e.message === ENDED_WORDS);
+    const lastCheck = logs.findLastIndex(e => CHECK_STAGES.includes(canonStage(e.status)));
+    // The order in the list decides, because two entries can carry the same time.
+    if (lastEnded >= 0) return lastCheck > lastEnded;
+    const endedAt = order.technicalReviewFinishedAt;
+    if (endedAt === undefined || endedAt === null || endedAt === '') return true;
+    // Ended, but the logs does not say where: compare the times. A time that cannot be read compares as false.
+    return lastCheck >= 0 && timeOf(logs[lastCheck].timestamp) > timeOf(endedAt);
+};
+
+// Does a part of the order still wait for the end of the check, so that the buyers do not see it yet?
+const partWaits = (order) => records(order.items).some(l => l.productionType !== 'OUTSOURCING' &&
+    records(l.components).some(p => p.source === 'PROCUREMENT' && p.status === 'NEW'));
+
+// Actions limited by the status of the order, for every role: is the action possible from this status?
 const STATE_RULES = {
-    'finalize-study': (from) => ['LOGGED', 'TECHNICAL_REVIEW', 'NEGATIVE_MARGIN'].includes(from),
+    // The server can move an order on before its check is ended, so for the later statuses the order is asked too.
+    'finalize-study': (from, payload, order) => {
+        if (CHECK_STAGES.includes(from)) return true;
+        if (['RUNNING_OUTSOURCING_CONTRACT', 'WAITING_SUPPLIERS', 'WAITING_FACTORY'].includes(from)) return checkOpen(order);
+        return from === 'IN_PRODUCT_HUB' && checkOpen(order) && partWaits(order);
+    },
     'start-production': (from) => ['WAITING_FACTORY', 'MANUFACTURING'].includes(from),
     'finish-production': (from) => ['MANUFACTURING', 'MANUFACTURING_COMPLETED'].includes(from),
     'receive-hub': (from) => ['MANUFACTURING_COMPLETED', 'IN_PRODUCT_HUB'].includes(from),
@@ -96,22 +130,22 @@ const allowedRoles = (rule, views) => [
     ...rule.screens.flatMap(s => Array.isArray(views?.[s]) ? views[s].filter(r => typeof r === 'string') : [])
 ];
 
-// A named action. who = { roles, noRole, views }, payload = the action's payload as sent, from = the stored stage.
-// null = go on; else { status, error, errorAr }.
-export const actionRefusal = (who, action, payload, from) => {
+// A named action. who = { roles, noRole, views }, payload = the action's payload as sent, from = the stored status.
+// order = the stored order; other callers may leave it out. null = go on; else { status, error, errorAr }.
+export const actionRefusal = (who, action, payload, from, order) => {
     if (Object.hasOwn(ROLE_RULES, action)) {
         const r = roleRefusal(who, allowedRoles(ROLE_RULES[action], who.views), TEXT.role(action));
         if (r) return r;
     }
     const was = storedStage(from);
-    if (Object.hasOwn(STATE_RULES, action) && !STATE_RULES[action](was, payload)) return { status: 400, ...TEXT.state(action, was) };
+    if (Object.hasOwn(STATE_RULES, action) && !STATE_RULES[action](was, payload, order)) return { status: 400, ...TEXT.state(action, was) };
     return null;
 };
 
-// The automatic move to RUNNING_OUTSOURCING_CONTRACT after a sheet was filed: may it leave this stage?
+// The automatic move to RUNNING_OUTSOURCING_CONTRACT after a sheet was filed: may it leave this status?
 export const sheetMayMove = (from) => !['IN_HOLD', 'REJECTED', 'FULFILLED'].includes(storedStage(from));
 
-// The two fields only the server writes. stored = the stored card (null on a create), next = the card about to be stored.
+// The two fields only the server writes. stored = the stored order (null on a create), next = the order about to be stored.
 // Changes and returns next.
 export const keepOwnFields = (stored, next) => {
     for (const field of ['statusBeforeHold', 'marginReleasedSig']) {
