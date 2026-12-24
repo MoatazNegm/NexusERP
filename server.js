@@ -16924,6 +16924,8 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
 
                 let deliveryDetails = [];
                 const deliveredRecItems = [];
+                // TR11: units this action took from each stock row through parts that reserve on it
+                const takenReserved = new Map();
                 for (const dItem of payload.items) {
                     // ERP-1331-DELIVERY-QTY-TEXT: a numeric text quantity (accepted by the check above) is stored as a number
                     if (typeof dItem.qty === 'string') dItem.qty = Number(dItem.qty);
@@ -16941,18 +16943,67 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                         }
 
                         oItem.deliveredQty = delivered + dItem.qty;
-                        // TR11: goods delivered from warehouse stock leave the warehouse (on hand and reserved fall)
+                        // TR11: goods delivered from warehouse stock leave the warehouse; no row goes below zero and no
+                        // unit reserved for something else is taken
                         if (oItem.productionType === 'TRADING' && !isStockOrder(order)) {
-                            let leftToTake = dItem.qty;
-                            (oItem.components || []).forEach(sc => {
-                                if ((sc.source !== 'STOCK' && !sc.viaWarehouse) || !sc.inventoryItemId || leftToTake <= 0) return;
-                                const take = Math.min(leftToTake, (sc.quantity || 0) - (sc.consumedQty || 0));
-                                if (take <= 0) return;
-                                const invS = (db.inventory || []).find(x => x.id === sc.inventoryItemId);
-                                if (invS) takeForDelivery(invS, sc, take);
-                                sc.consumedQty = (sc.consumedQty || 0) + take;
-                                leftToTake -= take;
-                            });
+                            const L = getItemEffectiveQty(oItem);
+                            const all = (Array.isArray(oItem.components) ? oItem.components : []).filter(isPartObject);
+                            const num = (v) => Number(v) || 0;
+                            const belongs = (sc) => sc.status !== 'CANCELLED' &&
+                                (sc.source === 'STOCK' || !(sc.forStock || sc.status === 'ORDERED_FOR_STOCK' || sc.status === 'STOCKED'));
+                            const unmarked = (sc) => belongs(sc) && sc.source !== 'STOCK' && sc.source !== 'CONSUMED' &&
+                                !sc.viaWarehouse && num(sc.receivedQty) > 0;
+                            const holdsStock = (sc) => !!sc.inventoryItemId && (sc.source === 'STOCK' || !!sc.viaWarehouse || unmarked(sc));
+                            const unitsLeft = (sc) => {
+                                const received = sc.source !== 'STOCK' && sc.receivedQty !== undefined && sc.receivedQty !== null;
+                                return (received ? Math.min(num(sc.quantity), num(sc.receivedQty)) : num(sc.quantity)) - num(sc.consumedQty);
+                            };
+                            // takes at most `most` units from the part, as far as its stock row can give; returns the units taken
+                            const takeFrom = (sc, most) => {
+                                const row = (db.inventory || []).find(x => x.id === sc.inventoryItemId);
+                                const reserves = compReservedQty(order, sc) !== null;
+                                let n = most;
+                                if (row) {
+                                    const onHand = Math.max(0, num(row.quantityInStock ?? row.quantity));
+                                    const stillReserved = Math.max(0, num(row.quantityReserved) - (takenReserved.get(row.id) || 0));
+                                    n = Math.min(n, reserves ? onHand : Math.max(0, onHand - stillReserved));
+                                }
+                                if (!(n > 0)) return 0;
+                                if (row) {
+                                    takeForDelivery(row, sc, n);
+                                    if (reserves) takenReserved.set(row.id, (takenReserved.get(row.id) || 0) + n);
+                                }
+                                sc.consumedQty = num(sc.consumedQty) + n;
+                                return n;
+                            };
+                            // takes `count` units from the listed parts, one after the other
+                            const takeInOrder = (list, count, limitOf) => {
+                                let left = count;
+                                list.forEach(sc => {
+                                    if (holdsStock(sc) && left > 0) left -= takeFrom(sc, Math.min(left, limitOf(sc)));
+                                });
+                            };
+                            const own = all.filter(belongs);
+                            if (own.length < 2 || own.reduce((t, sc) => t + num(sc.quantity), 0) <= L) {
+                                takeInOrder(all, dItem.qty, sc => unmarked(sc) ? unitsLeft(sc) : num(sc.quantity) - num(sc.consumedQty));
+                            } else {
+                                // parts of the same item, or of the same number and description, are one need
+                                const twins = (a, b) => (!!a.inventoryItemId && a.inventoryItemId === b.inventoryItemId) ||
+                                    (!!a.componentNumber && a.componentNumber === b.componentNumber && a.description === b.description);
+                                let needs = [];
+                                own.forEach(sc => {
+                                    const joined = needs.filter(need => need.some(other => twins(sc, other)));
+                                    needs = needs.filter(need => !joined.includes(need));
+                                    needs.push([...joined.flat(), sc]);
+                                });
+                                needs.forEach(need => {
+                                    const listed = own.filter(sc => need.includes(sc));
+                                    const N = listed.reduce((t, sc) => t + num(sc.quantity), 0);
+                                    const count = oItem.deliveredQty >= L ? Infinity
+                                        : Math.round(N * oItem.deliveredQty / L) - Math.round(N * delivered / L);
+                                    takeInOrder(listed, count, unitsLeft);
+                                });
+                            }
                         }
                         deliveryDetails.push(`${dItem.qty} ${oItem.unit} of ${oItem.description}`);
                     }
