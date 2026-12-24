@@ -8,7 +8,7 @@ V = ('Version: v1.0001365 or later (t100, stock per supplier). Every unit of sto
      'data file. After every step the lots of each record add up to its stock and reserved figures.')
 DATA = ('suppliers Alpha (s1) and Delta Co. (s2); stock OLD-A 20 without lots, TWO-B 10 (Alpha 6, Delta Co. 4; 8 reserved), NEG-C -3, DEL-D 2 '
         '(Alpha), USE-E 5 (Delta Co.), LATE-F 6 (Alpha, 3 reserved); orders oMake (8 of TWO-B from stock), oBuy (10 of OLD-A on PO-1 of Delta Co.), oShip (5 of DEL-D on the '
-        'way to the customer), oUsed (4 received from Alpha, all used, no PO on the part), oRoot (blanket contract, 3 of LATE-F from stock) with its call-off oCall; users adm1, inv1 inventory, fac1 factory, sales1, fin1')
+        'way to the customer), oUsed (4 received from Alpha, all used, no PO on the part), oRoot (blanket contract, 3 of LATE-F from stock), oBase (blanket contract, customer reference REF-oBase) with its call-off oCall; users adm1, inv1 inventory, fac1 factory, sales1, fin1')
 NO = 'with an English and an Arabic text; the inventory is unchanged.'
 OB = '/api/v1/inventory/opening-balance'
 D = {
@@ -33,8 +33,8 @@ D = {
  'FB5724': ('As adm1 confirm the delivery of 5 of oShip (2 in stock).', '200; DEL-D -3 without lots; the part says Alpha 2.'),
  'FB5725': ('As adm1 hard-delete oUsed.', '200; USE-E 5, all Delta Co.'),
  'FB5726': ('As adm1 open oMake; as fac1 consume 1 more of TWO-B; as adm1 save the copy opened before; then save the order as the consume action returned it.', '409, stock and orders unchanged; then 200: TWO-B 6 (Alpha 2, Delta Co. 4), the part says Alpha 4.'),
- 'FB5727': ('Save oMake with status MANUFACTURING_COMPLETED (this uses up the rest of its stock) and line quantity 0: as sales1 with an old recordRev; as adm1 with an old one; as adm1 with the right one. Then as adm1 with the right quantity.', '403, 409, 400, stock and orders unchanged each time; then 200: TWO-B 2 (Delta Co.), the part says Alpha 6, Delta Co. 2.'),
- 'FB5728': ('As adm1 save oRoot with status MANUFACTURING_COMPLETED and another internal order number (oCall is linked by the old one); then without the new number.', '400, stock and orders unchanged; then 200: LATE-F 3 (Alpha).'),
+ 'FB5727': ('Save oMake with status MANUFACTURING_COMPLETED (this uses up the rest of its stock) and line quantity 0: as sales1 with an old recordRev; as adm1 with an old one; as adm1 with the right one. Then as adm1 with the right quantity.', '403, 409, 400, stock and orders unchanged each time; then 200: the 4 reserved units of Delta Co. leave first; TWO-B 2 (Alpha), the part says Alpha 4, Delta Co. 4.'),
+ 'FB5728': ('As adm1 save oRoot with status MANUFACTURING_COMPLETED and internal order number REF-oBase (oCall would then belong to oRoot); then without the new number.', '400 (would move call-off), stock and orders unchanged; then 200: LATE-F 3 (Alpha).'),
  'FB5730': ('As adm1 POST an order and then a line, both with made-up supplierLots and takenSupplierLots.', 'Both stored without these fields.'),
  'FB5731': ('As adm1 PUT the line lUsed and update-component of cUsed with false takenSupplierLots.', 'The part still says Alpha 4.'),
  'FB5740': ('As inv1 adjust USE-E +1 for s1. Then the server is stopped and started again on the same data.', 'OLD-A is byte for byte as before; USE-E Alpha 1, Delta Co. 5.'),

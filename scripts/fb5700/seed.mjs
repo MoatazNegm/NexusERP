@@ -29,7 +29,8 @@ const orders = [
   order('oShip', 'TRANSIT_TO_HUB', [line('lShip', 5, 'TRADING', [part('cShip', 'DEL-D', 5, 'STOCK', 'RESERVED', { inventoryItemId: 'iDel' })], { manufacturedQty: 5, hubReceivedQty: 5, approvedForDispatchQty: 5, dispatchedQty: 5, shippedQty: 5 })], { status: 'IN_TRANSIT' }),
   order('oUsed', 'MANUFACTURING', [line('lUsed', 2, 'MANUFACTURING', [part('cUsed', 'USE-E', 4, 'CONSUMED', 'CONSUMED', { supplierId: 's1', supplierName: 'Alpha', inventoryItemId: 'iUsed', receivedQty: 4, consumedQty: 4, takenSupplierLots: [{ supplierId: 's1', supplierName: 'Alpha', quantity: 4 }] })])]),
   order('oRoot', 'MANUFACTURING', [line('lRoot', 3, 'MANUFACTURING', [part('cRoot', 'LATE-F', 3, 'STOCK', 'RESERVED', { inventoryItemId: 'iLate' })])], { blanketOrder: true }),
-  order('oCall', 'LOGGED', [line('lCall', 1, 'TRADING', [])], { blanketContractId: 'ORD-oRoot' }),
+  order('oBase', 'LOGGED', [line('lBase', 5, 'TRADING', [])], { blanketOrder: true }),
+  order('oCall', 'LOGGED', [line('lCall', 1, 'TRADING', [])], { blanketContractId: 'REF-oBase' }),
 ];
 const db = {
   settings: [settings], users, userGroups: [], modules: [{ id: 'system_modules', orderManagement: true, procurement: true, crm: true, inventory: true, technicalReview: true, suppliers: true, shipping: true, reception: true, finance: true, factory: true, govEInvoice: true }],
