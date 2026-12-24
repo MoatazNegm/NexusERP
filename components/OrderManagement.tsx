@@ -4,7 +4,6 @@ import { isInternalStockOrder } from '../shared/orderMoney';
 import { statusForChecks, orderHoldNote } from '../shared/orderHoldRules';
 import { orderCustomerKey, orderRefKey, duplicateOrderOf, CUSTOMER_REQUIRED, orderCustomerMissing } from '../shared/orderInput';
 import { dataService } from '../services/dataService';
-import { useLanguage } from '../contexts/LanguageContext';
 import { CustomerOrderItem, OrderStatus, Customer, AppConfig, CustomerOrder, User, Currency, DEFAULT_CURRENCY, SUPPORTED_CURRENCIES } from '../types';
 import { GoogleGenAI } from "@google/genai";
 import { getDocument, GlobalWorkerOptions } from 'pdfjs-dist';
@@ -223,7 +222,6 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
   const [editingOrderId, setEditingOrderId] = useState<string | null>(null);
   // Revision of the order as loaded into the edit form; a later reload of the list does not change it.
   const [loadedRecordRev, setLoadedRecordRev] = useState<string | undefined>(undefined);
-  const { language } = useLanguage();
   const [isScanning, setIsScanning] = useState(false);
   const [isNewCustomerCreated, setIsNewCustomerCreated] = useState(false);
   const [externalSubmissionFile, setExternalSubmissionFile] = useState<File | null>(null);
@@ -1617,7 +1615,7 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
     } catch (err: any) {
       // Saved from an old copy: the form stays as typed; only the list is reloaded, so opening the order again gives the current copy.
       if (err && err.code === 'STALE_COPY') {
-        setMessage({ type: 'error', text: String((language === 'ar' && err.errorAr) || err.message) });
+        setMessage({ type: 'error', text: [err.message, err.errorAr].filter(Boolean).join(' ') });
         await fetchData();
         return;
       }

@@ -1,7 +1,7 @@
 [
   {
     "step_number": "1",
-    "description": "[FB5600 section A: A saves price 110, B saves the old copy with quantity 12: refused (409), 10 x 110 stays] Version: v1.0001362 or later (critical fix ERP-ORDER-STALE-SAVE). Before, a save made from an old copy of an order was accepted and silently reverted what another user had saved in between. Now every order reply carries recordRev (computed from the stored order, never stored); a save that sends the recordRev of an old copy is refused and changes nothing. Private test copy only, made-up data (runner seed.mjs), Turso / Dropbox / mail off, no outside network, identity gate ON: every user signs in with POST /api/v1/login and sends only the session cookie. Stored values are read back from the copy's data file. Seed: made-up users adm1 admin, sales1 sales, om1 order_management, fin1 finance, shp1 shipment; orders of Alpha Trading, status LOGGED, one line 10 x 100.00: oprice, oagain, ohead, owhole, orev, oadd, ochg, odel, odrop, oback, oplain, ohold, orace, okey, oboot; olocked WAITING_SUPPLIERS; oold1 and oold2 old records with few fields. Open oprice (GET /api/v1/orders/<id>) as sales1 (A) and as adm1 (B). A saves (PUT /api/v1/orders/<id>, whole form with the recordRev of the copy) price 110; B saves the old copy with quantity 12.",
+    "description": "[FB5600 section A: A saves price 110, B saves the old copy with quantity 12: refused (409), 10 x 110 stays] Version: v1.0001362 or later (critical fix ERP-ORDER-STALE-SAVE). Before, a save made from an old copy of an order was accepted and silently reverted what another user had saved in between. Now every order reply carries recordRev (computed from the stored order, never stored); a save that sends the recordRev of an old copy is refused and changes nothing. Private test copy only, made-up data (runner seed.mjs), Turso / Dropbox / mail off, no outside network, identity gate ON: every user signs in with POST /api/v1/login and sends only the session cookie. Stored values are read back from the copy's data file. Since v1.0001366 a request without a body gets the clean 403, 404 or 400 of the route again (it was 500), and the order screen shows the refusal in English, then Arabic (section U: Chromium, identity gate off in its copy, a built dist/ needed). Seed: made-up users adm1 admin, sales1 sales, om1 order_management, fin1 finance, shp1 shipment; orders of Alpha Trading, status LOGGED, one line 10 x 100.00: oprice, oagain, ohead, owhole, orev, oadd, ochg, odel, odrop, oback, oplain, ohold, orace, okey, oboot; olocked WAITING_SUPPLIERS; oroot a closed blanket contract (customer reference REF-root) with its call-off ocall; oen and oar for the screens; oold1 and oold2 old records with few fields. Open oprice (GET /api/v1/orders/<id>) as sales1 (A) and as adm1 (B). A saves (PUT /api/v1/orders/<id>, whole form with the recordRev of the copy) price 110; B saves the old copy with quantity 12.",
     "success_symptom": "A 200. B 409 with code STALE_COPY, an English and an Arabic text (\"open the order again\"); every stored order is byte for byte as before. Stored 10 x 110. Before: 200 and 12 x 100.",
     "points": 1,
     "record": "status"
@@ -185,6 +185,48 @@
     "step_number": "27",
     "description": "[FB5645 section E: after the restart: a current copy opened before the restart is saved: 12 x 110]  As sales1 save the current copy from before the restart, quantity 12.",
     "success_symptom": "200; stored 12 x 110.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "28",
+    "description": "[FB5650 section F: the general save without a body: a missing order or customer is 404]  As adm1, no request body: PUT /api/v1/orders/<id> and PUT /api/v1/customers/<id> with an id that does not exist.",
+    "success_symptom": "404 each, not found; nothing stored. Before: 500 for the order.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "29",
+    "description": "[FB5651 section F: add a line without a body: a missing order is 404, a call-off of a closed contract 400]  As adm1, no request body: POST /api/v1/orders/<id>/items on an order that does not exist, then on ocall.",
+    "success_symptom": "404, then 400 (call-off of a closed blanket contract); nothing stored. Before: 404, then 500.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "30",
+    "description": "[FB5652 section F: change a line without a body: a missing order or line is 404, a call-off of a closed contract 400]  As adm1, no request body: PUT /api/v1/orders/<id>/items/<line> on an order that does not exist, on a line of oplain that does not exist, and on ocall.",
+    "success_symptom": "404, 404, 400 (call-off of a closed blanket contract); nothing stored. Before: 404, 500, 500.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "31",
+    "description": "[FB5653 section F: without a body the 403 of the order lock and of the role still come first]  No request body: as sales1 add and change a line of olocked, as shp1 add a line to ocall.",
+    "success_symptom": "403 each (the order lock, the role); nothing stored.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "32",
+    "description": "[FB5660 section U: saved language en: an old copy saved on the order screen is refused in English, then Arabic; the form stays as typed]  Saved language English. As adm1 open Order Management, Logged, Resume Record of oen; sales1 saves {notes} by PUT /api/v1/orders/<id>; adm1 types a project name and saves.",
+    "success_symptom": "The answer is 409. The message shows the English text, then the Arabic one. The form keeps the typed name; the stored order keeps the note of sales1 and has no project name.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "33",
+    "description": "[FB5661 section U: saved language ar: an old copy saved on the order screen is refused in English, then Arabic; the form stays as typed]  The same with saved language Arabic, on oar.",
+    "success_symptom": "As FB5660. Before: the Arabic text only.",
     "points": 1,
     "record": "status"
   }

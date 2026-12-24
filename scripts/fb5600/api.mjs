@@ -1,5 +1,5 @@
 // FB5600 checks (critical t98: ERP-ORDER-STALE-SAVE: a save made from an old copy of an order silently reverted another user's change),
-// identity gate ON. Env: BASE, DBFILE, SECTION (A..E), PHASE (1 or 2; section E only). Made-up users and data only (seed.mjs).
+// identity gate ON. Env: BASE, DBFILE, SECTION (A..F), PHASE (1 or 2; section E only). Made-up users and data only (seed.mjs).
 // Prints one 'PASS FBnnnn title' or 'FAIL FBnnnn title: why' line per check; detail lines start with '  '.
 import fs from 'node:fs';
 const BASE = process.env.BASE, DBF = process.env.DBFILE, SEC = process.env.SECTION || 'A', PHASE = process.env.PHASE || '1';
@@ -117,4 +117,20 @@ if (SEC === 'E' && PHASE === '2') {
   await check('FB5643', 'after the restart: the order has the same recordRev as before', async ok => { const o = await open('adm1', 'boot'); ok(fresh.recordRev && o.recordRev === fresh.recordRev, 'recordRev changed'); });
   await check('FB5644', 'after the restart: the copy opened before the change is still refused (409)', ok => stale(ok, 'B', () => put('adm1', 'boot', form(old, { quantity: 12 }))));
   await check('FB5645', 'after the restart: a current copy opened before the restart is saved: 12 x 110', async ok => { fine(ok, 'A', await put('sales1', 'boot', form(fresh, { quantity: 12 }))); ok(l0('boot').quantity === 12 && l0('boot').pricePerUnit === 110, 'stored line'); noMark(ok); });
+}
+if (SEC === 'F') {
+  // a request without a body: the clean refusal of each route, never a 500; the stored orders stay byte for byte as before
+  const bare = async (ok, what, who, method, path, code, text) => {
+    const b = JSON.stringify(db().orders), r = await call(who, method, path); ok(r.s === code, `${what}: http ${r.s}`);
+    ok(r.j && text.test(r.j.error || ''), `${what}: text ${r.j && r.j.error}`); ok(JSON.stringify(db().orders) === b, `${what}: stored orders changed`); };
+  await check('FB5650', 'the general save without a body: a missing order or customer is 404', async ok => {
+    await bare(ok, 'order', 'adm1', 'PUT', U('none'), 404, /not found/i); await bare(ok, 'customer', 'adm1', 'PUT', '/api/v1/customers/none', 404, /not found/i); });
+  await check('FB5651', 'add a line without a body: a missing order is 404, a call-off of a closed contract 400', async ok => {
+    await bare(ok, 'missing order', 'adm1', 'POST', U('none') + '/items', 404, /Order not found/); await bare(ok, 'call-off', 'adm1', 'POST', U('call') + '/items', 400, /closed blanket contract/); });
+  await check('FB5652', 'change a line without a body: a missing order or line is 404, a call-off of a closed contract 400', async ok => {
+    await bare(ok, 'missing order', 'adm1', 'PUT', U('none') + '/items/iplain', 404, /Order not found/); await bare(ok, 'missing line', 'adm1', 'PUT', U('plain') + '/items/none', 404, /Order item not found/);
+    await bare(ok, 'call-off', 'adm1', 'PUT', U('call') + '/items/icall', 400, /closed blanket contract/); });
+  await check('FB5653', 'without a body the 403 of the order lock and of the role still come first', async ok => {
+    await bare(ok, 'lock, add', 'sales1', 'POST', U('locked') + '/items', 403, /./); await bare(ok, 'lock, change', 'sales1', 'PUT', U('locked') + '/items/none', 403, /./);
+    await bare(ok, 'role, add', 'shp1', 'POST', U('call') + '/items', 403, /./); });
 }

@@ -5,9 +5,11 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 V = ('Version: v1.0001362 or later (critical fix ERP-ORDER-STALE-SAVE). Before, a save made from an old copy of an order was accepted and silently reverted what '
      'another user had saved in between. Now every order reply carries recordRev (computed from the stored order, never stored); a save that sends the recordRev of '
      'an old copy is refused and changes nothing. Private test copy only, made-up data (runner seed.mjs), Turso / Dropbox / mail off, no outside network, identity '
-     'gate ON: every user signs in with POST /api/v1/login and sends only the session cookie. Stored values are read back from the copy\'s data file.')
+     'gate ON: every user signs in with POST /api/v1/login and sends only the session cookie. Stored values are read back from the copy\'s data file. '
+     'Since v1.0001366 a request without a body gets the clean 403, 404 or 400 of the route again (it was 500), and the order screen shows the refusal in English, then Arabic (section U: Chromium, '
+     'identity gate off in its copy, a built dist/ needed).')
 DATA = ('made-up users adm1 admin, sales1 sales, om1 order_management, fin1 finance, shp1 shipment; orders of Alpha Trading, status LOGGED, one line 10 x 100.00: oprice, '
-        'oagain, ohead, owhole, orev, oadd, ochg, odel, odrop, oback, oplain, ohold, orace, okey, oboot; olocked WAITING_SUPPLIERS; oold1 and oold2 old records with few fields')
+        'oagain, ohead, owhole, orev, oadd, ochg, odel, odrop, oback, oplain, ohold, orace, okey, oboot; olocked WAITING_SUPPLIERS; oroot a closed blanket contract (customer reference REF-root) with its call-off ocall; oen and oar for the screens; oold1 and oold2 old records with few fields')
 R = '409 with code STALE_COPY, an English and an Arabic text ("open the order again"); every stored order is byte for byte as before.'
 O, P, L = 'GET /api/v1/orders/<id>', 'PUT /api/v1/orders/<id>', '/api/v1/orders/<id>/items'
 TWO = 'Open the order as adm1 (B); as sales1 (A) save price 110; '
@@ -39,9 +41,17 @@ D = {
  'FB5643': ('Open oboot as adm1.', 'The same recordRev as in the reply of the save before the restart.'),
  'FB5644': ('As adm1 save the copy opened before the change, quantity 12.', R),
  'FB5645': ('As sales1 save the current copy from before the restart, quantity 12.', '200; stored 12 x 110.'),
+ 'FB5650': ('As adm1, no request body: ' + P + ' and PUT /api/v1/customers/<id> with an id that does not exist.', '404 each, not found; nothing stored. Before: 500 for the order.'),
+ 'FB5651': ('As adm1, no request body: POST ' + L + ' on an order that does not exist, then on ocall.', '404, then 400 (call-off of a closed blanket contract); nothing stored. Before: 404, then 500.'),
+ 'FB5652': ('As adm1, no request body: PUT ' + L + '/<line> on an order that does not exist, on a line of oplain that does not exist, and on ocall.', '404, 404, 400 (call-off of a closed blanket contract); nothing stored. Before: 404, 500, 500.'),
+ 'FB5653': ('No request body: as sales1 add and change a line of olocked, as shp1 add a line to ocall.', '403 each (the order lock, the role); nothing stored.'),
+ 'FB5660': ('Saved language English. As adm1 open Order Management, Logged, Resume Record of oen; sales1 saves {notes} by ' + P + '; adm1 types a project name and saves.', 'The answer is 409. The message shows the English text, then the Arabic one. The form keeps the typed name; the stored order keeps the note of sales1 and has no project name.'),
+ 'FB5661': ('The same with saved language Arabic, on oar.', 'As FB5660. Before: the Arabic text only.'),
 }
-SEC = {'0': 'A', '1': 'B', '2': 'C', '3': 'D', '4': 'E'}
+SEC = {'0': 'A', '1': 'B', '2': 'C', '3': 'D', '4': 'E', '5': 'F', '6': 'U'}
 T = re.findall(r"check\('(FB56\d\d)', '((?:[^'\\]|\\.)*)'", open(os.path.join(HERE, 'api.mjs'), encoding='utf-8').read())
+LG = {'FB5660': 'en', 'FB5661': 'ar'}
+T += [(i, 'saved language %s: an old copy saved on the order screen is refused in English, then Arabic; the form stays as typed' % LG[i]) for i in sorted(LG)]
 assert [i for i, _ in T] == sorted(D), 'the steps of api.mjs and of this sheet differ'
 S = [(i, 'section ' + SEC[i[4]], t.replace("\\'", "'"), D[i][0], D[i][1]) for i, t in T]
 out = sys.argv[1]
@@ -49,8 +59,8 @@ wr = lambda n, s: open(os.path.join(out, n), 'w', encoding='utf-8', newline='\n'
 wr('FB5600.json', json.dumps([{'step_number': str(n + 1), 'description': '[%s %s: %s] %s %s' % (i, sec, t, V + ' Seed: ' + DATA + '.' if n == 0 else '', d), 'success_symptom': sym, 'points': 1, 'record': 'status'} for n, (i, sec, t, d, sym) in enumerate(S)], ensure_ascii=False, indent=2))
 md = ['# NexusERP-AI FB5600 Critical t98: a save made from an old copy of an order is refused', '',
       '- **Area / version / common data:** ' + V, '- **Seed:** ' + DATA + '.',
-      '- **Ids:** FB5600-FB5605, FB5610-FB5615, FB5620-FB5623, FB5630-FB5634, FB5640-FB5645 (%d steps, one grouped sheet, 5 sections); each section runs on its own fresh private server and is judged on its own.' % len(S),
-      '- **Runner:** scripts/fb5600/run.sh <app tree> <out dir> [A..E|all] (summary only; full detail in <out dir>/full-<section>.log). Expect %d of %d.' % (len(S), len(S)), '']
+      '- **Ids:** FB5600-FB5605, FB5610-FB5615, FB5620-FB5623, FB5630-FB5634, FB5640-FB5645, FB5650-FB5653, FB5660-FB5661 (%d steps, one grouped sheet, 7 sections); each section runs on its own fresh private server and is judged on its own.' % len(S),
+      '- **Runner:** scripts/fb5600/run.sh <app tree> <out dir> [A..F|U|all] (summary only; full detail in <out dir>/full-<section>.log). Expect %d of %d.' % (len(S), len(S)), '']
 for n, (i, sec, t, d, sym) in enumerate(S):
     md += ['## Step %d (%s, %s: %s)' % (n + 1, i, sec, t), '', '**Description:** ' + d, '', '**Success symptom:** ' + sym, '']
 wr('FB5600.md', '\n'.join(md)); print(len(S), 'steps')

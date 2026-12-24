@@ -3212,7 +3212,7 @@ User request 2026-12-17: the inventory / stock keeper enters the parts he alread
   - The revision covers the whole record, logs and flags included: any change to the order after it was opened makes the copy old.
 - **Sheet FB5600** (`test-sheets/FB5600.md/.json`, ids FB5600-FB5645, 27 steps, 5 sections A6 B6 C4 D5 E6), runner `scripts/fb5600/run.sh <tree> <out dir> [sections|all]` (own private server, sign-in ON). Base 2ceaae9: 4 of 27; fix: 27 of 27.
 - **Runner change:** `scripts/fb3710` (apiS.mjs FB4075, apiT.mjs FB4097) compares orders of a GET reply with the stored fixture; it now leaves out `recordRev` next to `isOverdue` (both computed when sent, not stored). The sheet text is unchanged.
-- **Open, separate task (not critical):**
+- **Open then, both fixed in release 1366:**
   - A `PUT` of an order or a line, or an added line, with no body at all answers 500 in three cases that were 400 / 404 before (`req.body.recordRev` is read without a body); nothing is stored.
   - `OrderManagement` is shown without a `LanguageProvider`, so the refusal appears in Arabic unless the browser holds a saved English setting.
 
@@ -3259,3 +3259,10 @@ User request 2026-12-17: the inventory / stock keeper enters the parts he alread
 - **With t98, t99 and t99b (releases 1362 to 1364):** an order save answers 403, 409, 400 before anything is stored, so a refused save leaves the stock and its lots as they were (FB5727, FB5728). `recordRev` covers `takenSupplierLots`: an order opened before a use of its stock is an old copy, and the reply of the action carries the new `recordRev` (FB5726).
 - **Value of a stock row** = quantity rounded to 3 decimals x cost, in the rows, cards, totals and the search.
 - **Sheet FB5700** (`test-sheets/FB5700.md/.json`, ids FB5700-FB5755, 33 steps, 6 sections; section U is the screens in Chromium), runner `scripts/fb5700/run.sh <tree> <out dir> [sections|all]`. Helper tests: `test/*.test.mjs` (node 24). FB5200 and FB5400 now send a supplier with the stock they add (the new rule), and FB5204 expects the supplier in the log text.
+
+## Release 1366 (v1.0001366: four small faults around the old-copy refusal; rest of task t98, on v1.0001365)
+
+- **Requests without a body (`server.js`):** the general save, add a line and change a line read `recordRev` with `req.body?.`. A missing order or line is 404 and a call-off of a closed contract 400 again (they were 500 since release 1362). With a body nothing changes: `recordRev` is compared, taken out and never stored, and only orders handle it in the general save. The order of the refusals stays 403, 409, 400.
+- **Order screen (`components/OrderManagement.tsx`):** the refusal of an old copy shows the English text, then the Arabic one, whatever language is saved in the browser. The screen no longer uses `useLanguage`.
+- **Not changed:** a request without a body on an order that exists (or a line that exists) still answers 500, as before release 1362; nothing is stored.
+- **Sheet FB5600** has 6 new steps (33 in 7 sections): F (FB5650-FB5653) requests without a body, U (FB5660-FB5661) the message on the order screen in Chromium. Section U needs a built `dist/`.
