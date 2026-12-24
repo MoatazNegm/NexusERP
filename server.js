@@ -14262,7 +14262,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 ucsItem.costSheetCellColors = payload.costSheetCellColors || undefined;
 
                 // An order past the outsourcing contract stage is never moved backwards, nor are its started parts.
-                const ucsLaterOrder = ['WAITING_FACTORY', 'DELIVERY', 'MANUFACTURING', 'MANUFACTURING_COMPLETED', 'UNDER_TEST', 'TRANSITION_TO_STOCK', 'IN_PRODUCT_HUB', 'ISSUE_INVOICE', 'INVOICED', 'HUB_RELEASED', 'DELIVERED', 'WAITING_GOVE', 'FULFILLED'].includes(order.status);
+                const ucsLaterOrder = ['WAITING_FACTORY', 'DELIVERY', 'MANUFACTURING', 'MANUFACTURING_COMPLETED', 'UNDER_TEST', 'TRANSITION_TO_STOCK', 'IN_PRODUCT_HUB', 'ISSUE_INVOICE', 'INVOICED', 'HUB_RELEASED', 'DELIVERED', 'WAITING_GOVE', 'FULFILLED'].includes(statusForChecks(order)); // t99b: on hold, the status before the hold
                 const ucsNotStarted = ['NEW', 'PENDING_OFFER', 'RFP_SENT', 'AWARDED', 'ORDERED', 'WAITING_CONTRACT_START'];
 
                 // Sync to components of this item

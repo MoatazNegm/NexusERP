@@ -209,7 +209,7 @@ if (variantArg === 'k' || variantArg === 'l' || variantArg === 'm' || variantArg
 //     (inW). ORD-<k>1: Gamma Co, WAITING_SUPPLIERS, TRADING line i<k>1 'line <k>1' 2 x 500 (orderNumber SKU-<k>1) with own-stock part
 //     <k>1_stk 2 RESERVED; ORD-<k>2: MANUFACTURING, line i<k>2 1 x 500 with own-stock part <k>2_stk 1 RESERVED.
 //     ORD-D5 (older data shape): IN_PRODUCT_HUB, TRADING line id5 'line D5' 2 x 300 (SKU-D5) without parts, 2 units at the hub.
-//   lock (C): ORD-LM (MANUFACTURING), ORD-LG (LOGGED), ORD-LH (IN_HOLD), ORD-LT (TECHNICAL_REVIEW): two lines each (i<x>1 1 x 500 with
+//   lock (C): ORD-LM (MANUFACTURING), ORD-LG (LOGGED), ORD-LH (IN_HOLD, held from LOGGED), ORD-LT (TECHNICAL_REVIEW): two lines each (i<x>1 1 x 500 with
 //     own-stock part <x>_stk 1 RESERVED on stock row inLP 'stock pad' (20 in stock, 4 reserved), i<x>2 1 x 500 without parts).
 //   ids (D+E+F): ORD-N1 (MANUFACTURING): line in1 'line N1' 3 x 500 with 2 made, line in1b 'line N1b' 1 x 500;
 //     ORD-N3 (MANUFACTURING): line in3 'line N3' 2 x 500 with own-stock part n3_stk 'stock plug' 4 RESERVED (stock row inNP 10 / 4),
@@ -230,7 +230,7 @@ if (variantArg === 'l' || variantArg === 'm' || variantArg === 'n' || variantArg
   db.orders.push(order('od5', 'ORD-D5', 'Gamma Co', 'IN_PRODUCT_HUB', [line('id5', 'line D5', 2, 300, [], { productionType: 'TRADING', orderNumber: 'SKU-D5', hubReceivedQty: 2, status: 'Manufactured' })]));
   db.inventory.push(inv('inLP', 'SKU-LP', 'stock pad', 20, 4, 20));
   for (const [x, st] of [['lm', 'MANUFACTURING'], ['lg', 'LOGGED'], ['lh', 'IN_HOLD'], ['lt', 'TECHNICAL_REVIEW']]) {
-    db.orders.push(order('o' + x, 'ORD-' + x.toUpperCase(), 'Gamma Co', st, [line('i' + x + '1', 'line ' + x.toUpperCase() + '1', 1, 500, [stk(x + '_stk', 'stock pad', 1, 'inLP')]), line('i' + x + '2', 'line ' + x.toUpperCase() + '2', 1, 500, [])], st === 'IN_HOLD' ? { statusBeforeHold: 'MANUFACTURING' } : {}));
+    db.orders.push(order('o' + x, 'ORD-' + x.toUpperCase(), 'Gamma Co', st, [line('i' + x + '1', 'line ' + x.toUpperCase() + '1', 1, 500, [stk(x + '_stk', 'stock pad', 1, 'inLP')]), line('i' + x + '2', 'line ' + x.toUpperCase() + '2', 1, 500, [])], st === 'IN_HOLD' ? { statusBeforeHold: 'LOGGED' } : {}));
   }
   db.orders.push(order('on1', 'ORD-N1', 'Gamma Co', 'MANUFACTURING', [line('in1', 'line N1', 3, 500, [], { manufacturedQty: 2 }), line('in1b', 'line N1b', 1, 500, [])]));
   db.inventory.push(inv('inNP', 'SKU-NP', 'stock plug', 10, 4, 20), inv('inNU', 'SKU-NU', 'stock clip', 8, 4, 20));

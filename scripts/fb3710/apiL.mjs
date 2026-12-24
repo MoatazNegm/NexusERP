@@ -153,7 +153,7 @@ const flow = async (oid, iid) => [
   const e2 = await editLine('olh', 'ilh2', l => { l.description = 'LH2 by om1'; }, 'om1'); const lh = await lineOf('olh', 'ilh2');
   const a2 = await act('olh', 'add-component', { itemId: 'ilh2', component: stockPad() }, 'sales1'); const np = parts(await order('olh')).length;
   const d2 = await delLine('olh', 'ilh1', 'om1'); const h = await order('olh');
-  check('FB3853', "L10 looser: ORD-LG (LOGGED) sales1 line edit 200 (stored; the workflow then moves the order to TECHNICAL_REVIEW as after any change, so sales1's next add-component and order save both answer the same 403 order lock); ORD-LH (IN_HOLD) om1 line edit 200 (stored), sales1 add-component 200 (2 parts), om1 line delete of ilh1 200 (1 line left, order still IN_HOLD)",
+  check('FB3853', "L10 looser: ORD-LG (LOGGED) sales1 line edit 200 (stored; the workflow then moves the order to TECHNICAL_REVIEW as after any change, so sales1's next add-component and order save both answer the same 403 order lock); ORD-LH (IN_HOLD, held from LOGGED) om1 line edit 200 (stored), sales1 add-component 200 (2 parts), om1 line delete of ilh1 200 (1 line left, order still IN_HOLD)",
     e1.s === 200 && g1.items[1].description === 'LG2 by sales1' && g1.status === 'TECHNICAL_REVIEW' && isLock(a1) && isLock(s1) && e2.s === 200 && lh && lh.description === 'LH2 by om1' && a2.s === 200 && np === 2 && d2.s === 200 && h.items.length === 1 && h.status === 'IN_HOLD',
     { e1: brief(e1), d: g1 && g1.items[1].description, st: g1 && g1.status, a1: brief(a1), s1: brief(s1), e2: brief(e2), lh: lh && lh.description, a2: brief(a2), np, d2: brief(d2), n: h && h.items.length, hs: h && h.status });
 }

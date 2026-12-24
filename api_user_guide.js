@@ -165,7 +165,7 @@ Every state transition and operational mutation uses this endpoint:
 - \`remove-component\`: Remove component from BoM (\`{ itemId, componentId }\`).
 - \`alter-line-item-qty\`: Alter line item quantity with automatic BoM and price scaling (\`{ itemId, newQty, reason }\`).
 - \`reject-order\`: Reject customer order (\`{ reason }\`); safely releases any received goods to general warehouse stock.
-- \`toggle-hold\`: Strategic hold (\`{ hold: true, reason }\`, status \`IN_HOLD\`, the reason is stored as \`holdReason\`) or release (\`{ hold: false }\`: back to the status before the hold; also clears an API hold set by \`POST /api/v1/orders/:id/hold\`). A \`REJECTED\` order cannot be put on hold (400).
+- \`toggle-hold\`: Strategic hold (\`{ hold: true, reason }\`, status \`IN_HOLD\`, the reason is stored as \`holdReason\`) or release (\`{ hold: false }\`: back to the status before the hold; also clears an API hold set by \`POST /api/v1/orders/:id/hold\`). A \`REJECTED\` order cannot be put on hold (400). While an order is on hold, the order lock, the rollback check and the other status checks use its status before the hold (\`statusBeforeHold\`); such a refusal ends with "The order is on hold: its status before the hold counts."
 - \`release-margin\`: Authorize margin breach approval for orders blocked by customer minimum margin policy.
 - \`convert-to-stock-order\`: Convert external order into an internal stock replenishment order.
 - \`hard-delete-order\`: Permanent deletion (Admin role required).

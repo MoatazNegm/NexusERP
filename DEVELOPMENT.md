@@ -3231,5 +3231,18 @@ User request 2026-12-17: the inventory / stock keeper enters the parts he alread
 - **Sheet FB5500** (`test-sheets/FB5500.md/.json`, ids FB5500-FB5599, 68 steps, 10 sections A7 B5 C5 D6 E7 F6 G8 H4 I10 J10), runner `scripts/fb5500/run.sh <tree> <out dir> [sections|all]` (own private server, sign-in ON). Sections A-H: base 2ceaae9 20 of 48, fix 48 of 48. Sections I and J (review still open): 20 of 20.
 - **API guide:** the status rules of the save and the create, the role table of the actions and the statuses they start from; `finish-production` ends in MANUFACTURING_COMPLETED (the guide said READY_FOR_DELIVERY).
 - **Open, separate tasks:**
-  - A hold gets around the order lock and the rollback check (both read only the current status, IN_HOLD): t99b.
   - `POST /api/v1/orders/:id/hold` has no role gate; it sets the flag `isHold`, not the status.
+
+## Release 1364 (v1.0001364: critical fix, a hold does not open what the status before it keeps shut; task t99b on v1.0001363)
+
+- **Critical fix (ERP-ORDER-HOLD-CHECKS, permissions + stored data):** the checks read only the current status, IN_HOLD. A sales user put a locked WAITING_SUPPLIERS order on hold, changed a price and released it, or held a FULFILLED order and rolled it back to LOGGED. While an order is on hold the checks now read `statusBeforeHold` (`statusForChecks` in `shared/orderHoldRules.js`); the refusal ends with "The order is on hold: its status before the hold counts." No stored record is rewritten.
+  - **Read this way:** the order lock (save, line routes, part actions, screen), the rollback check, the checks of a LOGGED / cancelled order (production, invoice, delivery, payment, cancel, receipt), the invoice's move to INVOICED, the approval and the part status of changed lines, and the cost sheet's rule for later-stage orders (t102).
+  - **A hold set by a plain save** (admin, management) stores the status before it too (`keepStatusBeforeHold`, after `keepOwnFields`).
+  - **As before:** who may hold and release; an old held order without a stored status before the hold stays editable and is released to LOGGED; `finalize-study`, `start-production`, `finish-production`, `receive-hub`, `confirm-delivery`, `release-margin`, `void-invoice`, `correct-invoice` and the keeper delivery stay refused on hold.
+- **Sheet FB5800** (`test-sheets/FB5800.md/.json`, ids FB5800-FB5855, 30 steps, 6 sections A6 B5 C5 D4 E4 F6), runner `scripts/fb5800/run.sh <tree> <out dir> [sections|all]` (own private server, sign-in ON).
+- **Test data change:** FB3853 (`scripts/fb3710`, sheet FB3701) had an order held from MANUFACTURING that sales could edit, which is the fault itself; the order is now held from LOGGED (`scripts/fb4600/seed.mjs` too).
+- **Open, separate tasks:**
+  - A held order without a stored status before the hold is not locked: its real status is unknown.
+  - Full payment on an order held from DELIVERED does not move it on to WAITING_GOVE.
+  - An order held from REJECTED (old data only) still counts as a live order in reports, stock and payment cancels.
+  - A field save (for example `blanketOrder`) takes an order out of NEGATIVE_MARGIN without a price change; what is allowed waits for a ruling.
