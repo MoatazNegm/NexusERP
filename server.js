@@ -47,6 +47,7 @@ import { registerAccountMoveGuards } from './shared/accountMovesRoutes.js'; // R
 import { registerCnpRoutes } from './shared/cnpRoutes.js'; // R47: CnP (Cost & Profit) accounts
 import { cnpOfEntry, cnpAccountList, normalizeCnpLines, cnpAutoOfRow, cnpAutoOfSupplierRecord, cnpAutoCopyOf, cnpValueAccountList, lockedKindsOf, kindOfValueId, DIMENSION_LABELS, correctedPartiesOf } from './shared/cnp.js'; // R47: reverse / correct carry the CnP; R48: automatic analysis tags
 import { poDueLE } from './shared/accountMoves.js'; // R47 A2: what a PO still owes (party entry order fill)
+import { saveRefusal, createRefusal, actionRefusal, sheetMayMove, keepOwnFields } from './shared/orderStatusRules.js';
 import { ORDER_CANCEL_ROLES, ROLLBACK_TO_LOGGED_DENIED, rollbackToLoggedStateRefusal, rollbackToLoggedPoRefusal, poPartsDropRefusal, dupPartLinkRefusal, poPartTermsRefusal, allocPartClientRefusal, isRealStockAllocation, allocPartActionRefusal, rfpAwardStateRefusal, issuedPoPartsOf, consumedPoPartsOf, consumedPoQtyHeld, idlessIssuedPoPairs, exemptFlagsKeepStored, EXEMPT_FLAG_FIELDS, poFieldsKeepStored, newPartsServerFields, newLinesServerCounts, droppedLineCountsLogText, LINE_PROGRESS_COUNTS, addedPartServerFields, receiptFieldsRefusal, receiveComponentRefusal, stockPartsStatusRefusal, stockPartPoStatusRefusal, lineReceiptRefusal, droppedFieldsLogText, reallyDroppedCount, PO_OWNED_FIELDS, stockCopyHoldsPo, stockDupFree, stockDupText, stockDupPartRefusal, stockPartBaseOf, stockIdCopies, primaryStockCopy, dupLineIdRefusal, pairLinesAndParts, ownStockDupPartRefusal } from './shared/orderPermissions.js';
 import { recordRevMiddleware, staleRefusal } from './shared/orderRev.js'; // a save from an old copy of an order is refused
 import { mergeBackgroundChanges } from './shared/backgroundMerge.js';
@@ -7881,6 +7882,7 @@ const addToCollection = (col) => (req, res) => {
     // with lines and prices (and so AR). Only the Order Management screen creates orders (New Order, stock orders, blanket call-offs).
     if (col === 'orders') { const cd = ORDER_CREATE_DENIED(req, getDb(req)); if (cd) return res.status(403).json({ error: cd }); }
     if (col === 'orders') { const cl = ORDER_CREATE_LOCKED_REASON(req); if (cl) return res.status(403).json({ error: cl }); }
+    if (col === 'orders') { const sr = createRefusal(statusRuleWho(req, getDb(req)), req.body && req.body.status); if (sr) return statusRuleReply(res, sr); }
     { const sr = systemMoneyRowRefusal(col, null, req.body); if (sr) return res.status(400).json({ error: sr }); }
     if (col === 'ledger') { // R36 item P, round 2 (G1, G3, G4): role gate from what the row really is; no system ids, money flags or void marker
         const dbL = getDb(req);
@@ -7918,6 +7920,7 @@ const addToCollection = (col) => (req, res) => {
 
     let newItem = { id: `${col}_${Date.now()}`, ...req.body };
     if (col === 'orders') delete newItem.recordRev; // computed when sent, never stored
+    if (col === 'orders') keepOwnFields(null, newItem);
     if (col === 'orders') delete newItem.keptSupplierPos; // v1.0001218: server-owned (reopen of a cancelled order)
     if (col === 'orders') delete newItem.movedLeftoverShared; // v1.0001223: server-owned share-model marker (validator 17 G3d)
     if (col === 'orders') { delete newItem.surplusAtSpread; delete newItem.surplusAtSpreadLE; } // v1.0001225: server-owned (validator 19 G3f)
@@ -8149,6 +8152,20 @@ const addToCollection = (col) => (req, res) => {
     } else res.status(500).json({ error: "Write failed" });
 };
 
+const statusRuleWho = (req, db) => ({ roles: req.roles || [], noRole: noRoleRefusal(req, req.roles || []), views: (resolveSettings(db, isSandbox(req)) || {}).roleMappings });
+// The named actions had no role gate before, so a role held through a user group (as the screens count it) keeps working there; the
+// save and the create read req.roles like the other gates.
+const statusRuleActionWho = (req, db) => {
+    const who = statusRuleWho(req, db), name = callerName(req);
+    if (!name) return who;
+    const live = readDb(DB_PATH), find = (d) => ((d && d.users) || []).find(u => sameUserName(u && u.username, name));
+    const u = find(live) || find(db), have = new Set(who.roles);
+    const groups = (live.userGroups && live.userGroups.length) ? live.userGroups : ((db && db.userGroups) || []);
+    if (u) groups.forEach(g => { if (g && (u.groupIds || []).includes(g.id)) (Array.isArray(g.roles) ? g.roles : []).forEach(r => { if (typeof r === 'string' && r.trim()) have.add(r); }); });
+    return { ...who, roles: [...have] };
+};
+const statusRuleReply = (res, r) => res.status(r.status).json({ error: r.error, ...(r.errorAr ? { errorAr: r.errorAr } : {}) });
+
 // Orders that have passed Technical Review cannot be edited from Order Management (items/prices).
 // Enforced only for callers whose roles are known and are all Order Management roles; other modules keep their own edits.
 const ORDER_EDIT_EDITABLE_STATUSES = ['LOGGED', 'NEGATIVE_MARGIN', 'IN_HOLD', 'REJECTED'];
@@ -8324,6 +8341,7 @@ const updateInCollection = (col) => (req, res) => {
     const user = req.headers['x-user'] || 'System';
     const oldItem = db[col][index];
     { const gm = genericMoneyWriteGate(req, col, oldItem, req.body); if (gm) return res.status(403).json({ error: gm }); }
+    if (col === 'orders') { const sr = saveRefusal(statusRuleWho(req, db), oldItem.status, req.body.status); if (sr) return statusRuleReply(res, sr); }
     // CHECK-ORDER (supervisor ruling 2026-12-09: a permission or lock refusal answers before any data-shape refusal): the order lock
     // (a caller whose roles are all Order Management / Sales sends the lines of an order whose status is past Technical Review) answers
     // its 403 here, right after the money permission gate and before the order date, project name, stock-money and customer / PO
@@ -8348,6 +8366,7 @@ const updateInCollection = (col) => (req, res) => {
         const lk = ledgerLockRefusal(oldItem, req.body); if (lk) return res.status(400).json({ error: lk });
     }
     let updated = { ...oldItem, ...req.body };
+    if (col === 'orders') keepOwnFields(oldItem, updated);
     if (col === 'ledger') updated = ledgerAuditOnUpdate(oldItem, updated, req.body, user);
     // v1.0001218: the delivered supplier POs a reopened cancelled order kept are server-owned (only reject-order / rollback-to-logged write them).
     if (col === 'orders') { if (oldItem.keptSupplierPos !== undefined) updated.keptSupplierPos = oldItem.keptSupplierPos; else delete updated.keptSupplierPos; }
@@ -13465,6 +13484,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
             throw new Error('Refused: receive-component is not possible on a cancelled (REJECTED) order; its supplier POs keep only what was delivered before the cancel.');
         }
         { const denied = actionRoleDenied(req, action); if (denied) { const g = ACTION_ROLE_GATES[action]; return res.status(403).json(g && g.msgAr && denied === g.msg ? { error: denied, errorAr: g.msgAr } : { error: denied }); } }
+        { const sr = actionRefusal(statusRuleActionWho(req, db), action, payload, order.status, order); if (sr) return statusRuleReply(res, sr); }
         // v1.0001338 (ERP-1338-LOCK, permissions): the actions that change an order's lines or parts obey the order lock of the order save
         // (an Order Management / Sales-only caller, order past Technical Review: 403, same text, before any data refusal); before, sales1
         // added, changed and removed parts and changed a line's quantity or type on a locked order (200). Other roles, the editable
@@ -14262,7 +14282,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 const anyNeedsRfp = allProcComps.some(c => !c.noRfpNeeded && ['NEW', 'PENDING_OFFER', 'RFP_SENT', 'AWARDED'].includes(c.status));
                 const anyRunningOutsourcing = allProcComps.some(c => c.status === 'RUNNING_OUTSOURCING_CONTRACT' || (c.noRfpNeeded && (c.contractNumber || order.items.some(i => i.productionType === 'OUTSOURCING'))));
 
-                if (!ucsLaterOrder && !anyNeedsRfp && anyRunningOutsourcing) {
+                if (!ucsLaterOrder && !anyNeedsRfp && anyRunningOutsourcing && sheetMayMove(order.status)) {
                     order.status = OrderStatus.RUNNING_OUTSOURCING_CONTRACT;
                 }
 
