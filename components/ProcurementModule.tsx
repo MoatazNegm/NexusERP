@@ -1131,7 +1131,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
       if (updatedItem) await loadCostSheetItem(updatedItem);
       await fetchData();
     } catch (err: any) {
-      alert(err.message || 'Failed to upload cost sheet');
+      alert((isAr && err.errorAr) || err.message || 'Failed to upload cost sheet');
     } finally {
       setIsCostSheetUploading(false);
       if (costSheetFileInputRef.current) costSheetFileInputRef.current.value = '';
@@ -1162,7 +1162,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
       await fetchData();
       alert(`Cost sheet '${file.name}' successfully uploaded for order ${order.internalOrderNumber || order.customerReferenceNumber}.`);
     } catch (err: any) {
-      alert(err.message || 'Failed to upload cost sheet.');
+      alert((isAr && err.errorAr) || err.message || 'Failed to upload cost sheet.');
     } finally {
       setUploadTargetOrder(null);
       if (headerCostSheetInputRef.current) headerCostSheetInputRef.current.value = '';
@@ -3507,7 +3507,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                                                     await dataService.deleteCostSheetRecord(o.id, targetItem.id, rec.id);
                                                     await fetchData();
                                                   } catch (err: any) {
-                                                    alert(err.message || 'Failed to delete cost sheet record');
+                                                    alert((isAr && err.errorAr) || err.message || 'Failed to delete cost sheet record');
                                                   }
                                                 }}
                                                 className={`px-1.5 py-0.5 rounded text-[7px] font-black uppercase tracking-wider transition-all flex items-center gap-0.5 ${
@@ -5477,7 +5477,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                             }
                             await fetchData();
                           } catch (error: any) {
-                            alert(error.message || 'Failed to save edited cost sheet');
+                            alert((isAr && error.errorAr) || error.message || 'Failed to save edited cost sheet');
                           } finally {
                             setIsCostSheetSaving(false);
                           }
