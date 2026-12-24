@@ -8347,8 +8347,9 @@ const updateInCollection = (col) => (req, res) => {
     // its 403 here, right after the money permission gate and before the order date, project name, stock-money and customer / PO
     // reference 400s. It reads only the caller's roles, the body's lines key and the stored status; nothing is written before it.
     // The same check further down is left as it was (it no longer fires first).
-    if (col === 'orders' && req.body.items !== undefined) { // ERP-1339-O4: order line gate; a PUT to LOGGED keeps its own rollback refusal first (same text as below)
-        if (req.body.status !== undefined && canonicalOrderStatus(req.body.status) === OrderStatus.LOGGED && String(oldItem.status) !== OrderStatus.LOGGED) { const dL = actionRoleDenied(req, 'rollback-to-logged'); if (dL) return res.status(403).json({ error: dL }); }
+    // A save of LOGGED (the rollback): its role refusal answers first, with or without lines, so before the 409 of an old copy (same text as below).
+    if (col === 'orders' && req.body.status !== undefined && canonicalOrderStatus(req.body.status) === OrderStatus.LOGGED && String(oldItem.status) !== OrderStatus.LOGGED) { const dL = actionRoleDenied(req, 'rollback-to-logged'); if (dL) return res.status(403).json({ error: dL }); }
+    if (col === 'orders' && req.body.items !== undefined) { // ERP-1339-O4: order line gate
         const lw = ORDER_LINE_WRITE_DENIED(req, db); if (lw) return res.status(403).json({ error: lw });
     }
     if (col === 'orders' && req.body.items !== undefined && ORDER_EDIT_LOCKED_REASON(req, oldItem)) {
