@@ -44,6 +44,7 @@ import { promises as dns } from 'dns';
 import multer from 'multer';
 import { isMarginBreach } from './shared/margin.js';
 import { isLineMadeHere, madeCountRefusal } from './shared/madeCountRules.js';
+import { madeQtyRefusal } from './shared/madeQtyRules.js';
 import { registerAccountMoveGuards } from './shared/accountMovesRoutes.js'; // R46: money moves between accounts
 import { registerCnpRoutes } from './shared/cnpRoutes.js'; // R47: CnP (Cost & Profit) accounts
 import { cnpOfEntry, cnpAccountList, normalizeCnpLines, cnpAutoOfRow, cnpAutoOfSupplierRecord, cnpAutoCopyOf, cnpValueAccountList, lockedKindsOf, kindOfValueId, DIMENSION_LABELS, correctedPartiesOf } from './shared/cnp.js'; // R47: reverse / correct carry the CnP; R48: automatic analysis tags
@@ -13669,6 +13670,9 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
         // Round 1324 (ERP-ALTERQTY-FRACTION): the new quantity of alter-line-item-qty is a whole number, 0 or more (before: "abc" was
         // stored as the line's altered quantity and a fraction got an English-only text); refused in English and Arabic, nothing changed
         if (action === 'alter-line-item-qty') { const vr = alterQtyValueRefusal(payload); if (vr) { const e = new Error(vr.error); e.errorAr = vr.errorAr; throw e; } }
+        // made quantity: a number above 0, or 400 in English and Arabic with nothing stored (text was joined to the count);
+        // a caller the role gate refuses is left to that gate (403)
+        if (action === 'register-manufacturing' && !actionRoleDenied(req, action)) { const mq = madeQtyRefusal(payload && payload.qty); if (mq) { const e = new Error(mq.error); e.errorAr = mq.errorAr; throw e; } }
         // R30 (23:00): whole units only, everywhere a quantity is entered (blanket orders and call-offs too).
         if (payload) {
             const qs = [];
