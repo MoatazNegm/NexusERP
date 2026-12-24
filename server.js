@@ -66,6 +66,7 @@ import { roleRefusalAr } from './shared/roleRefusalAr.js'; // ERP-LIVE-ROLES-EMP
 import { ledgerReverseRefusal, ledgerCorrectionEntryRefusal, ledgerCustomerMoneyRefusal, reversalTypeOf, supplierCorrectionRefusal } from './shared/ledgerCorrection.js'; // R36 batch B2
 import { olderRecordMarks } from './shared/reviewMark.js'; // R36 round 3k: the one needs-review rule
 import { orderRateProblem, floorCents as walletFloorCents } from './shared/walletView.js'; // crit A: the screen's rate rule and cent cut
+import { stockConvertRefusal } from './shared/stockConvertRule.js';
 import { settingsSecretsWrapJson, prepareSettingsSave } from './shared/settingsSecrets.js'; // ERP-R37-SETTINGSLEAK
 import { UNASSIGNED_MONEY_ACCOUNT, UNASSIGNED_LABEL, moneyAccountsOf, findMoneyAccount, isMoneyAccountLabel, moneyAccountMovements, computeTreasuryReport, lowestBalanceFrom } from './shared/moneyAccounts.js'; // R36 B3
 import { countsAsReportCost, isUnboughtComponent } from './shared/reportCost.js';
@@ -14651,6 +14652,12 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                         e.errorAr = `مرفوض: لا يمكن تحويل المكوّن ${ctsComp.id} في الطلب ${num} إلى أمر مخزون: ${whyAr}. هذا الإجراء فقط لمكوّن لم تصل بضاعته بعد. لم يتم تغيير أي شيء.`;
                         throw e;
                     }
+                }
+                const ctsRefusal = stockConvertRefusal(order, ctsComp);
+                if (ctsRefusal) {
+                    const e = new Error(ctsRefusal.error);
+                    e.errorAr = ctsRefusal.errorAr;
+                    throw e;
                 }
                 ctsComp.status = 'ORDERED_FOR_STOCK';
                 ctsComp.statusUpdatedAt = new Date().toISOString();
