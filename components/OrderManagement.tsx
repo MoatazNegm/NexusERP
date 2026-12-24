@@ -1,6 +1,7 @@
 
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { isInternalStockOrder } from '../shared/orderMoney';
+import { statusForChecks, orderHoldNote } from '../shared/orderHoldRules';
 import { orderCustomerKey, orderRefKey, duplicateOrderOf, CUSTOMER_REQUIRED, orderCustomerMissing } from '../shared/orderInput';
 import { dataService } from '../services/dataService';
 import { useLanguage } from '../contexts/LanguageContext';
@@ -641,8 +642,8 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
     }
 
     const EDITABLE_STATUSES: string[] = [OrderStatus.LOGGED, OrderStatus.NEGATIVE_MARGIN, OrderStatus.IN_HOLD, OrderStatus.REJECTED];
-    if (!EDITABLE_STATUSES.includes(String(order.status))) {
-      return { type: 'frozen', label: 'This order is locked: it has passed Technical Review and can no longer be edited.', isFrozen: true };
+    if (!EDITABLE_STATUSES.includes(String(statusForChecks(order)))) {
+      return { type: 'frozen', label: 'This order is locked: it has passed Technical Review and can no longer be edited.' + orderHoldNote(order), isFrozen: true };
     }
 
     const entrySource = order.dataEntryTimestamp ?? order.orderDate ?? new Date().toISOString();

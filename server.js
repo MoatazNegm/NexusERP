@@ -47,6 +47,7 @@ import { registerAccountMoveGuards } from './shared/accountMovesRoutes.js'; // R
 import { registerCnpRoutes } from './shared/cnpRoutes.js'; // R47: CnP (Cost & Profit) accounts
 import { cnpOfEntry, cnpAccountList, normalizeCnpLines, cnpAutoOfRow, cnpAutoOfSupplierRecord, cnpAutoCopyOf, cnpValueAccountList, lockedKindsOf, kindOfValueId, DIMENSION_LABELS, correctedPartiesOf } from './shared/cnp.js'; // R47: reverse / correct carry the CnP; R48: automatic analysis tags
 import { poDueLE } from './shared/accountMoves.js'; // R47 A2: what a PO still owes (party entry order fill)
+import { statusForChecks, orderHoldNote, keepStatusBeforeHold } from './shared/orderHoldRules.js'; // t99b: a hold does not open what the status before it keeps shut
 import { saveRefusal, createRefusal, actionRefusal, sheetMayMove, keepOwnFields } from './shared/orderStatusRules.js';
 import { ORDER_CANCEL_ROLES, ROLLBACK_TO_LOGGED_DENIED, rollbackToLoggedStateRefusal, rollbackToLoggedPoRefusal, poPartsDropRefusal, dupPartLinkRefusal, poPartTermsRefusal, allocPartClientRefusal, isRealStockAllocation, allocPartActionRefusal, rfpAwardStateRefusal, issuedPoPartsOf, consumedPoPartsOf, consumedPoQtyHeld, idlessIssuedPoPairs, exemptFlagsKeepStored, EXEMPT_FLAG_FIELDS, poFieldsKeepStored, newPartsServerFields, newLinesServerCounts, droppedLineCountsLogText, LINE_PROGRESS_COUNTS, addedPartServerFields, receiptFieldsRefusal, receiveComponentRefusal, stockPartsStatusRefusal, stockPartPoStatusRefusal, lineReceiptRefusal, droppedFieldsLogText, reallyDroppedCount, PO_OWNED_FIELDS, stockCopyHoldsPo, stockDupFree, stockDupText, stockDupPartRefusal, stockPartBaseOf, stockIdCopies, primaryStockCopy, dupLineIdRefusal, pairLinesAndParts, ownStockDupPartRefusal } from './shared/orderPermissions.js';
 import { recordRevMiddleware, staleRefusal } from './shared/orderRev.js'; // a save from an old copy of an order is refused
@@ -5341,7 +5342,7 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
                 // simple stringify check for BoM change (ERP-NULL-PART O1-money: a null part compares as null, it is not read)
                 const oldComps = JSON.stringify(partListOf(oldItem).map(c => c == null ? c : ({ id: c.id, description: c.description, quantity: c.quantity, unit: c.unit, source: c.source, supplierPartNumber: c.supplierPartNumber })));
                 const newComps = JSON.stringify(partListOf(item).map(c => c == null ? c : ({ id: c.id, description: c.description, quantity: c.quantity, unit: c.unit, source: c.source, supplierPartNumber: c.supplierPartNumber })));
-                const isAlreadyPastTechReview = Boolean(order.technicalReviewFinishedAt) || (order.status && ![OrderStatus.LOGGED, OrderStatus.TECHNICAL_REVIEW].includes(order.status));
+                const isAlreadyPastTechReview = Boolean(order.technicalReviewFinishedAt) || (order.status && ![OrderStatus.LOGGED, OrderStatus.TECHNICAL_REVIEW].includes(statusForChecks(order)));
                 if (!isAlreadyPastTechReview && oldComps !== newComps && item.isAccepted) {
                     item.isAccepted = false;
                     order.logs.push(createAuditLog(`[AUTO] BoM mutation detected on item ${idx + 1}. Technical approval revoked.`, order.status, 'System'));
@@ -5354,7 +5355,7 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
             item.productionType = 'TRADING';
         }
 
-        const isOrderApproved = Boolean(order.technicalReviewFinishedAt) || (order.status && ![OrderStatus.LOGGED, OrderStatus.TECHNICAL_REVIEW].includes(order.status));
+        const isOrderApproved = Boolean(order.technicalReviewFinishedAt) || (order.status && ![OrderStatus.LOGGED, OrderStatus.TECHNICAL_REVIEW].includes(statusForChecks(order)));
 
         if (!order.rolledBackToLogged) {
             if (item.productionType === 'TRADING') {
@@ -8174,8 +8175,8 @@ const ORDER_LINE_LOCK_ACTIONS = ['add-component', 'update-component', 'remove-co
 const ORDER_EDIT_LOCKED_REASON = (req, order) => {
     const roles = req.roles || [];
     if (roles.length === 0 || !roles.every(r => r === 'order_management' || r === 'sales')) return null;
-    if (!order || ORDER_EDIT_EDITABLE_STATUSES.includes(String(order.status))) return null;
-    return 'This order is locked: it has passed Technical Review and can no longer be edited.';
+    if (!order || ORDER_EDIT_EDITABLE_STATUSES.includes(String(statusForChecks(order)))) return null;
+    return 'This order is locked: it has passed Technical Review and can no longer be edited.' + orderHoldNote(order);
 };
 // ERP-1339-O4 (v1.0001349, permissions + money): writing an order's lines (quantities, prices) had no role gate, so warehouse,
 // inventory, shipment, crm, factory and Gov.EInvoice users could rewrite the lines and prices of any order (FULFILLED included) and so
@@ -8753,6 +8754,7 @@ const updateInCollection = (col) => (req, res) => {
             if (stChanged && updated.status === OrderStatus.LOGGED) { const stRefL = rollbackToLoggedStateRefusal(oldItem, db.orders || []); if (stRefL) return res.status(400).json({ error: stRefL }); }
             // v1.0001318 (ERP-ROLLBACK-PO-LOCK-API): the same PO lock as the rollback-to-logged action.
             if (stChanged && updated.status === OrderStatus.LOGGED) { const poRefL = rollbackToLoggedPoRefusal(oldItem, db.orders || []); if (poRefL) return res.status(400).json(poRefL); }
+            keepStatusBeforeHold(oldItem, updated); // t99b: a hold set by a plain save (admin, management) keeps the status before it too
         }
         if (req.body.blanketContractId !== undefined && req.body.blanketContractId !== null && String(req.body.blanketContractId).trim() !== '' && String(req.body.blanketContractId).trim() !== String(oldItem.blanketContractId || '').trim()) {
             const blanketRefU = String(req.body.blanketContractId).trim();
@@ -13475,14 +13477,14 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
             if (bad !== undefined) throw new Error(`Fractional quantity ${bad} is not allowed (whole units only).`);
         }
         // R30 (23:00): a LOGGED / cancelled order has nothing manufactured or reserved, so production, invoice and delivery are refused.
-        if ([OrderStatus.LOGGED, OrderStatus.REJECTED, OrderStatus.TECHNICAL_REVIEW, OrderStatus.NEGATIVE_MARGIN].includes(order.status) &&
+        if ([OrderStatus.LOGGED, OrderStatus.REJECTED, OrderStatus.TECHNICAL_REVIEW, OrderStatus.NEGATIVE_MARGIN].includes(statusForChecks(order)) &&
             ['start-production', 'register-manufacturing', 'consume-factory-component', 'finish-production', 'receive-hub', 'receive-hub-partial', 'issue-invoice', 'approve-dispatch-receipt', 'release-delivery', 'ship-items', 'confirm-delivery', 'request-einvoice', 'attach-einvoice'].includes(action) && !isStockOrder(order)) {
-            throw new Error(`Refused: ${action} is not possible on an order in ${order.status} status (nothing manufactured or reserved).`);
+            throw new Error(`Refused: ${action} is not possible on an order in ${statusForChecks(order)} status (nothing manufactured or reserved).${orderHoldNote(order)}`);
         }
         // v1.0001217: a cancelled order receives nothing more; the supplier POs it kept hold only what was delivered before the cancel.
         // v1.0001218 (validator G1): internal stock orders too (a STOCK- order cancelled after 4 of 10 took a second receipt: stock 8, delivered 875.52 on 437.76, REJECTED -> FULFILLED).
-        if (order.status === OrderStatus.REJECTED && action === 'receive-component') {
-            throw new Error('Refused: receive-component is not possible on a cancelled (REJECTED) order; its supplier POs keep only what was delivered before the cancel.');
+        if (statusForChecks(order) === OrderStatus.REJECTED && action === 'receive-component') {
+            throw new Error('Refused: receive-component is not possible on a cancelled (REJECTED) order; its supplier POs keep only what was delivered before the cancel.' + orderHoldNote(order));
         }
         { const denied = actionRoleDenied(req, action); if (denied) { const g = ACTION_ROLE_GATES[action]; return res.status(403).json(g && g.msgAr && denied === g.msg ? { error: denied, errorAr: g.msgAr } : { error: denied }); } }
         { const sr = actionRefusal(statusRuleActionWho(req, db), action, payload, order.status, order); if (sr) return statusRuleReply(res, sr); }
@@ -13995,7 +13997,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 // v1.0001218 (validator G2): what is released here is put back onto the POs the cancel keeps (up to their value) by reattachKeptSupplierAllocations below.
                 const rjReleased = releaseSupplierAllocationsOfOrder(db, order);
                 // CX16: a rejected order cannot be rejected again.
-                if (order.status === OrderStatus.REJECTED) throw new Error('Refused: order already rejected');
+                if (statusForChecks(order) === OrderStatus.REJECTED) throw new Error('Refused: order already rejected' + (orderHoldNote(order) && '.' + orderHoldNote(order)));
                 // v1.0001334 round 5 (C-NEW-4, ERP-CNEW4-REJECT-CONSUMED, money): the consumed PO parts (bought on a supplier PO, used up by
                 // production, still owed: consumedPoPartsOf), taken BEFORE the cancel changes anything. Each keeps its PO number, supplier,
                 // status and figures and is marked kept (keptOnOrderCancel), like a consumed part already 'Manufactured'. Before: a part
@@ -16161,7 +16163,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 // R34 round 8 (validator 7, defect 5): a cancelled (REJECTED) PO takes no new money: its paid money already moved to the
                 // customer general wallet, a new payment would sit on a dead PO (Cash / Bank up, customer wallets not). Pay an advance
                 // into the general wallet instead.
-                if (order.status === OrderStatus.REJECTED) throw new Error(`Refused: order ${order.internalOrderNumber} is cancelled (REJECTED); no payment can be recorded on it - record a customer advance to the general wallet instead.`);
+                if (statusForChecks(order) === OrderStatus.REJECTED) throw new Error(`Refused: order ${order.internalOrderNumber} is cancelled (REJECTED); no payment can be recorded on it - record a customer advance to the general wallet instead.${orderHoldNote(order)}`);
                 // R36 round 3 fix (validation 3, V3-G1): no customer payment on an internal stock order (the same test as Cash / Bank); a
                 // negative amount keeps its earlier handling.
                 if (isInternalStockOrder(order) && !(Number(payload && payload.amount) < 0)) throw new Error(`Refused: order ${order.internalOrderNumber} is an internal stock order; it takes no customer payment (internal stock money is not customer cash).`);
@@ -16602,7 +16604,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 // ERP-R49-NONCRIT N4: the status never moves backward because of invoicing. An order already released from the hub,
                 // delivered, waiting for the Gov. e-invoice or fulfilled keeps its status; the invoice (number, L.E. amounts, log line) is
                 // still recorded. Every earlier status moves to INVOICED as before.
-                if (![OrderStatus.HUB_RELEASED, OrderStatus.DELIVERED, OrderStatus.WAITING_GOVE, OrderStatus.FULFILLED].includes(order.status)) order.status = OrderStatus.INVOICED;
+                if (![OrderStatus.HUB_RELEASED, OrderStatus.DELIVERED, OrderStatus.WAITING_GOVE, OrderStatus.FULFILLED].includes(statusForChecks(order))) order.status = OrderStatus.INVOICED;
                 if (!order.invoiceNumber) {
                     const datePart = new Date().toISOString().slice(2, 10).replace(/-/g, '');
                     const randomPart = Math.floor(Math.random() * 1000).toString().padStart(3, '0');

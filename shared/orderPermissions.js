@@ -2,6 +2,7 @@
 // Rolling an order back to LOGGED (Rollback to Logged; reopen of a cancelled order) is allowed only for the roles that
 // may cancel the order: the reject-order roles below, plus admin and management (who may do every gated order action).
 import { blanketRootOf } from './orderMoney.js';
+import { statusForChecks, orderHoldNote } from './orderHoldRules.js'; // t99b
 import { isSupplierPoPartAP } from './arap.js'; // v1.0001334 round 4 (C-NEW-2): the consumed PO part test is the AP's own test
 import { isTakenFromStockEntry, isOlderUsedUpShape, isOlderUsedUpStockPart, ownRowAllocIndex } from './allocHeld.js'; // v1.0001334 round 4 (C-NEW-2): the PO lot of a released part
 export const ORDER_CANCEL_ROLES = ['order_management', 'planning', 'sales', 'finance'];
@@ -19,7 +20,8 @@ export const canRollbackToLogged = (roles) => canCancelOrder(roles);
 //    Order Management update (rolledBackToLogged, whatever status a later action gave it);
 //  - the order is a closed blanket contract, or a call-off of a closed blanket contract (the close settlement is final, no reopen path);
 //  - the order is FULFILLED (closed; no screen offers a rollback there).
-// Every other status keeps its rollback (Technical Review, Negative Margin, In Hold, the procurement / production / delivery states),
+// Every other status keeps its rollback (Technical Review, Negative Margin, the procurement / production / delivery states; an order in
+// hold is judged by its status before the hold, t99b),
 // and a cancelled (REJECTED) order is reopened by the same action as before.
 // Returns '' when the rollback is allowed, otherwise the refusal text (shown by the UI, answered 400 by the server).
 export const ROLLBACK_TO_LOGGED_REFUSED_STATES = ['LOGGED', 'FULFILLED'];
@@ -27,13 +29,14 @@ const canonStatus = (v) => (typeof v === 'string' && v.trim()) ? v.trim().toUppe
 export const rollbackToLoggedStateRefusal = (order, orders = []) => {
     if (!order) return '';
     const num = order.internalOrderNumber || order.customerReferenceNumber || order.id;
-    const st = canonStatus(order.status);
-    if (st === 'LOGGED') return `Refused: order ${num} is already in LOGGED status; a rollback to Logged would only restart its order date and Technical Review SLA clock. Nothing was changed.`;
+    const st = canonStatus(statusForChecks(order));
+    if (st === 'LOGGED') return `Refused: order ${num} is already in LOGGED status; a rollback to Logged would only restart its order date and Technical Review SLA clock. Nothing was changed.${orderHoldNote(order)}`;
+    if (st === 'REJECTED' && orderHoldNote(order)) return `Refused: order ${num} was cancelled (REJECTED) before it was put on hold; release the hold first, then reopen it. Nothing was changed.`;
     if (order.rolledBackToLogged && st !== 'REJECTED') return `Refused: order ${num} was already rolled back to Logged and waits for the Order Management update; it cannot be rolled back again. Nothing was changed.`;
     if (order.contractClosed) return `Refused: blanket contract ${num} is closed (the settlement is final); it cannot be rolled back to Logged. Nothing was changed.`;
     const root = blanketRootOf(order, orders || []);
     if (root && root.contractClosed) return `Refused: order ${num} is a call-off of the closed blanket contract ${root.internalOrderNumber || root.id} (the settlement is final); it cannot be rolled back to Logged. Nothing was changed.`;
-    if (st === 'FULFILLED') return `Refused: order ${num} is FULFILLED (closed); a fulfilled order cannot be rolled back to Logged. Nothing was changed.`;
+    if (st === 'FULFILLED') return `Refused: order ${num} is FULFILLED (closed); a fulfilled order cannot be rolled back to Logged. Nothing was changed.${orderHoldNote(order)}`;
     return '';
 };
 export const canRollbackToLoggedState = (order, orders = []) => !rollbackToLoggedStateRefusal(order, orders);
