@@ -5,6 +5,7 @@ import { blanketRootOf } from './orderMoney.js';
 import { statusForChecks, orderHoldNote } from './orderHoldRules.js'; // t99b
 import { isSupplierPoPartAP } from './arap.js'; // v1.0001334 round 4 (C-NEW-2): the consumed PO part test is the AP's own test
 import { isTakenFromStockEntry, isOlderUsedUpShape, isOlderUsedUpStockPart, ownRowAllocIndex } from './allocHeld.js'; // v1.0001334 round 4 (C-NEW-2): the PO lot of a released part
+import { linkedTotal } from './heldUnits.js'; // t129
 export const ORDER_CANCEL_ROLES = ['order_management', 'planning', 'sales', 'finance'];
 export const ROLLBACK_TO_LOGGED_DENIED = 'no permission to roll the order back to Logged; only the roles that may cancel the order may do it (order management, planning, sales, finance, management, admin)';
 export const canCancelOrder = (roles) => {
@@ -795,16 +796,7 @@ export const stockIdCopies = (stockOrder, compId) => {
     return out;
 };
 // what allocations of orders that are not rejected hold from that stock part (by its part id; the reconcile's own count)
-export const stockLinkedTotal = (orders, stockOrderId, compId) => {
-    let t = 0;
-    (Array.isArray(orders) ? orders : []).forEach(o => {
-        if (!o || o.status === 'REJECTED') return;
-        (Array.isArray(o.items) ? o.items : []).forEach(it => (it && Array.isArray(it.components) ? it.components : []).forEach(c => {
-            if (isObjPart(c) && c.allocatedFromStockOrderId === stockOrderId && c.allocatedFromStockCompId === compId) t += Number(c.quantity) || 0;
-        }));
-    });
-    return Number(t.toFixed(3));
-};
+export const stockLinkedTotal = (orders, stockOrderId, compId) => linkedTotal(orders, stockOrderId, compId); // t129
 // a copy holds a supplier PO when it carries a PO number
 export const stockCopyHoldsPo = (c) => isObjPart(c) && String(c.poNumber == null ? '' : c.poNumber).trim() !== '';
 // The copies that give the base: those holding a PO (round 2, validator must-fix); only when NO copy holds a PO, all copies.

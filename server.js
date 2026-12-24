@@ -63,6 +63,7 @@ import { mergeBackgroundChanges } from './shared/backgroundMerge.js';
 import { makeTextSafe, statusGate } from './shared/textGuard.js';
 import { AI_PROVIDERS, CLAUDE_MODELS, CLAUDE_MODEL_IDS, DEFAULT_CLAUDE_MODEL, AI_MODEL_NAME_RE, MAX_AI_MODELS, normalizeModelList, effectiveOpenAiModels, isOpenRouterUrl, modelListInputError } from './shared/aiModels.js';
 import { computeStockValue } from './shared/stockValue.js';
+import { unitsHeld } from './shared/heldUnits.js';
 import { ownRowAllocIndex, heldAwayQty, poReleasedQty, settleReleasedRaise, poReleasedRaiseRefusal, releasedLotAfter, isTakenFromStockEntry, partStatusAP, isOlderUsedUpShape, isOlderUsedUpStockPart } from './shared/allocHeld.js'; // ERP-ALLOC-DUPBLOCK: the PO a stock part keeps after allocations
 import { safeMailError, mailSentWith } from './shared/mailError.js';
 import { computeCashBank, cashBankMovements, legacyVoidOrigin, legacyVoidGroups, isLegacyVoidReversal } from './shared/cashBank.js';
@@ -4158,7 +4159,7 @@ const reconcileStockAllocations = (db, targetPath = null, onlyStockIds = null) =
                         compId: comp.allocatedFromStockCompId,
                         itemId: comp.allocatedFromStockItemId,
                         description: String(comp.description || '').trim().toLowerCase(),
-                        quantity: Number(comp.quantity) || 0
+                        quantity: unitsHeld(comp) // t129: released units stay off the stock part
                     });
                 }
             });
@@ -4452,7 +4453,7 @@ const holdKeptAllocEntriesOnCancel = (order, db, user) => {
     order.items.forEach(it => (compIsObj(it) && Array.isArray(it.components) ? it.components : []).forEach(c => {
         if (!isPartObject(c) || !c.allocatedFromStockOrderId || !c.keptOnOrderCancel || done.has(String(c.id))) return;
         if (!isSupplierPoPartAP(c) || isTakenFromStockEntry(c)) return;
-        const q = Number(c.quantity);
+        const q = unitsHeld(c); // t129: a kept entry holds its released units too
         if (!Number.isFinite(q) || q <= 0) return;
         const t = stockPartForAlloc(db.orders, c);
         // v1.0001343 round 2 (O1, money): stock order already cancelled (no live part): its kept part still counts these delivered units
