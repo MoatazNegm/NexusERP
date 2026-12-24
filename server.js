@@ -56,7 +56,7 @@ import { cnpOfEntry, cnpAccountList, normalizeCnpLines, cnpAutoOfRow, cnpAutoOfS
 import { poDueLE } from './shared/accountMoves.js'; // R47 A2: what a PO still owes (party entry order fill)
 import { statusForChecks, orderHoldNote, keepStatusBeforeHold } from './shared/orderHoldRules.js'; // t99b: a hold does not open what the status before it keeps shut
 import { saveRefusal, createRefusal, actionRefusal, sheetMayMove, keepOwnFields, reviewEnded } from './shared/orderStatusRules.js';
-import { buyingClosed, boughtStatus, cleanNewPart, cleanNewItems, partChangeRefusal, convertRefusal, cleanNewOrder } from './shared/buyingGate.js';
+import { buyingClosed, boughtStatus, cleanNewPart, cleanNewItems, partChangeRefusal, convertRefusal, cleanNewOrder, keepSupplierlessMarks } from './shared/buyingGate.js';
 import { buyingFieldsKeepStored, ORDER_CANCEL_ROLES, ROLLBACK_TO_LOGGED_DENIED, rollbackToLoggedStateRefusal, rollbackToLoggedPoRefusal, poPartsDropRefusal, dupPartLinkRefusal, poPartTermsRefusal, allocPartClientRefusal, isRealStockAllocation, allocPartActionRefusal, rfpAwardStateRefusal, issuedPoPartsOf, consumedPoPartsOf, consumedPoQtyHeld, idlessIssuedPoPairs, exemptFlagsKeepStored, EXEMPT_FLAG_FIELDS, poFieldsKeepStored, newPartsServerFields, newLinesServerCounts, droppedLineCountsLogText, LINE_PROGRESS_COUNTS, addedPartServerFields, receiptFieldsRefusal, receiveComponentRefusal, stockPartsStatusRefusal, stockPartPoStatusRefusal, lineReceiptRefusal, droppedFieldsLogText, reallyDroppedCount, PO_OWNED_FIELDS, stockCopyHoldsPo, stockDupFree, stockDupText, stockDupPartRefusal, stockPartBaseOf, stockIdCopies, primaryStockCopy, dupLineIdRefusal, pairLinesAndParts, ownStockDupPartRefusal } from './shared/orderPermissions.js';
 import { recordRevMiddleware, staleRefusal } from './shared/orderRev.js'; // a save from an old copy of an order is refused
 import { mergeBackgroundChanges } from './shared/backgroundMerge.js';
@@ -8628,6 +8628,8 @@ const updateInCollection = (col) => (req, res) => {
         // ERP-OWNSTOCK-RAISE-RESERVE: a raised used-up own-stock part is taken from stock again and reserves the extra units
         // Last of the field rules, so the refusals above judge the values as sent: a plain save writes no buying fields.
         if (Array.isArray(req.body.items)) buyingFieldsKeepStored(oldItem.items, req.body.items);
+        // t124: a plain save during review may not turn a supplier-less outsourcing part into money owed
+        if (Array.isArray(req.body.items)) keepSupplierlessMarks(oldItem, (oldItem.items || []).flatMap(it => (it && it.components) || []), req.body.items.flatMap(it => (it && it.components) || []));
         { const osRs = ownStockRaises(oldItem, Array.isArray(req.body.items) ? req.body.items : []); const osR = ownStockRaiseRefusal(db, oldItem, osRs); if (osR) return res.status(400).json(osR); applyOwnStockRaises(osRs); }
     }
 

@@ -1,0 +1,58 @@
+[
+  {
+    "step_number": "1",
+    "description": "[FB6240 section A: a PO number alone] Version: the first release holding t124. Private test copy only, made-up data, Turso / Dropbox / mail off, no outside network. Seed: made-up users with API keys (admin); customer 'Acme Test'; supplier s1 'Sup One'. Unless said, each case is its own outsourcing order in TECHNICAL_REVIEW with one line and one part of quantity 2, unit cost 50, tax 14 percent, source PROCUREMENT, status WAITING_CONTRACT_START, no supplier, noRfpNeeded true and a contract number. 'Update' = dispatch action update-component; 'line edit' = PUT /api/v1/orders/:id/items/:itemId with the parts; 'plain save' = PUT /api/v1/orders/:id with the items. 'Payables' = the total of GET /api/v1/ap read as admin, before and after. 'Refused' = HTTP 400 with an error and an Arabic error, nothing stored. 'Both marks cleared' = noRfpNeeded false and contractNumber ''. On a part with status RUNNING_OUTSOURCING_CONTRACT send only a poNumber: by update, by line edit and by plain save.",
+    "success_symptom": "Payables and the stored part do not change on any route.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "2",
+    "description": "[FB6241 section B: both marks cleared] Version: the first release holding t124. Private test copy only, made-up data, Turso / Dropbox / mail off, no outside network. Seed: made-up users with API keys (admin); customer 'Acme Test'; supplier s1 'Sup One'. Unless said, each case is its own outsourcing order in TECHNICAL_REVIEW with one line and one part of quantity 2, unit cost 50, tax 14 percent, source PROCUREMENT, status WAITING_CONTRACT_START, no supplier, noRfpNeeded true and a contract number. 'Update' = dispatch action update-component; 'line edit' = PUT /api/v1/orders/:id/items/:itemId with the parts; 'plain save' = PUT /api/v1/orders/:id with the items. 'Payables' = the total of GET /api/v1/ap read as admin, before and after. 'Refused' = HTTP 400 with an error and an Arabic error, nothing stored. 'Both marks cleared' = noRfpNeeded false and contractNumber ''. Both marks cleared by update on an order in TECHNICAL_REVIEW, by line edit on another, by update on one in LOGGED and on one in IN_HOLD whose status before the hold was TECHNICAL_REVIEW.",
+    "success_symptom": "Each is refused; payables unchanged (before the fix: 200 and +114).",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "3",
+    "description": "[FB6242 section C: outsourcing request mark] Version: the first release holding t124. Private test copy only, made-up data, Turso / Dropbox / mail off, no outside network. Seed: made-up users with API keys (admin); customer 'Acme Test'; supplier s1 'Sup One'. Unless said, each case is its own outsourcing order in TECHNICAL_REVIEW with one line and one part of quantity 2, unit cost 50, tax 14 percent, source PROCUREMENT, status WAITING_CONTRACT_START, no supplier, noRfpNeeded true and a contract number. 'Update' = dispatch action update-component; 'line edit' = PUT /api/v1/orders/:id/items/:itemId with the parts; 'plain save' = PUT /api/v1/orders/:id with the items. 'Payables' = the total of GET /api/v1/ap read as admin, before and after. 'Refused' = HTTP 400 with an error and an Arabic error, nothing stored. 'Both marks cleared' = noRfpNeeded false and contractNumber ''. Part ORDERED carrying only isOutsourcingRequest true: update sending isOutsourcingRequest false.",
+    "success_symptom": "Refused; payables unchanged.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "4",
+    "description": "[FB6243 section D: plain save] Version: the first release holding t124. Private test copy only, made-up data, Turso / Dropbox / mail off, no outside network. Seed: made-up users with API keys (admin); customer 'Acme Test'; supplier s1 'Sup One'. Unless said, each case is its own outsourcing order in TECHNICAL_REVIEW with one line and one part of quantity 2, unit cost 50, tax 14 percent, source PROCUREMENT, status WAITING_CONTRACT_START, no supplier, noRfpNeeded true and a contract number. 'Update' = dispatch action update-component; 'line edit' = PUT /api/v1/orders/:id/items/:itemId with the parts; 'plain save' = PUT /api/v1/orders/:id with the items. 'Payables' = the total of GET /api/v1/ap read as admin, before and after. 'Refused' = HTTP 400 with an error and an Arabic error, nothing stored. 'Both marks cleared' = noRfpNeeded false and contractNumber ''. Plain save with both marks cleared and a new part description; another with both mark fields left out; a third on an ORDERED part with both cleared.",
+    "success_symptom": "200; the marks are put back, the description is kept, payables unchanged.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "5",
+    "description": "[FB6244 section E: marks left out of a line edit] Version: the first release holding t124. Private test copy only, made-up data, Turso / Dropbox / mail off, no outside network. Seed: made-up users with API keys (admin); customer 'Acme Test'; supplier s1 'Sup One'. Unless said, each case is its own outsourcing order in TECHNICAL_REVIEW with one line and one part of quantity 2, unit cost 50, tax 14 percent, source PROCUREMENT, status WAITING_CONTRACT_START, no supplier, noRfpNeeded true and a contract number. 'Update' = dispatch action update-component; 'line edit' = PUT /api/v1/orders/:id/items/:itemId with the parts; 'plain save' = PUT /api/v1/orders/:id with the items. 'Payables' = the total of GET /api/v1/ap read as admin, before and after. 'Refused' = HTTP 400 with an error and an Arabic error, nothing stored. 'Both marks cleared' = noRfpNeeded false and contractNumber ''. Line edit leaving noRfpNeeded and contractNumber out of the part; another sending both cleared.",
+    "success_symptom": "Each is refused.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "6",
+    "description": "[FB6245 section F: changes that stay allowed] Version: the first release holding t124. Private test copy only, made-up data, Turso / Dropbox / mail off, no outside network. Seed: made-up users with API keys (admin); customer 'Acme Test'; supplier s1 'Sup One'. Unless said, each case is its own outsourcing order in TECHNICAL_REVIEW with one line and one part of quantity 2, unit cost 50, tax 14 percent, source PROCUREMENT, status WAITING_CONTRACT_START, no supplier, noRfpNeeded true and a contract number. 'Update' = dispatch action update-component; 'line edit' = PUT /api/v1/orders/:id/items/:itemId with the parts; 'plain save' = PUT /api/v1/orders/:id with the items. 'Payables' = the total of GET /api/v1/ap read as admin, before and after. 'Refused' = HTTP 400 with an error and an Arabic error, nothing stored. 'Both marks cleared' = noRfpNeeded false and contractNumber ''. Update with a new contract number; update setting only noRfpNeeded false while the contract number stays; plain save with nothing changed.",
+    "success_symptom": "Each is 200; payables unchanged.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "7",
+    "description": "[FB6246 section G: part with a supplier] Version: the first release holding t124. Private test copy only, made-up data, Turso / Dropbox / mail off, no outside network. Seed: made-up users with API keys (admin); customer 'Acme Test'; supplier s1 'Sup One'. Unless said, each case is its own outsourcing order in TECHNICAL_REVIEW with one line and one part of quantity 2, unit cost 50, tax 14 percent, source PROCUREMENT, status WAITING_CONTRACT_START, no supplier, noRfpNeeded true and a contract number. 'Update' = dispatch action update-component; 'line edit' = PUT /api/v1/orders/:id/items/:itemId with the parts; 'plain save' = PUT /api/v1/orders/:id with the items. 'Payables' = the total of GET /api/v1/ap read as admin, before and after. 'Refused' = HTTP 400 with an error and an Arabic error, nothing stored. 'Both marks cleared' = noRfpNeeded false and contractNumber ''. Part with supplier s1: both marks cleared by update.",
+    "success_symptom": "200 as before; payables unchanged.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "8",
+    "description": "[FB6247 section H: after the review] Version: the first release holding t124. Private test copy only, made-up data, Turso / Dropbox / mail off, no outside network. Seed: made-up users with API keys (admin); customer 'Acme Test'; supplier s1 'Sup One'. Unless said, each case is its own outsourcing order in TECHNICAL_REVIEW with one line and one part of quantity 2, unit cost 50, tax 14 percent, source PROCUREMENT, status WAITING_CONTRACT_START, no supplier, noRfpNeeded true and a contract number. 'Update' = dispatch action update-component; 'line edit' = PUT /api/v1/orders/:id/items/:itemId with the parts; 'plain save' = PUT /api/v1/orders/:id with the items. 'Payables' = the total of GET /api/v1/ap read as admin, before and after. 'Refused' = HTTP 400 with an error and an Arabic error, nothing stored. 'Both marks cleared' = noRfpNeeded false and contractNumber ''. Order in WAITING_SUPPLIERS with the review finished: both marks cleared by update; on another by plain save.",
+    "success_symptom": "Each is 200 and payables rise by 114, as before.",
+    "points": "1",
+    "record": "status"
+  }
+]
