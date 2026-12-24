@@ -8176,7 +8176,16 @@ const customerNameAsStored = (db, raw) => {
     return used.includes(raw) ? raw : used[0];
 };
 
+// A write request without a JSON body leaves req.body undefined. It gets an empty object, so the role and lock gates
+// (also those further down) answer as they do for {}, and it is refused with 400 before anything is stored.
+const NO_BODY = { error: 'Refused: the request has no JSON body, nothing was changed.', errorAr: 'مرفوض: الطلب لا يحتوي على بيانات JSON، لم يتم تغيير أي شيء.' };
+const takeNoBody = (req) => {
+    if (req.body && typeof req.body === 'object') return false;
+    req.body = {};
+    return true;
+};
 const addToCollection = (col) => (req, res) => {
+    const noBody = col !== 'ledger' && takeNoBody(req); // a ledger entry answers its own 400 below
     // R36 round 3 (validation 2, V2-G2 / V2-G5): the ledger type is stored in upper case (trimmed) before any gate, so the role gate,
     // the order payment booking, Cash / Bank and the operations log all read the same type; other types are refused in ledgerCreateRefusal.
     if (col === 'ledger' && req.body && typeof req.body.type === 'string') req.body.type = req.body.type.trim().toUpperCase();
@@ -8328,6 +8337,7 @@ const addToCollection = (col) => (req, res) => {
     if (col === 'userGroups' && !isAdminUser(req)) {
         return res.status(403).json({ error: GROUPS_ADMIN_ERROR });
     }
+    if (noBody) return res.status(400).json(NO_BODY);
     if (col === 'users' && newItem.password) newItem.password = hashPassword(newItem.password);
 
     if (col === 'orders') {
@@ -8628,6 +8638,7 @@ const callOffLinesChange = (oldItems, newItems) => {
 };
 const updateInCollection = (col) => (req, res) => {
     let poDroppedS = 0, lineCntS = 0; const rcvOutS = []; // Round 1326 (ERP-PART-RECEIVED-CLIENT (3)): parts whose client-sent PO number / PO group was not stored
+    const noBody = takeNoBody(req);
     const db = getDb(req);
     if (col === 'inventory') { const iw = inventoryWriteRefusal(req, db); if (iw) return res.status(403).json(iw); } // ERP-INV-WRITE-NOROLEGATE
     if (!db[col]) db[col] = [];
@@ -8644,6 +8655,7 @@ const updateInCollection = (col) => (req, res) => {
     // R37: relay settings: admin only when they differ; blank password keeps the saved one for the same destination only.
     if (col === 'settings') { relayWrapJson(req, res); const rs = relaySaveCheck(req, index === -1 ? null : db[col][index], req.body); if (rs.error) return res.status(rs.status).json({ error: rs.error, ...(rs.code ? { code: rs.code } : {}) }); req.body = rs.body; }
     if (index === -1) {
+        if (noBody) return res.status(404).json({ error: "Item not found" });
         if (col === 'settings' || col === 'modules') {
             const user = req.headers['x-user'] || 'System';
             if (col === 'settings') { const sc = settingsCreateRefusal(req, db, req.body); if (sc) return res.status(sc.status).json({ error: sc.error }); }
@@ -8863,6 +8875,7 @@ const updateInCollection = (col) => (req, res) => {
     // legacy odd stored entries) or not sent stay as stored
     if (col === 'users' && req.body && req.body.roles !== undefined && !sameJsonValue(req.body.roles, oldItem.roles)) { const ur = userRolesInput(req.body.roles); if (ur.error) return res.status(400).json(ur); updated.roles = ur.roles; }
     if (col === 'users' && req.body.password) updated.password = hashPassword(req.body.password);
+    if (noBody && ['orders', 'customers', 'users', 'settings'].includes(col)) return res.status(400).json(NO_BODY);
 
     // Encrypt sensitive settings before storing with preservation guards for empty fields
     if (col === 'settings') {
@@ -10496,6 +10509,7 @@ app.get('/api/v1/user-guide/download', (req, res) => {
 
 // --- ORDER SUB-RESOURCES & CONVENIENCE ENDPOINTS ---
 app.post('/api/v1/orders/:id/items', (req, res) => {
+    const noBody = takeNoBody(req);
     const db = getDb(req);
     const user = req.headers['x-user'] || 'System';
     const order = (db.orders || []).find(o => o.id === req.params.id);
@@ -10507,6 +10521,7 @@ app.post('/api/v1/orders/:id/items', (req, res) => {
     { const st = staleRefusal(order, req.body?.recordRev); if (st) return res.status(409).json(st); delete req.body?.recordRev; } // never stored on a line
 
     { const rootN = closedRootOfCallOff(order, db.orders || []); if (rootN) return res.status(400).json({ error: `Refused: order ${order.internalOrderNumber} is a call-off of the closed blanket contract ${rootN.internalOrderNumber}; the closed settlement is final - no line can be added.` }); }
+    if (noBody) return res.status(400).json(NO_BODY);
     const item = req.body;
     if (firstFraction([item.quantity]) !== undefined) return res.status(400).json({ error: `Rejected: fraction ${item.quantity} is not allowed (whole units only).` });
     // Round 1329 (ERP-1326-NICE N4): the new line's parts are whole units too (as the order create / save and add-component)
@@ -10567,6 +10582,7 @@ app.post('/api/v1/orders/:id/items', (req, res) => {
 });
 
 app.put('/api/v1/orders/:id/items/:itemId', (req, res) => {
+    const noBody = takeNoBody(req);
     const db = getDb(req);
     const user = req.headers['x-user'] || 'System';
     const order = (db.orders || []).find(o => o.id === req.params.id);
@@ -10584,6 +10600,7 @@ app.put('/api/v1/orders/:id/items/:itemId', (req, res) => {
 
     // R34 round 11 (validator 10, defect 3): the lines of a call-off of a closed blanket contract are final on every path.
     { const rootP = closedRootOfCallOff(order, db.orders || []); if (rootP) return res.status(400).json({ error: `Refused: order ${order.internalOrderNumber} is a call-off of the closed blanket contract ${rootP.internalOrderNumber}; the closed settlement is final - no line can be changed.` }); }
+    if (noBody) return res.status(400).json(NO_BODY);
     const oldItem = order.items[itemIdx];
     { const why = oddPartsInRequest(req.body.components, oldItem && oldItem.components); if (why) return res.status(400).json(partsRefusalBody(itemIdx + 1, why)); } // ERP-NULL-PART (G6)
     // v1.0001347 (ERP-1338-NOTES c): an id sent as null, undefined or empty text is no id: the line keeps its stored id (before, the merge

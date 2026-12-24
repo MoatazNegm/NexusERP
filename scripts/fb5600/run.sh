@@ -3,7 +3,7 @@
 # run.sh <app tree> <out dir> [A..F|U|all|A,C,...]
 # A (6, FB5600-FB5605) the whole order save: old copy refused, save after a refresh; B (6, FB5610-FB5615) lines added, changed, removed;
 # C (4, FB5620-FB5623) old orders and callers without recordRev; D (5, FB5630-FB5634) refusal order, order actions, saves at the same
-# time; E (6, FB5640-FB5645) API key, sandbox and a server restart; F (4, FB5650-FB5653) requests without a body;
+# time; E (6, FB5640-FB5645) API key, sandbox and a server restart; F (6, FB5650-FB5655) requests without a body;
 # U (2, FB5660-FB5661) the refusal on the order screen in Chromium (needs a built dist/ in <app tree>, playwright in PY, CHROME), identity gate
 # off in its copy.
 # Every section runs on its own fresh private server (made-up data, Turso / Dropbox / mail off, loopback only in its own unshare -m -n
@@ -17,7 +17,7 @@ case "$SEC" in all) LIST="A B C D E F U";; *) LIST=$(echo "$SEC" | tr ',' ' ');;
 P=${FB5600_PORT:-19000}
 : > "$OUT/summary.txt"
 for S in $LIST; do
-  case "$S" in A|B|E) EXP=6;; C|F) EXP=4;; U) EXP=2;; D) EXP=5;; *) echo "unknown section $S"; exit 2;; esac
+  case "$S" in A|B|E|F) EXP=6;; C) EXP=4;; U) EXP=2;; D) EXP=5;; *) echo "unknown section $S"; exit 2;; esac
   case "$S" in E) PH=2;; *) PH=1;; esac
   P=$((P + 1))
   if [ "$S" = U ]; then

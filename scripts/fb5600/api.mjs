@@ -133,4 +133,17 @@ if (SEC === 'F') {
   await check('FB5653', 'without a body the 403 of the order lock and of the role still come first', async ok => {
     await bare(ok, 'lock, add', 'sales1', 'POST', U('locked') + '/items', 403, /./); await bare(ok, 'lock, change', 'sales1', 'PUT', U('locked') + '/items/none', 403, /./);
     await bare(ok, 'role, add', 'shp1', 'POST', U('call') + '/items', 403, /./); });
+  // a record that exists: 400 in English and Arabic; the whole data file stays as before. Sent without a body and without a content type
+  // (call() names JSON, and the server reads an empty body named JSON as {}), then with a plain text body.
+  const none = async (ok, name, method, path, text = /no JSON body/) => {
+    const cookie = await login('adm1');
+    for (const [kind, x] of [['no body', { headers: { cookie } }], ['text', { headers: { cookie, 'content-type': 'text/plain' }, body: 'hello' }]]) {
+      const what = `${name}, ${kind}`, b = JSON.stringify(db()), r = await fetch(BASE + path, { method, ...x }), t = await r.text(); let j = null; try { j = JSON.parse(t); } catch { j = null; }
+      console.log(`  adm1 ${method} ${path} (${kind}) -> ${r.status} ${t.slice(0, 200).replace(/\s+/g, ' ')}`); ok(r.status === 400, `${what}: http ${r.status}`);
+      ok(j && text.test(j.error || '') && /[\u0600-\u06ff]/.test(j.errorAr || ''), `${what}: text ${j && j.error}`); ok(JSON.stringify(db()) === b, `${what}: stored data changed`); } };
+  await check('FB5654', 'without a body: a new order, the save of an order and the save of a customer that exist are 400', async ok => {
+    const c = db().customers[0]; ok(c && c.id, 'no made-up customer');
+    await none(ok, 'new order', 'POST', '/api/v1/orders', /Customer name is required/); await none(ok, 'order', 'PUT', U('plain')); await none(ok, 'customer', 'PUT', '/api/v1/customers/' + (c && c.id)); });
+  await check('FB5655', 'without a body: add a line to an order that exists and change a line that exists are 400', async ok => {
+    await none(ok, 'add', 'POST', U('plain') + '/items'); await none(ok, 'change', 'PUT', U('plain') + '/items/iplain'); });
 }

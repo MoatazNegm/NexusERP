@@ -218,13 +218,27 @@
   },
   {
     "step_number": "32",
+    "description": "[FB5654 section F: without a body: a new order, the save of an order and the save of a customer that exist are 400]  As adm1, first without a body and without a Content-Type header, then with the plain text body hello (Content-Type text/plain): POST /api/v1/orders, PUT /api/v1/orders/<id> on oplain, PUT /api/v1/customers/<id> of the first customer.",
+    "success_symptom": "400 each, a JSON reply with an English and an Arabic text (the new order: the customer name is required; the others: no JSON body); the data file is as before. Before: 500 with an HTML page that shows server paths.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "33",
+    "description": "[FB5655 section F: without a body: add a line to an order that exists and change a line that exists are 400]  Sent both ways of FB5654: POST /api/v1/orders/<id>/items on oplain and PUT /api/v1/orders/<id>/items/iplain.",
+    "success_symptom": "400 each, no JSON body, in English and Arabic; the data file is as before. Before: 500 as in FB5654.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "34",
     "description": "[FB5660 section U: saved language en: an old copy saved on the order screen is refused in English, then Arabic; the form stays as typed]  Saved language English. As adm1 open Order Management, Logged, Resume Record of oen; sales1 saves {notes} by PUT /api/v1/orders/<id>; adm1 types 47 in Payment SLA (Days) and saves.",
     "success_symptom": "The answer is 409. The message shows the English text, then the Arabic one. The form keeps the typed 47; the stored order keeps the note of sales1 and does not get the 47.",
     "points": 1,
     "record": "status"
   },
   {
-    "step_number": "33",
+    "step_number": "35",
     "description": "[FB5661 section U: saved language ar: an old copy saved on the order screen is refused in English, then Arabic; the form stays as typed]  The same with saved language Arabic, on oar.",
     "success_symptom": "As FB5660. Before: the Arabic text only.",
     "points": 1,

@@ -45,6 +45,8 @@ D = {
  'FB5651': ('As adm1, no request body: POST ' + L + ' on an order that does not exist, then on ocall.', '404, then 400 (call-off of a closed blanket contract); nothing stored. Before: 404, then 500.'),
  'FB5652': ('As adm1, no request body: PUT ' + L + '/<line> on an order that does not exist, on a line of oplain that does not exist, and on ocall.', '404, 404, 400 (call-off of a closed blanket contract); nothing stored. Before: 404, 500, 500.'),
  'FB5653': ('No request body: as sales1 add and change a line of olocked, as shp1 add a line to ocall.', '403 each (the order lock, the role); nothing stored.'),
+ 'FB5654': ('As adm1, first without a body and without a Content-Type header, then with the plain text body hello (Content-Type text/plain): POST /api/v1/orders, ' + P + ' on oplain, PUT /api/v1/customers/<id> of the first customer.', '400 each, a JSON reply with an English and an Arabic text (the new order: the customer name is required; the others: no JSON body); the data file is as before. Before: 500 with an HTML page that shows server paths.'),
+ 'FB5655': ('Sent both ways of FB5654: POST ' + L + ' on oplain and PUT ' + L + '/iplain.', '400 each, no JSON body, in English and Arabic; the data file is as before. Before: 500 as in FB5654.'),
  'FB5660': ('Saved language English. As adm1 open Order Management, Logged, Resume Record of oen; sales1 saves {notes} by ' + P + '; adm1 types 47 in Payment SLA (Days) and saves.', 'The answer is 409. The message shows the English text, then the Arabic one. The form keeps the typed 47; the stored order keeps the note of sales1 and does not get the 47.'),
  'FB5661': ('The same with saved language Arabic, on oar.', 'As FB5660. Before: the Arabic text only.'),
 }
@@ -59,7 +61,7 @@ wr = lambda n, s: open(os.path.join(out, n), 'w', encoding='utf-8', newline='\n'
 wr('FB5600.json', json.dumps([{'step_number': str(n + 1), 'description': '[%s %s: %s] %s %s' % (i, sec, t, V + ' Seed: ' + DATA + '.' if n == 0 else '', d), 'success_symptom': sym, 'points': 1, 'record': 'status'} for n, (i, sec, t, d, sym) in enumerate(S)], ensure_ascii=False, indent=2))
 md = ['# NexusERP-AI FB5600 Critical t98: a save made from an old copy of an order is refused', '',
       '- **Area / version / common data:** ' + V, '- **Seed:** ' + DATA + '.',
-      '- **Ids:** FB5600-FB5605, FB5610-FB5615, FB5620-FB5623, FB5630-FB5634, FB5640-FB5645, FB5650-FB5653, FB5660-FB5661 (%d steps, one grouped sheet, 7 sections); each section runs on its own fresh private server and is judged on its own.' % len(S),
+      '- **Ids:** FB5600-FB5605, FB5610-FB5615, FB5620-FB5623, FB5630-FB5634, FB5640-FB5645, FB5650-FB5655, FB5660-FB5661 (%d steps, one grouped sheet, 7 sections); each section runs on its own fresh private server and is judged on its own.' % len(S),
       '- **Runner:** scripts/fb5600/run.sh <app tree> <out dir> [A..F|U|all] (summary only; full detail in <out dir>/full-<section>.log). Expect %d of %d.' % (len(S), len(S)), '']
 for n, (i, sec, t, d, sym) in enumerate(S):
     md += ['## Step %d (%s, %s: %s)' % (n + 1, i, sec, t), '', '**Description:** ' + d, '', '**Success symptom:** ' + sym, '']
