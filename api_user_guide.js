@@ -153,7 +153,7 @@ Every state transition and operational mutation uses this endpoint:
 \`\`\`
 
 **Available Actions:**
-- \`finalize-study\`: Finalize Technical Review; transitions order to \`WAITING_SUPPLIERS\`. Possible from \`LOGGED\`, \`TECHNICAL_REVIEW\` and \`NEGATIVE_MARGIN\` (400 otherwise).
+- \`finalize-study\`: Finalize Technical Review; transitions order to \`WAITING_SUPPLIERS\`. Possible from \`LOGGED\`, \`TECHNICAL_REVIEW\` and \`NEGATIVE_MARGIN\`; while the review is still open (never finished, or back in one of these statuses after the last finish) also from \`RUNNING_OUTSOURCING_CONTRACT\`, \`WAITING_SUPPLIERS\` and \`WAITING_FACTORY\`, and, when a \`PROCUREMENT\` part of a line that is not outsourcing is still \`NEW\`, from \`IN_PRODUCT_HUB\`, \`MANUFACTURING\`, \`MANUFACTURING_COMPLETED\`, \`ISSUE_INVOICE\` and \`INVOICED\` (400 otherwise).
 - \`rollback-to-logged\`: Rollback order to \`LOGGED\` status for logging team review; freezes Technical Review with lock badge until updated.
 - \`toggle-acceptance\`: Toggle item acceptance in Technical Review (\`{ itemId, isAccepted }\`).
 - \`set-production-type\`: Switch item production mode (\`{ itemId, type: 'MANUFACTURING' | 'TRADING' | 'OUTSOURCING' }\`). The field is \`type\`; a missing or other value is refused (400).

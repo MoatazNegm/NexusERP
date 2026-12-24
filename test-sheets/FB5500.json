@@ -1,7 +1,7 @@
 [
   {
     "step_number": "1",
-    "description": "[FB5500 section A: sales saves FULFILLED on a LOGGED order: refused (403), nothing changed] Version: v1.0001362 or later (critical fix ERP-ORDER-STATUS-ROLES). Before, a plain order save or a create stored any valid status for every role, and several order actions had no role or status check. Now a plain save changes the status only for admin and management (the rollback to LOGGED keeps its own checks), an order starts in LOGGED, and the named actions check the role and the current status; a refusal changes nothing. Private test copy only, made-up data (runner seed.mjs), Turso / Dropbox / mail off, no outside network, identity gate ON: every user signs in with POST /api/v1/login and sends only the session cookie. Stored values are read back from the copy's data file. Seed: made-up users adm1 admin, mgr1 management, om1 order_management, sales1 sales, pln1 planning, proc1 procurement, src1 sourcing, fin1 finance, inv1 inventory, wh1 warehouse, log1 logistics, shp1 shipment, fac1 factory, gov1 Gov.EInvoice, crm1 crm, grpf crm + group finance, grpm crm + group management, nor1 no role; orders with one line each: olog LOGGED; owait, onote, ohold, oown, ogrp, oodd, oback WAITING_SUPPLIERS; odone FULFILLED; omade MANUFACTURING_COMPLETED; ofac WAITING_FACTORY; osvch (service) IN_HOLD; osvcd (service) FULFILLED; orej REJECTED; olow NEGATIVE_MARGIN. PUT /api/v1/orders/<id> {status: \"FULFILLED\"} on olog as sales1.",
+    "description": "[FB5500 section A: sales saves FULFILLED on a LOGGED order: refused (403), nothing changed] Version: v1.0001362 or later (critical fix ERP-ORDER-STATUS-ROLES). Before, a plain order save or a create stored any valid status for every role, and several order actions had no role or status check. Now a plain save changes the status only for admin and management (the rollback to LOGGED keeps its own checks), an order starts in LOGGED, and the named actions check the role and the current status; a refusal changes nothing. The technical review can be finished as long as it is open, also when the server has moved the order on. Private test copy only, made-up data (runner seed.mjs), Turso / Dropbox / mail off, no outside network, identity gate ON: every user signs in with POST /api/v1/login and sends only the session cookie. Stored values are read back from the copy's data file. Seed: made-up users adm1 admin, mgr1 management, om1 order_management, sales1 sales, pln1 planning, proc1 procurement, src1 sourcing, fin1 finance, inv1 inventory, wh1 warehouse, log1 logistics, shp1 shipment, fac1 factory, gov1 Gov.EInvoice, crm1 crm, grpf crm + group finance, grpm crm + group management, nor1 no role; orders with one line each: olog LOGGED; owait, onote, ohold, oown, ogrp, oodd, oback WAITING_SUPPLIERS; odone FULFILLED; omade MANUFACTURING_COMPLETED; ofac WAITING_FACTORY; osvch (service) IN_HOLD; osvcd (service) FULFILLED; orej REJECTED; olow NEGATIVE_MARGIN; sections I and J: LOGGED orders with one or two lines not yet accepted (or1-or16, oz1, oz2, oz4, oy1-oy4), a stock order ostk, and orders seeded in their status (oa1, oa3, oa6, od2-od6, on0-on3, oe0-oe3, oo0-oo3). PUT /api/v1/orders/<id> {status: \"FULFILLED\"} on olog as sales1.",
     "success_symptom": "403 with an English and an Arabic text; every stored order is byte for byte as before. The text names LOGGED and FULFILLED. Before: 200 and FULFILLED stored.",
     "points": 1,
     "record": "status"
@@ -332,6 +332,146 @@
     "step_number": "48",
     "description": "[FB5573 section H: after the restart: finance releases to WAITING_SUPPLIERS, a sales save of FULFILLED is still refused]  Release ohold as fin1; PUT /api/v1/orders/<id> {status: \"FULFILLED\"} as sales1.",
     "success_symptom": "WAITING_SUPPLIERS; then 403 with an English and an Arabic text; every stored order is byte for byte as before.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "49",
+    "description": "[FB5580 section I: a cost sheet moves an outsourcing order on during the review: planning, or an admin, still finishes the review]  As pln1: POST /api/v1/orders/<id>/dispatch-action upload-cost-sheet, toggle-acceptance on or1 and or2 (one outsourcing line, LOGGED); then finalize-study on or1 as pln1, on or2 as adm1.",
+    "success_symptom": "200; technicalReviewFinishedAt is stored and the order log has one new line \"Technical study finalized and pushed to Procurement\". RUNNING_OUTSOURCING_CONTRACT. Before: 400.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "50",
+    "description": "[FB5581 section I: the same with the line accepted first, a blanket order, two lines, a blanket order with two lines]  The same on or3 (accepted before the sheet), or4 (blanket), or5 (two lines), or6 (blanket, two lines, one sheet).",
+    "success_symptom": "200; technicalReviewFinishedAt is stored and the order log has one new line \"Technical study finalized and pushed to Procurement\".",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "51",
+    "description": "[FB5582 section I: on hold the finish is refused (400), after the release it is possible]  Sheet and acceptance on or7, hold as fin1, finalize-study as pln1 and adm1; release as fin1, finalize-study as pln1.",
+    "success_symptom": "On hold each 400 with an English and an Arabic text; every stored order is byte for byte as before. After the release: 200; technicalReviewFinishedAt is stored and the order log has one new line \"Technical study finalized and pushed to Procurement\".",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "52",
+    "description": "[FB5583 section I: no-RFP un-ticked on a mixed order, and a margin block released: the review can be finished]  or9 (outsourcing line, factory line from stock): sheet, both accepted, update-component {noRfpNeeded: false}; or10 (outsourcing) and or11 (trading): accepted, unitCost 500 (NEGATIVE_MARGIN), release-margin as mgr1; finalize-study as pln1.",
+    "success_symptom": "Each 200; technicalReviewFinishedAt is stored and the order log has one new line \"Technical study finalized and pushed to Procurement\".",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "53",
+    "description": "[FB5584 section I: the margin block goes away when the dear part is removed: the review can be finished]  or12: a part taken from the stock order ostk, a dear part (900) added (NEGATIVE_MARGIN) and removed again; finalize-study.",
+    "success_symptom": "200; technicalReviewFinishedAt is stored and the order log has one new line \"Technical study finalized and pushed to Procurement\".",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "54",
+    "description": "[FB5585 section I: a part added in a margin block after the finish: the review counts as open again and the part reaches Procurement]  or13: accepted, finalize-study, unitCost 500, a part added while blocked, unitCost 10; finalize-study again.",
+    "success_symptom": "200; technicalReviewFinishedAt is stored and the order log has one new line \"Technical study finalized and pushed to Procurement\". The added part goes from NEW to PENDING_OFFER.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "55",
+    "description": "[FB5586 section I: a finished review is not finished again: refused (400) at once, after a new sheet, and after hold and release]  or14: finished, finalize-study again, a new sheet, finalize-study again; or8: finished, held, released, finalize-study again; as pln1 and adm1.",
+    "success_symptom": "Every second finish 400 with an English and an Arabic text; every stored order is byte for byte as before.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "56",
+    "description": "[FB5587 section I: finished, then rolled back or saved back to LOGGED and reviewed again: the review can be finished again]  or15: finished, rollback-to-logged, order saved; or16: finished, saved with {status: \"LOGGED\"}; each reviewed again, finalize-study.",
+    "success_symptom": "200; technicalReviewFinishedAt is stored and the order log has one new line \"Technical study finalized and pushed to Procurement\".",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "57",
+    "description": "[FB5588 section I: older orders: finished by the log line only or by the field only: refused (400); by neither: possible]  finalize-study on oa1 (log line only), oa6 (technicalReviewFinishedAt only) as pln1 and adm1, and oa3 (neither) as pln1.",
+    "success_symptom": "oa1 and oa6 each 400 with an English and an Arabic text; every stored order is byte for byte as before. oa3 200; technicalReviewFinishedAt is stored and the order log has one new line \"Technical study finalized and pushed to Procurement\".",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "58",
+    "description": "[FB5589 section I: no part waits: INVOICED, IN_HOLD, MANUFACTURING, IN_PRODUCT_HUB and DELIVERED refused (400)]  finalize-study on od2 INVOICED, od3 IN_HOLD, od4 MANUFACTURING, od5 IN_PRODUCT_HUB, od6 DELIVERED as pln1 and adm1 (review open, no part to buy).",
+    "success_symptom": "Each 400 with an English and an Arabic text; every stored order is byte for byte as before.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "59",
+    "description": "[FB5590 section J: IN_PRODUCT_HUB after a released margin block, a part still to buy: finished once, a second finish is refused (400)]  Lines accepted, unitCost 900 on the part to buy (NEGATIVE_MARGIN), release-margin as mgr1: oz1 (a line from stock, a line to buy) is IN_PRODUCT_HUB; finalize-study as pln1, then again as pln1 and adm1.",
+    "success_symptom": "200; technicalReviewFinishedAt is stored and the order log has one new line \"Technical study finalized and pushed to Procurement\". WAITING_SUPPLIERS, the part is PENDING_OFFER; then 400 with an English and an Arabic text; every stored order is byte for byte as before.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "60",
+    "description": "[FB5591 section J: the same with the cost corrected: the part is bought and received, the order is back in the hub]  Lines accepted, unitCost 900 on the part to buy (NEGATIVE_MARGIN), release-margin as mgr1: The same on oz2, unitCost 10 again before the finish. Then award-tender-batch and issue-po-batch as proc1, receive-component as inv1.",
+    "success_symptom": "200; technicalReviewFinishedAt is stored and the order log has one new line \"Technical study finalized and pushed to Procurement\". At the end IN_PRODUCT_HUB.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "61",
+    "description": "[FB5592 section J: the same with one line, half from stock, half to buy]  Lines accepted, unitCost 900 on the part to buy (NEGATIVE_MARGIN), release-margin as mgr1: The same on oz4 (one line, one piece from stock, one to buy). Then award-tender-batch and issue-po-batch as proc1, receive-component as inv1.",
+    "success_symptom": "200; technicalReviewFinishedAt is stored and the order log has one new line \"Technical study finalized and pushed to Procurement\". At the end IN_PRODUCT_HUB.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "62",
+    "description": "[FB5593 section J: MANUFACTURING, the factory started first: the review is finished, the part is bought and received]  Lines accepted, unitCost 900 on the part to buy (NEGATIVE_MARGIN), release-margin as mgr1: oy1 (a factory line, one part from stock, one to buy) is WAITING_FACTORY; start-production as fac1; finalize-study as pln1. Then award-tender-batch and issue-po-batch as proc1, receive-component as inv1.",
+    "success_symptom": "200; technicalReviewFinishedAt is stored and the order log has one new line \"Technical study finalized and pushed to Procurement\". WAITING_SUPPLIERS; after the receipt WAITING_FACTORY. Before: 400.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "63",
+    "description": "[FB5594 section J: MANUFACTURING_COMPLETED: the same]  The same on oy2 with finish-production before the finish of the review. Then award-tender-batch and issue-po-batch as proc1, receive-component as inv1.",
+    "success_symptom": "200; technicalReviewFinishedAt is stored and the order log has one new line \"Technical study finalized and pushed to Procurement\". WAITING_SUPPLIERS; after the receipt WAITING_FACTORY. Before: 400.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "64",
+    "description": "[FB5595 section J: INVOICED from the hub: the review is finished, the part is bought and received]  Lines accepted, unitCost 900 on the part to buy (NEGATIVE_MARGIN), release-margin as mgr1: oy3 is IN_PRODUCT_HUB; issue-invoice as fin1; finalize-study as pln1. Then award-tender-batch and issue-po-batch as proc1, receive-component as inv1.",
+    "success_symptom": "200; technicalReviewFinishedAt is stored and the order log has one new line \"Technical study finalized and pushed to Procurement\". WAITING_SUPPLIERS; after the receipt IN_PRODUCT_HUB. Before: 400.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "65",
+    "description": "[FB5596 section J: ISSUE_INVOICE, the invoice voided: the same]  The same on oy4 with void-invoice after the invoice (ISSUE_INVOICE). Then award-tender-batch and issue-po-batch as proc1, receive-component as inv1.",
+    "success_symptom": "200; technicalReviewFinishedAt is stored and the order log has one new line \"Technical study finalized and pushed to Procurement\". WAITING_SUPPLIERS; after the receipt IN_PRODUCT_HUB. Before: 400.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "66",
+    "description": "[FB5597 section J: these four statuses, review open, nothing left to buy: refused (400)]  finalize-study on on0 MANUFACTURING, on1 MANUFACTURING_COMPLETED, on2 INVOICED, on3 ISSUE_INVOICE as pln1 and adm1.",
+    "success_symptom": "Each 400 with an English and an Arabic text; every stored order is byte for byte as before.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "67",
+    "description": "[FB5598 section J: these four statuses, review finished, a part to buy is NEW: refused (400)]  The same on oe0 to oe3 (log line and field of the finish are there).",
+    "success_symptom": "Each 400 with an English and an Arabic text; every stored order is byte for byte as before.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "68",
+    "description": "[FB5599 section J: these four statuses, review open, only an outsourcing line has a NEW part: refused (400)]  The same on oo0 to oo3 (a factory line from stock and an outsourcing line with a NEW part).",
+    "success_symptom": "Each 400 with an English and an Arabic text; every stored order is byte for byte as before.",
     "points": 1,
     "record": "status"
   }
