@@ -36,12 +36,20 @@ D = {
  'FB5727': ('Save oMake with status MANUFACTURING_COMPLETED (this uses up the rest of its stock) and line quantity 0: as sales1 with an old recordRev; as adm1 with an old one; as adm1 with the right one. Then as adm1 with the right quantity.', '403, 409, 400, stock and orders unchanged each time; then 200: the 4 reserved units of Delta Co. leave first; TWO-B 2 (Alpha), the part says Alpha 4, Delta Co. 4.'),
  'FB5728': ('As adm1 save oRoot with status MANUFACTURING_COMPLETED and internal order number REF-oBase (oCall would then belong to oRoot); then without the new number.', '400 (would move call-off), stock and orders unchanged; then 200: LATE-F 3 (Alpha).'),
  'FB5730': ('As adm1 POST an order and then a line, both with made-up supplierLots and takenSupplierLots.', 'Both stored without these fields.'),
- 'FB5731': ('As adm1 PUT the line lUsed and update-component of cUsed with false takenSupplierLots.', 'The part still says Alpha 4.'),
+ 'FB5731': ('As adm1 PUT the line lUsed with false takenSupplierLots, with an empty list and without the field; then update-component of cUsed with false ones.', 'The part still says Alpha 4 after each call.'),
  'FB5740': ('As inv1 adjust USE-E +1 for s1. Then the server is stopped and started again on the same data.', 'OLD-A is byte for byte as before; USE-E Alpha 1, Delta Co. 5.'),
  'FB5741': ('Read USE-E; adjust it +1 for s1.', 'As stored before; then Alpha 2, Delta Co. 5.'),
+ 'FB5750': ('As inv1, screens in English, open Inventory & Hub; choose the supplier Delta Co., then "No supplier recorded".', 'The list names Alpha, Delta Co. and the stock without a supplier. Delta Co.: only TWO-B and USE-E. No supplier: OLD-A, none of TWO-B, DEL-D, USE-E.'),
+ 'FB5751': ('All suppliers again; search for Delta, for the "No supplier recorded" text of that language, for DEL-D, for "made-up part USE-E".', 'TWO-B and USE-E; OLD-A and NEG-C; DEL-D; USE-E.'),
+ 'FB5752': ('Open the tabs reception, hub, dispatch and opening balance.', 'Each opens; no page error.'),
+ 'FB5753': ('As inv1, screens in Arabic, open Inventory & Hub; choose the supplier Delta Co., then "No supplier recorded".', 'The list names Alpha, Delta Co. and the stock without a supplier. Delta Co.: only TWO-B and USE-E. No supplier: OLD-A, none of TWO-B, DEL-D, USE-E.'),
+ 'FB5754': ('All suppliers again; search for Delta, for the "No supplier recorded" text of that language, for DEL-D, for "made-up part USE-E".', 'TWO-B and USE-E; OLD-A and NEG-C; DEL-D; USE-E.'),
+ 'FB5755': ('Open the tabs reception, hub, dispatch and opening balance.', 'Each opens; no page error.'),
 }
-SEC = {'0': 'A', '1': 'B', '2': 'C', '3': 'D', '4': 'E'}
+SEC = {'0': 'A', '1': 'B', '2': 'C', '3': 'D', '4': 'E', '5': 'U'}
 T = re.findall(r"check\('(FB57\d\d)', '((?:[^'\\]|\\.)*)'", open(os.path.join(HERE, 'api.mjs'), encoding='utf-8').read())
+U = {'0': 'the list names the suppliers; the filter shows one supplier, then the stock without one', '1': 'the search finds a supplier, the stock without one, a part number and a description', '2': 'every inventory tab opens without a page error'}
+T += [('FB575%d' % n, ('English: ' if n < 3 else 'Arabic: ') + U[str(n % 3)]) for n in range(6)]
 assert [i for i, _ in T] == sorted(D), 'the steps of api.mjs and of this sheet differ'
 S = [(i, 'section ' + SEC[i[4]], t.replace("\\'", "'"), D[i][0], D[i][1]) for i, t in T]
 out = sys.argv[1]
@@ -49,8 +57,8 @@ wr = lambda n, s: open(os.path.join(out, n), 'w', encoding='utf-8', newline='\n'
 wr('FB5700.json', json.dumps([{'step_number': str(n + 1), 'description': '[%s %s: %s] %s %s' % (i, sec, t, V + ' Seed: ' + DATA + '.' if n == 0 else '', d), 'success_symptom': sym, 'points': 1, 'record': 'status'} for n, (i, sec, t, d, sym) in enumerate(S)], ensure_ascii=False, indent=2))
 md = ['# NexusERP-AI FB5700 t100: every unit of stock keeps its supplier (server)', '',
       '- **Area / version / common data:** ' + V, '- **Seed:** ' + DATA + '.',
-      '- **Ids:** FB5700-FB5707, FB5710-FB5715, FB5720-FB5728, FB5730-FB5731, FB5740-FB5741 (%d steps, one grouped sheet, 5 sections); each section runs on its own fresh private server; within a section the steps run in order.' % len(S),
-      '- **Runner:** scripts/fb5700/run.sh <app tree> <out dir> [A..E|all] (summary only; full detail in <out dir>/full-<section>.log). Expect %d of %d.' % (len(S), len(S)), '']
+      '- **Ids:** FB5700-FB5707, FB5710-FB5715, FB5720-FB5728, FB5730-FB5731, FB5740-FB5741, FB5750-FB5755 (%d steps, one grouped sheet, 6 sections); each section runs on its own fresh private server; within a section the steps run in order.' % len(S),
+      '- **Runner:** scripts/fb5700/run.sh <app tree> <out dir> [A..E|U|all] (summary only; full detail in <out dir>/full-<section>.log). Expect %d of %d.' % (len(S), len(S)), '']
 for n, (i, sec, t, d, sym) in enumerate(S):
     md += ['## Step %d (%s, %s: %s)' % (n + 1, i, sec, t), '', '**Description:** ' + d, '', '**Success symptom:** ' + sym, '']
 wr('FB5700.md', '\n'.join(md)); print(len(S), 'steps')

@@ -169,8 +169,8 @@
   },
   {
     "step_number": "25",
-    "description": "[FB5731 section D: a line edit and update-component keep the stored value]  As adm1 PUT the line lUsed and update-component of cUsed with false takenSupplierLots.",
-    "success_symptom": "The part still says Alpha 4.",
+    "description": "[FB5731 section D: a line edit and update-component keep the stored value]  As adm1 PUT the line lUsed with false takenSupplierLots, with an empty list and without the field; then update-component of cUsed with false ones.",
+    "success_symptom": "The part still says Alpha 4 after each call.",
     "points": 1,
     "record": "status"
   },
@@ -185,6 +185,48 @@
     "step_number": "27",
     "description": "[FB5741 section E: after a restart the lots are as stored and the next change works]  Read USE-E; adjust it +1 for s1.",
     "success_symptom": "As stored before; then Alpha 2, Delta Co. 5.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "28",
+    "description": "[FB5750 section U: English: the list names the suppliers; the filter shows one supplier, then the stock without one]  As inv1, screens in English, open Inventory & Hub; choose the supplier Delta Co., then \"No supplier recorded\".",
+    "success_symptom": "The list names Alpha, Delta Co. and the stock without a supplier. Delta Co.: only TWO-B and USE-E. No supplier: OLD-A, none of TWO-B, DEL-D, USE-E.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "29",
+    "description": "[FB5751 section U: English: the search finds a supplier, the stock without one, a part number and a description]  All suppliers again; search for Delta, for the \"No supplier recorded\" text of that language, for DEL-D, for \"made-up part USE-E\".",
+    "success_symptom": "TWO-B and USE-E; OLD-A and NEG-C; DEL-D; USE-E.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "30",
+    "description": "[FB5752 section U: English: every inventory tab opens without a page error]  Open the tabs reception, hub, dispatch and opening balance.",
+    "success_symptom": "Each opens; no page error.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "31",
+    "description": "[FB5753 section U: Arabic: the list names the suppliers; the filter shows one supplier, then the stock without one]  As inv1, screens in Arabic, open Inventory & Hub; choose the supplier Delta Co., then \"No supplier recorded\".",
+    "success_symptom": "The list names Alpha, Delta Co. and the stock without a supplier. Delta Co.: only TWO-B and USE-E. No supplier: OLD-A, none of TWO-B, DEL-D, USE-E.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "32",
+    "description": "[FB5754 section U: Arabic: the search finds a supplier, the stock without one, a part number and a description]  All suppliers again; search for Delta, for the \"No supplier recorded\" text of that language, for DEL-D, for \"made-up part USE-E\".",
+    "success_symptom": "TWO-B and USE-E; OLD-A and NEG-C; DEL-D; USE-E.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "33",
+    "description": "[FB5755 section U: Arabic: every inventory tab opens without a page error]  Open the tabs reception, hub, dispatch and opening balance.",
+    "success_symptom": "Each opens; no page error.",
     "points": 1,
     "record": "status"
   }
