@@ -16316,6 +16316,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     if (cu && cu.minimumMarginPct !== undefined && cu.minimumMarginPct !== null) mm = cu.minimumMarginPct;
                     order.marginReleasedSig = marginReleaseSig(order.items, mm, marginFx(order)); // release holds until price, cost, rate or threshold changes
                 }
+                if (!Array.isArray(order.logs)) order.logs = []; // old records: no list, or something else stored there
                 order.logs.push(createAuditLog(`Margin block manually bypassed: ${payload?.reason || 'Management overrides'}`, order.status, user));
                 break;
 
