@@ -5778,7 +5778,8 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
                     }
 
                     // AUTO-CONSUME any remaining STOCK components that missed the start trigger or were added later
-                    if (comp.inventoryItemId && db.inventory && comp.source !== 'CONSUMED') {
+                    // (a cancelled part takes nothing from the warehouse, whatever its source)
+                    if (comp.inventoryItemId && db.inventory && comp.source !== 'CONSUMED' && String(comp.status || '').toUpperCase() !== 'CANCELLED') {
                         const invItem = db.inventory.find(inv => inv.id === comp.inventoryItemId);
                         if (invItem) {
                             const consumedQty = Math.max(0, (comp.quantity || 0) - (comp.consumedQty || 0));
@@ -16537,6 +16538,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     const effQ = getItemEffectiveQty(mItem) || targetQty || 0;
                     mParts.forEach(comp => {
                         if (!comp.inventoryItemId || comp.source === 'CONSUMED' || !db.inventory || comp.manualConsumption) return; // CX07: what the factory consumed by hand is final; no proportional top-up
+                        if (String(comp.status || '').toUpperCase() === 'CANCELLED') return; // a cancelled part takes nothing
                         const invItem = db.inventory.find(inv => inv.id === comp.inventoryItemId);
                         if (!invItem) return;
                         const wanted = Math.min(comp.quantity || 0, Number(((comp.quantity || 0) * Math.min(1, mItem.manufacturedQty / (effQ || 1))).toFixed(3)));
@@ -16947,7 +16949,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                         // unit reserved for something else is taken
                         if (oItem.productionType === 'TRADING' && !isStockOrder(order)) {
                             const L = getItemEffectiveQty(oItem);
-                            const all = (Array.isArray(oItem.components) ? oItem.components : []).filter(isPartObject);
+                            const all = (Array.isArray(oItem.components) ? oItem.components : []).filter(sc => isPartObject(sc) && String(sc.status || '').toUpperCase() !== 'CANCELLED'); // a cancelled part is not delivered
                             const num = (v) => Number(v) || 0;
                             const belongs = (sc) => sc.status !== 'CANCELLED' &&
                                 (sc.source === 'STOCK' || !(sc.forStock || sc.status === 'ORDERED_FOR_STOCK' || sc.status === 'STOCKED'));
