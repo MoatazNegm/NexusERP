@@ -100,7 +100,7 @@ const checkOpen = (order) => {
     if (lastEnded >= 0) return lastCheck > lastEnded;
     const endedAt = order.technicalReviewFinishedAt;
     if (endedAt === undefined || endedAt === null || endedAt === '') return true;
-    // Ended, but the logs does not say where: compare the times. A time that cannot be read compares as false.
+    // Ended, but the log does not say where: compare the times. A time that cannot be read compares as false.
     return lastCheck >= 0 && timeOf(logs[lastCheck].timestamp) > timeOf(endedAt);
 };
 
@@ -108,13 +108,17 @@ const checkOpen = (order) => {
 const partWaits = (order) => records(order.items).some(l => l.productionType !== 'OUTSOURCING' &&
     records(l.components).some(p => p.source === 'PROCUREMENT' && p.status === 'NEW'));
 
+// From these statuses a review can be ended only when it is open and a part still waits. Without that end the part stays NEW, which
+// Procurement does not list. The order can get here from the hub or the factory with its review open (margin block released).
+const WAITING_PART_STAGES = ['IN_PRODUCT_HUB', 'MANUFACTURING', 'MANUFACTURING_COMPLETED', 'INVOICED', 'ISSUE_INVOICE'];
+
 // Actions limited by the status of the order, for every role: is the action possible from this status?
 const STATE_RULES = {
     // The server can move an order on before its check is ended, so for the later statuses the order is asked too.
     'finalize-study': (from, payload, order) => {
         if (CHECK_STAGES.includes(from)) return true;
         if (['RUNNING_OUTSOURCING_CONTRACT', 'WAITING_SUPPLIERS', 'WAITING_FACTORY'].includes(from)) return checkOpen(order);
-        return from === 'IN_PRODUCT_HUB' && checkOpen(order) && partWaits(order);
+        return WAITING_PART_STAGES.includes(from) && checkOpen(order) && partWaits(order);
     },
     'start-production': (from) => ['WAITING_FACTORY', 'MANUFACTURING'].includes(from),
     'finish-production': (from) => ['MANUFACTURING', 'MANUFACTURING_COMPLETED'].includes(from),
