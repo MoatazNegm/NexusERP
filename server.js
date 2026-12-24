@@ -13198,6 +13198,9 @@ const r49Finish = (order, prep, action, user) => {
     return rec;
 };
 
+// t113: still under review = buying is refused for this record (shared/orderStatusRules.js underReview).
+const stillUnderReview = (o) => actionRefusal({ roles: [] }, 'send-rfp-batch', {}, o.status, o) !== null;
+
 app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
     const { action, payload } = req.body;
     if (action === 'record-payment' && payload && payload.fromWallet) {
@@ -14377,6 +14380,8 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 // An order past the outsourcing contract stage is never moved backwards, nor are its started parts.
                 const ucsLaterOrder = ['WAITING_FACTORY', 'DELIVERY', 'MANUFACTURING', 'MANUFACTURING_COMPLETED', 'UNDER_TEST', 'TRANSITION_TO_STOCK', 'IN_PRODUCT_HUB', 'ISSUE_INVOICE', 'INVOICED', 'HUB_RELEASED', 'DELIVERED', 'WAITING_GOVE', 'FULFILLED'].includes(statusForChecks(order)); // t99b: on hold, the status before the hold
                 const ucsNotStarted = ['NEW', 'PENDING_OFFER', 'RFP_SENT', 'AWARDED', 'ORDERED', 'WAITING_CONTRACT_START'];
+                // While the review is not finished the sheet and figures are stored, but no status or part flag changes.
+                const ucsUnderReview = stillUnderReview(oldOrder);
 
                 // Sync to components of this item
                 partListOf(ucsItem).forEach(comp => { if (comp == null || typeof comp !== 'object') return; // ERP-NULL-PART (O1 follow-up): a null or plain-value part is skipped and stays stored
@@ -14384,7 +14389,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     comp.realCost = ucsItem.realCost;
                     comp.invoiceTotal = ucsItem.invoiceTotal;
                     if (metrics.realCost > 0) comp.unitCost = metrics.realCost;
-                    if (comp.source !== 'STOCK' && (comp.noRfpNeeded === undefined || comp.noRfpNeeded)) {
+                    if (!ucsUnderReview && comp.source !== 'STOCK' && (comp.noRfpNeeded === undefined || comp.noRfpNeeded)) {
                         comp.noRfpNeeded = true;
                         if (!ucsLaterOrder || !comp.status || ucsNotStarted.includes(comp.status)) {
                             comp.status = 'RUNNING_OUTSOURCING_CONTRACT';
@@ -14398,7 +14403,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 const anyNeedsRfp = allProcComps.some(c => !c.noRfpNeeded && ['NEW', 'PENDING_OFFER', 'RFP_SENT', 'AWARDED'].includes(c.status));
                 const anyRunningOutsourcing = allProcComps.some(c => c.status === 'RUNNING_OUTSOURCING_CONTRACT' || (c.noRfpNeeded && (c.contractNumber || order.items.some(i => i.productionType === 'OUTSOURCING'))));
 
-                if (!ucsLaterOrder && !anyNeedsRfp && anyRunningOutsourcing && sheetMayMove(order.status)) {
+                if (!ucsUnderReview && !ucsLaterOrder && !anyNeedsRfp && anyRunningOutsourcing && sheetMayMove(order.status)) {
                     order.status = OrderStatus.RUNNING_OUTSOURCING_CONTRACT;
                 }
 
@@ -17352,7 +17357,8 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
 
         // Run through status processor (handles margin evaluation etc)
         // Skip status eval for rollback-to-logged to prevent auto-advancement
-        const skipStatusEval = action === 'rollback-to-logged';
+        // Also skip it for a sheet upload on a record still under review, so the upload moves no status.
+        const skipStatusEval = action === 'rollback-to-logged' || (action === 'upload-cost-sheet' && stillUnderReview(oldOrder));
         // v1.0001319 (validator 1319 round 2): e.g. update-component setting a part's id to the id of the stock-allocation part
         { const dupD = dupPartLinkRefusal(oldOrder, order.items); if (dupD) { const e = new Error(dupD.error); e.errorAr = dupD.errorAr; throw e; } }
         // Round 1325 (ERP-STOCK-DUPPART-ALLOC): no action may put a part id twice on one line of a stock order (e.g. update-component
