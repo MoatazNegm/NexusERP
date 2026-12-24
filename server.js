@@ -5959,7 +5959,7 @@ const runThresholdAudit = async () => {
                 `Order Context:\n` +
                 `Internal Ref: ${order.internalOrderNumber}\n` +
                 `Customer: ${order.customerName}\n` +
-                `PO Reference: ${order.customerReferenceNumber || 'N/A'}\n` +
+                `PO Reference: ${(typeof order.customerReferenceNumber === 'string' || Number.isFinite(order.customerReferenceNumber)) && order.customerReferenceNumber || 'N/A'}\n` +
                 `--------------------------------------------------`;
 
             const fullBody = body + contextBlock;
@@ -6032,7 +6032,7 @@ const runThresholdAudit = async () => {
                         `Order Context:\n` +
                         `Internal Ref: ${order.internalOrderNumber}\n` +
                         `Customer: ${order.customerName}\n` +
-                        `PO Reference: ${order.customerReferenceNumber || 'N/A'}\n` +
+                        `PO Reference: ${(typeof order.customerReferenceNumber === 'string' || Number.isFinite(order.customerReferenceNumber)) && order.customerReferenceNumber || 'N/A'}\n` +
                         `--------------------------------------------------`;
 
                     const body = `A new order ${order.internalOrderNumber} has been logged.` + contextBlock;
