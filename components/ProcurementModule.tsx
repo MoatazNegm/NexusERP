@@ -5453,7 +5453,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                         {costSheetModalSelectedItemId && (
                           <>
                             <label
-                              className={`w-full md:w-auto px-6 py-4 text-[10px] font-black uppercase rounded-3xl text-white transition-all shadow-lg flex items-center justify-center gap-2 cursor-pointer ${isCostSheetUploading || isUploadClosed(costSheetModalOrder) ? 'bg-slate-300 text-slate-500 cursor-not-allowed' : 'bg-sky-600 hover:bg-sky-700 shadow-sky-100'}`}
+                              className={`w-full md:w-auto px-6 py-4 text-[10px] font-black uppercase rounded-3xl transition-all shadow-lg flex items-center justify-center gap-2 ${isCostSheetUploading || isUploadClosed(costSheetModalOrder) ? 'bg-slate-300 text-slate-500 cursor-not-allowed' : 'bg-sky-600 text-white cursor-pointer hover:bg-sky-700 shadow-sky-100'}`}
                               title={getCurrentCostSheetItem(costSheetModalOrder, costSheetModalSelectedItemId)?.costSheetFile ? 'Replace the attached cost sheet with the selected file' : 'Upload a new cost sheet for this item'}
                             >
                               <i className={`fa-solid ${isCostSheetUploading ? 'fa-spinner fa-spin' : 'fa-cloud-arrow-up'}`}></i>
