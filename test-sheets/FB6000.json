@@ -16,7 +16,7 @@
   {
     "step_number": "3",
     "description": "[FB6002 section A: mixed order: completion by register-manufacturing] Order with a made line (part RESERVED) and a trading line (part ORDERED), no stock rows. register-manufacturing qty 2 on each line, then receive and deliver the trading line.",
-    "success_symptom": "Both 200, order MANUFACTURING_COMPLETED. Made part Manufactured, trading part ORDERED. Receive and delivery succeed.",
+    "success_symptom": "Made line 200; trading line 400 'Refused: ... is not made here ... Nothing was changed.' (since t114), nothing stored for that line; order MANUFACTURING_COMPLETED. Made part Manufactured, trading part ORDERED. Receive and delivery succeed.",
     "points": "1",
     "record": "status"
   },
