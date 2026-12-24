@@ -1120,10 +1120,15 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
     ].join('\n\n'));
   };
 
+  // The server refuses uploads on these records, and only after the file has been stored.
+  const isUploadClosed = (record?: { status?: string } | null) =>
+    record?.status === 'IN_HOLD' || record?.status === 'REJECTED';
+
   const handleCostSheetFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file || !costSheetModalOrder || !costSheetModalSelectedItemId) return;
     try {
+      if (isUploadClosed(costSheetModalOrder)) return;
       setIsCostSheetUploading(true);
       const updated = await dataService.uploadCostSheet(costSheetModalOrder.id, costSheetModalSelectedItemId, file, file.name);
       setCostSheetModalOrder(updated);
@@ -1140,6 +1145,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
 
   const triggerHeaderCostSheetUpload = (order: CustomerOrder, e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
+    if (isUploadClosed(order)) return;
     const targetItem = order.items.find(i => i.costSheetFile) || order.items.find(i => i.productionType === 'OUTSOURCING') || order.items[0];
     if (!targetItem) {
       alert("No valid line item found to attach cost sheet.");
@@ -1158,6 +1164,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
     const { order, itemId } = uploadTargetOrder;
     const replaceWrongData = Boolean(eraseWrongDataByOrder[order.id]);
     try {
+      if (isUploadClosed(order)) return;
       await dataService.uploadCostSheet(order.id, itemId, file, file.name, undefined, undefined, replaceWrongData);
       await fetchData();
       alert(`Cost sheet '${file.name}' successfully uploaded for order ${order.internalOrderNumber || order.customerReferenceNumber}.`);
@@ -3351,8 +3358,9 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                             {/* Upload Updated Sheet + Erase Wrong Data Checkbox */}
                             <div className="flex items-center gap-2 bg-white border border-slate-200 p-1 rounded-xl shadow-xs">
                               <button
+                                disabled={isUploadClosed(o)}
                                 onClick={(e) => triggerHeaderCostSheetUpload(o, e)}
-                                className="px-3 py-1.5 bg-purple-600 hover:bg-purple-700 text-white rounded-lg text-[10px] font-black uppercase flex items-center gap-1.5 shadow-sm transition-all cursor-pointer whitespace-nowrap"
+                                className="px-3 py-1.5 bg-purple-600 hover:bg-purple-700 text-white rounded-lg text-[10px] font-black uppercase flex items-center gap-1.5 shadow-sm transition-all cursor-pointer whitespace-nowrap disabled:bg-slate-300 disabled:text-slate-500 disabled:shadow-none disabled:cursor-not-allowed"
                                 title="Upload updated Excel cost sheet"
                               >
                                 <i className="fa-solid fa-cloud-arrow-up"></i>
@@ -3602,8 +3610,9 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                                 )}
 
                                 <button
+                                  disabled={isUploadClosed(o)}
                                   onClick={(e) => triggerHeaderCostSheetUpload(o, e)}
-                                  className="px-4 py-2.5 rounded-xl text-[10px] font-black uppercase bg-blue-600 text-white hover:bg-blue-700 shadow-md shadow-blue-100 transition-all flex items-center gap-2 whitespace-nowrap"
+                                  className="px-4 py-2.5 rounded-xl text-[10px] font-black uppercase bg-blue-600 text-white hover:bg-blue-700 shadow-md shadow-blue-100 transition-all flex items-center gap-2 whitespace-nowrap disabled:bg-slate-300 disabled:text-slate-500 disabled:shadow-none disabled:cursor-not-allowed"
                                   title="Upload cost sheet"
                                 >
                                   <i className="fa-solid fa-file-arrow-up"></i> Upload
@@ -5444,7 +5453,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                         {costSheetModalSelectedItemId && (
                           <>
                             <label
-                              className={`w-full md:w-auto px-6 py-4 text-[10px] font-black uppercase rounded-3xl text-white transition-all shadow-lg flex items-center justify-center gap-2 cursor-pointer ${isCostSheetUploading ? 'bg-slate-300 text-slate-500 cursor-not-allowed' : 'bg-sky-600 hover:bg-sky-700 shadow-sky-100'}`}
+                              className={`w-full md:w-auto px-6 py-4 text-[10px] font-black uppercase rounded-3xl text-white transition-all shadow-lg flex items-center justify-center gap-2 cursor-pointer ${isCostSheetUploading || isUploadClosed(costSheetModalOrder) ? 'bg-slate-300 text-slate-500 cursor-not-allowed' : 'bg-sky-600 hover:bg-sky-700 shadow-sky-100'}`}
                               title={getCurrentCostSheetItem(costSheetModalOrder, costSheetModalSelectedItemId)?.costSheetFile ? 'Replace the attached cost sheet with the selected file' : 'Upload a new cost sheet for this item'}
                             >
                               <i className={`fa-solid ${isCostSheetUploading ? 'fa-spinner fa-spin' : 'fa-cloud-arrow-up'}`}></i>
@@ -5454,14 +5463,14 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                                 type="file"
                                 accept=".xlsx,.xls,.csv,.pdf,.doc,.docx"
                                 className="hidden"
-                                disabled={isCostSheetUploading}
+                                disabled={isCostSheetUploading || isUploadClosed(costSheetModalOrder)}
                                 onChange={handleCostSheetFileUpload}
                               />
                             </label>
                           </>
                         )}
                         <button
-                          disabled={!costSheetWorkbook || !costSheetFileChanged || isCostSheetSaving}
+                          disabled={!costSheetWorkbook || !costSheetFileChanged || isCostSheetSaving || isUploadClosed(costSheetModalOrder)}
                           onClick={async () => {
                           if (!costSheetModalOrder || !costSheetModalSelectedItemId || !costSheetWorkbook || !costSheetSheetName) return;
                           setIsCostSheetSaving(true);
