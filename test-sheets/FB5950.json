@@ -1,0 +1,93 @@
+[
+  {
+    "step_number": "1",
+    "description": "[FB5950 section A: review time on a plain save: a plain save cannot set the time on a LOGGED order] Version: the first release holding t107. Only finishing the technical review sets technicalReviewFinishedAt; a plain save (PUT /api/v1/orders/:id) keeps the stored value; no RFP, award or purchase order before the review ended. Private test copy only, made-up data, Turso / Dropbox / mail off, no outside network. Stored values are read from the copy's data file. Seed: users with one role each (admin, order_management, planning, procurement, warehouse, finance) with made-up API keys; one customer; one supplier s1. Seeded orders (one TRADING line, qty 2 at 1000, accepted, one NEW PROCUREMENT part): ws in WAITING_SUPPLIERS (check open), bom in TECHNICAL_REVIEW. Other orders are created by order_management with POST /api/v1/orders: LOGGED, one TRADING line, qty 500 at 10, tax 14, not accepted. 'Buying' = as procurement send-rfp-batch (supplier s1), award-tender-batch (unit cost 2), issue-po-batch on all parts of the order. Forged time = 2000-01-01T00:00:00.000Z; F = technicalReviewFinishedAt. Create order a. As warehouse PUT {F: forged time}.",
+    "success_symptom": "200; a has no F.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "2",
+    "description": "[FB5951 section A: review time on a plain save: nor on a TECHNICAL_REVIEW order] As planning accept the line of a (dispatch toggle-acceptance), then PUT {F: forged time}.",
+    "success_symptom": "200; a is TECHNICAL_REVIEW and has no F.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "3",
+    "description": "[FB5952 section A: review time on a plain save: finishing the review sets the time, a later whole-order save keeps it] As planning finalize-study on a. Then as admin GET the order, add notes and PUT it back whole.",
+    "success_symptom": "finalize-study 200 and F holds the present time; the save is 200, notes stored, F unchanged.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "4",
+    "description": "[FB5953 section A: review time on a plain save: an empty text, null or another time cannot clear or change it] As warehouse PUT {F: \"\"}, then {F: null}, then {F: forged time} on a.",
+    "success_symptom": "200 each; F is still the time of the previous step.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "5",
+    "description": "[FB5954 section A: review time on a plain save: a forged time does not strand a waiting part] As warehouse PUT {F: forged time} on ws, then as planning finalize-study.",
+    "success_symptom": "finalize-study 200; the part of ws is PENDING_OFFER.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "6",
+    "description": "[FB5955 section A: review time on a plain save: a forged time does not keep the approval of a changed line] As warehouse PUT {F: forged time} on bom. As planning change the description of its part and save the order, then finalize-study.",
+    "success_symptom": "save 200 and the line is not accepted any more; finalize-study 400.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "7",
+    "description": "[FB5956 section A: review time on a plain save: an ordinary whole-order save still stores its changes] Create order c. As order_management PUT the whole order with notes and quantity 600.",
+    "success_symptom": "200; notes and quantity 600 stored; no F.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "8",
+    "description": "[FB5960 section B: no buying before the review ended: LOGGED: buying refused] Version: the first release holding t107. Only finishing the technical review sets technicalReviewFinishedAt; a plain save (PUT /api/v1/orders/:id) keeps the stored value; no RFP, award or purchase order before the review ended. Private test copy only, made-up data, Turso / Dropbox / mail off, no outside network. Stored values are read from the copy's data file. Seed: users with one role each (admin, order_management, planning, procurement, warehouse, finance) with made-up API keys; one customer; one supplier s1. Seeded orders (one TRADING line, qty 2 at 1000, accepted, one NEW PROCUREMENT part): ws in WAITING_SUPPLIERS (check open), bom in TECHNICAL_REVIEW. Other orders are created by order_management with POST /api/v1/orders: LOGGED, one TRADING line, qty 500 at 10, tax 14, not accepted. 'Buying' = as procurement send-rfp-batch (supplier s1), award-tender-batch (unit cost 2), issue-po-batch on all parts of the order. Forged time = 2000-01-01T00:00:00.000Z; F = technicalReviewFinishedAt. On a new LOGGED order (it has no part yet) try the three buying actions as procurement.",
+    "success_symptom": "400 each with English and Arabic text; status and parts unchanged.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "9",
+    "description": "[FB5961 section B: no buying before the review ended: TECHNICAL_REVIEW: buying refused, admin too] Accept the line (the order is TECHNICAL_REVIEW and has a part). Try buying as procurement, then as admin.",
+    "success_symptom": "400 each; status and parts unchanged.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "10",
+    "description": "[FB5962 section B: no buying before the review ended: after the review buying works as before] finalize-study as planning, then buying as procurement.",
+    "success_symptom": "200, 200, 200; the part is ORDERED.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "11",
+    "description": "[FB5963 section B: no buying before the review ended: a hold set before the review ended keeps buying closed] One new order held while TECHNICAL_REVIEW (by finance), another held while LOGGED (by order_management): toggle-hold, then buying as procurement.",
+    "success_symptom": "both IN_HOLD; 400 each; parts unchanged.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "12",
+    "description": "[FB5964 section B: no buying before the review ended: margin block before the review ended: buying refused] New order, accept the line, as planning save unit cost 50 on its part (order goes to NEGATIVE_MARGIN), then buying.",
+    "success_symptom": "NEGATIVE_MARGIN; 400 each; parts unchanged.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "13",
+    "description": "[FB5965 section B: no buying before the review ended: the review finished under the margin block: buying opens] On the order of the previous step: finalize-study as planning, then buying.",
+    "success_symptom": "finalize-study 200; buying 200, 200, 200.",
+    "points": "1",
+    "record": "status"
+  }
+]
