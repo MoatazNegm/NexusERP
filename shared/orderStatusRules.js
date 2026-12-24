@@ -112,6 +112,15 @@ const partWaits = (order) => records(order.items).some(l => l.productionType !==
 // Procurement does not list. The order can get here from the hub or the factory with its review open (margin block released).
 const WAITING_PART_STAGES = ['IN_PRODUCT_HUB', 'MANUFACTURING', 'MANUFACTURING_COMPLETED', 'INVOICED', 'ISSUE_INVOICE'];
 
+// Is the order still being reviewed, so that nothing may be bought yet? For a held order the status before the hold tells.
+// In a margin block only the time the review was finished tells whether it ended. Without the order only the status is known.
+const underReview = (from, order) => {
+    const stored = isRecord(order) ? order : null;
+    const stage = from === 'IN_HOLD' ? canonStage(stored?.statusBeforeHold) : from;
+    if (stage === 'NEGATIVE_MARGIN') return stored !== null && [undefined, null, ''].includes(stored.technicalReviewFinishedAt);
+    return stage === 'LOGGED' || stage === 'TECHNICAL_REVIEW';
+};
+
 // Actions limited by the status of the order, for every role: is the action possible from this status?
 const STATE_RULES = {
     // The server can move an order on before its check is ended, so for the later statuses the order is asked too.
@@ -120,6 +129,10 @@ const STATE_RULES = {
         if (['RUNNING_OUTSOURCING_CONTRACT', 'WAITING_SUPPLIERS', 'WAITING_FACTORY'].includes(from)) return checkOpen(order);
         return WAITING_PART_STAGES.includes(from) && checkOpen(order) && partWaits(order);
     },
+    // No buying before the review ended.
+    'send-rfp-batch': (from, payload, order) => !underReview(from, order),
+    'award-tender-batch': (from, payload, order) => !underReview(from, order),
+    'issue-po-batch': (from, payload, order) => !underReview(from, order),
     'start-production': (from) => ['WAITING_FACTORY', 'MANUFACTURING'].includes(from),
     'finish-production': (from) => ['MANUFACTURING', 'MANUFACTURING_COMPLETED'].includes(from),
     'receive-hub': (from) => ['MANUFACTURING_COMPLETED', 'IN_PRODUCT_HUB'].includes(from),
