@@ -1,0 +1,72 @@
+[
+  {
+    "step_number": "1",
+    "description": "[FB6000 section A: mixed order: finish production leaves the ordered trading part] Version: the first release holding t111. Completion of production marks as Manufactured only the bought parts of lines made in the factory. Parts of trading and outsourcing lines keep their status (their own-stock parts are still marked and taken from stock), can still be received and their lines delivered. Private test copy only, made-up data, Turso / Dropbox / mail off, no outside network. Stored values are read from the copy's data file; no existing record is rewritten. Seed: one user with all roles and a made-up API key; customer 'Acme Test'; supplier s1; minimum margin 15%. Every line qty 2 at 300 (tax 14), every part qty 2, unit cost 50. 'Row (a,b)' = the part is linked to its own stock row with a on hand and b reserved. 'Deliver' = approve-dispatch-receipt, release-delivery, ship-items, confirm-delivery (qty 2, made-up POD path), each 200. 'Receive' = receive-component qty 2. Order in MANUFACTURING: made line (part RESERVED, row (2,2)) and trading line (part ORDERED, row (5,0)). finish-production.",
+    "success_symptom": "200, order MANUFACTURING_COMPLETED. Made part Manufactured, source CONSUMED, consumedQty 2, row (0,0); made line Manufactured. Trading part stays ORDERED, source PROCUREMENT, no consumedQty, row (5,0); trading line not Manufactured.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "2",
+    "description": "[FB6001 section A: mixed order: its goods are received and delivered] On the order of step 1: receive the trading part, then deliver the trading line.",
+    "success_symptom": "Receive 200, hubReceivedQty 2, part RESERVED, row (7,2). Delivery succeeds, deliveredQty 2, row back to (5,0): the goods leave stock once.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "3",
+    "description": "[FB6002 section A: mixed order: completion by register-manufacturing] Order with a made line (part RESERVED) and a trading line (part ORDERED), no stock rows. register-manufacturing qty 2 on each line, then receive and deliver the trading line.",
+    "success_symptom": "Both 200, order MANUFACTURING_COMPLETED. Made part Manufactured, trading part ORDERED. Receive and delivery succeed.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "4",
+    "description": "[FB6003 section B: made lines, received goods: made lines only are marked as before] Version: the first release holding t111. Completion of production marks as Manufactured only the bought parts of lines made in the factory. Parts of trading and outsourcing lines keep their status (their own-stock parts are still marked and taken from stock), can still be received and their lines delivered. Private test copy only, made-up data, Turso / Dropbox / mail off, no outside network. Stored values are read from the copy's data file; no existing record is rewritten. Seed: one user with all roles and a made-up API key; customer 'Acme Test'; supplier s1; minimum margin 15%. Every line qty 2 at 300 (tax 14), every part qty 2, unit cost 50. 'Row (a,b)' = the part is linked to its own stock row with a on hand and b reserved. 'Deliver' = approve-dispatch-receipt, release-delivery, ship-items, confirm-delivery (qty 2, made-up POD path), each 200. 'Receive' = receive-component qty 2. Order with line 1 MANUFACTURING (bought part RESERVED row (2,2); own-stock part source STOCK row (7,2); part NEW), line 2 MANUFACTURED (part RECEIVED) and line 3 with no production type (part ORDERED). finish-production.",
+    "success_symptom": "200. Parts of lines 1 and 2 (bought RESERVED / RECEIVED) Manufactured; bought row (0,0); own-stock part CONSUMED, row (5,0). NEW part stays NEW and is named in the order history ('keep their status'). Lines 1 and 2 Manufactured. Line 3 counts as trading: its part stays ORDERED.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "5",
+    "description": "[FB6004 section B: made lines, received goods: trading goods received before completion] Order with a made line (part RESERVED) and a trading line received through the warehouse (part RESERVED, row (2,2), hubReceivedQty 2). finish-production, then deliver the trading line.",
+    "success_symptom": "200; the trading part stays RESERVED, source PROCUREMENT, not consumed, row (2,2). Delivery succeeds, row (0,0).",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "6",
+    "description": "[FB6005 section C: factory detour, stock, later PO: made line already made from a bought part, trading line waiting] Version: the first release holding t111. Completion of production marks as Manufactured only the bought parts of lines made in the factory. Parts of trading and outsourcing lines keep their status (their own-stock parts are still marked and taken from stock), can still be received and their lines delivered. Private test copy only, made-up data, Turso / Dropbox / mail off, no outside network. Stored values are read from the copy's data file; no existing record is rewritten. Seed: one user with all roles and a made-up API key; customer 'Acme Test'; supplier s1; minimum margin 15%. Every line qty 2 at 300 (tax 14), every part qty 2, unit cost 50. 'Row (a,b)' = the part is linked to its own stock row with a on hand and b reserved. 'Deliver' = approve-dispatch-receipt, release-delivery, ship-items, confirm-delivery (qty 2, made-up POD path), each 200. 'Receive' = receive-component qty 2. Order in WAITING_SUPPLIERS: made line already made (part Manufactured, source CONSUMED, manufacturedQty 2) and trading line (part ORDERED, row (4,0)). Save the whole order, start-production, finish-production, then receive and deliver the trading line.",
+    "success_symptom": "The save gives WAITING_FACTORY (older rule, unchanged). After finishing, the trading part is still ORDERED, not consumed, row (4,0). Receive and delivery succeed.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "7",
+    "description": "[FB6006 section C: factory detour, stock, later PO: own stock is consumed, bought outsourcing and never-bought parts stay] Order with a made line (part RESERVED), a trading line (own-stock part row (6,2), hubReceivedQty 2), an outsourcing line (own-stock part row (6,2); bought part RUNNING_OUTSOURCING_CONTRACT row (3,0)) and a trading line (part PENDING_OFFER row (3,0)). finish-production, then deliver the first trading line.",
+    "success_symptom": "Both own-stock parts Manufactured / CONSUMED, rows (4,0). Outsourcing bought part and PENDING_OFFER part keep status, rows (3,0); the never-bought one is named in the history. Delivery succeeds and the row stays (4,0): not taken twice.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "8",
+    "description": "[FB6007 section C: factory detour, stock, later PO: a PO issued after completion] Completed order (made line done; trading part AWARDED to s1). issue-po-batch for the part, then receive and deliver.",
+    "success_symptom": "PO issue 200 and the part stays ORDERED (not Manufactured). Receive and delivery succeed.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "9",
+    "description": "[FB6008 section D: cancel and neighbours: cancel after completion] Version: the first release holding t111. Completion of production marks as Manufactured only the bought parts of lines made in the factory. Parts of trading and outsourcing lines keep their status (their own-stock parts are still marked and taken from stock), can still be received and their lines delivered. Private test copy only, made-up data, Turso / Dropbox / mail off, no outside network. Stored values are read from the copy's data file; no existing record is rewritten. Seed: one user with all roles and a made-up API key; customer 'Acme Test'; supplier s1; minimum margin 15%. Every line qty 2 at 300 (tax 14), every part qty 2, unit cost 50. 'Row (a,b)' = the part is linked to its own stock row with a on hand and b reserved. 'Deliver' = approve-dispatch-receipt, release-delivery, ship-items, confirm-delivery (qty 2, made-up POD path), each 200. 'Receive' = receive-component qty 2. Order H like step 5 (FB6004): made line plus a trading line with received goods, row (2,2); order J with a made line and a trading part ORDERED row (5,0). finish-production, then reject-order on each.",
+    "success_symptom": "Order H: the received goods are free stock once, row (2,0). Order J: row stays (5,0): no stock appears or vanishes.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "10",
+    "description": "[FB6009 section D: cancel and neighbours: stock order and trading-only order] A stock order (isStockOrder) with a made line and a trading line (part ORDERED): finish-production, then receive the trading part. A trading-only order in WAITING_SUPPLIERS: receive and deliver.",
+    "success_symptom": "Stock order: finish 200 and the receipt 200. Trading-only order: receipt and delivery succeed as before.",
+    "points": "1",
+    "record": "status"
+  }
+]
