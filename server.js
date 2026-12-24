@@ -54,6 +54,7 @@ import { buyingClosed, boughtStatus, cleanNewPart, cleanNewItems, partChangeRefu
 import { buyingFieldsKeepStored, ORDER_CANCEL_ROLES, ROLLBACK_TO_LOGGED_DENIED, rollbackToLoggedStateRefusal, rollbackToLoggedPoRefusal, poPartsDropRefusal, dupPartLinkRefusal, poPartTermsRefusal, allocPartClientRefusal, isRealStockAllocation, allocPartActionRefusal, rfpAwardStateRefusal, issuedPoPartsOf, consumedPoPartsOf, consumedPoQtyHeld, idlessIssuedPoPairs, exemptFlagsKeepStored, EXEMPT_FLAG_FIELDS, poFieldsKeepStored, newPartsServerFields, newLinesServerCounts, droppedLineCountsLogText, LINE_PROGRESS_COUNTS, addedPartServerFields, receiptFieldsRefusal, receiveComponentRefusal, stockPartsStatusRefusal, stockPartPoStatusRefusal, lineReceiptRefusal, droppedFieldsLogText, reallyDroppedCount, PO_OWNED_FIELDS, stockCopyHoldsPo, stockDupFree, stockDupText, stockDupPartRefusal, stockPartBaseOf, stockIdCopies, primaryStockCopy, dupLineIdRefusal, pairLinesAndParts, ownStockDupPartRefusal } from './shared/orderPermissions.js';
 import { recordRevMiddleware, staleRefusal } from './shared/orderRev.js'; // a save from an old copy of an order is refused
 import { mergeBackgroundChanges } from './shared/backgroundMerge.js';
+import { makeTextSafe, statusGate } from './shared/textGuard.js';
 import { AI_PROVIDERS, CLAUDE_MODELS, CLAUDE_MODEL_IDS, DEFAULT_CLAUDE_MODEL, AI_MODEL_NAME_RE, MAX_AI_MODELS, normalizeModelList, effectiveOpenAiModels, isOpenRouterUrl, modelListInputError } from './shared/aiModels.js';
 import { computeStockValue } from './shared/stockValue.js';
 import { ownRowAllocIndex, heldAwayQty, poReleasedQty, settleReleasedRaise, poReleasedRaiseRefusal, releasedLotAfter, isTakenFromStockEntry, partStatusAP, isOlderUsedUpShape, isOlderUsedUpStockPart } from './shared/allocHeld.js'; // ERP-ALLOC-DUPBLOCK: the PO a stock part keeps after allocations
@@ -1011,7 +1012,7 @@ const fillMissingSupplierAdvance = (db) => {
 };
 const readDb = (customPath = null) => {
   const targetPath = customPath || DB_PATH;
-  if (cnpTx && cnpTx.path === targetPath) return structuredClone(cnpTx.db);
+  if (cnpTx && cnpTx.path === targetPath) return makeTextSafe(structuredClone(cnpTx.db));
   const isLive = targetPath === DB_PATH;
   const bakPath = targetPath + '.local.bak';
 
@@ -1031,19 +1032,17 @@ const readDb = (customPath = null) => {
 
   try {
     const raw = fs.readFileSync(targetPath, 'utf8');
-    const db = JSON.parse(raw);
+    const db = makeTextSafe(JSON.parse(raw));
     if (db.settings?.[0]?.dbSchemaVersion < CURRENT_SCHEMA_VERSION) {
       applySchemaMigrations(db, targetPath);
     }
     reconcileStockAllocations(db, targetPath);
     fillMissingSupplierAdvance(db); // Round 1329 (ERP-UNALLOC-PAY, money)
-    return db;
+    return makeTextSafe(db);
   } catch (err) {
     console.error(`[DB] Read error on ${targetPath}:`, err);
     if (fs.existsSync(bakPath)) {
-      // v1.0001347 (ERP-1329-NICE 1): the backup copy read here gets the same missing-advance fill as a normal read (before, its supplier
-      // payments without unallocatedAdvance were served unfilled)
-      try { const bdb = JSON.parse(fs.readFileSync(bakPath, 'utf8')); fillMissingSupplierAdvance(bdb); return bdb; } catch {}
+      try { const bdb = makeTextSafe(JSON.parse(fs.readFileSync(bakPath, 'utf8'))); fillMissingSupplierAdvance(bdb); return makeTextSafe(bdb); } catch {}
     }
     return {};
   }
@@ -6441,6 +6440,8 @@ app.use((req, res, next) => {
 });
 
 // Crash Logger for debugging frontend blank screens
+const find = (req, id) => (getDb(req).orders || []).find((o) => o?.id === id);
+app.use('/api/v1/orders', statusGate(find));
 app.get('/api/log-crash', (req, res) => {
     console.log('\n\nðŸš¨ FRONTEND CRASH ðŸš¨\n', req.query.err, '\n\n');
     res.send('ok');
@@ -10640,7 +10641,7 @@ app.get('/api/v1/reports/orders', (req, res) => {
             (o.customerReferenceNumber && o.customerReferenceNumber.toLowerCase().includes(q)) ||
             (o.customerName && o.customerName.toLowerCase().includes(q)) ||
             (projText(o.projectName) && projText(o.projectName).toLowerCase().includes(q)) || // ERP-PROJ-TEXT
-            (o.status && o.status.toLowerCase().includes(q)) ||
+            (o.status && typeof o.status === 'string' && o.status.toLowerCase().includes(q)) ||
             (o.contractId && o.contractId.toLowerCase().includes(q)) ||
             (o.blanketContractId && o.blanketContractId.toLowerCase().includes(q)) ||
             (o.invoiceNumber && o.invoiceNumber.toLowerCase().includes(q)) ||
