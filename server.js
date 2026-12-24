@@ -781,7 +781,29 @@ const marginReleaseSig = (items, minMargin, conversionRate) => {
     return `${rev.toFixed(2)}|${cost.toFixed(2)}|${rate}|${Number(minMargin)}`;
 };
 
-const evaluateMarginStatus = (items, minMargin, currentStatus, conversionRate = 1, isBlanketOrder = false, isStock = false, releasedSig = null) => {
+// The margin check's own history entry: it tells where the record stood before the block.
+const marginBlockEntry = /^\[AUTO\] Margin Protection: Status moved from (.*) to NEGATIVE_MARGIN$/;
+// True when a record in a margin block never finished its review. Nothing that decides it: false.
+const blockedBeforeReviewEnd = (order, oldOrder) => {
+    if (statusForChecks(order) !== OrderStatus.NEGATIVE_MARGIN) return false;
+    const finishedAt = order.technicalReviewFinishedAt;
+    if (finishedAt !== undefined && finishedAt !== null && finishedAt !== '') return false;
+    // the history as it was before this request, newest entry first
+    const history = oldOrder ? oldOrder.logs : order.logs;
+    if (!Array.isArray(history)) return false;
+    const undecided = [OrderStatus.NEGATIVE_MARGIN, OrderStatus.IN_HOLD, OrderStatus.REJECTED];
+    for (let i = history.length - 1; i >= 0; i--) {
+        const entry = history[i];
+        if (!entry || typeof entry !== 'object') continue;
+        const moved = entry.user === 'System' && typeof entry.message === 'string' ? entry.message.match(marginBlockEntry) : null;
+        const stage = moved ? moved[1] : entry.status;
+        if ([OrderStatus.LOGGED, OrderStatus.TECHNICAL_REVIEW, 'NEW'].includes(stage)) return true;
+        if (Object.values(OrderStatus).includes(stage) && !undecided.includes(stage)) return false;
+    }
+    return false;
+};
+
+const evaluateMarginStatus = (items, minMargin, currentStatus, conversionRate = 1, isBlanketOrder = false, isStock = false, releasedSig = null, reviewOpen = false) => {
     let totalRevenue = 0;
     let totalCost = 0;
     let hasComponents = false;
@@ -833,7 +855,7 @@ const evaluateMarginStatus = (items, minMargin, currentStatus, conversionRate = 
             const hasProcurementActive = (items || []).some(it => 
                 (it.components || []).some(c => c != null && ['PENDING_OFFER', 'RFP_SENT', 'AWARDED', 'ORDERED', 'WAITING_CONTRACT_START'].includes(c.status))
             );
-            if (hasProcurementActive) {
+            if (hasProcurementActive && !reviewOpen) {
                 return OrderStatus.WAITING_SUPPLIERS;
             }
             return (hasActiveTechReview || anyAccepted) ? OrderStatus.TECHNICAL_REVIEW : OrderStatus.LOGGED;
@@ -868,7 +890,8 @@ const evaluateMarginStatus = (items, minMargin, currentStatus, conversionRate = 
         const hasProcurementActive = (items || []).some(it => 
             (it.components || []).some(c => ['PENDING_OFFER', 'RFP_SENT', 'AWARDED', 'ORDERED', 'WAITING_CONTRACT_START'].includes(c.status))
         );
-        if (hasProcurementActive) {
+        // a review that never ended is not passed by leaving the block
+        if (hasProcurementActive && !reviewOpen) {
             return OrderStatus.WAITING_SUPPLIERS;
         }
         return (hasActiveTechReview || anyAccepted) ? OrderStatus.TECHNICAL_REVIEW : OrderStatus.LOGGED;
@@ -4243,7 +4266,7 @@ const reconcileOrdersMarginOnThresholdChange = (db, oldMinMargin, newMinMargin, 
 
         const isBlanket = Boolean(order.blanketOrder || order.contractId || order.blanketContractId);
         const isStock = isStockOrder(order);
-        nextStatus = evaluateMarginStatus(linesWithoutNullParts(order.items), newMinMargin, oldStatus || OrderStatus.LOGGED, marginFx(order), isBlanket, isStock, order.marginReleasedSig);
+        nextStatus = evaluateMarginStatus(linesWithoutNullParts(order.items), newMinMargin, oldStatus || OrderStatus.LOGGED, marginFx(order), isBlanket, isStock, order.marginReleasedSig, blockedBeforeReviewEnd(order, null));
 
         if (nextStatus !== oldStatus) {
             order.status = nextStatus;
@@ -5348,7 +5371,7 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
                 // simple stringify check for BoM change (ERP-NULL-PART O1-money: a null part compares as null, it is not read)
                 const oldComps = JSON.stringify(partListOf(oldItem).map(c => c == null ? c : ({ id: c.id, description: c.description, quantity: c.quantity, unit: c.unit, source: c.source, supplierPartNumber: c.supplierPartNumber })));
                 const newComps = JSON.stringify(partListOf(item).map(c => c == null ? c : ({ id: c.id, description: c.description, quantity: c.quantity, unit: c.unit, source: c.source, supplierPartNumber: c.supplierPartNumber })));
-                const isAlreadyPastTechReview = Boolean(order.technicalReviewFinishedAt) || (order.status && ![OrderStatus.LOGGED, OrderStatus.TECHNICAL_REVIEW].includes(statusForChecks(order)));
+                const isAlreadyPastTechReview = Boolean(order.technicalReviewFinishedAt) || (order.status && ![OrderStatus.LOGGED, OrderStatus.TECHNICAL_REVIEW].includes(statusForChecks(order)) && !blockedBeforeReviewEnd(order, oldOrder));
                 if (!isAlreadyPastTechReview && oldComps !== newComps && item.isAccepted) {
                     item.isAccepted = false;
                     order.logs.push(createAuditLog(`[AUTO] BoM mutation detected on item ${idx + 1}. Technical approval revoked.`, order.status, 'System'));
@@ -5361,7 +5384,7 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
             item.productionType = 'TRADING';
         }
 
-        const isOrderApproved = Boolean(order.technicalReviewFinishedAt) || (order.status && ![OrderStatus.LOGGED, OrderStatus.TECHNICAL_REVIEW].includes(statusForChecks(order)));
+        const isOrderApproved = Boolean(order.technicalReviewFinishedAt) || (order.status && ![OrderStatus.LOGGED, OrderStatus.TECHNICAL_REVIEW].includes(statusForChecks(order)) && !blockedBeforeReviewEnd(order, oldOrder));
 
         if (!order.rolledBackToLogged) {
             if (item.productionType === 'TRADING') {
@@ -5576,7 +5599,7 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
         let nextStatus = order.status || OrderStatus.LOGGED;
         const isBlanket = Boolean(order.blanketOrder || order.contractId || order.blanketContractId);
         const isStock = isStockOrder(order);
-        nextStatus = evaluateMarginStatus(linesWithoutNullParts(order.items), minMargin, order.status || OrderStatus.LOGGED, marginFx(order), isBlanket, isStock, order.marginReleasedSig);
+        nextStatus = evaluateMarginStatus(linesWithoutNullParts(order.items), minMargin, order.status || OrderStatus.LOGGED, marginFx(order), isBlanket, isStock, order.marginReleasedSig, blockedBeforeReviewEnd(order, oldOrder));
 
         if (nextStatus !== order.status) {
             const old = order.status || 'NEW';
