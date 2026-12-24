@@ -62,7 +62,8 @@ export const partChangeRefusal = (order, storedParts, sentParts) => {
     if (!buyingClosed(order)) return null;
     const stored = arr(storedParts).filter(isObj);
     const unchanged = (sent) => stored.some(old => old.id === sent.id && sameText(old.status, sent.status)
-        && old.source === sent.source && sameText(old.supplierId, sent.supplierId));
+        && old.source === sent.source && sameText(old.supplierId, sent.supplierId)
+        && sameText(old.supplierName, sent.supplierName));
     return arr(sentParts).some(sent => boughtStatus(sent) !== null && !unchanged(sent)) ? refusal() : null;
 };
 
