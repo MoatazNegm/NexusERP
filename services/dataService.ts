@@ -272,10 +272,10 @@ class DataService {
     if (!res.ok) { const err = await res.json().catch(() => ({})); const e: any = new Error(err.error || `Failed to fetch the inventory opening balance: ${res.statusText}`); if (err.errorAr) e.errorAr = err.errorAr; throw e; }
     return res.json();
   }
-  async addInventoryOpening(line: { partNumber: string; description: string; cost: number | string; price: number | string; quantity: number | string; unit?: string }): Promise<any> {
+  async addInventoryOpening(line: { partNumber: string; description: string; cost: number | string; price: number | string; quantity: number | string; unit?: string; supplierId: string }): Promise<any> {
     return this.post<any>('inventory/opening-balance', line);
   }
-  async updateInventoryOpening(id: string, changes: { description?: string; cost?: number | string; price?: number | string; quantity?: number | string }): Promise<any> {
+  async updateInventoryOpening(id: string, changes: { description?: string; cost?: number | string; price?: number | string; quantity?: number | string; supplierId?: string }): Promise<any> {
     return this.put<any>('inventory/opening-balance', encodeURIComponent(id), changes);
   }
   async removeInventoryOpening(id: string): Promise<any> {

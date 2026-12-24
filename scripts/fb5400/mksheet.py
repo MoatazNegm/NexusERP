@@ -9,7 +9,8 @@ V = ('Version: the build after v1.0001358 that carries the critical fix ERP-INV-
      'Arabic text and nothing changed; a user with no role gets the no-role text. Reads are unchanged. Stock moved by order work (reception, hub, '
      'stock take, dispatch) keeps its own action gates. Private test copy only, made-up data (runner seed.mjs), Turso / Dropbox / mail off, no '
      'outside network, identity gate ON (section G: OFF): every user signs in with POST /api/v1/login and sends only the session cookie '
-     '(section G: the x-user header; section H: an API key made by the copy\'s admin). Stored values are read back from the copy\'s data file.')
+     '(section G: the x-user header; section H: an API key made by the copy\'s admin). Stored values are read back from the copy\'s data file.'
+     ' Since v1.0001364 (t100, stock per supplier) stock that comes in names its supplier: every adjust up, Add item with stock and opening line carries supplierId s1 (Sup Y).')
 DATA = ('made-up users adm1 admin, mgr1 management, inv1 inventory, grp1 no own role but member of group g_inv (roles inventory), fin1 finance, '
         'sales1 sales, crm1 crm, wh1 warehouse, log1 logistics, om1 order_management, nor1 no role; Settings roleMappings.inventory [inventory]; '
         'Inventory rows inv_A Widget A (W-A) 100 on hand / 30 reserved, cost 50, price 80; inv_B Gadget B (G-B) 40, cost 20, orderRef ORD-T1; '

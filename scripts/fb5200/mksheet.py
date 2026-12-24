@@ -4,7 +4,7 @@ import json, os, re, sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 V = ('Version: the build after v1.0001356 that carries R50 (inventory opening balance): Inventory & Hub > Opening Balance lets the '
      'inventory keeper (a role the Inventory screen is shown to, Settings roleMappings.inventory, group roles count only when the sign-in gate is off; with the gate on only the admin role comes from groups, older behaviour), management or an '
-     'admin enter the parts held before starting, part by part: part number, description, cost, price, quantity (GET / POST '
+     'admin enter the parts held before starting, part by part: part number, description, supplier, cost, price, quantity (GET / POST '
      '/api/v1/inventory/opening-balance, PUT / DELETE /api/v1/inventory/opening-balance/<line id>). A new part number makes an Inventory '
      'row; an existing one (matched without case) gets the quantity added and keeps its own non-zero cost / price. The stock is free stock '
      'usable by the normal stock take; no ledger, bank, wallet, customer or supplier figure moves. A line is changed / removed only while '
@@ -13,7 +13,8 @@ V = ('Version: the build after v1.0001356 that carries R50 (inventory opening ba
      'writes). Private test copy only, made-up data (runner seed.mjs), Turso / Dropbox / mail off, no outside network; requests name a '
      'made-up user in the x-user header (adm1 admin, inv1 inventory, mgr1 management, fin1 finance, sales1 sales, crm1 crm, wh1 warehouse, '
      'plan1 planning, grp1 inventory through group Store team, grpadm admin through group Admins). "Stock take" = dispatch-action '
-     'add-component {source STOCK, inventoryItemId, status RESERVED} by plan1 (Technical Review).')
+     'add-component {source STOCK, inventoryItemId, status RESERVED} by plan1 (Technical Review).'
+     ' Since v1.0001364 (t100, stock per supplier) stock that comes in names its supplier: every opening line and the Add item call carries supplierId s1 (Sup Y).')
 DATA = ('Inventory EX-100 existing bolt 5 on hand cost 10 no price; EX-200 existing nut 0 on hand cost 0; EX-300 reserved washer 4 on hand '
         '2 reserved cost 3; orders ORD-M1, ORD-M2, ORD-M3 (Alpha Trading, TECHNICAL_REVIEW, one manufacturing line each); no switch stored')
 SEC = {'A': 'add a new part', 'B': 'add to an existing part', 'C': 'validation refusals', 'D': 'roles and group roles (sign-in gate off)',
