@@ -11074,7 +11074,7 @@ const computeFinanceAccounts = (db, opts = {}) => {
         // (opts.withCancelledPoWallets); every other caller (Initial Balances, Balances & Stock Value, the journal snapshot) is unchanged.
         orders.filter(o => o.customerName === c.name && (o.status !== OrderStatus.REJECTED || opts.withCancelledPoWallets) && !finIsInternalOrder(o)).forEach(o => {
             const ow = computeOrderWallet(o, orders, sps, ledger);
-            push({ key: `PO:${o.id}`, group: 'customer', kind: 'liability', walletType: 'po', customerId: c.id, customerName: c.name, orderId: o.id, orderNumber: o.internalOrderNumber, customerReference: o.customerReferenceNumber ? String(o.customerReferenceNumber).trim() : undefined, projectName: ow.projectName, label: `${c.name} / PO ${o.internalOrderNumber || o.id}`, labelAr: `${c.name} / أمر ${o.internalOrderNumber || o.id}`, balance: ow.walletBalance });
+            push({ key: `PO:${o.id}`, group: 'customer', kind: 'liability', walletType: 'po', customerId: c.id, customerName: c.name, orderId: o.id, orderNumber: o.internalOrderNumber, customerReference: (typeof o.customerReferenceNumber === 'string' || Number.isFinite(o.customerReferenceNumber)) && o.customerReferenceNumber ? String(o.customerReferenceNumber).trim() : undefined, projectName: ow.projectName, label: `${c.name} / PO ${o.internalOrderNumber || o.id}`, labelAr: `${c.name} / أمر ${o.internalOrderNumber || o.id}`, balance: ow.walletBalance });
         });
         const arRow = ar.byCustomer.find(r => r.customerName === c.name);
         push({ key: `AR:${c.id}`, group: 'customer', kind: 'asset', walletType: 'ar', customerId: c.id, customerName: c.name, label: `${c.name} / Accounts receivable`, labelAr: `${c.name} / ذمم مدينة`, balance: arRow ? arRow.receivable : 0 });
@@ -12289,7 +12289,7 @@ const computeStatement = (db, kind, id, from, to, tzMin) => {
         const lvgS = legacyVoidGroups(orders, ledger); // R36 round 3f: the shared older-void rule
         orders.forEach(o => {
             if (!o || o.customerName !== c.name || isInternalStockOrder(o)) return;
-            const label = `PO ${o.internalOrderNumber || o.id}${o.customerReferenceNumber ? ' (' + String(o.customerReferenceNumber).trim() + ')' : ''}`;
+            const label = `PO ${o.internalOrderNumber || o.id}${(typeof o.customerReferenceNumber === 'string' || Number.isFinite(o.customerReferenceNumber)) && o.customerReferenceNumber ? ' (' + String(o.customerReferenceNumber).trim() + ')' : ''}`;
             // R36 round 3 (validation 2, V2-G6): a cancelled (REJECTED) order gets the same dated rows as a live one (its value from the
             // order date, its payments on their dates) plus, on the cancel day, its value taken off and the paid money this cancel moved
             // to the customer general wallet (see the cancel rows after the payments below). Before, it only got the info note, so a
@@ -17373,7 +17373,7 @@ table{width:100%;border-collapse:collapse;margin:16px 0}th,td{border:1px solid #
 <div class="top"><div><div><b>${r49Esc(s.companyName || '')}</b></div><div style="white-space:pre-line">${r49Esc(s.companyAddress || '')}</div></div>
 <div style="text-align:right"><h1>Delivery Note</h1><h1 class="ar">إذن تسليم</h1><div>No. / رقم: <b data-k="note-no">${r49Esc(rec.id)}</b></div><div>Date / التاريخ: <b data-k="date">${r49Esc(dateText)}</b></div></div></div>
 <div class="box"><div>Deliver to / التسليم إلى: <b data-k="customer">${r49Esc(order.customerName)}</b></div>
-<div>Customer PO / أمر شراء العميل: <b data-k="customer-po">${r49Esc(order.customerReferenceNumber || '')}</b></div>
+<div>Customer PO / أمر شراء العميل: <b data-k="customer-po">${r49Esc((typeof order.customerReferenceNumber === 'string' || Number.isFinite(order.customerReferenceNumber)) && order.customerReferenceNumber || '')}</b></div>
 <div>Order / الأمر: <b data-k="order">${r49Esc(order.internalOrderNumber || order.id)}</b></div></div>
 <table><thead><tr><th>Item / البند</th><th>Unit / الوحدة</th><th>Delivered qty / الكمية المسلّمة</th></tr></thead><tbody data-k="lines">${lines}</tbody></table>
 ${rec.delegated ? `<div class="box" data-k="delegation">${r49Esc(R49_NOTE)}<div class="ar">${r49Esc(R49_NOTE_AR)}</div></div>` : ''}

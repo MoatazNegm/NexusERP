@@ -90,7 +90,7 @@ export const computeOperationsLog = (db, opts = {}) => {
         const k = `${e.orderId}|${e.receiptNumber}`; walletPart.set(k, r2((walletPart.get(k) || 0) + (Number(e.amount) || 0)));
     });
     const push = (r) => rows.push({ amount: null, fromAccount: '', toAccount: '', user: '', reference: '', reason: '', description: '', orderId: '', orderNumber: '', customerReference: '', customerName: '', supplierName: '', orderStatus: '', legacy: false, ...r });
-    const oBase = (o) => ({ orderId: o.id, orderNumber: o.internalOrderNumber || '', customerReference: o.customerReferenceNumber ? String(o.customerReferenceNumber) : '', customerName: o.customerName || '', orderStatus: o.status || '' });
+    const oBase = (o) => ({ orderId: o.id, orderNumber: o.internalOrderNumber || '', customerReference: (typeof o.customerReferenceNumber === 'string' || Number.isFinite(o.customerReferenceNumber)) && o.customerReferenceNumber ? String(o.customerReferenceNumber) : '', customerName: o.customerName || '', orderStatus: o.status || '' });
     const poLabel = (o) => `Customer ${o.customerName || ''} / PO ${o.internalOrderNumber || o.id}`;
 
     // R36 round 3 fix (validation 3, V3-G1): money on an internal stock order (shared isInternalStockOrder, the test Cash / Bank uses)
@@ -313,7 +313,7 @@ export const computeOperationsLog = (db, opts = {}) => {
         const amt = r2(Number(e.amount) || 0);
         const o = e.orderId ? byId.get(e.orderId) : null;
         const base = { id: `led_${id}`, ledgerId: id, date: e.date || '', amount: Math.abs(amt), fromAccount: e.fromAccount || '', toAccount: e.toAccount || '', user: e.user || '', reference: e.receiptNumber || id,
-            description: e.description || cat || typ, reason: e.reason || '', customerName: e.customerName || (o ? o.customerName : '') || '', ...(o ? { orderId: o.id, orderNumber: o.internalOrderNumber || '', customerReference: o.customerReferenceNumber ? String(o.customerReferenceNumber) : '', orderStatus: o.status || '' } : { orderNumber: e.poNumber || '' }), ledgerId: id };
+            description: e.description || cat || typ, reason: e.reason || '', customerName: e.customerName || (o ? o.customerName : '') || '', ...(o ? { orderId: o.id, orderNumber: o.internalOrderNumber || '', customerReference: (typeof o.customerReferenceNumber === 'string' || Number.isFinite(o.customerReferenceNumber)) && o.customerReferenceNumber ? String(o.customerReferenceNumber) : '', orderStatus: o.status || '' } : { orderNumber: e.poNumber || '' }), ledgerId: id };
         if (isDirectRecord(e, dpIdsOL)) { // R46 fix round: a direct payment (or its reversal) on a customer wallet: ONE row, no company account (round 3: only a real one)
             const w = e.reversalOf ? (e.fromAccount || '') : (e.account || ''), sp = e.reversalOf ? (e.toAccount || '') : (e.toAccount || '');
             push({ ...base, type: 'DIRECT_PAYMENT', direction: 'move', fromAccount: e.reversalOf ? sp : w, toAccount: e.reversalOf ? w : sp, reference: e.directPayment });
