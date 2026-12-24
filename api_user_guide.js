@@ -135,6 +135,8 @@ const apiGuide = await dataService.get_user_guide('json', false);
 | \`DELETE\` | \`/api/v1/orders/:id/items/:itemId\` | Remove a line item from an order. |
 | \`POST\` | \`/api/v1/orders/:id/hold\` | Toggle or set hold on an order (\`{ isHold: boolean, holdReason?: string }\`). |
 
+**Saving from an old copy (\`recordRev\`):** every order in a reply of \`/api/v1/orders...\` carries \`recordRev\`, computed from the stored order and never stored. Send it back unchanged with \`PUT /api/v1/orders/:id\` and with the add, change and delete of a line (in the body; for the delete also the header \`x-record-rev\`). If the order was changed after that copy was read, the answer is 409 \`{ code: 'STALE_COPY', error, errorAr }\` and nothing is stored: read the order again and repeat the change. A save without \`recordRev\` is not checked. A role or lock refusal (403) comes first.
+
 #### Blanket Contracts
 | Method | Endpoint | Description |
 |---|---|---|

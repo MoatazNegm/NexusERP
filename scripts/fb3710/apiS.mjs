@@ -209,7 +209,7 @@ if (SEC === 'S2') {
   // older data: the base code (v1.0001341) cancelled ORD-Z9 and ORD-Z10 (olds-make.mjs)
   const fs = await import('node:fs'); const fx = JSON.parse(fs.readFileSync(new URL('./olds-db.json', import.meta.url), 'utf8'));
   const os = await orders(); const sps = await pays();
-  const pick = (list, id) => { const o = { ...(list.find(x => x.id === id) || {}) }; delete o.isOverdue; return JSON.stringify(o); }; // isOverdue: computed by GET /orders, not stored
+  const pick = (list, id) => { const o = { ...(list.find(x => x.id === id) || {}) }; delete o.isOverdue; delete o.recordRev; return JSON.stringify(o); }; // isOverdue, recordRev: computed by GET /orders, not stored
   const asStored = ['oz9', 'oz10', 'oy9', 'oy10'].every(id => pick(os, id) === pick(fx.orders, id)) && ['PO-Z9-1', 'PO-Z10-1'].every(po => JSON.stringify(sps.find(p => p.poNumber === po)) === JSON.stringify(fx.supplierPayments.find(p => p.poNumber === po)));
   const v0 = await views(); const p9 = sps.find(p => p.poNumber === 'PO-Z9-1') || {}, p10 = sps.find(p => p.poNumber === 'PO-Z10-1') || {};
   check('FB4075', 'S2-1 older data (cancelled by v1.0001341): read as stored, nothing rewritten (orders ORD-Z9 / ORD-Z10 / ORD-Y9 / ORD-Y10 and their payments byte-equal to the fixture); PO-Z9-1 reads 228.00 due with its 228.00 in the Beta Metals general wallet, PO-Z10-1 91.20 paid / 136.80 due with 8.80 in the wallet: the views agree (the money is visible, not lost)',
