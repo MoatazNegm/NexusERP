@@ -1,0 +1,44 @@
+[
+  {
+    "step_number": "1",
+    "description": "[FB6400 section A: ask suppliers for offers on an owing part] Version: the first release holding t128. Private test copy only, made-up data, Turso / Dropbox / mail off, no outside network. Seed: made-up users with API keys (admin, procurement, sales, inventory, finance); customer 'Acme Test'; supplier s1 'Sup One'. Unless said, each case is its own order in WAITING_SUPPLIERS (technical study finalized) with one OUTSOURCING line and one part: quantity 2, unit cost 50, tax 14 percent, source PROCUREMENT, status RUNNING_OUTSOURCING_CONTRACT. 'Owing' = the part names supplier s1 (the order's payable in GET /api/v1/ap, read as admin, is 114). 'Refused' = HTTP 400, error starts 'Refused:' and names the action, the part and 'cancel-component-po', errorAr is Arabic, the stored order is unchanged and its payable unchanged. Actions are dispatch actions sent as procurement. send-rfp-batch naming the owing part; then on a manufacturing line send it naming a PENDING_OFFER part together with an owing part.",
+    "success_symptom": "Both refused (before the fix: 200 and the payable becomes 0).",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "2",
+    "description": "[FB6401 section B: choose an offer on an owing part] award-tender-batch on an owing part with unit cost 0 and supplier s1; on another owing part with unit cost 50 and no supplier.",
+    "success_symptom": "Both refused (before the fix: 200 and the payable becomes 0).",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "3",
+    "description": "[FB6402 section C: production type switch that removes the parts] set-production-type: OUTSOURCING line to TRADING; TRADING line to MANUFACTURING; MANUFACTURING line to ' trading '. Each line holds an owing part.",
+    "success_symptom": "All three refused; the part stays (before the fix: 200 and the part is removed).",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "4",
+    "description": "[FB6403 section D: allowed neighbours] send-rfp-batch then award-tender-batch on a part with no supplier; send-rfp-batch naming only a PENDING_OFFER part beside an owing one; set-production-type MANUFACTURING to OUTSOURCING with an owing part; on a blanket order, OUTSOURCING to TRADING with an owing part.",
+    "success_symptom": "All answer 200; in the last three cases the payable is unchanged.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "5",
+    "description": "[FB6404 section E: the way out named in the message] After a refusal of send-rfp-batch (and, on another order, of set-production-type to TRADING) run cancel-component-po on the part (it has no PO number), then repeat the refused action.",
+    "success_symptom": "Cancel PO answers 200 and the payable is 0; the repeated action answers 200.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "6",
+    "description": "[FB6405 section F: role gate unchanged] send-rfp-batch on an owing part as sales, inventory and finance.",
+    "success_symptom": "403 each (the role refusal, not the money refusal); order unchanged.",
+    "points": "1",
+    "record": "status"
+  }
+]
