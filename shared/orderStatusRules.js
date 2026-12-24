@@ -126,6 +126,7 @@ const STATE_RULES = {
     'confirm-delivery': (from) => !['IN_HOLD', 'REJECTED'].includes(from),
     // t104: a cancelled or held order takes no cost sheet upload or removal (it would change its parts, costs and sheets).
     'upload-cost-sheet': (from) => !['IN_HOLD', 'REJECTED'].includes(from),
+    'delete-cost-sheet-record': (from) => !['IN_HOLD', 'REJECTED'].includes(from),
     // Only a hold has a state rule; a release has none.
     'toggle-hold': (from, payload) => !payload?.hold || from !== 'REJECTED'
 };
