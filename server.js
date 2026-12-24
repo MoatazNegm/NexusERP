@@ -74,6 +74,7 @@ import { UNASSIGNED_MONEY_ACCOUNT, UNASSIGNED_LABEL, moneyAccountsOf, findMoneyA
 import { countsAsReportCost, isUnboughtComponent } from './shared/reportCost.js';
 import { orderCustomerKey, orderRefKey, duplicateOrderOf, whitespaceDuplicateOrderOf, duplicateOrderRefusal, CUSTOMER_REQUIRED, CUSTOMER_REQUIRED_AR, orderCustomerMissing } from './shared/orderInput.js'; // R38 B9
 import { computeReceivables, computePayables, orderPaidInLE, orderReceivableLE, closedContractCoverage, orderCommitmentGrossAP, orderWhtAmountAP, orderFxAP, figAP, compTaxPctAP, taxPctOrDefault, isSupplierPoPartAP, isOwnSupplierPoRowAP, apPoQtyAP, apOwnRowIndexAP, supplierAllocViewAP, viewAllocationsOfAP } from './shared/arap.js'; // v1.0001341: own PO rows + PO quantity once
+import { owedRouteRefusal } from './shared/owedRouteKeep.js';
 import { isInternalStockOrder, isInternalStockMoneyOrder, isRenamedStockOrder, orderPaymentsLE, isRealizedSale, ownLinesAreSales, paymentLE, blanketRootOf, callOffsOfBlanket, trimRef, resolveBlanketLink, blanketLinkRefusal, blanketLinkMap, isRejectedStatus, sameCustomerName } from './shared/orderMoney.js';
 import { receiveLot, supplierRef, syncLots, takeLots, lotQuantity, supplierRefusal } from './shared/supplierStock.js'; // t100: stock per supplier (lots of a stock record)
 import { takeForPart, takeForDelivery, giveBack, removeReceived, reversePart, receivedSupplier, receiveFromLine } from './shared/supplierMoves.js'; // t100: the supplier of the units an order part takes and gives back
@@ -14367,6 +14368,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     }
                 }
                 
+                { const orR = owedRouteRefusal(order, 'set-production-type', payload, db.orders || []); if (orR) { const e = new Error(orR.error); e.errorAr = orR.errorAr; throw e; } }
                 sptItem.productionType = newType;
                 sptItem.techTouched = true;
                 // User ruling 2026-10-21 (22:08): an OUTSOURCING line is an outsourcing request, not a set of components; its single procurement entry is the request form.
@@ -15091,6 +15093,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 { const rfpParts = []; order.items.forEach(item => (item.components || []).forEach(comp => { if (comp != null && payload.components.includes(comp.id)) rfpParts.push(comp); }));
                   const r1 = allocPartActionRefusal(order, rfpParts, 'Send RFP (send-rfp-batch)', db.orders || []); if (r1) { const e = new Error(r1.error); e.errorAr = r1.errorAr; throw e; }
                   const r2 = rfpAwardStateRefusal(order, rfpParts, 'Send RFP (send-rfp-batch)'); if (r2) { const e = new Error(r2.error); e.errorAr = r2.errorAr; throw e; } }
+                { const orR = owedRouteRefusal(order, 'send-rfp-batch', payload, db.orders || []); if (orR) { const e = new Error(orR.error); e.errorAr = orR.errorAr; throw e; } }
 
                 let updatedCount = 0;
                 order.items.forEach(item => {
@@ -15117,6 +15120,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 { const awParts = []; order.items.forEach(item => (item.components || []).forEach(comp => { if (comp != null && payload.components.some(c => c && c.id === comp.id)) awParts.push(comp); }));
                   const r1 = allocPartActionRefusal(order, awParts, 'Award tender (award-tender-batch)', db.orders || []); if (r1) { const e = new Error(r1.error); e.errorAr = r1.errorAr; throw e; }
                   const r2 = rfpAwardStateRefusal(order, awParts, 'Award tender (award-tender-batch)'); if (r2) { const e = new Error(r2.error); e.errorAr = r2.errorAr; throw e; } }
+                { const orR = owedRouteRefusal(order, 'award-tender-batch', payload, db.orders || []); if (orR) { const e = new Error(orR.error); e.errorAr = orR.errorAr; throw e; } }
                 // v1.0001347 (ERP-AWARD-NOSUPPLIER): an award names a known supplier (the screen always does: "Select vendor"); before, a
                 // request with no supplier (or an unknown id) set the part AWARDED to nobody and a PO could follow. A part on an OUTSOURCING
                 // line may still be awarded with no supplier (user ruling 2026-12-14: outsourcing has no supplier); a supplier it names must exist.
