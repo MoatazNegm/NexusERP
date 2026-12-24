@@ -14229,6 +14229,10 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 ucsItem.costSheetEditableCells = payload.costSheetEditableCells || undefined;
                 ucsItem.costSheetCellColors = payload.costSheetCellColors || undefined;
 
+                // An order past the outsourcing contract stage is never moved backwards, nor are its started parts.
+                const ucsLaterOrder = ['WAITING_FACTORY', 'DELIVERY', 'MANUFACTURING', 'MANUFACTURING_COMPLETED', 'UNDER_TEST', 'TRANSITION_TO_STOCK', 'IN_PRODUCT_HUB', 'ISSUE_INVOICE', 'INVOICED', 'HUB_RELEASED', 'DELIVERED', 'WAITING_GOVE', 'FULFILLED'].includes(order.status);
+                const ucsNotStarted = ['NEW', 'PENDING_OFFER', 'RFP_SENT', 'AWARDED', 'ORDERED', 'WAITING_CONTRACT_START'];
+
                 // Sync to components of this item
                 partListOf(ucsItem).forEach(comp => { if (comp == null || typeof comp !== 'object') return; // ERP-NULL-PART (O1 follow-up): a null or plain-value part is skipped and stays stored
                     comp.workingResourceCount = ucsItem.workingResourceCount;
@@ -14237,8 +14241,10 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     if (metrics.realCost > 0) comp.unitCost = metrics.realCost;
                     if (comp.source !== 'STOCK' && (comp.noRfpNeeded === undefined || comp.noRfpNeeded)) {
                         comp.noRfpNeeded = true;
-                        comp.status = 'RUNNING_OUTSOURCING_CONTRACT';
-                        comp.statusUpdatedAt = new Date().toISOString();
+                        if (!ucsLaterOrder || !comp.status || ucsNotStarted.includes(comp.status)) {
+                            comp.status = 'RUNNING_OUTSOURCING_CONTRACT';
+                            comp.statusUpdatedAt = new Date().toISOString();
+                        }
                     }
                 });
 
@@ -14247,7 +14253,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 const anyNeedsRfp = allProcComps.some(c => !c.noRfpNeeded && ['NEW', 'PENDING_OFFER', 'RFP_SENT', 'AWARDED'].includes(c.status));
                 const anyRunningOutsourcing = allProcComps.some(c => c.status === 'RUNNING_OUTSOURCING_CONTRACT' || (c.noRfpNeeded && (c.contractNumber || order.items.some(i => i.productionType === 'OUTSOURCING'))));
 
-                if (!anyNeedsRfp && anyRunningOutsourcing) {
+                if (!ucsLaterOrder && !anyNeedsRfp && anyRunningOutsourcing) {
                     order.status = OrderStatus.RUNNING_OUTSOURCING_CONTRACT;
                 }
 
