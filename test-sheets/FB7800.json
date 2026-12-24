@@ -1,0 +1,142 @@
+[
+  {
+    "step_number": "1",
+    "description": "[FB7800 section A: status] Save the whole order with the bought part set back to NEW. Private test copy only, made-up data.",
+    "success_symptom": "Refused.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "2",
+    "description": "[FB7801 section A: source spelling] Save the whole order with the part source sent as procurement (lower case). Private test copy only, made-up data.",
+    "success_symptom": "Accepted or refused, but the stored source stays PROCUREMENT and AP is unchanged.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "3",
+    "description": "[FB7802 section A: supplier] Save the whole order with the supplier of the part cleared. Private test copy only, made-up data.",
+    "success_symptom": "Refused.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "4",
+    "description": "[FB7803 section A: part dropped] Save the whole order without the bought part. Private test copy only, made-up data.",
+    "success_symptom": "Refused.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "5",
+    "description": "[FB7804 section B: line edit status] Line edit sending the bought part with status RFP_SENT. Private test copy only, made-up data.",
+    "success_symptom": "Refused.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "6",
+    "description": "[FB7805 section B: line edit drop] Line edit sending the line without the bought part. Private test copy only, made-up data.",
+    "success_symptom": "Refused.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "7",
+    "description": "[FB7806 section C: update part] update-component on the bought part: status CANCELLED; then source STOCK. Private test copy only, made-up data.",
+    "success_symptom": "Both refused.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "8",
+    "description": "[FB7807 section C: remove part] remove-component of a bought part that has no PO number. Private test copy only, made-up data.",
+    "success_symptom": "Refused.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "9",
+    "description": "[FB7808 section C: line delete] Delete a line holding bought parts with no PO number. Private test copy only, made-up data.",
+    "success_symptom": "Refused.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "10",
+    "description": "[FB7809 section D: text] Save an order with an empty line list. Private test copy only, made-up data.",
+    "success_symptom": "400; error starts with Refused:, names the order and the part; errorAr names the order.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "11",
+    "description": "[FB7810 section E: control] Save the whole order unchanged; edit the line unchanged. Private test copy only, made-up data.",
+    "success_symptom": "Both 200.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "12",
+    "description": "[FB7811 section E: control] Change the part description and add a new part in the same save. Private test copy only, made-up data.",
+    "success_symptom": "200.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "13",
+    "description": "[FB7812 section E: control] Save with the two bought parts in the other order. Private test copy only, made-up data.",
+    "success_symptom": "200.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "14",
+    "description": "[FB7813 section E: control] On parts not bought yet (RFP_SENT, NEW): drop one by save and one by remove-component. Private test copy only, made-up data.",
+    "success_symptom": "Both 200.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "15",
+    "description": "[FB7814 section E: control] Cancel PO (cancel-component-po) on a bought part. Private test copy only, made-up data.",
+    "success_symptom": "200 and AP lower by 228.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "16",
+    "description": "[FB7815 section F: cancelled order] Cancelled order with a kept delivered purchase: save it with quantity 1, then unit cost 1, then the kept mark removed. Private test copy only, made-up data.",
+    "success_symptom": "All refused (before the change: 200 and AP lower).",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "17",
+    "description": "[FB7816 section F: control] Save the cancelled order unchanged. Private test copy only, made-up data.",
+    "success_symptom": "200, AP unchanged.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "18",
+    "description": "[FB7818 section F: supplier on cancelled order] Save the cancelled order with another supplier on the kept part. Private test copy only, made-up data.",
+    "success_symptom": "The stored supplier stays and AP is unchanged.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "19",
+    "description": "[FB7819 section F: line edit on cancelled order] Line edit lowering the unit cost of the kept part. Private test copy only, made-up data.",
+    "success_symptom": "Refused (before the change: 200, cost stored as 1).",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "20",
+    "description": "[FB7817 section G: stock entry] Order holding a stock entry still on order (quantity 4, has a PO): save it with unit cost 1. Private test copy only, made-up data.",
+    "success_symptom": "Refused.",
+    "points": "1",
+    "record": "status"
+  }
+]

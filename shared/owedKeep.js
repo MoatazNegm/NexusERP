@@ -1,0 +1,101 @@
+import { supplierRow, keptDelivered, moneyTerms } from './owedKeepBase.js';
+
+const NOT_OWED = ['CANCELLED', 'NEW', 'PENDING_OFFER', 'RFP_SENT', 'AWARDED'];
+const plainOnly = (v) => (Array.isArray(v) ? v.filter((x) => x !== null && typeof x === 'object' && !Array.isArray(x)) : []);
+const attempt = (fn, otherwise) => { try { return fn(); } catch { return otherwise; } };
+// A figure that cannot even be turned into a number (it would throw in the helpers) reads 0.
+const figure = (v) => attempt(() => { Number(v); return v; }, 0);
+// The first value that can name something: a text that is not blank, or a number.
+const nameOf = (...values) => String(values.find((v) => (typeof v === 'string' && v.trim()) || Number.isFinite(v)) ?? '');
+
+// One part as the rule sees it. `key` is its group: the part id as text, or null for all parts without an id.
+const read = (part) => {
+    const c = { ...part, quantity: figure(part.quantity), unitCost: figure(part.unitCost), taxPercent: figure(part.taxPercent), receivedQty: figure(part.receivedQty) };
+    const terms = moneyTerms(c);
+    const status = attempt(() => String(c.status || '').toUpperCase(), 'NEW');
+    const row = supplierRow(c);
+    return {
+        ...terms,
+        supplier: attempt(() => String(terms.supplier), '(unreadable)'),
+        key: (typeof c.id === 'string' && c.id !== '') || Number.isFinite(c.id) ? String(c.id) : null,
+        name: nameOf(c.description, c.id),
+        row,
+        owed: row && !NOT_OWED.includes(status),
+        kept: attempt(() => keptDelivered(c), false),
+        noStatus: !c.status,
+        fromStock: Boolean(c.allocatedFromStockOrderId)
+    };
+};
+const partsOf = (items) => plainOnly(items).flatMap((line) => plainOnly(line.components)).map(read);
+const groups = (parts) => {
+    const map = new Map();
+    for (const p of parts) map.has(p.key) ? map.get(p.key).push(p) : map.set(p.key, [p]);
+    return map;
+};
+
+const samePrice = (was, sent) => sent.supplier === was.supplier && sent.unitCost >= was.unitCost && sent.taxPercent >= was.taxPercent;
+const sameDebt = (was, sent) => samePrice(was, sent) && sent.quantity >= was.quantity;
+const sameTerms = (was, sent) => samePrice(was, sent) && (sent.quantity > 0 || sent.quantity >= was.quantity);
+const keepsSupplier = (was, sent) => was.supplier === '' || sent.supplier !== '';
+
+// The stored parts left without a sent part of their own, in the assignment that covers the most (augmenting paths).
+const uncovered = (stored, sent, fits) => {
+    const owner = new Map(); // sent part -> the stored part it stands for
+    sent.sort((a, b) => a.unitCost - b.unitCost || a.quantity - b.quantity); // tightest first: keeps the search short
+    const stays = (p) => sent.some((s) => s.name === p.name && fits(p, s));
+    // Parts that are visibly still there choose first, so that the refusal names the part that is really gone.
+    return [...stored.filter(stays), ...stored.filter((p) => !stays(p))].filter((part) => {
+        const reached = new Map(); // sent part -> who asks for it, and the sent part that one would give up
+        const asking = [{ by: part, gives: null }];
+        for (const ask of asking) {
+            for (const s of sent) {
+                if (reached.has(s) || !fits(ask.by, s)) continue;
+                reached.set(s, ask);
+                if (owner.has(s)) { asking.push({ by: owner.get(s), gives: s }); continue; }
+                for (let at = s; at; at = reached.get(at).gives) owner.set(at, reached.get(at).by);
+                return false;
+            }
+        }
+        return true;
+    });
+};
+
+const refusal = (order, parts) => {
+    const ref = nameOf(order.internalOrderNumber, order.customerReferenceNumber, order.id);
+    const names = parts.slice(0, 3).map((p) => p.name).filter(Boolean);
+    return {
+        error: `Refused: this change to order ${ref || '(no number)'} would drop, lower or move money owed to a supplier` +
+            ` (${names.join(', ') || 'a part without a name'}). A bought part keeps its status, source and supplier.` +
+            ' The amounts and supplier of a purchase kept on a cancelled order stay. The price and supplier of stock still on order stay.' +
+            ' To undo buying, use the revert / cancel PO or rollback actions. Reload the order and try again.',
+        errorAr: `مرفوض: هذا التغيير على الطلب ${ref || '(بدون رقم)'} يحذف أو يخفض أو ينقل مبلغا مستحقا لمورد` +
+            ` (${names.join('، ') || 'جزء بدون اسم'}). الجزء الذي تم شراؤه يحتفظ بحالته ومصدره ومورده.` +
+            ' تبقى مبالغ ومورد الشراء المحتفظ به على طلب ملغى كما هي. ويبقى سعر ومورد المخزون الذي ما زال تحت التوريد كما هما.' +
+            ' للتراجع عن الشراء استخدم إجراءات التراجع عن أمر الشراء أو إلغائه أو إرجاع المرحلة. أعد تحميل الطلب ثم حاول مرة أخرى.'
+    };
+};
+
+// Called before a write stores `nextItems` on `order`: null, or the refusal when money owed to a supplier would be lost.
+export function owedPartsRefusal(order, nextItems) {
+    const cancelled = order?.status === 'REJECTED';
+    const counted = (p) => p.owed && (!cancelled || p.kept);
+    const stored = partsOf(order?.items).filter(counted);
+    const sent = partsOf(nextItems);
+    const sentGroups = groups(sent);
+    const concerned = [];
+
+    // A. Every bought part needs a sent part of its own that still owes it.
+    for (const [key, parts] of groups(stored.filter((p) => cancelled || !p.fromStock))) {
+        const statusless = parts.some((p) => p.noStatus); // else a sent part without a status is stored as NEW
+        const able = (sentGroups.get(key) || []).filter((p) => counted(p) && (!p.noStatus || statusless));
+        concerned.push(...uncovered(parts, able, cancelled ? sameDebt : keepsSupplier));
+    }
+    // B. Stock still on order may be given back, wholly or in part, but not made cheaper or moved.
+    if (!cancelled) {
+        for (const [key, entries] of groups(stored.filter((p) => p.fromStock && p.key !== null))) {
+            const rows = (sentGroups.get(key) || []).filter((p) => p.row);
+            if (rows.some((p) => !entries.some((was) => sameTerms(was, p)))) concerned.push(...entries);
+        }
+    }
+    return concerned.length ? refusal(order, concerned) : null;
+}
