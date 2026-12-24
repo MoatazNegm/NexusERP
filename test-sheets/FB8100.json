@@ -1,0 +1,44 @@
+[
+  {
+    "step_number": "1",
+    "description": "[FB8100 held order, blanket rollback] Version: the first release holding t130. Private test copy only, made-up data, Turso / Dropbox / mail off, no outside network. Seed: minimum margin 15 percent; made-up users with API keys (admin, management, order_management, planning, sales, finance, inventory); customer 'Acme Test'; supplier s1 'Sup One'. Unless said, each case is its own order with one MANUFACTURING line (quantity 2) and one part (quantity 2, unit cost 50, tax 14 percent, source PROCUREMENT), taken from TECHNICAL_REVIEW by finalize-study, send-rfp-batch and award-tender-batch (unit cost 50, supplier s1). 'Held' = price per unit 10, so the order reads NEGATIVE_MARGIN. 'Blanket rollback' = dispatch action rollback-to-logged with reason, comment and isBlanket true. 'Refused' = HTTP 400, error says the order is held for margin and cannot be made a blanket order, errorAr is Arabic, the stored order is unchanged. Blanket rollback on a held order, one order per role: admin, order_management, planning, sales, finance. Then issue-po-batch on a refused order.",
+    "success_symptom": "All five refused (before the fix: 200 and the order is stored as a blanket order without parts). The purchase order is still refused with 400.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "2",
+    "description": "[FB8101 held order, standard rollback] On held orders send rollback-to-logged with isBlanket false, and on another without the isBlanket field.",
+    "success_symptom": "Both 200: status LOGGED, not a blanket order, parts removed.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "3",
+    "description": "[FB8102 other values and other forms of the hold] On a held order send isBlanket as the text 'false'. On an order at price 56 (about 12 percent margin) send a blanket rollback. Put a held order on hold (toggle-hold), send a blanket rollback, then a standard one.",
+    "success_symptom": "Text 'false', the 12 percent order and the on-hold order are refused (before the fix: 200). The standard rollback of the on-hold order is accepted.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "4",
+    "description": "[FB8103 released or healthy order] Release the margin of a held order as management (release-margin), then send a blanket rollback. Send a blanket rollback on a healthy order (price 1000).",
+    "success_symptom": "Both 200 and the order is a blanket order.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "5",
+    "description": "[FB8104 already exempt order] Blanket rollback on a held order already flagged as blanket, and on a stock order (customer 'Internal Stock', reference 'STOCK-9').",
+    "success_symptom": "Both 200, as before the fix.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "6",
+    "description": "[FB8105 cancelled order and other guards] Cancel a held order (reject-order), then blanket rollback, then standard rollback. Send a blanket rollback on a held order as inventory, and on an order already LOGGED.",
+    "success_symptom": "Cancelled order: blanket refused with 400, standard reopens it. Inventory gets 403. The LOGGED order is refused by the state check.",
+    "points": "1",
+    "record": "status"
+  }
+]
