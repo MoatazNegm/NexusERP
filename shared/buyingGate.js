@@ -1,5 +1,6 @@
 // The rules for buying before the review of a record is finished. No dependency except actionRefusal.
 import { actionRefusal } from './orderStatusRules.js';
+import { isOutsourcingNoSupplierPartAP as isOutsourcingNoSupplierPart } from './arap.js';
 
 const isObj = (x) => {
     if (x === null || typeof x !== 'object' || Array.isArray(x)) return false;
@@ -58,13 +59,41 @@ const sameText = (a, b) => {
     return t !== null && t === asText(b);
 };
 
+const MARK_FIELDS = ['noRfpNeeded', 'contractNumber', 'isOutsourcingRequest'];
+
+// The stored parts with the id of the sent one; parts without an id count as sharing one.
+const sameIdParts = (storedParts, sent) => arr(storedParts).filter(old => isObj(old) && (old.id ?? '') === (sent.id ?? ''));
+
+// Would this bought part start to be owed to a supplier nobody named? Only where every stored part with its id is owed to nobody.
+const losesSupplierlessMarks = (storedParts, sent) => {
+    if (boughtStatus(sent) === null || isOutsourcingNoSupplierPart(sent)) return false;
+    const same = sameIdParts(storedParts, sent);
+    return same.length > 0 && same.every(isOutsourcingNoSupplierPart);
+};
+
 export const partChangeRefusal = (order, storedParts, sentParts) => {
     if (!buyingClosed(order)) return null;
+    if (arr(sentParts).some(sent => losesSupplierlessMarks(storedParts, sent))) return refusal();
     const stored = arr(storedParts).filter(isObj);
     const unchanged = (sent) => stored.some(old => old.id === sent.id && sameText(old.status, sent.status)
         && old.source === sent.source && sameText(old.supplierId, sent.supplierId)
         && sameText(old.supplierName, sent.supplierName));
     return arr(sentParts).some(sent => boughtStatus(sent) !== null && !unchanged(sent)) ? refusal() : null;
+};
+
+// Plain save: puts the outsourcing marks back on the sent parts that lost them; returns how many parts were put back.
+export const keepSupplierlessMarks = (order, storedParts, sentParts) => {
+    if (!buyingClosed(order)) return 0;
+    let kept = 0;
+    for (const sent of arr(sentParts)) {
+        if (!losesSupplierlessMarks(storedParts, sent)) continue;
+        const [old] = sameIdParts(storedParts, sent);
+        for (const f of MARK_FIELDS) {
+            if (Object.hasOwn(old, f)) sent[f] = old[f]; else delete sent[f];
+        }
+        kept++;
+    }
+    return kept;
 };
 
 export const convertRefusal = (order, part) => (buyingClosed(order) && NOT_YET_OWED.includes(canon(part?.status))) ? refusal() : null;
