@@ -462,8 +462,9 @@ export interface InventoryItem {
   orderRef?: string;
   logs?: LogEntry[];
   sellingPrice?: number; // R50: price per unit entered with the inventory opening balance
-  openingLots?: { id: string; partNumber: string; description: string; cost: number; price: number; quantity: number; unit: string; user: string; date: string; editedBy?: string; editedAt?: string; edits?: number; createdPart?: boolean }[]; // R50, server-owned
+  openingLots?: { id: string; partNumber: string; description: string; cost: number; price: number; quantity: number; unit: string; user: string; date: string; editedBy?: string; editedAt?: string; edits?: number; createdPart?: boolean; supplierId?: string; supplierName?: string }[]; // R50, server-owned
   openingBaseline?: number; // R50: on hand right after the last opening change (server-owned)
+  supplierLots?: { supplierId: string | null; supplierName: string; quantity: number; reserved: number }[]; // stock per supplier, read only; absent = no recorded supplier
 }
 
 export interface ProcurementLine {

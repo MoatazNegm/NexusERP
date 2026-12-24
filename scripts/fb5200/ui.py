@@ -35,7 +35,7 @@ def nav(pg, icon): pg.locator(f':is(button,a):has(.{icon}):visible').first.click
 def tab(pg, text): pg.locator(f'button:has-text("{text}")').first.click(); pg.wait_for_timeout(1200)
 def txt(pg, t): return T(pg, t).inner_text() if T(pg, t).count() else ''
 def fill(pg, pn, desc, cost, price, qty):
-    T(pg, 'r50-pn').fill(pn); T(pg, 'r50-desc').fill(desc); T(pg, 'r50-cost').fill(cost); T(pg, 'r50-price').fill(price); T(pg, 'r50-qty').fill(qty)
+    T(pg, 'r50-pn').fill(pn); T(pg, 'r50-desc').fill(desc); T(pg, 'r50-cost').fill(cost); T(pg, 'r50-price').fill(price); T(pg, 'r50-qty').fill(qty); T(pg, 'r50-supplier').select_option('s1')  # t100: the supplier is required
 
 with sync_playwright() as p:
     b, pg, errs = open_app(p, 'inv1'); nav(pg, 'fa-warehouse')

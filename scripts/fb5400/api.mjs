@@ -29,9 +29,10 @@ async function call(who, method, path, body) {
   det(`${who && typeof who === 'object' ? 'key:' + who.owner : (who || 'nobody')} ${method} ${path} -> ${r.status} ${shown}`);
   return { s: r.status, t, j };
 }
-const adjust = (u, body) => call(u, 'POST', '/api/v1/inventory/adjust', body);
+// t100: stock that comes in names its supplier (Sup Y of seed.mjs): adjust up, Add item with stock, opening line
+const adjust = (u, body) => call(u, 'POST', '/api/v1/inventory/adjust', body.delta > 0 ? { supplierId: 's1', ...body } : body);
 const put = (u, id, body) => call(u, 'PUT', `/api/v1/inventory/${id}`, body);
-const post = (u, body) => call(u, 'POST', '/api/v1/inventory', body);
+const post = (u, body) => call(u, 'POST', '/api/v1/inventory', body.quantityInStock > 0 ? { supplierId: 's1', ...body } : body);
 const del = (u, id) => call(u, 'DELETE', `/api/v1/inventory/${id}`);
 const invRows = () => (db().inventory || []).slice().sort((a, b) => String(a.id).localeCompare(String(b.id)));
 const invSnap = () => JSON.stringify(invRows());
@@ -146,7 +147,7 @@ async function E() { // the Inventory screen mapping and group roles (identity g
 }
 async function F() { // R50 opening balance and order-work stock moves are untouched
   await T('FB5450', 'keeper: inventory opening balance line still stored (R50 route)', async () => {
-    const r = await call('inv1', 'POST', '/api/v1/inventory/opening-balance', { partNumber: 'OB-1', description: 'Opening part', unit: 'pcs', cost: 5, price: 9, quantity: 8 }); const o = rowBySku('OB-1'); const why = [];
+    const r = await call('inv1', 'POST', '/api/v1/inventory/opening-balance', { partNumber: 'OB-1', description: 'Opening part', unit: 'pcs', cost: 5, price: 9, quantity: 8, supplierId: 's1' }); const o = rowBySku('OB-1'); const why = [];
     if (r.s < 200 || r.s > 299) why.push(`http ${r.s}`); if (!o || o.quantityInStock !== 8 || !(Array.isArray(o.openingLots) && o.openingLots.length === 1)) why.push('opening not stored'); return why;
   });
   await T('FB5451', 'sales: inventory opening balance still refused (403), rows unchanged', async () => {

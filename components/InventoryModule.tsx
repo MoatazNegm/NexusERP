@@ -7,6 +7,11 @@ import { SortableTable, ColumnDef } from './SortableTable';
 import { useLanguage, LanguageProvider } from '../contexts/LanguageContext';
 import { LanguageToggle } from './LanguageToggle';
 import { InventoryOpeningBalance } from './InventoryOpeningBalance';
+import {
+  NO_SUPPLIER, lotKey, lotsForView, viewForSupplier, matchesSearch, orderItemLots, partLots, partShare, partReceived, partConsumed, partInView, lineBelongsTo, intakeView,
+  showOpeningFallback, isolate, SHOWN_LABELS, qtyForms, amountForms, matchesShown, round3,
+} from '../utils/lotView';
+import { noSupplierText, supplierLabel, namedLots, supplierWords, lotQtyWords, timerState, timerWords, componentHit, lineView, deliverView } from '../utils/stockSearch';
 
 type InventoryTab = 'inventory' | 'reception' | 'hub' | 'dispatch' | 'opening';
 type InventorySubTab = 'component-stock' | 'product-stock' | 'total-stock';
@@ -27,33 +32,17 @@ interface InventoryModuleProps {
   userRoles?: string[];
 }
 
-const ThresholdTimer: React.FC<{ order: CustomerOrder, limitHrs: number }> = ({ order, limitHrs }) => {
+const ThresholdTimer: React.FC<{ order: CustomerOrder, limitHrs: number, now: number }> = ({ order, limitHrs, now }) => {
   const { language } = useLanguage();
   const isAr = language === 'ar';
-  const [remaining, setRemaining] = useState<number>(0);
 
-  useEffect(() => {
-    const calc = () => {
-      const lastLog = [...objList<any>(order.logs)] /* line-description fix: odd stored logs read safely */.reverse().find(l => l.status === order.status);
-      const startTime = lastLog ? new Date(lastLog.timestamp).getTime() : new Date(order.dataEntryTimestamp).getTime();
-      const elapsedMs = Date.now() - startTime;
-      setRemaining((limitHrs * 3600000) - elapsedMs);
-    };
-    calc();
-    const timer = setInterval(calc, 60000);
-    return () => clearInterval(timer);
-  }, [order.status, limitHrs]);
-
-  const isOver = remaining < 0;
-  const absRemaining = Math.abs(remaining);
-  const hrs = Math.floor(absRemaining / 3600000);
-  const mins = Math.floor((absRemaining % 3600000) / 60000);
-  const timeStr = hrs > 0 ? `${hrs}${isAr ? 'س' : 'h'} ${mins}${isAr ? 'د' : 'm'}` : `${mins}${isAr ? 'د' : 'm'}`;
+  // the same text as the search looks in (utils/stockSearch)
+  const { isOver, en, ar } = timerState(order, limitHrs, now);
 
   return (
     <div className={`text-[10px] font-black uppercase flex items-center gap-1.5 mt-1 ${isOver ? 'text-rose-500 animate-pulse' : 'text-slate-400'}`}>
       <i className={`fa-solid ${isOver ? 'fa-clock-rotate-left' : 'fa-hourglass'}`}></i>
-      {isOver ? (isAr ? `متأخر بمقدار ${timeStr}` : `Overdue by ${timeStr}`) : (isAr ? `المتبقي: ${timeStr}` : `SLA: ${timeStr} left`)}
+      {isAr ? ar : en}
     </div>
   );
 };
@@ -100,10 +89,43 @@ const isProductPoLinked = (order: CustomerOrder): boolean => {
   return !isStockOrder(order);
 };
 
+// the whole remainder is sent as the server computes it (3.3 - 2.2 = 1.0999999999999996): it refuses the rounded 1.1 as too much
+const sendQty = (typed: number, left: number): number => (typed > 0 && typed === round3(left) ? left : typed);
+
+// Supplier display and search helpers (the logic is in utils/lotView and utils/stockSearch)
+const searchHit = (q: string, ...values: unknown[]): boolean => matchesShown(q, values);
+
+const typeWords = (cfg: any): string[] => [cfg.label, cfg.shortLabel, cfg.arLabel, cfg.arShortLabel];
+
+// each supplier name isolated from the direction of the text around it
+const SupplierNames: React.FC<{ lots: any[]; suppliers: Supplier[]; isAr: boolean }> = ({ lots, suppliers, isAr }) => {
+  const names = lots.length ? Array.from(new Set(lots.map(l => supplierLabel(l, suppliers, isAr)))) : [noSupplierText(isAr)];
+  return <>{names.map((n, i) => <React.Fragment key={n}><bdi>{n}</bdi>{i < names.length - 1 ? (isAr ? '، ' : ', ') : ''}</React.Fragment>)}</>;
+};
+
+const supplierText = (lots: any[], suppliers: Supplier[], isAr: boolean): string =>
+  lots.length ? Array.from(new Set(lots.map(l => supplierLabel(l, suppliers, isAr)))).join(', ') : noSupplierText(isAr);
+
+const SupplierLine: React.FC<{ lots: any[]; suppliers: Supplier[]; isAr: boolean; unit?: string }> = ({ lots, suppliers, isAr, unit }) => (
+  <div data-testid="stock-supplier" className="text-[10px] font-bold text-slate-500 flex items-center gap-1 flex-wrap">
+    <i className="fa-solid fa-truck-field text-slate-400 text-[9px]"></i>
+    <span className="text-slate-400 font-normal">{isAr ? 'المورد:' : 'Supplier:'}</span>
+    {lots.length === 0 ? <strong className="text-slate-700">{noSupplierText(isAr)}</strong> : lots.map((l, i) => (
+      <strong key={i} className="text-slate-700">
+        <bdi>{supplierLabel(l, suppliers, isAr)}</bdi>
+        {lots.length > 1 && <> (<bdi>{numOf(l.quantity).toLocaleString()} {plainText(unit)}</bdi>)</>}
+        {i < lots.length - 1 ? (isAr ? '،' : ',') : ''}
+      </strong>
+    ))}
+  </div>
+);
+
 export interface TotalStockItem {
   id: string;
+  supplierLots?: any[];
   stockType: 'Component' | 'Product';
   identifier: string;
+  partNumber?: string;
   description: string;
   orderRef: string;
   poNumber?: string;
@@ -159,14 +181,25 @@ export interface StockCardItemData {
   order?: CustomerOrder;
   orderItem?: CustomerOrderItem;
   movements: StockCardMovement[];
+  supplierLots: any[];
 }
+
+// the filter's share of the reserved units of one order part. Nothing in the data says whose units are reserved for a bought part
+// (its supplierId names whom it was ordered from, takenSupplierLots only the used units): they have no recorded supplier
+const partReserved = (part: any, filter: string): number => {
+  if (part?.status !== 'RESERVED') return 0;
+  const fromStock = part.source === 'STOCK' || (part.source === 'CONSUMED' && !part.supplierId && !(numOf(part.receivedQty) > 0));
+  if (fromStock) return partShare(part, filter, part.quantity || 0);
+  return !filter || filter === NO_SUPPLIER ? round3(part.quantity) : 0;
+};
 
 const buildStockCardData = (
   type: 'Component' | 'Product',
   rawItem: InventoryItem | { order: CustomerOrder; item: CustomerOrderItem; hubQty: number; mfdQty: number; target: number } | TotalStockItem,
   allOrders: CustomerOrder[],
   suppliers: Supplier[],
-  inventoryItems: InventoryItem[]
+  inventoryItems: InventoryItem[],
+  supplierFilter: string = ''
 ): StockCardItemData => {
   let id = '';
   let partNumber = '';
@@ -184,14 +217,17 @@ const buildStockCardData = (
   let invItem: InventoryItem | undefined;
   let matchedOrder: CustomerOrder | undefined;
   let matchedOrderItem: CustomerOrderItem | undefined;
+  let supplierLots: any[] = [];
+  let splitAcrossSuppliers = false;
 
   // Handle TotalStockItem forwarding
   if ('stockType' in rawItem && 'identifier' in rawItem) {
     const tot = rawItem as TotalStockItem;
     if (tot.stockType === 'Component') {
-      const foundInv = inventoryItems.find(i => `comp-${i.id}` === tot.id || i.sku === tot.identifier || i.description === tot.description);
+      const foundInv = inventoryItems.find(i => `comp-${i.id}` === tot.id)
+        || inventoryItems.find(i => i.sku === tot.identifier || i.description === tot.description);
       if (foundInv) {
-        return buildStockCardData('Component', foundInv, allOrders, suppliers, inventoryItems);
+        return buildStockCardData('Component', foundInv, allOrders, suppliers, inventoryItems, supplierFilter);
       }
       type = 'Component';
       id = tot.id;
@@ -207,10 +243,12 @@ const buildStockCardData = (
       quantityReserved = tot.quantityReserved;
       unitValue = tot.unitValue;
     } else {
-      const ord = allOrders.find(o => o.customerReferenceNumber === tot.orderRef || o.internalOrderNumber === tot.orderRef);
-      const itm = ord?.items?.find(i => i.description === tot.description || ord.internalOrderNumber === tot.identifier);
+      const ord = allOrders.find(o => (o.items || []).some(i => `prod-${o.id}-${i.id}` === tot.id))
+        || allOrders.find(o => o.customerReferenceNumber === tot.orderRef || o.internalOrderNumber === tot.orderRef);
+      const itm = ord?.items?.find(i => `prod-${ord.id}-${i.id}` === tot.id)
+        || ord?.items?.find(i => i.description === tot.description || ord.internalOrderNumber === tot.identifier);
       if (ord && itm) {
-        return buildStockCardData('Product', { order: ord, item: itm, hubQty: tot.quantityInStock, mfdQty: itm.manufacturedQty || 0, target: getItemEffectiveQty(itm) }, allOrders, suppliers, inventoryItems);
+        return buildStockCardData('Product', { order: ord, item: itm, hubQty: tot.quantityInStock, mfdQty: itm.manufacturedQty || 0, target: getItemEffectiveQty(itm) }, allOrders, suppliers, inventoryItems, supplierFilter);
       }
       type = 'Product';
       id = tot.id;
@@ -226,6 +264,7 @@ const buildStockCardData = (
       quantityReserved = tot.quantityReserved;
       unitValue = tot.unitValue;
     }
+    supplierLots = lotsForView(tot, supplierFilter);
   } else if (type === 'Component') {
     const inv = rawItem as InventoryItem;
     invItem = inv;
@@ -239,9 +278,10 @@ const buildStockCardData = (
     matchedOrder = inv.orderRef ? allOrders.find(o => o.internalOrderNumber === inv.orderRef || o.customerReferenceNumber === inv.orderRef) : undefined;
     isPoLinked = isComponentPoLinked(inv, allOrders);
     poClassification = matchedOrder ? getOrderPoType(matchedOrder) : (isPoLinked ? 'Manufacturing' : 'Stock');
-    quantityInStock = Number(inv.quantityInStock) || 0;
+    quantityInStock = round3(inv.quantityInStock); // the figure the stock row values too
     quantityReserved = Number(inv.quantityReserved) || 0;
     unitValue = Number(inv.lastCost) || 0;
+    supplierLots = lotsForView(inv, supplierFilter);
     customerName = matchedOrder ? (isStockOrder(matchedOrder) ? 'Internal Stock' : matchedOrder.customerName) : (isPoLinked ? 'Customer Order' : 'Internal Stock');
   } else if (type === 'Product') {
     const p = rawItem as { order: CustomerOrder; item: CustomerOrderItem; hubQty: number; mfdQty: number; target: number };
@@ -260,9 +300,12 @@ const buildStockCardData = (
     quantityInStock = p.hubQty || 0;
     quantityReserved = isPoLinked ? quantityInStock : 0;
     unitValue = getProductUnitValue(p.item);
+    const allLots = namedLots(orderItemLots(p.item, 0, numOf(p.item.hubReceivedQty), isPoLinked), suppliers);
+    splitAcrossSuppliers = !lineBelongsTo(p.item, supplierFilter, getItemEffectiveQty(p.item));
+    supplierLots = lotsForView({ supplierLots: allLots }, supplierFilter);
   }
 
-  const quantityAvailable = Math.max(0, quantityInStock - quantityReserved);
+  const quantityAvailable = Math.max(0, round3(quantityInStock - quantityReserved));
   const totalValue = quantityInStock * unitValue;
   const movements: StockCardMovement[] = [];
 
@@ -277,7 +320,8 @@ const buildStockCardData = (
             (plainText(c.description) && plainText(description) && lowerText(c.description).trim() === lowerText(description).trim()) ||
             (plainText(c.poNumber) && poNumber && plainText(c.poNumber).trim().toUpperCase() === poNumber.trim().toUpperCase()) ||
             (orderRef && orderRef !== 'STOCK' && (o.internalOrderNumber === orderRef || o.customerReferenceNumber === orderRef));
-          if (isMatch) {
+          // with a supplier filter only the parts with units under that filter make up the history
+          if (isMatch && (partInView(c, supplierFilter) || (!isStockOrder(o) && partReserved(c, supplierFilter) > 0))) {
             matchedComponents.push({ order: o, item: it, comp: c });
           }
         });
@@ -287,14 +331,23 @@ const buildStockCardData = (
     matchedComponents.forEach(({ order, comp }, idx) => {
       const orderDate = comp.procurementStartedAt || order.dataEntryTimestamp || order.orderDate;
       const supp = suppliers.find(s => s.id === comp.supplierId);
-      const suppName = comp.supplierName || supp?.name || 'Assigned Vendor';
-      if (orderDate && (comp.quantity || 0) > 0) {
+      // units taken from stock are named by who supplied them (takenSupplierLots), never by guess
+      const owners = lotsForView({ supplierLots: namedLots(partLots(comp), suppliers) }, supplierFilter);
+      const fromStock = comp.source === 'STOCK' || Array.isArray((comp as any).takenSupplierLots);
+      const suppName = fromStock
+        ? Array.from(new Set(owners.map(l => supplierLabel(l, suppliers, false)))).join(', ') || noSupplierText(false)
+        : comp.supplierName || supp?.name || noSupplierText(false);
+      const ownQty = partShare(comp, supplierFilter, comp.quantity || 0);
+      const ownReceived = partReceived(comp, supplierFilter, comp.receivedQty || 0);
+      const ownConsumed = partConsumed(comp, supplierFilter, comp.consumedQty || 0);
+      const ownReserved = partReserved(comp, supplierFilter);
+      if (orderDate && ownQty > 0) {
         movements.push({
           id: `ord-${order.id}-${comp.id || idx}`,
           date: orderDate,
           action: 'ORDERED',
           label: 'PO Issued / Ordered',
-          quantity: comp.quantity || 0,
+          quantity: ownQty,
           unit: comp.unit || unit,
           poNumber: comp.poNumber || order.customerReferenceNumber,
           orderRef: order.internalOrderNumber,
@@ -307,7 +360,7 @@ const buildStockCardData = (
         });
       }
 
-      const receiptLogs = objList<any>(order.logs).filter(l => {
+      const receiptLogs = supplierFilter ? [] : objList<any>(order.logs).filter(l => {
         const msg = lowerText(l.message);
         const hasReceipt = msg.includes('receipt') || msg.includes('received');
         const descMatch = plainText(description) && msg.includes(lowerText(description).trim().slice(0, 15));
@@ -336,14 +389,14 @@ const buildStockCardData = (
             icon: 'fa-truck-ramp-box'
           });
         });
-      } else if ((comp.receivedQty || 0) > 0) {
+      } else if (ownReceived > 0) {
         const rcvDate = comp.statusUpdatedAt || order.statusUpdatedAt || order.dataEntryTimestamp || new Date().toISOString();
         movements.push({
           id: `rcv-${order.id}-${comp.id || idx}`,
           date: rcvDate,
           action: 'RECEIVED',
           label: 'Received into Stock',
-          quantity: comp.receivedQty || 0,
+          quantity: ownReceived,
           unit: comp.unit || unit,
           poNumber: comp.poNumber || order.customerReferenceNumber,
           orderRef: order.internalOrderNumber,
@@ -355,13 +408,13 @@ const buildStockCardData = (
         });
       }
 
-      if (comp.status === 'RESERVED' && !isStockOrder(order)) {
+      if (comp.status === 'RESERVED' && !isStockOrder(order) && (!supplierFilter || ownReserved > 0)) {
         movements.push({
           id: `rsrv-${order.id}-${comp.id || idx}`,
           date: comp.statusUpdatedAt || order.statusUpdatedAt || new Date().toISOString(),
           action: 'RESERVED',
           label: 'Reserved for Production',
-          quantity: comp.quantity || 0,
+          quantity: ownReserved,
           unit: comp.unit || unit,
           orderRef: order.internalOrderNumber,
           customerName: order.customerName,
@@ -372,13 +425,13 @@ const buildStockCardData = (
         });
       }
 
-      if ((comp.consumedQty || 0) > 0) {
+      if (ownConsumed > 0) {
         movements.push({
           id: `cnsm-${order.id}-${comp.id || idx}`,
           date: comp.statusUpdatedAt || order.statusUpdatedAt || new Date().toISOString(),
           action: 'RELEASED',
           label: 'Consumed in Production',
-          quantity: comp.consumedQty || 0,
+          quantity: ownConsumed,
           unit: comp.unit || unit,
           orderRef: order.internalOrderNumber,
           customerName: order.customerName,
@@ -390,7 +443,7 @@ const buildStockCardData = (
       }
     });
 
-    if (invItem && invItem.logs && invItem.logs.length > 0) {
+    if (!supplierFilter && invItem && invItem.logs && invItem.logs.length > 0) {
       invItem.logs.forEach((l, lIdx) => {
         const qtyMatch = l.message.match(/Received (\d+(?:\.\d+)?)/i);
         const qty = qtyMatch ? parseFloat(qtyMatch[1]) : quantityInStock;
@@ -411,7 +464,7 @@ const buildStockCardData = (
       });
     }
 
-    if (movements.length === 0 && quantityInStock > 0) {
+    if (showOpeningFallback(movements.length, quantityInStock, invItem, supplierFilter)) {
       movements.push({
         id: `init-${id}`,
         date: invItem?.lastUpdated || new Date().toISOString(),
@@ -450,7 +503,7 @@ const buildStockCardData = (
 
     const hubQty = item.hubReceivedQty || 0;
     if (hubQty > 0) {
-      const hubLogs = objList<any>(order.logs).filter(l => {
+      const hubLogs = supplierFilter ? [] : objList<any>(order.logs).filter(l => {
         const m = lowerText(l.message);
         return m.includes('hub') || m.includes('trading component receipt') || m.includes('manufactured');
       });
@@ -513,6 +566,9 @@ const buildStockCardData = (
     }
   }
 
+  // a line not wholly this supplier's: its order history cannot be told apart per supplier
+  if (supplierFilter && splitAcrossSuppliers) movements.length = 0;
+
   const seen = new Set<string>();
   const uniqueMovements: StockCardMovement[] = [];
   movements.forEach(m => {
@@ -530,8 +586,8 @@ const buildStockCardData = (
   const receivedList = uniqueMovements.filter(m => m.action === 'RECEIVED');
   const latestReceived = receivedList[0];
 
-  const totalOrderedQty = orderedList.reduce((s, m) => s + numOf(m.quantity), 0); // second gap fix (sweep): text quantities never added as text
-  const totalReceivedQty = receivedList.reduce((s, m) => s + numOf(m.quantity), 0);
+  const totalOrderedQty = round3(orderedList.reduce((s, m) => s + numOf(m.quantity), 0)); // second gap fix (sweep): text quantities never added as text
+  const totalReceivedQty = round3(receivedList.reduce((s, m) => s + numOf(m.quantity), 0));
 
   return {
     id,
@@ -557,14 +613,16 @@ const buildStockCardData = (
     invItem,
     order: matchedOrder,
     orderItem: matchedOrderItem,
-    movements: uniqueMovements
+    movements: uniqueMovements,
+    supplierLots
   };
 };
 
 const ItemStockCardModal: React.FC<{
   data: StockCardItemData | null;
+  suppliers: Supplier[];
   onClose: () => void;
-}> = ({ data, onClose }) => {
+}> = ({ data, suppliers, onClose }) => {
   if (!data) return null;
   const { t, language } = useLanguage();
   const isAr = language === 'ar';
@@ -739,6 +797,9 @@ const ItemStockCardModal: React.FC<{
                 <div className="text-[8px] font-black uppercase text-slate-400">{t('inventory.labels.category')}</div>
                 <div className="text-xs font-bold text-slate-700 mt-0.5">{data.category || t('inventory.labels.mechanical')}</div>
               </div>
+              <div>
+                <SupplierLine lots={data.supplierLots} suppliers={suppliers} isAr={isAr} unit={data.unit} />
+              </div>
 
               {/* Specific Date Highlights requested by user */}
               <div className="p-3 bg-indigo-50/60 rounded-xl border border-indigo-100">
@@ -836,7 +897,7 @@ const ItemStockCardModal: React.FC<{
                           {plainText(m.poNumber) && <span>{t('inventory.labels.po')}: #{plainText(m.poNumber)}</span>}
                           {plainText(m.orderRef) && <span>{t('inventory.labels.order')}: {plainText(m.orderRef)}</span>}
                           {plainText(m.customerName) && <span>{isAr ? 'الطرف:' : 'Party:'} {plainText(m.customerName)}</span>}
-                          {plainText(m.supplierName) && <span>{t('inventory.labels.vendor')}: {plainText(m.supplierName)}</span>}
+                          {plainText(m.supplierName) && <span>{t('inventory.labels.vendor')}: <bdi>{m.supplierName === noSupplierText(false) ? noSupplierText(isAr) : plainText(m.supplierName)}</bdi></span>}
                         </div>
                       </div>
                     </div>
@@ -913,15 +974,25 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
   const [isAdding, setIsAdding] = useState(false);
   const [loading, setLoading] = useState(true);
   const [newItem, setNewItem] = useState({ sku: '', description: '', quantityInStock: 0, unit: 'pcs', lastCost: 0, category: 'Mechanical' });
+  const [newSupplierId, setNewSupplierId] = useState('');
 
   const [allOrders, setAllOrders] = useState<CustomerOrder[]>([]);
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
   const [selectedSupplierId, setSelectedSupplierId] = useState<string>('all');
+  // one supplier filter for every tab ('' = all suppliers); Hub and Dispatch share one search box
+  const supplierFilter = selectedSupplierId === 'all' ? '' : selectedSupplierId;
+  const [opsSearch, setOpsSearch] = useState('');
   const [processingId, setProcessingId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [receptionSearchQuery, setReceptionSearchQuery] = useState('');
   const [pendingConfirm, setPendingConfirm] = useState<ConfirmState | null>(null);
   const [receivedQtyInput, setReceivedQtyInput] = useState<string>('');
+  // one clock for the time limit texts and their search, so that a text is found as it is shown
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNowMs(Date.now()), 60000);
+    return () => clearInterval(timer);
+  }, []);
   const [hubInputs, setHubInputs] = useState<Record<string, string>>({});
   const [hubClampNote, setHubClampNote] = useState<Record<string, { typed: number; max: number }>>({});
 
@@ -951,7 +1022,7 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
     return roles.includes('admin') || roles.some(r => allowed.includes(r));
   }, [config.settings, currentUser, userRoles]);
   const r49NewRequest = () => `r49-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-  const r49Needs = (it: CustomerOrderItem) => Math.max(0, getItemEffectiveQty(it) - (Number(it.dispatchedQty) || 0));
+  const r49Needs = (it: CustomerOrderItem) => Math.max(0, round3(getItemEffectiveQty(it) - (Number(it.dispatchedQty) || 0)));
   const r49BlockedStatus = (o: CustomerOrder) => ['LOGGED', 'REJECTED', 'TECHNICAL_REVIEW', 'NEGATIVE_MARGIN', 'IN_HOLD'].includes(String(o.status));
   // button 2 is offered on a trading line's own supplier part (not a stock part), when the line has no other supplier part
   const r49ReceiveMax = (o: CustomerOrder, it: CustomerOrderItem, c: ManufacturingComponent): number => {
@@ -959,7 +1030,7 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
     if ((c as any).forStock || c.status === 'ORDERED_FOR_STOCK' || (c as any).source === 'STOCK') return 0;
     const parts = objList<ManufacturingComponent>(it.components);
     if (parts.some(p => p !== c && (p as any).source !== 'STOCK')) return 0;
-    const left = Math.max(0, (Number(c.quantity) || 0) - (Number(c.receivedQty) || 0));
+    const left = Math.max(0, round3((Number(c.quantity) || 0) - (Number(c.receivedQty) || 0)));
     return Math.min(left, r49Needs(it));
   };
   const r49DeliverRows = useMemo(() => {
@@ -968,7 +1039,7 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
     allOrders.forEach(o => {
       if (isStockOrder(o) || r49BlockedStatus(o)) return;
       objList<CustomerOrderItem>(o.items).forEach(it => {
-        const inStock = Math.max(0, (Number(it.hubReceivedQty) || 0) - (Number(it.dispatchedQty) || 0));
+        const inStock = Math.max(0, round3((Number(it.hubReceivedQty) || 0) - (Number(it.dispatchedQty) || 0)));
         const max = Math.min(inStock, r49Needs(it));
         if (max > 0) list.push({ order: o, item: it, max });
       });
@@ -1014,21 +1085,31 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
   };
 
   const openComponentStockCard = (inv: InventoryItem) => {
-    setSelectedStockCardItem(buildStockCardData('Component', inv, allOrders, suppliers, items));
+    setSelectedStockCardItem(buildStockCardData('Component', inv, allOrders, suppliers, items, supplierFilter));
   };
 
   const openProductStockCard = (p: { order: CustomerOrder; item: CustomerOrderItem; hubQty: number; mfdQty: number; target: number }) => {
-    setSelectedStockCardItem(buildStockCardData('Product', p, allOrders, suppliers, items));
+    setSelectedStockCardItem(buildStockCardData('Product', p, allOrders, suppliers, items, supplierFilter));
   };
 
   const openTotalStockCard = (tot: TotalStockItem) => {
-    setSelectedStockCardItem(buildStockCardData(tot.stockType, tot, allOrders, suppliers, items));
+    setSelectedStockCardItem(buildStockCardData(tot.stockType, tot, allOrders, suppliers, supplierFilter ? componentStockItems : items, supplierFilter));
   };
 
   // Component Stock Items: Filter out any items related to Trade orders
-  const componentStockItems = useMemo(() => {
-    return items.filter(inv => !isItemTrade(inv, allOrders));
-  }, [items, allOrders]);
+  const componentStockItems = useMemo<InventoryItem[]>(() => {
+    return viewForSupplier(items.filter(inv => !isItemTrade(inv, allOrders)), supplierFilter);
+  }, [items, allOrders, supplierFilter]);
+
+  // the supplier list, plus any supplier named on stock or parts that is no longer in the list
+  const supplierOptions = useMemo(() => {
+    const map = new Map<string, string>();
+    suppliers.forEach(s => { if (s.id) map.set(s.id, plainText(s.name)); });
+    const add = (l: any) => { const k = lotKey(l); if (k !== NO_SUPPLIER && !map.has(k)) map.set(k, plainText(l.supplierName) || k); };
+    items.forEach(i => lotsForView(i, '').forEach(add));
+    allOrders.forEach(o => objList<any>(o.items).forEach(it => objList<any>(it.components).forEach(c => { if (c.supplierId) add(c); objList<any>((c as any).takenSupplierLots).forEach(add); })));
+    return Array.from(map, ([id, name]) => ({ id, name }));
+  }, [suppliers, items, allOrders]);
 
   const transitComponents = useMemo(() => {
     const list: { order: CustomerOrder, item: CustomerOrderItem, comp: ManufacturingComponent }[] = [];
@@ -1037,7 +1118,7 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
       order.items.forEach(item => {
         item.components?.forEach(comp => {
           if (comp.status === 'ORDERED' || comp.status === 'ORDERED_FOR_STOCK') {
-            if (selectedSupplierId === 'all' || comp.supplierId === selectedSupplierId) {
+            if (!supplierFilter || lotKey(comp) === supplierFilter) {
               list.push({ order, item, comp });
             }
           }
@@ -1045,7 +1126,7 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
       });
     });
     return list;
-  }, [allOrders, selectedSupplierId]);
+  }, [allOrders, supplierFilter]);
 
   const filteredTransitComponents = useMemo(() => {
     const q = receptionSearchQuery.toLowerCase().trim();
@@ -1074,8 +1155,16 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
       const poCfg = getPoTypeConfig(poType);
       const orderTypeKeywords = `${poCfg.searchKeywords} normal standard`;
 
+      const isStock = isStockOrder(r.order) || r.comp.status === 'ORDERED_FOR_STOCK' || r.comp.source === 'STOCK';
+      const displayPo = r.comp.poNumber || r.order.customerReferenceNumber;
       const searchCorpus = [
         supplierName,
+        ...qtyForms(r.comp.quantity, r.comp.unit),
+        ...((r.comp.receivedQty || 0) > 0 ? qtyForms(r.comp.receivedQty, r.comp.unit).flatMap(f => [`Rcvd: ${f}`, `المستلم: ${f}`]) : []),
+        displayPo ? `#${displayPo}` : 'N/A',
+        ...(isStock ? [...SHOWN_LABELS.internalStock, t('inventory.labels.internalStock')] : []),
+        ...typeWords(poCfg),
+        ...(lotKey(r.comp) === NO_SUPPLIER ? supplierWords([], suppliers) : []),
         compDesc,
         compNum,
         supplierPartNum,
@@ -1094,13 +1183,13 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
 
       return terms.every(term => searchCorpus.includes(term));
     });
-  }, [transitComponents, receptionSearchQuery, suppliers]);
+  }, [transitComponents, receptionSearchQuery, suppliers, language]);
 
   const finishedGoodsAwaitingHub = useMemo(() => {
     return allOrders.filter(o =>
       !isStockOrder(o) && (
         o.status === OrderStatus.MANUFACTURING_COMPLETED ||
-        (o.status === OrderStatus.MANUFACTURING && o.items.some(i => (i.manufacturedQty || 0) > (i.hubReceivedQty || 0)))
+        (o.status === OrderStatus.MANUFACTURING && o.items.some(i => round3((i.manufacturedQty || 0) - (i.hubReceivedQty || 0)) > 0))
       )
     );
   }, [allOrders]);
@@ -1109,7 +1198,7 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
     return allOrders.filter(o => {
       if (isStockOrder(o)) return false;
       if ([OrderStatus.REJECTED, OrderStatus.IN_HOLD].includes(o.status)) return false;
-      return o.items.some(i => (i.approvedForDispatchQty || 0) > (i.dispatchedQty || 0));
+      return o.items.some(i => round3((i.approvedForDispatchQty || 0) - (i.dispatchedQty || 0)) > 0);
     });
   }, [allOrders]);
 
@@ -1124,7 +1213,7 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
   }, [allOrders]);
 
   const hubStorageItems = useMemo(() => {
-    const list: { order: CustomerOrder, item: CustomerOrderItem, hubQty: number, mfdQty: number, target: number, allMfgDone: boolean }[] = [];
+    const list: { order: CustomerOrder, item: CustomerOrderItem, hubQty: number, mfdQty: number, target: number, allMfgDone: boolean, supplierLots: any[], quantityInStock: number, quantityReserved: number }[] = [];
     allOrders.forEach(order => {
       if (isStockOrder(order)) return;
       const allDone = order.items.every(i => (i.manufacturedQty || 0) >= getItemEffectiveQty(i));
@@ -1137,20 +1226,23 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
             hubQty,
             mfdQty: item.manufacturedQty || 0,
             target: getItemEffectiveQty(item),
-            allMfgDone: allDone
+            allMfgDone: allDone,
+            supplierLots: namedLots(orderItemLots(item, 0, numOf(hubQty), isProductPoLinked(order)), suppliers),
+            quantityInStock: numOf(hubQty),
+            quantityReserved: isProductPoLinked(order) ? numOf(hubQty) : 0
           });
         }
       });
     });
-    return list;
-  }, [allOrders]);
+    return supplierFilter ? viewForSupplier(list, supplierFilter).map(r => ({ ...r, hubQty: r.quantityInStock })) as typeof list : list;
+  }, [allOrders, suppliers, supplierFilter]);
 
   // Unified Total Stock Items (combining Component Stock and Product Stock)
   const totalStockItems = useMemo<TotalStockItem[]>(() => {
     const compRows: TotalStockItem[] = componentStockItems.map(inv => {
       const order = inv.orderRef ? allOrders.find(o => o.internalOrderNumber === inv.orderRef || o.customerReferenceNumber === inv.orderRef) : undefined;
       const isPoLinked = isComponentPoLinked(inv, allOrders);
-      const qty = Number(inv.quantityInStock) || 0;
+      const qty = round3(inv.quantityInStock); // as shown (3 decimals): every view values the same quantity, and the search finds it
       const rsrv = Number(inv.quantityReserved) || 0;
       const unitVal = Number(inv.lastCost) || 0;
       const poClass: PoClassification = order ? getOrderPoType(order) : (isPoLinked ? 'Manufacturing' : 'Stock');
@@ -1169,7 +1261,8 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
         quantityReserved: rsrv,
         unit: inv.unit || 'pcs',
         unitValue: unitVal,
-        totalValue: qty * unitVal
+        totalValue: qty * unitVal,
+        supplierLots: lotsForView(inv, supplierFilter)
       };
     });
 
@@ -1184,6 +1277,7 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
         id: `prod-${p.order.id}-${p.item.id}`,
         stockType: 'Product',
         identifier: p.order.internalOrderNumber || plainText(p.item.orderNumber) || 'PRODUCT',
+        partNumber: plainText(p.item.orderNumber),
         description: p.item.description,
         orderRef: p.order.customerReferenceNumber || p.order.internalOrderNumber || 'N/A',
         poNumber: p.order.customerReferenceNumber,
@@ -1194,12 +1288,13 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
         quantityReserved: rsrv,
         unit: plainText(p.item.unit) || 'pcs', // second gap fix (sweep): stored text only
         unitValue: unitVal,
-        totalValue: qty * unitVal
+        totalValue: qty * unitVal,
+        supplierLots: lotsForView(p, supplierFilter)
       };
     });
 
     return [...compRows, ...prodRows];
-  }, [componentStockItems, hubStorageItems, allOrders]);
+  }, [componentStockItems, hubStorageItems, allOrders, supplierFilter]);
 
   // Tab Metrics: Total Value, PO Linked Value, Reserved Value, Stocked Value
   const componentMetrics = useMemo(() => {
@@ -1215,7 +1310,7 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
     let freeCount = 0;
 
     componentStockItems.forEach(item => {
-      const qty = Number(item.quantityInStock) || 0;
+      const qty = round3(item.quantityInStock); // the total is the sum of the values the rows show
       const rsrv = Number(item.quantityReserved) || 0;
       const cost = Number(item.lastCost) || 0;
       const itemVal = qty * cost;
@@ -1225,7 +1320,7 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
       totalCount++;
 
       // Free Warehouse Stock: on hand and not reserved for a PO
-      const freeQty = qty - rsrv;
+      const freeQty = round3(qty - rsrv);
       if (freeQty > 0) {
         freeVal += freeQty * cost;
         freeCount++;
@@ -1317,7 +1412,7 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
     } else if (stockMetricFilter === 'stocked') {
       list = list.filter(i => !isComponentPoLinked(i, allOrders));
     } else if (stockMetricFilter === 'free') {
-      list = list.filter(i => (Number(i.quantityInStock) || 0) - (Number(i.quantityReserved) || 0) > 0);
+      list = list.filter(i => round3((Number(i.quantityInStock) || 0) - (Number(i.quantityReserved) || 0)) > 0);
     }
 
     const q = searchQuery.toLowerCase().trim();
@@ -1327,23 +1422,18 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
       const poType = order ? getOrderPoType(order) : 'Stock';
       const poCfg = getPoTypeConfig(poType);
       const isPoLinked = isComponentPoLinked(i, allOrders);
-      const typeStr = isPoLinked ? 'po linked customer' : 'stocked stock unlinked';
-      const matchKeywords = typeof poCfg.searchKeywords === 'string'
-        ? poCfg.searchKeywords.toLowerCase().includes(q)
-        : Array.isArray(poCfg.searchKeywords)
-        ? (poCfg.searchKeywords as string[]).some(k => (k || '').toLowerCase().includes(q))
-        : false;
-      return (
-        (i.sku || '').toLowerCase().includes(q) ||
-        lowerText(i.description).includes(q) ||
-        (i.poNumber || '').toLowerCase().includes(q) ||
-        (i.orderRef || '').toLowerCase().includes(q) ||
-        (order?.customerName || '').toLowerCase().includes(q) ||
-        typeStr.includes(q) ||
-        matchKeywords
-      );
+      const inHouse = [...SHOWN_LABELS.internalStock, t('inventory.labels.internalStock')];
+      return componentHit(i, q, {
+        suppliers, supplierFilter, poLinked: isPoLinked,
+        more: [
+          ...(order ? (isStockOrder(order) ? inHouse : [order.customerName]) : i.orderRef ? [] : inHouse),
+          ...(i.category ? [] : [t('inventory.labels.mechanical')]),
+          t(isPoLinked ? 'inventory.labels.poLinked' : 'inventory.labels.stocked'), isPoLinked ? 'po linked customer' : 'stocked stock unlinked',
+          ...typeWords(poCfg), poCfg.searchKeywords,
+        ]
+      });
     });
-  }, [componentStockItems, stockMetricFilter, searchQuery, allOrders]);
+  }, [componentStockItems, stockMetricFilter, searchQuery, allOrders, suppliers, supplierFilter, language]);
 
   const filteredProductItems = useMemo(() => {
     let list = hubStorageItems;
@@ -1369,7 +1459,19 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
         : Array.isArray(poCfg.searchKeywords)
         ? (poCfg.searchKeywords as string[]).some(k => (k || '').toLowerCase().includes(q))
         : false;
+      const lots = lotsForView(p, supplierFilter);
+      const unitVal = getProductUnitValue(p.item);
       return (
+        matchesSearch({ sku: p.item.orderNumber, description: p.item.description, unit: p.item.unit, supplierLots: lots }, q) ||
+        searchHit(q,
+          qtyForms(p.hubQty, p.item.unit), qtyForms(p.mfdQty, p.item.unit), qtyForms(p.target, p.item.unit),
+          `${numOf(p.hubQty).toLocaleString()} / ${numOf(p.target).toLocaleString()}`, `${numOf(p.mfdQty).toLocaleString()} / ${numOf(p.target).toLocaleString()}`,
+          `${Math.round(Math.min(100, (p.hubQty / (p.target || 1)) * 100))}%`,
+          unitVal, amountForms(unitVal), numOf(p.hubQty) * unitVal, amountForms(numOf(p.hubQty) * unitVal),
+          `#${p.order.customerReferenceNumber || 'N/A'}`,
+          isPoLinked ? [...SHOWN_LABELS.linked, t('inventory.labels.poLinked')] : [...SHOWN_LABELS.stocked, t('inventory.labels.stocked')],
+          p.item.productionType === 'TRADING' ? [...SHOWN_LABELS.trading, ...SHOWN_LABELS.tradeReceived, t('inventory.labels.tradeReceived')] : SHOWN_LABELS.manufacturing,
+          typeWords(poCfg), supplierWords(lots, suppliers), lotQtyWords(lots, p.item.unit)) ||
         (p.order.internalOrderNumber || '').toLowerCase().includes(q) ||
         (p.order.customerReferenceNumber || '').toLowerCase().includes(q) ||
         (p.order.customerName || '').toLowerCase().includes(q) ||
@@ -1378,7 +1480,7 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
         matchKeywords
       );
     });
-  }, [hubStorageItems, stockMetricFilter, searchQuery]);
+  }, [hubStorageItems, stockMetricFilter, searchQuery, suppliers, supplierFilter, language]);
 
   const filteredTotalStockItems = useMemo(() => {
     let list = totalStockItems;
@@ -1389,7 +1491,7 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
     } else if (stockMetricFilter === 'stocked') {
       list = list.filter(r => !r.isPoLinked);
     } else if (stockMetricFilter === 'free') {
-      list = list.filter(r => (r.quantityInStock || 0) - (r.quantityReserved || 0) > 0);
+      list = list.filter(r => round3((r.quantityInStock || 0) - (r.quantityReserved || 0)) > 0);
     }
 
     const q = searchQuery.toLowerCase().trim();
@@ -1404,7 +1506,16 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
         ? (poCfg.searchKeywords as string[]).some(k => (k || '').toLowerCase().includes(q))
         : false;
       return (
+        matchesSearch({ ...r, sku: r.identifier }, q) ||
+        searchHit(q,
+          qtyForms(r.quantityInStock, r.unit), qtyForms(r.quantityReserved, r.unit), qtyForms(Math.max(0, round3(r.quantityInStock - r.quantityReserved)), r.unit),
+          round3(r.quantityInStock - r.quantityReserved), r.unitValue, amountForms(r.unitValue), r.totalValue, amountForms(r.totalValue),
+          `#${r.poNumber || r.orderRef}`, `#${r.orderRef}`, r.customerName === 'Internal Stock' ? SHOWN_LABELS.internalStock : [],
+          r.stockType === 'Component' ? [...SHOWN_LABELS.component, t('inventory.labels.component')] : [...SHOWN_LABELS.product, t('inventory.labels.product')],
+          r.isPoLinked ? [...SHOWN_LABELS.linked, t('inventory.labels.poLinked')] : [...SHOWN_LABELS.stocked, t('inventory.labels.stocked')],
+          typeWords(poCfg), supplierWords(r.supplierLots || [], suppliers), lotQtyWords(r.supplierLots || [], r.unit)) ||
         r.identifier.toLowerCase().includes(q) ||
+        lowerText(r.partNumber).includes(q) ||
         lowerText(r.description).includes(q) ||
         r.orderRef.toLowerCase().includes(q) ||
         (r.poNumber || '').toLowerCase().includes(q) ||
@@ -1414,14 +1525,14 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
         matchKeywords
       );
     });
-  }, [totalStockItems, stockMetricFilter, searchQuery]);
+  }, [totalStockItems, stockMetricFilter, searchQuery, suppliers, language]);
 
   // Flattened rows for Hub Intake table (no rowSpan needed)
   type HubIntakeRow = { order: CustomerOrder; item: CustomerOrderItem; mfd: number; hub: number; readyForIntake: number; isFallback: boolean };
   const hubIntakeRows = useMemo<HubIntakeRow[]>(() => {
     const rows: HubIntakeRow[] = [];
     finishedGoodsAwaitingHub.forEach(order => {
-      const hasItemLevel = order.items.some(i => (i.manufacturedQty || 0) > (i.hubReceivedQty || 0));
+      const hasItemLevel = order.items.some(i => round3((i.manufacturedQty || 0) - (i.hubReceivedQty || 0)) > 0);
       if (!hasItemLevel && order.status === OrderStatus.MANUFACTURING_COMPLETED) {
         // Fallback row for legacy orders
         order.items.forEach(item => {
@@ -1432,14 +1543,68 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
         order.items.forEach(item => {
           const mfd = item.manufacturedQty || 0;
           const hub = item.hubReceivedQty || 0;
-          if (mfd > hub) {
-            rows.push({ order, item, mfd, hub, readyForIntake: mfd - hub, isFallback: false });
+          if (round3(mfd - hub) > 0) {
+            rows.push({ order, item, mfd, hub, readyForIntake: round3(mfd - hub), isFallback: false });
           }
         });
       }
     });
     return rows;
   }, [finishedGoodsAwaitingHub]);
+
+  // Supplier view of the order-based lists: the units from..to of a line that the supplier filter shows
+  type LineView = { item: CustomerOrderItem; lots: any[]; qty: number };
+  const viewOf = (item: CustomerOrderItem, from: number, to: number): LineView => lineView(item, from, to, suppliers, supplierFilter);
+  const stagedLines = (o: CustomerOrder) => objList<CustomerOrderItem>(o.items).map(i => viewOf(i, numOf(i.dispatchedQty), numOf(i.hubReceivedQty)));
+  const readyLines = (o: CustomerOrder) => objList<CustomerOrderItem>(o.items).map(i => viewOf(i, numOf(i.dispatchedQty), Math.min(numOf(i.hubReceivedQty), numOf(i.approvedForDispatchQty))));
+  const sentLines = (o: CustomerOrder) => {
+    const lines = objList<CustomerOrderItem>(o.items);
+    // only an order stored without any dispatched quantity counts what reached the hub as sent
+    const tracked = lines.some(i => numOf(i.dispatchedQty) > 0);
+    return lines.map(i => viewOf(i, 0, numOf(tracked ? i.dispatchedQty : i.hubReceivedQty)));
+  };
+  const shownLines = (lines: LineView[]) => (supplierFilter ? lines.filter(l => l.qty > 0) : lines);
+  const linesSupplierText = (lines: LineView[]) => supplierText(shownLines(lines).flatMap(l => l.lots), suppliers, isAr);
+  const linesSupplierNames = (lines: LineView[]) => <SupplierNames lots={shownLines(lines).flatMap(l => l.lots)} suppliers={suppliers} isAr={isAr} />;
+  const opsQuery = opsSearch.trim().toLowerCase();
+  const lineHit = (order: CustomerOrder, l: LineView, ...more: unknown[]) =>
+    matchesSearch({ sku: l.item.orderNumber, description: l.item.description, unit: l.item.unit, supplierLots: l.lots }, opsQuery)
+    || searchHit(opsQuery, order.internalOrderNumber, order.customerReferenceNumber, order.customerName, ...(l.lots.length || l.qty > 0 ? supplierWords(l.lots, suppliers) : []),
+      qtyForms(l.qty, l.item.unit), lotQtyWords(l.lots, l.item.unit), `${plainText(l.item.orderNumber)} ${plainText(l.item.description)}: ${l.qty} ${plainText(l.item.unit)}`, ...more);
+  const orderRows = (orders: CustomerOrder[], linesOf: (o: CustomerOrder) => LineView[], shown: (o: CustomerOrder) => string[]) => orders.filter(o => {
+    const lines = shownLines(linesOf(o));
+    if (supplierFilter && !lines.length) return false;
+    if (!opsQuery) return true;
+    return searchHit(opsQuery, o.internalOrderNumber, o.customerReferenceNumber, o.customerName, o.invoiceNumber, shown(o))
+      || lines.some(l => lineHit(o, l, l.qty))
+      || (!lines.some(l => l.lots.length) && searchHit(opsQuery, ...supplierWords([], suppliers)));
+  });
+
+  const hubViewRows = hubIntakeRows.map(r => {
+    if (!supplierFilter) return { ...r, lots: viewOf(r.item, numOf(r.hub), numOf(r.mfd)).lots };
+    const view = intakeView(r.item, numOf(r.hub), numOf(r.mfd), supplierFilter);
+    return { ...r, lots: namedLots(view.lots, suppliers), mfd: view.manufactured, hub: view.inHub, readyForIntake: view.ready };
+  }).filter(r => !supplierFilter || r.readyForIntake > 0);
+  const hubShownRows = hubViewRows.filter(r => {
+    if (!opsQuery) return true;
+    const type = getPoTypeConfig(getOrderPoType(r.order, r.item));
+    const status = r.order.status === OrderStatus.MANUFACTURING_COMPLETED ? ['MFG Complete', 'اكتمل التصنيع'] : ['In Production', 'قيد الإنتاج'];
+    return lineHit(r.order, { item: r.item, lots: r.lots, qty: r.readyForIntake }, qtyForms(r.mfd, r.item.unit), qtyForms(r.hub, r.item.unit),
+      qtyForms(getItemEffectiveQty(r.item), r.item.unit), ...status, ...typeWords(type), ...timerWords(r.order, config.settings.transitToHubLimitHrs, nowMs));
+  });
+  const hubOrderCount = supplierFilter ? new Set(hubViewRows.map(r => r.order.id)).size : finishedGoodsAwaitingHub.length;
+  const deliverViewRows = r49DeliverRows.map(r => {
+    return { ...r, ...deliverView(r.item, suppliers, supplierFilter) };
+  }).filter(r => (!supplierFilter || r.stock > 0) && (!opsQuery || lineHit(r.order, { item: r.item, lots: r.lots, qty: r.stock }, r.stock, r.approved,
+    `Finance approved: ${r.approved}`, `معتمد من المالية: ${r.approved}`)));
+  const stagedRows = orderRows(goodsInHubReadyForInvoice, stagedLines, () => ['Ready for Finance', 'جاهز للمالية']);
+  const dispatchAll = supplierFilter ? invoicedAwaitingDispatch.filter(o => shownLines(readyLines(o)).length > 0) : invoicedAwaitingDispatch;
+  const dispatchRows = orderRows(dispatchAll, readyLines, o => [`Tax Invoice: ${o.invoiceNumber || ''}`, `فاتورة ضريبية: ${o.invoiceNumber || ''}`, ...timerWords(o, config.settings.hubReleasedLimitHrs, nowMs)]);
+  // filtered before the last ten are taken
+  const recentRows = supplierFilter || opsQuery
+    ? orderRows(allOrders.filter(o => [OrderStatus.HUB_RELEASED, OrderStatus.DELIVERED, OrderStatus.FULFILLED].includes(o.status))
+        .sort((a, b) => String(b.dataEntryTimestamp || '').localeCompare(String(a.dataEntryTimestamp || ''))), sentLines, () => ['Handed to Logistics', 'تم التسليم للوجستيات']).slice(0, 10)
+    : recentDispatches;
 
   const handleAdd = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1451,12 +1616,18 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
         return;
       }
     }
+    const needsSupplier = newItem.quantityInStock > 0;
+    if (needsSupplier && !newSupplierId) {
+      alert(isAr ? 'اختر المورد.' : 'Choose the supplier.');
+      return;
+    }
     // V-C9 N2: a refused or failed Add item shows its message (before, the error was thrown with no message on the screen)
     try {
-      await dataService.addInventoryItem({ ...newItem, sku: trimmedSku, description: newItem.description.trim() });
+      await dataService.addInventoryItem({ ...newItem, sku: trimmedSku, description: newItem.description.trim(), ...(needsSupplier ? { supplierId: newSupplierId } : {}) });
     } catch (err: any) { alert((isAr && err && err.errorAr) || (err && err.message) || (isAr ? 'تعذر إضافة الصنف' : 'Add item failed')); return; }
     await loadData();
     setIsAdding(false);
+    setNewSupplierId('');
     setNewItem({ sku: '', description: '', quantityInStock: 0, unit: 'pcs', lastCost: 0, category: 'Mechanical' });
   };
 
@@ -1464,7 +1635,7 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
     if (!pendingConfirm || !pendingConfirm.comp || !pendingConfirm.item) return;
     const { order, item, comp } = pendingConfirm;
 
-    const leftToReceive = (comp.quantity || 0) - (comp.receivedQty || 0);
+    const leftToReceive = round3((comp.quantity || 0) - (comp.receivedQty || 0));
     const qtyToReceive = parseFloat(receivedQtyInput);
     if (isNaN(qtyToReceive) || qtyToReceive <= 0 || qtyToReceive > leftToReceive) {
       return;
@@ -1472,7 +1643,7 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
 
     setProcessingId(comp.id);
     try {
-      await dataService.receiveComponent(order.id, item.id, comp.id, qtyToReceive);
+      await dataService.receiveComponent(order.id, item.id, comp.id, sendQty(qtyToReceive, (comp.quantity || 0) - (comp.receivedQty || 0)));
       await loadData();
       setPendingConfirm(null);
       setReceivedQtyInput('');
@@ -1501,7 +1672,7 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
 
     const receipts = pendingConfirm.order.items.map(item => ({
       itemId: item.id,
-      qty: parseFloat(hubInputs[item.id] || '0')
+      qty: sendQty(parseFloat(hubInputs[item.id] || '0'), (item.manufacturedQty || 0) - (item.hubReceivedQty || 0))
     })).filter(r => !isNaN(r.qty) && r.qty > 0);
 
     if (receipts.length === 0) {
@@ -1537,12 +1708,13 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
       for (const pItem of itemsPayload) {
         const item = pendingDispatch.items.find(i => i.id === pItem.itemId);
         if (item) {
-          const inHub = (item.hubReceivedQty || 0) - (item.dispatchedQty || 0);
-          const approved = (item.approvedForDispatchQty || 0) - (item.dispatchedQty || 0);
+          const inHub = round3((item.hubReceivedQty || 0) - (item.dispatchedQty || 0));
+          const approved = round3((item.approvedForDispatchQty || 0) - (item.dispatchedQty || 0));
           const max = Math.max(0, Math.min(inHub, approved));
           if (pItem.qty > max) {
             throw new Error(t('inventory.alerts.dispatchQtyExceeds', { item: item.description, max }));
           }
+          pItem.qty = sendQty(pItem.qty, Math.min(item.hubReceivedQty || 0, item.approvedForDispatchQty || 0) - (item.dispatchedQty || 0));
         }
       }
 
@@ -1563,7 +1735,7 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
   const isConfirmationAllowed = useMemo(() => {
     if (!pendingConfirm) return false;
     if (pendingConfirm.type !== 'material') return true;
-    const leftToReceive = (pendingConfirm.comp?.quantity || 0) - (pendingConfirm.comp?.receivedQty || 0);
+    const leftToReceive = round3((pendingConfirm.comp?.quantity || 0) - (pendingConfirm.comp?.receivedQty || 0));
     const inputQty = parseFloat(receivedQtyInput);
     return !isNaN(inputQty) && inputQty > 0 && inputQty <= leftToReceive;
   }, [pendingConfirm, receivedQtyInput]);
@@ -1581,12 +1753,35 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
               className={`px-8 py-3 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${activeTab === tab ? 'bg-white text-blue-600 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}
             >
               {tab === 'reception' && transitComponents.length > 0 && <span className={`${isAr ? 'ml-2' : 'mr-2'} px-1.5 py-0.5 bg-rose-500 text-white rounded-full`}>{transitComponents.length}</span>}
-              {tab === 'hub' && finishedGoodsAwaitingHub.length > 0 && <span className={`${isAr ? 'ml-2' : 'mr-2'} px-1.5 py-0.5 bg-amber-500 text-white rounded-full`}>{finishedGoodsAwaitingHub.length}</span>}
-              {tab === 'dispatch' && invoicedAwaitingDispatch.length > 0 && <span className={`${isAr ? 'ml-2' : 'mr-2'} px-1.5 py-0.5 bg-sky-500 text-white rounded-full animate-bounce`}>{invoicedAwaitingDispatch.length}</span>}
+              {tab === 'hub' && hubOrderCount > 0 && <span className={`${isAr ? 'ml-2' : 'mr-2'} px-1.5 py-0.5 bg-amber-500 text-white rounded-full`}>{hubOrderCount}</span>}
+              {tab === 'dispatch' && dispatchAll.length > 0 && <span className={`${isAr ? 'ml-2' : 'mr-2'} px-1.5 py-0.5 bg-sky-500 text-white rounded-full animate-bounce`}>{dispatchAll.length}</span>}
               {tab === 'inventory' ? t('inventory.tabs.inventory') : tab === 'reception' ? t('inventory.tabs.reception') : tab === 'hub' ? t('inventory.tabs.hub') : tab === 'opening' ? (isAr ? 'الرصيد الافتتاحي' : 'Opening Balance') : t('inventory.tabs.dispatch')}
             </button>
           ))}
         </div>
+        {(activeTab === 'hub' || activeTab === 'dispatch') && (
+          <input
+            type="text"
+            data-testid="ops-search"
+            value={opsSearch}
+            onChange={e => setOpsSearch(e.target.value)}
+            placeholder={isAr ? 'بحث: رقم الصنف أو الوصف أو المرجع أو العميل أو المورد' : 'Search part, description, reference, customer or supplier'}
+            className="flex-1 min-w-0 px-4 py-2.5 bg-white border border-slate-200 rounded-2xl outline-none focus:ring-4 focus:ring-blue-50 font-bold text-xs"
+          />
+        )}
+        {(activeTab === 'inventory' || activeTab === 'hub' || activeTab === 'dispatch') && (
+          <select
+            data-testid="supplier-filter"
+            aria-label={isAr ? 'تصفية حسب المورد' : 'Filter by supplier'}
+            value={selectedSupplierId}
+            onChange={e => setSelectedSupplierId(e.target.value)}
+            className="px-4 py-2.5 bg-white border border-slate-200 rounded-2xl text-[10px] font-black uppercase tracking-widest outline-none focus:ring-4 focus:ring-blue-50"
+          >
+            <option value="all">{isAr ? 'كل الموردين' : 'All suppliers'}</option>
+            {supplierOptions.map(s => <option key={s.id} value={s.id}>{isolate(s.name)}</option>)}
+            <option value={NO_SUPPLIER}>{noSupplierText(isAr)}</option>
+          </select>
+        )}
       </div>
 
       {/* R50: Inventory > Opening Balance (hidden when the admin switches it off in Settings) */}
@@ -1999,9 +2194,9 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
                       const isPoLinked = isComponentPoLinked(r, allOrders);
                       const poType = order ? getOrderPoType(order) : 'Stock';
                       const cfg = getPoTypeConfig(poType);
-                      const inStock = r.quantityInStock || 0;
+                      const inStock = round3(r.quantityInStock); // the value is found by the search as it is shown
                       const rsrv = r.quantityReserved || 0;
-                      const avail = Math.max(0, inStock - rsrv);
+                      const avail = Math.max(0, round3(inStock - rsrv));
                       const cost = r.lastCost || 0;
                       const totalVal = inStock * cost;
 
@@ -2055,6 +2250,7 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
                                 <strong className="text-slate-800">{order ? (isStockOrder(order) ? t('inventory.labels.internalStock') : order.customerName) : (r.orderRef || t('inventory.labels.internalStock'))}</strong>
                               </span>
                             </div>
+                            <SupplierLine lots={lotsForView(r, supplierFilter)} suppliers={suppliers} isAr={isAr} unit={r.unit} />
                           </div>
 
                           {/* Middle: In Stock, Reserved, Available Badges */}
@@ -2168,11 +2364,12 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
                       );
                     }
                   },
+                  { key: 'supplier', label: isAr ? 'المورد' : 'Supplier', sortValue: r => supplierText(lotsForView(r, supplierFilter), suppliers, isAr), render: r => <SupplierLine lots={lotsForView(r, supplierFilter)} suppliers={suppliers} isAr={isAr} unit={r.unit} /> },
                   { key: 'inStock', label: t('inventory.labels.inStock'), sortValue: r => r.quantityInStock, render: r => <span className="font-bold text-slate-900">{r.quantityInStock.toLocaleString()} {r.unit}</span> },
                   { key: 'reserved', label: t('inventory.labels.reserved'), sortValue: r => r.quantityReserved || 0, render: r => <span className={`font-bold ${(r.quantityReserved || 0) > 0 ? 'text-amber-600' : 'text-slate-300'}`}>{(r.quantityReserved || 0).toLocaleString()}</span> },
-                  { key: 'available', label: t('inventory.labels.available'), sortValue: r => (r.quantityInStock || 0) - (r.quantityReserved || 0), render: r => <span className="font-black text-blue-600">{((r.quantityInStock || 0) - (r.quantityReserved || 0)).toLocaleString()}</span> },
+                  { key: 'available', label: t('inventory.labels.available'), sortValue: r => round3((r.quantityInStock || 0) - (r.quantityReserved || 0)), render: r => <span className="font-black text-blue-600">{(round3((r.quantityInStock || 0) - (r.quantityReserved || 0))).toLocaleString()}</span> },
                   { key: 'unitCost', label: t('inventory.labels.unitCost'), headerClassName: 'text-right', cellClassName: 'text-right', sortValue: r => r.lastCost || 0, render: r => <span className="font-bold text-slate-600">{(r.lastCost || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} {isAr ? 'ج.م.' : 'L.E.'}</span> },
-                  { key: 'value', label: t('inventory.labels.totalValue'), headerClassName: 'px-8 py-4 text-right', cellClassName: 'px-8 py-6 text-right', sortValue: r => (r.quantityInStock || 0) * (r.lastCost || 0), render: r => <span className="font-black text-slate-900 font-mono">{((r.quantityInStock || 0) * (r.lastCost || 0)).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} {isAr ? 'ج.م.' : 'L.E.'}</span> },
+                  { key: 'value', label: t('inventory.labels.totalValue'), headerClassName: 'px-8 py-4 text-right', cellClassName: 'px-8 py-6 text-right', sortValue: r => round3(r.quantityInStock) * (r.lastCost || 0), render: r => <span className="font-black text-slate-900 font-mono">{(round3(r.quantityInStock) * (r.lastCost || 0)).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} {isAr ? 'ج.م.' : 'L.E.'}</span> },
                   {
                     key: 'cardAction',
                     label: t('inventory.actions.stockCard'),
@@ -2279,6 +2476,7 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
                                 <span className="text-slate-400 font-normal">{t('inventory.labels.orderTarget')}:</span> <strong className="text-slate-800">{p.target.toLocaleString()} {plainText(p.item.unit)}</strong>
                               </span>
                             </div>
+                            <SupplierLine lots={lotsForView(p, supplierFilter)} suppliers={suppliers} isAr={isAr} unit={p.item.unit} />
                           </div>
 
                           {/* Middle: In Product Stock & Fulfillment Status */}
@@ -2394,6 +2592,7 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
                       );
                     }
                   },
+                  { key: 'supplier', label: isAr ? 'المورد' : 'Supplier', headerClassName: 'px-8 py-4 text-white', sortValue: r => supplierText(lotsForView(r, supplierFilter), suppliers, isAr), render: r => <SupplierLine lots={lotsForView(r, supplierFilter)} suppliers={suppliers} isAr={isAr} unit={r.item.unit} /> },
                   { key: 'lineItem', label: t('inventory.labels.productItem'), headerClassName: 'px-8 py-4 text-white', sortValue: r => plainText(r.item.description), render: r => (<><div className="font-bold text-slate-700 text-xs">{plainText(r.item.description)}</div><div className="text-[9px] text-slate-400 mt-0.5">{t('inventory.labels.orderQty')}: {r.target} {plainText(r.item.unit)}</div></>) },
                   { key: 'inHub', label: t('inventory.labels.inProductStock'), headerClassName: 'px-8 py-4 text-white text-center', cellClassName: 'px-8 py-6 text-center', sortValue: r => r.hubQty, render: r => (<><div className="font-black text-emerald-600 text-sm">{r.hubQty.toLocaleString()}</div><div className="text-[9px] text-slate-400">{plainText(r.item.unit)}</div></>) },
                   {
@@ -2541,6 +2740,7 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
                                 <strong className="text-slate-800">{r.customerName}</strong>
                               </span>
                             </div>
+                            <SupplierLine lots={r.supplierLots || []} suppliers={suppliers} isAr={isAr} unit={r.unit} />
                           </div>
 
                           {/* Middle: In Stock & Reserved */}
@@ -2559,7 +2759,7 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
                             <div className="h-7 w-px bg-slate-200"></div>
                             <div className="text-center px-2">
                               <div className="text-[8px] font-black uppercase text-blue-500">{t('inventory.labels.available')}</div>
-                              <div className="text-sm font-black text-blue-600">{Math.max(0, r.quantityInStock - r.quantityReserved).toLocaleString()}</div>
+                              <div className="text-sm font-black text-blue-600">{Math.max(0, round3(r.quantityInStock - r.quantityReserved)).toLocaleString()}</div>
                               <div className="text-[8px] text-slate-400 font-bold">{r.unit}</div>
                             </div>
                           </div>
@@ -2659,6 +2859,7 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
                       );
                     }
                   },
+                  { key: 'supplier', label: isAr ? 'المورد' : 'Supplier', headerClassName: 'px-8 py-4 text-white', sortValue: r => supplierText(r.supplierLots || [], suppliers, isAr), render: r => <SupplierLine lots={r.supplierLots || []} suppliers={suppliers} isAr={isAr} unit={r.unit} /> },
                   {
                     key: 'class',
                     label: t('inventory.labels.stockClass'),
@@ -2764,7 +2965,8 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
                 className="px-4 py-2.5 bg-white border border-slate-200 rounded-2xl text-[10px] font-black uppercase tracking-widest outline-none focus:ring-4 focus:ring-blue-50 whitespace-nowrap"
               >
                 <option value="all">{t('inventory.reception.globalVendors')}</option>
-                {suppliers.map(s => <option key={s.id} value={s.id}>{plainText(s.name)}</option>)}
+                {supplierOptions.map(s => <option key={s.id} value={s.id}>{isolate(s.name)}</option>)}
+                <option value={NO_SUPPLIER}>{noSupplierText(isAr)}</option>
               </select>
             </div>
           </div>
@@ -2823,11 +3025,11 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
                 headerClassName: 'px-8 py-4 text-white',
                 sortValue: r => plainText(suppliers.find(s => s.id === r.comp.supplierId)?.name) || plainText(r.comp.supplierName),
                 render: r => {
-                  const supplierName = plainText(suppliers.find(s => s.id === r.comp.supplierId)?.name) || plainText(r.comp.supplierName) || 'N/A'; // NaN leftovers: a name that is not text is not drawn (it blanked the tab)
+                  const supplierName = plainText(suppliers.find(s => s.id === r.comp.supplierId)?.name) || plainText(r.comp.supplierName) || noSupplierText(isAr); // NaN leftovers: a name that is not text is not drawn (it blanked the tab)
                   const isStock = isStockOrder(r.order) || r.comp.status === 'ORDERED_FOR_STOCK' || r.comp.source === 'STOCK';
                   return (
                     <>
-                      <div className="font-black text-slate-800 text-xs">{supplierName}</div>
+                      <div className="font-black text-slate-800 text-xs"><bdi>{supplierName}</bdi></div>
                       <div className="text-[10px] font-bold text-slate-400 uppercase mt-1">
                         {isStock ? t('inventory.labels.internalStock') : (r.order.customerName || 'N/A')}
                       </div>
@@ -2916,14 +3118,14 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
                 <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mt-1">{t('inventory.hub.subtitle')}</p>
               </div>
               <div className="px-4 py-2 bg-amber-50 text-amber-600 border border-amber-100 rounded-xl text-[10px] font-black uppercase tracking-tighter">
-                {isAr ? `${finishedGoodsAwaitingHub.length} طلبات منتهية في المصنع` : `${finishedGoodsAwaitingHub.length} Orders Finished in Factory`}
+                {isAr ? `${hubOrderCount} طلبات منتهية في المصنع` : `${hubOrderCount} Orders Finished in Factory`}
               </div>
             </div>
             <SortableTable<HubIntakeRow>
               storageKey="inv-hub-intake"
               theadClassName="bg-slate-900 text-[10px] font-black uppercase text-slate-400 tracking-widest"
               rowClassName="hover:bg-amber-50/30 transition-colors"
-              data={hubIntakeRows}
+              data={hubShownRows}
               rowKey={(r) => `${r.order.id}-${r.item.id}`}
               emptyMessage={t('inventory.hub.empty')}
               columns={[
@@ -2950,10 +3152,11 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
                   }
                 },
                 { key: 'lineItem', label: isAr ? 'بند الطلب' : 'Line Item', headerClassName: 'px-8 py-4 text-white', sortValue: r => plainText(r.item.description), render: r => (<><div className="font-bold text-slate-700 text-xs">{plainText(r.item.description)}</div><div className="text-[9px] text-slate-400 mt-0.5">{isAr ? 'الهدف:' : 'Target:'} {getItemEffectiveQty(r.item)} {plainText(r.item.unit)}</div></>) },
+                { key: 'supplier', label: isAr ? 'المورد' : 'Supplier', headerClassName: 'px-8 py-4 text-white', sortValue: r => supplierText((r as any).lots, suppliers, isAr), render: r => <SupplierLine lots={(r as any).lots} suppliers={suppliers} isAr={isAr} unit={r.item.unit} /> },
                 { key: 'manufactured', label: isAr ? 'المصنّع' : 'Manufactured', headerClassName: 'px-8 py-4 text-white text-center', cellClassName: 'px-8 py-6 text-center', sortValue: r => r.mfd, render: r => (<><div className="font-black text-blue-600 text-sm">{r.mfd.toLocaleString()}</div><div className="text-[9px] text-slate-400">{plainText(r.item.unit)}</div></>) },
                 { key: 'inHub', label: isAr ? 'في المركز' : 'In Hub', headerClassName: 'px-8 py-4 text-white text-center', cellClassName: 'px-8 py-6 text-center', sortValue: r => r.hub, render: r => (<><div className="font-black text-emerald-600 text-sm">{r.hub.toLocaleString()}</div><div className="text-[9px] text-slate-400">{plainText(r.item.unit)}</div></>) },
                 { key: 'readyIntake', label: isAr ? 'جاهز للاستلام' : 'Ready for Intake', headerClassName: 'px-8 py-4 text-white text-center', cellClassName: 'px-8 py-6 text-center', sortValue: r => r.readyForIntake, render: r => (<><div className="font-black text-amber-600 text-sm">{r.readyForIntake.toLocaleString()}</div><div className="text-[9px] text-slate-400">{plainText(r.item.unit)}</div></>) },
-                { key: 'sla', label: isAr ? 'اتفاقية مستوى الخدمة' : 'SLA', headerClassName: 'px-8 py-4 text-white', sortable: false, render: r => <ThresholdTimer order={r.order} limitHrs={config.settings.transitToHubLimitHrs} /> },
+                { key: 'sla', label: isAr ? 'اتفاقية مستوى الخدمة' : 'SLA', headerClassName: 'px-8 py-4 text-white', sortable: false, render: r => <ThresholdTimer order={r.order} limitHrs={config.settings.transitToHubLimitHrs} now={nowMs} /> },
                 {
                   key: 'action', label: t('inventory.labels.action'), headerClassName: `px-8 py-4 text-white ${isAr ? 'text-left' : 'text-right'}`, cellClassName: `px-8 py-6 ${isAr ? 'text-left' : 'text-right'}`, sortable: false, render: r => (
                     <button
@@ -2964,7 +3167,7 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
                         } else {
                           const initialInputs: Record<string, string> = {};
                           r.order.items.forEach(i => {
-                            const max = (i.manufacturedQty || 0) - (i.hubReceivedQty || 0);
+                            const max = round3((i.manufacturedQty || 0) - (i.hubReceivedQty || 0));
                             if (max > 0) initialInputs[i.id] = String(max);
                           });
                           setHubInputs(initialInputs); setHubClampNote({});
@@ -2988,17 +3191,18 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
                 <h3 className="text-xl font-black text-slate-800 uppercase tracking-tight">{isAr ? 'تسليم للعميل من المخزن (بتفويض المالية)' : 'Deliver to customer from stock (finance delegated)'}</h3>
                 <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mt-1">{isAr ? 'البضاعة المستلمة لكل أمر؛ التسليم دون انتظار اعتماد المالية' : 'Received goods per order; deliver without waiting for the finance approval'}</p>
               </div>
-              <SortableTable<{ order: CustomerOrder; item: CustomerOrderItem; max: number }>
+              <SortableTable<{ order: CustomerOrder; item: CustomerOrderItem; max: number; lots: any[]; stock: number; approved: number }>
                 storageKey="inv-r49-deliver"
                 theadClassName="bg-slate-900 text-[10px] font-black uppercase text-slate-400 tracking-widest"
                 rowClassName="hover:bg-violet-50/30 transition-colors"
-                data={r49DeliverRows}
+                data={deliverViewRows}
                 rowKey={(r) => `${r.order.id}-${r.item.id}`}
                 emptyMessage={isAr ? 'لا توجد بضاعة مستلمة بانتظار التسليم.' : 'No received goods waiting for delivery.'}
                 columns={[
                   { key: 'ref', label: isAr ? 'المرجع / العميل' : 'Reference / Customer', headerClassName: 'px-8 py-4 text-white', cellClassName: 'px-8 py-4', sortValue: r => r.order.internalOrderNumber, render: r => (<><div className="font-mono text-xs font-black text-blue-600">{r.order.internalOrderNumber}</div><div className="font-bold text-slate-800 text-sm">{r.order.customerName}</div><div className="text-[9px] font-bold text-slate-400">{t('inventory.labels.custPo')}: {r.order.customerReferenceNumber}</div></>) },
                   { key: 'line', label: isAr ? 'بند الطلب' : 'Line Item', headerClassName: 'px-8 py-4 text-white', cellClassName: 'px-8 py-4', sortValue: r => plainText(r.item.description), render: r => <div className="font-bold text-slate-700 text-xs">{plainText(r.item.description)}</div> },
-                  { key: 'stock', label: isAr ? 'بالمخزن / المعتمد' : 'In stock / Approved', headerClassName: 'px-8 py-4 text-white text-center', cellClassName: 'px-8 py-4 text-center', sortValue: r => r.max, render: r => (<><div className="font-black text-slate-900 text-xs">{Math.max(0, (r.item.hubReceivedQty || 0) - (r.item.dispatchedQty || 0))} {plainText(r.item.unit)}</div><div className="text-[9px] font-bold text-slate-400">{isAr ? 'معتمد من المالية:' : 'Finance approved:'} {Math.max(0, (r.item.approvedForDispatchQty || 0) - (r.item.dispatchedQty || 0))}</div></>) },
+                  { key: 'supplier', label: isAr ? 'المورد' : 'Supplier', headerClassName: 'px-8 py-4 text-white', cellClassName: 'px-8 py-4', sortValue: r => supplierText(r.lots, suppliers, isAr), render: r => <SupplierLine lots={r.lots} suppliers={suppliers} isAr={isAr} unit={r.item.unit} /> },
+                  { key: 'stock', label: isAr ? 'بالمخزن / المعتمد' : 'In stock / Approved', headerClassName: 'px-8 py-4 text-white text-center', cellClassName: 'px-8 py-4 text-center', sortValue: r => (supplierFilter ? r.stock : r.max), render: r => (<><div className="font-black text-slate-900 text-xs">{supplierFilter ? r.stock : Math.max(0, round3((r.item.hubReceivedQty || 0) - (r.item.dispatchedQty || 0)))} {plainText(r.item.unit)}</div><div className="text-[9px] font-bold text-slate-400">{isAr ? 'معتمد من المالية:' : 'Finance approved:'} {r.approved}</div></>) },
                   { key: 'action', label: t('inventory.labels.action'), headerClassName: `px-8 py-4 text-white ${isAr ? 'text-left' : 'text-right'}`, cellClassName: `px-8 py-4 ${isAr ? 'text-left' : 'text-right'}`, sortable: false, render: r => (
                     <button data-testid="r49-deliver" onClick={() => r49Open('deliver', r.order, r.item, r.max)}
                       className="px-4 py-2 bg-violet-600 text-white font-black text-[9px] uppercase rounded-xl shadow hover:bg-violet-700 transition-all whitespace-nowrap">
@@ -3016,12 +3220,14 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
             </div>
             <SortableTable<CustomerOrder>
               storageKey="inv-staged-assets"
-              data={goodsInHubReadyForInvoice}
+              data={stagedRows}
               rowKey={(r) => r.id}
               emptyMessage={isAr ? 'مستودع المركز فارغ حالياً.' : 'Hub storage currently empty.'}
               columns={[
                 { key: 'ref', label: t('inventory.labels.ref'), sortValue: r => r.internalOrderNumber, cellClassName: 'px-8 py-4', render: r => <span className="font-mono text-[10px] font-black text-slate-400">{r.internalOrderNumber}</span> },
                 { key: 'customer', label: isAr ? 'العميل' : 'Customer', sortValue: r => r.customerName, cellClassName: 'px-8 py-4', render: r => <span className="font-bold text-slate-500 text-xs">{r.customerName}</span> },
+                { key: 'items', label: isAr ? 'البنود' : 'Items', cellClassName: 'px-8 py-4', sortable: false, render: r => (<div className="space-y-1">{shownLines(stagedLines(r)).map(l => <div key={l.item.id} className="text-[10px] font-bold text-slate-500"><bdi>{plainText(l.item.orderNumber)}</bdi> {plainText(l.item.description)}: <bdi>{l.qty} {plainText(l.item.unit)}</bdi></div>)}</div>) },
+                { key: 'supplier', label: isAr ? 'المورد' : 'Supplier', cellClassName: 'px-8 py-4', sortValue: r => linesSupplierText(stagedLines(r)), render: r => <span className="text-[10px] font-bold text-slate-600">{linesSupplierNames(stagedLines(r))}</span> },
                 { key: 'status', label: isAr ? 'الحالة' : 'Status', cellClassName: `px-8 py-4 ${isAr ? 'text-left' : 'text-right'}`, sortable: false, render: () => <span className="px-3 py-1 bg-slate-100 text-slate-400 text-[8px] font-black uppercase rounded border">{isAr ? 'جاهز للمالية' : 'Ready for Finance'}</span> },
               ]}
             />
@@ -3038,14 +3244,14 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
                 <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mt-1">{isAr ? 'الطلبات المفوترة الجاهزة لتفويض التسليم' : 'Invoiced Orders Ready for Delivery Authorization'}</p>
               </div>
               <div className="px-4 py-2 bg-sky-50 text-sky-600 border border-sky-100 rounded-xl text-[10px] font-black uppercase tracking-tighter animate-pulse">
-                {isAr ? `${invoicedAwaitingDispatch.length} في انتظار الإرسال` : `${invoicedAwaitingDispatch.length} Awaiting Dispatch`}
+                {isAr ? `${dispatchAll.length} في انتظار الإرسال` : `${dispatchAll.length} Awaiting Dispatch`}
               </div>
             </div>
             <SortableTable<CustomerOrder>
               storageKey="inv-dispatch"
               theadClassName="bg-slate-900 text-[10px] font-black uppercase text-slate-400 tracking-widest"
               rowClassName="hover:bg-sky-50/40 transition-colors group"
-              data={invoicedAwaitingDispatch}
+              data={dispatchRows}
               rowKey={(r) => r.id}
               emptyMessage={isAr ? 'خط اللوجستيات خالٍ' : 'Logistics Pipeline Clear'}
               columns={[
@@ -3054,20 +3260,21 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
                 {
                   key: 'readyItems', label: isAr ? 'الأصول القابلة للإرسال' : 'Dispatchable Assets', headerClassName: 'px-8 py-4 text-white', sortable: false, render: r => {
                     const readyItems = r.items.filter(i => {
-                      const inHub = (i.hubReceivedQty || 0) - (i.dispatchedQty || 0);
-                      const approved = (i.approvedForDispatchQty || 0) - (i.dispatchedQty || 0);
-                      return Math.min(inHub, approved) > 0;
+                      const inHub = round3((i.hubReceivedQty || 0) - (i.dispatchedQty || 0));
+                      const approved = round3((i.approvedForDispatchQty || 0) - (i.dispatchedQty || 0));
+                      return Math.min(inHub, approved) > 0 && (!supplierFilter || readyLines(r).some(l => l.item === i && l.qty > 0));
                     });
                     if (readyItems.length === 0) return <span className="text-[10px] font-bold text-slate-300 italic">{isAr ? 'لا توجد بنود معتمدة للإفراج' : 'No items cleared for release'}</span>;
                     return (
                       <div className="space-y-1">
                         {readyItems.map(i => {
-                          const inHub = (i.hubReceivedQty || 0) - (i.dispatchedQty || 0);
-                          const approved = (i.approvedForDispatchQty || 0) - (i.dispatchedQty || 0);
-                          const max = Math.max(0, Math.min(inHub, approved));
+                          const inHub = round3((i.hubReceivedQty || 0) - (i.dispatchedQty || 0));
+                          const approved = round3((i.approvedForDispatchQty || 0) - (i.dispatchedQty || 0));
+                          const line = readyLines(r).find(l => l.item === i);
+                          const max = supplierFilter ? (line?.qty || 0) : Math.max(0, Math.min(inHub, approved));
                           return (
                             <div key={i.id} className="flex items-center justify-between gap-3 bg-white/50 p-1.5 rounded-lg border border-slate-100/50">
-                              <span className="text-[10px] font-bold text-slate-600 truncate max-w-[120px]">{plainText(i.description)}</span>
+                              <span className="text-[10px] font-bold text-slate-600 truncate max-w-[120px]"><bdi>{plainText(i.orderNumber)}</bdi> {plainText(i.description)}</span>
                               <span className="px-2 py-0.5 bg-sky-100 text-sky-700 text-[9px] font-black rounded-full whitespace-nowrap">{max} {plainText(i.unit)}</span>
                             </div>
                           );
@@ -3076,7 +3283,8 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
                     );
                   }
                 },
-                { key: 'dispatchSla', label: isAr ? 'اتفاقية مستوى خدمة الإرسال' : 'Dispatch SLA', headerClassName: 'px-8 py-4 text-white', sortable: false, render: r => <ThresholdTimer order={r} limitHrs={config.settings.hubReleasedLimitHrs} /> },
+                { key: 'supplier', label: isAr ? 'المورد' : 'Supplier', headerClassName: 'px-8 py-4 text-white', sortValue: r => linesSupplierText(readyLines(r).filter(l => l.qty > 0)), render: r => <span className="text-[10px] font-bold text-slate-600">{linesSupplierNames(readyLines(r).filter(l => l.qty > 0))}</span> },
+                { key: 'dispatchSla', label: isAr ? 'اتفاقية مستوى خدمة الإرسال' : 'Dispatch SLA', headerClassName: 'px-8 py-4 text-white', sortable: false, render: r => <ThresholdTimer order={r} limitHrs={config.settings.hubReleasedLimitHrs} now={nowMs} /> },
                 {
                   key: 'action', label: isAr ? 'تفويض الإجراء' : 'Action Authorization', headerClassName: `px-8 py-4 text-white ${isAr ? 'text-left' : 'text-right'}`, cellClassName: `px-8 py-6 ${isAr ? 'text-left' : 'text-right'}`, sortable: false, render: r => (
                     <div className={`flex flex-col ${isAr ? 'items-start' : 'items-end'} gap-2`}>
@@ -3100,11 +3308,13 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
               <SortableTable<CustomerOrder>
                 storageKey="inv-recent-dispatches"
                 theadClassName="bg-slate-50 text-[10px] font-black uppercase text-slate-400 tracking-widest border-b"
-                data={recentDispatches}
+                data={recentRows}
                 rowKey={(r) => r.id}
                 columns={[
                   { key: 'ref', label: t('inventory.labels.ref'), sortValue: r => r.internalOrderNumber, cellClassName: 'px-8 py-4', render: r => <span className="font-mono text-[10px] text-slate-400">{r.internalOrderNumber}</span> },
                   { key: 'customer', label: isAr ? 'العميل' : 'Customer', sortValue: r => r.customerName, cellClassName: 'px-8 py-4', render: r => <span className="font-bold text-slate-500 text-xs">{r.customerName}</span> },
+                  { key: 'items', label: isAr ? 'البنود' : 'Items', cellClassName: 'px-8 py-4', sortable: false, render: r => (<div className="space-y-1">{shownLines(sentLines(r)).map(l => <div key={l.item.id} className="text-[10px] font-bold text-slate-500"><bdi>{plainText(l.item.orderNumber)}</bdi> {plainText(l.item.description)}: <bdi>{l.qty} {plainText(l.item.unit)}</bdi></div>)}</div>) },
+                  { key: 'supplier', label: isAr ? 'المورد' : 'Supplier', cellClassName: 'px-8 py-4', sortValue: r => linesSupplierText(sentLines(r)), render: r => <span className="text-[10px] font-bold text-slate-600">{linesSupplierNames(sentLines(r))}</span> },
                   {
                     key: 'actions', label: t('inventory.labels.action'), cellClassName: `px-8 py-4 ${isAr ? 'text-left' : 'text-right'}`, sortable: false, render: r => (
                       <div className={`flex items-center ${isAr ? 'justify-start' : 'justify-end'} gap-2`}>
@@ -3153,6 +3363,7 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
                       })()}
                     </div>
                   </div>
+                  {pendingConfirm.comp && <SupplierLine lots={[pendingConfirm.comp]} suppliers={suppliers} isAr={isAr} />}
                   <div className="text-center">
                     <div className="text-[10px] font-black text-slate-400 uppercase mb-2 text-center">{isAr ? 'حالة الاستلام' : 'Receipt Status'}</div>
                     <div className="flex justify-center items-center gap-8">
@@ -3168,7 +3379,7 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
                       <div className="h-8 w-px bg-slate-200"></div>
                       <div>
                         <div className="text-[8px] font-black text-amber-500 uppercase">{isAr ? 'المتبقي' : 'Left'}</div>
-                        <div className="text-xl font-black text-amber-600">{(pendingConfirm.comp?.quantity || 0) - (pendingConfirm.comp?.receivedQty || 0)}</div>
+                        <div className="text-xl font-black text-amber-600">{round3((pendingConfirm.comp?.quantity || 0) - (pendingConfirm.comp?.receivedQty || 0))}</div>
                       </div>
                     </div>
                   </div>
@@ -3179,7 +3390,7 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
                       className="w-full p-4 border-2 border-white bg-white rounded-2xl text-center text-2xl font-black focus:border-blue-500 outline-none shadow-sm"
                       placeholder="0.00" value={receivedQtyInput} onChange={e => setReceivedQtyInput(e.target.value)}
                     />
-                    {receivedQtyInput && parseFloat(receivedQtyInput) > ((pendingConfirm.comp?.quantity || 0) - (pendingConfirm.comp?.receivedQty || 0)) && (
+                    {receivedQtyInput && parseFloat(receivedQtyInput) > (round3((pendingConfirm.comp?.quantity || 0) - (pendingConfirm.comp?.receivedQty || 0))) && (
                       <div className="text-[9px] font-black text-rose-500 uppercase mt-2 text-center flex items-center justify-center gap-2 animate-pulse"><i className="fa-solid fa-triangle-exclamation"></i> {isAr ? 'يتجاوز الكمية المطلوبة' : 'Exceeds Ordered Quantity'}</div>
                     )}
                   </div>
@@ -3203,7 +3414,7 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
                   {pendingConfirm.order.items.map(item => {
                     const mfd = item.manufacturedQty || 0;
                     const hub = item.hubReceivedQty || 0;
-                    const max = mfd - hub;
+                    const max = round3(mfd - hub);
                     if (max <= 0) return null;
 
                     return (
@@ -3211,6 +3422,7 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
                         <div className="flex-1">
                           <div className="font-bold text-slate-700 text-sm mb-1">{plainText(item.description)}</div>
                           <div className="text-[9px] font-black uppercase text-amber-600">{isAr ? `قابل للاستلام: ${max} ${item.unit}` : `Receivable: ${max} ${item.unit}`}</div>
+                          <SupplierLine lots={namedLots(orderItemLots(item, hub, mfd), suppliers)} suppliers={suppliers} isAr={isAr} unit={item.unit} />
                         </div>
                         <div className="w-24">
                           <input
@@ -3279,8 +3491,8 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
                 <div>{isAr ? 'الكميات مقيدة بدقة بإيصالات تفويض المالية والتوافر الفعلي في المركز.' : 'Quantities are strictly limited by Finance Authorization Receipts and actual Hub Physical Availability.'}</div>
               </div>
               {pendingDispatch.items.map(item => {
-                const inHub = (item.hubReceivedQty || 0) - (item.dispatchedQty || 0);
-                const approved = (item.approvedForDispatchQty || 0) - (item.dispatchedQty || 0);
+                const inHub = round3((item.hubReceivedQty || 0) - (item.dispatchedQty || 0));
+                const approved = round3((item.approvedForDispatchQty || 0) - (item.dispatchedQty || 0));
                 const max = Math.max(0, Math.min(inHub, approved));
 
                 if (max <= 0 && ((item.dispatchedQty || 0) >= getItemEffectiveQty(item))) return null;
@@ -3289,6 +3501,7 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
                   <div key={item.id} className="bg-slate-50 p-4 rounded-2xl border border-slate-100 flex items-center gap-4">
                     <div className="flex-1">
                       <div className="font-bold text-slate-700 text-sm mb-1">{plainText(item.description)}</div>
+                      <SupplierLine lots={namedLots(orderItemLots(item, numOf(item.dispatchedQty), numOf(item.hubReceivedQty)), suppliers)} suppliers={suppliers} isAr={isAr} unit={item.unit} />
                       <div className="flex gap-4">
                         <div className="text-[9px] font-black uppercase text-slate-500">{isAr ? 'متاح بالمركز: ' : 'Hub Avail: '}<span className="text-sky-600">{inHub}</span></div>
                         <div className="text-[9px] font-black uppercase text-slate-500">{isAr ? 'تفويض المالية: ' : 'Finance Auth: '}<span className={approved > 0 ? 'text-emerald-600' : 'text-rose-600'}>{approved}</span></div>
@@ -3327,8 +3540,8 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
                 disabled={processingId === pendingDispatch.id || Object.entries(dispatchInputs).some(([id, val]) => {
                   const item = pendingDispatch.items.find(i => i.id === id);
                   if (!item) return false;
-                  const inHub = (item.hubReceivedQty || 0) - (item.dispatchedQty || 0);
-                  const approved = (item.approvedForDispatchQty || 0) - (item.dispatchedQty || 0);
+                  const inHub = round3((item.hubReceivedQty || 0) - (item.dispatchedQty || 0));
+                  const approved = round3((item.approvedForDispatchQty || 0) - (item.dispatchedQty || 0));
                   const max = Math.max(0, Math.min(inHub, approved));
                   return parseFloat(val) > max;
                 })}
@@ -3415,6 +3628,20 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
                 </div>
               </div>
 
+              <div>
+                <label className="block text-[10px] font-black uppercase text-slate-500 mb-1.5">{isAr ? 'المورد' : 'Supplier'}{newItem.quantityInStock > 0 ? ' *' : ''}</label>
+                <select
+                  data-testid="add-item-supplier"
+                  required={newItem.quantityInStock > 0}
+                  value={newSupplierId}
+                  onChange={e => setNewSupplierId(e.target.value)}
+                  className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold focus:bg-white focus:border-blue-500 outline-none transition-all"
+                >
+                  <option value="">{isAr ? 'اختر المورد' : 'Choose a supplier'}</option>
+                  {suppliers.map(s => <option key={s.id} value={s.id}>{isolate(plainText(s.name))}</option>)}
+                </select>
+              </div>
+
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-[10px] font-black uppercase text-slate-500 mb-1.5">{t('inventory.addItemForm.lastCost')}</label>
@@ -3480,6 +3707,7 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
               <div><span className="font-black">{r49.order.internalOrderNumber}</span> · {r49.order.customerName}</div>
               <div className="text-slate-500">{t('inventory.labels.custPo')}: {r49.order.customerReferenceNumber}</div>
               <div className="font-bold">{plainText(r49.item.description)}{r49.comp ? ` · ${plainText(r49.comp.description)}` : ''}</div>
+              <SupplierLine lots={r49.comp ? [r49.comp] : namedLots(orderItemLots(r49.item, numOf(r49.item.dispatchedQty), numOf(r49.item.hubReceivedQty)), suppliers)} suppliers={suppliers} isAr={isAr} unit={r49.item.unit} />
               <div className="text-slate-500">{isAr ? 'الحد الأقصى:' : 'Maximum:'} <span data-testid="r49-max" className="font-black text-slate-800">{r49.max}</span> {plainText(r49.item.unit)}</div>
             </div>
             {!r49.done ? (
@@ -3516,6 +3744,7 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
       {/* Item Stock Card Modal */}
       <ItemStockCardModal
         data={selectedStockCardItem}
+        suppliers={suppliers}
         onClose={() => setSelectedStockCardItem(null)}
       />
 

@@ -7,7 +7,8 @@ let B = process.env.BASE; const SEC = process.env.SECTION || 'all';
 const req = async (m, p, b, u = 'adm1') => { const h = { 'content-type': 'application/json' }; if (u !== null) h['x-user'] = u; const r = await fetch(B + p, { method: m, headers: h, ...(b === undefined ? {} : { body: typeof b === 'string' ? b : JSON.stringify(b) }) }); const t = await r.text(); let j = null; try { j = JSON.parse(t); } catch { j = null; } return { s: r.status, j, t }; };
 const J = (x) => String(JSON.stringify(x));
 const OB = '/api/v1/inventory/opening-balance';
-const add = (b, u = 'inv1') => req('POST', OB, b, u);
+// t100: an opening line names its supplier (Sup Y of seed.mjs), unless the check sends its own
+const add = (b, u = 'inv1') => req('POST', OB, b && typeof b === 'object' && !Array.isArray(b) ? { supplierId: 's1', ...b } : b, u);
 const edit = (id, b, u = 'inv1') => req('PUT', `${OB}/${encodeURIComponent(id)}`, b, u);
 const del = (id, u = 'inv1') => req('DELETE', `${OB}/${encodeURIComponent(id)}`, undefined, u);
 const list = async (u = 'inv1') => (await req('GET', OB, undefined, u)).j || {};
@@ -60,9 +61,9 @@ if (on('A')) {
     const it = await row('NP-2');
     ok(it && it.sku === 'NP-2' && it.description === 'spacer' && it.lastCost === 12.5 && it.sellingPrice === 0 && it.quantityInStock === 3 && it.unit === 'pcs', `row ${J(it)}`);
   });
-  await check('FB5204', 'A5 the row log names the opening (+10 of NP-1 at cost 20, price 35, on hand 0 -> 10) and the keeper', async (ok) => {
+  await check('FB5204', 'A5 the row log names the opening (+10 of NP-1 from Sup Y at cost 20, price 35, on hand 0 -> 10) and the keeper', async (ok) => {
     const it = await row('NP-1');
-    const lg = (it.logs || []).find(x => /Inventory opening balance: \+10 pcs of NP-1 at cost 20, price 35 \(on hand 0 -> 10\)/.test(x.message));
+    const lg = (it.logs || []).find(x => /Inventory opening balance: \+10 pcs of NP-1 from Sup Y at cost 20, price 35 \(on hand 0 -> 10\)/.test(x.message));
     ok(lg && lg.user === 'inv1', `logs ${J(it.logs)}`);
   });
   await check('FB5205', 'A6 management and an admin may also add (NP-3 by mgr1, NP-4 by adm1, unit box kept)', async (ok) => {
@@ -230,7 +231,7 @@ if (on('E')) {
     const p = await req('PUT', '/api/v1/inventory/' + it.id, { ...it, openingLots: [{ id: 'obl_fake', partNumber: 'NP-L', quantity: 999 }], openingBaseline: 999 });
     ok(p.s === 200, `put ${p.s} ${err(p)}`);
     const it2 = await row('NP-L'); ok(it2.openingLots.length === 1 && it2.openingLots[0].id === a.j.line.id && it2.openingBaseline === 3, `row ${J(it2.openingLots)}`);
-    const n = await req('POST', '/api/v1/inventory', { sku: 'NP-M', description: 'plain', quantityInStock: 1, unit: 'pcs', lastCost: 1, category: 'Mechanical', openingLots: [{ id: 'obl_fake2', quantity: 5 }] });
+    const n = await req('POST', '/api/v1/inventory', { sku: 'NP-M', description: 'plain', quantityInStock: 1, supplierId: 's1', unit: 'pcs', lastCost: 1, category: 'Mechanical', openingLots: [{ id: 'obl_fake2', quantity: 5 }] });
     ok(n.s === 200 || n.s === 201, `post ${n.s}`);
     const it3 = await row('NP-M'); ok(it3 && it3.openingLots === undefined, `row ${J(it3)}`);
     ok(!((await list()).lines || []).some(l => l.id === 'obl_fake' || l.id === 'obl_fake2'), 'fake line listed');

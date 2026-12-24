@@ -1,0 +1,191 @@
+[
+  {
+    "step_number": "1",
+    "description": "[FB5700 section A: opening line without a supplier, or with an unknown one: refused, nothing changed] Version: v1.0001365 or later (t100, stock per supplier). Every unit of stock keeps its supplier: a stock record holds supplierLots, an order part holds takenSupplierLots (whose units it took); both are written by the server only. Stock that comes in needs a supplier of the list (opening balance, Add item with stock, a raise by row edit or adjust); units nobody recorded stay without one. Private test copy only, made-up data (runner seed.mjs), Turso / Dropbox / mail off, no outside network, sign-in gate ON. Stored values are read from the copy's data file. After every step the lots of each record add up to its stock and reserved figures. Seed: suppliers Alpha (s1) and Delta Co. (s2); stock OLD-A 20 without lots, TWO-B 10 (Alpha 6, Delta Co. 4; 8 reserved), NEG-C -3, DEL-D 2 (Alpha), USE-E 5 (Delta Co.), LATE-F 6 (Alpha, 3 reserved); orders oMake (8 of TWO-B from stock), oBuy (10 of OLD-A on PO-1 of Delta Co.), oShip (5 of DEL-D on the way to the customer), oUsed (4 received from Alpha, all used, no PO on the part), oRoot (blanket contract, 3 of LATE-F from stock) with its call-off oCall; users adm1, inv1 inventory, fac1 factory, sales1, fin1. As inv1 POST /api/v1/inventory/opening-balance for NEW-1, 6 pieces, once without supplierId and once with \"nobody\".",
+    "success_symptom": "400 each with an English and an Arabic text; the inventory is unchanged.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "2",
+    "description": "[FB5701 section A: opening line of Alpha: stored in his lot, the name comes from the supplier list]  The same with supplierId s1 and a false supplierName.",
+    "success_symptom": "201; NEW-1 has 6, all Alpha; the line says Alpha.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "3",
+    "description": "[FB5702 section A: the same part again: refused for the same supplier (409), stored for another]  The same line again for s1; then 4 for s2.",
+    "success_symptom": "409 with an English and an Arabic text; the inventory is unchanged. Then 201: 10 pieces, Alpha 6, Delta Co. 4, two lines.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "4",
+    "description": "[FB5703 section A: the list shows the supplier of each line]  GET /api/v1/inventory/opening-balance as inv1.",
+    "success_symptom": "One line of Alpha, one of Delta Co.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "5",
+    "description": "[FB5704 section A: a line lowered and raised changes only its supplier's lot]  PUT the line of Alpha to 2, then to 5.",
+    "success_symptom": "Alpha 2, then 5; Delta Co. stays 4.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "6",
+    "description": "[FB5705 section A: opening on old stock: the old units stay without a supplier; the line moves to another supplier]  POST 5 of old-a for s1 (20 old units there); then PUT its supplierId s2.",
+    "success_symptom": "25: Alpha 5 and 20 without a supplier; then Delta Co. 5 and 20 without.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "7",
+    "description": "[FB5706 section A: a removed line leaves its supplier's lot]  DELETE that line.",
+    "success_symptom": "200; 20 without a supplier.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "8",
+    "description": "[FB5707 section A: sales is still refused (403)]  As sales1 POST an opening line.",
+    "success_symptom": "403 with an English and an Arabic text; the inventory is unchanged.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "9",
+    "description": "[FB5710 section B: Add item with stock: a supplier is required; forged lots are dropped]  As inv1 POST /api/v1/inventory with 7 pieces without a supplier; then with s2 and forged supplierLots.",
+    "success_symptom": "400 with an English and an Arabic text; the inventory is unchanged. Then stored: Delta Co. 7.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "10",
+    "description": "[FB5711 section B: Add item without stock needs no supplier]  The same with 0 pieces and no supplier.",
+    "success_symptom": "Stored.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "11",
+    "description": "[FB5712 section B: row edit: a raise needs a supplier, a lowering and other fields do not, sent lots are ignored]  PUT the row: 9 without a supplier; 9 with s1; location with supplierLots []; 8 without a supplier.",
+    "success_symptom": "400 with an English and an Arabic text; the inventory is unchanged. Then Alpha 2, Delta Co. 7; unchanged by the third call; the last is 200 and leaves 8.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "12",
+    "description": "[FB5713 section B: adjust up needs a supplier; adjust down may name one and is refused when his lot is too small]  POST /api/v1/inventory/adjust on OLD-A: +3 without a supplier; +3 for s1; -4 for s1; -1 for s1.",
+    "success_symptom": "400; Alpha 3; 400 (he has only 3); Alpha 2. Refusals with an English and an Arabic text; the inventory is unchanged.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "13",
+    "description": "[FB5714 section B: adjust down with supplierId '' or null: none named, and the stock without a supplier]  Adjust OLD-A: -5 with supplierId null; -16 with null; -1 with an empty text.",
+    "success_symptom": "null means the units without a supplier: 15 left; 400 for 16; the last is 200, 16 on hand.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "14",
+    "description": "[FB5715 section B: a figure below zero: adding starts from it, taking never raises it]  Adjust NEG-C: -2; then +5 for s1.",
+    "success_symptom": "Still -3; then 2, Alpha 2.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "15",
+    "description": "[FB5720 section C: the stock list names the supplier of what is still to come]  GET /api/v1/inventory as inv1.",
+    "success_symptom": "OLD-A: quantityIncoming 10, incomingEntries one entry of Delta Co. with 10.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "16",
+    "description": "[FB5721 section C: a receipt goes into the lot of the part's own supplier; the old units stay without one]  As inv1 receive 4 of oBuy (dispatch-action receive-component).",
+    "success_symptom": "200; OLD-A 24: Delta Co. 4, 20 without a supplier.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "17",
+    "description": "[FB5722 section C: used by hand in the factory: the part remembers whose units it took]  As fac1 consume 3 of TWO-B for oMake (consume-factory-component).",
+    "success_symptom": "200; TWO-B 7; the part has takenSupplierLots Alpha 3.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "18",
+    "description": "[FB5723 section C: an order save cannot forge or drop what a part took]  As adm1 save oMake with takenSupplierLots changed to 99 of Delta Co.; save it again without the field.",
+    "success_symptom": "200; the part still says Alpha 3.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "19",
+    "description": "[FB5724 section C: a delivery of more than there is: the figure goes below zero, the part notes only the units there were]  As adm1 confirm the delivery of 5 of oShip (2 in stock).",
+    "success_symptom": "200; DEL-D -3 without lots; the part says Alpha 2.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "20",
+    "description": "[FB5725 section C: an order deleted: the used units come back, then its receipt leaves]  As adm1 hard-delete oUsed.",
+    "success_symptom": "200; USE-E 5, all Delta Co.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "21",
+    "description": "[FB5726 section C: an action that uses stock, then a save: the copy opened before it is refused (409), the recordRev of its reply is accepted]  As adm1 open oMake; as fac1 consume 1 more of TWO-B; as adm1 save the copy opened before; then save the order as the consume action returned it.",
+    "success_symptom": "409, stock and orders unchanged; then 200: TWO-B 6 (Alpha 2, Delta Co. 4), the part says Alpha 4.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "22",
+    "description": "[FB5727 section C: a save that would use up the stock: 403, then 409, then 400, stock untouched each time; the right one takes it]  Save oMake with status MANUFACTURING_COMPLETED (this uses up the rest of its stock) and line quantity 0: as sales1 with an old recordRev; as adm1 with an old one; as adm1 with the right one. Then as adm1 with the right quantity.",
+    "success_symptom": "403, 409, 400, stock and orders unchanged each time; then 200: TWO-B 2 (Delta Co.), the part says Alpha 6, Delta Co. 2.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "23",
+    "description": "[FB5728 section C: a save refused only after the processing (a call-off would lose its contract): 400, stock untouched]  As adm1 save oRoot with status MANUFACTURING_COMPLETED and another internal order number (oCall is linked by the old one); then without the new number.",
+    "success_symptom": "400, stock and orders unchanged; then 200: LATE-F 3 (Alpha).",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "24",
+    "description": "[FB5730 section D: a new order and a new line keep no sent supplier units]  As adm1 POST an order and then a line, both with made-up supplierLots and takenSupplierLots.",
+    "success_symptom": "Both stored without these fields.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "25",
+    "description": "[FB5731 section D: a line edit and update-component keep the stored value]  As adm1 PUT the line lUsed and update-component of cUsed with false takenSupplierLots.",
+    "success_symptom": "The part still says Alpha 4.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "26",
+    "description": "[FB5740 section E: an old record without the new field is not rewritten by other saves]  As inv1 adjust USE-E +1 for s1. Then the server is stopped and started again on the same data.",
+    "success_symptom": "OLD-A is byte for byte as before; USE-E Alpha 1, Delta Co. 5.",
+    "points": 1,
+    "record": "status"
+  },
+  {
+    "step_number": "27",
+    "description": "[FB5741 section E: after a restart the lots are as stored and the next change works]  Read USE-E; adjust it +1 for s1.",
+    "success_symptom": "As stored before; then Alpha 2, Delta Co. 5.",
+    "points": 1,
+    "record": "status"
+  }
+]

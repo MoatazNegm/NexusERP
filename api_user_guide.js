@@ -217,13 +217,15 @@ Every state transition and operational mutation uses this endpoint:
 |---|---|---|
 | \`GET\` | \`/api/v1/inventory\` | List all inventory items with quantities, reserved quantities, and bin locations. |
 | \`GET\` | \`/api/v1/inventory/:id\` | Retrieve single inventory item and stock card transaction movements. |
-| \`POST\` | \`/api/v1/inventory\` | Create new inventory SKU (\`{ name, sku, quantity, minThreshold, binLocation, unitCost }\`). |
-| \`PUT\` | \`/api/v1/inventory/:id\` | Update inventory SKU parameters. |
+| \`POST\` | \`/api/v1/inventory\` | Create new inventory SKU (\`{ description, sku, quantityInStock, unit, lastCost, supplierId }\`; \`supplierId\` is required when the stock is above zero). |
+| \`PUT\` | \`/api/v1/inventory/:id\` | Update inventory SKU parameters. A higher \`quantityInStock\` needs \`supplierId\`. |
 | \`DELETE\` | \`/api/v1/inventory/:id\` | Delete inventory SKU. |
-| \`POST\` | \`/api/v1/inventory/adjust\` | Adjust inventory stock levels directly (\`{ id?, sku?, delta: number, reason: string }\`). |
+| \`POST\` | \`/api/v1/inventory/adjust\` | Adjust inventory stock levels directly (\`{ id?, sku?, delta: number, reason: string, supplierId? }\`). \`supplierId\` is required for a delta above zero. Below zero: leave it out (or send an empty text) when no supplier is meant; \`null\` means the units without a recorded supplier; 400 when that supplier holds too few. |
 | \`POST\` | \`/api/v1/orders/:id/dispatch-action\` (\`action: 'receive-component'\`) | Receive component into warehouse stock (\`{ itemId, componentId, quantityReceived, binLocation, batchNumber }\`). |
 | \`POST\` | \`/api/v1/orders/:id/dispatch-action\` (\`action: 'receive-hub'\`) | Receive complete trading goods into Product Hub. Possible from \`MANUFACTURING_COMPLETED\` and \`IN_PRODUCT_HUB\` (400 otherwise). |
 | \`POST\` | \`/api/v1/orders/:id/dispatch-action\` (\`action: 'receive-hub-partial'\`) | Receive partial quantity into Product Hub (\`{ itemId, qty }\`). |
+
+**Stock per supplier:** a stock record may carry \`supplierLots\` (\`{ supplierId, supplierName, quantity, reserved }[]\`; \`supplierId: null\` or no \`supplierLots\` = no recorded supplier) and an order part \`takenSupplierLots\` (from whom its units were taken). Both are written by the server only; sent values are ignored. The list also gives \`incomingEntries\` (what is still to come, with its supplier). \`/api/v1/inventory/opening-balance\`: \`supplierId\` is required on \`POST\`; one line per part and supplier (409 for a second one).
 
 ---
 

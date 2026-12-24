@@ -70,6 +70,9 @@ import { countsAsReportCost, isUnboughtComponent } from './shared/reportCost.js'
 import { orderCustomerKey, orderRefKey, duplicateOrderOf, whitespaceDuplicateOrderOf, duplicateOrderRefusal, CUSTOMER_REQUIRED, CUSTOMER_REQUIRED_AR, orderCustomerMissing } from './shared/orderInput.js'; // R38 B9
 import { computeReceivables, computePayables, orderPaidInLE, orderReceivableLE, closedContractCoverage, orderCommitmentGrossAP, orderWhtAmountAP, orderFxAP, figAP, compTaxPctAP, taxPctOrDefault, isSupplierPoPartAP, isOwnSupplierPoRowAP, apPoQtyAP, apOwnRowIndexAP, supplierAllocViewAP, viewAllocationsOfAP } from './shared/arap.js'; // v1.0001341: own PO rows + PO quantity once
 import { isInternalStockOrder, isInternalStockMoneyOrder, isRenamedStockOrder, orderPaymentsLE, isRealizedSale, ownLinesAreSales, paymentLE, blanketRootOf, callOffsOfBlanket, trimRef, resolveBlanketLink, blanketLinkRefusal, blanketLinkMap, isRejectedStatus, sameCustomerName } from './shared/orderMoney.js';
+import { receiveLot, supplierRef, syncLots, takeLots, lotQuantity, supplierRefusal } from './shared/supplierStock.js'; // t100: stock per supplier (lots of a stock record)
+import { takeForPart, takeForDelivery, giveBack, removeReceived, reversePart, receivedSupplier, receiveFromLine } from './shared/supplierMoves.js'; // t100: the supplier of the units an order part takes and gives back
+import { dropClientLots, keepStoredLots } from './shared/ownedLots.js'; // t100: supplierLots / takenSupplierLots are server owned
 import { S3Client, ListBucketsCommand, CreateBucketCommand, PutObjectCommand } from '@aws-sdk/client-s3';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -1637,6 +1640,7 @@ const persistenceHealth = () => {
 
 // opts.force: restore / wipe routes; skips the shrink guard and the read-only refusal.
 const writeDb = (data, customPath = null, opts = {}) => {
+  if (data && Array.isArray(data.inventory)) data.inventory.forEach(r => syncLots(r)); // supplier lots follow the stock figures
   const targetPath = customPath || DB_PATH;
   if (cnpTx && cnpTx.path === targetPath) { cnpTx.db = data; return true; } // R47: kept in the open CnP transaction
   const isLive = targetPath === DB_PATH;
@@ -4699,6 +4703,7 @@ const reconcileInventory = (oldOrder, newOrder, db) => {
         if (!invItem) return;
         const st = Number(invItem.quantityInStock) || 0, rs = Number(invItem.quantityReserved) || 0;
         invItem.quantityReserved = Number((d > 0 ? Math.max(rs, Math.min(st, rs + d)) : Math.max(0, rs + d)).toFixed(3));
+        syncLots(invItem);
         tookBack = true;
     });
     // Apply updates to db.inventory
@@ -4710,6 +4715,7 @@ const reconcileInventory = (oldOrder, newOrder, db) => {
                 // ERP-CONSUME-NORESERVE (coder consume): an odd stored reservation (text, object) is read as a number, so a text "6" is not
                 // joined as text ("6"+2 = "62") and an object does not become NaN (stored as null); a number reads exactly as before
                 invItem.quantityReserved = Math.max(0, (Number(invItem.quantityReserved) || 0) + delta);
+                syncLots(invItem);
                 console.log(`[Inventory] Reconciled ${invItem.sku}: Delta ${delta}, New Reserved: ${invItem.quantityReserved}`);
             }
         });
@@ -4748,7 +4754,7 @@ const handleStockReceipts = (oldOrder, newOrder, db) => {
                     comp.stockBooked = Number(comp.quantity) || 0;
                     const cost = Number(comp.unitCost) || 0;
 
-                    invItem.quantityInStock = (Number(invItem.quantityInStock) || 0) + qty;
+                    receiveLot(invItem, item.productionType === 'OUTSOURCING' ? null : supplierRef(db.suppliers, comp.supplierId), qty);
                     invItem.lastCost = cost; // Update valuation
 
                     console.log(`[Stock Replenishment] Added ${qty} to ${invItem.sku}. New Stock: ${invItem.quantityInStock}. Cost updated to ${cost}.`);
@@ -5744,11 +5750,9 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
                         const invItem = db.inventory.find(inv => inv.id === comp.inventoryItemId);
                         if (invItem) {
                             const consumedQty = Math.max(0, (comp.quantity || 0) - (comp.consumedQty || 0));
-                            const currentStock = invItem.quantityInStock !== undefined ? invItem.quantityInStock : (invItem.quantity || 0);
 
-                            invItem.quantityInStock = Math.max(0, currentStock - consumedQty);
+                            takeForPart(invItem, comp, consumedQty);
                             // quantityReserved will be handled by reconcileInventory side-effect
-                            if (invItem.quantity !== undefined) delete invItem.quantity;
                             comp.consumedQty = comp.quantity || 0;
                             
                             comp.source = 'CONSUMED';
@@ -7036,6 +7040,7 @@ const getCollection = (col) => (req, res) => {
     if (col === 'inventory') {
         // R30 ruling 19:06: incoming = ordered from a supplier (PO issued) and not yet received, per warehouse item
         const incMap = new Map();
+        const incParts = new Map(); // one entry per part that makes up quantityIncoming
         (db.orders || []).forEach(o => {
             if (isStockOrder(o) && false) return;
             if ([OrderStatus.REJECTED, OrderStatus.FULFILLED].includes(o.status)) return;
@@ -7047,10 +7052,13 @@ const getCollection = (col) => (req, res) => {
                     if (left <= 0) return;
                     const key = String(c.description || '').trim().toLowerCase();
                     incMap.set(key, (incMap.get(key) || 0) + left);
+                    const from = supplierRef(db.suppliers, c.supplierId);
+                    if (!incParts.has(key)) incParts.set(key, []);
+                    incParts.get(key).push({ orderId: o.id, poNumber: c.poNumber || '', quantity: left, supplierId: from ? from.id : null, supplierName: from ? from.name : '' });
                 });
             });
         });
-        return res.json((db[col] || []).map(i => ({ ...i, quantityIncoming: incMap.get(String(i.description || '').trim().toLowerCase()) || 0 })));
+        return res.json((db[col] || []).map(i => { const key = String(i.description || '').trim().toLowerCase(); return { ...i, quantityIncoming: incMap.get(key) || 0, incomingEntries: incParts.get(key) || [] }; }));
     }
 
     if (col === 'customers') {
@@ -7383,7 +7391,7 @@ function keepEntryOnStockOrder(so, holder, e, qty, user) {
     const ref = holder.internalOrderNumber || holder.customerReferenceNumber || holder.id;
     const soGone = so.status === OrderStatus.REJECTED || so.status === 'REJECTED';
     const rec = { ...e };
-    ['allocatedFromStockOrderId', 'allocatedFromStockItemId', 'allocatedFromStockCompId', ALLOC_MARK_F, 'inventoryItemId', 'viaWarehouse', 'consumedQty', 'releasedToStockQty', 'allocatedQty', 'poReleasedQty', 'reservedQty', 'cancellationReason', 'revertedPoNumber', 'revertReason', 'keptOnPoRevert'].forEach(f => { delete rec[f]; });
+    ['allocatedFromStockOrderId', 'allocatedFromStockItemId', 'allocatedFromStockCompId', ALLOC_MARK_F, 'inventoryItemId', 'viaWarehouse', 'consumedQty', 'releasedToStockQty', 'allocatedQty', 'poReleasedQty', 'reservedQty', 'cancellationReason', 'revertedPoNumber', 'revertReason', 'keptOnPoRevert', 'takenSupplierLots'].forEach(f => { delete rec[f]; });
     Object.assign(rec, {
         id: `${e.id}__kept_so`, source: 'PROCUREMENT', quantity: qty, receivedQty: qty, status: 'IN_STOCK', statusUpdatedAt: now,
         keptOnOrderCancel: true, lastAction: 'KEPT_ON_STOCK_ORDER_CANCEL', lastActionComment: `Delivered on Order ${ref} (allocated in transit); that order no longer holds it and ${soGone ? 'this stock order was cancelled' : 'the stock part it came from is not on a PO now'}`,
@@ -7922,6 +7930,18 @@ const addToCollection = (col) => (req, res) => {
     let newItem = { id: `${col}_${Date.now()}`, ...req.body };
     if (col === 'orders') delete newItem.recordRev; // computed when sent, never stored
     if (col === 'orders') keepOwnFields(null, newItem);
+    if (col === 'orders') { dropClientLots(newItem); keepStoredLots([], newItem.items); } // supplier lots are server-owned
+    if (col === 'inventory') { // stock comes from a known supplier; the lot fields are written by the server only
+        const units = Number(newItem.quantityInStock !== undefined ? newItem.quantityInStock : newItem.quantity) || 0;
+        const supplierId = newItem.supplierId;
+        delete newItem.supplierId; delete newItem.supplierName; delete newItem.supplierLots;
+        if (units > 0) {
+            const refusal = supplierRefusal(db.suppliers, supplierId);
+            if (refusal) return res.status(400).json(refusal);
+            newItem.quantityInStock = 0;
+            receiveLot(newItem, supplierRef(db.suppliers, supplierId), units);
+        }
+    }
     if (col === 'orders') delete newItem.keptSupplierPos; // v1.0001218: server-owned (reopen of a cancelled order)
     if (col === 'orders') delete newItem.movedLeftoverShared; // v1.0001223: server-owned share-model marker (validator 17 G3d)
     if (col === 'orders') { delete newItem.surplusAtSpread; delete newItem.surplusAtSpreadLE; } // v1.0001225: server-owned (validator 19 G3f)
@@ -8382,6 +8402,18 @@ const updateInCollection = (col) => (req, res) => {
     if (col === 'orders') { if (oldItem[ALLOC_USED_KEPT_F] !== undefined) updated[ALLOC_USED_KEPT_F] = JSON.parse(JSON.stringify(oldItem[ALLOC_USED_KEPT_F])); else delete updated[ALLOC_USED_KEPT_F]; } // v1.0001336 (ERP-1336-C1)
     if (col === 'orders') { if (oldItem[ALLOC_HELD_CANCEL_F] !== undefined) updated[ALLOC_HELD_CANCEL_F] = JSON.parse(JSON.stringify(oldItem[ALLOC_HELD_CANCEL_F])); else delete updated[ALLOC_HELD_CANCEL_F]; } // v1.0001341 round 2 (ERP-1341-F2)
     if (col === 'orders') { if (oldItem[ALLOC_LEFT_F] !== undefined) updated[ALLOC_LEFT_F] = JSON.parse(JSON.stringify(oldItem[ALLOC_LEFT_F])); else delete updated[ALLOC_LEFT_F]; } // v1.0001344 (F4)
+    if (col === 'orders') ['takenSupplierLots', 'supplierLots'].forEach(k => { if (oldItem[k] !== undefined) updated[k] = JSON.parse(JSON.stringify(oldItem[k])); else delete updated[k]; }); // server-owned
+    if (col === 'inventory') {
+        ['supplierLots', 'supplierId', 'supplierName'].forEach(k => { if (oldItem[k] !== undefined) updated[k] = JSON.parse(JSON.stringify(oldItem[k])); else delete updated[k]; }); // server-owned
+        const figure = (r) => Number(r.quantityInStock !== undefined ? r.quantityInStock : r.quantity) || 0;
+        const was = figure(oldItem), added = Math.round((figure(updated) - was) * 1000) / 1000;
+        if (added > 0) { // a raise comes from a known supplier and goes into that supplier's lot
+            const refusal = supplierRefusal(db.suppliers, req.body.supplierId);
+            if (refusal) return res.status(400).json(refusal);
+            updated.quantityInStock = was;
+            receiveLot(updated, supplierRef(db.suppliers, req.body.supplierId), added);
+        }
+    }
     if (col === 'orders' && req.body.orderDate !== undefined && req.body.orderDate !== null && req.body.orderDate !== '' && isNaN(new Date(req.body.orderDate).getTime())) {
         return res.status(400).json({ error: 'Invalid orderDate.' });
     }
@@ -8780,6 +8812,8 @@ const updateInCollection = (col) => (req, res) => {
                     ...((!Array.isArray(it.logs) && oldIt && oldIt.id === it.id && Array.isArray(oldIt.logs)) ? { logs: oldIt.logs } : {})
                 };
             });
+            // supplier lot records are server-owned: the stored ones go back before the processing, which may write new ones
+            keepStoredLots(oldItem.items, updated.items);
         }
         // R34 round 10 (validator 9, defect 3): the lines of a call-off of a CLOSED blanket contract are the called-off value the close
         // settled (paid - called-off gross went to the customer general wallet; the call-off is a realized sale): their quantities,
@@ -10129,6 +10163,7 @@ app.post('/api/v1/orders/:id/items', (req, res) => {
     // v1.0001338 (ERP-1338-MINOR (e)): the new line may not carry a copy of an own-stock part already on the order (same id)
     { const os = ownStockDupPartRefusal(order, [...(order.items || []), newItem], order.internalOrderNumber || order.id); if (os) return res.status(400).json(os); }
 
+    keepStoredLots([], [newItem]); // supplier lot records are server-owned: a new line gets none from the client
     exemptFlagsKeepStored([], [newItem]); // Round 1324 (ERP-IDLESS-PO-PART): a new line's parts get no client exemption field
     const poDroppedA = poFieldsKeepStored([], [newItem]); // Round 1325 round 3 (validator 2 must-fix, money): nor a client PO number / PO group (a copy with FAKE-H1)
     const rcvOutA = []; newPartsServerFields([], [newItem], { out: rcvOutA }); // Round 1326 (ERP-PART-RECEIVED-CLIENT (1)): nor a client received quantity / status
@@ -10205,6 +10240,9 @@ app.put('/api/v1/orders/:id/items/:itemId', (req, res) => {
     // splitFromExtensionPo); the parts sent keep theirs as stored, a new part gets none
     let poDroppedL = 0; const rcvOutL = []; // Round 1326 (ERP-PART-RECEIVED-CLIENT (3)): counts for the order log line
     if (req.body && typeof req.body === 'object') {
+        // supplier lot records are server-owned: the line keeps its stored ones (the merge below), the sent parts get theirs back
+        dropClientLots(req.body);
+        if (Array.isArray(req.body.components)) keepStoredLots([oldItem], [{ id: oldItem.id, components: req.body.components }]);
         if (Array.isArray(req.body.components)) exemptFlagsKeepStored([oldItem], [{ id: oldItem.id, components: req.body.components }]);
         if (Array.isArray(req.body.components)) poDroppedL = poFieldsKeepStored([oldItem], [{ id: oldItem.id, components: req.body.components }]); // Round 1325 round 3 (money)
         if (Array.isArray(req.body.components)) newPartsServerFields([oldItem], [{ id: oldItem.id, components: req.body.components }], { out: rcvOutL }); // Round 1326 (ERP-PART-RECEIVED-CLIENT (1))
@@ -10479,23 +10517,31 @@ app.post('/api/v1/inventory/adjust', (req, res) => {
     const db = getDb(req);
     { const iw = inventoryWriteRefusal(req, db); if (iw) return res.status(403).json(iw); } // ERP-INV-WRITE-NOROLEGATE
     const user = req.headers['x-user'] || 'System';
-    const { id, sku, delta, reason } = req.body;
+    const { id, sku, delta, reason, supplierId } = req.body;
     const numDelta = Number(delta);
     if (!Number.isFinite(numDelta) || numDelta === 0) {
-        return res.status(400).json({ error: "Non-zero numeric delta is required" });
+        return res.status(400).json({ error: "Non-zero numeric delta is required", errorAr: 'مرفوض: يجب إدخال فرق كمية رقمي غير صفري؛ لم يتغير شيء.' });
     }
 
     db.inventory = db.inventory || [];
-    const item = db.inventory.find(it => (id && it.id === id) || (sku && String(it.sku || '').trim().toLowerCase() === String(sku).trim().toLowerCase()));
-    if (!item) return res.status(404).json({ error: "Inventory item not found" });
+    const item = db.inventory.find(it => it && ((id && it.id === id) || (sku && String(it.sku || '').trim().toLowerCase() === String(sku).trim().toLowerCase())));
+    if (!item) return res.status(404).json({ error: "Inventory item not found", errorAr: 'مرفوض: صنف المخزون غير موجود؛ لم يتغير شيء.' });
+    if (numDelta > 0) { const refusal = supplierRefusal(db.suppliers, supplierId); if (refusal) return res.status(400).json(refusal); }
 
     // TR11: the stock level lives in quantityInStock (quantity is the legacy field); adjusting only the legacy field changed nothing.
     const oldQty = Number(item.quantityInStock !== undefined ? item.quantityInStock : item.quantity) || 0;
-    const newQty = Math.max(0, oldQty + numDelta);
+    // a figure already below zero is never raised by taking units out
+    const lowered = oldQty < 0 ? oldQty : Math.max(0, Math.round((oldQty + numDelta) * 1000) / 1000);
     // CX03: an adjustment may not take the stock below the quantity already reserved for orders.
-    if (numDelta < 0 && newQty < (Number(item.quantityReserved) || 0)) return res.status(400).json({ error: `Rejected: adjustment would leave ${newQty} on hand, below the ${Number(item.quantityReserved) || 0} reserved for orders` });
-    item.quantityInStock = newQty;
-    if (item.quantity !== undefined) delete item.quantity;
+    const reserved = Number(item.quantityReserved) || 0;
+    if (numDelta < 0 && Math.max(0, lowered) < reserved) return res.status(400).json({ error: `Rejected: adjustment would leave ${Math.max(0, lowered)} on hand, below the ${reserved} reserved for orders`, errorAr: `مرفوض: سيترك التعديل ${Math.max(0, lowered)} في المخزون، أقل من ${reserved} المحجوزة للطلبات؛ لم يتغير شيء.` });
+    if (numDelta > 0) {
+        receiveLot(item, supplierRef(db.suppliers, supplierId), numDelta);
+    } else {
+        try { takeLots(item, -numDelta, supplierId === '' ? undefined : supplierId); } // null names the unrecorded lot
+        catch (e) { return res.status(400).json({ error: e.message, errorAr: e.errorAr || 'مرفوض: لا تكفي كمية هذا المورد؛ لم يتغير شيء.' }); }
+    }
+    const newQty = Number(item.quantityInStock !== undefined ? item.quantityInStock : item.quantity) || 0;
     item.logs = item.logs || [];
     item.logs.push(createAuditLog(`Stock level adjusted from ${oldQty} to ${newQty} (delta: ${numDelta > 0 ? '+' : ''}${numDelta}). Reason: ${reason || 'Manual API adjustment'}`, undefined, user));
 
@@ -11250,11 +11296,13 @@ const inventoryWriteRefusal = (req, db) => {
     };
 };
 const r50Refuse =(res, status, en, ar) => res.status(status).json({ error: en, errorAr: ar || en });
+const r50FieldAr = { 'part number': 'رقم الصنف', 'part description': 'وصف الصنف', unit: 'الوحدة', cost: 'التكلفة', price: 'السعر', quantity: 'الكمية' };
+const r50Bad = (name, en, ar) => ({ error: `Refused: the ${name} ${en}; nothing was changed.`, errorAr: `مرفوض: الحقل «${r50FieldAr[name] || name}» ${ar}؛ لم يتغير شيء.` });
 const r50Text = (v, name, max, required) => {
-    if (v === undefined || v === null || (typeof v === 'string' && v.trim() === '')) return required ? { error: `Refused: the ${name} is required; nothing was changed.` } : { v: undefined };
-    if (typeof v !== 'string' && !(typeof v === 'number' && Number.isFinite(v))) return { error: `Refused: the ${name} must be text; nothing was changed.` };
+    if (v === undefined || v === null || (typeof v === 'string' && v.trim() === '')) return required ? r50Bad(name, 'is required', 'مطلوب') : { v: undefined };
+    if (typeof v !== 'string' && !(typeof v === 'number' && Number.isFinite(v))) return r50Bad(name, 'must be text', 'يجب أن يكون نصا');
     const s = String(v).trim();
-    if (s.length > max) return { error: `Refused: the ${name} is longer than ${max} characters; nothing was changed.` };
+    if (s.length > max) return r50Bad(name, `is longer than ${max} characters`, `أطول من ${max} حرفا`);
     return { v: s };
 };
 // a JSON number or a plain decimal text; money: >= 0, at most 2 decimals; quantity: whole units (ruling: no fractional receipts), > 0
@@ -11262,15 +11310,15 @@ const r50Num = (v, name, qty) => {
     let n;
     if (typeof v === 'number') n = v;
     else if (typeof v === 'string' && /^\s*\d+(\.\d+)?\s*$/.test(v)) n = Number(v);
-    else return { error: `Refused: the ${name} must be a number; nothing was changed.` };
-    if (!Number.isFinite(n) || n < 0) return { error: `Refused: the ${name} must be zero or more; nothing was changed.` };
+    else return r50Bad(name, 'must be a number', 'يجب أن يكون رقما');
+    if (!Number.isFinite(n) || n < 0) return r50Bad(name, 'must be zero or more', 'يجب أن يكون صفرا أو أكثر');
     if (qty) {
-        if (n <= 0) return { error: `Refused: the ${name} must be more than zero; nothing was changed.` };
-        if (!Number.isInteger(n)) return { error: `Refused: the ${name} must be a whole number of units; nothing was changed.` };
-        if (n > 1e9) return { error: `Refused: the ${name} is too large; nothing was changed.` };
+        if (n <= 0) return r50Bad(name, 'must be more than zero', 'يجب أن يكون أكبر من صفر');
+        if (!Number.isInteger(n)) return r50Bad(name, 'must be a whole number of units', 'يجب أن يكون عددا صحيحا من الوحدات');
+        if (n > 1e9) return r50Bad(name, 'is too large', 'أكبر من الحد المسموح');
     } else {
-        if (Math.abs(n * 100 - Math.round(n * 100)) > 1e-6) return { error: `Refused: the ${name} has more than 2 decimals; nothing was changed.` };
-        if (n > 1e12) return { error: `Refused: the ${name} is too large; nothing was changed.` };
+        if (Math.abs(n * 100 - Math.round(n * 100)) > 1e-6) return r50Bad(name, 'has more than 2 decimals', 'فيه أكثر من منزلتين عشريتين');
+        if (n > 1e12) return r50Bad(name, 'is too large', 'أكبر من الحد المسموح');
         n = Math.round(n * 100) / 100;
     }
     return { n };
@@ -11288,7 +11336,7 @@ const r50InUse = (db, item) => {
 };
 const r50View = (db, item, lot) => {
     const why = r50InUse(db, item);
-    return { ...lot, opening: true, inventoryItemId: item.id, sku: item.sku, onHand: r50OnHand(item), reserved: Number(item.quantityReserved) || 0, itemCost: Number(item.lastCost) || 0, itemPrice: item.sellingPrice !== undefined ? Number(item.sellingPrice) || 0 : null, locked: Boolean(why), lockReason: why || undefined };
+    return { ...lot, supplierId: lot.supplierId || '', supplierName: lot.supplierName || '', opening: true, inventoryItemId: item.id, sku: item.sku, onHand: r50OnHand(item), reserved: Number(item.quantityReserved) || 0, itemCost: Number(item.lastCost) || 0, itemPrice: item.sellingPrice !== undefined ? Number(item.sellingPrice) || 0 : null, locked: Boolean(why), lockReason: why || undefined };
 };
 const r50Find = (db, lineId) => {
     for (const item of (db.inventory || [])) {
@@ -11321,17 +11369,21 @@ app.post('/api/v1/inventory/opening-balance', (req, res) => {
     const db = getDb(req);
     if (!r50WriteGate(req, res, db)) return;
     const b = (req.body && typeof req.body === 'object' && !Array.isArray(req.body)) ? req.body : null;
-    if (!b) return r50Refuse(res, 400, 'Refused: send the part number, description, cost, price and quantity; nothing was changed.');
-    const pn = r50Text(b.partNumber, 'part number', 100, true); if (pn.error) return r50Refuse(res, 400, pn.error);
-    const ds = r50Text(b.description, 'part description', 300, true); if (ds.error) return r50Refuse(res, 400, ds.error);
-    const un = r50Text(b.unit, 'unit', 20, false); if (un.error) return r50Refuse(res, 400, un.error);
-    const co = r50Num(b.cost, 'cost', false); if (co.error) return r50Refuse(res, 400, co.error);
-    const pr = r50Num(b.price, 'price', false); if (pr.error) return r50Refuse(res, 400, pr.error);
-    const qt = r50Num(b.quantity, 'quantity', true); if (qt.error) return r50Refuse(res, 400, qt.error);
+    if (!b) return r50Refuse(res, 400, 'Refused: send the part number, description, cost, price and quantity; nothing was changed.', 'مرفوض: أرسل رقم الصنف والوصف والتكلفة والسعر والكمية؛ لم يتغير شيء.');
+    const pn = r50Text(b.partNumber, 'part number', 100, true); if (pn.error) return r50Refuse(res, 400, pn.error, pn.errorAr);
+    const ds = r50Text(b.description, 'part description', 300, true); if (ds.error) return r50Refuse(res, 400, ds.error, ds.errorAr);
+    const un = r50Text(b.unit, 'unit', 20, false); if (un.error) return r50Refuse(res, 400, un.error, un.errorAr);
+    const co = r50Num(b.cost, 'cost', false); if (co.error) return r50Refuse(res, 400, co.error, co.errorAr);
+    const pr = r50Num(b.price, 'price', false); if (pr.error) return r50Refuse(res, 400, pr.error, pr.errorAr);
+    const qt = r50Num(b.quantity, 'quantity', true); if (qt.error) return r50Refuse(res, 400, qt.error, qt.errorAr);
+    const noSupplier = supplierRefusal(db.suppliers, b.supplierId);
+    if (noSupplier) return res.status(400).json(noSupplier);
+    const supplier = supplierRef(db.suppliers, b.supplierId);
     db.inventory = Array.isArray(db.inventory) ? db.inventory : [];
     const key = pn.v.toLowerCase();
     let item = db.inventory.find(i => i && String(i.sku ?? '').trim().toLowerCase() === key);
-    if (item && Array.isArray(item.openingLots) && item.openingLots.length) return r50Refuse(res, 409, `Refused: part ${pn.v} already has an opening line; edit that line instead; nothing was changed.`, `مرفوض: للصنف ${pn.v} سطر رصيد افتتاحي بالفعل؛ عدّل ذلك السطر؛ لم يتغير شيء.`);
+    const others = item && Array.isArray(item.openingLots) ? item.openingLots.filter(Boolean) : [];
+    if (others.some(l => String(l.supplierId || '') === String(supplier.id))) return r50Refuse(res, 409, `Refused: part ${pn.v} already has an opening line for this supplier; edit that line instead; nothing was changed.`, `مرفوض: للصنف ${pn.v} سطر رصيد افتتاحي لهذا المورد بالفعل؛ عدّل ذلك السطر؛ لم يتغير شيء.`);
     const user = String(req.headers['x-user'] || 'System');
     const now = new Date().toISOString();
     let lotId = `obl_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
@@ -11342,23 +11394,23 @@ app.post('/api/v1/inventory/opening-balance', (req, res) => {
     if (created) {
         let id = `inventory_${Date.now()}`; let k = 0; const base = id;
         while (db.inventory.some(x => x && x.id === id)) id = `${base}_${++k}`;
-        item = { id, sku: pn.v, description: ds.v, category: 'Mechanical', quantityInStock: qt.n, quantityReserved: 0, unit: un.v || 'pcs', lastCost: co.n, sellingPrice: pr.n, logs: [createAuditLog('Entity registered (inventory opening balance)', undefined, user)] };
+        item = { id, sku: pn.v, description: ds.v, category: 'Mechanical', quantityInStock: 0, quantityReserved: 0, unit: un.v || 'pcs', lastCost: co.n, sellingPrice: pr.n, logs: [createAuditLog('Entity registered (inventory opening balance)', undefined, user)] };
         db.inventory.push(item);
     } else {
         before = r50OnHand(item);
-        item.quantityInStock = before + qt.n;
-        if (item.quantity !== undefined) delete item.quantity;
         if (!(Number(item.lastCost) > 0)) { item.lastCost = co.n; notes.push(`cost set to ${co.n} (the part had no cost)`); }
         else if (Number(item.lastCost) !== co.n) notes.push(`the part keeps its cost ${Number(item.lastCost)}; the opening cost ${co.n} is kept on the opening line`);
         if (!(Number(item.sellingPrice) > 0)) { item.sellingPrice = pr.n; notes.push(`price set to ${pr.n}`); }
         else if (Number(item.sellingPrice) !== pr.n) notes.push(`the part keeps its price ${Number(item.sellingPrice)}; the opening price ${pr.n} is kept on the opening line`);
         if (!Array.isArray(item.logs)) item.logs = [];
     }
-    const lot = { id: lotId, partNumber: pn.v, description: ds.v, cost: co.n, price: pr.n, quantity: qt.n, unit: un.v || item.unit || 'pcs', user, date: now, createdPart: created };
-    item.openingLots = [lot];
-    item.openingBaseline = r50OnHand(item);
-    item.logs.push(createAuditLog(`Inventory opening balance: +${qt.n} ${lot.unit} of ${pn.v} at cost ${co.n}, price ${pr.n} (on hand ${before} -> ${r50OnHand(item)})${notes.length ? '; ' + notes.join('; ') : ''}`, 'OPENING_STOCK', user));
-    if (!writeDb(db, getDbPath(req))) return res.status(503).json({ error: 'Refused: the database is read-only, nothing was saved' });
+    receiveLot(item, supplier, qt.n); // starts from the stored figure, also below zero
+    const lot = { id: lotId, supplierId: supplier.id, supplierName: supplier.name, partNumber: pn.v, description: ds.v, cost: co.n, price: pr.n, quantity: qt.n, unit: un.v || item.unit || 'pcs', user, date: now, createdPart: created };
+    const base = Number(item.openingBaseline);
+    item.openingBaseline = others.length && Number.isFinite(base) ? base + qt.n : r50OnHand(item);
+    item.openingLots = [...others, lot];
+    item.logs.push(createAuditLog(`Inventory opening balance: +${qt.n} ${lot.unit} of ${pn.v} from ${supplier.name} at cost ${co.n}, price ${pr.n} (on hand ${before} -> ${r50OnHand(item)})${notes.length ? '; ' + notes.join('; ') : ''}`, 'OPENING_STOCK', user));
+    if (!writeDb(db, getDbPath(req))) return res.status(503).json({ error: 'Refused: the database is read-only, nothing was saved', errorAr: 'مرفوض: قاعدة البيانات للقراءة فقط، لم يُحفظ شيء.' });
     console.log(`[R50] opening line ${lotId} ${pn.v} +${qt.n} by ${user}`);
     res.status(201).json({ ok: true, createdPart: created, notes, line: r50View(db, item, lot), item });
 });
@@ -11366,55 +11418,77 @@ app.put('/api/v1/inventory/opening-balance/:lineId', (req, res) => {
     const db = getDb(req);
     if (!r50WriteGate(req, res, db)) return;
     const f = r50Find(db, String(req.params.lineId || ''));
-    if (!f) return r50Refuse(res, 404, 'Refused: opening line not found; nothing was changed.');
+    if (!f) return r50Refuse(res, 404, 'Refused: opening line not found; nothing was changed.', 'مرفوض: سطر الرصيد الافتتاحي غير موجود؛ لم يتغير شيء.');
     const { item, lot } = f;
     const b = (req.body && typeof req.body === 'object' && !Array.isArray(req.body)) ? req.body : {};
-    if (b.partNumber !== undefined && String(b.partNumber).trim().toLowerCase() !== String(lot.partNumber).trim().toLowerCase()) return r50Refuse(res, 400, 'Refused: the part number of an opening line is not changed; remove the line and add the right part; nothing was changed.');
+    if (b.partNumber !== undefined && String(b.partNumber).trim().toLowerCase() !== String(lot.partNumber).trim().toLowerCase()) return r50Refuse(res, 400, 'Refused: the part number of an opening line is not changed; remove the line and add the right part; nothing was changed.', 'مرفوض: لا يتغير رقم الصنف في سطر الرصيد الافتتاحي؛ احذف السطر وأضف الصنف الصحيح؛ لم يتغير شيء.');
     const why = r50InUse(db, item);
     if (why) return r50Refuse(res, 409, `Refused: the opening line of ${lot.partNumber} can no longer be changed: ${why}; nothing was changed.`, `مرفوض: لا يمكن تعديل سطر الرصيد الافتتاحي للصنف ${lot.partNumber} بعد استخدام مخزونه؛ لم يتغير شيء.`);
     const next = { description: lot.description, cost: lot.cost, price: lot.price, quantity: lot.quantity };
     let any = false;
-    if (b.description !== undefined) { const d = r50Text(b.description, 'part description', 300, true); if (d.error) return r50Refuse(res, 400, d.error); next.description = d.v; any = true; }
-    if (b.cost !== undefined) { const c = r50Num(b.cost, 'cost', false); if (c.error) return r50Refuse(res, 400, c.error); next.cost = c.n; any = true; }
-    if (b.price !== undefined) { const p = r50Num(b.price, 'price', false); if (p.error) return r50Refuse(res, 400, p.error); next.price = p.n; any = true; }
-    if (b.quantity !== undefined) { const q = r50Num(b.quantity, 'quantity', true); if (q.error) return r50Refuse(res, 400, q.error); next.quantity = q.n; any = true; }
-    if (!any) return r50Refuse(res, 400, 'Refused: nothing to change (description, cost, price or quantity); nothing was changed.');
+    if (b.description !== undefined) { const d = r50Text(b.description, 'part description', 300, true); if (d.error) return r50Refuse(res, 400, d.error, d.errorAr); next.description = d.v; any = true; }
+    if (b.cost !== undefined) { const c = r50Num(b.cost, 'cost', false); if (c.error) return r50Refuse(res, 400, c.error, c.errorAr); next.cost = c.n; any = true; }
+    if (b.price !== undefined) { const p = r50Num(b.price, 'price', false); if (p.error) return r50Refuse(res, 400, p.error, p.errorAr); next.price = p.n; any = true; }
+    if (b.quantity !== undefined) { const q = r50Num(b.quantity, 'quantity', true); if (q.error) return r50Refuse(res, 400, q.error, q.errorAr); next.quantity = q.n; any = true; }
+    let moveTo = null; // the new supplier, only when the request names another one than the line has
+    if (b.supplierId !== undefined) {
+        any = true;
+        if (String(b.supplierId ?? '') !== String(lot.supplierId || '')) {
+            const refusal = supplierRefusal(db.suppliers, b.supplierId);
+            if (refusal) return res.status(400).json(refusal);
+            moveTo = supplierRef(db.suppliers, b.supplierId);
+            if (item.openingLots.some(l => l && l !== lot && String(l.supplierId || '') === String(moveTo.id))) return r50Refuse(res, 409, `Refused: part ${lot.partNumber} already has an opening line for this supplier; nothing was changed.`, `مرفوض: للصنف ${lot.partNumber} سطر رصيد افتتاحي لهذا المورد بالفعل؛ لم يتغير شيء.`);
+        }
+    }
+    if (!any) return r50Refuse(res, 400, 'Refused: nothing to change (description, cost, price, quantity or supplier); nothing was changed.', 'مرفوض: لا يوجد ما يتغير (الوصف أو التكلفة أو السعر أو الكمية أو المورد)؛ لم يتغير شيء.');
     const before = r50OnHand(item);
-    const after = before + (next.quantity - lot.quantity);
-    if (after < 0) return r50Refuse(res, 409, `Refused: on hand would go below zero (${after}); nothing was changed.`);
+    const diff = next.quantity - lot.quantity;
+    if (diff > 0 && !moveTo && !lot.supplierId) return r50Refuse(res, 400, 'Refused: choose the supplier (supplierId) to raise the quantity of this line; nothing was changed.', 'مرفوض: اختر المورد لزيادة كمية هذا السطر؛ لم يتغير شيء.');
+    if (diff < 0 && before + diff < 0) return r50Refuse(res, 409, `Refused: on hand would go below zero (${before + diff}); nothing was changed.`, `مرفوض: سيصبح المخزون أقل من صفر (${before + diff})؛ لم يتغير شيء.`);
+    const fromId = lot.supplierId || null;
+    const leaving = moveTo ? Number(lot.quantity) || 0 : Math.max(0, -diff); // units that leave the line's supplier's lot
+    if (leaving > 0 && lotQuantity(item, fromId) < leaving) return r50Refuse(res, 409, `Refused: the supplier's lot of ${lot.partNumber} no longer holds ${leaving} units; nothing was changed.`, `مرفوض: لم تعد كمية هذا المورد من الصنف ${lot.partNumber} تحتوي على ${leaving} وحدة؛ لم يتغير شيء.`);
     const user = String(req.headers['x-user'] || 'System');
     const old = { description: lot.description, cost: lot.cost, price: lot.price, quantity: lot.quantity };
-    item.quantityInStock = after;
-    if (item.quantity !== undefined) delete item.quantity;
+    const keeper = moveTo || (lot.supplierId ? supplierRef(db.suppliers, lot.supplierId) || { id: lot.supplierId, name: lot.supplierName } : null);
+    if (leaving > 0) takeLots(item, leaving, fromId);
+    const arriving = moveTo ? next.quantity : Math.max(0, diff);
+    if (arriving > 0) receiveLot(item, keeper, arriving);
+    if (moveTo) { old.supplierName = lot.supplierName || ''; next.supplierName = moveTo.name; next.supplierId = moveTo.id; }
+    const after = r50OnHand(item);
     // a part the opening created follows its line; a part that existed before keeps its own description / cost / price
     if (lot.createdPart) { item.description = next.description; item.lastCost = next.cost; item.sellingPrice = next.price; }
     Object.assign(lot, next, { editedBy: user, editedAt: new Date().toISOString(), edits: (Number(lot.edits) || 0) + 1 });
-    item.openingBaseline = after;
+    const base = Number(item.openingBaseline);
+    item.openingBaseline = item.openingLots.filter(Boolean).length > 1 && Number.isFinite(base) ? base + diff : after;
     if (!Array.isArray(item.logs)) item.logs = [];
     item.logs.push(createAuditLog(`Inventory opening line of ${lot.partNumber} changed: ${Object.keys(old).filter(k => old[k] !== next[k]).map(k => `${k} ${old[k]} -> ${next[k]}`).join(', ') || 'no change'} (on hand ${before} -> ${after})`, 'OPENING_STOCK', user));
-    if (!writeDb(db, getDbPath(req))) return res.status(503).json({ error: 'Refused: the database is read-only, nothing was saved' });
+    if (!writeDb(db, getDbPath(req))) return res.status(503).json({ error: 'Refused: the database is read-only, nothing was saved', errorAr: 'مرفوض: قاعدة البيانات للقراءة فقط، لم يُحفظ شيء.' });
     res.json({ ok: true, line: r50View(db, item, lot), item });
 });
 app.delete('/api/v1/inventory/opening-balance/:lineId', (req, res) => {
     const db = getDb(req);
     if (!r50WriteGate(req, res, db)) return;
     const f = r50Find(db, String(req.params.lineId || ''));
-    if (!f) return r50Refuse(res, 404, 'Refused: opening line not found; nothing was changed.');
+    if (!f) return r50Refuse(res, 404, 'Refused: opening line not found; nothing was changed.', 'مرفوض: سطر الرصيد الافتتاحي غير موجود؛ لم يتغير شيء.');
     const { item, lot } = f;
     const why = r50InUse(db, item);
     if (why) return r50Refuse(res, 409, `Refused: the opening line of ${lot.partNumber} can no longer be removed: ${why}; nothing was changed.`, `مرفوض: لا يمكن حذف سطر الرصيد الافتتاحي للصنف ${lot.partNumber} بعد استخدام مخزونه؛ لم يتغير شيء.`);
     const before = r50OnHand(item);
     const after = before - (Number(lot.quantity) || 0);
-    if (after < 0) return r50Refuse(res, 409, `Refused: on hand would go below zero (${after}); nothing was changed.`);
+    if (after < 0) return r50Refuse(res, 409, `Refused: on hand would go below zero (${after}); nothing was changed.`, `مرفوض: سيصبح المخزون أقل من صفر (${after})؛ لم يتغير شيء.`);
+    const fromId = lot.supplierId || null;
+    if (lotQuantity(item, fromId) < (Number(lot.quantity) || 0)) return r50Refuse(res, 409, `Refused: the supplier's lot of ${lot.partNumber} no longer holds ${lot.quantity} units; nothing was changed.`, `مرفوض: لم تعد كمية هذا المورد من الصنف ${lot.partNumber} تحتوي على ${lot.quantity} وحدة؛ لم يتغير شيء.`);
     const user = String(req.headers['x-user'] || 'System');
-    item.quantityInStock = after;
-    if (item.quantity !== undefined) delete item.quantity;
+    takeLots(item, Number(lot.quantity) || 0, fromId);
     item.openingLots = item.openingLots.filter(l => l && l.id !== lot.id);
-    delete item.openingBaseline;
+    const base = Number(item.openingBaseline);
+    if (item.openingLots.length && Number.isFinite(base)) item.openingBaseline = base - (Number(lot.quantity) || 0);
+    else delete item.openingBaseline;
     // the row stays (its log keeps the audit trail); a row the opening created keeps on hand 0
     if (!Array.isArray(item.logs)) item.logs = [];
     item.logs.push(createAuditLog(`Inventory opening line of ${lot.partNumber} removed: -${lot.quantity} (on hand ${before} -> ${after}); line was entered by ${lot.user} on ${lot.date}`, 'OPENING_STOCK', user));
-    if (!writeDb(db, getDbPath(req))) return res.status(503).json({ error: 'Refused: the database is read-only, nothing was saved' });
+    if (!writeDb(db, getDbPath(req))) return res.status(503).json({ error: 'Refused: the database is read-only, nothing was saved', errorAr: 'مرفوض: قاعدة البيانات للقراءة فقط، لم يُحفظ شيء.' });
     res.json({ ok: true, removed: lot.id, item });
 });
 // Opening entries are written only by the two-step flow above and never edited afterwards (audit trail).
@@ -13128,7 +13202,9 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
             }
             comp.inventoryItemId = invItem.id;
             const currentStock = invItem.quantityInStock !== undefined ? invItem.quantityInStock : (invItem.quantity || 0);
-            invItem.quantityInStock = currentStock + qtyToIncr;
+            invItem.quantityInStock = currentStock;
+            if (qtyToIncr > 0) receiveLot(invItem, supplierRef(db.suppliers, comp.supplierId), qtyToIncr);
+            else if (qtyToIncr < 0) removeReceived(invItem, comp.supplierId, -qtyToIncr);
             // R21 (C08): remember what was already booked to stock for this component, so handleStockReceipts
             // does not add the full quantity a second time when the component status becomes RECEIVED.
             comp.stockBooked = (Number(comp.stockBooked) || 0) + qtyToIncr;
@@ -13149,6 +13225,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
         } else if (action === 'RELEASE') {
             if (invItem && (invItem.quantityReserved || 0) > 0) {
                 invItem.quantityReserved = Math.max(0, (invItem.quantityReserved || 0) - (comp.quantity || 0));
+                syncLots(invItem);
                 invItem.lastUpdated = new Date().toISOString();
                 console.log(`[Inventory] Released Stock: ${invItem.description}. New Rsrv: ${invItem.quantityReserved}`);
             }
@@ -13184,7 +13261,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
 
                 let invItem = db.inventory.find(i => (i.sku && sku && i.sku.toLowerCase() === sku.toLowerCase()) || (i.description && desc && i.description.toLowerCase() === desc.toLowerCase()));
                 if (invItem) {
-                    invItem.quantityInStock = (Number(invItem.quantityInStock) || 0) + hubQty;
+                    receiveFromLine(invItem, db.suppliers, item.components, hubQty);
                     invItem.lastCost = cost || invItem.lastCost || 0;
                     invItem.lastUpdated = new Date().toISOString();
                     delete invItem.orderRef;
@@ -13194,7 +13271,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                         id: `inv_${Date.now()}_${Math.random().toString(36).substr(2, 5)}`,
                         sku: sku,
                         description: desc,
-                        quantityInStock: hubQty,
+                        quantityInStock: 0,
                         quantityReserved: 0,
                         category: 'Mechanical',
                         unit: unit,
@@ -13203,6 +13280,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                         lastUpdated: new Date().toISOString()
                     };
                     db.inventory.push(invItem);
+                    receiveFromLine(invItem, db.suppliers, item.components, hubQty);
                 }
 
                 if (!invItem.logs) invItem.logs = [];
@@ -13267,7 +13345,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                             id: `inv_${Date.now()}_${Math.random().toString(36).substr(2, 5)}`,
                             sku: comp.componentNumber || comp.supplierPartNumber || `SKU-${Date.now()}`,
                             description: comp.description,
-                            quantityInStock: receivedQty,
+                            quantityInStock: 0,
                             quantityReserved: 0,
                             category: 'Mechanical',
                             unit: comp.unit || 'pcs',
@@ -13276,6 +13354,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                             lastUpdated: new Date().toISOString()
                         };
                         db.inventory.push(invItem);
+                        giveBack(invItem, comp, receivedQty, receivedSupplier(db.suppliers, comp));
                     }
 
                     if (!invItem.logs) invItem.logs = [];
@@ -13930,16 +14009,11 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                             // production used, nothing for a cancelled order, which gave it back at the cancel). Before, it gave back its whole
                             // quantity: made-up ORD-E1 (3 of k6 from stock, 1 used, 2 reserved) released 3, taking 1 off another order's reservation.
                             { const resQ = hdRejected ? null : compReservedQty(order, comp);
-                              if (resQ > 0) invItem.quantityReserved = Math.max(0, Number(((Number(invItem.quantityReserved) || 0) - resQ).toFixed(3))); }
+                              if (resQ > 0) { invItem.quantityReserved = Math.max(0, Number(((Number(invItem.quantityReserved) || 0) - resQ).toFixed(3))); syncLots(invItem); } }
                             if (comp.source === 'STOCK' && ['RESERVED', 'AVAILABLE'].includes(comp.status)) {
                                 // released above
                             } else if (['RECEIVED', 'STOCKED', 'IN_STOCK', 'CONSUMED', 'Manufactured'].includes(comp.status) && !comp.allocatedFromStockOrderId) { // v1.0001345 (O2): see DELIVERED_BACK_F; round 2: no allocation entry (its used units stay used)
-                                if (comp.receivedQty && comp.receivedQty > 0) {
-                                    invItem.quantityInStock = Math.max(0, (invItem.quantityInStock || 0) - comp.receivedQty);
-                                }
-                                if (comp.consumedQty && comp.consumedQty > 0) {
-                                    invItem.quantityInStock = (invItem.quantityInStock || 0) + comp.consumedQty;
-                                }
+                                reversePart(invItem, comp);
                             }
                             invItem.lastUpdated = new Date().toISOString();
                         }
@@ -14555,6 +14629,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 // ERP-COMPKEEP gaps (G2): an added component always gets the server's own new id; an id in the request is not
                 // used (no screen sends one), so it can never take an id the line already holds.
                 newComp.id = acNewId;
+                dropClientLots(newComp); // supplier lot records are server-owned
                 // ERP-C8-NOTES N4: a new part taken from own stock (source STOCK / CONSUMED) is never stored in a PO / receipt status
                 // (ORDERED etc.): the same refusal as update-component, the line edit and the order save (400, nothing changed).
                 { const acSp = stockPartPoStatusRefusal({}, newComp); if (acSp) { const e = new Error(acSp.error); e.errorAr = acSp.errorAr; throw e; } }
@@ -14727,6 +14802,8 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 if (ucItemIdx === -1) throw new Error("Item not found");
                 const ucComp = order.items[ucItemIdx].components?.find(c => compHasId(c) && c.id === payload.compId); // ERP-COMPKEEP
                 if (!ucComp) throw new Error("Component not found");
+                dropClientLots(payload.updates); // supplier lot records are server-owned: the part keeps its stored ones
+                if (payload.updates) delete payload.updates.__proto__; // an own key of this name would set the part's prototype in Object.assign
                 // Round 1324 (ERP-IDLESS-PO-PART): the exemption fields are server-owned; an update keeps the part's stored values
                 if (payload.updates && typeof payload.updates === 'object') EXEMPT_FLAG_FIELDS.forEach(f => { delete payload.updates[f]; });
                 // Round 1325 round 3 (validator 2 must-fix, money): a stored part without a PO number gets none (nor a PO group) from the client;
@@ -15198,7 +15275,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     const nowKept = new Date().toISOString();
                     const nKept = (order.keptSupplierPos || []).filter(k => k && k.keptFromComponentId === comp.id).length + 1;
                     const keptRec = { ...comp };
-                    ['inventoryItemId', 'viaWarehouse', 'consumedQty', 'releasedToStockQty', 'allocatedQty', 'poReleasedQty', 'reservedQty', 'cancellationReason', 'revertedPoNumber', 'revertReason'].forEach(f => { delete keptRec[f]; });
+                    ['inventoryItemId', 'viaWarehouse', 'consumedQty', 'releasedToStockQty', 'allocatedQty', 'poReleasedQty', 'reservedQty', 'cancellationReason', 'revertedPoNumber', 'revertReason', 'takenSupplierLots'].forEach(f => { delete keptRec[f]; });
                     Object.assign(keptRec, {
                         id: `${comp.id}__kept_rv${nKept}`,
                         quantity: rvDelivered, receivedQty: rvDelivered, status: 'IN_STOCK', statusUpdatedAt: nowKept,
@@ -16400,9 +16477,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                         const wanted = Math.min(comp.quantity || 0, Number(((comp.quantity || 0) * Math.min(1, mItem.manufacturedQty / (effQ || 1))).toFixed(3)));
                         const delta = Number((wanted - (comp.consumedQty || 0)).toFixed(3));
                         if (delta > 0) {
-                            const cur = invItem.quantityInStock !== undefined ? invItem.quantityInStock : (invItem.quantity || 0);
-                            invItem.quantityInStock = Math.max(0, cur - delta);
-                            if (invItem.quantity !== undefined) delete invItem.quantity;
+                            takeForPart(invItem, comp, delta);
                             comp.consumedQty = (comp.consumedQty || 0) + delta;
                             if (comp.consumedQty >= (comp.quantity || 0) - 0.0005) comp.source = 'CONSUMED';
                         }
@@ -16475,8 +16550,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                         if (cfcConsumedQty > currentStock) {
                             throw new Error(`Insufficient stock for component ${cfcComp.description}. Available: ${currentStock}, Requested: ${cfcConsumedQty}`);
                         }
-                        cfcInvItem.quantityInStock = Math.max(0, currentStock - cfcConsumedQty);
-                        if (cfcInvItem.quantity !== undefined) delete cfcInvItem.quantity;
+                        takeForPart(cfcInvItem, cfcComp, cfcConsumedQty);
                         // ERP-CONSUME-NORESERVE (coder consume): a stock item with no reservation field (or null, '', text, object) counts as 0 reserved here, like the other inventory paths; before, this log line threw and the consume was refused with a raw script error
                         console.log(`[Inventory] [CONSUME_COMP] Consumed ${cfcConsumedQty.toFixed(2)} of ${cfcInvItem.sku}. InStock: ${cfcInvItem.quantityInStock.toFixed(2)}, Reserved: ${(Number(cfcInvItem.quantityReserved) || 0).toFixed(2)}`);
                     }
@@ -16806,7 +16880,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                                 const take = Math.min(leftToTake, (sc.quantity || 0) - (sc.consumedQty || 0));
                                 if (take <= 0) return;
                                 const invS = (db.inventory || []).find(x => x.id === sc.inventoryItemId);
-                                if (invS) invS.quantityInStock = (invS.quantityInStock !== undefined ? invS.quantityInStock : (invS.quantity || 0)) - take;
+                                if (invS) takeForDelivery(invS, sc, take);
                                 sc.consumedQty = (sc.consumedQty || 0) + take;
                                 leftToTake -= take;
                             });
