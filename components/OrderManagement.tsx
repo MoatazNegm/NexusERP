@@ -210,7 +210,14 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
   const [items, setItems] = useState<ItemWithTaxStatus[]>([
     { id: 'temp_1', description: '', quantity: 1, unit: 'pcs', pricePerUnit: 0, taxPercent: DEFAULT_TAX_PERCENT, isAccepted: false, taxDetected: true }
   ]);
-  const [message, setMessage] = useState<{ type: 'success' | 'error' | 'info' | 'warning', text: string } | null>(null);
+  const [message, setMessage] = useState<{ type: 'success' | 'error' | 'info' | 'warning', text: string, textAr?: string } | null>(null);
+  // Banner text: a message with an Arabic text shows it in its own right-to-left block under the English.
+  const bannerText = (m: { text: string, textAr?: string }) => m.textAr ? (
+    <div>
+      {m.text && <span className="text-xs font-bold uppercase">{m.text}</span>}
+      <p dir="rtl" className="text-xs font-bold">{m.textAr}</p>
+    </div>
+  ) : <span className="text-xs font-bold uppercase">{m.text}</span>;
   // R38 B10 fix (G1): result of a Delete on the Logged Contracts list, shown on that list (the form message boxes are not on it).
   const [contractListMessage, setContractListMessage] = useState<{ type: 'success' | 'error', text: string } | null>(null);
   // Order fixes v1.0001296 (B10 fix gap G4): the list message belongs to the visit of the Logged Contracts list on which
@@ -1619,7 +1626,7 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
     } catch (err: any) {
       // Saved from an old copy: the form stays as typed; only the list is reloaded, so opening the order again gives the current copy.
       if (err && err.code === 'STALE_COPY') {
-        setMessage({ type: 'error', text: [err.message, err.errorAr].filter(Boolean).join(' ') });
+        setMessage({ type: 'error', text: err.message || '', textAr: err.errorAr });
         await fetchData();
         return;
       }
@@ -1977,7 +1984,7 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
               message.type === 'warning' ? 'bg-amber-50 border-amber-200 text-amber-800' : 'bg-rose-50 border-rose-100 text-rose-700'
               }`} data-message-type={message.type}>
               <i className={`fa-solid ${message.type === 'success' ? 'fa-circle-check' : (message.type === 'error' || message.type === 'warning') ? 'fa-triangle-exclamation' : 'fa-circle-info'}`}></i>
-              <span className="text-xs font-bold uppercase">{message.text}</span>
+              {bannerText(message)}
             </div>
           )}
 
@@ -2391,7 +2398,7 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
               {message && (
                 <div className={`mb-6 p-4 rounded-2xl border flex items-center gap-3 animate-in slide-in-from-top-4 ${message.type === 'success' ? 'bg-emerald-50 border-emerald-100 text-emerald-700' : 'bg-rose-50 border-rose-100 text-rose-700'}`}>
                   <i className={`fa-solid ${message.type === 'success' ? 'fa-circle-check' : 'fa-triangle-exclamation'}`}></i>
-                  <span className="text-xs font-bold uppercase">{message.text}</span>
+                  {bannerText(message)}
                 </div>
               )}
 
