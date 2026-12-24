@@ -8389,6 +8389,11 @@ const updateInCollection = (col) => (req, res) => {
     }
     let updated = { ...oldItem, ...req.body };
     if (col === 'orders') keepOwnFields(oldItem, updated);
+    if (col === 'orders') {
+        // Written only by the step that finishes the review: a save keeps exactly what the stored record has.
+        if (oldItem && Object.hasOwn(oldItem, 'technicalReviewFinishedAt')) updated.technicalReviewFinishedAt = oldItem.technicalReviewFinishedAt;
+        else delete updated.technicalReviewFinishedAt;
+    }
     if (col === 'ledger') updated = ledgerAuditOnUpdate(oldItem, updated, req.body, user);
     // v1.0001218: the delivered supplier POs a reopened cancelled order kept are server-owned (only reject-order / rollback-to-logged write them).
     if (col === 'orders') { if (oldItem.keptSupplierPos !== undefined) updated.keptSupplierPos = oldItem.keptSupplierPos; else delete updated.keptSupplierPos; }
