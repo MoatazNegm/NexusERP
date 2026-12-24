@@ -10,6 +10,8 @@ import { getItemEffectiveQty, getOrderPoType, getPoTypeConfig, safeHtml2Canvas, 
 import { getDynamicOrderStatusStyle } from '../constants';
 import { canRollbackToLogged, ROLLBACK_TO_LOGGED_DENIED, rollbackToLoggedStateRefusal } from '../shared/orderPermissions';
 import { poDocTotals, taxPctOrDefault } from '../shared/arap';
+import { ProcurementDashboard, describeProcFilter } from './ProcurementDashboard';
+import { compMatchesProcFilter, procFilterIsEmpty, ProcFilter } from '../shared/procurementDashboard';
 
 // Converts SVG data URL to PNG data URL for html2canvas compatibility
 const rasterizeLogo = (logoDataUrl: string): Promise<string> => {
@@ -691,9 +693,11 @@ interface ProcurementModuleProps {
   config: AppConfig;
   refreshKey?: number;
   currentUser: User;
+  /** Procurement Dashboard tab: shown only to users whose effective roles include procurement or admin (decided by App.tsx). */
+  canViewDashboard?: boolean;
 }
 
-const getCompLimit = (status: CompStatus, settings: any) => {
+const getCompLimit =(status: CompStatus, settings: any) => {
   switch (status) {
     case 'PENDING_OFFER': return settings.pendingOfferLimitHrs;
     case 'RFP_SENT': return settings.rfpSentLimitHrs;
@@ -754,13 +758,36 @@ export const formatSupplierName = (s?: Supplier): string => {
   return res || 'Unknown Supplier';
 };
 
-const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refreshKey, currentUser }) => {
+const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refreshKey, currentUser, canViewDashboard = false }) => {
   const { t, language } = useLanguage();
   const isAr = language === 'ar';
   const [orders, setOrders] = useState<CustomerOrder[]>([]);
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
-  const [activeTab, setActiveTab] = useState<'purchases' | 'outsourcing' | 'history'>('purchases');
+  const [activeTab, setActiveTab] = useState<'dashboard' | 'purchases' | 'outsourcing' | 'history'>(canViewDashboard ? 'dashboard' : 'purchases');
   const [searchTerm, setSearchTerm] = useState('');
+  // Filter set by a click on the Procurement Dashboard (a chart segment, KPI tile or queue row); applies to the Trade and Outsourcing tabs.
+  const [procFilter, setProcFilter] = useState<ProcFilter | null>(null);
+  // Minute tick so the SLA colours (dashboard and filter) move on without a reload.
+  const [slaNow, setSlaNow] = useState<number>(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setSlaNow(Date.now()), 60000);
+    return () => clearInterval(timer);
+  }, []);
+  // A user without dashboard access never sits on the dashboard tab (for example when roles change while the screen is open).
+  useEffect(() => {
+    if (!canViewDashboard && activeTab === 'dashboard') setActiveTab('purchases');
+  }, [canViewDashboard, activeTab]);
+  const goToTab = (tab: 'dashboard' | 'purchases' | 'outsourcing' | 'history') => {
+    setProcFilter(null);
+    setActiveTab(tab);
+  };
+  // Dashboard link: open a tab, optionally filtered (status / SLA state / supplier / expiring contracts) and/or searched (order number).
+  const navigateFromDashboard = (tab: 'purchases' | 'outsourcing' | 'history', filter?: ProcFilter | null, search?: string) => {
+    setProcFilter(filter && !procFilterIsEmpty(filter) ? filter : null);
+    setSearchTerm(search || '');
+    setActiveTab(tab);
+    try { window.scrollTo({ top: 0, behavior: 'smooth' }); } catch { /* not in a browser */ }
+  };
   const [expandedOrderIds, setExpandedOrderIds] = useState<Set<string>>(new Set());
 
   const toggleOrderExpand = (orderId: string) => {
@@ -1627,13 +1654,26 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
     return false;
   };
 
+  // Dashboard filter (status / SLA state / supplier / expiring contract): keeps the lines that match and drops orders left with none.
+  // The same rule (shared/procurementDashboard.js) counts the dashboard numbers, so a number and the list behind it always agree.
+  const applyProcFilter = (groups: ProcurementOrderGroup[]): ProcurementOrderGroup[] => {
+    if (!procFilter || procFilterIsEmpty(procFilter)) return groups;
+    return groups
+      .map(g => ({ ...g, comps: g.comps.filter(l => compMatchesProcFilter(l.comp, procFilter, config.settings, slaNow)) }))
+      .filter(g => g.comps.length > 0);
+  };
+
   const filteredPurchaseGroups = useMemo(() => {
-    return purchaseGroups.filter(g => matchesSearch(g, searchTerm));
-  }, [purchaseGroups, searchTerm]);
+    return applyProcFilter(purchaseGroups.filter(g => matchesSearch(g, searchTerm)));
+  }, [purchaseGroups, searchTerm, procFilter, slaNow, config.settings]);
 
   const filteredOutsourcingGroups = useMemo(() => {
-    return outsourcingGroups.filter(g => matchesSearch(g, searchTerm));
-  }, [outsourcingGroups, searchTerm]);
+    return applyProcFilter(outsourcingGroups.filter(g => matchesSearch(g, searchTerm)));
+  }, [outsourcingGroups, searchTerm, procFilter, slaNow, config.settings]);
+
+  // Lines the dashboard counts: exactly the lines the two tabs list when no filter or search is set.
+  const dashboardPurchaseLines = useMemo(() => purchaseGroups.flatMap(g => g.comps), [purchaseGroups]);
+  const dashboardOutsourcingLines = useMemo(() => outsourcingGroups.flatMap(g => g.comps), [outsourcingGroups]);
 
   const requestSort = (key: string) => {
     let direction: 'asc' | 'desc' = 'asc';
@@ -2519,20 +2559,32 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
       <div className="flex items-center gap-3">
         <LanguageToggle />
         <div className="flex gap-1 bg-white p-1.5 rounded-2xl shadow-sm border border-slate-200 w-fit">
+          {canViewDashboard && (
+            <button
+              data-testid="proc-tab-dashboard"
+              onClick={() => goToTab('dashboard')}
+              className={`px-6 py-3 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${activeTab === 'dashboard' ? 'bg-slate-900 text-white shadow-lg' : 'text-slate-400 hover:bg-slate-50'}`}
+            >
+              <i className="fa-solid fa-gauge-high mr-2"></i> {t('procurement.tabs.dashboard') || 'Dashboard'}
+            </button>
+          )}
           <button
-            onClick={() => setActiveTab('purchases')}
+            data-testid="proc-tab-purchases"
+            onClick={() => goToTab('purchases')}
             className={`px-6 py-3 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${activeTab === 'purchases' ? 'bg-slate-900 text-white shadow-lg' : 'text-slate-400 hover:bg-slate-50'}`}
           >
             <i className="fa-solid fa-truck-field mr-2"></i> {t('procurement.tabs.sourcing') || 'Trade/Manufacture'}
           </button>
           <button
-            onClick={() => setActiveTab('outsourcing')}
+            data-testid="proc-tab-outsourcing"
+            onClick={() => goToTab('outsourcing')}
             className={`px-6 py-3 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${activeTab === 'outsourcing' ? 'bg-slate-900 text-white shadow-lg' : 'text-slate-400 hover:bg-slate-50'}`}
           >
             <i className="fa-solid fa-handshake-angle mr-2"></i> {t('procurement.tabs.outsourcing') || 'Outsourcing'}
           </button>
           <button
-            onClick={() => setActiveTab('history')}
+            data-testid="proc-tab-history"
+            onClick={() => goToTab('history')}
             className={`px-6 py-3 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${activeTab === 'history' ? 'bg-slate-900 text-white shadow-lg' : 'text-slate-400 hover:bg-slate-50'}`}
           >
             <i className="fa-solid fa-clock-rotate-left mr-2"></i> {t('procurement.tabs.history') || 'History'}
@@ -2540,7 +2592,15 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
         </div>
       </div>
 
-      {activeTab === 'history' ? (
+      {activeTab === 'dashboard' && canViewDashboard ? (
+        <ProcurementDashboard
+          purchaseLines={dashboardPurchaseLines}
+          outsourcingLines={dashboardOutsourcingLines}
+          settings={config.settings}
+          nowMs={slaNow}
+          onNavigate={navigateFromDashboard}
+        />
+      ) : activeTab === 'history' ? (
         <PartHistory orders={allOrders.filter(o => o.status !== OrderStatus.REJECTED)} suppliers={suppliers} />
       ) : (
         <>
@@ -2975,8 +3035,8 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                 </h2>
                 <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mt-1">
                   {activeTab === 'outsourcing'
-                    ? `${t('procurement.subtitle.operationalServices')} • ${filteredOutsourcingGroups.length}${searchTerm ? ` of ${outsourcingGroups.length}` : ''} ${t('procurement.subtitle.ordersPending')}`
-                    : `${t('procurement.subtitle.supplyChain')} • ${filteredPurchaseGroups.length}${searchTerm ? ` of ${purchaseGroups.length}` : ''} ${t('procurement.subtitle.ordersPending')}`}
+                    ? `${t('procurement.subtitle.operationalServices')} • ${filteredOutsourcingGroups.length}${(searchTerm || procFilter) ? ` of ${outsourcingGroups.length}` : ''} ${t('procurement.subtitle.ordersPending')}`
+                    : `${t('procurement.subtitle.supplyChain')} • ${filteredPurchaseGroups.length}${(searchTerm || procFilter) ? ` of ${purchaseGroups.length}` : ''} ${t('procurement.subtitle.ordersPending')}`}
                 </p>
               </div>
 
@@ -3048,6 +3108,26 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                 </div>
               </div>
             </div>
+
+            {procFilter && !procFilterIsEmpty(procFilter) && (
+              <div className="mb-6 flex flex-wrap items-center gap-3 rounded-2xl border border-blue-200 bg-blue-50 px-4 py-3" data-testid="proc-filter-bar">
+                <span className="text-[10px] font-black uppercase tracking-widest text-blue-700 flex items-center gap-2">
+                  <i className="fa-solid fa-filter"></i> {t('procurement.dashboard.filter.label')}
+                </span>
+                {describeProcFilter(procFilter, t).map((part, i) => (
+                  <span key={i} className="px-3 py-1 rounded-full bg-white border border-blue-200 text-[10px] font-black uppercase tracking-wider text-slate-700" data-testid="proc-filter-chip">{part}</span>
+                ))}
+                <span className="flex-1"></span>
+                {canViewDashboard && (
+                  <button type="button" onClick={() => goToTab('dashboard')} className="px-3 py-1.5 rounded-xl bg-white border border-slate-200 text-[10px] font-black uppercase tracking-widest text-slate-700 hover:bg-slate-50" data-testid="proc-filter-back">
+                    <i className="fa-solid fa-gauge-high mr-2"></i>{t('procurement.dashboard.filter.back')}
+                  </button>
+                )}
+                <button type="button" onClick={() => setProcFilter(null)} className="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-[10px] font-black uppercase tracking-widest" data-testid="proc-filter-clear">
+                  <i className="fa-solid fa-xmark mr-2"></i>{t('procurement.dashboard.filter.clear')}
+                </button>
+              </div>
+            )}
 
             <div className="space-y-8">
               {(activeTab === 'outsourcing' ? filteredOutsourcingGroups : filteredPurchaseGroups).map(group => {

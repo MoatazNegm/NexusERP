@@ -1,0 +1,20 @@
+✔ PD-U01 SLA limit per status comes from the settings; contract and received statuses have none (1.5963ms)
+✔ PD-U02 SLA state boundaries: ok, risk at 25% left, overdue past the limit (0.5699ms)
+✔ PD-U03 SLA clock falls back to procurementStartedAt, then to "just started" (2.2727ms)
+✔ PD-U04 contract end date, days left and expiring window (1.1084ms)
+✔ PD-U05 filter rule: statuses, sla (incl. attention), supplier, expiring all combine (0.6876ms)
+✔ PD-U06 purchases summary: stage counts and SLA split on the seeded data (2.0798ms)
+✔ PD-U07 outsourcing summary: contract stages carry no SLA colour; one expiring contract (0.5074ms)
+✔ PD-U08 summaries of nothing are all zero and never throw (0.677ms)
+✔ PD-U09 open commitments by supplier: awarded + ordered value, ranked, capped (0.6325ms)
+✔ PD-U10 action queue: overdue first (longest first), then at risk, then expiring contracts (0.8712ms)
+✔ PD-U11 hours text (0.296ms)
+✔ PD-U12 the dashboard never counts a rejected or logged order (the tabs do not list them) (0.3833ms)
+ℹ tests 12
+ℹ suites 0
+ℹ pass 12
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 163.3012
