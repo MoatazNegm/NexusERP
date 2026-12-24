@@ -218,8 +218,8 @@
   },
   {
     "step_number": "32",
-    "description": "[FB5660 section U: saved language en: an old copy saved on the order screen is refused in English, then Arabic; the form stays as typed]  Saved language English. As adm1 open Order Management, Logged, Resume Record of oen; sales1 saves {notes} by PUT /api/v1/orders/<id>; adm1 types a project name and saves.",
-    "success_symptom": "The answer is 409. The message shows the English text, then the Arabic one. The form keeps the typed name; the stored order keeps the note of sales1 and has no project name.",
+    "description": "[FB5660 section U: saved language en: an old copy saved on the order screen is refused in English, then Arabic; the form stays as typed]  Saved language English. As adm1 open Order Management, Logged, Resume Record of oen; sales1 saves {notes} by PUT /api/v1/orders/<id>; adm1 types 47 in Payment SLA (Days) and saves.",
+    "success_symptom": "The answer is 409. The message shows the English text, then the Arabic one. The form keeps the typed 47; the stored order keeps the note of sales1 and does not get the 47.",
     "points": 1,
     "record": "status"
   },

@@ -24,14 +24,14 @@ with sync_playwright() as p:
       pg.locator('button:has-text("Logged"):visible').first.click(); pg.wait_for_timeout(1200)
       pg.locator(f'tr:has-text("REF-{i[1:]}") button:has-text("Resume")').first.click(); pg.wait_for_timeout(1500)
       if put(i, {'notes': 'saved by another user'}) != 200: bad.append('the save of the other user failed')
-      f = pg.locator('input[placeholder="e.g. Project Alpha"]:visible').first; f.fill('typed ' + lang)
+      f = pg.locator('input[placeholder="e.g. 30"]:visible').first; f.fill('47')
       pg.locator('button[type="submit"]:visible').first.click(); pg.wait_for_timeout(2500)
       m = pg.locator('[data-message-type="error"]'); t = m.first.text_content() if m.count() else ''
       en, ar = t.find('This order was changed by someone else'), re.search('[\u0600-\u06ff]', t)
       if saves != [409]: bad.append(f'answers {saves}')
       if en < 0 or not ar or ar.start() < en: bad.append('message: ' + (t or pg.locator('[data-message-type]').all_text_contents().__str__()))
-      if not f.count() or f.input_value() != 'typed ' + lang: bad.append('the form lost what was typed')
-      if order(i).get('projectName') or order(i).get('notes') != 'saved by another user': bad.append('the stored order changed')
+      if not f.count() or f.input_value() != '47': bad.append('the form lost what was typed')
+      if order(i).get('paymentSlaDays') == 47 or order(i).get('notes') != 'saved by another user': bad.append('the stored order changed')
       bad += errs
     except Exception as e: bad.append('error ' + str(e)[:300])
     check(id_, f'saved language {lang}: an old copy saved on the order screen is refused in English, then Arabic; the form stays as typed', bad); b.close()

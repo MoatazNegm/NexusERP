@@ -15,7 +15,8 @@ const line = (id, extra = {}) => ({ id, description: 'widget ' + id, quantity: 1
 const order = (k, extra = {}) => ({ id: 'o' + k, internalOrderNumber: 'ORD-' + k.toUpperCase(), customerName: 'Alpha Trading', customerReferenceNumber: 'REF-' + k, status: 'LOGGED', orderDate: now, dataEntryTimestamp: now, logs: [], items: [line('i' + k)], ...extra });
 const orders = ['price', 'again', 'head', 'whole', 'rev', 'add', 'chg', 'del', 'drop', 'back', 'plain', 'hold', 'race', 'key', 'boot'].map(k => order(k));
 orders.push(order('locked', { status: 'WAITING_SUPPLIERS', items: [line('ilocked', { isAccepted: true, components: [{ id: 'plocked', componentNumber: 'CMP-1', description: 'part', quantity: 10, unit: 'pcs', unitCost: 10, taxPercent: 14, source: 'PROCUREMENT', status: 'PENDING_OFFER', statusUpdatedAt: now }] })] }));
-orders.push(order('en'), order('ar'), order('root', { blanketOrder: true, contractClosed: true, status: 'FULFILLED' }), order('call', { blanketContractId: 'REF-root' }));
+const day = { orderDate: now.slice(0, 10) }; // a date only, as the order screen stores it: with a time of today the form takes it for a future date and locks Save
+orders.push(order('en', day), order('ar', day), order('root', { blanketOrder: true, contractClosed: true, status: 'FULFILLED' }), order('call', { blanketContractId: 'REF-root' }));
 orders.push({ id: 'oold1', internalOrderNumber: 'ORD-OLD1', customerName: 'Alpha Trading', customerReferenceNumber: 'REF-old1', status: 'LOGGED', orderDate: '2025-01-05', items: [{ id: 'iold1', description: 'old widget', quantity: 10, unit: 'pcs', pricePerUnit: 100 }] });
 orders.push({ id: 'oold2', internalOrderNumber: 'ORD-OLD2', customerName: 'Alpha Trading', customerReferenceNumber: 'REF-old2', status: 'LOGGED', orderDate: '2025-01-06', logs: null, items: [{ id: 'iold2', description: 'قطعة قديمة', quantity: 1, unit: 'pcs', pricePerUnit: 12.5, components: null }] });
 const db = {

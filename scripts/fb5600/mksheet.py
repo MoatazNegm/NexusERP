@@ -45,7 +45,7 @@ D = {
  'FB5651': ('As adm1, no request body: POST ' + L + ' on an order that does not exist, then on ocall.', '404, then 400 (call-off of a closed blanket contract); nothing stored. Before: 404, then 500.'),
  'FB5652': ('As adm1, no request body: PUT ' + L + '/<line> on an order that does not exist, on a line of oplain that does not exist, and on ocall.', '404, 404, 400 (call-off of a closed blanket contract); nothing stored. Before: 404, 500, 500.'),
  'FB5653': ('No request body: as sales1 add and change a line of olocked, as shp1 add a line to ocall.', '403 each (the order lock, the role); nothing stored.'),
- 'FB5660': ('Saved language English. As adm1 open Order Management, Logged, Resume Record of oen; sales1 saves {notes} by ' + P + '; adm1 types a project name and saves.', 'The answer is 409. The message shows the English text, then the Arabic one. The form keeps the typed name; the stored order keeps the note of sales1 and has no project name.'),
+ 'FB5660': ('Saved language English. As adm1 open Order Management, Logged, Resume Record of oen; sales1 saves {notes} by ' + P + '; adm1 types 47 in Payment SLA (Days) and saves.', 'The answer is 409. The message shows the English text, then the Arabic one. The form keeps the typed 47; the stored order keeps the note of sales1 and does not get the 47.'),
  'FB5661': ('The same with saved language Arabic, on oar.', 'As FB5660. Before: the Arabic text only.'),
 }
 SEC = {'0': 'A', '1': 'B', '2': 'C', '3': 'D', '4': 'E', '5': 'F', '6': 'U'}
