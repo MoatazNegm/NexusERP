@@ -1,0 +1,200 @@
+import { isObj, isOnTheWayPart } from './deadStockBase.js';
+
+// Refuses a write that would lower (or turn into something else) a part whose units can no longer go back to the record
+// they were taken from: the amount owed to the supplier would silently disappear. Removing a part is never refused.
+
+const NOT_OWED = new Set(['CANCELLED', 'NEW', 'PENDING_OFFER', 'RFP_SENT', 'AWARDED']);
+
+// Request values may be anything, also objects that cannot be turned into a text or a number.
+const attempt = (fn, fallback) => { try { return fn(); } catch { return fallback; } };
+const isMissing = (v) => v === undefined || v === null || v === '';
+// An id as text; all missing values are the same (null), a value that has no text gets a key of its own.
+const idText = (v) => (isMissing(v) ? null : attempt(() => 't' + String(v), 'unreadable'));
+
+const partsOf = (lines) => (Array.isArray(lines) ? lines : [])
+    .flatMap((line) => (isObj(line) && Array.isArray(line.components) ? line.components.filter(isObj) : []));
+
+const isOwedPart = (part) => attempt(() => isOnTheWayPart(part), false) &&
+    !NOT_OWED.has(attempt(() => String(part.status || '').toUpperCase(), ''));
+
+// A number or a non-blank numeric text, else null.
+const readQty = (v) => {
+    const n = typeof v === 'number' || (typeof v === 'string' && v.trim() !== '') ? Number(v) : NaN;
+    return Number.isNaN(n) ? null : n;
+};
+
+const describe = (part) => {
+    const qty = readQty(part.quantity);
+    return {
+        part, qty,
+        // a quantity that is no number: only good for a stored part that already holds the very same value
+        oddQty: qty === null ? attempt(() => JSON.stringify(part.quantity), undefined) : undefined,
+        id: idText(part.id),
+        source: idText(part.allocatedFromStockOrderId),
+        pair: JSON.stringify([idText(part.allocatedFromStockOrderId), idText(part.allocatedFromStockCompId)]),
+        owed: isOwedPart(part),
+    };
+};
+
+const describeStored = (part, sourceOf) => {
+    const quantity = attempt(() => Number(part.quantity), NaN);
+    const s = describe(part);
+    s.isProtected = s.owed && quantity > 0 && attempt(() => sourceOf(part), undefined) !== 'live';
+    // a part with its own poReleasedQty keeps its amount when the quantity goes down
+    s.lowest = Object.hasOwn(part, 'poReleasedQty') ? 0 : quantity;
+    return s;
+};
+
+// May the new part `n` stand for the stored part `s`?
+const keeps = (s, n) => !s.isProtected || (n.owed && n.source === s.source &&
+    (n.qty !== null ? n.qty >= s.lowest : n.oddQty !== undefined && n.oddQty === s.oddQty));
+
+const groupBy = (list, keyOf) => {
+    const groups = new Map();
+    for (const x of list) {
+        const key = keyOf(x);
+        if (groups.has(key)) groups.get(key).push(x); else groups.set(key, [x]);
+    }
+    return groups;
+};
+
+// Can every one of `required` get a partner of its own? (bipartite matching, one augmenting path each)
+const allPaired = (required, partnersOf) => {
+    const ownerOf = new Map();
+    const partnerOf = new Map();
+    const pairUp = (start) => {
+        const reachedFrom = new Map();
+        const queue = [start];
+        for (const x of queue) {
+            for (const y of partnersOf(x)) {
+                if (reachedFrom.has(y)) continue;
+                reachedFrom.set(y, x);
+                if (ownerOf.has(y)) { queue.push(ownerOf.get(y)); continue; }
+                for (let free = y; ;) {
+                    const owner = reachedFrom.get(free);
+                    const before = partnerOf.get(owner);
+                    ownerOf.set(free, owner);
+                    partnerOf.set(owner, free);
+                    if (owner === start) return true;
+                    free = before;
+                }
+            }
+        }
+        return false;
+    };
+    return required.every(pairUp);
+};
+
+// Groups: { stored, next, byId }, the stored parts and the new parts they may be paired with. A new part can be in two
+// groups: its id group (when that has more new than stored parts) and the group of its pair, for parts without an id.
+// Pairing as many as possible means: all stored parts of a group are paired, or all new parts still free for it are.
+// A pairing that covers a set of stored parts and one that covers a set of new parts can always be joined into one that
+// covers both sets, so the two sides are checked apart. Which side of a pair group is covered is tried out.
+const MAX_TRIES = 5000;
+const canPair = (groups) => {
+    const nextFor = new Map();
+    const storedFor = new Map();
+    for (const { stored, next } of groups) {
+        for (const n of next) if (!storedFor.has(n)) storedFor.set(n, []);
+        for (const s of stored) {
+            const fits = next.filter((n) => keeps(s, n));
+            nextFor.set(s, fits);
+            for (const n of fits) storedFor.get(n).push(s);
+        }
+    }
+    const storedCovered = (list) => allPaired(list, (s) => nextFor.get(s));
+    const nextCovered = (list) => list.length <= nextFor.size && allPaired(list, (n) => storedFor.get(n));
+
+    let tries = 0;
+    const solve = (at, storedList, nextList) => {
+        if (at === groups.length) return true;
+        if (++tries > MAX_TRIES) return false; // only a request full of doubled ids gets here: refuse, the money stays
+        const { stored, next, byId } = groups[at];
+        if (!byId || stored.length <= next.length) {
+            const list = [...storedList, ...stored];
+            if (storedCovered(list) && solve(at + 1, list, nextList)) return true;
+        }
+        if (!byId || stored.length > next.length) {
+            const list = [...new Set([...nextList, ...next])];
+            if (nextCovered(list) && solve(at + 1, storedList, list)) return true;
+        }
+        return false;
+    };
+    return solve(0, [], []);
+};
+
+// Groups that share new parts have to be judged together.
+const linkedGroups = (idGroups, pairGroups) => {
+    const pairGroupOf = new Map();
+    for (const g of pairGroups) for (const n of g.next) pairGroupOf.set(n, g);
+    const links = new Map([...idGroups, ...pairGroups].map((g) => [g, new Set()]));
+    for (const g of idGroups) {
+        for (const n of g.next) {
+            const other = pairGroupOf.get(n);
+            if (other) { links.get(g).add(other); links.get(other).add(g); }
+        }
+    }
+    const seen = new Set();
+    const sets = [];
+    for (const g of links.keys()) {
+        if (seen.has(g)) continue;
+        seen.add(g);
+        const set = [g];
+        for (const x of set) for (const y of links.get(x)) if (!seen.has(y)) { seen.add(y); set.push(y); }
+        sets.push(set.sort((a, b) => Number(b.byId) - Number(a.byId)));
+    }
+    return sets;
+};
+
+// The part to name in the refusal: best one that fits no new part at all, else none of its own description.
+const partToName = (groups) => {
+    const all = groups.flatMap(({ stored, next }) => (next.length ? stored.filter((s) => s.isProtected).map((s) => ({ s, next })) : []));
+    const fitsNone = ({ s, next }) => !next.some((n) => keeps(s, n));
+    const fitsNoNamesake = ({ s, next }) => {
+        const namesakes = next.filter((n) => n.part.description === s.part.description);
+        return namesakes.length > 0 && !namesakes.some((n) => keeps(s, n));
+    };
+    return (all.find(fitsNone) || all.find(fitsNoNamesake) || all[0]).s.part;
+};
+
+const firstName = (...values) => {
+    const found = values.find((v) => (typeof v === 'string' && v.trim() !== '') || typeof v === 'number');
+    return found === undefined ? '-' : String(found);
+};
+
+const refusal = (order, part) => {
+    const record = firstName(order.internalOrderNumber, order.customerReferenceNumber, order.id);
+    const name = firstName(part.description, part.id);
+    return {
+        error: `Record ${record}, part "${name}": the source record this part was taken from can no longer take the units back, ` +
+            'so lowering or changing the part would take money off what the supplier is owed. Use Remove on the part instead ' +
+            '(delivered units stay owed; money paid for units never delivered goes to the supplier\'s account), ' +
+            'or cancel this whole record. Nothing was changed.',
+        errorAr: `السجل ${record}، البند "${name}": السجل المصدر الذي أُخذ منه هذا البند لم يعد يمكنه استرجاع الوحدات، ` +
+            'لذلك فإن تقليل كمية البند أو تغييره سيُنقص المبلغ المستحق للمورد. استخدم "حذف" على البند بدلاً من ذلك ' +
+            '(تبقى الوحدات المستلمة مستحقة، وتُضاف المبالغ المدفوعة عن وحدات لم تُستلم إلى حساب المورد)، ' +
+            'أو ألغِ هذا السجل بالكامل. لم يتم تغيير أي شيء.',
+    };
+};
+
+export const sourceGoneRefusal = (order, nextItems, sourceOf) => {
+    if (!isObj(order) || order.status === 'REJECTED') return null;
+    const stored = partsOf(order.items).map((part) => describeStored(part, sourceOf));
+    if (!stored.some((s) => s.isProtected)) return null;
+    const next = partsOf(nextItems).map(describe);
+
+    const nextById = groupBy(next.filter((n) => n.id !== null), (n) => n.id);
+    const idGroups = [...groupBy(stored.filter((s) => s.id !== null), (s) => s.id)]
+        .map(([id, list]) => ({ byId: true, stored: list, next: nextById.get(id) || [] }));
+    // new parts that are certainly used for a part with an id are not free for a part without one
+    const used = new Set(idGroups.filter((g) => g.next.length <= g.stored.length).flatMap((g) => g.next));
+    const nextByPair = groupBy(next.filter((n) => !used.has(n)), (n) => n.pair);
+    const pairGroups = [...groupBy(stored.filter((s) => s.id === null), (s) => s.pair)]
+        .map(([pair, list]) => ({ byId: false, stored: list, next: nextByPair.get(pair) || [] }))
+        .filter((g) => g.stored.some((s) => s.isProtected));
+
+    for (const groups of linkedGroups(idGroups, pairGroups)) {
+        if (groups.some((g) => g.stored.some((s) => s.isProtected)) && !canPair(groups)) return refusal(order, partToName(groups));
+    }
+    return null;
+};
