@@ -144,11 +144,11 @@ const PO1 = 68.4; // 2 x 30 x 1.14
     c.s === 200 && same(pt(o, 'nb2'), ['ORDERED_FOR_STOCK', 'PO-NB2-1', 0, 0]) && logHas(o, /converted to stock order/) && (await tot()) === t0 && same(await apB(), a0),
     { c: brief(c), p: pt(o, 'nb2') });
 }
-// N10 legitimate use: a part back at AWARDED (reverted before anything came) converts
+// N10 a part back at AWARDED (reverted before anything came) has no supplier PO: refused since t117 (it would be money owed with no PO)
 {
-  const v = await rev('nnb3', 'innb3', 'nb3'); const c = await cts('nnb3', 'innb3', 'nb3', 'om1'); const o = await order('nnb3');
-  check('FB3902', 'N10 ORD-NB3 revert-po of nb3 (ORDERED, nothing received) 200 -> AWARDED; convert-to-stock-order by om1 (order management, as the rollback dialog) 200 -> ORDERED_FOR_STOCK',
-    v.s === 200 && c.s === 200 && pt(o, 'nb3')[0] === 'ORDERED_FOR_STOCK', { v: brief(v), c: brief(c), p: pt(o, 'nb3') });
+  const v = await rev('nnb3', 'innb3', 'nb3'); const o0 = await order('nnb3'); const c = await cts('nnb3', 'innb3', 'nb3', 'om1'); const o = await order('nnb3');
+  check('FB3902', 'N10 ORD-NB3 revert-po of nb3 (ORDERED, nothing received) 200 -> AWARDED; convert-to-stock-order by om1 (order management, as the rollback dialog) 400 (no supplier PO yet, Arabic errorAr), nb3 stays AWARDED',
+    v.s === 200 && c.s === 400 && /no supplier PO yet/.test(String(c.j && c.j.error)) && ar(c) && pt(o0, 'nb3')[0] === 'AWARDED' && same(pt(o, 'nb3'), pt(o0, 'nb3')), { v: brief(v), c: brief(c), p: [pt(o0, 'nb3'), pt(o, 'nb3')] });
 }
 // N11 negatives: partial receipt and own stock refused, nothing changed
 {

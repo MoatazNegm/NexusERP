@@ -1184,8 +1184,8 @@
   },
   {
     "step_number": "170",
-    "description": "[FB3902 section N: F2-3 legitimate use: a part back at AWARDED] Same data. As proc1 revert-po on ORD-NB3 nb3 (ORDERED, nothing received); as om1 (order management, as the rollback dialog) convert-to-stock-order on nb3; read nb3.",
-    "success_symptom": "revert 200 (AWARDED), convert 200, nb3 ORDERED_FOR_STOCK.",
+    "description": "[FB3902 section N: F2-3 a part back at AWARDED (no PO) is refused] Same data. As proc1 revert-po on ORD-NB3 nb3 (ORDERED, nothing received); as om1 (order management, as the rollback dialog) convert-to-stock-order on nb3; read nb3.",
+    "success_symptom": "revert 200 (AWARDED), convert 400 ('no supplier PO yet', Arabic errorAr), nb3 stays AWARDED (t117: a part with no PO must not become money owed).",
     "points": 1,
     "record": "status"
   },
