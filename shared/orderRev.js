@@ -1,4 +1,4 @@
-// Record revision of an order (recordRev, see DEVELOPMENT.md, release 1363): refuses a save made from an old copy.
+// Record revision of an order (recordRev, see DEVELOPMENT.md, release 1362): refuses a save made from an old copy.
 import { createHash } from 'node:crypto';
 
 const STALE_ERROR = 'This order was changed by someone else after you opened it. Nothing was saved. Note your changes, open the order again and enter them.';

@@ -3203,7 +3203,7 @@ User request 2026-12-17: the inventory / stock keeper enters the parts he alread
 - **Runner / sheet change:** `scripts/fb4900` (api.mjs, mksheet.py), `scripts/fb3710` (apiL, apiM, apiN) and sheet FB4900 (`test-sheets/FB4900.json`, `.md`) use upload-route pod paths on purpose; the proven runner copies are refreshed in `/home/erp/runners/` and the FB4900 sheet text is re-uploaded to platform test 3805.
 - Release test: the standard regression set on the merged tree (see REL1361 notes).
 
-## Release 1363 (v1.0001363: critical fix, a save from an old copy of an order is refused; task t98)
+## Release 1362 (v1.0001362: critical fix, a save from an old copy of an order is refused; task t98)
 
 - **Critical fix (ERP-ORDER-STALE-SAVE, money + stored data):** two users opened the same order, A saved price 110, B saved the old copy with quantity 12: 200, and the price was 100 again without a word. Every order reply now carries `recordRev`, a SHA-256 of the stored order (`shared/orderRev.js`; `recordRevMiddleware` in `server.js` adds it to the replies of `/api/v1/orders...`). It is computed when sent and never stored: no migration, old records work as they are.
   - **Checked on:** `PUT /api/v1/orders/:id` and the add, change and delete of a line (`recordRev` in the body; for the delete also the header `x-record-rev`). A different revision is 409 `{ code: 'STALE_COPY', error, errorAr }`, nothing stored. The role and lock refusals (403) come first.

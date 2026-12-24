@@ -2,7 +2,7 @@
 # The step titles are read from api.mjs (one source); the calls and the success symptoms are below.
 import json, sys, os, re
 HERE = os.path.dirname(os.path.abspath(__file__))
-V = ('Version: v1.0001363 or later (critical fix ERP-ORDER-STALE-SAVE). Before, a save made from an old copy of an order was accepted and silently reverted what '
+V = ('Version: v1.0001362 or later (critical fix ERP-ORDER-STALE-SAVE). Before, a save made from an old copy of an order was accepted and silently reverted what '
      'another user had saved in between. Now every order reply carries recordRev (computed from the stored order, never stored); a save that sends the recordRev of '
      'an old copy is refused and changes nothing. Private test copy only, made-up data (runner seed.mjs), Turso / Dropbox / mail off, no outside network, identity '
      'gate ON: every user signs in with POST /api/v1/login and sends only the session cookie. Stored values are read back from the copy\'s data file.')
