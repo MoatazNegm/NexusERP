@@ -12,14 +12,32 @@ const sortKeys = (v) => Array.isArray(v) ? v.map(sortKeys)
   : v;
 
 // Log entries server.js writes on its own (runThresholdAudit, the rollback mail): no user changed the order.
-const SERVER_NOTICES = [
-  /^\[SYSTEM\] .+ Alert Sent to .* \(.*\) via group: /,
-  /^\[SYSTEM\] \[ALERT_FAILED\] No recipients for .+ alert\. Groups: /,
-  /^\[SYSTEM\] New Order Notification Sent to .* \(.*\) via group: /,
-  /^\[SYSTEM\] Rollback Alert Failed: /,
-];
-const isServerNotice = (e) => isObject(e) && e.user === 'System' && typeof e.message === 'string'
-  && SERVER_NOTICES.some(form => form.test(e.message));
+// Plain text search, no patterns: a create keeps the logs it is sent, so a long text from a user must stay fast.
+const hasInOrder = (text, from, ...parts) => {
+  for (const part of parts) {
+    const at = text.indexOf(part, from);
+    if (at === -1) return false;
+    from = at + part.length;
+  }
+  return true;
+};
+const ROLLBACK_FAILED = '[SYSTEM] Rollback Alert Failed: ';
+const NEW_ORDER_SENT = '[SYSTEM] New Order Notification Sent to ';
+const NO_RECIPIENTS = '[SYSTEM] [ALERT_FAILED] No recipients for ';
+const ALERT = '[SYSTEM] ';
+const SENT_TO = ' Alert Sent to ';
+const RECIPIENT = [' (', ') via group: '];
+const isNoticeText = (text) => {
+  if (!text.startsWith(ALERT)) return false;
+  if (text.startsWith(ROLLBACK_FAILED)) return true;
+  if (text.startsWith(NEW_ORDER_SENT) && hasInOrder(text, NEW_ORDER_SENT.length, ...RECIPIENT)) return true;
+  // The alert label (at least one character) is on the first line; the recipient's name after it may hold a line break.
+  const firstLine = text.split(/[\n\r\u2028\u2029]/, 1)[0];
+  if (firstLine.startsWith(NO_RECIPIENTS) && hasInOrder(firstLine, NO_RECIPIENTS.length + 1, ' alert. Groups: ')) return true;
+  const at = firstLine.indexOf(SENT_TO, ALERT.length + 1);
+  return at !== -1 && hasInOrder(text, at + SENT_TO.length, ...RECIPIENT);
+};
+const isServerNotice = (e) => isObject(e) && e.user === 'System' && typeof e.message === 'string' && isNoticeText(e.message);
 
 export function recordRevOf(record) {
   // Through JSON first: the content as it is stored (an undefined field is the same as a missing one).
