@@ -190,6 +190,7 @@ export const OrderReport: React.FC<OrderReportProps> = ({ config, dashboardFilte
           </div>
         )}
 
+        <div className="overflow-x-auto">
         <table className="w-full text-left">
           <thead className="bg-slate-50 border-b border-slate-200 text-[10px] font-black uppercase text-slate-400 tracking-widest">
             <tr>
@@ -320,6 +321,7 @@ export const OrderReport: React.FC<OrderReportProps> = ({ config, dashboardFilte
           })}
           </tbody>
         </table>
+        </div>
 
         {!loading && orders.length === 0 && (
           <div className="p-20 text-center flex flex-col items-center gap-4 text-slate-400">
