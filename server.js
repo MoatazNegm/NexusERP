@@ -50,6 +50,7 @@ import { cnpOfEntry, cnpAccountList, normalizeCnpLines, cnpAutoOfRow, cnpAutoOfS
 import { poDueLE } from './shared/accountMoves.js'; // R47 A2: what a PO still owes (party entry order fill)
 import { statusForChecks, orderHoldNote, keepStatusBeforeHold } from './shared/orderHoldRules.js'; // t99b: a hold does not open what the status before it keeps shut
 import { saveRefusal, createRefusal, actionRefusal, sheetMayMove, keepOwnFields, reviewEnded } from './shared/orderStatusRules.js';
+import { buyingClosed, boughtStatus, cleanNewPart, cleanNewItems, partChangeRefusal, convertRefusal, cleanNewOrder } from './shared/buyingGate.js';
 import { buyingFieldsKeepStored, ORDER_CANCEL_ROLES, ROLLBACK_TO_LOGGED_DENIED, rollbackToLoggedStateRefusal, rollbackToLoggedPoRefusal, poPartsDropRefusal, dupPartLinkRefusal, poPartTermsRefusal, allocPartClientRefusal, isRealStockAllocation, allocPartActionRefusal, rfpAwardStateRefusal, issuedPoPartsOf, consumedPoPartsOf, consumedPoQtyHeld, idlessIssuedPoPairs, exemptFlagsKeepStored, EXEMPT_FLAG_FIELDS, poFieldsKeepStored, newPartsServerFields, newLinesServerCounts, droppedLineCountsLogText, LINE_PROGRESS_COUNTS, addedPartServerFields, receiptFieldsRefusal, receiveComponentRefusal, stockPartsStatusRefusal, stockPartPoStatusRefusal, lineReceiptRefusal, droppedFieldsLogText, reallyDroppedCount, PO_OWNED_FIELDS, stockCopyHoldsPo, stockDupFree, stockDupText, stockDupPartRefusal, stockPartBaseOf, stockIdCopies, primaryStockCopy, dupLineIdRefusal, pairLinesAndParts, ownStockDupPartRefusal } from './shared/orderPermissions.js';
 import { recordRevMiddleware, staleRefusal } from './shared/orderRev.js'; // a save from an old copy of an order is refused
 import { mergeBackgroundChanges } from './shared/backgroundMerge.js';
@@ -5538,7 +5539,7 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
                         unitCost: 0,
                         taxPercent: taxPctOrDefault(item.taxPercent), // ERP-PODOC-VAT0 (v1.0001330): a stored 0 stays 0 (was `|| 14`)
                         source: 'PROCUREMENT',
-                        status: isOrderApproved ? 'RUNNING_OUTSOURCING_CONTRACT' : 'NEW',
+                        status: isOrderApproved && !buyingClosed(order) ? 'RUNNING_OUTSOURCING_CONTRACT' : 'NEW',
                         noRfpNeeded: true,
                         componentNumber: item.supplierPartNumber || `CMP-${order.internalOrderNumber || 'ORD'}-${idx + 1}-1`,
                         contractNumber: contractNum,
@@ -5549,7 +5550,7 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
                     partListOf(item).forEach(comp => { // ERP-NULL-PART (G5): parts that are not a list get no default part and are kept as stored
                         if (comp == null || typeof comp !== 'object') return; // ERP-NULL-PART round 2 (G1); odd-parts leftovers: a null or plain-value part (text, true, number) is skipped and kept as stored, as in finalize-study
                         if (comp.noRfpNeeded === undefined) comp.noRfpNeeded = true;
-                        if (isOrderApproved && comp.noRfpNeeded && comp.source !== 'STOCK' && (comp.status === 'PENDING_OFFER' || !comp.status || comp.status === 'NEW')) {
+                        if (isOrderApproved && !buyingClosed(order) && comp.noRfpNeeded && comp.source !== 'STOCK' && (comp.status === 'PENDING_OFFER' || !comp.status || comp.status === 'NEW')) {
                             comp.status = 'RUNNING_OUTSOURCING_CONTRACT';
                         }
                     });
@@ -7985,6 +7986,7 @@ const addToCollection = (col) => (req, res) => {
     const poDroppedC = (col === 'orders' && Array.isArray(newItem.items)) ? poFieldsKeepStored([], newItem.items) : 0; // Round 1325 round 3 (money): a new part gets no client PO number / PO group
     const rcvOutC = []; // Round 1326 round 2 (validator 1326 M1, CR1): a new order's parts get no client receivedQty / receipt status (RECEIVED, STOCKED)
     if (col === 'orders' && Array.isArray(newItem.items)) newPartsServerFields([], newItem.items, { receiptOnly: true, out: rcvOutC });
+    if (col === 'orders' && Array.isArray(newItem.items)) cleanNewItems(newItem.items);
     const lineCntC = (col === 'orders' && Array.isArray(newItem.items)) ? newLinesServerCounts([], newItem.items) : 0; // v1.0001336 (ERP-1336-C2): no client made / hub-received count on a new order
     if (col === 'orders' && Array.isArray(newItem.items)) { const sdC = stockDupPartRefusal(null, newItem.items, isStockOrder(newItem)); if (sdC) return res.status(400).json(sdC); } // Round 1325 (ERP-STOCK-DUPPART-ALLOC)
     const user = req.headers['x-user'] || 'System';
@@ -8018,6 +8020,7 @@ const addToCollection = (col) => (req, res) => {
     if (col === 'orders') {
         // R38 B9 (decision 2 of QUEUE-PLAN-R38): an order names its customer (an internal stock order excepted); refused with the
         // screen's text (shared/orderInput.js).
+        cleanNewOrder(newItem);
         if (orderCustomerMissing({ customerName: req.body.customerName, customerReferenceNumber: req.body.customerReferenceNumber || req.body.customerPoNumber })) {
             return res.status(400).json({ error: CUSTOMER_REQUIRED, errorAr: CUSTOMER_REQUIRED_AR });
         }
@@ -10207,6 +10210,7 @@ app.post('/api/v1/orders/:id/items', (req, res) => {
     exemptFlagsKeepStored([], [newItem]); // Round 1324 (ERP-IDLESS-PO-PART): a new line's parts get no client exemption field
     const poDroppedA = poFieldsKeepStored([], [newItem]); // Round 1325 round 3 (validator 2 must-fix, money): nor a client PO number / PO group (a copy with FAKE-H1)
     const rcvOutA = []; newPartsServerFields([], [newItem], { out: rcvOutA }); // Round 1326 (ERP-PART-RECEIVED-CLIENT (1)): nor a client received quantity / status
+    cleanNewItems([newItem]);
     { const dupA = dupPartLinkRefusal(order, [...(order.items || []), newItem]); if (dupA) return res.status(400).json(dupA); } // v1.0001319 (validator 1319 round 2)
     { const sdA = stockDupPartRefusal(order, [...(order.items || []), newItem], isStockOrder(order)); if (sdA) return res.status(400).json(sdA); } // Round 1325 (ERP-STOCK-DUPPART-ALLOC)
     const compKeepSnap = JSON.parse(JSON.stringify(order)); // ERP-COMPKEEP: the order before this request
@@ -10286,6 +10290,10 @@ app.put('/api/v1/orders/:id/items/:itemId', (req, res) => {
         if (Array.isArray(req.body.components)) exemptFlagsKeepStored([oldItem], [{ id: oldItem.id, components: req.body.components }]);
         if (Array.isArray(req.body.components)) poDroppedL = poFieldsKeepStored([oldItem], [{ id: oldItem.id, components: req.body.components }]); // Round 1325 round 3 (money)
         if (Array.isArray(req.body.components)) newPartsServerFields([oldItem], [{ id: oldItem.id, components: req.body.components }], { out: rcvOutL }); // Round 1326 (ERP-PART-RECEIVED-CLIENT (1))
+        if (Array.isArray(req.body.components)) {
+            const refusal = partChangeRefusal(order, oldItem.components, req.body.components);
+            if (refusal) return res.status(400).json(refusal);
+        }
         EXEMPT_FLAG_FIELDS.forEach(f => { delete req.body[f]; });
         // v1.0001335 (ERP-P1-LINE-LOWER-STOCK): manufacturedQty / consumedQty are server-owned (the line and its stored parts keep theirs)
         { const lineB = { ...req.body, id: oldItem.id }; madeUsedKeepStored([oldItem], [lineB]); LINE_PROGRESS_COUNTS.forEach(f => { if (Object.prototype.hasOwnProperty.call(lineB, f)) req.body[f] = lineB[f]; else delete req.body[f]; }); } // v1.0001337 (ERP-1337-C5): all line progress counts
@@ -14630,6 +14638,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 // own stock (source STOCK / CONSUMED); a real stock-allocation part as on the other PO actions. The units of a received part
                 // go to free stock by revert-po (the delivered part of the PO stays owed) or the order cancel / rollback.
                 { const r = allocPartActionRefusal(order, [ctsComp], 'Convert to stock order (convert-to-stock-order)', db.orders || []); if (r) { const e = new Error(r.error); e.errorAr = r.errorAr; throw e; } }
+                { const r = convertRefusal(order, ctsComp); if (r) { const e = new Error(r.error); e.errorAr = r.errorAr; throw e; } }
                 {
                     const ctsGot = Math.max(Number(ctsComp.receivedQty) || 0, Number(ctsComp.consumedQty) || 0);
                     const ctsSt = String(ctsComp.status || '');
@@ -14678,6 +14687,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 // ERP-C8-NOTES N4: a new part taken from own stock (source STOCK / CONSUMED) is never stored in a PO / receipt status
                 // (ORDERED etc.): the same refusal as update-component, the line edit and the order save (400, nothing changed).
                 { const acSp = stockPartPoStatusRefusal({}, newComp); if (acSp) { const e = new Error(acSp.error); e.errorAr = acSp.errorAr; throw e; } }
+                const acGated = cleanNewPart(newComp, buyingClosed(order));
 
                 // ERP-CX03-HELD (supervisor decision 2026-12-14: keep the one-part limit, refuse clearly): a normal (non-blanket) TRADING line
                 // keeps one part unless the line is split into stock and procurement; the save's single-part cap dropped a second part added
@@ -14744,7 +14754,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 }
                 
                 order.logs.push(createAuditLog(auditMessage, order.status, user));
-                if (acDropped) order.logs.push(createAuditLog(droppedFieldsLogText(0, 1), order.status, user)); // Round 1329 (N2)
+                if (acDropped || acGated) order.logs.push(createAuditLog(droppedFieldsLogText(0, 1), order.status, user));
                 break;
             }
 
@@ -14856,6 +14866,10 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 if (payload.updates && typeof payload.updates === 'object' && !stockCopyHoldsPo(ucComp)) PO_OWNED_FIELDS.forEach(f => { delete payload.updates[f]; });
                 // Round 1329 (ERP-1326-NICE N1): a stored part is marked received only by Receive (no receivedQty / RECEIVED from an update)
                 { const rr = (payload.updates && typeof payload.updates === 'object') ? receiptFieldsRefusal(ucComp, payload.updates) : null; if (rr) { const e = new Error(rr.error); e.errorAr = rr.errorAr; throw e; } }
+                if (payload.updates && typeof payload.updates === 'object') {
+                    const r = partChangeRefusal(order, [ucComp], [{ ...ucComp, ...payload.updates }]);
+                    if (r) { const e = new Error(r.error); e.errorAr = r.errorAr; throw e; }
+                }
                 // ERP-1347-NONCRIT: an update that makes a part AWARDED names a known supplier, as the award action does (v1.0001347
                 // ERP-AWARD-NOSUPPLIER); a part on an OUTSOURCING line may stay with no supplier (user ruling 2026-12-14). Nothing changes on refusal.
                 if (payload.updates && typeof payload.updates === 'object' && String(payload.updates.status || '').trim().toUpperCase() === 'AWARDED'
