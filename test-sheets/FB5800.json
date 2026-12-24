@@ -197,15 +197,15 @@
   },
   {
     "step_number": "29",
-    "description": "[FB5854 section F: the same on an order held from MANUFACTURING: the started part stays too; the release gives MANUFACTURING]  The same on ofmadh; release as fin1.",
-    "success_symptom": "200; the sheet is filed; IN_HOLD; the part stays RECEIVED; then MANUFACTURING.",
+    "description": "[FB5854 section F: on an order held from MANUFACTURING the cost sheet is refused (400), nothing changed; the release gives MANUFACTURING]  The same on ofmadh; release as fin1.",
+    "success_symptom": "400 (not possible in status IN_HOLD); nothing changed; the part stays RECEIVED; then MANUFACTURING.",
     "points": 1,
     "record": "status"
   },
   {
     "step_number": "30",
-    "description": "[FB5855 section F: a cost sheet on an earlier order still moves its part to RUNNING_OUTSOURCING_CONTRACT; the order moves too, but not while on hold]  The same on ofnew and ofwaith.",
-    "success_symptom": "200 each; both parts are RUNNING_OUTSOURCING_CONTRACT; ofnew is RUNNING_OUTSOURCING_CONTRACT, ofwaith stays IN_HOLD.",
+    "description": "[FB5855 section F: a cost sheet on an earlier order still moves part and order to RUNNING_OUTSOURCING_CONTRACT; on a held one it is refused]  The same on ofnew and ofwaith.",
+    "success_symptom": "ofnew: 200, part and order RUNNING_OUTSOURCING_CONTRACT. ofwaith: 400, nothing changed (order IN_HOLD, part as before).",
     "points": 1,
     "record": "status"
   }
