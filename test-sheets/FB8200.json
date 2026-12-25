@@ -1,0 +1,44 @@
+[
+  {
+    "step_number": "1",
+    "description": "[FB8200 owed part without a PO] Version: the first release holding t131. Private test copy only, made-up data, Turso / Dropbox / mail off, no outside network. Seed: made-up users with API keys (admin, procurement, sales, finance, inventory); customer 'Acme Test'; supplier s1 'Sup One'. Unless said, each case is its own order in status WAITING_SUPPLIERS (technical study ended) with one OUTSOURCING line (quantity 2, price 1000) and one part (source PROCUREMENT, supplier s1, quantity 2, unit cost 250, tax 0, nothing received), no PO number and no send-PO id; the payables then show 500 owed for the order. 'Amend' = dispatch action amend-po-extension with itemId, compId and a reason. 'Refused' = HTTP 400, error names the part and says it has no purchase order to amend and points to cancel-component-po, errorAr is Arabic, the stored order and the payables are unchanged. Amend, one order each for a part in RUNNING_OUTSOURCING_CONTRACT, WAITING_CONTRACT_START, ORDERED on a MANUFACTURING line and ORDERED on a TRADING line; send two more as sales and as admin.",
+    "success_symptom": "All refused and 500 stays owed (before the fix: 200 and the amount owed drops to 0).",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "2",
+    "description": "[FB8201 mixed request] An order with two ORDERED parts, one with PO number PO-M and one without (1000 owed). Amend with selectedCompIds holding both, then only the part without a PO.",
+    "success_symptom": "Both refused, naming the part without a PO; 1000 stays owed and the part with a PO is not changed.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "3",
+    "description": "[FB8202 parts with a PO still amend] Amend a part with PO number and send-PO id; amend only the PO part of the two-part order; amend by sendPoId a group of two parts sharing one PO.",
+    "success_symptom": "All 200 as before the fix; the amended parts leave the payables (the two-part order goes from 1000 to 500).",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "4",
+    "description": "[FB8203 nothing to lose or already delivered] Amend (no PO) a part with 1 unit received, an AWARDED part, and a part with no supplier.",
+    "success_symptom": "All 200, same result as before the fix (received part: 500 goes to 250; the other two owe 0 before and after).",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "5",
+    "description": "[FB8204 the way out, and the role gate] On an owed part without a PO send amend as inventory, then as procurement, then cancel-component-po.",
+    "success_symptom": "Inventory gets 403. Amend is refused. cancel-component-po answers 200 and nothing is owed any more.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "6",
+    "description": "[FB8205 paid part without a PO] Pay 70 to the supplier on the part (finance, POST /api/v1/supplierPayments with orderId and componentId), then amend, then cancel-component-po.",
+    "success_symptom": "Both refused with 400; 500 stays owed and 70 stays paid (before the fix: amend answers 200 and the debt is wiped). Known non-critical gap: a paid part has no working cancel way yet.",
+    "points": "1",
+    "record": "status"
+  }
+]

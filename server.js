@@ -80,6 +80,7 @@ import { UNASSIGNED_MONEY_ACCOUNT, UNASSIGNED_LABEL, moneyAccountsOf, findMoneyA
 import { countsAsReportCost, isUnboughtComponent } from './shared/reportCost.js';
 import { orderCustomerKey, orderRefKey, duplicateOrderOf, whitespaceDuplicateOrderOf, duplicateOrderRefusal, CUSTOMER_REQUIRED, CUSTOMER_REQUIRED_AR, orderCustomerMissing } from './shared/orderInput.js'; // R38 B9
 import { computeReceivables, computePayables, orderPaidInLE, orderReceivableLE, closedContractCoverage, orderCommitmentGrossAP, orderWhtAmountAP, orderFxAP, figAP, compTaxPctAP, taxPctOrDefault, isSupplierPoPartAP, isOwnSupplierPoRowAP, apPoQtyAP, apOwnRowIndexAP, supplierAllocViewAP, viewAllocationsOfAP } from './shared/arap.js'; // v1.0001341: own PO rows + PO quantity once
+import { noPoAmendRefusal } from './shared/noPoAmendKeep.js';
 import { owedRouteRefusal } from './shared/owedRouteKeep.js';
 import { owedPartsRefusal } from './shared/owedKeep.js';
 import { isInternalStockOrder, isInternalStockMoneyOrder, isRenamedStockOrder, orderPaymentsLE, isRealizedSale, ownLinesAreSales, paymentLE, blanketRootOf, callOffsOfBlanket, trimRef, resolveBlanketLink, blanketLinkRefusal, blanketLinkMap, isRejectedStatus, sameCustomerName } from './shared/orderMoney.js';
@@ -15354,6 +15355,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     throw new Error("No eligible components found for PO amendment extension");
                 }
 
+                { const npR = noPoAmendRefusal(order, targets.map(t => t.comp)); if (npR) { const e = new Error(npR.error); e.errorAr = npR.errorAr; throw e; } }
                 let hasLeftover = false;
                 targets.forEach(({ item, comp }) => {
                     const res = executeComponentPoCancelOrExtension(item, comp, cancelReason, true);
