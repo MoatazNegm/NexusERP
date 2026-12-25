@@ -1,0 +1,32 @@
+[
+ {
+  "step_number": "1",
+  "description": "[FB9420 section A: partly paid, single cancel] Version: the first release holding t142. Private test copy only, made-up data, Turso / Dropbox / mail off, no outside network. Seed: made-up users with API keys (procurement, inventory); supplier s1 'Sup One'; unless said, each case is its own order with one ORDERED part of quantity 2 at 250, tax 0 (500 owed), no PO number. Calls: POST /api/v1/orders/:id/dispatch-action. Pay 70 on the part, then cancel-component-po with isExtension true.",
+  "success_symptom": "400; the text says the part has no purchase number and names receive-component; errorAr is Arabic; the stored order is unchanged and 500 stays owed (before t142: 200 and 500 goes to 0)."
+ },
+ {
+  "step_number": "2",
+  "description": "[FB9420 section B: half delivered and part-paid, single cancel] Version: the first release holding t142. Private test copy only, made-up data, Turso / Dropbox / mail off, no outside network. Seed: made-up users with API keys (procurement, inventory); supplier s1 'Sup One'; unless said, each case is its own order with one ORDERED part of quantity 2 at 250, tax 0 (500 owed), no PO number. Calls: POST /api/v1/orders/:id/dispatch-action. One order with 1 of 2 received, one with 250 paid; cancel-component-po with isExtension true on each.",
+  "success_symptom": "Both 400, orders unchanged, 500 stays owed (before t142: 200 and 500 goes to 250)."
+ },
+ {
+  "step_number": "3",
+  "description": "[FB9420 section C: batch cancel] Version: the first release holding t142. Private test copy only, made-up data, Turso / Dropbox / mail off, no outside network. Seed: made-up users with API keys (procurement, inventory); supplier s1 'Sup One'; unless said, each case is its own order with one ORDERED part of quantity 2 at 250, tax 0 (500 owed), no PO number. Calls: POST /api/v1/orders/:id/dispatch-action. cancel-po-batch with isExtension true: a part paid 70 with a send-PO id; a half delivered one; a group of a part with PO number PO-M and a part without, both paid 70.",
+  "success_symptom": "All 400, naming the part without a PO number; nothing in the group changes (1000 stays owed)."
+ },
+ {
+  "step_number": "4",
+  "description": "[FB9420 section D: allowed neighbours] Version: the first release holding t142. Private test copy only, made-up data, Turso / Dropbox / mail off, no outside network. Seed: made-up users with API keys (procurement, inventory); supplier s1 'Sup One'; unless said, each case is its own order with one ORDERED part of quantity 2 at 250, tax 0 (500 owed), no PO number. Calls: POST /api/v1/orders/:id/dispatch-action. With isExtension true: a fully paid part (500), a part with a PO number paid 70, and a part with nothing paid or delivered; single and batch.",
+  "success_symptom": "All 200, as before t142."
+ },
+ {
+  "step_number": "5",
+  "description": "[FB9420 section E: no flag, sign-in and role] Version: the first release holding t142. Private test copy only, made-up data, Turso / Dropbox / mail off, no outside network. Seed: made-up users with API keys (procurement, inventory); supplier s1 'Sup One'; unless said, each case is its own order with one ORDERED part of quantity 2 at 250, tax 0 (500 owed), no PO number. Calls: POST /api/v1/orders/:id/dispatch-action. cancel-component-po without isExtension on a paid part; the flagged call without an API key; the flagged call as inventory.",
+  "success_symptom": "400 (cannot cancel directly); 401 or 403; 403. Nothing changes."
+ },
+ {
+  "step_number": "6",
+  "description": "[FB9420 section F: the way out] Version: the first release holding t142. Private test copy only, made-up data, Turso / Dropbox / mail off, no outside network. Seed: made-up users with API keys (procurement, inventory); supplier s1 'Sup One'; unless said, each case is its own order with one ORDERED part of quantity 2 at 250, tax 0 (500 owed), no PO number. Calls: POST /api/v1/orders/:id/dispatch-action. On a refused paid part: receive-component as inventory for 2 units, then cancel-component-po with isExtension true as procurement.",
+  "success_symptom": "Both 200; 500 stays owed and the paid amount stays paid."
+ }
+]
