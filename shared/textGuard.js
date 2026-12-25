@@ -34,6 +34,12 @@ export function makeTextSafe(value) {
     return value;
 }
 
+// True when JSON text may hold a key toString: written plainly, or with any escape that could spell one of its
+// letters (\u0050 to \u007f). May say true without such a key; never says false with one.
+export function mayHoldToString(text) {
+    return /"toString"\s*:/.test(text) || /\\u00[567]/.test(text);
+}
+
 export function refusedStatus(body, stored) {
     const bad = [];
     walk(body, (o) => { if (hasBadStatus(o)) bad.push(o); });
