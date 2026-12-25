@@ -72,6 +72,7 @@ import { saveRefusal, createRefusal, actionRefusal, sheetMayMove, keepOwnFields,
 import { buyingClosed, boughtStatus, cleanNewPart, cleanNewItems, partChangeRefusal, convertRefusal, cleanNewOrder, keepSupplierlessMarks } from './shared/buyingGate.js';
 import { owedWithoutPoRefusal } from './shared/owedWithoutPo.js';
 import { newPartRefusal } from './shared/newPartOwed.js';
+import { dropSupplierOnOutsourcing } from './shared/outsourceSupplier.js';
 import { offerSupplierDrop } from './shared/offerSupplier.js';
 import { buyingFieldsKeepStored, ORDER_CANCEL_ROLES, ROLLBACK_TO_LOGGED_DENIED, rollbackToLoggedStateRefusal, rollbackToLoggedPoRefusal, poPartsDropRefusal, dupPartLinkRefusal, poPartTermsRefusal, allocPartClientRefusal, isRealStockAllocation, allocPartActionRefusal, rfpAwardStateRefusal, issuedPoPartsOf, consumedPoPartsOf, consumedPoQtyHeld, idlessIssuedPoPairs, exemptFlagsKeepStored, EXEMPT_FLAG_FIELDS, poFieldsKeepStored, newPartsServerFields, newLinesServerCounts, droppedLineCountsLogText, LINE_PROGRESS_COUNTS, addedPartServerFields, receiptFieldsRefusal, receiveComponentRefusal, stockPartsStatusRefusal, stockPartPoStatusRefusal, lineReceiptRefusal, droppedFieldsLogText, reallyDroppedCount, PO_OWNED_FIELDS, stockCopyHoldsPo, stockDupFree, stockDupText, stockDupPartRefusal, stockPartBaseOf, stockIdCopies, primaryStockCopy, dupLineIdRefusal, pairLinesAndParts, ownStockDupPartRefusal } from './shared/orderPermissions.js';
 import { recordRevMiddleware, staleRefusal } from './shared/orderRev.js'; // a save from an old copy of an order is refused
@@ -5580,6 +5581,11 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
         if (!item.productionType) {
             item.productionType = 'TRADING';
         }
+        // A line that becomes OUTSOURCING gives up the supplier of its parts that are not bought yet (never a supplier payable).
+        if (oldOrder) {
+            const droppedSup = dropSupplierOnOutsourcing((oldOrder.items || []).find(i => i && i.id === item.id), item);
+            if (droppedSup) order.logs.push(createAuditLog(`[AUTO] Item ${idx + 1} is OUTSOURCING: supplier removed from ${droppedSup} part(s) not bought yet.`, order.status, user));
+        }
 
         const isOrderApproved = Boolean(order.technicalReviewFinishedAt) || (order.status && ![OrderStatus.LOGGED, OrderStatus.TECHNICAL_REVIEW].includes(statusForChecks(order)) && !blockedBeforeReviewEnd(order, oldOrder));
 
@@ -10589,6 +10595,9 @@ app.put('/api/v1/orders/:id/items/:itemId', (req, res) => {
       { const osRs = ownStockRaises(order, [nextItems[itemIdx]]); const osR = ownStockRaiseRefusal(db, order, osRs); if (osR) return res.status(400).json(osR); applyOwnStockRaises(osRs); } }
     const compKeepSnap = jsonCopy(order); // ERP-COMPKEEP: the order before this request
     order.items[itemIdx] = { ...oldItem, ...req.body };
+    // Same rule as in processedOrderInternal, which cannot see the stored line here (this route passes the changed record as the old one).
+    { const droppedSup = dropSupplierOnOutsourcing(oldItem, order.items[itemIdx]);
+      if (droppedSup) order.logs.push(createAuditLog(`[AUTO] Item ${itemIdx + 1} is OUTSOURCING: supplier removed from ${droppedSup} part(s) not bought yet.`, order.status, user)); }
     ORDER_SAVE_KEEPS_ODD_QTY.add(order); // v1.0001319 (ERP-ITEMS-QTY-STORE1): a line's unchanged odd stored quantity stays as stored
     lineChangeLogs({ items: [oldItem] }, { items: [order.items[itemIdx]], status: order.status }, user); // R38 B11 (row 41): the line's own log (Line Item Activity)
     order.logs = order.logs || [];
