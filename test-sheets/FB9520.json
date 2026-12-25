@@ -1,0 +1,32 @@
+[
+ {
+  "step_number": "1",
+  "description": "[FB9520: Own minimum lowered] Version: the first release holding t138. Private test copy only, made-up data, Turso / Dropbox / mail off, no outside network. Order with line price 52 and part cost 50 (under the 15% minimum), awarded, marked held. Sales sets the customer own minimumMarginPct to -99, then procurement issues the PO.",
+  "success_symptom": "Customer save 200; PO refused 400; part stays AWARDED; the hold mark stays."
+ },
+ {
+  "step_number": "2",
+  "description": "[FB9521: Saved under a low-minimum customer] Version: the first release holding t138. Private test copy only, made-up data, Turso / Dropbox / mail off, no outside network. Sales saves the held order under a customer whose own minimum is -99, procurement issues the PO; sales saves it back and procurement tries again.",
+  "success_symptom": "Both PO calls refused 400; the hold mark stays."
+ },
+ {
+  "step_number": "3",
+  "description": "[FB9522: Figures recover; only management releases] Version: the first release holding t138. Private test copy only, made-up data, Turso / Dropbox / mail off, no outside network. Admin raises the line price to 1000, procurement issues the PO; sales tries release-margin; management releases; procurement issues again.",
+  "success_symptom": "PO refused 400 before the release; sales release refused; management release 200; PO then 200."
+ },
+ {
+  "step_number": "4",
+  "description": "[FB9523: Held order cannot be made exempt] Version: the first release holding t138. Private test copy only, made-up data, Turso / Dropbox / mail off, no outside network. Admin saves the held order with a contractId; sales renames its customer to Internal Stock; procurement issues the PO.",
+  "success_symptom": "Both saves refused 400; PO refused 400."
+ },
+ {
+  "step_number": "5",
+  "description": "[FB9524: Merge into a low-minimum customer] Version: the first release holding t138. Private test copy only, made-up data, Turso / Dropbox / mail off, no outside network. Finance merges the customer of a held order into a customer with own minimum -99.",
+  "success_symptom": "Merge refused 400; the order keeps its customer; PO refused 400."
+ },
+ {
+  "step_number": "6",
+  "description": "[FB9525: Release at low figures stays] Version: the first release holding t138. Private test copy only, made-up data, Turso / Dropbox / mail off, no outside network. Management releases a held order without changing figures; orders are read again; procurement issues the PO.",
+  "success_symptom": "Release 200; no hold mark after the read; PO 200."
+ }
+]

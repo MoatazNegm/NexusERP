@@ -930,6 +930,9 @@ const orderComponentsRequiringPo = (order) => {
 };
 
 const canIssuePoForOrder = (order, minMargin) => {
+    // A flagged hold stays until a management release, whatever the figures or the minimum (exempt kinds aside).
+    if (order.marginHoldOpen && !(isStockOrder(order) || order.blanketOrder || order.contractId || order.blanketContractId)) return false;
+
     const procurementComponents = orderComponentsRequiringPo(order);
     if (procurementComponents.length === 0) return false;
 
@@ -975,9 +978,10 @@ const mhMinimumMarginPct = (db, order) => {
     return settings?.minimumMarginPct || 15;
 };
 
-// same margin figures as canIssuePoForOrder
+// A flagged hold stays until a management release; without the flag, same margin figures as canIssuePoForOrder.
 const mhOrderHeldForMargin = (db, order) => {
     if (isStockOrder(order) || order.blanketOrder || order.contractId || order.blanketContractId) return false;
+    if (order.marginHoldOpen) return true;
     const minMargin = mhMinimumMarginPct(db, order);
     const rate = marginFx(order);
     if (order.marginReleasedSig && order.marginReleasedSig === marginReleaseSig(order.items, minMargin, rate)) return false;
@@ -1070,8 +1074,8 @@ const mhRequestRefused = (db, order, nextItems) => {
 };
 
 const mhRefusalBody = () => ({
-    error: 'This order is held for margin until management releases it or the margin recovers.',
-    errorAr: 'هذا الطلب موقوف بسبب هامش الربح حتى تعتمده الإدارة أو يعود الهامش إلى الحد الأدنى.'
+    error: 'This order is held for margin until management releases it.',
+    errorAr: 'هذا الطلب موقوف بسبب هامش الربح حتى تفرج عنه الإدارة.'
 });
 
 // the parts that owe nothing before a step, with the status each one had
@@ -8660,8 +8664,8 @@ const updateInCollection = (col) => (req, res) => {
     if (col === 'orders' && mhOrderHeldForMargin(db, oldItem) &&
         (updated.blanketOrder || updated.contractId || updated.blanketContractId || isStockOrder(updated))) {
         return res.status(400).json({
-            error: 'This order is held for margin. It cannot be made exempt (contract, blanket or internal stock) until management releases it or the margin recovers.',
-            errorAr: 'هذا الطلب موقوف بسبب هامش الربح. لا يمكن إعفاؤه (عقد أو طلب إطاري أو مخزون داخلي) حتى تفرج عنه الإدارة أو يتحسن الهامش.'
+            error: 'This order is held for margin. It cannot be made exempt (contract, blanket or internal stock) until management releases it.',
+            errorAr: 'هذا الطلب موقوف بسبب هامش الربح. لا يمكن إعفاؤه (عقد أو طلب إطاري أو مخزون داخلي) حتى تفرج عنه الإدارة.'
         });
     }
     // R38 B9: an edit that changes the customer or the PO reference is refused when another not-rejected order of the same customer
@@ -9455,7 +9459,8 @@ const ordersFreedByMerge = (db, primary, secondaryIds) => {
     });
     const after = { ...db, customers };
     // An order the rule cannot read (broken lines) does not count as held, so it does not stop a merge.
-    const isHeld = (store, o) => { try { return mhOrderHeldForMargin(store, o); } catch { return false; } };
+    // t127 judges by the figures: with the noted mark left in, every marked order would read as held after the merge (t138).
+    const isHeld = (store, o) => { try { return mhOrderHeldForMargin(store, { ...o, marginHoldOpen: false }); } catch { return false; } };
     return (db.orders || []).filter(o => o && isHeld(db, { ...o })
         && !isHeld(after, { ...o, customerName: movedNames.includes(o.customerName) ? primary.name : o.customerName }));
 };
