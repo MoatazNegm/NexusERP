@@ -1,0 +1,37 @@
+[
+  {
+    "step_number": "1",
+    "description": "[FB10270 section A: delivery while a part is partly arrived] Receive 1 of part A and 2 of part B. Release from the hub, ship and confirm delivery of 3 units (with an uploaded delivery note). Version: the first release holding this fix. Made-up data only, on a private test server. Seed: a user of each inventory and admin role; one customer; one supplier; a non-blanket order waiting for suppliers with one trading line of quantity 4, approved for dispatch 4, and two bought parts A and B (quantity 2 each, ORDERED, on a supplier PO), each with its own stock row holding 10 on hand and 0 reserved.",
+    "success_symptom": "Every call answers 200. Part A consumed 1, part B consumed 2. Both stock rows show 10 on hand and 0 reserved (no unit of other stock is taken).",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "2",
+    "description": "[FB10271 section B: the rest arrives and is delivered] Continue from step 1: receive the last unit of part A, then release, ship and confirm 1 unit. Version: the first release holding this fix. Made-up data only, on a private test server. Seed: a user of each inventory and admin role; one customer; one supplier; a non-blanket order waiting for suppliers with one trading line of quantity 4, approved for dispatch 4, and two bought parts A and B (quantity 2 each, ORDERED, on a supplier PO), each with its own stock row holding 10 on hand and 0 reserved.",
+    "success_symptom": "The order becomes DELIVERED. Each part consumed 2. Both stock rows show 10 on hand and 0 reserved.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "3",
+    "description": "[FB10272 section C: refusal above what arrived] On a new order of the same kind receive 1 of part A and 2 of part B, then try to release 4 units from the hub. Version: the first release holding this fix. Made-up data only, on a private test server. Seed: a user of each inventory and admin role; one customer; one supplier; a non-blanket order waiting for suppliers with one trading line of quantity 4, approved for dispatch 4, and two bought parts A and B (quantity 2 each, ORDERED, on a supplier PO), each with its own stock row holding 10 on hand and 0 reserved.",
+    "success_symptom": "Refused (only 3 units available in the hub). Delivered count, consumed counts and both stock rows are unchanged.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "4",
+    "description": "[FB10273 section D: rows with no other stock] Same as step 1, but both stock rows start with 0 on hand and 0 reserved. Version: the first release holding this fix. Made-up data only, on a private test server. Seed: a user of each inventory and admin role; one customer; one supplier; a non-blanket order waiting for suppliers with one trading line of quantity 4, approved for dispatch 4, and two bought parts A and B (quantity 2 each, ORDERED, on a supplier PO), each with its own stock row holding 10 on hand and 0 reserved.",
+    "success_symptom": "Delivery of 3 answers 200. Both rows end at 0 on hand and 0 reserved. The history holds no 'Delivered more than the stock record had' entry.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "5",
+    "description": "[FB10274 section E: two partial deliveries] On a new order of the same kind receive 1 of part A and 2 of part B, then deliver 2 units and afterwards 1 unit. Version: the first release holding this fix. Made-up data only, on a private test server. Seed: a user of each inventory and admin role; one customer; one supplier; a non-blanket order waiting for suppliers with one trading line of quantity 4, approved for dispatch 4, and two bought parts A and B (quantity 2 each, ORDERED, on a supplier PO), each with its own stock row holding 10 on hand and 0 reserved.",
+    "success_symptom": "After the first delivery: part A consumed 1, part B 1; row A 10/0, row B 11/1. After the second: A consumed 1, B 2; both rows 10 on hand and 0 reserved.",
+    "points": "1",
+    "record": "status"
+  }
+]
