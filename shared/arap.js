@@ -9,6 +9,7 @@
 
 import { isInternalStockOrder, orderFxRate, orderPaymentsLE, blanketRootOf, isClosedBlanketRoot, callOffsOfBlanket, sameCustomerName } from './orderMoney.js';
 import { keptDeliveredPart } from './cancelKeep.js'; // t149
+import { shareById } from './shareById.js'; // t178
 import { poReleasedQty, isTakenFromStockEntry, ownRowAllocIndex, heldAwayQty, isOwnPoRowEntry, heldOnCancelIds, partStatusAP } from './allocHeld.js'; // v1.0001334 (ERP-MFG-RELEASE-PO-AP-DROP); v1.0001341: the PO quantity of a stock part (ERP-INTRANSIT-AP-DOUBLE, ERP-ALLOC-G1)
 
 const REJECTED = 'REJECTED';
@@ -269,12 +270,41 @@ export const apOwnRowIndexAP = (orders) => ownRowAllocIndex(orders || []);
 //     payment it came from. Money is taken from the latest payments on a part first.
 // Parts outside allocations from stock (never allocated from, no entry, no used units kept off) are not touched: their figures are
 // exactly as before. Returns { perComp: { componentId: amount }, byPayment: Map(paymentId -> [{ componentId, amount }]),
-// excess: [{ paymentId, supplierId, date, amount }], excessBySupplier: { supplierId: amount }, excessTotal }.
+// excess: [{ paymentId, supplierId, date, amount }], excessBySupplier: { supplierId: amount }, excessTotal, paidOf, paidByPaymentOf }.
+// t178 (money): several parts can carry the same id (on one order, on two orders, bought from two suppliers). Payments are stored per part
+// id, so a reader that took perComp[id] for each of them counted the same money once per part (two parts of 228 and one payment of 114
+// read 228 paid). perComp stays the money per id; what ONE part reads is paidOf(part): the money of its id given out once
+// (shared/shareById.js), first to the part on the order and of the supplier the payment names, then in list order up to each part's value.
+// Steps 2 and 3 compare the money of an id with the value of ALL parts that carry it. An id carried by one part reads exactly as before.
+//  paidOf(part): the money this part reads.  paidByPaymentOf(part): null when no other part carries its id (read the payments' allocations
+//  by id, as before), else Map(paymentId -> amount this part reads of that payment); the amounts add up to paidOf(part).
 const NOT_COMMITTED_AP = ['CANCELLED', 'NEW', 'PENDING_OFFER', 'RFP_SENT', 'AWARDED'];
+// t178: the parts that are supplier PO rows, in list order (the rows computePayables counts)
+const poRowsAP = (list, ix) => {
+    const rows = [];
+    list.forEach(o => {
+        const rejected = o.status === REJECTED;
+        const add = (c) => { if (c && typeof c === 'object' && c.id !== undefined && c.id !== null && isOwnSupplierPoRowAP(c) && !NOT_COMMITTED_AP.includes(partStatusAP(ix, o, c))) rows.push({ o, c }); };
+        (o.items || []).forEach(it => it && partsOfAP(it).forEach(c => { if (!rejected || isKeptDeliveredPoAP(c)) add(c); }));
+        (o.keptSupplierPos || []).forEach(c => { if (isKeptDeliveredPoAP(c)) add(c); });
+    });
+    return rows;
+};
+const labelAP = (v) => (v === undefined || v === null) ? '' : String(v); // t178: order and supplier ids are compared as text on both sides
 export const supplierAllocViewAP = (orders, sps, idx) => {
     const list = (Array.isArray(orders) ? orders : []).filter(o => o && typeof o === 'object');
     const ix = idx || apOwnRowIndexAP(list);
-    const pieces = new Map(); // componentId -> [{ pid, sid, date, amount, seq }]
+    const poRows = poRowsAP(list, ix);
+    // t178: an id carried by parts of several suppliers is kept per supplier (money paid to one supplier never covers another one's part)
+    const suppliersOfId = new Map();
+    const noteSupplier = (c) => { const k = String(c.id); if (!suppliersOfId.has(k)) suppliersOfId.set(k, new Set()); suppliersOfId.get(k).add(labelAP(c.supplierId)); };
+    poRows.forEach(({ c }) => noteSupplier(c));
+    list.forEach(o => (o.items || []).forEach(it => it && partsOfAP(it).forEach(c => { if (c && c.id !== undefined && c.id !== null && isTakenFromStockEntry(c)) noteSupplier(c); })));
+    const keyOf = (id, supplierId) => { const k = String(id), of = suppliersOfId.get(k); return of && of.size > 1 ? `${k}\u0000${labelAP(supplierId)}` : k; };
+    const keyOfPart = (c) => keyOf(c.id, c.supplierId);
+    const rowsOfKey = new Map(); // key -> its supplier PO rows
+    poRows.forEach(r => { const k = keyOfPart(r.c); if (!rowsOfKey.has(k)) rowsOfKey.set(k, []); rowsOfKey.get(k).push(r); });
+    const pieces = new Map(); // key -> [{ pid, sid, cid, oid, date, amount, seq }] (cid: part id, oid: the order the money is meant for)
     let seq = 0;
     (Array.isArray(sps) ? sps : []).forEach(sp => {
         if (!sp || typeof sp !== 'object' || !Array.isArray(sp.allocations)) return;
@@ -282,16 +312,16 @@ export const supplierAllocViewAP = (orders, sps, idx) => {
             if (!a || a.componentId === undefined || a.componentId === null) return;
             const amt = figAP(a.amount);
             if (!amt) return;
-            const k = String(a.componentId);
+            const k = keyOf(a.componentId, sp.supplierId);
             if (!pieces.has(k)) pieces.set(k, []);
-            pieces.get(k).push({ pid: sp.id, sid: sp.supplierId, date: sp.date, amount: amt, seq: seq++ });
+            pieces.get(k).push({ pid: sp.id, sid: sp.supplierId, cid: String(a.componentId), oid: labelAP(a.orderId), date: sp.date, amount: amt, seq: seq++ });
         });
     });
     const total = (k) => r2w((pieces.get(k) || []).reduce((t, p) => t + p.amount, 0));
     const later = (a, b) => { const ta = Date.parse(a.date), tb = Date.parse(b.date); const da = Number.isFinite(ta) ? ta : 0, db2 = Number.isFinite(tb) ? tb : 0; return da !== db2 ? db2 - da : b.seq - a.seq; };
-    // takes up to amt from the latest pieces of component `from`; returns the pieces taken
-    const take = (from, amt) => {
-        const src = (pieces.get(from) || []).slice().sort(later);
+    // takes up to amt from the latest pieces of component `from` (t178: only those `pick` accepts, when given); returns the pieces taken
+    const take = (from, amt, pick) => {
+        const src = (pieces.get(from) || []).filter(p => !pick || pick(p)).sort(later);
         const out = [];
         let left = r2w(amt);
         src.forEach(p => {
@@ -304,9 +334,18 @@ export const supplierAllocViewAP = (orders, sps, idx) => {
         pieces.set(from, (pieces.get(from) || []).filter(p => p.amount > 0.004));
         return out;
     };
-    const give = (to, got) => { if (!got.length) return; if (!pieces.has(to)) pieces.set(to, []); pieces.get(to).push(...got); };
+    const give = (o, c, got) => { if (!got.length) return; const to = keyOfPart(c); if (!pieces.has(to)) pieces.set(to, []); pieces.get(to).push(...got.map(p => ({ ...p, cid: String(c.id), oid: labelAP(o.id) }))); };
     // v1.0001341 round 3 (ERP-1341-R3): an older used-up stock part (shared/allocHeld.js partStatusAP) is a delivered PO, its money counts on it
     const gross = (o, c) => NOT_COMMITTED_AP.includes(String(partStatusAP(ix, o, c) || '').toUpperCase()) ? 0 : apPoQtyAP(ix, o, c) * figAP(c.unitCost) * (1 + (compTaxPctAP(c, 14) / 100));
+    // t178: a part and the other supplier PO rows with its id, each with what it can take
+    const twinsOf = (o, c) => [{ o, c }, ...(rowsOfKey.get(keyOfPart(c)) || []).filter(r => r.c !== c)].map(r => ({ ...r, cap: gross(r.o, r.c) }));
+    // t178: the money of a part's id beyond the value of ALL parts that carry it (one part: total - its value, as before)
+    const overValue = (o, c) => {
+        const k = keyOfPart(c), rows = twinsOf(o, c);
+        if (rows.length === 1) return r2w(total(k) - rows[0].cap);
+        const caps = rows.map(r => r2w(Math.max(0, r.cap)));
+        return r2w(shareById(rows.map((r, i) => ({ id: k, cap: caps[i] })), { [k]: total(k) }).reduce((t, v, i) => t + Math.max(0, v - caps[i]), 0));
+    };
     // every part of the lines by "<order id>::<part id>" (stock parts are looked up here)
     const partAt = new Map();
     list.forEach(o => (o.items || []).forEach(it => it && partsOfAP(it).forEach(c => { if (c && typeof c === 'object' && c.id !== undefined && c.id !== null) partAt.set(`${o.id}::${c.id}`, { o, c }); })));
@@ -331,24 +370,43 @@ export const supplierAllocViewAP = (orders, sps, idx) => {
     });
     const sameSup = (a, b) => String(a.supplierId || '') === String(b.supplierId || '');
     // 1. money on an entry taken from received stock counts on its stock part
-    taken.forEach(({ e, sp }) => { if (sameSup(e, sp.c)) give(String(sp.c.id), take(String(e.id), total(String(e.id)))); });
+    // t178: when other parts carry the entry's id, only the money that names the entry's order, beyond what those parts can take there
+    const takenByKey = new Map();
+    taken.forEach(({ e }) => { const k = keyOfPart(e); takenByKey.set(k, (takenByKey.get(k) || 0) + 1); });
+    const takenMoney = (o, e) => {
+        const k = keyOfPart(e), mates = rowsOfKey.get(k) || [];
+        if (!mates.length && takenByKey.get(k) === 1) return take(k, total(k));
+        const named = (p) => p.oid === labelAP(o.id);
+        const here = mates.filter(r => labelAP(r.o.id) === labelAP(o.id)).reduce((t, r) => t + gross(r.o, r.c), 0);
+        return take(k, r2w((pieces.get(k) || []).filter(named).reduce((t, p) => t + p.amount, 0) - here), named);
+    };
+    taken.forEach(({ o, e, sp }) => { if (sameSup(e, sp.c)) give(sp.o, sp.c, takenMoney(o, e)); });
+    // t178: money of an id that only such entries carry and that names none of their orders: to the first one's stock part
+    taken.forEach(({ e, sp }) => { const k = keyOfPart(e); if (takenByKey.get(k) > 1 && !rowsOfKey.has(k) && sameSup(e, sp.c)) give(sp.o, sp.c, take(k, total(k))); });
     // 2. a stock part's money beyond what it commits covers its in-transit entries
     own.forEach(({ o, e, sp }) => {
         if (!sameSup(e, sp.c)) return;
-        const over = r2w(total(String(sp.c.id)) - gross(sp.o, sp.c));
+        // t178: when other parts carry the stock part's id: the money that names its order beyond what its id can take there goes first,
+        // so its twin on another order neither loses its own money nor takes what was paid for the moved units
+        const from = keyOfPart(sp.c), all = overValue(sp.o, sp.c), named = (p) => p.oid === labelAP(sp.o.id), at = twinsOf(sp.o, sp.c);
+        const ofOrder = at.length === 1 ? 0 : r2w((pieces.get(from) || []).filter(named).reduce((t, p) => t + p.amount, 0) - at.filter(r => labelAP(r.o.id) === labelAP(sp.o.id)).reduce((t, r) => t + r.cap, 0));
+        const over = Math.max(all, ofOrder);
         if (over <= 0.004) return;
-        const need = r2w(gross(o, e) - total(String(e.id)));
+        const twins = twinsOf(o, e);
+        const need = twins.length === 1 ? r2w(gross(o, e) - total(keyOfPart(e))) : Math.min(r2w(gross(o, e)), r2w(twins.reduce((t, r) => t + r.cap, 0) - total(keyOfPart(e)))); // t178
         if (need <= 0.004) return;
-        give(String(e.id), take(String(sp.c.id), Math.min(over, need)));
+        const want = Math.min(over, need), first = ofOrder > 0.004 ? take(from, Math.min(want, ofOrder), named) : [];
+        give(o, e, first.concat(take(from, r2w(want - first.reduce((t, p) => t + p.amount, 0)))));
     });
     // 3. what is left beyond the gross value goes to the supplier general wallet
     const excess = [];
-    const overOf = (o, c) => { const v = r2w(total(String(c.id)) - gross(o, c)); if (v > 0.004) take(String(c.id), v).forEach(p => excess.push({ paymentId: p.pid, supplierId: p.sid, date: p.date, amount: p.amount })); };
+    const overOf = (o, c) => { const v = overValue(o, c); if (v > 0.004) take(keyOfPart(c), v).forEach(p => excess.push({ paymentId: p.pid, supplierId: p.sid, date: p.date, amount: p.amount })); };
     stockParts.forEach(({ o, c }) => overOf(o, c));
     own.forEach(({ o, e }) => overOf(o, e));
     const perComp = {};
     const byPayment = new Map();
-    pieces.forEach((ps, k) => ps.forEach(p => {
+    pieces.forEach((ps) => ps.forEach(p => {
+        const k = p.cid; // t178: the part id
         perComp[k] = r2w((perComp[k] || 0) + p.amount);
         if (!byPayment.has(p.pid)) byPayment.set(p.pid, []);
         const row = byPayment.get(p.pid).find(x => String(x.componentId) === k);
@@ -356,7 +414,46 @@ export const supplierAllocViewAP = (orders, sps, idx) => {
     }));
     const excessBySupplier = {};
     excess.forEach(x => { excessBySupplier[x.supplierId] = r2w((excessBySupplier[x.supplierId] || 0) + x.amount); });
-    return { perComp, byPayment, excess, excessBySupplier, excessTotal: r2w(excess.reduce((t, x) => t + x.amount, 0)) };
+    // t178: what each supplier PO row reads of its id's money. The named amounts are the pieces above: numbers (figAP), ids as text.
+    const shared = new Set(); rowsOfKey.forEach((rs, k) => { if (rs.length > 1) shared.add(k); });
+    const totals = {}, named = [];
+    pieces.forEach((ps, k) => {
+        totals[k] = ps.reduce((t, p) => r2w(t + p.amount), 0);
+        if (shared.has(k)) ps.forEach(p => named.push({ id: k, group: p.oid, owner: labelAP(p.sid), amount: p.amount }));
+    });
+    const paid = shareById(poRows.map(({ o, c }) => ({ id: keyOfPart(c), group: labelAP(o.id), owner: labelAP(c.supplierId), cap: gross(o, c) })), totals, named);
+    const paidOfPart = new Map(); // part -> money it reads
+    const rowIds = new Set(poRows.map(({ c }) => String(c.id)));
+    poRows.forEach(({ c }, i) => paidOfPart.set(c, r2w((paidOfPart.get(c) || 0) + paid[i])));
+    // a part that is no supplier PO row reads the money of its id as before, but nothing when a supplier PO row carries that id
+    const paidOf = (c) => {
+        if (!c || typeof c !== 'object' || c.id === undefined || c.id === null) return 0;
+        if (paidOfPart.has(c)) return paidOfPart.get(c);
+        return rowIds.has(String(c.id)) ? 0 : (perComp[c.id] || 0);
+    };
+    let paymentParts = null; // part -> Map(paymentId -> amount), parts that share their id only; built when first asked
+    const splitPayments = () => {
+        const out = new Map();
+        shared.forEach(k => {
+            const rows = rowsOfKey.get(k), left = rows.map(r => paidOf(r.c)), ps = (pieces.get(k) || []).map(p => ({ ...p }));
+            rows.forEach(r => out.set(r.c, new Map()));
+            const hand = (p, i) => {
+                const t = r2w(Math.min(p.amount, left[i]));
+                if (!(t > 0)) return;
+                p.amount = r2w(p.amount - t); left[i] = r2w(left[i] - t);
+                const m = out.get(rows[i].c); m.set(p.pid, r2w((m.get(p.pid) || 0) + t));
+            };
+            ps.forEach(p => rows.forEach((r, i) => { if (p.oid === labelAP(r.o.id)) hand(p, i); }));
+            ps.forEach(p => rows.forEach((r, i) => hand(p, i)));
+        });
+        return out;
+    };
+    const paidByPaymentOf = (c) => {
+        if (!c || typeof c !== 'object' || c.id === undefined || c.id === null) return null;
+        if (!paymentParts) paymentParts = splitPayments();
+        return paymentParts.get(c) || (!paidOfPart.has(c) && rowIds.has(String(c.id)) ? new Map() : null);
+    };
+    return { perComp, byPayment, excess, excessBySupplier, excessTotal: r2w(excess.reduce((t, x) => t + x.amount, 0)), paidOf, paidByPaymentOf };
 };
 // the allocations of one stored supplier payment as they count (supplierAllocViewAP); a payment the view does not touch keeps its own
 export const viewAllocationsOfAP = (view, sp) => (view && sp && view.byPayment.has(sp.id)) ? view.byPayment.get(sp.id) : ((sp && Array.isArray(sp.allocations)) ? sp.allocations : []).filter(a => a && figAP(a.amount));
@@ -389,7 +486,6 @@ export const computePayables = (db) => {
     const allocPerOrder = {};
     const idx = apOwnRowIndexAP(orders); // v1.0001341 (ERP-INTRANSIT-AP-DOUBLE)
     const allocView = supplierAllocViewAP(orders, sps, idx); // v1.0001341 round 2 (ERP-1341-F1): stored allocations as they count
-    const allocPerComp = allocView.perComp;
     const supName = id => (db.suppliers || []).find(s => s.id === id)?.name || 'Unknown';
     const supNameOr = (id, stored) => (db.suppliers || []).find(s => s.id === id)?.name || txtAP(stored) || 'Unknown'; // v1.0001342
     const rows = [];
@@ -416,7 +512,7 @@ export const computePayables = (db) => {
             // v1.0001342 (ERP-AP-CARD-UNKNOWN): a part whose supplier record was deleted is still owed (counted as before); its row now shows the
             // supplier name stored on the part instead of 'Unknown' (only when no supplier record carries the id)
             if (!byOrderSupplier.has(k)) byOrderSupplier.set(k, { supplierId: comp.supplierId, supplierName: comp.supplierId ? supNameOr(comp.supplierId, comp.supplierName) : (comp.supplierName || 'Unknown'), committed: 0, paid: 0 });
-            const e = byOrderSupplier.get(k); e.committed += committed; e.paid += Math.min(committed, allocPerComp[comp.id] || 0);
+            const e = byOrderSupplier.get(k); e.committed += committed; e.paid += Math.min(committed, allocView.paidOf(comp)); // t178: this part's own share of the money stored on its id
         });
         let loose = allocPerOrder[o.id] || 0;
         byOrderSupplier.forEach(e => { const take = Math.min(loose, Math.max(0, e.committed - e.paid)); e.paid += take; loose -= take; });

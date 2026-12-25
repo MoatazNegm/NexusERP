@@ -19872,9 +19872,9 @@ app.get('/api/v1/supplierPayments', (req, res) => {
 // User ruling 2026-10-21 (22:52): the FINANCE user decides to which wallet a supplier payment goes. A payment that names a PO / order is allocated to that PO's components
 // (oldest first inside it); a payment that names none stays an unallocated advance (supplier general wallet) until finance uses the Allocate action. No automatic allocation elsewhere.
 const NOT_COMMITTED_STATUSES = ['CANCELLED', 'NEW', 'PENDING_OFFER', 'RFP_SENT', 'AWARDED'];
-const allocatedPerComponent = (db, supplierId) => {
-    // v1.0001341 round 2 (ERP-1341-F1): the stored allocations as they count (shared/arap.js supplierAllocViewAP), per component
-    return supplierAllocViewAP(db.orders || [], (db.supplierPayments || []).filter(sp => sp && sp.supplierId === supplierId)).perComp; // v1.0001341 (ERP-INTRANSIT-AP-DOUBLE): money on a paid stock PO covers its in-transit entries (no second payment)
+const supplierPaidView = (db, supplierId) => {
+    // v1.0001341 round 2 (ERP-1341-F1): the stored allocations as they count (shared/arap.js supplierAllocViewAP); t178: read per part (paidOf)
+    return supplierAllocViewAP(db.orders || [], (db.supplierPayments || []).filter(sp => sp && sp.supplierId === supplierId)); // v1.0001341 (ERP-INTRANSIT-AP-DOUBLE): money on a paid stock PO covers its in-transit entries (no second payment)
 };
 // ERP-ALLOC-DUPBLOCK (coder alloc4): the quantity a payment may cover on a supplier PO component. A stock part that was allocated
 // from keeps its whole PO: the quantity left plus the units allocated away as received stock (heldAwayQty, shared/allocHeld.js), the
@@ -19893,22 +19893,26 @@ const poComponentEntries = (db, supplierId, { orderId, poNumber, componentId, al
         const hit = all || (componentId && comp.id === componentId) || (!componentId && ((orderId && order.id === orderId) || (poNumber && comp.poNumber === poNumber)));
         if (!hit) return;
         const taxRate = comp.taxPercent !== undefined ? comp.taxPercent : 14;
-        out.push({ componentId: comp.id, orderId: order.id, orderNumber: order.internalOrderNumber, itemDescription: comp.description, poNumber: comp.poNumber, totalCost: poHeldQtyOf(allocOwnRows, order, comp) * (comp.unitCost || 0) * (1 + taxRate / 100), at: comp.procurementStartedAt || comp.statusUpdatedAt || order.dataEntryTimestamp });
+        out.push({ comp, componentId: comp.id, orderId: order.id, orderNumber: order.internalOrderNumber, itemDescription: comp.description, poNumber: comp.poNumber, totalCost: poHeldQtyOf(allocOwnRows, order, comp) * (comp.unitCost || 0) * (1 + taxRate / 100), at: comp.procurementStartedAt || comp.statusUpdatedAt || order.dataEntryTimestamp });
     }));
     out.sort((a, b) => new Date(a.at).getTime() - new Date(b.at).getTime());
+    // t178: parts of several orders or POs can carry the named part id: the order / PO named with it says which one is meant
+    if (componentId && out.length > 1) {
+        const meant = out.filter(e => (!orderId || e.orderId === orderId) && (!poNumber || e.poNumber === poNumber));
+        if (meant.length) return meant;
+    }
     return out;
 };
 // allocate up to `amount` of an unallocated pool to the given entries; returns { allocations, rest }
 const allocateToEntries = (db, supplierId, entries, amount) => {
-    const prev = allocatedPerComponent(db, supplierId);
+    const paidView = supplierPaidView(db, supplierId); // t178: what is open is counted per part, so a second part with the same id can be paid
     let rest = Math.round(amount * 100) / 100; const allocations = [];
     for (const e of entries) {
         if (rest <= 0.004) break;
-        const open = Math.round((e.totalCost - (prev[e.componentId] || 0)) * 100) / 100;
+        const open = Math.round((e.totalCost - paidView.paidOf(e.comp)) * 100) / 100;
         if (open <= 0.004) continue;
         const take = Math.round(Math.min(open, rest) * 100) / 100;
         allocations.push({ componentId: e.componentId, orderId: e.orderId, orderNumber: e.orderNumber, itemDescription: e.itemDescription, amount: take });
-        prev[e.componentId] = (prev[e.componentId] || 0) + take;
         rest = Math.round((rest - take) * 100) / 100;
     }
     return { allocations, rest };
@@ -20031,6 +20035,7 @@ app.get('/api/v1/supplier-ledger/:supplierId', (req, res) => {
 
         // Gather all components for the selected supplier(s)
         const components = [];
+        const ledgerParts = []; // t178: the stored part behind each row
         const ledgerOwnRows = apOwnRowIndexAP(db.orders || []); // v1.0001341 (ERP-INTRANSIT-AP-DOUBLE)
         (db.orders || []).forEach(order => {
             [{ components: orderPoComponents(order).map(x => x.comp) }].forEach(item => {  // v1.0001218: order lines + kept delivered POs of a reopened cancelled order
@@ -20058,6 +20063,7 @@ app.get('/api/v1/supplier-ledger/:supplierId', (req, res) => {
                         const pendingQty = Math.max(0, ledgerQty - receivedQty);
                         const pendingValue = pendingQty * grossUnitCost;
 
+                        ledgerParts.push(comp);
                         components.push({
                             componentId: comp.id,
                             supplierId: comp.supplierId,
@@ -20082,20 +20088,19 @@ app.get('/api/v1/supplier-ledger/:supplierId', (req, res) => {
             });
         });
 
-        // Sort FIFO
-        components.sort((a, b) => new Date(a.procurementStartedAt).getTime() - new Date(b.procurementStartedAt).getTime());
-
         // Calculate already-allocated amounts per component
-        const allocatedPerComponent = {};
         // v1.0001341 round 2 (ERP-1341-F1): the stored allocations as they count (shared/arap.js supplierAllocViewAP: money on an entry taken
         // from stock counts on its stock part, a paid stock PO covers its in-transit entries, money beyond what is owed is supplier general wallet)
-        Object.assign(allocatedPerComponent, supplierAllocViewAP(db.orders || [], (db.supplierPayments || []).filter(p => p && (isAll || selectedIds.includes(p.supplierId))), ledgerOwnRows).perComp);
+        const ledgerView = supplierAllocViewAP(db.orders || [], (db.supplierPayments || []).filter(p => p && (isAll || selectedIds.includes(p.supplierId))), ledgerOwnRows);
 
         // Enrich components with allocated amounts
-        components.forEach(c => {
-            c.allocatedPayments = allocatedPerComponent[c.componentId] || 0;
+        components.forEach((c, i) => {
+            c.allocatedPayments = ledgerView.paidOf(ledgerParts[i]); // t178: per part, not per part id (two parts can carry one id)
             c.unallocatedBalance = Math.max(0, c.totalCost - c.allocatedPayments);
         });
+
+        // Sort FIFO
+        components.sort((a, b) => new Date(a.procurementStartedAt).getTime() - new Date(b.procurementStartedAt).getTime());
 
         // Get all payments for the selected supplier(s)
         const payments = (db.supplierPayments || []).filter(p => isAll || selectedIds.includes(p.supplierId));

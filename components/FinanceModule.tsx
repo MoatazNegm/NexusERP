@@ -3106,6 +3106,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
           po.components.push({
             ...c,
             ...(rowStatus !== c.status ? { status: rowStatus } : {}),
+            paidByPayment: allocView.paidByPaymentOf(c), // t178: null unless another part carries the same id
             parentItemDesc: itemDesc,
             netCost: net,
             taxRate,
@@ -3142,7 +3143,9 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
       // 2. Payments & Allocations
       // v1.0001341 round 2 (ERP-1341-F1): the payments' allocations as they count (shared/arap.js supplierAllocViewAP, as the AP and the
       // supplier ledger read them: money on an entry taken from stock counts on its stock part, a paid stock PO covers its in-transit entries)
-      const compIds = new Set(po.components.map(c => String(c.id)));
+      // t178: a part whose id another part carries too reads its own share of the money (paidByPayment), so it is counted once
+      const compIds = new Set(po.components.filter(c => !c.paidByPayment).map(c => String(c.id)));
+      const sharedIdParts = po.components.filter(c => c.paidByPayment);
       let paid = 0;
       const matchedPayments: any[] = [];
 
@@ -3157,6 +3160,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
             allocSum += numOf(a.amount); // odd-tax fix: added as a number, never joined as text
           }
         });
+        sharedIdParts.forEach(c => { allocSum += c.paidByPayment.get(sp.id) || 0; });
 
         if (allocSum > 0) {
           paid += allocSum;
@@ -3187,6 +3191,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
       po.components.forEach((c: any) => {
         let compPaid = 0;
         (matchedPayments || []).forEach(sp => {
+          if (c.paidByPayment) { compPaid += c.paidByPayment.get(sp.id) || 0; return; } // t178
           (sp.viewAllocations || sp.allocations || []).forEach((a: any) => { // v1.0001341 round 2: as they count
             if (String(a.componentId) === String(c.id)) compPaid += numOf(a.amount); // odd-tax fix
           });
