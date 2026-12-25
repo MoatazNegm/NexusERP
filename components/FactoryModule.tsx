@@ -101,17 +101,20 @@ const FactoryScreen: React.FC<FactoryModuleProps> = ({ config, refreshKey, curre
     const order = orders.find(o => o.id === orderId);
     if (!order) return;
 
+    const part = order.items?.find(i => i?.id === itemId)?.components?.find(c => c?.id === compId);
+    const isCancelled = String(part?.status || '').toUpperCase() === 'CANCELLED';
+
     setProcessingId(compInputKey);
     try {
-      // Auto-start production if still in STAGED status
-      if (order.status === OrderStatus.WAITING_FACTORY) {
+      // Auto-start production if still in STAGED status (not for a cancelled part: the server refuses it and nothing may change)
+      if (!isCancelled && order.status === OrderStatus.WAITING_FACTORY) {
         await dataService.startProduction(orderId);
       }
       await dataService.consumeFactoryComponent(orderId, itemId, compId, qty);
       setMfgCompInputs(prev => ({ ...prev, [compInputKey]: '' }));
       await fetchOrders();
     } catch (e: any) {
-      alert(t('factory.consumeFailed') + ' ' + e.message);
+      alert(t('factory.consumeFailed') + ' ' + ((isAr && e.errorAr) || e.message));
     } finally {
       setProcessingId(null);
     }

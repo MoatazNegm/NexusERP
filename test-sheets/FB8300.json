@@ -1,0 +1,44 @@
+[
+  {
+    "step_number": "1",
+    "description": "[FB8300 cancelled part] Version: the first release holding t116-g1. Private test copy only, made-up data, Turso / Dropbox / mail off, no outside network. Seed: made-up users with API keys (admin, factory, sales); one order per case in status MANUFACTURING (technical study ended), one MANUFACTURING line, one part drawing on its own stock row (5 on hand, 2 reserved; source STOCK, quantity 2). 'Use' = dispatch action consume-factory-component with itemId, compId and qty (the Factory screen's consume button). 'Refused' = HTTP 400, error starts 'Refused:', says the part (by its description) is cancelled and that nothing was changed, errorAr is Arabic with the word for cancelled and the part name; the stock row, the part and the order log are unchanged. On a part with status CANCELLED, use 1 as factory and as admin, then use 2.",
+    "success_symptom": "All refused (before the fix: 200 and the stock drops from 5/2 to 4/1).",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "2",
+    "description": "[FB8301 letter case and quantity] Use 1 on parts with status 'Cancelled' and 'cancelled'. On a CANCELLED part send qty 1, 9, 0, no qty, -1 and the text '1'. Then qty 0.5.",
+    "success_symptom": "All refused; qty 0.5 is refused with the older fractional-quantity message. Nothing changes in any case.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "3",
+    "description": "[FB8302 other shapes of part] Use 1 on a CANCELLED part that was bought (source PROCUREMENT), one with no stock link, one whose line also holds an empty (null) part, and one with no description.",
+    "success_symptom": "All refused; the part with no description is named by its part id.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "4",
+    "description": "[FB8303 waiting order and screen] On an order in WAITING_FACTORY use a CANCELLED part, by API and, if the Factory screen offers the button for it, on screen in Arabic and in English.",
+    "success_symptom": "Refused; the order stays WAITING_FACTORY (the screen does not start it). The Arabic screen shows the Arabic message, the English screen the English one.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "5",
+    "description": "[FB8304 live parts unchanged] Use 1 on a RESERVED part, 2 on a STOCKED part, and on an order with one cancelled and one reserved part use the reserved one, then the cancelled one.",
+    "success_symptom": "Live parts answer 200 and the stock drops by the quantity used (on screen a waiting order is started first, as before); the cancelled neighbour is refused.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "6",
+    "description": "[FB8305 role and bad ids] On a live part use as sales, then as factory with a wrong compId, a wrong itemId and no itemId.",
+    "success_symptom": "Sales gets 403; the others get 400 'Component not found', 'Item not found' and 'Item ID, Component ID and quantity required'. Nothing changes.",
+    "points": "1",
+    "record": "status"
+  }
+]
