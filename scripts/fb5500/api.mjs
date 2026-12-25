@@ -117,7 +117,7 @@ if (SEC === 'H' && PHASE === '2') {
   await check('FB5572', 'after the restart: the hold is kept, the refused status is not there', async ok => { ok(st('hold') === 'IN_HOLD' && st('log') === 'LOGGED', `${st('hold')} ${st('log')}`); });
   await check('FB5573', 'after the restart: finance releases to WAITING_SUPPLIERS, a sales save of FULFILLED is still refused', async ok => { yes(ok, 'release', await act('fin1', 'hold', 'toggle-hold', { hold: false }), st('hold'), 'WAITING_SUPPLIERS'); await no(ok, 'sales1', 403, () => put('sales1', 'hold', { status: 'FULFILLED' })); });
 }
-// ---- I and J: the technical review is finished while it is still open, also after the server moved the order on ----
+// ---- I and J: an open technical review stays in TECHNICAL_REVIEW until it is finished ----
 const FINMSG = 'Technical study finalized and pushed to Procurement', O = (k) => stored('o' + k), itm = (k, n = 0) => O(k).items[n].id;
 const R = {
   sheet: async (ok, k, n = 0) => yes(ok, k + ' sheet', await act('pln1', k, 'upload-cost-sheet', { itemId: itm(k, n), costSheetFile: 'uploads/cost-sheets/made-up.xlsx', costSheetFileName: 'made-up.xlsx' })),
@@ -136,20 +136,20 @@ const R = {
     yes(ok, k + ' award', await act('proc1', k, 'award-tender-batch', { components: [{ id: c.id, unitCost: 10, taxPercent: 14 }], supplierId: 's1', supplierName: 'Sup Y' })); yes(ok, k + ' PO', await act('proc1', k, 'issue-po-batch', { components: [c.id], poNumber: 'PO-' + k }), st(k), 'WAITING_SUPPLIERS');
     yes(ok, k + ' receipt', await act('inv1', k, 'receive-component', { itemId: itm(k, n), compId: c.id, qty: c.quantity }), st(k), want);
   },
-  // a dear part blocks the margin, management releases the block, the cost is corrected: the server has moved the order on, the review is open
+  // a dear part blocks the margin, management releases the block, the cost is corrected: the order is back in the open review
   block: async (ok, k, n, want, back = true) => { for (let i = 0; i < O(k).items.length; i++) await R.accept(ok, k, i); await R.upd(ok, k, n, { unitCost: 900 }); ok(st(k) === 'NEGATIVE_MARGIN', `${k}: ${st(k)}, not NEGATIVE_MARGIN`); await R.release(ok, k, want); if (back) await R.upd(ok, k, n, { unitCost: 10 }); }
 };
-const ROC = 'RUNNING_OUTSOURCING_CONTRACT', WS = 'WAITING_SUPPLIERS', HUB = 'IN_PRODUCT_HUB';
+const ROC = 'RUNNING_OUTSOURCING_CONTRACT', WS = 'WAITING_SUPPLIERS', HUB = 'IN_PRODUCT_HUB', TR = 'TECHNICAL_REVIEW';
 if (SEC === 'I') {
-  await check('FB5580', 'a cost sheet moves an outsourcing order on during the review: planning, or an admin, still finishes the review', async ok => { for (const [k, u] of [['r1', 'pln1'], ['r2', 'adm1']]) { await R.sheet(ok, k); await R.accept(ok, k); await R.fin(ok, k, ROC, ROC, u); } });
+  await check('FB5580', 'a cost sheet leaves an outsourcing order in TECHNICAL_REVIEW: planning, or an admin, finishes the review', async ok => { for (const [k, u] of [['r1', 'pln1'], ['r2', 'adm1']]) { await R.sheet(ok, k); await R.accept(ok, k); await R.fin(ok, k, TR, ROC, u); } });
   await check('FB5581', 'the same with the line accepted first, a blanket order, two lines, a blanket order with two lines', async ok => {
-    await R.accept(ok, 'r3'); await R.sheet(ok, 'r3'); await R.fin(ok, 'r3', ROC, ROC); await R.sheet(ok, 'r4'); await R.accept(ok, 'r4'); await R.fin(ok, 'r4', ROC, ROC);
-    for (const n of [0, 1]) { await R.sheet(ok, 'r5', n); await R.accept(ok, 'r5', n); } await R.fin(ok, 'r5', ROC, ROC); for (const n of [0, 1]) await R.accept(ok, 'r6', n); await R.sheet(ok, 'r6'); await R.fin(ok, 'r6', ROC, ROC); });
-  await check('FB5582', 'on hold the finish is refused (400), after the release it is possible', async ok => { await R.sheet(ok, 'r7'); await R.accept(ok, 'r7'); await R.hold(ok, 'r7', true, 'IN_HOLD'); await R.noFin(ok, 'r7', 'IN_HOLD'); await R.hold(ok, 'r7', false, ROC); await R.fin(ok, 'r7', ROC, ROC); });
+    await R.accept(ok, 'r3'); await R.sheet(ok, 'r3'); await R.fin(ok, 'r3', TR, ROC); await R.sheet(ok, 'r4'); await R.accept(ok, 'r4'); await R.fin(ok, 'r4', TR, ROC);
+    for (const n of [0, 1]) { await R.sheet(ok, 'r5', n); await R.accept(ok, 'r5', n); } await R.fin(ok, 'r5', TR, ROC); for (const n of [0, 1]) await R.accept(ok, 'r6', n); await R.sheet(ok, 'r6'); await R.fin(ok, 'r6', TR, ROC); });
+  await check('FB5582', 'on hold the finish is refused (400), after the release it is possible', async ok => { await R.sheet(ok, 'r7'); await R.accept(ok, 'r7'); await R.hold(ok, 'r7', true, 'IN_HOLD'); await R.noFin(ok, 'r7', 'IN_HOLD'); await R.hold(ok, 'r7', false, TR); await R.fin(ok, 'r7', TR, ROC); });
   await check('FB5583', 'no-RFP un-ticked on a mixed order, and a margin block released: the review can be finished', async ok => {
-    await R.sheet(ok, 'r9'); await R.accept(ok, 'r9', 0); await R.accept(ok, 'r9', 1); await R.upd(ok, 'r9', 0, { noRfpNeeded: false, status: 'PENDING_OFFER' }); ok(['WAITING_FACTORY', WS].includes(st('r9')), 'r9 ' + st('r9')); await R.fin(ok, 'r9', st('r9'));
-    await R.sheet(ok, 'r10'); await R.accept(ok, 'r10'); await R.upd(ok, 'r10', 0, { unitCost: 500 }); await R.release(ok, 'r10', ROC); await R.fin(ok, 'r10', ROC, ROC);
-    await R.accept(ok, 'r11'); await R.upd(ok, 'r11', 0, { unitCost: 500 }); await R.release(ok, 'r11', WS); await R.fin(ok, 'r11', WS, WS); });
+    await R.sheet(ok, 'r9'); await R.accept(ok, 'r9', 0); await R.accept(ok, 'r9', 1); await R.upd(ok, 'r9', 0, { noRfpNeeded: false, status: 'PENDING_OFFER' }); await R.fin(ok, 'r9', TR);
+    await R.sheet(ok, 'r10'); await R.accept(ok, 'r10'); await R.upd(ok, 'r10', 0, { unitCost: 500 }); await R.release(ok, 'r10', TR); await R.fin(ok, 'r10', TR, ROC);
+    await R.accept(ok, 'r11'); await R.upd(ok, 'r11', 0, { unitCost: 500 }); await R.release(ok, 'r11', TR); await R.fin(ok, 'r11', TR, WS); });
   const PART = (description, unitCost) => ({ description, quantity: 1, unit: 'pcs', unitCost, taxPercent: 14, source: 'PROCUREMENT', status: 'NEW' });
   await check('FB5584', 'the margin block goes away when the dear part is removed: the review can be finished', async ok => {
     yes(ok, 'allocate', await act('pln1', 'r12', 'allocate-stock-component', { itemId: 'ir120', stockOrderId: 'ostk', stockCompId: 'pstk', allocateQty: 2, remainderQty: 1 })); yes(ok, 'add', await act('pln1', 'r12', 'add-component', { itemId: 'ir120', component: PART('dear', 900) }), st('r12'), 'NEGATIVE_MARGIN');
@@ -158,23 +158,30 @@ if (SEC === 'I') {
     await R.accept(ok, 'r13'); await R.fin(ok, 'r13', 'TECHNICAL_REVIEW', WS); await R.upd(ok, 'r13', 0, { unitCost: 500 }); yes(ok, 'add', await act('pln1', 'r13', 'add-component', { itemId: 'ir130', component: PART('late', 5) }), st('r13'), 'NEGATIVE_MARGIN');
     await R.upd(ok, 'r13', 0, { unitCost: 10 }); const late = () => O('r13').items[0].components.find(c => c.description === 'late').status; ok(late() === 'NEW', 'late part ' + late()); await R.fin(ok, 'r13', WS, WS); ok(late() === 'PENDING_OFFER', 'late part after the finish ' + late()); });
   await check('FB5586', 'a finished review is not finished again: refused (400) at once, after a new sheet, and after hold and release', async ok => {
-    await R.sheet(ok, 'r14'); await R.accept(ok, 'r14'); await R.fin(ok, 'r14', ROC, ROC); await R.noFin(ok, 'r14', ROC); await R.sheet(ok, 'r14'); await R.noFin(ok, 'r14', ROC);
-    await R.sheet(ok, 'r8'); await R.accept(ok, 'r8'); await R.fin(ok, 'r8', ROC, ROC); await R.hold(ok, 'r8', true, 'IN_HOLD'); await R.hold(ok, 'r8', false, ROC); await R.noFin(ok, 'r8', ROC); });
+    await R.sheet(ok, 'r14'); await R.accept(ok, 'r14'); await R.fin(ok, 'r14', TR, ROC); await R.noFin(ok, 'r14', ROC); await R.sheet(ok, 'r14'); await R.noFin(ok, 'r14', ROC);
+    await R.sheet(ok, 'r8'); await R.accept(ok, 'r8'); await R.fin(ok, 'r8', TR, ROC); await R.hold(ok, 'r8', true, 'IN_HOLD'); await R.hold(ok, 'r8', false, ROC); await R.noFin(ok, 'r8', ROC); });
   await check('FB5587', 'finished, then rolled back or saved back to LOGGED and reviewed again: the review can be finished again', async ok => {
-    for (const k of ['r15', 'r16']) { await R.sheet(ok, k); await R.accept(ok, k); await R.fin(ok, k, ROC, ROC); }
+    for (const k of ['r15', 'r16']) { await R.sheet(ok, k); await R.accept(ok, k); await R.fin(ok, k, TR, ROC); }
     yes(ok, 'rollback', await act('pln1', 'r15', 'rollback-to-logged', { reason: 'x' }), st('r15'), 'LOGGED'); yes(ok, 'save', await put('om1', 'r15', { items: O('r15').items, notes: 'again' })); yes(ok, 'save LOGGED', await put('om1', 'r16', { status: 'LOGGED' }));
-    for (const k of ['r15', 'r16']) { await R.sheet(ok, k); await R.accept(ok, k); await R.fin(ok, k, ROC, ROC); } });
+    for (const k of ['r15', 'r16']) { await R.sheet(ok, k); await R.accept(ok, k); await R.fin(ok, k, TR, ROC); } });
   await check('FB5588', 'older orders: finished by the log line only or by the field only: refused (400); by neither: possible', async ok => { await R.noFin(ok, 'a1', ROC); await R.noFin(ok, 'a6', ROC); await R.fin(ok, 'a3', ROC, ROC); });
   await check('FB5589', 'no part waits: INVOICED, IN_HOLD, MANUFACTURING, IN_PRODUCT_HUB and DELIVERED refused (400)', async ok => { for (const [k, s] of [['d2', 'INVOICED'], ['d3', 'IN_HOLD'], ['d4', 'MANUFACTURING'], ['d5', HUB], ['d6', 'DELIVERED']]) await R.noFin(ok, k, s); });
 }
 if (SEC === 'J') {
-  await check('FB5590', 'IN_PRODUCT_HUB after a released margin block, a part still to buy: finished once, a second finish is refused (400)', async ok => { await R.block(ok, 'z1', 1, HUB, false); await R.fin(ok, 'z1', HUB, WS); ok(R.part('z1', 1).status === 'PENDING_OFFER', 'part ' + R.part('z1', 1).status); await R.noFin(ok, 'z1', WS); });
-  await check('FB5591', 'the same with the cost corrected: the part is bought and received, the order is back in the hub', async ok => { await R.block(ok, 'z2', 1, HUB); await R.fin(ok, 'z2', HUB, WS); await R.buy(ok, 'z2', 1, HUB); });
-  await check('FB5592', 'the same with one line, half from stock, half to buy', async ok => { await R.block(ok, 'z4', 0, HUB); await R.fin(ok, 'z4', HUB, WS); await R.buy(ok, 'z4', 0, HUB); });
-  await check('FB5593', 'MANUFACTURING, the factory started first: the review is finished, the part is bought and received', async ok => { await R.block(ok, 'y1', 0, 'WAITING_FACTORY'); yes(ok, 'start', await act('fac1', 'y1', 'start-production')); await R.fin(ok, 'y1', 'MANUFACTURING', WS); await R.buy(ok, 'y1', 0, 'WAITING_FACTORY'); });
-  await check('FB5594', 'MANUFACTURING_COMPLETED: the same', async ok => { await R.block(ok, 'y2', 0, 'WAITING_FACTORY'); yes(ok, 'start', await act('fac1', 'y2', 'start-production')); yes(ok, 'finish', await act('fac1', 'y2', 'finish-production')); await R.fin(ok, 'y2', 'MANUFACTURING_COMPLETED', WS); await R.buy(ok, 'y2', 0, 'WAITING_FACTORY'); });
-  await check('FB5595', 'INVOICED from the hub: the review is finished, the part is bought and received', async ok => { await R.block(ok, 'y3', 1, HUB); yes(ok, 'invoice', await act('fin1', 'y3', 'issue-invoice')); await R.fin(ok, 'y3', 'INVOICED', WS); await R.buy(ok, 'y3', 1, HUB); });
-  await check('FB5596', 'ISSUE_INVOICE, the invoice voided: the same', async ok => { await R.block(ok, 'y4', 1, HUB); yes(ok, 'invoice', await act('fin1', 'y4', 'issue-invoice')); yes(ok, 'void', await act('fin1', 'y4', 'void-invoice', { reason: 'x' })); await R.fin(ok, 'y4', 'ISSUE_INVOICE', WS); await R.buy(ok, 'y4', 1, HUB); });
+  await check('FB5590', 'TECHNICAL_REVIEW after a released margin block, a part still to buy: finished once to WAITING_SUPPLIERS, a second finish is refused (400)', async ok => { await R.block(ok, 'z1', 1, TR, false); await R.fin(ok, 'z1', TR, WS); ok(R.part('z1', 1).status === 'PENDING_OFFER', 'part ' + R.part('z1', 1).status); await R.noFin(ok, 'z1', WS); });
+  await check('FB5591', 'the same with the cost corrected: the part is bought and received, the order goes to the hub', async ok => { await R.block(ok, 'z2', 1, TR); await R.fin(ok, 'z2', TR, WS); await R.buy(ok, 'z2', 1, HUB); });
+  await check('FB5592', 'the same with one line, half from stock, half to buy', async ok => { await R.block(ok, 'z4', 0, TR); await R.fin(ok, 'z4', TR, WS); await R.buy(ok, 'z4', 0, HUB); });
+  // during the review a production or invoice step is refused and nothing changes
+  const early = (ok, u, k, action) => no(ok, `${k} ${action} in the review`, 400, () => act(u, k, action), true);
+  const step = async (ok, u, k, action, want) => yes(ok, `${k} ${action}`, await act(u, k, action, action === 'void-invoice' ? { reason: 'x' } : {}), st(k), want);
+  // a factory line: released into the review, start-production refused, then finished, bought and received
+  const factory = async (ok, k) => { await R.block(ok, k, 0, TR); await early(ok, 'fac1', k, 'start-production'); await R.fin(ok, k, TR, WS); await R.buy(ok, k, 0, 'WAITING_FACTORY'); await step(ok, 'fac1', k, 'start-production', 'MANUFACTURING'); };
+  // a trading order: released into the review, issue-invoice refused, then finished, bought, received and invoiced
+  const trading = async (ok, k) => { await R.block(ok, k, 1, TR); await early(ok, 'fin1', k, 'issue-invoice'); await R.fin(ok, k, TR, WS); await R.buy(ok, k, 1, HUB); await step(ok, 'fin1', k, 'issue-invoice', 'INVOICED'); };
+  await check('FB5593', 'a factory order: no production during the review; finished, bought and received, then production starts', async ok => { await factory(ok, 'y1'); await R.noFin(ok, 'y1', 'MANUFACTURING'); });
+  await check('FB5594', 'the same, production started and finished: MANUFACTURING_COMPLETED', async ok => { await factory(ok, 'y2'); await step(ok, 'fac1', 'y2', 'finish-production', 'MANUFACTURING_COMPLETED'); await R.noFin(ok, 'y2', 'MANUFACTURING_COMPLETED'); });
+  await check('FB5595', 'a trading order: no invoice during the review; finished, bought and received, then INVOICED', async ok => { await trading(ok, 'y3'); await R.noFin(ok, 'y3', 'INVOICED'); });
+  await check('FB5596', 'the same with the invoice voided: ISSUE_INVOICE', async ok => { await trading(ok, 'y4'); await step(ok, 'fin1', 'y4', 'void-invoice', 'ISSUE_INVOICE'); await R.noFin(ok, 'y4', 'ISSUE_INVOICE'); });
   const FOUR = ['MANUFACTURING', 'MANUFACTURING_COMPLETED', 'INVOICED', 'ISSUE_INVOICE'], all = async (ok, p) => { for (const [i, s] of FOUR.entries()) await R.noFin(ok, p + i, s); };
   await check('FB5597', 'these four statuses, review open, nothing left to buy: refused (400)', ok => all(ok, 'n'));
   await check('FB5598', 'these four statuses, review finished, a part to buy is NEW: refused (400)', ok => all(ok, 'e'));

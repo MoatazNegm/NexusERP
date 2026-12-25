@@ -4,7 +4,7 @@ import json, sys, os, re
 HERE = os.path.dirname(os.path.abspath(__file__))
 V = ('Version: v1.0001363 or later (critical fix ERP-ORDER-STATUS-ROLES). Before, a plain order save or a create stored any valid status for every role, '
      'and several order actions had no role or status check. Now a plain save changes the status only for admin and management (the rollback to LOGGED keeps its '
-     'own checks), an order starts in LOGGED, and the named actions check the role and the current status; a refusal changes nothing. The technical review can be finished as long as it is open, also when the server has moved the order on. Private test copy only, '
+     'own checks), an order starts in LOGGED, and the named actions check the role and the current status; a refusal changes nothing. An open technical review stays in TECHNICAL_REVIEW until it is finished. Private test copy only, '
      'made-up data (runner seed.mjs), Turso / Dropbox / mail off, no outside network, identity gate ON: every user signs in with POST /api/v1/login and sends '
      'only the session cookie. Stored values are read back from the copy\'s data file.')
 DATA = ('made-up users adm1 admin, mgr1 management, om1 order_management, sales1 sales, pln1 planning, proc1 procurement, src1 sourcing, fin1 finance, inv1 inventory, '
@@ -57,22 +57,22 @@ D = {
  'FB5570': ('As adm1 make an API key for sales1 (never printed); with it ' + PUT + '{status: "FULFILLED"} on olog.', R3),
  'FB5571': ('Hold ohold as fin1; ' + PUT + '{status: "FULFILLED"} as sales1. Then the server is stopped and started again on the same data.', 'IN_HOLD; then ' + R3),
  'FB5572': ('Read ohold and olog.', 'IN_HOLD and LOGGED.'), 'FB5573': ('Release ohold as fin1; ' + PUT + '{status: "FULFILLED"} as sales1.', 'WAITING_SUPPLIERS; then ' + R3),
- 'FB5580': ('As pln1: ' + ACT + 'upload-cost-sheet, toggle-acceptance on or1 and or2 (one outsourcing line, LOGGED); then finalize-study on or1 as pln1, on or2 as adm1.', R2 + ' RUNNING_OUTSOURCING_CONTRACT. Before: 400.'),
- 'FB5581': ('The same on or3 (accepted before the sheet), or4 (blanket), or5 (two lines), or6 (blanket, two lines, one sheet).', R2),
- 'FB5582': ('Sheet and acceptance on or7, hold as fin1, finalize-study as pln1 and adm1; release as fin1, finalize-study as pln1.', 'On hold each ' + R4 + ' After the release: ' + R2),
- 'FB5583': ('or9 (outsourcing line, factory line from stock): sheet, both accepted, update-component {noRfpNeeded: false}; or10 (outsourcing) and or11 (trading): accepted, unitCost 500 (NEGATIVE_MARGIN), release-margin as mgr1; finalize-study as pln1.', 'Each ' + R2),
+ 'FB5580': ('As pln1: ' + ACT + 'upload-cost-sheet, toggle-acceptance on or1 and or2 (one outsourcing line, LOGGED); then finalize-study on or1 as pln1, on or2 as adm1.', 'TECHNICAL_REVIEW before the finish. ' + R2 + ' RUNNING_OUTSOURCING_CONTRACT.'),
+ 'FB5581': ('The same on or3 (accepted before the sheet), or4 (blanket), or5 (two lines), or6 (blanket, two lines, one sheet).', 'TECHNICAL_REVIEW before the finish. ' + R2),
+ 'FB5582': ('Sheet and acceptance on or7, hold as fin1, finalize-study as pln1 and adm1; release as fin1, finalize-study as pln1.', 'On hold each ' + R4 + ' The release gives TECHNICAL_REVIEW. After the release: ' + R2),
+ 'FB5583': ('or9 (outsourcing line, factory line from stock): sheet, both accepted, update-component {noRfpNeeded: false}; or10 (outsourcing) and or11 (trading): accepted, unitCost 500 (NEGATIVE_MARGIN), release-margin as mgr1; finalize-study as pln1.', 'TECHNICAL_REVIEW after each release and before each finish. Each ' + R2),
  'FB5584': ('or12: a part taken from the stock order ostk, a dear part (900) added (NEGATIVE_MARGIN) and removed again; finalize-study.', R2),
  'FB5585': ('or13: accepted, finalize-study, unitCost 500, a part added while blocked, unitCost 10; finalize-study again.', R2 + ' The added part goes from NEW to PENDING_OFFER.'),
- 'FB5586': ('or14: finished, finalize-study again, a new sheet, finalize-study again; or8: finished, held, released, finalize-study again; as pln1 and adm1.', 'Every second finish ' + R4),
- 'FB5587': ('or15: finished, rollback-to-logged, order saved; or16: finished, saved with {status: "LOGGED"}; each reviewed again, finalize-study.', R2),
+ 'FB5586': ('or14: finished, finalize-study again, a new sheet, finalize-study again; or8: finished, held, released, finalize-study again; as pln1 and adm1.', 'TECHNICAL_REVIEW before each first finish. Every second finish ' + R4),
+ 'FB5587': ('or15: finished, rollback-to-logged, order saved; or16: finished, saved with {status: "LOGGED"}; each reviewed again, finalize-study.', 'TECHNICAL_REVIEW before every finish. ' + R2),
  'FB5588': ('finalize-study on oa1 (log line only), oa6 (technicalReviewFinishedAt only) as pln1 and adm1, and oa3 (neither) as pln1.', 'oa1 and oa6 each ' + R4 + ' oa3 ' + R2),
  'FB5589': ('finalize-study on od2 INVOICED, od3 IN_HOLD, od4 MANUFACTURING, od5 IN_PRODUCT_HUB, od6 DELIVERED as pln1 and adm1 (review open, no part to buy).', 'Each ' + R4),
- 'FB5590': (BLK + 'oz1 (a line from stock, a line to buy) is IN_PRODUCT_HUB; finalize-study as pln1, then again as pln1 and adm1.', R2 + ' WAITING_SUPPLIERS, the part is PENDING_OFFER; then ' + R4),
- 'FB5591': (BLK + 'The same on oz2, unitCost 10 again before the finish. ' + BUY, R2 + ' At the end IN_PRODUCT_HUB.'), 'FB5592': (BLK + 'The same on oz4 (one line, one piece from stock, one to buy). ' + BUY, R2 + ' At the end IN_PRODUCT_HUB.'),
- 'FB5593': (BLK + 'oy1 (a factory line, one part from stock, one to buy) is WAITING_FACTORY; start-production as fac1; finalize-study as pln1. ' + BUY, R2 + ' WAITING_SUPPLIERS; after the receipt WAITING_FACTORY. Before: 400.'),
- 'FB5594': ('The same on oy2 with finish-production before the finish of the review. ' + BUY, R2 + ' WAITING_SUPPLIERS; after the receipt WAITING_FACTORY. Before: 400.'),
- 'FB5595': (BLK + 'oy3 is IN_PRODUCT_HUB; issue-invoice as fin1; finalize-study as pln1. ' + BUY, R2 + ' WAITING_SUPPLIERS; after the receipt IN_PRODUCT_HUB. Before: 400.'),
- 'FB5596': ('The same on oy4 with void-invoice after the invoice (ISSUE_INVOICE). ' + BUY, R2 + ' WAITING_SUPPLIERS; after the receipt IN_PRODUCT_HUB. Before: 400.'),
+ 'FB5590': (BLK + 'oz1 (a line from stock, a line to buy) is back in TECHNICAL_REVIEW; finalize-study as pln1, then again as pln1 and adm1.', R2 + ' WAITING_SUPPLIERS, the part is PENDING_OFFER; then ' + R4),
+ 'FB5591': (BLK + 'The same on oz2, unitCost 10 again before the finish. ' + BUY, 'TECHNICAL_REVIEW after the release. ' + R2 + ' WAITING_SUPPLIERS; after the receipt IN_PRODUCT_HUB.'), 'FB5592': (BLK + 'The same on oz4 (one line, one piece from stock, one to buy). ' + BUY, 'TECHNICAL_REVIEW after the release. ' + R2 + ' WAITING_SUPPLIERS; after the receipt IN_PRODUCT_HUB.'),
+ 'FB5593': (BLK + 'oy1 (a factory line, one part from stock, one to buy) is back in TECHNICAL_REVIEW; start-production as fac1; finalize-study as pln1. ' + BUY + ' Then start-production as fac1, finalize-study as pln1 and adm1.', 'The first start-production is 400, nothing changed. ' + R2 + ' WAITING_SUPPLIERS; after the receipt WAITING_FACTORY, then MANUFACTURING. The last finalize-study is 400.'),
+ 'FB5594': ('The same on oy2, with finish-production after start-production and before the last finalize-study.', 'The first start-production is 400. ' + R2 + ' WAITING_SUPPLIERS; after the receipt WAITING_FACTORY, then MANUFACTURING and MANUFACTURING_COMPLETED. The last finalize-study is 400.'),
+ 'FB5595': (BLK + 'oy3 is back in TECHNICAL_REVIEW; issue-invoice as fin1; finalize-study as pln1. ' + BUY + ' Then issue-invoice as fin1, finalize-study as pln1 and adm1.', 'The first issue-invoice is 400, nothing changed. ' + R2 + ' WAITING_SUPPLIERS; after the receipt IN_PRODUCT_HUB, then INVOICED. The last finalize-study is 400.'),
+ 'FB5596': ('The same on oy4, with void-invoice as fin1 after the invoice and before the last finalize-study.', 'The first issue-invoice is 400. ' + R2 + ' WAITING_SUPPLIERS; after the receipt IN_PRODUCT_HUB, then INVOICED and ISSUE_INVOICE. The last finalize-study is 400.'),
  'FB5597': ('finalize-study on on0 MANUFACTURING, on1 MANUFACTURING_COMPLETED, on2 INVOICED, on3 ISSUE_INVOICE as pln1 and adm1.', 'Each ' + R4), 'FB5598': ('The same on oe0 to oe3 (log line and field of the finish are there).', 'Each ' + R4),
  'FB5599': ('The same on oo0 to oo3 (a factory line from stock and an outsourcing line with a NEW part).', 'Each ' + R4),
 }

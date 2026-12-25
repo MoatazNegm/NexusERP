@@ -127,8 +127,8 @@
   },
   {
     "step_number": "19",
-    "description": "[FB5724 section C: a delivery of more than there is: the figure goes below zero, the part notes only the units there were]  As adm1 confirm the delivery of 5 of oShip (2 in stock).",
-    "success_symptom": "200; DEL-D -3 without lots; the part says Alpha 2.",
+    "description": "[FB5724 section C: a delivery of more than there is: the figure ends at zero, the part notes only the units there were]  As adm1 confirm the delivery of 5 of oShip (2 in stock).",
+    "success_symptom": "200; DEL-D 0 without lots; the part says Alpha 2.",
     "points": 1,
     "record": "status"
   },
