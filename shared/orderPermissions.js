@@ -2,6 +2,7 @@
 // Rolling an order back to LOGGED (Rollback to Logged; reopen of a cancelled order) is allowed only for the roles that
 // may cancel the order: the reject-order roles below, plus admin and management (who may do every gated order action).
 import { blanketRootOf } from './orderMoney.js';
+import { boughtStatus } from './buyingGate.js';
 import { statusForChecks, orderHoldNote } from './orderHoldRules.js'; // t99b
 import { isSupplierPoPartAP } from './arap.js'; // v1.0001334 round 4 (C-NEW-2): the consumed PO part test is the AP's own test
 import { isTakenFromStockEntry, isOlderUsedUpShape, isOlderUsedUpStockPart, ownRowAllocIndex } from './allocHeld.js'; // v1.0001334 round 4 (C-NEW-2): the PO lot of a released part
@@ -460,12 +461,15 @@ export const newPartsServerFields = (storedItems, newItems, opts = {}) => {
     const receiptOnly = !!(opts && opts.receiptOnly);
     const out = (opts && Array.isArray(opts.out)) ? opts.out : null;
     const { sentLines, partOf, entries } = pairSentToStored(storedItems, newItems, [...EXEMPT_FLAG_FIELDS, ...PO_OWNED_FIELDS]);
+    const onCreate = receiptOnly && !(Array.isArray(storedItems) && storedItems.length);
     let n = 0;
     sentLines.forEach(({ x, i: li }) => entries(x.components).forEach(({ x: p, i: ci }) => {
         if (partOf.get(p)) return;
         // the record keeps only the values really taken away (a kept status / a dropped 0 is not judged later)
         const { lostSt, lostRq, lostOther } = cleanUnpairedPart(p, receiptOnly);
-        if (lostSt !== '' || lostRq !== undefined || lostOther.length) { n++; if (out) out.push({ li, lineId: (x.id !== undefined && x.id !== null && x.id !== '') ? String(x.id) : null, ci, partId: partIdKey(p), status: lostSt, rq: lostRq, other: lostOther }); }
+        // on create, a bought status still on the part is removed by cleanNewItems after this call: record it too
+        const laterSt = onCreate ? boughtStatus(p) : null;
+        if (lostSt !== '' || laterSt !== null || lostRq !== undefined || lostOther.length) { n++; if (out) out.push({ li, lineId: (x.id !== undefined && x.id !== null && x.id !== '') ? String(x.id) : null, ci, partId: partIdKey(p), status: laterSt ?? lostSt, rq: lostRq, other: lostOther }); }
     }));
     return n;
 };
