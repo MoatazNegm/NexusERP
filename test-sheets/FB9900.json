@@ -1,0 +1,58 @@
+[
+ {
+  "step_number": "1",
+  "description": "[FB9900 section A: odd history] A negative-margin order whose stored history is a text: start the server. Private test copy only, made-up data.",
+  "success_symptom": "Server starts; order repaired; history is the text, then the repair entry.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "2",
+  "description": "[FB9901 section A: odd history] Stored history is an object, a number or true: start the server. Private test copy only, made-up data.",
+  "success_symptom": "Server starts; each value kept first with the same type, repair entry last.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "3",
+  "description": "[FB9902 section B: empty history] History missing, null, empty text, 0 or false: start the server. Private test copy only, made-up data.",
+  "success_symptom": "Server starts; history holds only the repair entry.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "4",
+  "description": "[FB9903 section C: blanket repair] Blanket orders (with and without an accepted line) with odd history, and a record after them. Private test copy only, made-up data.",
+  "success_symptom": "All repaired; the accepted-line one goes to TECHNICAL_REVIEW; stored value kept.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "5",
+  "description": "[FB9904 section D: controls] A valid history list; and orders the repair does not apply to with odd history. Private test copy only, made-up data.",
+  "success_symptom": "List keeps every element in order; the others are not changed.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "6",
+  "description": "[FB9905 section D: controls] Start the server again on the repaired file. Private test copy only, made-up data.",
+  "success_symptom": "No further change to any history.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "7",
+  "description": "[FB9906 section E: readers] Read orders, order report, operations log, position, treasury report, money accounts and customer account status over the repaired records. Private test copy only, made-up data.",
+  "success_symptom": "No server error; server stays up.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "8",
+  "description": "[FB9907 section E: readers] Look at the server log after start and the first audit run. Private test copy only, made-up data.",
+  "success_symptom": "No TypeError and no audit error.",
+  "points": "1",
+  "record": "status"
+ }
+]

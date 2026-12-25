@@ -3658,6 +3658,14 @@ const ledgerDateTextOk = (v) => {
     return !Number.isNaN(Date.parse(v));
 };
 
+// Stored history may be any JSON value. Make sure it is a list before adding to it;
+// a non-empty value that is not a list is kept, unchanged, as the first element.
+const appendRepairLog = (order, entry) => {
+    if (!Array.isArray(order.logs)) order.logs = order.logs ? [order.logs] : [];
+    order.logs.push(entry);
+};
+
+// ERP-START-LOGS (t151): both repair branches add their entry through appendRepairLog, so odd stored history no longer stops the server.
 // One-time repair: orders that were incorrectly blocked as NEGATIVE_MARGIN when no
 // costs had been identified or when classified as blanket orders are reset.
 const repairNegativeMarginOrders = (db, targetPath = DB_PATH) => {
@@ -3671,8 +3679,7 @@ const repairNegativeMarginOrders = (db, targetPath = DB_PATH) => {
             const anyAccepted = (order.items || []).some(i => i.isAccepted);
             order.status = (hasComponents || anyAccepted) ? OrderStatus.TECHNICAL_REVIEW : OrderStatus.LOGGED;
             order.loggingComplianceViolation = false;
-            if (!order.logs) order.logs = [];
-            order.logs.push(createAuditLog(`[AUTO] Data repair: Blanket order exempt from NEGATIVE_MARGIN restored to ${order.status}`, order.status, 'System'));
+            appendRepairLog(order, createAuditLog(`[AUTO] Data repair: Blanket order exempt from NEGATIVE_MARGIN restored to ${order.status}`, order.status, 'System'));
             changed = true;
             return;
         }
@@ -3682,8 +3689,7 @@ const repairNegativeMarginOrders = (db, targetPath = DB_PATH) => {
         if (totalCost === 0) {
             order.status = OrderStatus.LOGGED;
             order.loggingComplianceViolation = false;
-            if (!order.logs) order.logs = [];
-            order.logs.push(createAuditLog('[AUTO] Data repair: NEGATIVE_MARGIN reset to LOGGED because no costs were identified', OrderStatus.LOGGED, 'System'));
+            appendRepairLog(order, createAuditLog('[AUTO] Data repair: NEGATIVE_MARGIN reset to LOGGED because no costs were identified', OrderStatus.LOGGED, 'System'));
             changed = true;
         }
     });
