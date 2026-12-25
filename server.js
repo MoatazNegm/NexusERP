@@ -13837,6 +13837,17 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 // v1.0001318 (ERP-ROLLBACK-PO-LOCK-API): refused (400, English and Arabic, nothing changed) while a procurement part has an
                 // issued PO, as the Procurement screen locks it (shared/orderPermissions.js rollbackToLoggedPoRefusal); a cancelled order reopens as before.
                 { const poRef = rollbackToLoggedPoRefusal(order, db.orders || []); if (poRef) return res.status(400).json(poRef); }
+                // ERP-HELD-ROLLBACK-BLANKET (t130): a return to Logged never makes a margin-held order a blanket order
+    // A held order must not become exempt from its hold here: that would let its parts be bought without a release.
+    const asksForBlanket = Boolean(payload && payload.isBlanket);
+    const alreadyExempt = Boolean(order.blanketOrder || order.contractId || order.blanketContractId) || isStockOrder(order);
+    if (asksForBlanket && !alreadyExempt
+        && (mhOrderHeldForMargin(db, order) || statusForChecks(order) === OrderStatus.NEGATIVE_MARGIN)) {
+        return res.status(400).json({
+            error: 'This order is held for margin and cannot be made a blanket order until management releases it or the margin recovers. It can still be returned as a standard order.',
+            errorAr: 'هذا الطلب محتجز بسبب هامش الربح ولا يمكن تحويله إلى طلب إطاري حتى تفرج عنه الإدارة أو يتحسن الهامش. لا يزال من الممكن إرجاعه كطلب عادي.'
+        });
+    }
                 // v1.0001218: what is released here is put back onto the delivered POs a cancelled order kept (reattachKeptSupplierAllocations below).
                 // v1.0001343 (ERP-STOCKCANCEL-DELIVERED-ENTRY, money): an in-transit entry the rollback takes off the order (not a kept delivered PO,
                 // which moves to keptSupplierPos below) takes its money to the live stock part its units go back to, or stays owed as a kept
