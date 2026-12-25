@@ -115,6 +115,36 @@ export const reviewEnded = (order) => {
     return lastEnded >= 0 && !logs.slice(lastEnded + 1).some(e => ['LOGGED', 'TECHNICAL_REVIEW'].includes(canonStage(e.status)));
 };
 
+// The entries of an order's log, oldest first, and what single entries tell (for leftReviewBeforeBlock).
+const entriesOf = (order) => isRecord(order) ? records(order.logs) : [];
+const textOf = (entry) => typeof entry.message === 'string' ? entry.message : '';
+const BLOCK_ENTRY = /^\[AUTO\] Margin Protection: Status moved from (.*) to NEGATIVE_MARGIN$/;
+// The status before a margin block, from the entry the margin check writes itself; null for every other entry.
+const blockedFrom = (entry) => (entry.user === 'System' && textOf(entry).match(BLOCK_ENTRY)?.[1]) || null;
+const isEndedEntry = (entry) => textOf(entry) === ENDED_WORDS;
+const isSheetEntry = (entry) => /^Item [^]*: Cost sheet (updated \(|removed$)/.test(textOf(entry));
+const isReleaseEntry = (entry) => textOf(entry).startsWith('Margin block manually bypassed: ');
+
+const CHECK = ['LOGGED', 'TECHNICAL_REVIEW', 'NEW'];
+const SILENT = ['NEGATIVE_MARGIN', 'IN_HOLD', 'REJECTED'];
+
+// The kind of status an entry tells: 'check', 'later' or 'silent' (decides nothing).
+const kindOf = (entry) => {
+    const status = canonStage(blockedFrom(entry) ?? entry.status);
+    if (CHECK.includes(status)) return 'check';
+    return STAGES.includes(status) && !SILENT.includes(status) ? 'later' : 'silent';
+};
+
+// Does the history of this order show that it had left the check before it was flagged?
+export const leftReviewBeforeBlock = (order) => {
+    const entries = entriesOf(order);
+    const lastCheck = entries.findLastIndex((entry) => kindOf(entry) === 'check');
+    const later = entries.slice(lastCheck + 1).filter((entry) => kindOf(entry) === 'later');
+    if (later.length === 0) return false;
+    if (later.some(isEndedEntry)) return true;
+    return lastCheck >= 0 && !isSheetEntry(later[0]) && !isReleaseEntry(later[0]);
+};
+
 // Does a part of the order still wait for the end of the check, so that the buyers do not see it yet?
 const partWaits = (order) => records(order.items).some(l => l.productionType !== 'OUTSOURCING' &&
     records(l.components).some(p => p.source === 'PROCUREMENT' && p.status === 'NEW'));

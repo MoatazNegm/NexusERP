@@ -68,7 +68,7 @@ import { registerCnpRoutes } from './shared/cnpRoutes.js'; // R47: CnP (Cost & P
 import { cnpOfEntry, cnpAccountList, normalizeCnpLines, cnpAutoOfRow, cnpAutoOfSupplierRecord, cnpAutoCopyOf, cnpValueAccountList, lockedKindsOf, kindOfValueId, DIMENSION_LABELS, correctedPartiesOf } from './shared/cnp.js'; // R47: reverse / correct carry the CnP; R48: automatic analysis tags
 import { poDueLE } from './shared/accountMoves.js'; // R47 A2: what a PO still owes (party entry order fill)
 import { statusForChecks, orderHoldNote, keepStatusBeforeHold } from './shared/orderHoldRules.js'; // t99b: a hold does not open what the status before it keeps shut
-import { saveRefusal, createRefusal, actionRefusal, sheetMayMove, keepOwnFields, reviewEnded } from './shared/orderStatusRules.js';
+import { saveRefusal, createRefusal, actionRefusal, sheetMayMove, keepOwnFields, reviewEnded, leftReviewBeforeBlock } from './shared/orderStatusRules.js';
 import { stageOnSave, stageBeforeBlock } from './shared/stageKeep.js';
 import { buyingClosed, boughtStatus, cleanNewPart, cleanNewItems, partChangeRefusal, convertRefusal, cleanNewOrder, keepSupplierlessMarks } from './shared/buyingGate.js';
 import { owedWithoutPoRefusal } from './shared/owedWithoutPo.js';
@@ -13493,7 +13493,9 @@ const r49Finish = (order, prep, action, user) => {
 };
 
 // t113: still under review = buying is refused for this record (shared/orderStatusRules.js underReview).
-const stillUnderReview = (o) => actionRefusal({ roles: [] }, 'send-rfp-batch', {}, o.status, o) !== null;
+// An order in a margin block without the finish time is past its review when its history shows that it had left it.
+const stillUnderReview = (o) => actionRefusal({ roles: [] }, 'send-rfp-batch', {}, o.status, o) !== null
+    && !(o.status === OrderStatus.NEGATIVE_MARGIN && leftReviewBeforeBlock(o));
 
 app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
     const { action, payload } = req.body;
