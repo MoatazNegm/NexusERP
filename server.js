@@ -87,6 +87,7 @@ import { amendFacts } from './shared/noNumberAmendBase.js';
 import { noPoAmendRefusal } from './shared/noPoAmendKeep.js';
 import { sourceGoneRefusal } from './shared/deadStock.js';
 import { owedRouteRefusal } from './shared/owedRouteKeep.js';
+import { noPoRevertRefusal } from './shared/noPoRevertKeep.js';
 import { owedPartsRefusal } from './shared/owedKeep.js';
 import { isInternalStockOrder, isInternalStockMoneyOrder, isRenamedStockOrder, orderPaymentsLE, isRealizedSale, ownLinesAreSales, paymentLE, blanketRootOf, callOffsOfBlanket, trimRef, resolveBlanketLink, blanketLinkRefusal, blanketLinkMap, isRejectedStatus, sameCustomerName } from './shared/orderMoney.js';
 import { receiveLot, supplierRef, syncLots, takeLots, lotQuantity, supplierRefusal } from './shared/supplierStock.js'; // t100: stock per supplier (lots of a stock record)
@@ -15438,6 +15439,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     e.errorAr = `مرفوض: لا يمكن إرجاع المكوّن ${comp.id} في الطلب ${num} إلى الترسية: لا يوجد له رقم أمر شراء (الحالة ${comp.status})، فلا يوجد أمر شراء لإرجاعه. لم يتغير شيء.`;
                     throw e;
                 }
+                { const nrR = noPoRevertRefusal(order, comp, getComponentAllocatedPaidAmount(comp)); if (nrR) { const e = new Error(nrR.error); e.errorAr = nrR.errorAr; throw e; } }
                 const oldStatus = comp.status;
                 const oldPoNumber = comp.poNumber || 'N/A';
                 const revertReason = (payload.reason || '').trim() || 'Reverted to award by user';

@@ -1,0 +1,65 @@
+[
+  {
+    "step_number": "1",
+    "description": "[FB8500 revert-po without a purchase order number] Version: the first release holding t140. Private test copy only, made-up data, Turso / Dropbox / mail off, no outside network. A 'bought part' is 2 x 100 + 14 percent (228 owed) from supplier 'Sup One', source PROCUREMENT. AP = total of GET /api/v1/ap. 'Refused' = 400, English text starting 'Refused:' and naming revert-po, an Arabic text, the order and the AP unchanged. Runner: bash scripts/fb8500/run.sh <tree>. [FB8500] Dispatch revert-po on an ORDERED bought part with no PO number (also with a blank PO number '   ', and with only sendPoId set).",
+    "success_symptom": "Refused; both texts name cancel-component-po (Cancel PO).",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "2",
+    "description": "[FB8501] Same on a part that already has 70 paid to the supplier.",
+    "success_symptom": "Refused; says money was paid or units delivered; neither cancel-component-po nor amend-po-extension is named.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "3",
+    "description": "[FB8502] revert-po on an ORDERED part with nothing paid or delivered, then on a RECEIVED part (2 units) with no PO number.",
+    "success_symptom": "Both refused; the first names Cancel PO, the second names no way out.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "4",
+    "description": "[FB8503] revert-po on an outsourcing contract part (RUNNING_CONTRACT) that has a supplier and no PO number.",
+    "success_symptom": "Refused.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "5",
+    "description": "[FB8504] revert-po on an outsourcing part with no supplier (a cost, not a payable).",
+    "success_symptom": "Accepted as before; part AWARDED; AP unchanged.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "6",
+    "description": "[FB8505] revert-po on a bought part that has a PO number.",
+    "success_symptom": "Accepted; part AWARDED; AP falls by 228.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "7",
+    "description": "[FB8506] revert-po by the finance role.",
+    "success_symptom": "403; nothing changed.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "8",
+    "description": "[FB8507] revert-po by the procurement role on a part with no PO number.",
+    "success_symptom": "Refused (money rule), as for admin.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "9",
+    "description": "[FB8508] Follow the advice: cancel-component-po on an unpaid, undelivered part with no PO number (bought part; outsourcing contract part WAITING_CONTRACT_START).",
+    "success_symptom": "Accepted; AP falls by 228 for that part only.",
+    "points": "1",
+    "record": "status"
+  }
+]
