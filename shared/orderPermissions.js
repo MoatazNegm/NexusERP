@@ -324,7 +324,7 @@ export const idlessIssuedPoPairs = (storedOrder, newItems, orders) => {
 // v1.0001334 (ERP-MFG-RELEASE-PO-AP-DROP): poReleasedQty (units of a supplier PO part released to free stock after production, still owed
 // to the supplier; written only by register-manufacturing with confirmRelease) is server-owned the same way: a client write keeps the
 // stored value, a new part or a copy gets none, add-component / update-component / the line edit drop a sent one.
-export const EXEMPT_FLAG_FIELDS = ['allocatedQty', 'isExtension', 'forStock', 'originalQuantity', 'splitFromExtensionPo', 'poReleasedQty'];
+export const EXEMPT_FLAG_FIELDS = ['allocatedQty', 'isExtension', 'forStock', 'originalQuantity', 'splitFromExtensionPo', 'poReleasedQty', 'keptNoPo']; // keptNoPo (t149): written by the order cancel only
 const ownPF = (o, f) => Object.prototype.hasOwnProperty.call(o, f);
 // The pairing of the sent lines / parts to the stored ones described above; skip: the fields the score leaves out. Returns
 // { sentLines, lineOf: Map(sent line -> stored line), partOf: Map(sent part -> stored part), entries }.

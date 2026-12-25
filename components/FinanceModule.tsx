@@ -64,7 +64,7 @@ const NOT_ISSUED_PO_STATUSES = ['CANCELLED', 'NEW', 'PENDING_OFFER', 'RFP_SENT',
 // its kept components are still on the lines (keptOnOrderCancel), on a reopened order they sit in order.keptSupplierPos. Same test as the
 // server / shared/arap.js (kept = amended to the delivered quantity, so it is all received).
 // v1.0001340 (ERP-1340-F1): also the delivered part of a PO that revert-po kept (keptOnPoRevert, in order.keptSupplierPos).
-const isKeptPo = (c: any) => Boolean(c && c.poNumber && (c.keptOnOrderCancel || c.keptOnPoRevert || c.lastAction === 'KEPT_ON_ORDER_CANCEL') && !NOT_ISSUED_PO_STATUSES.includes(String(c.status || '').toUpperCase()));
+const isKeptPo = (c: any) => Boolean(c && (c.poNumber || c.keptNoPo === true) && (c.keptOnOrderCancel || c.keptOnPoRevert || c.lastAction === 'KEPT_ON_ORDER_CANCEL') && !NOT_ISSUED_PO_STATUSES.includes(String(c.status || '').toUpperCase()));
 
 // v1.0001245: status columns sort by the rank of the shown label (workflow order), not by the raw code text.
 // Unknown codes go after the known ones; an empty status stays last (sortRows keeps empty values last).

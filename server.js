@@ -109,6 +109,8 @@ import { sourceGoneRefusal } from './shared/deadStock.js';
 import { owedRouteRefusal } from './shared/owedRouteKeep.js';
 import { noPoRevertRefusal } from './shared/noPoRevertKeep.js';
 import { deliveredUnits, settleReceipt } from './shared/deliveredUnits.js';
+import { supplierOwed } from './shared/owedRouteBase.js';
+import { noNumberPlan, markKeptPart, keptDeliveredPart, supplierPurseKey } from './shared/cancelKeep.js'; // t149
 import { owedPartsRefusal } from './shared/owedKeep.js';
 import { putBackLinks as stockLinksPutBack, linkKeepers as stockLinkKeepers } from './shared/stockLinks.js';
 import { keptRaiseRefusal } from './shared/raiseKeep.js';
@@ -7470,7 +7472,8 @@ const orderPoComponents = (order) => {
 // v1.0001218: a supplier PO component that an order cancel kept because the supplier delivered on it (amended to the delivered quantity,
 // or kept as issued when everything was delivered). Older cancels (v1.0001217) only set lastAction.
 // v1.0001340 (ERP-1340-F1): also the delivered part of a PO that revert-po kept (keptOnPoRevert, in order.keptSupplierPos).
-const isKeptDeliveredPo = (comp) => Boolean(comp && comp.poNumber && (comp.keptOnOrderCancel || comp.keptOnPoRevert || comp.lastAction === 'KEPT_ON_ORDER_CANCEL') && !['CANCELLED', 'NEW', 'PENDING_OFFER', 'RFP_SENT', 'AWARDED'].includes(String(comp.status || '').toUpperCase()));
+// t149: also a part without a PO number that the cancel kept (keptNoPo): one test for the server, the AP and the guards (shared/cancelKeep.js)
+const isKeptDeliveredPo = keptDeliveredPart;
 // gross value of a supplier PO component = what the supplier ledger commits for it (net x (1 + tax), quantity + quantity allocated away)
 // v1.0001342 (ERP-STOCKCANCEL-KEPT, money): the value is now EXACTLY the AP / supplier ledger / statement figure of that PO row
 // (shared/arap.js apPoQtyAP: quantity + heldAwayQty = units allocated away that no in-transit entry counts as its own PO row, + units
@@ -7543,9 +7546,7 @@ function releaseSupplierAllocationsOfOrder(db, order) {
 // Example: PO = CNC 10 x 96 + powder 5 x 120 (14 %), 1000 paid, CNC 4/10 and powder 2/5 delivered, cancel -> 437.76 + 273.60 = 711.36 on the PO,
 // 288.64 in the supplier general wallet.
 function supplierPoKey(comp, sp) {
-    if (!comp || !comp.poNumber) return null;
-    const sup = comp.supplierId || (sp && sp.supplierId) || comp.supplierName || '';
-    return `${sup}|${String(comp.poNumber).trim()}`;
+    return supplierPurseKey(comp, sp); // t149: a part without a PO number is a PO wallet of its own
 }
 // v1.0001340 round 2 (validator V1340-G1, money): a kept record starts at its gross value MINUS the money supplier payments already allocate
 // to it. Cancel / reopen / reject / rollback release every allocation of the order first (so nothing is subtracted there), but revert-po
@@ -7690,7 +7691,7 @@ function keepEntryOnStockOrder(so, holder, e, qty, user) {
     ['allocatedFromStockOrderId', 'allocatedFromStockItemId', 'allocatedFromStockCompId', ALLOC_MARK_F, 'inventoryItemId', 'viaWarehouse', 'consumedQty', 'releasedToStockQty', 'allocatedQty', 'poReleasedQty', 'reservedQty', 'cancellationReason', 'revertedPoNumber', 'revertReason', 'keptOnPoRevert', 'takenSupplierLots'].forEach(f => { delete rec[f]; });
     Object.assign(rec, {
         id: `${e.id}__kept_so`, source: 'PROCUREMENT', quantity: qty, receivedQty: qty, status: 'IN_STOCK', statusUpdatedAt: now,
-        keptOnOrderCancel: true, lastAction: 'KEPT_ON_STOCK_ORDER_CANCEL', lastActionComment: `Delivered on Order ${ref} (allocated in transit); that order no longer holds it and ${soGone ? 'this stock order was cancelled' : 'the stock part it came from is not on a PO now'}`,
+        keptOnOrderCancel: true, ...(e.poNumber ? {} : { keptNoPo: true }), lastAction: 'KEPT_ON_STOCK_ORDER_CANCEL', lastActionComment: `Delivered on Order ${ref} (allocated in transit); that order no longer holds it and ${soGone ? 'this stock order was cancelled' : 'the stock part it came from is not on a PO now'}`,
         keptFromOrderId: holder.id === undefined ? null : holder.id, keptFromOrderNumber: ref, keptFromEntryId: e.id, keptFromStockPartId: e.allocatedFromStockCompId === undefined ? null : e.allocatedFromStockCompId,
         keptFromItemDescription: `${e.description || e.id} (Order ${ref})`, movedOffOrderLinesAt: now
     });
@@ -7857,7 +7858,7 @@ const PAID_DELIVERED_ST = ['RECEIVED', 'STOCKED', 'IN_STOCK', 'DELIVERED'];
 function paidDeliveredPoDeleteRefusal(order, db) {
     const delivered = new Map();
     ((order && order.items) || []).forEach(it => partListOf(it).forEach(c => {
-        if (!isPartObject(c) || !c.poNumber || isTakenFromStockEntry(c) || isInTransitEntry(c) || c.allocatedFromStockOrderId) return;
+        if (!isPartObject(c) || (!c.poNumber && c.keptNoPo !== true) || isTakenFromStockEntry(c) || isInTransitEntry(c) || c.allocatedFromStockOrderId) return;
         const st = String(c.status || '').toUpperCase();
         if ((Number(c.receivedQty) || 0) > 0 || isKeptDeliveredPo(c) || (c.source === 'PROCUREMENT' && PAID_DELIVERED_ST.includes(st))) delivered.set(String(c.id), c);
     }));
@@ -7868,13 +7869,14 @@ function paidDeliveredPoDeleteRefusal(order, db) {
         const c = delivered.get(String(a.componentId));
         const amt = Number(a.amount) || 0;
         if (!c || !(amt > 0)) return;
-        byPo.set(c.poNumber, r2w((byPo.get(c.poNumber) || 0) + amt));
+        const po = c.poNumber || 'no PO number';
+        byPo.set(po, r2w((byPo.get(po) || 0) + amt));
     }));
     const ref = order.internalOrderNumber || order.customerReferenceNumber || order.id;
     if (!byPo.size) {
         // ERP-HARDDEL-UNPAID-DELIVERED (supervisor ruling 2026-12-17 (5)): a delivered but UNPAID own supplier PO is a debt to the supplier
         // that a hard delete would remove from what is owed (AP, supplier ledger, statement). Refused too (400, nothing changed).
-        const pos = [...new Set([...delivered.values()].map(c => String(c.poNumber)))].join(', ');
+        const pos = [...new Set([...delivered.values()].map(c => String(c.poNumber || 'no PO number')))].join(', ');
         const cancelledU = order.status === OrderStatus.REJECTED || order.status === 'REJECTED';
         const hintU = cancelledU ? 'The order is already cancelled: its delivered POs stay on it as kept records; keep the order.' : 'Cancel the order instead: its delivered POs are kept.';
         const hintUAr = cancelledU ? 'الطلب ملغى بالفعل: أوامر الشراء المستلمة محفوظة عليه كسجلات قائمة، لذا يبقى الطلب كما هو.' : 'قم بإلغاء الطلب بدلاً من ذلك، فأوامر الشراء المستلمة تبقى محفوظة.';
@@ -14218,7 +14220,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 order.items.forEach(item => (item.components || []).forEach(comp => {
                     if (!isKeptDeliveredPo(comp)) return;
                     order.keptSupplierPos = (order.keptSupplierPos || []).concat([{ ...comp, keptFromItemId: item.id, keptFromItemDescription: item.description, movedOffOrderLinesAt: nowIso }]);
-                    order.logs.push(createAuditLog(`Delivered supplier PO ${comp.poNumber} kept on reopen: ${comp.description} (${comp.quantity} ${comp.unit || 'pcs'}) stays with the supplier ledger and payables; it is no longer an order line.`, order.status, user));
+                    order.logs.push(createAuditLog(`Delivered supplier PO ${comp.poNumber || '(no number)'} kept on reopen: ${comp.description} (${comp.quantity} ${comp.unit || 'pcs'}) stays with the supplier ledger and payables; it is no longer an order line.`, order.status, user));
                 }));
                 // Clear all components added in technical review & reset item approvals
                 order.items.forEach(item => {
@@ -14499,7 +14501,13 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 }
                 // v1.0001217: what each supplier PO delivered is captured BEFORE the release below (the release moves receivedQty of goods to releasedToStockQty).
                 const deliveredBeforeCancel = {};
-                order.items.forEach(item => (item.components || []).forEach(comp => { if (comp == null) return; deliveredBeforeCancel[comp.id] = (Number(comp.receivedQty) || 0) + (Number(comp.releasedToStockQty) || 0); }));
+                // t149: a delivered status alone proves the delivery too (shared/deliveredUnits.js); an entry allocated from stock by its counts only
+                const rjUnits = (comp) => comp.allocatedFromStockOrderId ? (Number(comp.receivedQty) || 0) + (Number(comp.releasedToStockQty) || 0) : deliveredUnits(comp);
+                order.items.forEach(item => (item.components || []).forEach(comp => { if (comp == null) return; deliveredBeforeCancel[comp.id] = rjUnits(comp); }));
+                // t149: a part that is owed without a PO number is cancelled exactly like one with a number (before, the cancel passed it by and
+                // the AP dropped its delivered units with it)
+                const rjNoNumber = noNumberPlan(order, supplierOwed, rjUnits);
+                const rjDelivered = (comp) => rjNoNumber.has(comp) ? rjNoNumber.get(comp) : (deliveredBeforeCancel[comp.id] || 0);
                 // Release all received components and trading items in Hub to general warehouse component stock (a received service is not stock: CX06)
                 transferReceivedItemsToFreeStock(order, db, `Order Rejection: ${payload?.reason || 'Business decision'}`, user);
                 // CX12: supplier POs of the cancelled order that received nothing are cancelled (supplier commitment drops).
@@ -14509,8 +14517,8 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 order.items.forEach(item => {
                     (item.components || []).forEach(comp => {
                         if (comp == null) return; // ERP-NULL-PART (O1-money): a null part holds no PO and no stock; skipped, stored as it is
-                        if (comp.source === 'PROCUREMENT' && ['ORDERED', 'WAITING_CONTRACT_START', 'RUNNING_CONTRACT', 'RUNNING_OUTSOURCING_CONTRACT'].includes(comp.status) && comp.poNumber) {
-                            const delivered = deliveredBeforeCancel[comp.id] || 0;
+                        if (comp.source === 'PROCUREMENT' && ['ORDERED', 'WAITING_CONTRACT_START', 'RUNNING_CONTRACT', 'RUNNING_OUTSOURCING_CONTRACT'].includes(comp.status) && (comp.poNumber || rjNoNumber.has(comp))) {
+                            const delivered = rjDelivered(comp);
                             if (delivered > 0) {
                                 executeComponentPoCancelOrExtension(item, comp, `Order cancelled: ${payload?.reason || 'Business decision'}`, true, { orderCancelled: true, receivedQty: delivered });
                             } else {
@@ -14541,7 +14549,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                             // reservation is released once by reconcileInventory after the switch
                             comp.status = 'IN_STOCK'; // Or specific status indicating released
                             // v1.0001217: a supplier PO that was delivered keeps its PO number and supplier, so the supplier ledger keeps the delivered value.
-                            if (comp.source !== 'PROCUREMENT' || !((deliveredBeforeCancel[comp.id] || 0) > 0)) { if (comp.poNumber) comp.releasedPoNumber = comp.poNumber; /* NC2b (ERP-APPBUGS): Part History keeps the PO number */ delete comp.poNumber; delete comp.supplierId; delete comp.supplierName; }
+                            if (comp.source !== 'PROCUREMENT' || !(rjDelivered(comp) > 0)) { if (comp.poNumber) comp.releasedPoNumber = comp.poNumber; /* NC2b (ERP-APPBUGS): Part History keeps the PO number */ delete comp.poNumber; delete comp.supplierId; delete comp.supplierName; }
                             comp.receivedQty = 0;
                         }
                     });
@@ -14554,9 +14562,10 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 // (AP keeps it although the order is REJECTED; a reopen moves it to order.keptSupplierPos), and the money that was paid on it goes back
                 // onto it up to its kept value (supplier PO wallet); only the excess stays in the supplier general wallet.
                 order.items.forEach(item => (item.components || []).forEach(comp => {
-                    if (comp != null && (comp.source === 'PROCUREMENT' || comp.source === 'CONSUMED') && comp.poNumber && (comp.supplierId || comp.supplierName)
+                    if (comp != null && rjNoNumber.has(comp)) markKeptPart(comp, rjNoNumber.get(comp)); // t149
+                    if (comp != null && (comp.source === 'PROCUREMENT' || comp.source === 'CONSUMED') && (comp.poNumber || rjNoNumber.has(comp)) && (comp.supplierId || comp.supplierName)
                         && !['CANCELLED', 'NEW', 'PENDING_OFFER', 'RFP_SENT', 'AWARDED'].includes(String(comp.status || '').toUpperCase())
-                        && ((deliveredBeforeCancel[comp.id] || 0) > 0 || comp.source === 'CONSUMED')) comp.keptOnOrderCancel = true;
+                        && (rjDelivered(comp) > 0 || comp.source === 'CONSUMED')) comp.keptOnOrderCancel = true;
                     if (comp != null && rjConsumedPo.has(comp)) comp.keptOnOrderCancel = true; // v1.0001334 round 5 (C-NEW-4): also one stored without a supplier name
                 }));
                 holdKeptAllocEntriesOnCancel(order, db, user); // v1.0001341 round 2 (ERP-1341-F2): a kept delivered in-transit entry keeps its units off the stock part

@@ -8,6 +8,7 @@
 //      its cancel kept because the supplier delivered on them (v1.0001218).
 
 import { isInternalStockOrder, orderFxRate, orderPaymentsLE, blanketRootOf, isClosedBlanketRoot, callOffsOfBlanket, sameCustomerName } from './orderMoney.js';
+import { keptDeliveredPart } from './cancelKeep.js'; // t149
 import { poReleasedQty, isTakenFromStockEntry, ownRowAllocIndex, heldAwayQty, isOwnPoRowEntry, heldOnCancelIds, partStatusAP } from './allocHeld.js'; // v1.0001334 (ERP-MFG-RELEASE-PO-AP-DROP); v1.0001341: the PO quantity of a stock part (ERP-INTRANSIT-AP-DOUBLE, ERP-ALLOC-G1)
 
 const REJECTED = 'REJECTED';
@@ -361,7 +362,7 @@ export const supplierAllocViewAP = (orders, sps, idx) => {
 export const viewAllocationsOfAP = (view, sp) => (view && sp && view.byPayment.has(sp.id)) ? view.byPayment.get(sp.id) : ((sp && Array.isArray(sp.allocations)) ? sp.allocations : []).filter(a => a && figAP(a.amount));
 // v1.0001218: a supplier PO kept by an order cancel because the supplier delivered on it (same test as isKeptDeliveredPo in server.js).
 // v1.0001340 (ERP-1340-F1): also the delivered part of a PO that revert-po kept (keptOnPoRevert, in order.keptSupplierPos).
-const isKeptDeliveredPoAP = (comp) => Boolean(comp && comp.poNumber && (comp.keptOnOrderCancel || comp.keptOnPoRevert || comp.lastAction === 'KEPT_ON_ORDER_CANCEL') && !['CANCELLED', 'NEW', 'PENDING_OFFER', 'RFP_SENT', 'AWARDED'].includes(String(comp.status || '').toUpperCase()));
+const isKeptDeliveredPoAP = keptDeliveredPart; // t149: also a kept part without a PO number
 // v1.0001219 (validator pass 4, gap 2): the gross value (net + input VAT) of the supplier POs an order cancel kept because the supplier
 // delivered on them, per order: kept components on the lines of a cancelled (REJECTED) order, plus order.keptSupplierPos of a reopened one.
 // Same formula and filters as the AP rows below, so the Finance > Ledger balance check can show the kept cost on its own line.

@@ -25,7 +25,7 @@ const present = value => value !== undefined && value !== null && value !== '' &
 
 const isFrozen = part => present(part.allocatedFromStockOrderId)
     || figure(part.consumedQty) > 0
-    || (present(part.poNumber)
+    || ((present(part.poNumber) || part.keptNoPo === true)
         && Boolean(part.keptOnOrderCancel || part.keptOnPoRevert || part.lastAction === 'KEPT_ON_ORDER_CANCEL'));
 
 // Parts without a usable id share the group keyed null.

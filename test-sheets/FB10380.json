@@ -1,0 +1,51 @@
+[
+  {
+    "step_number": "1",
+    "description": "[FB10380 section A] 1 of 2 units delivered, no PO number; cancel the order. Private test copy only, made-up data.",
+    "success_symptom": "114 stays owed in the supplier ledger and payables.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "2",
+    "description": "[FB10381 section B] The same with the PO number stored as null, empty text or 0. Private test copy only, made-up data.",
+    "success_symptom": "114 stays owed each time.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "3",
+    "description": "[FB10382 section C] Nothing delivered, everything delivered, delivered by status alone (RECEIVED). Private test copy only, made-up data.",
+    "success_symptom": "0, 228 and 228 stay owed.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "4",
+    "description": "[FB10383 section D] The part is paid in full (228), 1 of 2 delivered. Private test copy only, made-up data.",
+    "success_symptom": "114 stays owed and 114 goes to the supplier's wallet.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "5",
+    "description": "[FB10384 section E] The same order with and without a PO number; cancel, then reopen. Private test copy only, made-up data.",
+    "success_symptom": "the same figures (114) before and after the reopen.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "6",
+    "description": "[FB10385 section F] A client sends the internal mark `keptNoPo` in an order save. Private test copy only, made-up data.",
+    "success_symptom": "it is not stored; the cancel still writes it.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "7",
+    "description": "[FB10386 section G] A cancelled order with a paid, delivered part without a PO number is hard deleted. Private test copy only, made-up data.",
+    "success_symptom": "refused (400); 114 stays owed.",
+    "points": "1",
+    "record": "status"
+  }
+]
