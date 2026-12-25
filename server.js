@@ -113,6 +113,7 @@ import { supplierOwed } from './shared/owedRouteBase.js';
 import { noNumberPlan, markKeptPart, keptDeliveredPart, supplierPurseKey } from './shared/cancelKeep.js'; // t149
 import { removeRefusal } from './shared/removeKeep.js'; // t177
 import { owedPartsRefusal } from './shared/owedKeep.js';
+import { markOffRefusal } from './shared/markOffKeep.js'; // t152
 import { putBackLinks as stockLinksPutBack, linkKeepers as stockLinkKeepers } from './shared/stockLinks.js';
 import { keptRaiseRefusal } from './shared/raiseKeep.js';
 import { planStockReturn } from './shared/stockReturn.js';
@@ -8838,6 +8839,8 @@ const updateInCollection = (col) => (req, res) => {
         // t124: a plain save during review may not turn a supplier-less outsourcing part into money owed
         if (Array.isArray(req.body.items)) keepSupplierlessMarks(oldItem, (oldItem.items || []).flatMap(it => (it && it.components) || []), req.body.items.flatMap(it => (it && it.components) || []));
         if (col === 'orders' && req.body.items !== undefined) { const owS = owedPartsRefusal(oldItem, req.body.items) || keptRaiseRefusal(oldItem, req.body.items); if (owS) return res.status(400).json(owS); }
+        // t152 (money): the whole-record save may not take the "no purchase order needed" / outsourcing marks off a part with no supplier PO
+        if (col === 'orders' && req.body.items !== undefined) { const moS = markOffRefusal(oldItem, req.body.items); if (moS) return res.status(400).json(moS); }
         { const osRs = ownStockRaises(oldItem, Array.isArray(req.body.items) ? req.body.items : []); const osR = ownStockRaiseRefusal(db, oldItem, osRs); if (osR) return res.status(400).json(osR); applyOwnStockRaises(osRs); }
     }
 
