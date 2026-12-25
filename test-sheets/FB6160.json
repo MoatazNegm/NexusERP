@@ -1,0 +1,51 @@
+[
+  {
+    "step_number": "1",
+    "description": "[FB6160 section A: both parts sent with the name] Version: the first release holding t121-g2. Private test copy only, made-up data, Turso / Dropbox / mail off, no outside network. Seed: made-up admin API key; customer 'Acme Test'; supplier s1 'Sup One'. Each case is its own outsourcing order in TECHNICAL_REVIEW with one line. 'Pair' = two stored parts with the same id, quantity 1, unit cost 100, tax 14 percent, source PROCUREMENT, status AWARDED, no supplier id, no PO; the first also stores supplierName 'Old Name', the second stores none. 'Line edit' = PUT /api/v1/orders/:id/items/:itemId with components. 'Payables' = total of GET /api/v1/ap before and after. 'Refused' = HTTP 400 'Refused: the review of this record is not finished ...' with errorAr, stored order and payables unchanged. Line edit sending the named part twice. Repeat with the stored parts in the other order.",
+    "success_symptom": "Both refused (before the fix: 200 and the second part gets the supplier name).",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "2",
+    "description": "[FB6160 section B: both parts sent without the name; LOGGED order] Setup as in step 1. Line edit sending the unnamed part twice. Then, on an order in LOGGED, send the named part twice.",
+    "success_symptom": "Both refused (before the fix: 200).",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "3",
+    "description": "[FB6160 section C: a pair saved unchanged] Setup as in step 1. Line edit with the parts as stored, then on another order with them in the reverse order. Also two same-id parts differing only in quantity, sent reversed.",
+    "success_symptom": "Each 200, payables unchanged, nothing refused.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "4",
+    "description": "[FB6160 section D: ordinary edit on one part of a pair] Setup as in step 1. Pair with status RUNNING_OUTSOURCING_CONTRACT: line edit changing the quantity of the named part from 1 to 3.",
+    "success_symptom": "200 and payables +228.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "5",
+    "description": "[FB6160 section E: a part stored once and sent twice] Setup as in step 1. One named part (status RUNNING_OUTSOURCING_CONTRACT); line edit sending it twice. Repeat on a line that also has a second part with another id.",
+    "success_symptom": "200; the extra copy is stored with status NEW (not bought) and payables are unchanged.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "6",
+    "description": "[FB6160 section F: single part update with a shared id] Setup as in step 1. Pair with status RUNNING_OUTSOURCING_CONTRACT: dispatch action update-component with quantity 2.",
+    "success_symptom": "200 and payables +114.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "7",
+    "description": "[FB6160 section G: after the review is finished] Setup as in step 1. Pair (RUNNING_OUTSOURCING_CONTRACT) on an order whose study is finalised (WAITING_SUPPLIERS): line edit sending the named part twice.",
+    "success_symptom": "The review refusal is not given (another guard may refuse: a part with no supplier PO).",
+    "points": "1",
+    "record": "status"
+  }
+]
