@@ -10,6 +10,7 @@ import { getItemEffectiveQty, getOrderPoType, getPoTypeConfig, safeHtml2Canvas, 
 import { getDynamicOrderStatusStyle } from '../constants';
 import { canRollbackToLogged, ROLLBACK_TO_LOGGED_DENIED, rollbackToLoggedStateRefusal } from '../shared/orderPermissions';
 import { poDocTotals, taxPctOrDefault } from '../shared/arap';
+import { canReceiveToStock } from '../shared/stockChoice';
 import { createNoRfpToggles } from '../utils/noRfpToggles';
 
 // Converts SVG data URL to PNG data URL for html2canvas compatibility
@@ -1244,6 +1245,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
     supplierName?: string;
     quantity: number;
     status: string;
+    poNumber?: string;
   }
   const [pendingResolutions, setPendingResolutions] = useState<InTransitCompRecord[] | null>(null);
   const [resolutionChoices, setResolutionChoices] = useState<Record<string, CompResolution>>({});
@@ -2424,7 +2426,8 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
             componentNumber: comp.componentNumber,
             supplierName: supplier?.name || t('procurement.component.unknown'),
             quantity: comp.quantity,
-            status: comp.status || ''
+            status: comp.status || '',
+            poNumber: comp.poNumber
           });
         }
       });
@@ -5769,7 +5772,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                             </div>
                           </div>
                         </div>
-                        <div className="grid grid-cols-2 gap-2">
+                        <div className={canReceiveToStock(rec) ? 'grid grid-cols-2 gap-2' : 'grid grid-cols-1 gap-2'}>
                           <button
                             onClick={() => setResolutionChoices(prev => ({ ...prev, [rec.compId]: 'CANCEL_PO' }))}
                             className={`px-4 py-3 rounded-xl font-black text-[10px] uppercase tracking-widest border-2 transition-all flex items-center justify-center gap-2 ${resolutionChoices[rec.compId] === 'CANCEL_PO'
@@ -5779,15 +5782,17 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                           >
                             <i className="fa-solid fa-ban"></i> {t('procurement.resolution.cancelSupplierPO')}
                           </button>
-                          <button
-                            onClick={() => setResolutionChoices(prev => ({ ...prev, [rec.compId]: 'RECEIVE_TO_STOCK' }))}
-                            className={`px-4 py-3 rounded-xl font-black text-[10px] uppercase tracking-widest border-2 transition-all flex items-center justify-center gap-2 ${resolutionChoices[rec.compId] === 'RECEIVE_TO_STOCK'
-                              ? 'bg-emerald-600 text-white border-emerald-600 shadow-lg'
-                              : 'bg-white text-emerald-600 border-emerald-200 hover:border-emerald-400'
-                              }`}
-                          >
-                            <i className="fa-solid fa-boxes-stacked"></i> {t('procurement.resolution.receiveToStock')}
-                          </button>
+                          {canReceiveToStock(rec) && (
+                            <button
+                              onClick={() => setResolutionChoices(prev => ({ ...prev, [rec.compId]: 'RECEIVE_TO_STOCK' }))}
+                              className={`px-4 py-3 rounded-xl font-black text-[10px] uppercase tracking-widest border-2 transition-all flex items-center justify-center gap-2 ${resolutionChoices[rec.compId] === 'RECEIVE_TO_STOCK'
+                                ? 'bg-emerald-600 text-white border-emerald-600 shadow-lg'
+                                : 'bg-white text-emerald-600 border-emerald-200 hover:border-emerald-400'
+                                }`}
+                            >
+                              <i className="fa-solid fa-boxes-stacked"></i> {t('procurement.resolution.receiveToStock')}
+                            </button>
+                          )}
                         </div>
                       </div>
                     ))}
