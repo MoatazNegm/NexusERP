@@ -22,8 +22,8 @@
   },
   {
     "step_number": "4",
-    "description": "[FB8203 nothing to lose or already delivered] Amend (no PO) a part with 1 unit received, an AWARDED part, and a part with no supplier.",
-    "success_symptom": "All 200, same result as before the fix (received part: 500 goes to 250; the other two owe 0 before and after).",
+    "description": "[FB8203 nothing to lose, or partly delivered] Amend (no PO) a part with 1 unit received (quantity 2), an AWARDED part, and a part with no supplier.",
+    "success_symptom": "Since t134: the part with 1 unit received is refused (400; the text says it has no purchase number and names receive-component; errorAr is Arabic; the stored order is unchanged) and 500 stays owed (before t134: 200 and 500 goes to 250). The AWARDED part and the part with no supplier answer 200 as before and owe 0 before and after.",
     "points": "1",
     "record": "status"
   },
