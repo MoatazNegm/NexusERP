@@ -15,6 +15,9 @@ export function takeStockForLine(job, tools) {
         const arrived = p.source !== 'STOCK' && p.receivedQty !== undefined && p.receivedQty !== null;
         return (arrived ? Math.min(num(p.quantity), num(p.receivedQty)) : num(p.quantity)) - num(p.consumedQty);
     };
+    // on order, and less than the full quantity has arrived
+    const partlyArrived = (p) => p.status === 'ORDERED' && p.source !== 'STOCK' &&
+        p.receivedQty !== undefined && p.receivedQty !== null && num(p.receivedQty) < num(p.quantity);
     // takes at most `most` units from the part, as far as its row can give; returns the units taken
     const takeFrom = (p, most) => {
         const row = rows.find(x => x.id === p.inventoryItemId);
@@ -70,7 +73,7 @@ export function takeStockForLine(job, tools) {
     }).filter(s => s && s.missing > 0);
     const own = all.filter(belongs);
     if (own.length < 2 || own.reduce((t, p) => t + num(p.quantity), 0) <= L) {
-        takeInOrder(all, sent, p => unmarked(p) ? unitsLeft(p) : num(p.quantity) - num(p.consumedQty));
+        takeInOrder(all, sent, p => unmarked(p) || partlyArrived(p) ? unitsLeft(p) : num(p.quantity) - num(p.consumedQty));
     } else {
         // components of the same row, or of the same componentNumber and description, are one need
         const twins = (a, b) => (!!a.inventoryItemId && a.inventoryItemId === b.inventoryItemId) || (!!a.componentNumber && a.componentNumber === b.componentNumber && a.description === b.description);
