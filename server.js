@@ -79,6 +79,7 @@ import { offerSupplierDrop } from './shared/offerSupplier.js';
 import { buyingFieldsKeepStored, ORDER_CANCEL_ROLES, ROLLBACK_TO_LOGGED_DENIED, rollbackToLoggedStateRefusal, rollbackToLoggedPoRefusal, poPartsDropRefusal, dupPartLinkRefusal, poPartTermsRefusal, allocPartClientRefusal, isRealStockAllocation, allocPartActionRefusal, rfpAwardStateRefusal, issuedPoPartsOf, consumedPoPartsOf, consumedPoQtyHeld, idlessIssuedPoPairs, exemptFlagsKeepStored, EXEMPT_FLAG_FIELDS, poFieldsKeepStored, newPartsServerFields, newLinesServerCounts, droppedLineCountsLogText, LINE_PROGRESS_COUNTS, addedPartServerFields, receiptFieldsRefusal, receiveComponentRefusal, stockPartsStatusRefusal, stockPartPoStatusRefusal, lineReceiptRefusal, droppedFieldsLogText, reallyDroppedCount, PO_OWNED_FIELDS, stockCopyHoldsPo, stockDupFree, stockDupText, stockDupPartRefusal, stockPartBaseOf, stockIdCopies, primaryStockCopy, dupLineIdRefusal, pairLinesAndParts, ownStockDupPartRefusal } from './shared/orderPermissions.js';
 import { recordRevMiddleware, staleRefusal } from './shared/orderRev.js'; // a save from an old copy of an order is refused
 import { mergeBackgroundChanges } from './shared/backgroundMerge.js';
+import { openHistory, openAll as openHistories, copyHistory, cloneData } from './shared/storedHistory.js';
 import { makeTextSafe, mayHoldToString, statusGate } from './shared/textGuard.js';
 import { fieldTextGate, jsonCopy, nextInternalNumber } from './shared/fieldText.js';
 import { AI_PROVIDERS, CLAUDE_MODELS, CLAUDE_MODEL_IDS, DEFAULT_CLAUDE_MODEL, AI_MODEL_NAME_RE, MAX_AI_MODELS, normalizeModelList, effectiveOpenAiModels, isOpenRouterUrl, modelListInputError } from './shared/aiModels.js';
@@ -1200,7 +1201,7 @@ const fillMissingSupplierAdvance = (db) => {
 };
 const readDb = (customPath = null) => {
   const targetPath = customPath || DB_PATH;
-  if (cnpTx && cnpTx.path === targetPath) return makeTextSafe(structuredClone(cnpTx.db));
+  if (cnpTx && cnpTx.path === targetPath) return makeTextSafe(cloneData(cnpTx.db));
   const isLive = targetPath === DB_PATH;
   const bakPath = targetPath + '.local.bak';
 
@@ -1223,6 +1224,7 @@ const readDb = (customPath = null) => {
     // The walk that marks odd stored values is slow on a large file, so it runs only when the text can hold one.
     const mark = mayHoldToString(raw) ? makeTextSafe : (data) => data;
     const db = mark(JSON.parse(raw));
+    openHistories(db); // ERP-ODD-HISTORY (t156): before anything reads or adds to a history
     if (db.settings?.[0]?.dbSchemaVersion < CURRENT_SCHEMA_VERSION) {
       applySchemaMigrations(db, targetPath);
       mark(db); // the migration puts copies in place
@@ -1238,7 +1240,7 @@ const readDb = (customPath = null) => {
         const bakRaw = fs.readFileSync(bakPath, 'utf8');
         const bdb = JSON.parse(bakRaw);
         if (mayHoldToString(bakRaw)) makeTextSafe(bdb);
-        fillMissingSupplierAdvance(bdb);
+        openHistories(bdb); fillMissingSupplierAdvance(bdb);
         return bdb;
       } catch {}
     }
@@ -1912,33 +1914,6 @@ const writeDb = (data, customPath = null, opts = {}) => {
 };
 
 const getDb = (req) => readDb(getDbPath(req));
-// Old or damaged stored orders whose `logs` value is not a list (missing, null, text, object, number, true).
-const hasBadLogList = (o) => Boolean(o) && typeof o === 'object' && !Array.isArray(o.logs);
-// For reading: the database with an empty log list on each such order. The orders given in are not changed.
-const withReadableLogs = (db) => {
-  if (!db || !Array.isArray(db.orders) || !db.orders.some(hasBadLogList)) return db;
-  const readable = (o) => Object.defineProperties({}, { ...Object.getOwnPropertyDescriptors(o), logs: { value: [], writable: true, enumerable: true, configurable: true } });
-  return { ...db, orders: db.orders.map(o => (hasBadLogList(o) ? readable(o) : o)) };
-};
-// For an action on `acted`: every such order in this request's copy gets an empty list, so entries can be added to any of them.
-// The returned function is called just before the write: an order other than `acted` that got no entry has its stored value back.
-const openOrderLogs = (db, acted) => {
-  const others = [];
-  (Array.isArray(db.orders) ? db.orders : []).forEach(o => {
-    if (!hasBadLogList(o)) return;
-    if (o !== acted) others.push({ order: o, id: o.id, had: Object.hasOwn(o, 'logs'), stored: o.logs });
-    o.logs = [];
-  });
-  return () => {
-    if (!others.length) return;
-    const now = new Set(db.orders);
-    others.forEach(({ order, id, had, stored }) => {
-      const o = now.has(order) ? order : db.orders.find(x => x && x.id === id); // an action may put a new object in its place
-      if (!o || !Array.isArray(o.logs) || o.logs.length) return;
-      if (had) o.logs = stored; else delete o.logs;
-    });
-  };
-};
 // R47 A1/A2: runs fn (synchronous) inside one in-memory copy of the request's database; fn returns { ok, ... }. ok -> one real
 // write of the copy (all parts); not ok, an error or a refused write -> nothing is written.
 const cnpTransaction = (req, fn) => {
@@ -6196,7 +6171,7 @@ const runThresholdAudit = async () => {
     // Live DB"). The on-read migration guard in readDb() still upgrades the live
     // DB's schema if it is behind CURRENT_SCHEMA_VERSION.
     const db = readDb();
-    const dbBase = JSON.parse(JSON.stringify(db)); // v1.0001301: what the check read (for the merge before the write)
+    const dbBase = openHistories(JSON.parse(JSON.stringify(db))); // v1.0001301: what the check read (for the merge before the write)
     const orders = db.orders || [];
     const notifications = db.notifications || [];
     const settings = resolveSettings(db);
@@ -8735,7 +8710,7 @@ const updateInCollection = (col) => (req, res) => {
     if (col === 'orders') { if (oldItem[ALLOC_LEFT_F] !== undefined) updated[ALLOC_LEFT_F] = JSON.parse(JSON.stringify(oldItem[ALLOC_LEFT_F])); else delete updated[ALLOC_LEFT_F]; } // v1.0001344 (F4)
     if (col === 'orders') ['takenSupplierLots', 'supplierLots'].forEach(k => { if (oldItem[k] !== undefined) updated[k] = JSON.parse(JSON.stringify(oldItem[k])); else delete updated[k]; }); // server-owned
     // The history of an order is written by the server only: start from a copy of the stored list, never from the body.
-    if (col === 'orders') updated.logs = Array.isArray(oldItem.logs) ? oldItem.logs.slice() : [];
+    if (col === 'orders') updated.logs = copyHistory(oldItem.logs);
     if (col === 'inventory') {
         ['supplierLots', 'supplierId', 'supplierName'].forEach(k => { if (oldItem[k] !== undefined) updated[k] = JSON.parse(JSON.stringify(oldItem[k])); else delete updated[k]; }); // server-owned
         const figure = (r) => Number(r.quantityInStock !== undefined ? r.quantityInStock : r.quantity) || 0;
@@ -11940,8 +11915,7 @@ const accStValidDay = (s) => {
     return Number.isFinite(d.getTime()) && d.toISOString().slice(0, 10) === s;
 };
 // Dated movements of every account key: [{ key, date, amount (+ entered / - paid), source, description, ref }]
-const computeAccountMovements = (storedDb) => {
-    const db = withReadableLogs(storedDb);
+const computeAccountMovements = (db) => {
     const ledger = db.ledger || [];
     const orders = db.orders || [];
     const sps = db.supplierPayments || [];
@@ -12413,8 +12387,7 @@ const computeAccountMovements = (storedDb) => {
     rows.asoLeftOut = asoLeftOut;
     return rows;
 };
-const computeAccountStatus = (storedDb, from, to, tzMin, query) => {
-    const db = withReadableLogs(storedDb);
+const computeAccountStatus = (db, from, to, tzMin, query) => {
     // R36 round 3p (LIMITS-coder-22 6, VALIDATION-CALC-18 G1): a cancelled (REJECTED) order's PO wallet held the order's money until the
     // cancel moved it on; without that account the money of the days before the cancel was in no account (wallets + PO wallets below
     // Cash / Bank on those days). It is listed for a range that ENDS on or before its cancel day (the local day of its last 'ORDER
@@ -12679,8 +12652,7 @@ const legacyStatementVoids = (o, ledger, lvg = null) => {
     }
     return out;
 };
-const computeStatement = (storedDb, kind, id, from, to, tzMin) => {
-    const db = withReadableLogs(storedDb);
+const computeStatement = (db, kind, id, from, to, tzMin) => {
     const orders = db.orders || [], ledger = db.ledger || [], sps = db.supplierPayments || [];
     const mv = [], info = [];
     const add = (date, amount, description, ref, extra) => { const a = r2w(amount); if (Math.abs(a) > 0.004) mv.push({ date: date || '', amount: a, description, ref: ref || '', ...(extra || {}) }); };
@@ -13583,7 +13555,6 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
 
     const user = req.headers['x-user'] || 'System';
     let order = db.orders[index];
-    const putBackUnusedLogs = openOrderLogs(db, order); // a log list that is not a list: every action below can add its entry
     const accStBefore = accStJournalSnapshot(db, order && order.customerName); // R35 round 2 (G3)
     const oldStatus = order.status;
     const settings = resolveSettings(db);
@@ -13954,7 +13925,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
 
     try {
         // Save a copy of the order BEFORE any modifications for proper reconciliation
-        const oldOrder = JSON.parse(JSON.stringify(order));
+        const oldOrder = openHistory(JSON.parse(JSON.stringify(order)));
 
         if (!/rollback|reject|hold/.test(String(action))) touchByTechReview(order, user, db, `acted on the order (${action})`);
         // Round 1324 (ERP-ALTERQTY-FRACTION): the new quantity of alter-line-item-qty is a whole number, 0 or more (before: "abc" was
@@ -14128,7 +14099,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 // delivered PO on its cancelled stock order (entryLeavesOrder), before the release below
                 { const rbHeld0 = allocHeldEntryIds(order); (order.items || []).forEach(it => (compIsObj(it) ? partListOf(it) : []).forEach(c => { if (isInTransitEntry(c) && !isKeptDeliveredPo(c) && !rbHeld0.has(String(c.id))) entryLeavesOrder(db, order, c, user); })); }
                 const rbReleased = releaseSupplierAllocationsOfOrder(db, order);
-                const rollbackOld = JSON.parse(JSON.stringify(order));
+                const rollbackOld = openHistory(JSON.parse(JSON.stringify(order)));
                 const nowIso = new Date().toISOString();
                 const todayDate = nowIso.split('T')[0];
 
@@ -14180,7 +14151,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                             const stockOrderIdx = (db.orders || []).findIndex(o => o.id === oldComp.allocatedFromStockOrderId);
                             if (stockOrderIdx !== -1) {
                                 let stockOrder = db.orders[stockOrderIdx];
-                                const oldStockOrder = JSON.parse(JSON.stringify(stockOrder));
+                                const oldStockOrder = openHistory(JSON.parse(JSON.stringify(stockOrder)));
                                 let stockItem = null;
                                 let stockComponent = null;
                                 const byPartId = stockPartOfEntry(stockOrder, oldComp); // ERP-ALLOC-PART: the part it came from
@@ -14491,7 +14462,6 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     db.notifications = db.notifications.filter(n => n.orderId !== order.id);
                 }
 
-                putBackUnusedLogs();
                 if (writeDb(db, getDbPath(req))) return res.json({ message: "Order permanently deleted" });
                 else throw new Error("Database write failed");
 
@@ -15179,7 +15149,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     const stockOrderIdx = (db.orders || []).findIndex(o => o.id === rcComp.allocatedFromStockOrderId && o.status !== OrderStatus.REJECTED);
                     if (stockOrderIdx !== -1) {
                         let stockOrder = db.orders[stockOrderIdx];
-                        const oldStockOrder = JSON.parse(JSON.stringify(stockOrder));
+                        const oldStockOrder = openHistory(JSON.parse(JSON.stringify(stockOrder)));
                         let stockItem = null;
                         let stockComponent = null;
                         const byPartId = stockPartOfEntry(stockOrder, rcComp); // ERP-ALLOC-PART: the part it came from
@@ -17550,7 +17520,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 const stockOrderIdx = db.orders.findIndex(o => o.id === payload.stockOrderId);
                 if (stockOrderIdx === -1) throw new Error("Stock order not found");
                 let stockOrder = db.orders[stockOrderIdx];
-                const oldStockOrder = JSON.parse(JSON.stringify(stockOrder));
+                const oldStockOrder = openHistory(JSON.parse(JSON.stringify(stockOrder)));
 
                 // Locate component in stock order
                 let foundStockItem = null;
@@ -17835,7 +17805,6 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
         { const dupSo = stockOrdersWithDupIds(db.orders); if (dupSo.size) reconcileStockAllocations(db, null, dupSo); }
         // R35 round 2 (G3): dated display-only rows for wallet changes this action made without a money row of its own
         accStJournalWrite(db, accStBefore, order.customerName, { what: `${action} on PO ${order.internalOrderNumber || order.id}`, action, orderId: order.id, poNumber: order.internalOrderNumber, outside: action === 'cancel-payment' ? 'Bank Account' : '' }, user);
-        putBackUnusedLogs();
         if (writeDb(db, getDbPath(req))) {
             res.json(order);
         } else {
@@ -20582,7 +20551,7 @@ const migrateAllSandboxesOnStartup = () => {
         const targetPath = path.join(__dirname, file);
         try {
             const raw = fs.readFileSync(targetPath, 'utf8');
-            const db = JSON.parse(raw);
+            const db = openHistories(JSON.parse(raw));
             const currentVersion = db.settings?.[0]?.dbSchemaVersion || 0;
             if (currentVersion < CURRENT_SCHEMA_VERSION) {
                 applySchemaMigrations(db, targetPath);

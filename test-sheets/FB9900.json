@@ -15,8 +15,8 @@
  },
  {
   "step_number": "3",
-  "description": "[FB9902 section B: empty history] History missing, null, empty text, 0 or false: start the server. Private test copy only, made-up data.",
-  "success_symptom": "Server starts; history holds only the repair entry.",
+  "description": "[FB9902 section B: empty history] History missing, null or empty text (and 0 or false, which are kept since t156): start the server. Private test copy only, made-up data.",
+  "success_symptom": "Server starts; history holds only the repair entry; a stored 0 or false stays first, then the repair entry.",
   "points": "1",
   "record": "status"
  },

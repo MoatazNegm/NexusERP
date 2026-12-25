@@ -25,7 +25,9 @@ try:
     h.start(copy.deepcopy(skip)); time.sleep(2)
     d={o['id']:o for o in h.orders()}
     for o in skip:
-        ok('FB9904',d[o['id']]['status']==o['status'] and hist(d[o['id']])==o['logs'],o['id']+' changed')
+        # t156: a kept value that is no list stays first in a list once the audit adds its own alert line
+        kept=o['logs'] if isinstance(o['logs'],list) or d[o['id']].get('logs')==o['logs'] else [o['logs']]
+        ok('FB9904',d[o['id']]['status']==o['status'] and hist(d[o['id']])==kept,o['id']+' changed')
     h.stop()
     h.start(copy.deepcopy(orders))
     time.sleep(2)
@@ -36,7 +38,9 @@ try:
         tag='FB9900' if k=='text' else 'FB9901'
         l=d['t_'+k].get('logs')
         ok(tag,entry('t_'+k) and len(l)==2 and l[0]==v and type(l[0])==type(v),'%s history not kept first'%k)
-    for k in empty: ok('FB9902',entry('e_'+k) and len(d['e_'+k]['logs'])==1,'%s history'%k)
+    for k,v in empty.items():
+        l=d['e_'+k].get('logs'); keep=k in ('zero','false')  # t156: 0 and false are stored values and are kept first
+        ok('FB9902',entry('e_'+k) and len(l)==(2 if keep else 1) and (not keep or (l[0]==v and type(l[0])==type(v))),'%s history'%k)
     ok('FB9903',entry('b_text') and d['b_text']['logs'][0]==TEXT and len(d['b_text']['logs'])==2,'blanket text')
     ok('FB9903',entry('b_num','TECHNICAL_REVIEW') and d['b_num']['logs'][0]==7,'blanket accepted line, number')
     ok('FB9903',entry('after'),'record after odd ones')
