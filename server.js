@@ -85,6 +85,7 @@ import { orderCustomerKey, orderRefKey, duplicateOrderOf, whitespaceDuplicateOrd
 import { computeReceivables, computePayables, orderPaidInLE, orderReceivableLE, closedContractCoverage, orderCommitmentGrossAP, orderWhtAmountAP, orderFxAP, figAP, compTaxPctAP, taxPctOrDefault, isSupplierPoPartAP, isOwnSupplierPoRowAP, apPoQtyAP, apOwnRowIndexAP, supplierAllocViewAP, viewAllocationsOfAP } from './shared/arap.js'; // v1.0001341: own PO rows + PO quantity once
 import { noNumberAmendRefusal } from './shared/noNumberAmendKeep.js';
 import { amendFacts } from './shared/noNumberAmendBase.js';
+import { extensionCancelRefusal } from './shared/extensionCancelKeep.js';
 import { noPoAmendRefusal } from './shared/noPoAmendKeep.js';
 import { sourceGoneRefusal } from './shared/deadStock.js';
 import { owedRouteRefusal } from './shared/owedRouteKeep.js';
@@ -15228,6 +15229,8 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 { const r = allocPartActionRefusal(order, [ccComp], 'Cancel PO (cancel-component-po)', db.orders || []); if (r) { const e = new Error(r.error); e.errorAr = r.errorAr; throw e; } }
                 const cancelReason = (payload.reason || '').trim() || 'PO cancelled by user';
                 const isExtension = Boolean(payload.isExtension);
+                // ERP (t142, money): the extension cancel must not lower money owed on a part with no purchase number
+                if (isExtension) { const ecR = extensionCancelRefusal(order, [ccComp], 'cancel-component-po', amendFacts(getComponentAllocatedPaidAmount)); if (ecR) { const e = new Error(ecR.error); e.errorAr = ecR.errorAr; throw e; } }
 
                 const res = executeComponentPoCancelOrExtension(item, ccComp, cancelReason, isExtension);
 
@@ -15423,6 +15426,9 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 if (hasReceivedOrPaid && !isExtension) {
                     throw new Error("Cannot cancel PO directly: some items have been received into inventory or paid for. Please approve the PO extension/amendment.");
                 }
+
+                // ERP (t142, money): as cancel-component-po; one such part refuses the whole batch, before anything is written
+                if (isExtension) { const ecR = extensionCancelRefusal(order, targets.map(t => t.comp), 'cancel-po-batch', amendFacts(getComponentAllocatedPaidAmount)); if (ecR) { const e = new Error(ecR.error); e.errorAr = ecR.errorAr; throw e; } }
 
                 let hasLeftover = false;
                 targets.forEach(({ item, comp }) => {
