@@ -1,0 +1,58 @@
+[
+ {
+  "step_number": "1",
+  "description": "[FB11930 section A] order, item and component statuses that are not text (object, true, list), read as a list. Private test copy only, made-up data.",
+  "success_symptom": "each is shown as -, no blank screen.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "2",
+  "description": "[FB11931 section B] a number status, an empty one, null and a text one. Private test copy only, made-up data.",
+  "success_symptom": "the number shows as digits; the others are unchanged.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "3",
+  "description": "[FB11932 section C] history of one part with a row whose status is an object. Private test copy only, made-up data.",
+  "success_symptom": "that row shows -, its orderStatus and rows without status unchanged.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "4",
+  "description": "[FB11933 section D] save the order without changing the status, then with a new status. Private test copy only, made-up data.",
+  "success_symptom": "stored values are sent back; the new status is sent.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "5",
+  "description": "[FB11934 section E] edit a component without changing its odd status. Private test copy only, made-up data.",
+  "success_symptom": "the status is left out of the edit.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "6",
+  "description": "[FB11935 section F] ledger, contract and customer records with an odd orderStatus, read and saved unchanged. Private test copy only, made-up data.",
+  "success_symptom": "shown as -, saved back as stored, their status untouched.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "7",
+  "description": "[FB11936 section G] odd status on suppliers, inventory, ledger and another procurement address. Private test copy only, made-up data.",
+  "success_symptom": "not touched.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "8",
+  "description": "[FB11937 section H] the status badge table. Private test copy only, made-up data.",
+  "success_symptom": "has a - badge that the status lists do not show.",
+  "points": "1",
+  "record": "status"
+ }
+]

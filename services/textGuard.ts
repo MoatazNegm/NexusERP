@@ -10,6 +10,8 @@
 // Records whose fields are already text pass through unchanged. Replies of other addresses
 // (accounts, settings and so on) are not looked at.
 
+import { STATUS_CONFIG } from '../constants';
+
 type Rec = Record<string, any>;
 
 interface Shape {
@@ -52,12 +54,43 @@ const stored = new Map<string, Map<string, { had: boolean; value: any; shown?: s
 
 const isRec = (v: any): v is Rec => !!v && typeof v === 'object' && !Array.isArray(v);
 
+// A status that is not text is handed over as its digits (finite number) or as the dash, which has its own badge.
+// The badge entry is not enumerable, so the screens that list the table do not show it.
+if (!Object.prototype.hasOwnProperty.call(STATUS_CONFIG, '-')) {
+  Object.defineProperty(STATUS_CONFIG, '-', {
+    value: { label: '-', color: 'slate', icon: 'fa-circle-question' },
+    enumerable: false, configurable: true, writable: true
+  });
+}
+
+// Where a row sits: a field name, or a row of a list (by its id when it has one, else by its place).
+type Step = string | { at: number; len: number; id?: string };
+
+// Statuses replaced on objects of a record that have no row key of their own (nested objects, rows without id).
+const loose = new Map<string, { path: Step[]; field: string; value: any; shown: string }[]>();
+
+const step = (row: any, at: number, len: number): Step =>
+  ({ at, len, id: isRec(row) && row.id !== undefined && row.id !== null ? String(row.id) : undefined });
+
+const find = (v: any, path: Step[]): any => path.reduce((node: any, s) => {
+  if (typeof s === 'string') return isRec(node) ? node[s] : undefined;
+  if (!Array.isArray(node)) return undefined;
+  if (s.id !== undefined) {
+    const same = (r: any) => isRec(r) && String(r.id) === s.id;
+    return same(node[s.at]) ? node[s.at] : node.find(same);
+  }
+  // Without an id the place is only trusted while no row was removed.
+  return node.length >= s.len ? node[s.at] : undefined;
+}, v);
+
 const rowKey = (parent: string | null, list: string, row: any): string | null =>
   parent && isRec(row) && row.id !== undefined && row.id !== null ? `${parent}/${list}:${String(row.id)}` : null;
 
-const clean = (v: any, shape: Shape | undefined, key: string | null): void => {
+// `levels`: given when `status` of this object is guarded; names the list fields below it whose rows are too.
+const clean = (v: any, shape: Shape | undefined, key: string | null, levels?: string[],
+  odd?: { path: Step[]; field: string; value: any; shown: string }[], path: Step[] = []): void => {
   if (Array.isArray(v)) {
-    v.forEach(row => clean(row, undefined, null));
+    v.forEach((row, at) => clean(row, undefined, null, undefined, odd, [...path, step(row, at, v.length)]));
     return;
   }
   if (!isRec(v)) return;
@@ -77,6 +110,14 @@ const clean = (v: any, shape: Shape | undefined, key: string | null): void => {
   shape?.need?.forEach(f => { if (typeof v[f] !== 'string') blank(f); });
   shape?.may?.forEach(f => { if (v[f] !== undefined && v[f] !== null && typeof v[f] !== 'string') blank(f); });
   ANYWHERE.forEach(f => { if (v[f] !== undefined && v[f] !== null && typeof v[f] !== 'string') blank(f); });
+  (levels ? ['status', 'orderStatus'] : ['orderStatus']).forEach(f => {
+    const value = v[f];
+    if (value === undefined || value === null || typeof value === 'string') return;
+    const shown = typeof value === 'number' && Number.isFinite(value) ? String(value) : '-';
+    if (key) kept.set(f, { had: true, value, shown });
+    else odd?.push({ path, field: f, value, shown });
+    v[f] = shown;
+  });
   if (key) {
     if (kept.size) stored.set(key, kept);
     else stored.delete(key);
@@ -85,8 +126,11 @@ const clean = (v: any, shape: Shape | undefined, key: string | null): void => {
     const child = v[k];
     if (!child || typeof child !== 'object') return;
     const rows = shape?.lists?.[k];
-    if (rows && Array.isArray(child)) child.forEach(row => clean(row, rows, rowKey(key, k, row)));
-    else clean(child, undefined, null);
+    const below = levels && k === levels[0] ? levels.slice(1) : undefined;
+    if (Array.isArray(child) && (rows || below)) {
+      child.forEach((row, at) => clean(row, rows, rows ? rowKey(key, k, row) : null, below, odd,
+        [...path, k, step(row, at, child.length)]));
+    } else clean(child, undefined, null, undefined, odd, [...path, k]);
   });
 };
 
@@ -115,10 +159,36 @@ export const guardReply = (parts: string[], data: any): any => {
   const shape = ENTITIES[collection];
   const isRecordAddress = parts.length <= 2 || (collection === 'orders' && action === 'dispatch-action');
   if (shape && isRecordAddress) {
+    const levels = collection === 'orders' ? ['items', 'components'] : undefined;
     const one = (row: any) => {
       const rid = isRec(row) ? row.id : undefined;
-      if (rid === undefined || rid === null) clean(row, undefined, null);
-      else clean(row, shape, `${collection}:${String(rid)}`);
+      if (rid === undefined || rid === null) {
+        clean(row, undefined, null, levels);
+        return;
+      }
+      const record = `${collection}:${String(rid)}`;
+      const odd: { path: Step[]; field: string; value: any; shown: string }[] = [];
+      clean(row, shape, record, levels, odd);
+      if (odd.length) loose.set(record, odd);
+      else loose.delete(record);
+    };
+    if (Array.isArray(data)) data.forEach(one);
+    else one(data);
+  } else if (collection === 'procurement' && parts[1] === 'history' && parts.length === 2 && Array.isArray(data)) {
+    // History of one part: read only, the status of each row is guarded.
+    data.forEach(row => clean(row, undefined, null, []));
+  } else if (!shape && parts.length <= 2) {
+    // Records of the other collections: only `orderStatus` is replaced there, and a save of the record puts it back.
+    const one = (row: any) => {
+      if (!isRec(row) || (typeof row.id !== 'string' && typeof row.id !== 'number')) {
+        clean(row, undefined, null);
+        return;
+      }
+      const record = `${collection}:${String(row.id)}`;
+      const odd: { path: Step[]; field: string; value: any; shown: string }[] = [];
+      clean(row, undefined, null, undefined, odd);
+      if (odd.length) loose.set(record, odd);
+      else loose.delete(record);
     };
     if (Array.isArray(data)) data.forEach(one);
     else one(data);
@@ -132,12 +202,20 @@ export const guardReply = (parts: string[], data: any): any => {
 export const guardSave = (parts: string[], body: string): string => {
   const [collection, id] = parts;
   const shape = ENTITIES[collection];
-  if (!shape || parts.length > 2) return body;
+  if (parts.length > 2) return body;
   let data: any;
   try { data = JSON.parse(body); } catch { return body; }
   const rid = id ?? (isRec(data) ? data.id : undefined);
   if (rid === undefined || rid === null) return body;
-  return putBack(data, shape, `${collection}:${String(rid)}`) ? JSON.stringify(data) : body;
+  const record = `${collection}:${String(rid)}`;
+  let changed = !!shape && putBack(data, shape, record);
+  loose.get(record)?.forEach(was => {
+    const node = find(data, was.path);
+    if (!isRec(node) || node[was.field] !== was.shown) return;
+    node[was.field] = was.value;
+    changed = true;
+  });
+  return changed ? JSON.stringify(data) : body;
 };
 
 // A component edit (order action "update-component") sends the changed fields only. A field that
