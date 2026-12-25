@@ -110,6 +110,7 @@ import { owedRouteRefusal } from './shared/owedRouteKeep.js';
 import { noPoRevertRefusal } from './shared/noPoRevertKeep.js';
 import { deliveredUnits, settleReceipt } from './shared/deliveredUnits.js';
 import { owedPartsRefusal } from './shared/owedKeep.js';
+import { putBackLinks as stockLinksPutBack, linkKeepers as stockLinkKeepers } from './shared/stockLinks.js';
 import { keptRaiseRefusal } from './shared/raiseKeep.js';
 import { planStockReturn } from './shared/stockReturn.js';
 // t137 (money): the units a removed allocated entry gives back to its stock part. On a cancelled order (judged on `order`, the
@@ -5190,8 +5191,8 @@ const allocStoredLine = (snapshot, order, item) => {
 //    such a write first: dupPartLinkRefusal in shared/orderPermissions.js);
 //  - an entry with a new id (or an id of another order's part) loses every link field, even when the order already holds a real
 //    allocation from the same stock order and stock part (validator 1319: that copy was the hole);
-//  - an entry without an id (legacy data only) keeps a link only when the stored same line holds an entry without an id at the same
-//    place with the very same link fields; otherwise it loses them.
+//  - an entry without an id (legacy data only) keeps a link only when the stored same line holds an entry without an id with the very
+//    same link fields, one entry for one entry (t155: at any place in the line, also on a renamed line); otherwise it loses them.
 // Paths that never run processedOrderInternal (backup restore, full restore) keep the stored links as they are.
 const ALLOC_SRC_F = ['allocatedFromStockOrderId', 'allocatedFromStockOrderRef', 'allocatedFromStockCompId', 'allocatedFromStockItemId'];
 const allocSrcHas = (c, f) => Object.prototype.hasOwnProperty.call(c, f);
@@ -5241,9 +5242,10 @@ const allocSourceSanitizeOrder = (snapshot, order) => {
             if (pick) { used.add(pick.c); assigned.set(pick.c, p.sc); }
         });
     });
+    const idlessKeepers = stockLinkKeepers(snapshot && snapshot.items, order.items); // t155
     order.items.forEach(item => {
         if (!item || typeof item !== 'object' || !Array.isArray(item.components)) return;
-        item.components.forEach((c, ci) => {
+        item.components.forEach(c => {
             if (!compIsObj(c)) return;
             if (allocLinkFresh.has(c)) return;
             if (compHasId(c)) {
@@ -5257,10 +5259,7 @@ const allocSourceSanitizeOrder = (snapshot, order) => {
                 return;
             }
             if (!allocSrcAny(c)) return;
-            const sComps = (item.id !== undefined && item.id !== null && item.id !== '') ? storedLineComps.get(String(item.id)) : undefined;
-            const s = sComps ? sComps[ci] : undefined;
-            if (compIsObj(s) && !compHasId(s) && s.allocatedFromStockOrderId && allocSrcSame(s, c)) return;
-            allocSrcStrip(c);
+            if (!idlessKeepers.has(c)) allocSrcStrip(c);
         });
     });
 };
@@ -8831,6 +8830,7 @@ const updateInCollection = (col) => (req, res) => {
         // ERP-OWNSTOCK-RAISE-RESERVE: a raised used-up own-stock part is taken from stock again and reserves the extra units
         // Last of the field rules, so the refusals above judge the values as sent: a plain save writes no buying fields.
         if (Array.isArray(req.body.items)) buyingFieldsKeepStored(oldItem.items, req.body.items);
+        if (Array.isArray(req.body.items)) stockLinksPutBack(oldItem.items, req.body.items); // t155 (money): before the rules that read the link
         if (col === 'orders' && req.body.items !== undefined) { const dsS = sourceGoneRefusal(oldItem, req.body.items, entrySourceOf(db, oldItem)); if (dsS) return res.status(400).json(dsS); }
         // t124: a plain save during review may not turn a supplier-less outsourcing part into money owed
         if (Array.isArray(req.body.items)) keepSupplierlessMarks(oldItem, (oldItem.items || []).flatMap(it => (it && it.components) || []), req.body.items.flatMap(it => (it && it.components) || []));
@@ -10638,6 +10638,7 @@ app.put('/api/v1/orders/:id/items/:itemId', (req, res) => {
       const ubL = usedLowerRefusal(order, nextItems.map((it, k) => (k === itemIdx ? { ...it, id: oldItem.id } : it))); if (ubL) return res.status(400).json(ubL); // v1.0001335 (ERP-P1-LINE-LOWER-STOCK)
       const alL = allocPartClientRefusal(order, nextItems, db.orders || []); if (alL) return res.status(400).json(alL); // v1.0001320 (ERP-ALLOC-RAISE-DRAIN, ERP-ALLOC-PART-REAWARD)
       const miL = tradingMirrorPoRefusal(order, nextItems, db.orders || []); if (miL) return res.status(400).json(miL); // v1.0001320 round 2 (ERP-UPDATECOMP-COSTQTY (a))
+      if (Array.isArray(req.body.components)) stockLinksPutBack([oldItem], [{ id: oldItem.id, components: req.body.components }]); // t155 (money): before the rules that read the link
       { const dsL = sourceGoneRefusal(order, nextItems, entrySourceOf(db, order)); if (dsL) return res.status(400).json(dsL); }
       { const owL = owedPartsRefusal(order, nextItems) || keptRaiseRefusal(order, nextItems); if (owL) return res.status(400).json(owL); }
       if (mhRequestRefused(db, order, nextItems)) return res.status(400).json(mhRefusalBody());

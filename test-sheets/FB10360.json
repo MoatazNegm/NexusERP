@@ -1,0 +1,37 @@
+[
+  {
+    "step_number": "1",
+    "description": "[FB10360 section A] The stored stock link is left out (key missing, null, empty text or false) and the price is lowered, also on the only part of the order. Stock parts without an id that are owed (ORDERED or RECEIVED). Order save and line edit. Private test copy only, made-up data.",
+    "success_symptom": "Refused (400); the amount owed to suppliers and the stored part are unchanged.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "2",
+    "description": "[FB10361 section B] An unknown source part or source order id is sent with a lower price, alone and beside a cheaper part; the link is left out beside a cheaper part or a cheaper twin, in both orders of the parts, also with another description or without the PO number, or with a lower tax. Stock parts without an id that are owed (ORDERED or RECEIVED). Order save and line edit. Private test copy only, made-up data.",
+    "success_symptom": "Refused (400) every time; nothing stored changes.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "3",
+    "description": "[FB10362 section C] The link is left out and the price is the same or higher, or only the quantity is lowered. Stock parts without an id that are owed (ORDERED or RECEIVED). Order save and line edit. Private test copy only, made-up data.",
+    "success_symptom": "Accepted; the stored link stays on the part, so a second save that lowers the price is refused.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "4",
+    "description": "[FB10363 section D] Honest changes: unchanged save, parts in another order, one of two parts removed, both removed, a new part beside or in place of a stored one. Stock parts without an id that are owed (ORDERED or RECEIVED). Order save and line edit. Private test copy only, made-up data.",
+    "success_symptom": "Accepted; kept parts keep their link and a new part gets none.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "5",
+    "description": "[FB10364 section E] Controls: parts that are not owed (NEW, CANCELLED) with a lower price, and parts with an id (link missing with a lower and with the same price, unchanged). Stock parts without an id that are owed (ORDERED or RECEIVED). Order save and line edit. Private test copy only, made-up data.",
+    "success_symptom": "Not-owed parts are accepted; parts with an id behave as before (a lower price is refused, the same price is accepted).",
+    "points": "1",
+    "record": "status"
+  }
+]
