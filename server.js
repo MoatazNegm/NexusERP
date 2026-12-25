@@ -8547,6 +8547,16 @@ const updateInCollection = (col) => (req, res) => {
     // R36 round 3d (validation 5, V5-G2): an order edit cannot turn an order holding money into an internal stock order, and a
     // customer rename cannot turn such orders of that customer into internal stock orders (checked before anything changes).
     if (col === 'orders') { const sm = stockMoneyRefusal(oldItem, updated, 'this order edit'); if (sm) return res.status(400).json({ error: sm }); }
+    // ERP-HELD-EXEMPT (t127): a whole-order save never takes a margin-held order out of the rule
+    // A save must not make a held order exempt from the margin hold. The stored order decides whether it is held, so
+    // better prices or costs in the same request do not help: the margin is saved first, the exemption after it.
+    if (col === 'orders' && mhOrderHeldForMargin(db, oldItem) &&
+        (updated.blanketOrder || updated.contractId || updated.blanketContractId || isStockOrder(updated))) {
+        return res.status(400).json({
+            error: 'This order is held for margin. It cannot be made exempt (contract, blanket or internal stock) until management releases it or the margin recovers.',
+            errorAr: 'هذا الطلب موقوف بسبب هامش الربح. لا يمكن إعفاؤه (عقد أو طلب إطاري أو مخزون داخلي) حتى تفرج عنه الإدارة أو يتحسن الهامش.'
+        });
+    }
     // R38 B9: an edit that changes the customer or the PO reference is refused when another not-rejected order of the same customer
     // carries that reference and the two customer names differ in white space only (the exact match is refused further down, as
     // before); an edit cannot take the customer off an order that has one (decision 2 of QUEUE-PLAN-R38).
