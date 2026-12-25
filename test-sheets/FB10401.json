@@ -1,7 +1,7 @@
 [
   {
     "step_number": "1",
-    "description": "[FB10400 section A] Two parts with the same id on one order, 228 each, one payment of 114. Private test copy only, made-up data.",
+    "description": "[FB10401 section A] Two parts with the same id on one order, 228 each, one payment of 114. Private test copy only, made-up data.",
     "success_symptom": "Payables 456 owed, 114 paid, 342 open. The supplier ledger shows the 114 on one part only. The supplier statement closes at 342 with nothing undated.",
     "points": "1",
     "record": "status"

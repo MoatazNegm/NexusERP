@@ -1,4 +1,4 @@
-// FB10400 (t178, money): two supplier parts that carry the same part id read the money paid on that id once. Made-up data only.
+// FB10401 (t178, money): two supplier parts that carry the same part id read the money paid on that id once. Made-up data only.
 // node test.mjs <app tree with node_modules> [port]. Signs in as a made-up user; cloud stores and mail off.
 import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
@@ -35,7 +35,7 @@ order('f1', [part('pf', 'sf')]); order('f2', [part('pf', 'sf')]); pay('sp_f', 's
 order('g1', [part('pg', 'sg')]); order('g2', [part('pg', 'sg')]); pay('sp_g', 'sg', 114, [['g2', 'pg', '114']]); // the amount stored as text
 order(71, [part('ph', 'sh')]); order(72, [part('ph', 'sh')]); pay('sp_h', 'sh', 114, [['72', 'ph', 114]]); // the order id stored as a number on the order, as text on the payment
 order('i', [part('pi1', 'si'), part('pi2', 'si')]); pay('sp_i', 'si', 300, [['i', 'pi1', 100], ['i', 'pi2', 200]]);
-const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fb10400-')), file = path.join(dir, 'db.json');
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fb10401-')), file = path.join(dir, 'db.json');
 fs.writeFileSync(file, J({ settings: [{ id: 's', dbSchemaVersion: CURRENT, minimumMarginPct: 15, enableNewOrderAlerts: false, storageBackend: 'local', useTurso: false, companyName: 'Made-up' }], modules: [], userGroups: [], notifications: [], contracts: [], apiKeys: [], ledger: [], inventory: [], suppliers, customers: [{ id: 'c1', name: 'Customer One' }], supplierPayments: pays,
     users: [{ id: 'u1', username: 'adm1', name: 'Adm', roles: ['admin', 'management', 'finance'], password: crypto.createHash('sha256').update(PASS).digest('hex'), liveAccess: true }], orders }));
 const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/TURSO|DROPBOX|RENDER|S3_|MINIO|AWS|API_KEY|TOKEN|SMTP/i.test(k)));
