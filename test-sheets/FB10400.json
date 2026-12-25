@@ -1,0 +1,51 @@
+[
+  {
+    "step_number": "1",
+    "description": "[FB10400 section A] A fresh screen; press New Orders with no blanket before it and save a one-line order. Private test copy only, made-up data.",
+    "success_symptom": "Saved; not blanket; no contract, no project.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "2",
+    "description": "[FB10401 section B] On New Blanket Order fill every field (date, delivery days, SLA, tax, currency, project, linked contract, withholding, two lines, a file), press New Orders, save a one-line order. Private test copy only, made-up data.",
+    "success_symptom": "The form is like a fresh one; the sent request and the stored order equal the one of section A (only their own numbers, ids and times differ); nothing of the blanket form is in it.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "3",
+    "description": "[FB10402 section C] Press Blanket Orders (also its contract sub tab), then New Orders, and save. Private test copy only, made-up data.",
+    "success_symptom": "Stored as not blanket, equal to section A.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "4",
+    "description": "[FB10403 section D] Go from blanket to Logged Orders or Stock Orders, or press Blanket then New Orders, then save from New Orders. Private test copy only, made-up data.",
+    "success_symptom": "Stored as not blanket, equal to section A.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "5",
+    "description": "[FB10404 section E] Save an order from New Blanket Order. Private test copy only, made-up data.",
+    "success_symptom": "Still stored as blanket, with its contract and project.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "6",
+    "description": "[FB10405 section F] Open a stored blanket order (contract, contract reference, rate 50, delivery date), press New Orders and save. Private test copy only, made-up data.",
+    "success_symptom": "Form like a fresh one; new order not blanket and equal to section A; the stored blanket order does not change.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "7",
+    "description": "[FB10406 section G] After blanket, save two orders in a row on New Orders; also type a delivery date on the blanket form before New Orders. Private test copy only, made-up data.",
+    "success_symptom": "All are stored as not blanket; the typed date is not carried.",
+    "points": "1",
+    "record": "status"
+  }
+]
