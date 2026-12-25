@@ -1,0 +1,51 @@
+[
+  {
+    "step_number": "1",
+    "description": "[FB8210 partly delivered part without a purchase number] Version: the first release holding t134. Private test copy only, made-up data, Turso / Dropbox / mail off, no outside network. Seed: made-up users with API keys (admin, procurement, sales, finance, inventory); customer 'Acme Test'; supplier s1 'Sup One'. Unless said, each case is its own order in status WAITING_SUPPLIERS (technical study ended) with one OUTSOURCING line (quantity 2, price 1000) and one part (source PROCUREMENT, status ORDERED, supplier s1, quantity 2, unit cost 250, tax 0), no purchase number (poNumber); the payables then show 500 owed for the order. 'Amend' = dispatch action amend-po-extension with itemId, compId and a reason. 'Refused' = HTTP 400, error names amend-po-extension and the part and says it has no purchase number, errorAr is Arabic, the stored order and the payables are unchanged. Amend, one order each: a part with 1 of 2 received (by compId); the same by selectedCompIds; the same with tax percent 14 (570 owed); the same with poNumber of blanks only.",
+    "success_symptom": "All refused, naming receive-component only; 500 (570) stays owed (before the fix: 200 and 500 goes to 250, 570 to 285).",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "2",
+    "description": "[FB8211 older purchase order without a number] Amend a part that has only a send id (sendPoId), nothing received; on an order with two such parts sharing one sendPoId (1000 owed) amend by sendPoId.",
+    "success_symptom": "Both refused, naming cancel-component-po only; 500 and 1000 stay owed (before the fix: 200 and nothing is owed).",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "3",
+    "description": "[FB8212 older purchase order, part paid] On a send-id-only part pay 250 (finance, POST /api/v1/supplierPayments with orderId and componentId), then amend by compId and by sendPoId.",
+    "success_symptom": "Both refused, naming receive-component; 500 stays owed and 250 stays paid (before the fix: 200 and 500 goes to 250).",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "4",
+    "description": "[FB8213 the ways out work] After the refusals: as inventory receive-component qty 1 on the part of FB8210 then amend; cancel-component-po on the send-id part of FB8211; receive-component qty 2 on the paid part of FB8212 then amend.",
+    "success_symptom": "All 200; the fully received parts still owe 500 after the amend; the cancelled part owes 0; 250 stays paid on the paid part.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "5",
+    "description": "[FB8214 one blocking part refuses the request] Order with two parts, each 1 of 2 received, only the first with PO number PO-M (1000 owed). Amend with selectedCompIds holding both, then only the part without a number, then only the numbered part.",
+    "success_symptom": "The first two are refused and 1000 stays owed; the third answers 200 and the order then owes 750.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "6",
+    "description": "[FB8215 neighbours unchanged] Amend: a part with PO number and send id, 1 of 2 received; a part with PO number, nothing received; a part without a number with 2 of 2 received; a send-id-only part paid in full (500).",
+    "success_symptom": "All 200 as before the fix: 500 goes to 250; 500 goes to 0; 500 stays 500; 500 stays owed with 500 paid.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "7",
+    "description": "[FB8216 roles] On a part without a number with 1 of 2 received, amend as inventory, sales and admin; also a send-id-only part with 1 of 2 received as procurement.",
+    "success_symptom": "Inventory gets 403. Sales, admin and procurement are refused with 400; 500 stays owed (before the fix: 200).",
+    "points": "1",
+    "record": "status"
+  }
+]
