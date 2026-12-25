@@ -1,0 +1,58 @@
+[
+ {
+  "step_number": "1",
+  "description": "[FB10220 section A: cancel refused] Private test copy only, made-up data, Turso / Dropbox / mail off, no outside network, signed in with a made-up admin. Seed an order with one line (quantity 2) and one bought part: supplier set, quantity 2, unit cost 100, tax 14% (228 owed), PO number set, linked to a stock row with 10 on hand and 5 reserved (2 for this part, 3 for another order), status RECEIVED and NO received quantity. Cancel the PO of the part (cancel-component-po). Repeat with RESERVED and STOCKED, on trading and manufacturing lines.",
+  "success_symptom": "Refused (400); 228 stays owed; the part is unchanged.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "2",
+  "description": "[FB10220 section B: batch cancel refused] Same seed. Cancel the whole PO batch (cancel-po-batch).",
+  "success_symptom": "228 stays owed; the part keeps its status (not PENDING_OFFER).",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "3",
+  "description": "[FB10220 section C: amend, then cancel] Same seed. Amend the part (amend-po-extension), then cancel its PO.",
+  "success_symptom": "Amend 200 and the part stores received quantity 2; the cancel is refused; 228 owed.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "4",
+  "description": "[FB10220 section D: completion, then cancel] Same seed on a manufacturing line. Complete production so the part becomes Manufactured, then cancel its PO.",
+  "success_symptom": "Received quantity 2 is stored; the cancel is refused; 228 owed.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "5",
+  "description": "[FB10220 section E: delivery of two units] Same seed on a trading line. Deliver 2 units.",
+  "success_symptom": "On hand 10 to 8, reserved 5 to 3 (the other order's 3 stay); 228 owed.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "6",
+  "description": "[FB10220 section F: delivery in two halves] Same seed on a trading line. Deliver 1 unit, then 1 unit.",
+  "success_symptom": "On hand 9 then 8, reserved ends at 3; 228 owed.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "7",
+  "description": "[FB10220 section G: not delivered] Same seed but status ORDERED. Cancel the PO.",
+  "success_symptom": "Accepted as before; nothing owed; no received quantity written.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "8",
+  "description": "[FB10220 section H: taken from a stock order] Same seed but source CONSUMED with a stock order reference. Amend the part.",
+  "success_symptom": "No received quantity is written.",
+  "points": "1",
+  "record": "status"
+ }
+]

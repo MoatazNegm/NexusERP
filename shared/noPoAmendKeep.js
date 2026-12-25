@@ -1,4 +1,5 @@
 import { supplierOwed } from './noPoAmendBase.js';
+import { deliveredUnits } from './deliveredUnits.js';
 
 // Text that is not blank, or a number other than 0, as text; anything else is ''.
 const textOf = (v) => {
@@ -6,16 +7,13 @@ const textOf = (v) => {
     return typeof v === 'number' && v ? String(v) : '';
 };
 
-// A quantity as stored (a number, or a number kept as text); anything else is 0.
-const qtyOf = (v) => (typeof v === 'number' || typeof v === 'string' ? Number(v) || 0 : 0);
-
 // Money is owed on the part, it has no purchase order, and nothing was delivered on it.
 const owedWithoutPo = (order, part) => {
     if (!part || typeof part !== 'object') return false;
     try {
         return supplierOwed(order, part) > 0 &&
             !textOf(part.poNumber) && !textOf(part.sendPoId) &&
-            !(qtyOf(part.receivedQty) + qtyOf(part.releasedToStockQty) > 0);
+            !(deliveredUnits(part) > 0);
     } catch {
         return false; // a part that cannot be read is skipped
     }
