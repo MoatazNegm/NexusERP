@@ -1,0 +1,44 @@
+[
+ {
+  "step_number": "1",
+  "description": "[FB9980 section A: set-production-type action] Version: the first release holding t143. Private test copy only, made-up data, Turso / Dropbox / mail off, no outside network. Seed: made-up admin, supplier s1 'Made Up Supplier'; orders IN_PRODUCTION with the technical review finished, one MANUFACTURING line, one part: cost 100, tax 14, PENDING_OFFER, no PO, supplier s1. Supplier payables are read from GET /api/v1/finance/position before and after each change. Dispatch-action set-production-type, type OUTSOURCING.",
+  "success_symptom": "200; line OUTSOURCING; the part has no supplier id or name; supplier payables unchanged; a log line says the supplier was removed.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "2",
+  "description": "[FB9980 section B: line edit] Version: the first release holding t143. Private test copy only, made-up data, Turso / Dropbox / mail off, no outside network. Seed: made-up admin, supplier s1 'Made Up Supplier'; orders IN_PRODUCTION with the technical review finished, one MANUFACTURING line, one part: cost 100, tax 14, PENDING_OFFER, no PO, supplier s1. Supplier payables are read from GET /api/v1/finance/position before and after each change. PUT /api/v1/orders/:id/items/:itemId with the stored line and productionType OUTSOURCING.",
+  "success_symptom": "200; the part has no supplier; supplier payables unchanged.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "3",
+  "description": "[FB9980 section C: whole order save] Version: the first release holding t143. Private test copy only, made-up data, Turso / Dropbox / mail off, no outside network. Seed: made-up admin, supplier s1 'Made Up Supplier'; orders IN_PRODUCTION with the technical review finished, one MANUFACTURING line, one part: cost 100, tax 14, PENDING_OFFER, no PO, supplier s1. Supplier payables are read from GET /api/v1/finance/position before and after each change. PUT /api/v1/orders/:id with the stored order and the line's productionType OUTSOURCING.",
+  "success_symptom": "200; the part has no supplier; supplier payables unchanged.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "4",
+  "description": "[FB9980 section D: a bought part keeps its supplier] Version: the first release holding t143. Private test copy only, made-up data, Turso / Dropbox / mail off, no outside network. Seed: made-up admin, supplier s1 'Made Up Supplier'; orders IN_PRODUCTION with the technical review finished, one MANUFACTURING line, one part: cost 100, tax 14, PENDING_OFFER, no PO, supplier s1. Supplier payables are read from GET /api/v1/finance/position before and after each change. The part is ORDERED on PO-MU-1 (already owed). Action set-production-type, type OUTSOURCING.",
+  "success_symptom": "200; the part keeps supplier s1 and PO-MU-1; supplier payables the same as before the change.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "5",
+  "description": "[FB9980 section E: no switch to OUTSOURCING, supplier stays] Version: the first release holding t143. Private test copy only, made-up data, Turso / Dropbox / mail off, no outside network. Seed: made-up admin, supplier s1 'Made Up Supplier'; orders IN_PRODUCTION with the technical review finished, one MANUFACTURING line, one part: cost 100, tax 14, PENDING_OFFER, no PO, supplier s1. Supplier payables are read from GET /api/v1/finance/position before and after each change. Action set-production-type, type MANUFACTURING (same as stored).",
+  "success_symptom": "200; the part keeps supplier s1; status and supplier payables unchanged.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "6",
+  "description": "[FB9980 section F: saving again after the switch] Version: the first release holding t143. Private test copy only, made-up data, Turso / Dropbox / mail off, no outside network. Seed: made-up admin, supplier s1 'Made Up Supplier'; orders IN_PRODUCTION with the technical review finished, one MANUFACTURING line, one part: cost 100, tax 14, PENDING_OFFER, no PO, supplier s1. Supplier payables are read from GET /api/v1/finance/position before and after each change. After sections A and C, save each whole order unchanged.",
+  "success_symptom": "200; the part stays without a supplier; supplier payables unchanged; only one removal log line.",
+  "points": "1",
+  "record": "status"
+ }
+]
