@@ -1,0 +1,44 @@
+[
+ {
+  "step_number": "1",
+  "description": "[FB10144 section A: unchanged whole save] Private test copy only, made-up data, Turso / Dropbox / mail off, no outside network, signed in with a made-up admin. Seed an order in TECHNICAL_REVIEW or LOGGED with one line holding one bought part with NO status: supplier set, quantity 2, unit cost 50, tax 14%, No RFP needed on. Send the order back unchanged (PUT /api/v1/orders/:id). Repeat for trading, manufacturing and outsourcing lines.",
+  "success_symptom": "200; the part still has no status (not NEW) and its 114 stays owed.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "2",
+  "description": "[FB10144 section B: save without the flag key, and flag already off] Same seed. Send a whole save without noRfpNeeded on the part; then seed the flag stored off and send the order unchanged.",
+  "success_symptom": "200; still no status; 114 still owed.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "3",
+  "description": "[FB10144 section C: description edit] Same seed. Edit only the part description (dispatch-action update-component).",
+  "success_symptom": "200; the new description is stored; still no status; 114 still owed.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "4",
+  "description": "[FB10144 section D: toggle acceptance] Same seed. Toggle the line acceptance (dispatch-action toggle-acceptance).",
+  "success_symptom": "200; still no status; 114 still owed.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "5",
+  "description": "[FB10144 section E: neighbours unchanged] Seed one part with status ORDERED, one with unit cost 0 and no status, and add one brand new part in the save.",
+  "success_symptom": "ORDERED stays ORDERED; the part owing nothing and the new part get the usual status.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "6",
+  "description": "[FB10144 section F: refusal still works] Outsourcing line, part with no status (once as is, once linked to a stock order): untick No RFP needed by part update.",
+  "success_symptom": "400 refusal naming money owed to a supplier; the stored part is unchanged.",
+  "points": "1",
+  "record": "status"
+ }
+]

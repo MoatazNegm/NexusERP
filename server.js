@@ -74,6 +74,7 @@ import { buyingClosed, boughtStatus, cleanNewPart, cleanNewItems, partChangeRefu
 import { owedWithoutPoRefusal } from './shared/owedWithoutPo.js';
 import { newPartRefusal } from './shared/newPartOwed.js';
 import { dropSupplierOnOutsourcing } from './shared/outsourceSupplier.js';
+import { planKeepNoStatus } from './shared/keepNoStatus.js';
 import { offerSupplierDrop } from './shared/offerSupplier.js';
 import { buyingFieldsKeepStored, ORDER_CANCEL_ROLES, ROLLBACK_TO_LOGGED_DENIED, rollbackToLoggedStateRefusal, rollbackToLoggedPoRefusal, poPartsDropRefusal, dupPartLinkRefusal, poPartTermsRefusal, allocPartClientRefusal, isRealStockAllocation, allocPartActionRefusal, rfpAwardStateRefusal, issuedPoPartsOf, consumedPoPartsOf, consumedPoQtyHeld, idlessIssuedPoPairs, exemptFlagsKeepStored, EXEMPT_FLAG_FIELDS, poFieldsKeepStored, newPartsServerFields, newLinesServerCounts, droppedLineCountsLogText, LINE_PROGRESS_COUNTS, addedPartServerFields, receiptFieldsRefusal, receiveComponentRefusal, stockPartsStatusRefusal, stockPartPoStatusRefusal, lineReceiptRefusal, droppedFieldsLogText, reallyDroppedCount, PO_OWNED_FIELDS, stockCopyHoldsPo, stockDupFree, stockDupText, stockDupPartRefusal, stockPartBaseOf, stockIdCopies, primaryStockCopy, dupLineIdRefusal, pairLinesAndParts, ownStockDupPartRefusal } from './shared/orderPermissions.js';
 import { recordRevMiddleware, staleRefusal } from './shared/orderRev.js'; // a save from an old copy of an order is refused
@@ -5535,6 +5536,8 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
     // 3. Process Items and Components
     dropLeftEntryEchoes(compKeepBase, order, db, user); // v1.0001343 round 2 (C3): a stale copy of an in-transit entry that left this order
     allocSourceSanitizeOrder(compKeepBase, order); // v1.0001319: the stock-allocation source link only as the server wrote it (whole order, once)
+    // t144 (money): a stored part with no status that owes money is not turned into NEW by this pass
+    const restoreNoStatus = planKeepNoStatus(compKeepBase?.items, order.items);
     order.items.forEach((item, idx) => {
         if (!item.id) item.id = `item_${Date.now()}_${idx}_${Math.random().toString(36).substr(2, 5)}`;
         if (!item.orderNumber && order.internalOrderNumber) item.orderNumber = `${order.internalOrderNumber}-${idx + 1}`;
@@ -5788,6 +5791,8 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
             if (!comp.statusUpdatedAt) comp.statusUpdatedAt = new Date().toISOString();
         });
     });
+
+    restoreNoStatus();
 
     // 4. Force Status Evaluation
     if (!skipStatusEval && !order.rolledBackToLogged) {
