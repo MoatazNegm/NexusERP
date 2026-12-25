@@ -1,0 +1,44 @@
+[
+  {
+    "step_number": "1",
+    "description": "[FB10290: Both units at once] Dispatch and deliver 2 units in one delivery. Version: the first release holding this fix. Seed: Private test copy only, made-up data, no outside network, signed in with a made-up admin. Each step creates a new trading order with one line of quantity 2 and one bought part (source PROCUREMENT) of quantity 4, received in full (4) into its own stock row with 4 on hand.",
+    "success_symptom": "The stock row has 0 on hand; the part has used 4; no shortage note.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "2",
+    "description": "[FB10291: One unit, then one] Deliver 1 unit, read the row, then deliver the second unit. Version: the first release holding this fix. Seed: Private test copy only, made-up data, no outside network, signed in with a made-up admin. Each step creates a new trading order with one line of quantity 2 and one bought part (source PROCUREMENT) of quantity 4, received in full (4) into its own stock row with 4 on hand.",
+    "success_symptom": "After the first delivery the row has 2 on hand; after the second 0.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "3",
+    "description": "[FB10292: The row lacks pieces] Lower the row to 1 on hand (stock adjustment), then deliver 1 unit. Version: the first release holding this fix. Seed: Private test copy only, made-up data, no outside network, signed in with a made-up admin. Each step creates a new trading order with one line of quantity 2 and one bought part (source PROCUREMENT) of quantity 4, received in full (4) into its own stock row with 4 on hand.",
+    "success_symptom": "The row has 0 on hand (never below zero) and the order history says 1 of 2 units were not available, 1 taken.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "4",
+    "description": "[FB10293: An order flag keeps one piece per unit] Repeat the first step on a blanket order, and on an order rolled back to logged. Version: the first release holding this fix. Seed: Private test copy only, made-up data, no outside network, signed in with a made-up admin. Each step creates a new trading order with one line of quantity 2 and one bought part (source PROCUREMENT) of quantity 4, received in full (4) into its own stock row with 4 on hand.",
+    "success_symptom": "Each row has 2 on hand.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "5",
+    "description": "[FB10294: Another part or a mark keeps one piece per unit] Repeat the first step with a second part on the line (cancelled, or bought for the shelf), and with the part marked as an extension. Version: the first release holding this fix. Seed: Private test copy only, made-up data, no outside network, signed in with a made-up admin. Each step creates a new trading order with one line of quantity 2 and one bought part (source PROCUREMENT) of quantity 4, received in full (4) into its own stock row with 4 on hand.",
+    "success_symptom": "The first part's row has 2 on hand in each case.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "6",
+    "description": "[FB10295: A part from the shelf is unchanged] Use a part with source STOCK (quantity 4) instead of the bought part and deliver 2 units. Version: the first release holding this fix. Seed: Private test copy only, made-up data, no outside network, signed in with a made-up admin. Each step creates a new trading order with one line of quantity 2 and one bought part (source PROCUREMENT) of quantity 4, received in full (4) into its own stock row with 4 on hand.",
+    "success_symptom": "The row has 2 on hand.",
+    "points": "1",
+    "record": "status"
+  }
+]

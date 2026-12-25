@@ -75,7 +75,11 @@ export function takeStockForLine(job, tools) {
         return row && { inventoryItemId, sku: row.sku || row.description || row.id, missing: round(n), taken: round(taken.get(inventoryItemId) || 0) };
     }).filter(s => s && s.missing > 0);
     const own = all.filter(belongs);
-    if (own.length < 2 || own.reduce((t, p) => t + num(p.quantity), 0) <= L) {
+    // a lone, plain bought part may give its share too; any other part object beside it, an order flag or a mark on it keeps one piece per sent unit
+    const loneBought = own.length === 1 && !order.blanketOrder && !order.rolledBackToLogged &&
+        item.components.filter(p => p != null && typeof p === 'object' && !Array.isArray(p)).length === 1 &&
+        own[0].source === 'PROCUREMENT' && !own[0].isExtension && !own[0].splitFromExtensionPo && !own[0].allocatedFromStockOrderId;
+    if ((own.length < 2 && !loneBought) || own.reduce((t, p) => t + num(p.quantity), 0) <= L) {
         takeInOrder(all, sent, p => unmarked(p) || partlyArrived(p) ? unitsLeft(p) : num(p.quantity) - num(p.consumedQty));
     } else {
         // components of the same row, or of the same componentNumber and description, are one need

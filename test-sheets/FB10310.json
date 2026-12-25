@@ -1,0 +1,51 @@
+[
+  {
+    "step_number": "1",
+    "description": "[FB10310] Line of 2, one plain bought part of 4, row holds 4; arrived: 3; action: deliver 2 units. Made-up data; run node scripts/fb10310/run.mjs.",
+    "success_symptom": "Stock left / pieces used: 1 / 3 (never more than arrived).",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "2",
+    "description": "[FB10311] Line of 2, one plain bought part of 4, row holds 4; arrived: 3; action: deliver 1, then 1. Made-up data; run node scripts/fb10310/run.mjs.",
+    "success_symptom": "Stock left / pieces used: 2 / 2, then 1 / 3.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "3",
+    "description": "[FB10312] Line of 2, one plain bought part of 4, row holds 4; arrived: 1; action: deliver 2. Made-up data; run node scripts/fb10310/run.mjs.",
+    "success_symptom": "Stock left / pieces used: 3 / 1 (other stock stays).",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "4",
+    "description": "[FB10313] Line of 2, one plain bought part of 4, row holds 4; arrived: 0; action: deliver 2. Made-up data; run node scripts/fb10310/run.mjs.",
+    "success_symptom": "Stock left / pieces used: 4 / 0.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "5",
+    "description": "[FB10314] Line of 2, one plain bought part of 4, row holds 4; arrived: 1; action: blanket order, deliver 2. Made-up data; run node scripts/fb10310/run.mjs.",
+    "success_symptom": "Stock left / pieces used: 3 / 1.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "6",
+    "description": "[FB10315] Line of 2, one plain bought part of 4, row holds 4; arrived: 1; action: part quantity 2, deliver 2. Made-up data; run node scripts/fb10310/run.mjs.",
+    "success_symptom": "Stock left / pieces used: 3 / 1.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "7",
+    "description": "[FB10316] Line of 2, one plain bought part of 4, row holds 4; arrived: 4; action: deliver 2. Made-up data; run node scripts/fb10310/run.mjs.",
+    "success_symptom": "Stock left / pieces used: 0 / 4.",
+    "points": "1",
+    "record": "status"
+  }
+]
