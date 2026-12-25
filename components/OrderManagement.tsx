@@ -1876,7 +1876,7 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
     <div className="max-w-[1200px] mx-auto pb-12 space-y-6">
       <div className="flex gap-1 p-1 bg-slate-200 rounded-xl w-fit shadow-inner overflow-x-auto">
         <button
-          onClick={() => { setActiveTab('new'); resetForm(); }}
+          onClick={() => { setActiveTab('new'); resetForm(); setBlanketOrder(false); }}
           className={`px-8 py-2.5 rounded-lg text-xs font-black uppercase tracking-widest transition-all flex items-center gap-2 whitespace-nowrap ${activeTab === 'new' ? 'bg-white text-blue-600 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}
         >
           <i className="fa-solid fa-plus"></i> New Orders
