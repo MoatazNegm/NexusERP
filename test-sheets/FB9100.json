@@ -1,0 +1,44 @@
+[
+ {
+  "step_number": "1",
+  "description": "[FB9100 section A: two returns to Logged: second return as blanket refused] Version: the first release holding t133. Private test copy only, made-up data, Turso / Dropbox / mail off, no outside network. Seed: made-up users with API keys (admin, management, order_management, finance, sales and others); customers 'Acme Test' and others; supplier s1 'Sup One'. A 'held order' = an order with a finished technical review whose margin is under the minimum (price 10, part cost 50, quantity 2), stored as NEGATIVE_MARGIN; a fresh one for each case. 'Release' = dispatch action release-margin with a reason. On a held order: return to Logged as a standard order (parts are dropped); save the order with its line accepted; return to Logged again as blanket; then add a part and try to study, tender, award and order it.",
+  "success_symptom": "The first return and the save are accepted and the order keeps its hold mark. The blanket return is refused (400, message with 'blanket' and an Arabic text), nothing changes, and the new part is never ORDERED (before the fix: ordered with no release).",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "2",
+  "description": "[FB9101 section B: save cannot make a held order exempt: each save refused] On separate held orders save: the blanket flag; a call-off link to a blanket order; a contract id; the customer name 'Internal Stock'. Also, after a standard return, save the blanket flag. As admin, save the order with the hold mark set to false; create a new order with the mark set to true.",
+  "success_symptom": "Every exempting save is refused (400) and the order is unchanged and cannot be ordered. A client can neither remove nor set the hold mark.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "3",
+  "description": "[FB9102 section C: release of a returned or recovered order: management can release] Take held orders returned to Logged and re-saved, and one whose price was raised to 1000 (margin recovered). Try the release as finance, order_management and sales, then as management, then a second time. Then save blanket / return as blanket / link a call-off on the released orders.",
+  "success_symptom": "The wrong roles are refused and nothing changes. Management release is accepted: status unchanged, mark gone, release signature and log line with the reason. A second release is refused. The order can then be made blanket or a call-off. A blocked order's release still moves its status as before.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "4",
+  "description": "[FB9103 section D: releases that must stay refused: refused, unchanged] Release: a healthy order never held; a held order put on strategic hold (IN_HOLD); a held order that was cancelled (REJECTED). Then reopen the cancelled one as standard and release it.",
+  "success_symptom": "The three releases are refused and the orders unchanged; after reopening as standard the release is accepted.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "5",
+  "description": "[FB9104 section E: customer rename and merge: refused, nothing changes] Rename the customer of a held order to 'Internal Stock' (also with extra spaces and other letter case), also when the order has no parts; merge such a customer into Internal Stock. Then: an ordinary rename and an ordinary merge; then release and rename / merge into Internal Stock.",
+  "success_symptom": "Rename and merge into Internal Stock are refused naming the order (English and Arabic); no order or customer changes. Ordinary rename and merge are accepted and keep the mark. After the release both are accepted.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "6",
+  "description": "[FB9105 section F: healthy orders and the screen: unchanged behaviour; button shown only where release is possible] A healthy order: save the blanket flag; return to Logged as blanket. On screen as admin (Finance Operations): look at held orders (blocked; returned to Logged and saved), an order on hold, an exempt one and a never-held one; release a returned order from the screen.",
+  "success_symptom": "The healthy actions work as before. The release button shows on the blocked and on the returned held order only; releasing from the screen removes the mark, keeps the status and the button disappears without a reload.",
+  "points": "1",
+  "record": "status"
+ }
+]

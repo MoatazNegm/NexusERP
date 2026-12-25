@@ -74,11 +74,17 @@ const losesSupplierlessMarks = (storedParts, sent) => {
 export const partChangeRefusal = (order, storedParts, sentParts) => {
     if (!buyingClosed(order)) return null;
     if (arr(sentParts).some(sent => losesSupplierlessMarks(storedParts, sent))) return refusal();
-    const stored = arr(storedParts).filter(isObj);
-    const unchanged = (sent) => stored.some(old => old.id === sent.id && sameText(old.status, sent.status)
-        && old.source === sent.source && sameText(old.supplierId, sent.supplierId)
-        && sameText(old.supplierName, sent.supplierName));
-    return arr(sentParts).some(sent => boughtStatus(sent) !== null && !unchanged(sent)) ? refusal() : null;
+    // One stored part answers for one sent part only, so each match is taken out of the list. Which of several equal parts is taken does not matter.
+    const unpaired = arr(storedParts).filter(isObj);
+    const takeEqual = (sent) => {
+        const at = unpaired.findIndex(old => old.id === sent.id && sameText(old.status, sent.status)
+            && old.source === sent.source && sameText(old.supplierId, sent.supplierId)
+            && sameText(old.supplierName, sent.supplierName));
+        if (at === -1) return false;
+        unpaired.splice(at, 1);
+        return true;
+    };
+    return arr(sentParts).some(sent => boughtStatus(sent) !== null && !takeEqual(sent)) ? refusal() : null;
 };
 
 // Plain save: puts the outsourcing marks back on the sent parts that lost them; returns how many parts were put back.
