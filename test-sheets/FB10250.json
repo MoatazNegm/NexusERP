@@ -1,0 +1,44 @@
+[
+  {
+    "step_number": "1",
+    "description": "[FB10250: ORDERED on a new order is named] Create an order with one part sent with status ORDERED. Version: the first release holding this fix. Seed: an admin with an API key or sign-in; customer 'Customer One'; supplier s1 'Supplier One'. Each step creates a new order (POST /api/v1/orders), one procurement part per line. Made-up data only, never live data.",
+    "success_symptom": "201. The part is stored NEW. The order history has one entry 'Server-owned part fields sent by the client were not stored: ... on N new part(s)' with N = 1.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "2",
+    "description": "[FB10251: RESERVED and a spaced ordered] Create an order with two lines: one part with status RESERVED, one with ' ordered ' (spaces, lower case), both source PROCUREMENT. Version: the first release holding this fix. Seed: an admin with an API key or sign-in; customer 'Customer One'; supplier s1 'Supplier One'. Each step creates a new order (POST /api/v1/orders), one procurement part per line. Made-up data only, never live data.",
+    "success_symptom": "201. Neither part is stored RESERVED or ORDERED. One entry, on 2 new parts.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "3",
+    "description": "[FB10252: A received status and quantity] Create an order with one part sent with status RECEIVED and receivedQty 3. Version: the first release holding this fix. Seed: an admin with an API key or sign-in; customer 'Customer One'; supplier s1 'Supplier One'. Each step creates a new order (POST /api/v1/orders), one procurement part per line. Made-up data only, never live data.",
+    "success_symptom": "201. No received status or quantity is stored. One entry, on 1 new part (counted once).",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "4",
+    "description": "[FB10253: Clean parts give no entry] Create an order with parts sent with status NEW, PENDING_OFFER, blank and without a status. Version: the first release holding this fix. Seed: an admin with an API key or sign-in; customer 'Customer One'; supplier s1 'Supplier One'. Each step creates a new order (POST /api/v1/orders), one procurement part per line. Made-up data only, never live data.",
+    "success_symptom": "201. No entry about server-owned part fields.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "5",
+    "description": "[FB10254: A stock reservation is kept] With a stock item on hand, create an order with one part with source STOCK and status RESERVED. Version: the first release holding this fix. Seed: an admin with an API key or sign-in; customer 'Customer One'; supplier s1 'Supplier One'. Each step creates a new order (POST /api/v1/orders), one procurement part per line. Made-up data only, never live data.",
+    "success_symptom": "201. The part stays RESERVED. No entry about server-owned part fields.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "6",
+    "description": "[FB10255: A later save writes no false entry] On the order of the first step, save the order again unchanged (PUT). Version: the first release holding this fix. Seed: an admin with an API key or sign-in; customer 'Customer One'; supplier s1 'Supplier One'. Each step creates a new order (POST /api/v1/orders), one procurement part per line. Made-up data only, never live data.",
+    "success_symptom": "200. No new entry about server-owned part fields.",
+    "points": "1",
+    "record": "status"
+  }
+]
