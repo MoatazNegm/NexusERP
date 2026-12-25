@@ -62,6 +62,7 @@ import { buyingFieldsKeepStored, ORDER_CANCEL_ROLES, ROLLBACK_TO_LOGGED_DENIED, 
 import { recordRevMiddleware, staleRefusal } from './shared/orderRev.js'; // a save from an old copy of an order is refused
 import { mergeBackgroundChanges } from './shared/backgroundMerge.js';
 import { makeTextSafe, statusGate } from './shared/textGuard.js';
+import { fieldTextGate, jsonCopy, nextInternalNumber } from './shared/fieldText.js';
 import { AI_PROVIDERS, CLAUDE_MODELS, CLAUDE_MODEL_IDS, DEFAULT_CLAUDE_MODEL, AI_MODEL_NAME_RE, MAX_AI_MODELS, normalizeModelList, effectiveOpenAiModels, isOpenRouterUrl, modelListInputError } from './shared/aiModels.js';
 import { computeStockValue } from './shared/stockValue.js';
 import { unitsHeld } from './shared/heldUnits.js';
@@ -4382,14 +4383,7 @@ const reconcileOrdersMarginOnThresholdChange = (db, oldMinMargin, newMinMargin, 
     });
 };
 
-const generateInternalOrderNumber = (db) => {
-    const orders = db.orders || [];
-    const maxNum = orders.reduce((max, o) => {
-        const match = (o.internalOrderNumber || '').match(/INT-2024-(\d{4,})/);
-        return match ? Math.max(max, parseInt(match[1], 10)) : max;
-    }, 0);
-    return `INT-2024-${String(maxNum + 1).padStart(4, '0')}`;
-};
+const generateInternalOrderNumber = (db) => nextInternalNumber(db.orders || []);
 
 /**
  * Reconciles inventory reservations based on order component changes.
@@ -6525,6 +6519,7 @@ app.use((req, res, next) => {
 // Crash Logger for debugging frontend blank screens
 const find = (req, id) => (getDb(req).orders || []).find((o) => o?.id === id);
 app.use('/api/v1/orders', statusGate(find));
+app.use('/api/v1/orders', fieldTextGate(find));
 app.get('/api/log-crash', (req, res) => {
     console.log('\n\nðŸš¨ FRONTEND CRASH ðŸš¨\n', req.query.err, '\n\n');
     res.send('ok');
@@ -10324,7 +10319,7 @@ app.post('/api/v1/orders/:id/items', (req, res) => {
     cleanNewItems([newItem]);
     { const dupA = dupPartLinkRefusal(order, [...(order.items || []), newItem]); if (dupA) return res.status(400).json(dupA); } // v1.0001319 (validator 1319 round 2)
     { const sdA = stockDupPartRefusal(order, [...(order.items || []), newItem], isStockOrder(order)); if (sdA) return res.status(400).json(sdA); } // Round 1325 (ERP-STOCK-DUPPART-ALLOC)
-    const compKeepSnap = JSON.parse(JSON.stringify(order)); // ERP-COMPKEEP: the order before this request
+    const compKeepSnap = jsonCopy(order); // ERP-COMPKEEP: the order before this request
     order.items = order.items || [];
     order.items.push(newItem);
     lineChangeLogs({ items: (order.items || []).filter(x => x !== newItem) }, { items: [newItem], status: order.status }, user); // R38 B11 (row 41): the line's own log
@@ -10432,7 +10427,7 @@ app.put('/api/v1/orders/:id/items/:itemId', (req, res) => {
       if (mhRequestRefused(db, order, nextItems)) return res.status(400).json(mhRefusalBody());
       // ERP-OWNSTOCK-RAISE-RESERVE: a raised used-up own-stock part is taken from stock again and reserves the extra units
       { const osRs = ownStockRaises(order, [nextItems[itemIdx]]); const osR = ownStockRaiseRefusal(db, order, osRs); if (osR) return res.status(400).json(osR); applyOwnStockRaises(osRs); } }
-    const compKeepSnap = JSON.parse(JSON.stringify(order)); // ERP-COMPKEEP: the order before this request
+    const compKeepSnap = jsonCopy(order); // ERP-COMPKEEP: the order before this request
     order.items[itemIdx] = { ...oldItem, ...req.body };
     ORDER_SAVE_KEEPS_ODD_QTY.add(order); // v1.0001319 (ERP-ITEMS-QTY-STORE1): a line's unchanged odd stored quantity stays as stored
     lineChangeLogs({ items: [oldItem] }, { items: [order.items[itemIdx]], status: order.status }, user); // R38 B11 (row 41): the line's own log (Line Item Activity)
@@ -10477,7 +10472,7 @@ app.delete('/api/v1/orders/:id/items/:itemId', (req, res) => {
     // v1.0001335 (ERP-P1-LINE-LOWER-STOCK, stored stock): a line with manufactured units cannot be removed
     { const ubD = usedLowerRefusal(order, order.items.filter((_, k) => k !== itemIdx)); if (ubD) return res.status(400).json(ubD); }
     { const owD = owedPartsRefusal(order, order.items.filter((_, k) => k !== itemIdx)); if (owD) return res.status(400).json(owD); }
-    const compKeepSnap = JSON.parse(JSON.stringify(order)); // ERP-COMPKEEP: the order before this request
+    const compKeepSnap = jsonCopy(order); // ERP-COMPKEEP: the order before this request
     const removed = order.items.splice(itemIdx, 1)[0];
     order.logs = order.logs || [];
     order.logs.push(createAuditLog(`Line item removed: ${removed.description}`, order.status, user));
