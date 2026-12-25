@@ -50,6 +50,7 @@ const pfPartsOf = items => (Array.isArray(items) ? items : []).flatMap(item => (
 const pfNamesPrice = sent => sent?.unitCost != null && !(typeof sent.unitCost === 'string' && sent.unitCost.trim() === '');
 import { isLineMadeHere, madeCountRefusal } from './shared/madeCountRules.js';
 import { madeQtyRefusal } from './shared/madeQtyRules.js';
+import { partQtyRefusal } from './shared/partQtyRules.js';
 import { registerAccountMoveGuards } from './shared/accountMovesRoutes.js'; // R46: money moves between accounts
 import { registerCnpRoutes } from './shared/cnpRoutes.js'; // R47: CnP (Cost & Profit) accounts
 import { cnpOfEntry, cnpAccountList, normalizeCnpLines, cnpAutoOfRow, cnpAutoOfSupplierRecord, cnpAutoCopyOf, cnpValueAccountList, lockedKindsOf, kindOfValueId, DIMENSION_LABELS, correctedPartiesOf } from './shared/cnp.js'; // R47: reverse / correct carry the CnP; R48: automatic analysis tags
@@ -16915,6 +16916,9 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                         { errorAr: `مرفوض: الجزء "${cfcName}" ملغى، لذلك لا يمكن استخدامه. لم يتم تغيير أي شيء.` }
                     );
                 }
+                // used quantity: text, true or a list reached .toFixed below and answered with a raw program error
+                const uq = partQtyRefusal(payload.qty);
+                if (uq) throw Object.assign(new Error(uq.error), { errorAr: uq.errorAr });
                 if (!payload.itemId || !payload.compId || !payload.qty) throw new Error("Item ID, Component ID and quantity required");
                 const cfcItem = order.items.find(i => i.id === payload.itemId);
                 if (!cfcItem) throw new Error("Item not found");
