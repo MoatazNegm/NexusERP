@@ -5914,7 +5914,7 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
                     // v1.0001334 (ERP-MFG-COMPLETE-UNBOUGHT-PARTS): a part never bought (no issued supplier PO) or CANCELLED keeps its status
                     // (no AP, no supplier ledger, no input VAT, no report cost); the stock auto-consume below is unchanged
                     if (keepsStatusAtCompletion(comp)) leftUnmanufactured.push(comp);
-                    else if (comp.status !== OrderStatus.MANUFACTURED) {
+                    else if (comp.status !== 'Manufactured') {
                         comp.status = 'Manufactured';
                         comp.statusUpdatedAt = new Date().toISOString();
                     }
