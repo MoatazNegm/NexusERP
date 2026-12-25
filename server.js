@@ -1876,6 +1876,33 @@ const writeDb = (data, customPath = null, opts = {}) => {
 };
 
 const getDb = (req) => readDb(getDbPath(req));
+// Old or damaged stored orders whose `logs` value is not a list (missing, null, text, object, number, true).
+const hasBadLogList = (o) => Boolean(o) && typeof o === 'object' && !Array.isArray(o.logs);
+// For reading: the database with an empty log list on each such order. The orders given in are not changed.
+const withReadableLogs = (db) => {
+  if (!db || !Array.isArray(db.orders) || !db.orders.some(hasBadLogList)) return db;
+  const readable = (o) => Object.defineProperties({}, { ...Object.getOwnPropertyDescriptors(o), logs: { value: [], writable: true, enumerable: true, configurable: true } });
+  return { ...db, orders: db.orders.map(o => (hasBadLogList(o) ? readable(o) : o)) };
+};
+// For an action on `acted`: every such order in this request's copy gets an empty list, so entries can be added to any of them.
+// The returned function is called just before the write: an order other than `acted` that got no entry has its stored value back.
+const openOrderLogs = (db, acted) => {
+  const others = [];
+  (Array.isArray(db.orders) ? db.orders : []).forEach(o => {
+    if (!hasBadLogList(o)) return;
+    if (o !== acted) others.push({ order: o, id: o.id, had: Object.hasOwn(o, 'logs'), stored: o.logs });
+    o.logs = [];
+  });
+  return () => {
+    if (!others.length) return;
+    const now = new Set(db.orders);
+    others.forEach(({ order, id, had, stored }) => {
+      const o = now.has(order) ? order : db.orders.find(x => x && x.id === id); // an action may put a new object in its place
+      if (!o || !Array.isArray(o.logs) || o.logs.length) return;
+      if (had) o.logs = stored; else delete o.logs;
+    });
+  };
+};
 // R47 A1/A2: runs fn (synchronous) inside one in-memory copy of the request's database; fn returns { ok, ... }. ok -> one real
 // write of the copy (all parts); not ok, an error or a refused write -> nothing is written.
 const cnpTransaction = (req, fn) => {
@@ -11875,7 +11902,8 @@ const accStValidDay = (s) => {
     return Number.isFinite(d.getTime()) && d.toISOString().slice(0, 10) === s;
 };
 // Dated movements of every account key: [{ key, date, amount (+ entered / - paid), source, description, ref }]
-const computeAccountMovements = (db) => {
+const computeAccountMovements = (storedDb) => {
+    const db = withReadableLogs(storedDb);
     const ledger = db.ledger || [];
     const orders = db.orders || [];
     const sps = db.supplierPayments || [];
@@ -12347,7 +12375,8 @@ const computeAccountMovements = (db) => {
     rows.asoLeftOut = asoLeftOut;
     return rows;
 };
-const computeAccountStatus = (db, from, to, tzMin, query) => {
+const computeAccountStatus = (storedDb, from, to, tzMin, query) => {
+    const db = withReadableLogs(storedDb);
     // R36 round 3p (LIMITS-coder-22 6, VALIDATION-CALC-18 G1): a cancelled (REJECTED) order's PO wallet held the order's money until the
     // cancel moved it on; without that account the money of the days before the cancel was in no account (wallets + PO wallets below
     // Cash / Bank on those days). It is listed for a range that ENDS on or before its cancel day (the local day of its last 'ORDER
@@ -12612,7 +12641,8 @@ const legacyStatementVoids = (o, ledger, lvg = null) => {
     }
     return out;
 };
-const computeStatement = (db, kind, id, from, to, tzMin) => {
+const computeStatement = (storedDb, kind, id, from, to, tzMin) => {
+    const db = withReadableLogs(storedDb);
     const orders = db.orders || [], ledger = db.ledger || [], sps = db.supplierPayments || [];
     const mv = [], info = [];
     const add = (date, amount, description, ref, extra) => { const a = r2w(amount); if (Math.abs(a) > 0.004) mv.push({ date: date || '', amount: a, description, ref: ref || '', ...(extra || {}) }); };
@@ -13515,6 +13545,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
 
     const user = req.headers['x-user'] || 'System';
     let order = db.orders[index];
+    const putBackUnusedLogs = openOrderLogs(db, order); // a log list that is not a list: every action below can add its entry
     const accStBefore = accStJournalSnapshot(db, order && order.customerName); // R35 round 2 (G3)
     const oldStatus = order.status;
     const settings = resolveSettings(db);
@@ -14419,6 +14450,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     db.notifications = db.notifications.filter(n => n.orderId !== order.id);
                 }
 
+                putBackUnusedLogs();
                 if (writeDb(db, getDbPath(req))) return res.json({ message: "Order permanently deleted" });
                 else throw new Error("Database write failed");
 
@@ -17762,6 +17794,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
         { const dupSo = stockOrdersWithDupIds(db.orders); if (dupSo.size) reconcileStockAllocations(db, null, dupSo); }
         // R35 round 2 (G3): dated display-only rows for wallet changes this action made without a money row of its own
         accStJournalWrite(db, accStBefore, order.customerName, { what: `${action} on PO ${order.internalOrderNumber || order.id}`, action, orderId: order.id, poNumber: order.internalOrderNumber, outside: action === 'cancel-payment' ? 'Bank Account' : '' }, user);
+        putBackUnusedLogs();
         if (writeDb(db, getDbPath(req))) {
             res.json(order);
         } else {

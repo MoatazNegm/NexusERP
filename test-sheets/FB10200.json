@@ -1,0 +1,44 @@
+[
+  {
+    "step_number": "1",
+    "description": "[FB10200 section A: order actions: Order actions work on every bad value] Version: the first release holding this fix. For each bad value, on its own order in the state the action needs: toggle-hold, reject-order, rollback-to-logged, send-rfp-batch, release-margin, finalize-study, void-action (a note), record-payment. Seed: an admin with an API key or sign-in; customer 'Customer One'; supplier s1 'Supplier One'. 'Bad value' means the stored order.logs is one of: field missing, null, empty text, text, object, empty object, 0, 7, true, false. Set it directly in the made-up data file. Never use live data.",
+    "success_symptom": "Every call answers 200. The stored order.logs is a list holding real log entries (time and message). No 500.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "2",
+    "description": "[FB10201 section B: healthy list: Old entries are kept] Version: the first release holding this fix. Repeat each action of step 1 on an order whose log list already has two entries. Seed: an admin with an API key or sign-in; customer 'Customer One'; supplier s1 'Supplier One'. 'Bad value' means the stored order.logs is one of: field missing, null, empty text, text, object, empty object, 0, 7, true, false. Set it directly in the made-up data file. Never use live data.",
+    "success_symptom": "200. The two old entries are unchanged and first; the new ones follow them.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "3",
+    "description": "[FB10202 section C: neighbours: Other orders with a bad value are not rewritten] Version: the first release holding this fix. Keep one other order for every bad value in the data while running the actions of steps 1 and 2, then hard-delete another order. Seed: an admin with an API key or sign-in; customer 'Customer One'; supplier s1 'Supplier One'. 'Bad value' means the stored order.logs is one of: field missing, null, empty text, text, object, empty object, 0, 7, true, false. Set it directly in the made-up data file. Never use live data.",
+    "success_symptom": "The stored logs value of each untouched order is exactly as before (a missing field stays missing).",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "4",
+    "description": "[FB10203 section D: refusals: A refused action changes nothing] Version: the first release holding this fix. On LOGGED orders with each bad value call: an unknown action, start-production, rollback-to-logged, finalize-study. Then hold another order and add a customer. Seed: an admin with an API key or sign-in; customer 'Customer One'; supplier s1 'Supplier One'. 'Bad value' means the stored order.logs is one of: field missing, null, empty text, text, object, empty object, 0, 7, true, false. Set it directly in the made-up data file. Never use live data.",
+    "success_symptom": "Each refused call answers 400 with no server error text. The refused orders are byte-for-byte unchanged, also after the later writes.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "5",
+    "description": "[FB10204 section E: another order gets an entry: Stock allocation from a stock order with a bad value] Version: the first release holding this fix. A stock order with a bad value has an ORDERED part (qty 10). On a healthy order under TECHNICAL_REVIEW call allocate-stock-component for qty 2 from it. Seed: an admin with an API key or sign-in; customer 'Customer One'; supplier s1 'Supplier One'. 'Bad value' means the stored order.logs is one of: field missing, null, empty text, text, object, empty object, 0, 7, true, false. Set it directly in the made-up data file. Never use live data.",
+    "success_symptom": "200. The stock order's log list holds the allocation entry.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "6",
+    "description": "[FB10205 section F: finance pages: Account status and statements read bad values without changing money] Version: the first release holding this fix. Make one live paid order, one cancelled order with a voided payment and one re-opened order with their ledger rows. Open account-status (with and without dates) and the customer and supplier statements with healthy lists, then with each bad value. Seed: an admin with an API key or sign-in; customer 'Customer One'; supplier s1 'Supplier One'. 'Bad value' means the stored order.logs is one of: field missing, null, empty text, text, object, empty object, 0, 7, true, false. Set it directly in the made-up data file. Never use live data.",
+    "success_symptom": "Every page answers 200 with the same figures as with healthy lists. Reading stores nothing.",
+    "points": "1",
+    "record": "status"
+  }
+]
