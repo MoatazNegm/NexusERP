@@ -10,6 +10,7 @@ import { getItemEffectiveQty, getOrderPoType, getPoTypeConfig, safeHtml2Canvas, 
 import { getDynamicOrderStatusStyle } from '../constants';
 import { canRollbackToLogged, ROLLBACK_TO_LOGGED_DENIED, rollbackToLoggedStateRefusal } from '../shared/orderPermissions';
 import { poDocTotals, taxPctOrDefault } from '../shared/arap';
+import { createNoRfpToggles } from '../utils/noRfpToggles';
 
 // Converts SVG data URL to PNG data URL for html2canvas compatibility
 const rasterizeLogo = (logoDataUrl: string): Promise<string> => {
@@ -882,45 +883,16 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
     return hasCostSheetUploaded(o, item);
   };
 
-  const handleToggleOrderNoRfp = async (orderId: string, val: boolean) => {
-    setNoRfpOverrides(prev => {
-      const next = { ...prev, [orderId]: val };
-      Object.keys(next).forEach(k => {
-        if (k.startsWith(`${orderId}_`)) {
-          delete next[k];
-        }
-      });
-      return next;
-    });
-
-    const targetOrder = (orders || []).find(ord => ord.id === orderId);
-    if (targetOrder) {
-      for (const it of targetOrder.items || []) {
-        for (const cp of it.components || []) {
-          if (cp.source === 'PROCUREMENT') {
-            try {
-              const newStatus = val 
-                ? (['PENDING_OFFER', 'NEW', undefined].includes(cp.status) ? 'RUNNING_OUTSOURCING_CONTRACT' : cp.status)
-                : (cp.status === 'RUNNING_OUTSOURCING_CONTRACT' ? 'PENDING_OFFER' : cp.status);
-              await dataService.updateComponent(orderId, it.id, cp.id!, {
-                noRfpNeeded: val,
-                status: newStatus
-              });
-            } catch (err) {
-              console.warn('Failed to persist comp noRfpNeeded', err);
-            }
-          }
-        }
-      }
-      await fetchData();
-    }
-  };
-
-  const handleToggleCompNoRfp = async (orderId: string, itemId: string, compId: string, val: boolean) => {
-    const compKey = `${orderId}_${itemId}_${compId}`;
-    setNoRfpOverrides(prev => ({ ...prev, [compKey]: val }));
-
-    try {
+  // A refused save puts the box back and says why (utils/noRfpToggles.js).
+  const { toggleRecord: handleToggleOrderNoRfp, toggleSingle: handleToggleCompNoRfp } = createNoRfpToggles({
+    listParts: (orderId: string) => {
+      const targetOrder = (orders || []).find(ord => ord.id === orderId);
+      if (!targetOrder) return null;
+      return (targetOrder.items || []).flatMap(it => (it.components || [])
+        .filter(cp => cp.source === 'PROCUREMENT')
+        .map(cp => ({ lineId: it.id, partId: cp.id! })));
+    },
+    savePart: async (orderId: string, itemId: string, compId: string, val: boolean) => {
       const targetOrder = (orders || []).find(ord => ord.id === orderId);
       const targetItem = targetOrder?.items.find(it => it.id === itemId);
       const targetComp = targetItem?.components?.find(cp => cp.id === compId);
@@ -931,11 +903,12 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
         noRfpNeeded: val,
         status: newStatus
       });
-      await fetchData();
-    } catch (err) {
-      console.warn('Failed to persist single comp noRfpNeeded', err);
-    }
-  };
+    },
+    setFlags: setNoRfpOverrides,
+    refresh: () => fetchData(),
+    showError: (err: any) => alert((language === 'ar' && err?.errorAr) || err?.message
+      || (language === 'ar' ? 'تعذر حفظ اختيار "لا يلزم طلب عرض سعر"' : 'Failed to save the "No RFP Needed" choice'))
+  });
 
   useEffect(() => {
     if (!costSheetWorkbook) return;
