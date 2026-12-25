@@ -1,0 +1,72 @@
+[
+ {
+  "step_number": "1",
+  "description": "[FB9700 section A: shared part id] A record where a stock entry and a bought part share one part id: save the whole record unchanged. Private test copy only, made-up data.",
+  "success_symptom": "Accepted; supplier payables unchanged.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "2",
+  "description": "[FB9701 section A: shared part id] Two stock entries share one part id, one owing nothing: save the record unchanged. Private test copy only, made-up data.",
+  "success_symptom": "Accepted; payables unchanged.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "3",
+  "description": "[FB9702 section B: bought part protected] Shared id: save without the bought part, keeping only the stock entry. Private test copy only, made-up data.",
+  "success_symptom": "Refused; payables unchanged.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "4",
+  "description": "[FB9703 section B: bought part protected] Shared id: send the stock entry without its stock link and leave the bought part out. Private test copy only, made-up data.",
+  "success_symptom": "Refused; payables unchanged.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "5",
+  "description": "[FB9704 section B: bought part protected] Shared id: clear the supplier of the bought part. Private test copy only, made-up data.",
+  "success_symptom": "Refused; payables unchanged.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "6",
+  "description": "[FB9705 section C: entry without id] Make a stock entry that has no part id free (unit cost 0). Private test copy only, made-up data.",
+  "success_symptom": "Refused; payables unchanged.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "7",
+  "description": "[FB9706 section C: entry without id] Lower the unit cost of a stock entry that has no part id. Private test copy only, made-up data.",
+  "success_symptom": "Refused; payables unchanged.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "8",
+  "description": "[FB9707 section C: entry without id] Send another supplier for a stock entry that has no part id. Private test copy only, made-up data.",
+  "success_symptom": "The stored supplier stays; payables unchanged.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "9",
+  "description": "[FB9708 section D: controls] Save a record with an id-less stock entry unchanged. Private test copy only, made-up data.",
+  "success_symptom": "Accepted; payables unchanged.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "10",
+  "description": "[FB9709 section D: controls] Lower the quantity of an id-less stock entry whose source can still take the units back. Private test copy only, made-up data.",
+  "success_symptom": "Accepted; quantity 1.",
+  "points": "1",
+  "record": "status"
+ }
+]
