@@ -111,6 +111,7 @@ import { noPoRevertRefusal } from './shared/noPoRevertKeep.js';
 import { deliveredUnits, settleReceipt } from './shared/deliveredUnits.js';
 import { supplierOwed } from './shared/owedRouteBase.js';
 import { noNumberPlan, markKeptPart, keptDeliveredPart, supplierPurseKey } from './shared/cancelKeep.js'; // t149
+import { removeRefusal } from './shared/removeKeep.js'; // t177
 import { owedPartsRefusal } from './shared/owedKeep.js';
 import { putBackLinks as stockLinksPutBack, linkKeepers as stockLinkKeepers } from './shared/stockLinks.js';
 import { keptRaiseRefusal } from './shared/raiseKeep.js';
@@ -7854,29 +7855,29 @@ const settleStockParts = (db, ids, user) => {
 // paid to a supplier for goods that arrived vanished from the AP, the supplier ledger and the statement. The hard delete is now refused
 // while such payments exist (cancel the order instead: its delivered POs and their payments are kept). Money of in-transit or
 // taken-from-stock entries belongs to the stock PO and moves there on delete as before, so it does not block.
-const PAID_DELIVERED_ST = ['RECEIVED', 'STOCKED', 'IN_STOCK', 'DELIVERED'];
+// t177: the rule is shared/removeKeep.js, over the lines and the kept records (keptSupplierPos); a delivered part
+// without a PO number counts too
+const REMOVE_STAGE = { CANCELLED: 'P_VOID', NEW: 'P_NEW', PENDING_OFFER: 'P_ASKED', RFP_SENT: 'P_QUOTED', AWARDED: 'P_CHOSEN', ORDERED: 'P_PLACED', RECEIVED: 'P_IN', STOCKED: 'P_SHELVED', IN_STOCK: 'P_ONHAND', DELIVERED: 'P_HANDED' };
+const removeViewPart = (c) => !isPartObject(c) ? null : {
+    id: c.id, billNo: c.poNumber, keptUnnumbered: c.keptNoPo === true, vendorBill: isOwnSupplierPoRowAP(c),
+    fromStore: Boolean(isTakenFromStockEntry(c) || isInTransitEntry(c) || c.allocatedFromStockOrderId), kept: Boolean(isKeptDeliveredPo(c)),
+    origin: c.source === 'PROCUREMENT' ? 'O_BUY' : (c.source === 'CONSUMED' ? 'O_USED' : 'O_STORE'),
+    stage: REMOVE_STAGE[String(c.status || '').toUpperCase()] || '', arrivedQty: c.receivedQty,
+};
 function paidDeliveredPoDeleteRefusal(order, db) {
-    const delivered = new Map();
-    ((order && order.items) || []).forEach(it => partListOf(it).forEach(c => {
-        if (!isPartObject(c) || (!c.poNumber && c.keptNoPo !== true) || isTakenFromStockEntry(c) || isInTransitEntry(c) || c.allocatedFromStockOrderId) return;
-        const st = String(c.status || '').toUpperCase();
-        if ((Number(c.receivedQty) || 0) > 0 || isKeptDeliveredPo(c) || (c.source === 'PROCUREMENT' && PAID_DELIVERED_ST.includes(st))) delivered.set(String(c.id), c);
-    }));
-    if (!delivered.size) return null;
-    const byPo = new Map();
-    (db.supplierPayments || []).forEach(sp => (sp.allocations || []).forEach(a => {
-        if (!a || a.orderId !== order.id || a.componentId === undefined || a.componentId === null) return;
-        const c = delivered.get(String(a.componentId));
-        const amt = Number(a.amount) || 0;
-        if (!c || !(amt > 0)) return;
-        const po = c.poNumber || 'no PO number';
-        byPo.set(po, r2w((byPo.get(po) || 0) + amt));
-    }));
+    const found = removeRefusal({
+        id: order.id,
+        lines: ((order && order.items) || []).map(it => ({ parts: partListOf(it).map(removeViewPart) })),
+        aside: (Array.isArray(order && order.keptSupplierPos) ? order.keptSupplierPos : []).map(removeViewPart),
+    }, (db.supplierPayments || []).map(sp => ({ moves: (sp.allocations || []).map(a => a && { recordId: a.orderId, partId: a.componentId, amount: a.amount }) })));
+    if (!found) return null;
+    const billName = b => b === '-' ? 'no PO number' : b;
+    const byPo = new Map(found.kind === 'PAID' ? found.list.map(([b, amt]) => [billName(b), amt]) : []);
     const ref = order.internalOrderNumber || order.customerReferenceNumber || order.id;
     if (!byPo.size) {
         // ERP-HARDDEL-UNPAID-DELIVERED (supervisor ruling 2026-12-17 (5)): a delivered but UNPAID own supplier PO is a debt to the supplier
         // that a hard delete would remove from what is owed (AP, supplier ledger, statement). Refused too (400, nothing changed).
-        const pos = [...new Set([...delivered.values()].map(c => String(c.poNumber || 'no PO number')))].join(', ');
+        const pos = found.bills.map(billName).join(', ');
         const cancelledU = order.status === OrderStatus.REJECTED || order.status === 'REJECTED';
         const hintU = cancelledU ? 'The order is already cancelled: its delivered POs stay on it as kept records; keep the order.' : 'Cancel the order instead: its delivered POs are kept.';
         const hintUAr = cancelledU ? 'الطلب ملغى بالفعل: أوامر الشراء المستلمة محفوظة عليه كسجلات قائمة، لذا يبقى الطلب كما هو.' : 'قم بإلغاء الطلب بدلاً من ذلك، فأوامر الشراء المستلمة تبقى محفوظة.';

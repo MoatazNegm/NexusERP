@@ -1,0 +1,51 @@
+[
+  {
+    "step_number": "1",
+    "description": "[FB11770 section A] delivered supplier part with a PO number, unpaid; hard delete. Private test copy only, made-up data.",
+    "success_symptom": "refused, owed unchanged.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "2",
+    "description": "[FB11771 section B] delivered supplier part without a PO number, unpaid. Private test copy only, made-up data.",
+    "success_symptom": "refused, owed unchanged.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "3",
+    "description": "[FB11772 section C] the same, paid. Private test copy only, made-up data.",
+    "success_symptom": "refused, the payment stays on the part.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "4",
+    "description": "[FB11773 section D] delivered PO kept off the order lines (after a PO revert or a reopen), unpaid and paid. Private test copy only, made-up data.",
+    "success_symptom": "refused, owed and payment unchanged.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "5",
+    "description": "[FB11774 section E] kept delivered part without a PO number off the order lines. Private test copy only, made-up data.",
+    "success_symptom": "refused.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "6",
+    "description": "[FB11775 section F] ordered and not delivered; taken from stock; outsourcing with no supplier; empty order. Private test copy only, made-up data.",
+    "success_symptom": "hard delete accepted; only the undelivered order takes its own commitment (228) out of what is owed.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "7",
+    "description": "[FB11776 section G] a user who is not an admin tries. Private test copy only, made-up data.",
+    "success_symptom": "refused.",
+    "points": "1",
+    "record": "status"
+  }
+]
