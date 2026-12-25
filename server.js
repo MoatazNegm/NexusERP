@@ -993,22 +993,47 @@ const mhPartOwesSupplier = (comp) => {
     return status !== '' && !['CANCELLED', 'NEW', 'PENDING_OFFER', 'RFP_SENT', 'AWARDED'].includes(status);
 };
 
+const mhPartHasId = (comp) => comp.id !== undefined && comp.id !== null && comp.id !== '';
+
 // how many owing parts stand under each part id (parts with no id: under their place)
 const mhOwingCounts = (lines) => {
     const counts = new Map();
     (lines || []).forEach((item, li) => partListOf(item).forEach((comp, ci) => {
         if (!mhPartOwesSupplier(comp)) return;
-        const hasId = comp.id !== undefined && comp.id !== null && comp.id !== '';
-        const key = hasId ? `id:${comp.id}` : `at:${li}:${ci}`;
+        const key = mhPartHasId(comp) ? `id:${comp.id}` : `at:${li}:${ci}`;
         counts.set(key, (counts.get(key) || 0) + 1);
     }));
     return counts;
 };
 
+// same fields, same values, nested ones too; key order does not matter, undefined is the same as missing
+const mhSameValue = (a, b) => {
+    if (a === b || (Number.isNaN(a) && Number.isNaN(b))) return true;
+    if (!a || !b || typeof a !== 'object' || typeof b !== 'object' || Array.isArray(a) !== Array.isArray(b)) return false;
+    if (Array.isArray(a)) return a.length === b.length && a.every((value, i) => mhSameValue(value, b[i]));
+    const keysOf = (obj) => Object.keys(obj).filter(key => obj[key] !== undefined);
+    const keys = keysOf(a);
+    return keys.length === keysOf(b).length && keys.every(key => Object.hasOwn(b, key) && mhSameValue(a[key], b[key]));
+};
+
+// true when each owing part without id in nextLines has its own identical one in lines, at any place
+const mhOwingNoIdPartsPaired = (lines, nextLines) => {
+    const owingNoId = (list) => (list || []).flatMap(item => partListOf(item)).filter(comp => mhPartOwesSupplier(comp) && !mhPartHasId(comp));
+    const unused = owingNoId(lines);
+    return owingNoId(nextLines).every(comp => {
+        const at = unused.findIndex(stored => mhSameValue(stored, comp));
+        if (at >= 0) unused.splice(at, 1);
+        return at >= 0;
+    });
+};
+
 // true when the request, leaving the lines as nextItems, must be refused; reads only
 const mhRequestRefused = (db, order, nextItems) => {
     const before = mhOwingCounts(order.items);
-    const newlyOwing = [...mhOwingCounts(nextItems)].some(([key, n]) => n > (before.get(key) || 0));
+    const newKeys = [...mhOwingCounts(nextItems)].filter(([key, n]) => n > (before.get(key) || 0)).map(([key]) => key);
+    // a part without id at a new place is new only when it did not just move there
+    const newlyOwing = newKeys.some(key => key.startsWith('id:'))
+        || (newKeys.length > 0 && !mhOwingNoIdPartsPaired(order.items, nextItems));
     return newlyOwing && (mhOrderHeldForMargin(db, order) || mhOrderHeldForMargin(db, { ...order, items: nextItems }));
 };
 
