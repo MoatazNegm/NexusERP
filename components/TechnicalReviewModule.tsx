@@ -7,6 +7,7 @@ import { stockPartOffer } from '../shared/stockOffer';
 import { stockDupFree } from '../shared/orderPermissions';
 import { isInternalStockOrder, orderFxRate } from '../shared/orderMoney';
 import { canRollbackToLogged, ROLLBACK_TO_LOGGED_DENIED, rollbackToLoggedStateRefusal } from '../shared/orderPermissions';
+import { canReceiveToStock } from '../shared/stockChoice';
 import { PartHistory } from './PartHistory';
 
 interface AlterLineItemsViewProps {
@@ -305,6 +306,7 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
     supplierName?: string;
     quantity: number;
     status: string;
+    poNumber?: string;
   }
   const [orderedComponents, setOrderedComponents] = useState<OrderedCompRecord[] | null>(null);
   const [componentResolutions, setComponentResolutions] = useState<Record<string, CompResolution>>({});
@@ -1014,7 +1016,8 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
             componentNumber: comp.componentNumber,
             supplierName: supplier?.name || 'Unknown Supplier',
             quantity: comp.quantity,
-            status: comp.status
+            status: comp.status,
+            poNumber: comp.poNumber
           });
         }
       });
@@ -2148,7 +2151,7 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
                           <div className="text-[9px] font-bold text-amber-600 uppercase bg-amber-50 px-2 py-0.5 rounded mt-1.5 w-fit border border-amber-100">Awaiting Delivery</div>
                         </div>
                       </div>
-                      <div className="grid grid-cols-2 gap-2">
+                      <div className={canReceiveToStock(rec) ? 'grid grid-cols-2 gap-2' : 'grid grid-cols-1 gap-2'}>
                         <button
                           onClick={() => setComponentResolutions(prev => ({ ...prev, [rec.compId]: 'CANCEL_PO' }))}
                           className={`px-4 py-3 rounded-xl font-black text-[10px] uppercase tracking-widest border-2 transition-all flex items-center justify-center gap-2 ${componentResolutions[rec.compId] === 'CANCEL_PO'
@@ -2158,15 +2161,17 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
                         >
                           <i className="fa-solid fa-ban"></i> Cancel Supplier PO
                         </button>
-                        <button
-                          onClick={() => setComponentResolutions(prev => ({ ...prev, [rec.compId]: 'RECEIVE_TO_STOCK' }))}
-                          className={`px-4 py-3 rounded-xl font-black text-[10px] uppercase tracking-widest border-2 transition-all flex items-center justify-center gap-2 ${componentResolutions[rec.compId] === 'RECEIVE_TO_STOCK'
-                            ? 'bg-emerald-600 text-white border-emerald-600 shadow-lg'
-                            : 'bg-white text-emerald-600 border-emerald-200 hover:border-emerald-400'
-                            }`}
-                        >
-                          <i className="fa-solid fa-boxes-stacked"></i> Receive to Stock
-                        </button>
+                        {canReceiveToStock(rec) && (
+                          <button
+                            onClick={() => setComponentResolutions(prev => ({ ...prev, [rec.compId]: 'RECEIVE_TO_STOCK' }))}
+                            className={`px-4 py-3 rounded-xl font-black text-[10px] uppercase tracking-widest border-2 transition-all flex items-center justify-center gap-2 ${componentResolutions[rec.compId] === 'RECEIVE_TO_STOCK'
+                              ? 'bg-emerald-600 text-white border-emerald-600 shadow-lg'
+                              : 'bg-white text-emerald-600 border-emerald-200 hover:border-emerald-400'
+                              }`}
+                          >
+                            <i className="fa-solid fa-boxes-stacked"></i> Receive to Stock
+                          </button>
+                        )}
                       </div>
                     </div>
                   ))}
