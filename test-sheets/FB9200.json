@@ -1,0 +1,32 @@
+[
+ {
+  "step_number": "1",
+  "description": "[FB9200: Merge would lift a hold: refused] Version: the first release holding t127-g1. Private test copy only, made-up data, Turso / Dropbox / mail off, no outside network. Seed: made-up users (admin, crm, warehouse); default minimum margin 15; primary customer 'A' with minimum 5; secondary 'B' with no own minimum; order o1 of B, standard, not blanket, one line price 110, part cost 100 (held at 15, not held at 5). Fresh data for each step. As admin merge B into A (Customers, merge).",
+  "success_symptom": "Refused (400) naming order o1, English and Arabic text; customers, orders, wallets and ledger unchanged."
+ },
+ {
+  "step_number": "2",
+  "description": "[FB9201: Several secondaries, any order status] Add customer C with held orders o2 (FULFILLED) and o3 (REJECTED); merge B and C into A.",
+  "success_symptom": "Refused, o1, o2 and o3 named; nothing changed."
+ },
+ {
+  "step_number": "3",
+  "description": "[FB9202: Merge into a stock customer] Primary named 'Internal Stock'; merge B into it with the held order.",
+  "success_symptom": "Refused (400) for order o1; nothing changed."
+ },
+ {
+  "step_number": "4",
+  "description": "[FB9203: Margin met or order released: merge goes through] Case 1: line price 130. Case 2: order released by management before the merge. Merge B into A.",
+  "success_symptom": "Both merges succeed; the order is under A with a migration log line; B is gone."
+ },
+ {
+  "step_number": "5",
+  "description": "[FB9204: Hold stays or starts: merge goes through] A's minimum 12 instead of 5. Then, separately, A without a minimum and B with minimum 5. Merge B into A.",
+  "success_symptom": "Merges succeed; in the first case the order is still held for margin."
+ },
+ {
+  "step_number": "6",
+  "description": "[FB9205: Unrelated held orders and roles] Held order belongs to customer C (not merged): merge B into A. Then as warehouse merge B into A with o1 held.",
+  "success_symptom": "First merge succeeds. The warehouse user is refused (403), nothing changed."
+ }
+]

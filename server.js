@@ -9442,6 +9442,23 @@ app.get('/api/v1/procurement/history', (req, res) => {
     res.json(history.slice(0, 50)); // Limit to last 50 records
 });
 
+// The orders whose margin hold this merge would lift: held in the store as it is, not held once the merged records are
+// gone and their orders carry the primary's name. The real rule judges both sides; the store itself is not touched.
+const ordersFreedByMerge = (db, primary, secondaryIds) => {
+    const customers = [...db.customers];
+    const movedNames = [];
+    secondaryIds.forEach(id => {
+        const idx = customers.findIndex(c => c.id === id);
+        if (idx !== -1) movedNames.push(customers.splice(idx, 1)[0].name);
+    });
+    const after = { ...db, customers };
+    // An order the rule cannot read (broken lines) does not count as held, so it does not stop a merge.
+    const isHeld = (store, o) => { try { return mhOrderHeldForMargin(store, o); } catch { return false; } };
+    return (db.orders || []).filter(o => o && isHeld(db, { ...o })
+        && !isHeld(after, { ...o, customerName: movedNames.includes(o.customerName) ? primary.name : o.customerName }));
+};
+
+
 app.post('/api/v1/customers/merge', (req, res) => {
     try {
         const { primaryId, secondaryIds } = req.body;
@@ -9479,6 +9496,17 @@ app.post('/api/v1/customers/merge', (req, res) => {
             }
             }
         }
+
+        // A margin hold ends by a management release or a recovered margin, never by a merge.
+        {
+            const freed = ordersFreedByMerge(db, primary, secondaryIds);
+            const names = freed.map(o => o.id || o.customerReferenceNumber || '?').join(', ');
+            if (freed.length) return res.status(400).json({
+                error: `Refused: merging into '${primary.name}' would lift the margin hold on order ${names}. Management must release the order, or its margin must recover, before this merge.`,
+                errorAr: `مرفوض: الدمج في '${primary.name}' سيرفع حجز هامش الربح عن الطلب ${names}. يجب أن تفرج الإدارة عن الطلب أو أن يتعافى هامشه قبل هذا الدمج.`
+            });
+        }
+
 
         const user = req.headers['x-user'] || 'System';
         const secondaryNames = [];
