@@ -8,6 +8,12 @@ const figure = (v) => attempt(() => { Number(v); return v; }, 0);
 // The first value that can name something: a text that is not blank, or a number.
 const nameOf = (...values) => String(values.find((v) => (typeof v === 'string' && v.trim()) || Number.isFinite(v)) ?? '');
 
+// An id of a stock record or of its component as comparable text; '' when it is missing.
+const sourceId = (v) => (v === undefined || v === null || v === '' ? '' : attempt(() => {
+    const text = String(v);
+    return text === '[object Object]' ? JSON.stringify(v) : text;
+}, '(unreadable)'));
+
 // One part as the rule sees it. `key` is its group: the part id as text, or null for all parts without an id.
 const read = (part) => {
     const c = { ...part, quantity: figure(part.quantity), unitCost: figure(part.unitCost), taxPercent: figure(part.taxPercent), receivedQty: figure(part.receivedQty) };
@@ -26,6 +32,7 @@ const read = (part) => {
         flagOff: c.noRfpNeeded !== undefined && !c.noRfpNeeded,
         fromStock: Boolean(c.allocatedFromStockOrderId),
         noLink: c.allocatedFromStockOrderId === undefined,
+        origin: JSON.stringify([sourceId(c.allocatedFromStockOrderId), sourceId(c.allocatedFromStockCompId)]),
         look: JSON.stringify([c.status, c.poNumber, c.source].map((v) => attempt(() => String(v ?? ''), '(unreadable)')))
     };
 };
@@ -118,7 +125,16 @@ export function owedPartsRefusal(order, nextItems) {
         };
         // Without the link, a sent part took the entry's place only where the id names stock entries alone.
         const judged = sent.filter((s) => s.row && (linked.has(s) || (key !== null && !bought.length)));
-        if (judged.some(refused)) cheaper.push(...live);
+        if (judged.some(refused)) { cheaper.push(...live); continue; }
+        // Without an id the source groups the parts, and each sent part needs a stored part of its own.
+        if (key !== null) continue;
+        for (const origin of new Set(live.map((p) => p.origin))) {
+            const mine = live.filter((p) => p.origin === origin);
+            const rows = sent.filter((p) => p.fromStock && p.row && p.origin === origin);
+            // A stored row that owes nothing may stand for a sent row that owes nothing, never for an owed one.
+            const spare = entries.filter((p) => p.row && !p.owed && p.origin === origin);
+            if (uncovered(rows, [...mine, ...spare], (now, was) => (was.owed || !now.owed) && sameTerms(was, now)).length) cheaper.push(...mine);
+        }
     }
     const concerned = [...lost, ...cheaper];
     return concerned.length ? refusal(order, concerned) : null;

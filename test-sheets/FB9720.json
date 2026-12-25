@@ -1,0 +1,72 @@
+[
+ {
+  "step_number": "1",
+  "description": "[FB9720 section A: each part its own stored part] Two id-less stock parts of one source (100 and 10): send the cheap one twice. Private test copy only, made-up data.",
+  "success_symptom": "Refused; payables unchanged.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "2",
+  "description": "[FB9721 section B: controls] The same two parts saved unchanged. Private test copy only, made-up data.",
+  "success_symptom": "Accepted; payables unchanged.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "3",
+  "description": "[FB9722 section B: controls] The same two parts saved in the other order. Private test copy only, made-up data.",
+  "success_symptom": "Accepted; payables unchanged.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "4",
+  "description": "[FB9723 section A: each part its own stored part] One id-less stock part: send it twice. Private test copy only, made-up data.",
+  "success_symptom": "Refused; payables unchanged.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "5",
+  "description": "[FB9724 section B: controls] Two id-less parts: give one back (remove it). Private test copy only, made-up data.",
+  "success_symptom": "Accepted; one part left.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "6",
+  "description": "[FB9725 section A: each part its own stored part] Two parts of one source with taxes 14 and 5: send the first with tax 5. Private test copy only, made-up data.",
+  "success_symptom": "Refused; payables unchanged.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "7",
+  "description": "[FB9726 section C: two sources] Parts of two stock sources (100 and 10): send the dear one at 10. Private test copy only, made-up data.",
+  "success_symptom": "Refused; payables unchanged.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "8",
+  "description": "[FB9727 section B: controls] Raise the price of an id-less stock part. Private test copy only, made-up data.",
+  "success_symptom": "Accepted; price 120.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "9",
+  "description": "[FB9728 section D: row owing nothing] A cancelled row of the same source beside the part: save unchanged. Private test copy only, made-up data.",
+  "success_symptom": "Accepted; payables unchanged.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "10",
+  "description": "[FB9729 section D: row owing nothing] Lower the owed part to the cancelled row's price. Private test copy only, made-up data.",
+  "success_symptom": "Refused; payables unchanged.",
+  "points": "1",
+  "record": "status"
+ }
+]
