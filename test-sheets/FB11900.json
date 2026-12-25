@@ -1,0 +1,44 @@
+[
+  {
+    "step_number": "1",
+    "description": "[FB11900 section A] One mark is taken off an ordered or received part that has no supplier and no PO number: \"No RFP Needed\" set to false or left out, the outsourcing request mark cleared, the contract number cleared; and a running contract part sent as ORDERED. Whole-order save. Private test copy only, made-up data.",
+    "success_symptom": "Refused (400), the message names the order and the part in English and Arabic; the stored order and the amount owed to suppliers do not change. The running contract is accepted but keeps its stored status, nothing becomes owed.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "2",
+    "description": "[FB11901 section B] The mark is taken off together with another change: a supplier added, the part renamed and its price changed, the part moved to another line; and the mark taken off the second part of the second line. Whole-order save. Private test copy only, made-up data.",
+    "success_symptom": "Refused (400) every time, nothing stored changes; the last one names that second part.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "3",
+    "description": "[FB11902 section C] Honest saves: unchanged (each of the four marks), description changed, one mark off while the contract number stays, a new part added, a part that was already owed, a part not ordered yet. Whole-order save. Private test copy only, made-up data.",
+    "success_symptom": "Accepted (200); the amount owed to suppliers does not change.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "4",
+    "description": "[FB11903 section D] Two marked parts with the same id, or both without an id, and one mark is taken off; then one owed and one marked part without an id sent back in the other order. Whole-order save. Private test copy only, made-up data.",
+    "success_symptom": "The first two are refused (400) and name the right part; the last is accepted.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "5",
+    "description": "[FB11904 section E] An outsourcing line: unchanged, both marks of an ordered part cleared, marks of a running contract cleared; an order still in technical review; fields that cannot be read; a parts value that is no list. Whole-order save. Private test copy only, made-up data.",
+    "success_symptom": "Unchanged is accepted; the ordered part is refused; the running contract keeps its stored status and owes nothing; in review the server puts the mark back; the unreadable ones are refused (400, never a server error) and nothing is stored.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "6",
+    "description": "[FB11905 section F] The same on the line edit: mark off, and unchanged. Line edit. Private test copy only, made-up data.",
+    "success_symptom": "Mark off is refused (400) as before the fix, unchanged is accepted.",
+    "points": "1",
+    "record": "status"
+  }
+]
