@@ -1,4 +1,5 @@
 import { supplierRow, keptDelivered, moneyTerms } from './owedKeepBase.js';
+import { takeCheaperNotes } from './stockLinks.js';
 
 const NOT_OWED = ['CANCELLED', 'NEW', 'PENDING_OFFER', 'RFP_SENT', 'AWARDED'];
 const plainOnly = (v) => (Array.isArray(v) ? v.filter((x) => x !== null && typeof x === 'object' && !Array.isArray(x)) : []);
@@ -19,7 +20,8 @@ const read = (part) => {
     const c = { ...part, quantity: figure(part.quantity), unitCost: figure(part.unitCost), taxPercent: figure(part.taxPercent), receivedQty: figure(part.receivedQty) };
     const terms = moneyTerms(c);
     const status = attempt(() => String(c.status || '').toUpperCase(), 'NEW');
-    const row = supplierRow(c);
+    // An unreadable supplier or number is not a missing one: then the source decides.
+    const row = attempt(() => supplierRow(c), c.source === 'PROCUREMENT' || (c.source === 'CONSUMED' && Boolean(c.poNumber)));
     return {
         ...terms,
         supplier: attempt(() => String(terms.supplier), '(unreadable)'),
@@ -88,6 +90,7 @@ const refusal = (order, parts) => {
 // Called before a write stores `nextItems` on `order`: null, or the refusal when money owed to a supplier would be lost.
 export function owedPartsRefusal(order, nextItems) {
     const cancelled = order?.status === 'REJECTED';
+    const replacedParts = takeCheaperNotes(nextItems); // read on a cancelled order too: that drops the notes
     const counted = (p) => p.owed && (!cancelled || p.kept);
     const sentGroups = groups(partsOf(nextItems));
     const lost = [];
@@ -136,6 +139,8 @@ export function owedPartsRefusal(order, nextItems) {
             if (uncovered(rows, [...mine, ...spare], (now, was) => (was.owed || !now.owed) && sameTerms(was, now)).length) cheaper.push(...mine);
         }
     }
-    const concerned = [...lost, ...cheaper];
+    // C. Without an id, a cheaper part may stand in the place of stock still on order (found by putBackLinks).
+    const replaced = cancelled ? [] : replacedParts.map(read);
+    const concerned = lost.length || cheaper.length ? [...lost, ...cheaper] : replaced;
     return concerned.length ? refusal(order, concerned) : null;
 }

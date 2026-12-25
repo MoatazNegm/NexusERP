@@ -58,8 +58,8 @@ const CASES = {
     'removed, bought twin with its own PO stays': [[E(), E({ poNumber: 'PO-B', unitCost: 100 })].map((c, i) => i ? bare(c) : c), ([, b]) => [b], OK],
     'a new part beside': [[E()], ([e]) => [e, fresh()], OK],
     'a new part in its place': [[E()], () => [fresh()], OK],
-    'a new part with the same name in its place': [[E()], () => [fresh({ description: 'bolt' })], OK],
-    'a new part without status in its place': [[E()], () => { const p = fresh(); delete p.status; return [p]; }, OK],
+    'a new part with the same name in its place': [[E()], () => [fresh({ description: 'bolt' })], REFUSED], // cheaper: refused since t169
+    'a new part without status in its place': [[E()], () => { const p = fresh(); delete p.status; return [p]; }, REFUSED], // cheaper: refused since t169
     'a new part before it, link missing on it': [[E()], ([e]) => [fresh(), bare(e)], OK],
     'not owed (NEW), link missing, cheaper': [[E({ status: 'NEW' })], ([e]) => [bare(e, { unitCost: 10 })], OK],
     'not owed (CANCELLED), link missing, cheaper': [[E({ status: 'CANCELLED' })], ([e]) => [bare(e, { unitCost: 10 })], OK],

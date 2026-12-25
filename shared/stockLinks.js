@@ -1,5 +1,5 @@
 // ERP-IDLESS-STOCK-LINK (t155, money): a stock part without an id keeps its stored stock link on an order save and a line edit.
-import { supplierRow as isBill } from './owedKeepBase.js';
+import { supplierRow as isBill, moneyTerms } from './owedKeepBase.js';
 import { pairLinesAndParts } from './orderPermissions.js';
 const linesFor = (storedLines, sentLines) => pairLinesAndParts(storedLines, sentLines).lineOf;
 
@@ -40,9 +40,10 @@ const textless = (v) => {
 const mark = (v) => (isDeep(v) ? 'o' + JSON.stringify(v) : typeof v + ':' + String(v));
 const marks = (p, fields) => fields.map((f) => (has(p, f) ? mark(p[f]) : undefined));
 
+const isFree = (p) => FREE.includes(text(p.status).toUpperCase());
 const owed = (p) => {
     try {
-        return Boolean(isBill(p)) && !FREE.includes(text(p.status).toUpperCase());
+        return Boolean(isBill(p)) && !isFree(p);
     } catch {
         return false;
     }
@@ -115,12 +116,154 @@ const putBack = (pair) => {
     }
 };
 
+// --- A cheaper part in the place of an owed stock part ---
+// putBackLinks sees which sent part takes the place of which stored one, owedPartsRefusal refuses: the finding is kept here per sent part.
+const takenCheaper = new WeakMap();
+
+// A figure that cannot be turned into a number reads 0.
+const safe = (v) => {
+    try {
+        Number(v);
+        return v;
+    } catch {
+        return 0;
+    }
+};
+const weigh = (line) => describeLine(line).map((d) => {
+    const { unitCost, taxPercent } = moneyTerms({ unitCost: safe(d.p.unitCost), taxPercent: safe(d.p.taxPercent) });
+    const same = JSON.stringify([d.bill, d.lab, d.num, d.terms, [...d.rest].sort((a, b) => (a[0] < b[0] ? -1 : 1))]);
+    return { ...d, unitCost, taxPercent, same, guarded: d.src !== null && owed(d.p) };
+});
+const isCheaper = (s, n) => n.unitCost < s.unitCost || n.taxPercent < s.taxPercent;
+// The two refused cases: the stored part would no longer count as owed, or another part that is still owed replaces a part with a PO number.
+const isLoss = (s, n) => n.src === null && isCheaper(s, n) &&
+    (isOther(s, n) ? s.bill !== '' && !isFree(n.p) : !owed(n.p) || isBlank(n.p.status));
+
+// How surely a sent part stands for a stored one, 0 is the surest: by name, then by PO number, OTHER is another part.
+const OTHER = 6;
+const rankOf = (s, n) => {
+    const billOff = Number(n.bill !== '' && n.bill !== s.bill);
+    if (n.lab === s.lab || (n.num !== '' && n.num === s.num)) return 2 * (Number(n.lab !== s.lab) + Number(n.num !== s.num)) + billOff;
+    return n.bill === '' ? OTHER : 4 + billOff;
+};
+
+// Gives as many of `askers` as possible a holder of their own, the first askers first; the pairs are used up. Returns the askers left over.
+// Exported for its own test only.
+export const settle = (askers, holders, ok) => {
+    const owner = new Map();
+    // Worked out once per asker: the holders it may have, and how many of the first ones are taken (a taken holder never gets free again).
+    const wishes = new Map(askers.map((asker) => [asker, { fit: holders.filter((h) => ok(asker, h)), taken: 0 }]));
+    // Depth first with a list of the steps taken, not by recursion: a chain can be as long as the line has parts.
+    const place = (first, seen) => {
+        const trail = [{ asker: first, at: 0, holder: null }];
+        while (trail.length) {
+            const step = trail[trail.length - 1];
+            const wish = wishes.get(step.asker);
+            while (wish.taken < wish.fit.length && owner.has(wish.fit[wish.taken])) wish.taken += 1;
+            if (wish.taken < wish.fit.length) {
+                step.holder = wish.fit[wish.taken];
+                for (const { asker, holder } of trail) owner.set(holder, asker); // each takes over the holder it asked for
+                return true;
+            }
+            while (step.at < wish.fit.length && seen.has(wish.fit[step.at])) step.at += 1;
+            if (step.at === wish.fit.length) { trail.pop(); continue; }
+            step.holder = wish.fit[step.at];
+            seen.add(step.holder);
+            trail.push({ asker: owner.get(step.holder), at: 0, holder: null });
+        }
+        return false;
+    };
+    // What a search in vain has seen leads to no free holder later either, so the next searches skip it.
+    let vain = new Set();
+    const left = askers.filter((asker) => {
+        const seen = new Set(vain);
+        if (place(asker, seen)) return false;
+        vain = seen;
+        return true;
+    });
+    for (const [holder, asker] of owner) holder.used = asker.used = true;
+    return left;
+};
+
+const unused = (d) => !d.used;
+// Settles the parts of one line that stand for each other at one rank. Returns the pairs [stored, sent] that are a loss.
+const lossesAt = (rank, stored, sent) => {
+    const at = (s, n) => rankOf(s, n) === rank;
+    const guarded = stored.filter((s) => unused(s) && s.guarded).sort((a, b) => b.unitCost - a.unitCost || b.taxPercent - a.taxPercent);
+    const plain = stored.filter((s) => unused(s) && !s.guarded);
+    const open = sent.filter(unused).sort((a, b) => a.unitCost - b.unitCost || a.taxPercent - b.taxPercent);
+    const nearest = (n) => Math.min(...guarded.filter((s) => unused(s) && at(s, n)).map((s) => fieldsApart(s.rest, n.rest)));
+
+    // An edited part that is not protected keeps its own sent part when that one is closer to it.
+    const limit = new Map(open.map((n) => [n, nearest(n)]));
+    pairUp(plain, open, (c, n) => at(c, n) && fieldsApart(c.rest, n.rest) < limit.get(n));
+    // A protected part that is there without being cheaper has its own sent part; the others are added parts.
+    if (rank < OTHER) settle(guarded, open.filter(unused), (s, n) => at(s, n) && !isCheaper(s, n));
+
+    const gone = guarded.filter(unused);
+    const victim = (n) => gone.find((s) => at(s, n) && isLoss(s, n));
+    const suspects = open.filter((n) => unused(n) && victim(n));
+    const reach = new Map(suspects.map((n) => [n, nearest(n)]));
+    // A suspect is cleared by a missing part it is no loss for, or by one that is not protected and as close. One that owes nothing never
+    // stands for a sent part that owes.
+    const left = settle(suspects, [...gone, ...plain.filter(unused)], (n, s) => at(s, n) && (s.guarded ? !isLoss(s, n)
+        : fieldsApart(s.rest, n.rest) === reach.get(n) && (!isFree(s.p) || isFree(n.p))));
+    const losses = left.map((n) => [victim(n), n]);
+    if (rank < OTHER) {
+        for (const n of open) if (gone.some((s) => unused(s) && at(s, n))) n.used = true; // it stands for that part, not for one of a later rank
+        pairUp(plain, open, at);
+    }
+    return losses;
+};
+
+const lossesOf = (sentLines, lineOf) => {
+    const sentParts = new Map(sentLines.map((line) => [line, weigh(line)]));
+    const lines = [...lineOf].map(([sentLine, storedLine]) => ({ stored: weigh(storedLine), sent: sentParts.get(sentLine) ?? [] }));
+    if (!lines.some((line) => line.stored.some((s) => s.guarded))) return [];
+    // First the parts sent as they are, with or without their link, then the edited ones that carry it.
+    const sameSource = (s, n) => s.src !== null && s.src === n.src;
+    const asItIs = (s, n) => n.src === null && n.same === s.same;
+    for (const { stored, sent } of lines) {
+        pairUp(stored, sent, (s, n) => n.src === s.src && n.same === s.same);
+        pairUp(stored, sent, asItIs);
+        pairUp(stored, sent, sameSource);
+    }
+    // A part moved to another line is still there.
+    const moved = [...sentParts.values()].flat();
+    pairUp(lines.flatMap((line) => line.stored.filter((s) => s.guarded)), moved, (s, n) => sameSource(s, n) || asItIs(s, n));
+
+    return lines.flatMap(({ stored, sent }) => {
+        const known = new Set(stored.map((s) => s.src));
+        const open = sent.filter((n) => n.src === null || !known.has(n.src));
+        const losses = [];
+        for (let rank = 0; rank <= OTHER; rank += 1) {
+            if (stored.some((s) => unused(s) && s.guarded) && open.some(unused)) losses.push(...lossesAt(rank, stored, open));
+        }
+        return losses;
+    });
+};
+
+// The stored parts whose place a cheaper part takes in sentLines, as the last putBackLinks on these parts found them.
+// Each finding is given once: reading it drops it, so that it never counts for a later request with the same part objects.
+export const takeCheaperNotes = (sentLines) =>
+    list(sentLines).flatMap((line) => (isObj(line) ? list(line.components) : [])).flatMap((p) => {
+        const was = takenCheaper.get(p);
+        takenCheaper.delete(p);
+        return was ?? [];
+    });
+
 // Lines whose id has no text form keep their place but are not shown to linesFor, which needs the text.
 const readable = (lines) => list(lines).map((l) => (isObj(l) && !textless(l.id) ? l : null));
 
 // Gives the sent parts without an id their stored link back. Changes sentLines in place, never storedLines.
+// Also notes the cheaper parts that take the place of an owed stock part, for owedPartsRefusal.
 export function putBackLinks(storedLines, sentLines) {
-    linesFor(readable(storedLines), readable(sentLines)).forEach((storedLine, sentLine) => {
+    const lineOf = linesFor(readable(storedLines), readable(sentLines));
+    const sentObjects = list(sentLines).filter(isObj);
+    sentObjects.forEach((line) => list(line.components).forEach((p) => takenCheaper.delete(p)));
+    lossesOf(sentObjects, lineOf).forEach(([s, n]) => takenCheaper.set(n.p, s.p));
+
+    lineOf.forEach((storedLine, sentLine) => {
         const stored = describeLine(storedLine);
         if (!stored.some((s) => s.src !== null && owed(s.p))) return;
         const sent = describeLine(sentLine);

@@ -22,8 +22,8 @@
   },
   {
     "step_number": "4",
-    "description": "[FB10363 section D] Honest changes: unchanged save, parts in another order, one of two parts removed, both removed, a new part beside or in place of a stored one. Stock parts without an id that are owed (ORDERED or RECEIVED). Order save and line edit. Private test copy only, made-up data.",
-    "success_symptom": "Accepted; kept parts keep their link and a new part gets none.",
+    "description": "[FB10363 section D] Honest changes: unchanged save, parts in another order, one of two parts removed, both removed, a new part beside a stored one, a NEW part of another name in place of a stored one. A cheaper new part of the same name, or one without a status, in place of a stored one (t169). Stock parts without an id that are owed (ORDERED or RECEIVED). Order save and line edit. Private test copy only, made-up data.",
+    "success_symptom": "Accepted, kept parts keep their link and a new part gets none; the two cheaper replacements are refused (400) since t169.",
     "points": "1",
     "record": "status"
   },

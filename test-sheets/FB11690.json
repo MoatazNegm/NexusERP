@@ -1,0 +1,37 @@
+[
+  {
+    "step_number": "1",
+    "description": "[FB11690 section A] A stock part that is owed is sent without its stock link and cheaper (lower price or lower tax), and changed so that it would no longer count as owed: source OUTSOURCING, WAREHOUSE or missing, status CANCELLED, NEW or missing, also without the PO number, with another supplier, or when it was already received. Stock parts without an id that are owed (ORDERED or RECEIVED) unless said otherwise. Order save, line edit and order save with an ordinary source order. Private test copy only, made-up data.",
+    "success_symptom": "Refused (400) every time; the amount owed to suppliers and the stored part are unchanged.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "2",
+    "description": "[FB11691 section B] Another, cheaper part without a PO number is sent in place of a stock part with a PO number: status ORDERED, RECEIVED or missing, source PROCUREMENT or OUTSOURCING; then the same with status NEW, and in place of a stored part that has no PO number. Stock parts without an id that are owed (ORDERED or RECEIVED) unless said otherwise. Order save, line edit and order save with an ordinary source order. Private test copy only, made-up data.",
+    "success_symptom": "Refused (400) with nothing stored changed; with status NEW, and for a stored part without a PO number, accepted.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "3",
+    "description": "[FB11692 section C] The link is left out and the part is not cheaper: same price, higher price; sent as OUTSOURCING at the same price or as CANCELLED at a higher price. Stock parts without an id that are owed (ORDERED or RECEIVED) unless said otherwise. Order save, line edit and order save with an ordinary source order. Private test copy only, made-up data.",
+    "success_symptom": "The same and the higher price are accepted and keep the link; the other two answer as before the fix (accepted).",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "4",
+    "description": "[FB11693 section D] Honest saves: unchanged, also beside a cheaper cancelled twin and with the parts in another order; the dear part or the only part removed; a cheaper new part added beside the kept one; a part that owes nothing (NEW) made cheaper. Stock parts without an id that are owed (ORDERED or RECEIVED) unless said otherwise. Order save, line edit and order save with an ordinary source order. Private test copy only, made-up data.",
+    "success_symptom": "Accepted every time.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "5",
+    "description": "[FB11694 section E] Several parts: the dear one is replaced by a cheaper OUTSOURCING part beside a cheaper stock part, beside a bought part, and beside a cheaper cancelled twin; the same on a part with an id (compare only). Stock parts without an id that are owed (ORDERED or RECEIVED) unless said otherwise. Order save, line edit and order save with an ordinary source order. Private test copy only, made-up data.",
+    "success_symptom": "Refused (400), nothing stored changes; the part with an id answers as before the fix.",
+    "points": "1",
+    "record": "status"
+  }
+]
