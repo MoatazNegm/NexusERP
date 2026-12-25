@@ -1,0 +1,58 @@
+[
+ {
+  "step_number": "1",
+  "description": "[FB9000 revert then tick] Private test copy only, made-up data, Turso / Dropbox / mail off, no outside network. Seed: admin user with an API key; supplier s1 'Sup One' (s2 'Sup Two'); each case is its own order in WAITING_SUPPLIERS (technical study ended) with one line (quantity 2, price 1000) and one part (quantity 2, unit cost 100, tax 14 percent, supplier s1, an award id). 'Owed' = the payable of s1 from GET /api/v1/ap. Saves are dispatch action update-component. 'Revert' sends {status PENDING_OFFER, unitCost 0}; 'Reset' sends {status PENDING_OFFER, rfpSupplierIds []}; 'Tick' sends {noRfpNeeded true, status RUNNING_OUTSOURCING_CONTRACT}; 'Untick' sends {noRfpNeeded false, status PENDING_OFFER}. Runner: bash scripts/fb9000/run.sh <tree>. Outsourcing line, AWARDED part: Revert, then Tick, then set unit cost 50.",
+  "success_symptom": "All 200; after the revert the part has no supplier and no award id; owed does not change at any of the three saves.",
+  "points": "1",
+  "record": "status, supplier, owed"
+ },
+ {
+  "step_number": "2",
+  "description": "[FB9001 reset of a sent RFP] Outsourcing line, RFP_SENT part: Reset, then Tick, then set unit cost 50.",
+  "success_symptom": "All 200; no supplier and no award id from the reset on. The amount that was counted for the sent RFP part is not owed to s1 afterwards (on the old version it stayed 228, then 114).",
+  "points": "1",
+  "record": "status, supplier, owed"
+ },
+ {
+  "step_number": "3",
+  "description": "[FB9002 untick of an owed part] Outsourcing part ticked and RUNNING_OUTSOURCING_CONTRACT (owed): Untick, then Tick again.",
+  "success_symptom": "Untick answers 400; the tick answers 200; supplier, award id and owed unchanged.",
+  "points": "1",
+  "record": "status, supplier, owed"
+ },
+ {
+  "step_number": "4",
+  "description": "[FB9003 revert of an owed part] The same owed part: Revert, then Reset.",
+  "success_symptom": "Both 400; supplier, award id and owed unchanged.",
+  "points": "1",
+  "record": "status, supplier, owed"
+ },
+ {
+  "step_number": "5",
+  "description": "[FB9004 old pending record] Part already PENDING_OFFER that still carries s1: Tick.",
+  "success_symptom": "200; the box never drops the supplier: s1 stays and 228 becomes owed (as before).",
+  "points": "1",
+  "record": "status, supplier, owed"
+ },
+ {
+  "step_number": "6",
+  "description": "[FB9005 trading line] Trading line, AWARDED part: Revert, Tick, unit cost 50.",
+  "success_symptom": "All 200; no supplier, no award id; owed unchanged.",
+  "points": "1",
+  "record": "status, supplier, owed"
+ },
+ {
+  "step_number": "7",
+  "description": "[FB9006 put back naming another supplier] AWARDED part: Revert that also sends supplier s2 'Sup Two'.",
+  "success_symptom": "200; the part carries s2 (the new supplier is not removed); owed unchanged.",
+  "points": "1",
+  "record": "status, supplier, owed"
+ },
+ {
+  "step_number": "8",
+  "description": "[FB9007 neighbouring saves keep the supplier] (a) AWARDED part: change only the description. (b) AWARDED part with received quantity 1: Revert.",
+  "success_symptom": "Both 200; supplier and award id stay; owed unchanged.",
+  "points": "1",
+  "record": "status, supplier, owed"
+ }
+]
