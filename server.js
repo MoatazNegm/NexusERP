@@ -107,6 +107,7 @@ import { noPoAmendRefusal } from './shared/noPoAmendKeep.js';
 import { sourceGoneRefusal } from './shared/deadStock.js';
 import { owedRouteRefusal } from './shared/owedRouteKeep.js';
 import { noPoRevertRefusal } from './shared/noPoRevertKeep.js';
+import { deliveredUnits, settleReceipt } from './shared/deliveredUnits.js';
 import { owedPartsRefusal } from './shared/owedKeep.js';
 import { isInternalStockOrder, isInternalStockMoneyOrder, isRenamedStockOrder, orderPaymentsLE, isRealizedSale, ownLinesAreSales, paymentLE, blanketRootOf, callOffsOfBlanket, trimRef, resolveBlanketLink, blanketLinkRefusal, blanketLinkMap, isRejectedStatus, sameCustomerName } from './shared/orderMoney.js';
 import { receiveLot, supplierRef, syncLots, takeLots, lotQuantity, supplierRefusal } from './shared/supplierStock.js'; // t100: stock per supplier (lots of a stock record)
@@ -5917,6 +5918,7 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
                                     // 'Manufactured', so its later receipt no longer went to free stock (made-up ORD-H1: latch ORDERED_FOR_STOCK -> Manufactured).
                                     else if (comp.forStock || ['ORDERED_FOR_STOCK', 'STOCKED'].includes(String(comp.status || '').toUpperCase())) { /* kept */ }
                                     else if (comp.status !== 'Manufactured') {
+                                        settleReceipt(comp, 'Manufactured'); // the units a mark-only receipt stands for stay on record
                                         comp.status = 'Manufactured';
                                         comp.statusUpdatedAt = new Date().toISOString();
                                     }
@@ -6012,6 +6014,7 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
                     // (no AP, no supplier ledger, no input VAT, no report cost); the stock auto-consume below is unchanged
                     if (keepsStatusAtCompletion(comp)) leftUnmanufactured.push(comp);
                     else if (comp.status !== 'Manufactured') {
+                        settleReceipt(comp, 'Manufactured'); // the units a mark-only receipt stands for stay on record
                         comp.status = 'Manufactured';
                         comp.statusUpdatedAt = new Date().toISOString();
                     }
@@ -13779,7 +13782,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
         const originalQty = comp.quantity || 0;
         const orderCancelled = Boolean(opts.orderCancelled);
         // delivered on this PO = still held for the order (receivedQty) + already released to free stock by an order cancel (releasedToStockQty, v1.0001217)
-        const receivedQty = (opts.receivedQty !== undefined && opts.receivedQty !== null) ? (Number(opts.receivedQty) || 0) : ((Number(comp.receivedQty) || 0) + (Number(comp.releasedToStockQty) || 0));
+        const receivedQty = (opts.receivedQty !== undefined && opts.receivedQty !== null) ? (Number(opts.receivedQty) || 0) : deliveredUnits(comp);
         const compPaidAmount = getComponentAllocatedPaidAmount(comp);
         const taxRate = comp.taxPercent !== undefined ? comp.taxPercent : 14;
         const grossUnitCost = (comp.unitCost || 0) * (1 + (taxRate / 100));
@@ -13839,7 +13842,9 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 comp.lastAction = 'KEPT_ON_ORDER_CANCEL';
                 comp.lastActionComment = cancelReason;
             } else if (receivedQty >= newPoQty) {
-                comp.status = isStockOrder(order) ? 'STOCKED' : (item.productionType === 'TRADING' ? 'Manufactured' : 'RESERVED');
+                const nextStatus = isStockOrder(order) ? 'STOCKED' : (item.productionType === 'TRADING' ? 'Manufactured' : 'RESERVED');
+                settleReceipt(comp, nextStatus);
+                comp.status = nextStatus;
             } else {
                 comp.status = 'ORDERED';
             }
@@ -15525,7 +15530,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
 
                 // Check Case 1 vs Case 2: if any component has received items or payments
                 const hasReceivedOrPaid = targets.some(({ comp }) => {
-                    const rec = (Number(comp.receivedQty) || 0) + (Number(comp.releasedToStockQty) || 0);
+                    const rec = deliveredUnits(comp);
                     const paid = getComponentAllocatedPaidAmount(comp);
                     return rec > 0 || paid > 0.01;
                 });

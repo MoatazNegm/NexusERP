@@ -1,6 +1,7 @@
 // What shared/noNumberAmendKeep.js reads from the money rules (shared/arap.js computePayables) and the amendment itself.
 import { isOwnSupplierPoRowAP, figAP, compTaxPctAP, apPoQtyAP, apOwnRowIndexAP } from './arap.js';
 import { partStatusAP } from './allocHeld.js';
+import { deliveredUnits } from './deliveredUnits.js';
 export const supplierOwed = (order, part) => {
     if (!part || typeof part !== 'object' || !isOwnSupplierPoRowAP(part)) return 0;
     const idx = apOwnRowIndexAP([order]);
@@ -9,7 +10,7 @@ export const supplierOwed = (order, part) => {
 };
 // The same figures server.js executeComponentPoCancelOrExtension uses; paidOf = its getComponentAllocatedPaidAmount.
 export const amendFacts = (paidOf) => {
-    const delivered = (c) => (Number(c.receivedQty) || 0) + (Number(c.releasedToStockQty) || 0);
+    const delivered = (c) => deliveredUnits(c);
     const deliveredOrPaid = (c) => delivered(c) > 0 || paidOf(c) > 0.01;
     const unitsKept = (c) => {
         if (!deliveredOrPaid(c)) return 0;

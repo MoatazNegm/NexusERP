@@ -1,5 +1,6 @@
 // t115: the units a delivered trading line takes from the stock rows of its parts, and what the rows did not have.
 // Takes the units of one sent item from the stock rows of its components. No row goes below zero and no unit held for something else is taken.
+import { settleReceipt } from './deliveredUnits.js';
 export function takeStockForLine(job, tools) {
     const { order, item, rows, before, sent, takenReserved } = job;
     const L = tools.effectiveQty(item);
@@ -9,6 +10,8 @@ export function takeStockForLine(job, tools) {
         .filter(p => p != null && typeof p === 'object' && !Array.isArray(p) && String(p.status || '').toUpperCase() !== 'CANCELLED');
     const belongs = (p) => p.status !== 'CANCELLED' &&
         (p.source === 'STOCK' || !(p.forStock || p.status === 'ORDERED_FOR_STOCK' || p.status === 'STOCKED'));
+    // a bought part delivered by its mark only (older data) hands its units over too, so its reservation ends here
+    all.forEach(p => { if (belongs(p) && p.source === 'PROCUREMENT' && p.inventoryItemId && !p.viaWarehouse) settleReceipt(p); });
     const unmarked = (p) => belongs(p) && p.source !== 'STOCK' && p.source !== 'CONSUMED' && !p.viaWarehouse && num(p.receivedQty) > 0;
     const holdsStock = (p) => !!p.inventoryItemId && (p.source === 'STOCK' || !!p.viaWarehouse || unmarked(p));
     const unitsLeft = (p) => {

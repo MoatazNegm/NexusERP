@@ -1,4 +1,5 @@
 import { supplierOwed } from './noPoRevertBase.js';
+import { deliveredUnits } from './deliveredUnits.js';
 
 // Non-blank text, or a finite number other than 0 as text; anything else is ''.
 const textOf = (v) => {
@@ -15,7 +16,7 @@ export const noPoRevertRefusal = (order, part, paid) => {
         if (!(supplierOwed(order, part) > 0) || textOf(part.poNumber)) return null;
 
         const name = textOf(part.description) || textOf(part.id);
-        const started = amountOf(paid) > 0.01 || amountOf(part.receivedQty) + amountOf(part.releasedToStockQty) > 0;
+        const started = amountOf(paid) > 0.01 || deliveredUnits(part) > 0;
         const advice = started
             ? 'Money was already paid or units already delivered on it, and nothing was changed.'
             : 'If the agreement is really to be cancelled, use the cancel-component-po action ("Cancel PO") on this part.';
