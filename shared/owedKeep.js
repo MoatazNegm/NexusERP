@@ -24,7 +24,9 @@ const read = (part) => {
         kept: attempt(() => keptDelivered(c), false),
         noStatus: !c.status,
         flagOff: c.noRfpNeeded !== undefined && !c.noRfpNeeded,
-        fromStock: Boolean(c.allocatedFromStockOrderId)
+        fromStock: Boolean(c.allocatedFromStockOrderId),
+        noLink: c.allocatedFromStockOrderId === undefined,
+        look: JSON.stringify([c.status, c.poNumber, c.source].map((v) => attempt(() => String(v ?? ''), '(unreadable)')))
     };
 };
 const partsOf = (items) => plainOnly(items).flatMap((line) => plainOnly(line.components)).map(read);
@@ -80,26 +82,44 @@ const refusal = (order, parts) => {
 export function owedPartsRefusal(order, nextItems) {
     const cancelled = order?.status === 'REJECTED';
     const counted = (p) => p.owed && (!cancelled || p.kept);
-    const stored = partsOf(order?.items).filter(counted);
-    const sent = partsOf(nextItems);
-    const sentGroups = groups(sent);
-    const concerned = [];
+    const sentGroups = groups(partsOf(nextItems));
+    const lost = [];
+    const cheaper = [];
 
-    // A. Every bought part needs a sent part of its own that still owes it.
-    for (const [key, parts] of groups(stored.filter((p) => cancelled || !p.fromStock))) {
-        const statusless = parts.some((p) => p.noStatus); // else a sent part without a status is stored as NEW
-        const able = (sentGroups.get(key) || []).filter((p) => counted(p) && (!p.noStatus || statusless));
+    for (const [key, stored] of groups(partsOf(order?.items))) {
+        const sent = sentGroups.get(key) || [];
+        const bought = stored.filter((p) => !p.fromStock);
+        const entries = stored.filter((p) => p.fromStock);
+        const looksLike = (parts, s) => parts.some((p) => p.look === s.look);
+        // Sent parts that carry the stock link, or are a stock entry sent without it (the server puts it back).
+        const linked = new Set(sent.filter((s) => s.fromStock ||
+            (key !== null && s.noLink && looksLike(entries, s) && !looksLike(bought, s))));
+
+        // A. Every part to protect needs a sent part of its own that still owes it.
+        const owing = (cancelled ? stored : bought).filter(counted);
+        const statusless = owing.some((p) => p.noStatus); // else a sent part without a status is stored as NEW
+        const owes = (s) => counted(s) && (!s.noStatus || statusless);
         const covers = cancelled ? sameDebt : keepsSupplier;
         // Without a status, switching the flag off makes the server store the part as NEW: nothing owed.
-        const fits = (was, s) => (was.flagOff || !(s.noStatus && s.flagOff)) && covers(was, s);
-        concerned.push(...uncovered(parts, able, fits));
+        // Next to a stored stock entry, a sent part with the stock link is that entry, never the bought part.
+        const fits = (was, s) => (was.flagOff || !(s.noStatus && s.flagOff)) &&
+            (was.fromStock || !entries.length || !linked.has(s)) && covers(was, s);
+        lost.push(...uncovered(owing, sent.filter(owes), fits));
+
+        // B. Stock still on order may be given back, wholly or in part, but not made cheaper or moved.
+        const live = entries.filter(counted);
+        if (cancelled || !live.length) continue;
+        const idle = entries.filter((p) => !counted(p)); // each excuses one sent part that is its exact echo
+        const refused = (s) => {
+            if (live.some((was) => sameTerms(was, s))) return false;
+            const echo = owes(s) ? -1 : idle.findIndex((was) => sameDebt(was, s) && sameDebt(s, was));
+            if (echo >= 0) idle.splice(echo, 1);
+            return echo < 0;
+        };
+        // Without the link, a sent part took the entry's place only where the id names stock entries alone.
+        const judged = sent.filter((s) => s.row && (linked.has(s) || (key !== null && !bought.length)));
+        if (judged.some(refused)) cheaper.push(...live);
     }
-    // B. Stock still on order may be given back, wholly or in part, but not made cheaper or moved.
-    if (!cancelled) {
-        for (const [key, entries] of groups(stored.filter((p) => p.fromStock && p.key !== null))) {
-            const rows = (sentGroups.get(key) || []).filter((p) => p.row);
-            if (rows.some((p) => !entries.some((was) => sameTerms(was, p)))) concerned.push(...entries);
-        }
-    }
+    const concerned = [...lost, ...cheaper];
     return concerned.length ? refusal(order, concerned) : null;
 }
