@@ -1,0 +1,37 @@
+[
+  {
+    "step_number": "1",
+    "description": "[FB11830 section A] The empty line of the shared id is dropped, or the owed part is sent on the other line of that id, with its stock link left out (or an unknown source part) and a lower price or tax; also three lines of one id, and the parts of two lines swapped. Order save of older data in which several lines of one order hold the same line id; stock parts owed to a supplier. Private test copy only, made-up data.",
+    "success_symptom": "Refused (400); the amount owed to suppliers and the stored parts are unchanged.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "2",
+    "description": "[FB11831 section B] The same moves with the same or a higher price, or with nothing changed on the part. Order save of older data in which several lines of one order hold the same line id; stock parts owed to a supplier. Private test copy only, made-up data.",
+    "success_symptom": "Accepted; the part keeps its status, supplier and stock link, and a second save that lowers its price is refused.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "3",
+    "description": "[FB11832 section C] Honest saves: unchanged, the lines in the other order (also with the links left out), the line with the cheap part dropped. Order save of older data in which several lines of one order hold the same line id; stock parts owed to a supplier. Private test copy only, made-up data.",
+    "success_symptom": "Accepted; every part keeps its own status and link, and what is owed does not change.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "4",
+    "description": "[FB11833 section D] A new part (also one sent as ordered) on the empty line beside the owed one; a part with an id on such lines, cheaper without its link, and unchanged with the lines in the other order. Order save of older data in which several lines of one order hold the same line id; stock parts owed to a supplier. Private test copy only, made-up data.",
+    "success_symptom": "The new part is stored as NEW with no link; the cheaper part is refused; the unchanged one is accepted.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "5",
+    "description": "[FB11834 section E] Control: lines with their own ids. Unchanged; link left out with a lower and with the same price. Order save of older data in which several lines of one order hold the same line id; stock parts owed to a supplier. Private test copy only, made-up data.",
+    "success_symptom": "As before: accepted, refused, accepted with the link kept.",
+    "points": "1",
+    "record": "status"
+  }
+]

@@ -326,13 +326,24 @@ export const idlessIssuedPoPairs = (storedOrder, newItems, orders) => {
 // stored value, a new part or a copy gets none, add-component / update-component / the line edit drop a sent one.
 export const EXEMPT_FLAG_FIELDS = ['allocatedQty', 'isExtension', 'forStock', 'originalQuantity', 'splitFromExtensionPo', 'poReleasedQty', 'keptNoPo']; // keptNoPo (t149): written by the order cancel only
 const ownPF = (o, f) => Object.prototype.hasOwnProperty.call(o, f);
+// t171: when several stored lines hold one line id, step (2) looks inside all the lines of that id together.
 // The pairing of the sent lines / parts to the stored ones described above; skip: the fields the score leaves out. Returns
 // { sentLines, lineOf: Map(sent line -> stored line), partOf: Map(sent part -> stored part), entries }.
 const pairSentToStored = (storedItems, newItems, skip) => {
     const sItems = Array.isArray(storedItems) ? storedItems : [];
     const own = ownPF;
-    const lineKey = (it) => (it.id !== undefined && it.id !== null && it.id !== '') ? String(it.id) : null;
-    const sameJ = (a, b) => a === b || (a !== null && b !== null && typeof a === 'object' && typeof b === 'object' && JSON.stringify(a) === JSON.stringify(b));
+    // an id without a text form goes by its JSON
+    const idText = (key, it) => {
+        try { return key(it); } catch { /* no text form */ }
+        try { return '\u0000' + JSON.stringify(it.id); } catch { return '\u0000'; }
+    };
+    const lineKey = (it) => idText((l) => (l.id !== undefined && l.id !== null && l.id !== '') ? String(l.id) : null, it);
+    const partKey = (c) => idText(partIdKey, c);
+    const sameJ = (a, b) => {
+        if (a === b) return true;
+        if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') return false;
+        try { return JSON.stringify(a) === JSON.stringify(b); } catch { return false; }
+    };
     // how many stored fields (other than the five and the parts) the sent entry repeats
     const score = (s, x) => Object.keys(s).reduce((n, f) => n + ((f !== 'components' && !skip.includes(f) && own(x, f) && sameJ(s[f], x[f])) ? 1 : 0), 0);
     const entries = (arr) => (Array.isArray(arr) ? arr : []).map((x, i) => ({ x, i })).filter(e => isObjPart(e.x));
@@ -342,12 +353,18 @@ const pairSentToStored = (storedItems, newItems, skip) => {
     // entry (older data ORD-N4 holding line id iu twice, the first line deleted: the remaining line, with 2 made units, was paired to the
     // deleted one, so the line delete was refused and an order save dropping the first line gave the other one its counts). With one
     // stored entry per id (every normal order) the pairs are exactly as before.
+    // Entries that name their line (parts of several lines put together): between equally good pairs an exact copy goes first, then
+    // the pair whose two lines are paired, and only then the place. Two such entries are two stored parts, whatever they hold.
+    const isCopy = (s, x) => Object.keys(s).length === Object.keys(x).length && Object.keys(s).every(f => own(x, f) && sameJ(s[f], x[f]));
+    const near = (se, xe) => se.line ? (isCopy(se.x, xe.x) ? 4 : 0) + (lineOf.get(xe.line) === se.line ? 2 : 0) : 0;
     const pickAll = (sList, candsOf, used, onPair) => {
         const all = [];
-        sList.forEach(({ x: s, i: si }, so) => candsOf(s).forEach(({ x, i }) => { if (!used.has(x)) all.push({ s, x, v: score(s, x) * 2 + (i === si ? 1 : 0), so, xi: i }); }));
+        sList.forEach((se, so) => candsOf(se.x).forEach((xe) => {
+            if (!used.has(xe.x)) all.push({ s: se.x, slot: se.line ? se : se.x, x: xe.x, v: score(se.x, xe.x) * 8 + near(se, xe) + (xe.i === se.i ? 1 : 0), so, xi: xe.i });
+        }));
         all.sort((a, b) => (b.v - a.v) || (a.so - b.so) || (a.xi - b.xi));
         const done = new Set();
-        all.forEach(p => { if (done.has(p.s) || used.has(p.x)) return; done.add(p.s); used.add(p.x); onPair(p.x, p.s); });
+        all.forEach(p => { if (done.has(p.slot) || used.has(p.x)) return; done.add(p.slot); used.add(p.x); onPair(p.x, p.s); });
     };
     const sentLines = entries(newItems);
     const lineOf = new Map(), pairedLines = new Set(), usedSentLines = new Set();
@@ -359,13 +376,22 @@ const pairSentToStored = (storedItems, newItems, skip) => {
     });
     const partOf = new Map(), usedSentParts = new Set(), pairedParts = new Set();
     const pair = (x, sp) => { usedSentParts.add(x); pairedParts.add(sp); partOf.set(x, sp); };
+    const pairParts = (stored, cands) =>
+        pickAll(stored, (sp) => { const k = partKey(sp); return cands.filter(e => (k ? partKey(e.x) === k : !partKey(e.x))); }, usedSentParts, pair);
+    const linesOfKey = (lines, key) => lines.filter(e => lineKey(e.x) === key);
+    const partsOfLines = (lines) => lines.flatMap(({ x: line }) => entries(line.components).map(e => ({ ...e, line })));
+    const sharedDone = new Set();
     lineOf.forEach((sl, xl) => {
-        const cands = entries(xl.components);
-        pickAll(entries(sl.components), (sp) => { const k = partIdKey(sp); return cands.filter(e => (k ? partIdKey(e.x) === k : !partIdKey(e.x))); }, usedSentParts, pair);
+        const key = lineKey(sl);
+        if (sharedDone.has(key)) return;
+        const twins = key === null ? [] : linesOfKey(entries(sItems), key);
+        if (twins.length < 2) { pairParts(entries(sl.components), entries(xl.components)); return; }
+        sharedDone.add(key);
+        pairParts(partsOfLines(twins), partsOfLines(linesOfKey(sentLines, key)));
     });
     const allSent = sentLines.flatMap(e => entries(e.x.components));
-    const leftStored = sItems.flatMap(sl => entries(isObjPart(sl) ? sl.components : null)).filter(({ x: sp }) => partIdKey(sp) && !pairedParts.has(sp)).map(({ x }) => ({ x, i: -1 }));
-    pickAll(leftStored, (sp) => allSent.filter(e => partIdKey(e.x) === partIdKey(sp)), usedSentParts, pair);
+    const leftStored = sItems.flatMap(sl => entries(isObjPart(sl) ? sl.components : null)).filter(({ x: sp }) => partKey(sp) && !pairedParts.has(sp)).map(({ x }) => ({ x, i: -1 }));
+    pickAll(leftStored, (sp) => allSent.filter(e => partKey(e.x) === partKey(sp)), usedSentParts, pair);
     return { sentLines, lineOf, partOf, entries };
 };
 export const exemptFlagsKeepStored = (storedItems, newItems) => {

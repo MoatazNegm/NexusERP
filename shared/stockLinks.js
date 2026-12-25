@@ -17,13 +17,21 @@ const isLoose = (p) => isObj(p) && !hasId(p);
 const isBlank = (v) => v === undefined || v === null || v === '';
 const linked = (p) => Boolean(p.allocatedFromStockOrderId);
 
+const json = (v) => {
+    try {
+        return JSON.stringify(v);
+    } catch {
+        return 'no JSON';
+    }
+};
+
 // Any JSON value as text; missing and null are blank, a value without a text form goes by its JSON.
 const text = (v) => {
     if (v === undefined || v === null) return '';
     try {
         return String(v);
     } catch {
-        return '\u0000' + JSON.stringify(v);
+        return '\u0000' + json(v);
     }
 };
 const tidy = (v) => text(v).trim().toLowerCase();
@@ -37,7 +45,7 @@ const textless = (v) => {
 };
 
 // Two field values are the same when their marks are; a missing field has no mark.
-const mark = (v) => (isDeep(v) ? 'o' + JSON.stringify(v) : typeof v + ':' + String(v));
+const mark = (v) => (isDeep(v) ? 'o' + json(v) : typeof v + ':' + String(v));
 const marks = (p, fields) => fields.map((f) => (has(p, f) ? mark(p[f]) : undefined));
 
 const isFree = (p) => FREE.includes(text(p.status).toUpperCase());
@@ -49,10 +57,13 @@ const owed = (p) => {
     }
 };
 
-// What pairing needs to know about one part without an id.
-const describe = (p, at) => ({
+// What pairing needs to know about one part without an id: line and at are its line and its place there, order is its place among
+// all the parts it is paired with.
+const describe = (p, at, line) => ({
     p,
     at,
+    line,
+    order: 0,
     used: false,
     bill: tidy(p.poNumber),
     lab: tidy(p.description),
@@ -62,7 +73,11 @@ const describe = (p, at) => ({
     link: marks(p, LINK),
     terms: marks(p, TERMS),
 });
-const describeLine = (line) => list(line.components).flatMap((p, at) => (isLoose(p) ? [describe(p, at)] : []));
+const describeLines = (lines) => {
+    const all = lines.flatMap((line) => list(line.components).flatMap((p, at) => (isLoose(p) ? [describe(p, at, line)] : [])));
+    all.forEach((d, order) => { d.order = lines.length === 1 ? d.at : order; });
+    return all;
+};
 
 const apart = (a, b) => a.reduce((count, value, i) => count + (value !== b[i]), 0);
 const fieldsApart = (a, b) => {
@@ -71,16 +86,17 @@ const fieldsApart = (a, b) => {
     for (const f of b.keys()) count += !a.has(f);
     return count;
 };
-// Lower is closer; the first difference decides.
-const closeness = (s, n) => [
+// Lower is closer; the first difference decides. Between equals a part stays with the line its own line is paired with.
+const closeness = (s, n, lineOf) => [
     Number(s.bill !== n.bill),
     Number(s.lab !== n.lab) + Number(s.num !== n.num),
     fieldsApart(s.rest, n.rest),
     apart(s.link, n.link),
     apart(s.terms, n.terms),
+    Number(lineOf.get(n.line) !== s.line),
     Number(s.at !== n.at),
-    s.at,
-    n.at,
+    s.order,
+    n.order,
 ];
 const byCloseness = (a, b) => {
     const i = a.score.findIndex((value, at) => value !== b.score[at]);
@@ -88,11 +104,11 @@ const byCloseness = (a, b) => {
 };
 
 // One to one, the closest allowed pair first. Parts paired here are used up.
-const pairUp = (stored, sent, allowed) => {
+const pairUp = (stored, sent, lineOf, allowed) => {
     const open = [];
     for (const s of stored) {
         for (const n of sent) {
-            if (!s.used && !n.used && allowed(s, n)) open.push({ s, n, score: closeness(s, n) });
+            if (!s.used && !n.used && allowed(s, n)) open.push({ s, n, score: closeness(s, n, lineOf) });
         }
     }
     return open.sort(byCloseness).filter((pair) => {
@@ -105,6 +121,14 @@ const pairUp = (stored, sent, allowed) => {
 // A part put in the place of the stored one.
 const isOther = (s, n) => n.bill === '' && n.lab !== s.lab && (n.num === '' || n.num !== s.num);
 
+const copyOf = (v) => {
+    try {
+        return JSON.parse(JSON.stringify(v));
+    } catch {
+        return v;
+    }
+};
+
 const putBack = (pair) => {
     const s = pair.s, n = pair.n, was = s.p, now = n.p;
     if (s.src === null || !owed(was) || !owed(now)) return;
@@ -112,7 +136,7 @@ const putBack = (pair) => {
     if (n.src === null && isOther(s, n)) return;
     for (const f of LINK) {
         if (!has(was, f)) delete now[f];
-        else now[f] = isDeep(was[f]) ? JSON.parse(JSON.stringify(was[f])) : was[f];
+        else now[f] = isDeep(was[f]) ? copyOf(was[f]) : was[f];
     }
 };
 
@@ -129,7 +153,7 @@ const safe = (v) => {
         return 0;
     }
 };
-const weigh = (line) => describeLine(line).map((d) => {
+const weigh = (lines) => describeLines(lines).map((d) => {
     const { unitCost, taxPercent } = moneyTerms({ unitCost: safe(d.p.unitCost), taxPercent: safe(d.p.taxPercent) });
     const same = JSON.stringify([d.bill, d.lab, d.num, d.terms, [...d.rest].sort((a, b) => (a[0] < b[0] ? -1 : 1))]);
     return { ...d, unitCost, taxPercent, same, guarded: d.src !== null && owed(d.p) };
@@ -186,8 +210,8 @@ export const settle = (askers, holders, ok) => {
 };
 
 const unused = (d) => !d.used;
-// Settles the parts of one line that stand for each other at one rank. Returns the pairs [stored, sent] that are a loss.
-const lossesAt = (rank, stored, sent) => {
+// Settles the parts of one line (or of the lines that share one id) that stand for each other at one rank. Returns the pairs [stored, sent] that are a loss.
+const lossesAt = (rank, stored, sent, lineOf) => {
     const at = (s, n) => rankOf(s, n) === rank;
     const guarded = stored.filter((s) => unused(s) && s.guarded).sort((a, b) => b.unitCost - a.unitCost || b.taxPercent - a.taxPercent);
     const plain = stored.filter((s) => unused(s) && !s.guarded);
@@ -196,7 +220,7 @@ const lossesAt = (rank, stored, sent) => {
 
     // An edited part that is not protected keeps its own sent part when that one is closer to it.
     const limit = new Map(open.map((n) => [n, nearest(n)]));
-    pairUp(plain, open, (c, n) => at(c, n) && fieldsApart(c.rest, n.rest) < limit.get(n));
+    pairUp(plain, open, lineOf, (c, n) => at(c, n) && fieldsApart(c.rest, n.rest) < limit.get(n));
     // A protected part that is there without being cheaper has its own sent part; the others are added parts.
     if (rank < OTHER) settle(guarded, open.filter(unused), (s, n) => at(s, n) && !isCheaper(s, n));
 
@@ -211,33 +235,37 @@ const lossesAt = (rank, stored, sent) => {
     const losses = left.map((n) => [victim(n), n]);
     if (rank < OTHER) {
         for (const n of open) if (gone.some((s) => unused(s) && at(s, n))) n.used = true; // it stands for that part, not for one of a later rank
-        pairUp(plain, open, at);
+        pairUp(plain, open, lineOf, at);
     }
     return losses;
 };
 
-const lossesOf = (sentLines, lineOf) => {
-    const sentParts = new Map(sentLines.map((line) => [line, weigh(line)]));
-    const lines = [...lineOf].map(([sentLine, storedLine]) => ({ stored: weigh(storedLine), sent: sentParts.get(sentLine) ?? [] }));
+// groups: the lines whose parts are paired together, see groupsOf.
+const lossesOf = (sentLines, groups, lineOf) => {
+    const lines = groups.map((group) => ({ stored: weigh(group.stored), group }));
     if (!lines.some((line) => line.stored.some((s) => s.guarded))) return [];
+    for (const line of lines) line.sent = weigh(line.group.sent);
+    const grouped = new Set(groups.flatMap((group) => group.sent));
+    const added = sentLines.filter((line) => !grouped.has(line)).flatMap((line) => weigh([line]));
+    const placeOf = new Map(sentLines.map((line, at) => [line, at]));
     // First the parts sent as they are, with or without their link, then the edited ones that carry it.
     const sameSource = (s, n) => s.src !== null && s.src === n.src;
     const asItIs = (s, n) => n.src === null && n.same === s.same;
     for (const { stored, sent } of lines) {
-        pairUp(stored, sent, (s, n) => n.src === s.src && n.same === s.same);
-        pairUp(stored, sent, asItIs);
-        pairUp(stored, sent, sameSource);
+        pairUp(stored, sent, lineOf, (s, n) => n.src === s.src && n.same === s.same);
+        pairUp(stored, sent, lineOf, asItIs);
+        pairUp(stored, sent, lineOf, sameSource);
     }
     // A part moved to another line is still there.
-    const moved = [...sentParts.values()].flat();
-    pairUp(lines.flatMap((line) => line.stored.filter((s) => s.guarded)), moved, (s, n) => sameSource(s, n) || asItIs(s, n));
+    const moved = [...lines.flatMap((line) => line.sent), ...added].sort((a, b) => placeOf.get(a.line) - placeOf.get(b.line));
+    pairUp(lines.flatMap((line) => line.stored.filter((s) => s.guarded)), moved, lineOf, (s, n) => sameSource(s, n) || asItIs(s, n));
 
     return lines.flatMap(({ stored, sent }) => {
         const known = new Set(stored.map((s) => s.src));
         const open = sent.filter((n) => n.src === null || !known.has(n.src));
         const losses = [];
         for (let rank = 0; rank <= OTHER; rank += 1) {
-            if (stored.some((s) => unused(s) && s.guarded) && open.some(unused)) losses.push(...lossesAt(rank, stored, open));
+            if (stored.some((s) => unused(s) && s.guarded) && open.some(unused)) losses.push(...lossesAt(rank, stored, open, lineOf));
         }
         return losses;
     });
@@ -255,28 +283,54 @@ export const takeCheaperNotes = (sentLines) =>
 // Lines whose id has no text form keep their place but are not shown to linesFor, which needs the text.
 const readable = (lines) => list(lines).map((l) => (isObj(l) && !textless(l.id) ? l : null));
 
+const lineKey = (line) => (isObj(line) && !isBlank(line.id) ? text(line.id) : null);
+
+// The parts of these stored lines and of these sent lines are paired together.
+const putBackAmong = (storedLines, sentLines, lineOf) => {
+    const stored = describeLines(storedLines);
+    if (!stored.some((s) => s.src !== null && owed(s.p))) return;
+    const sent = describeLines(sentLines);
+    const known = new Set(stored.map((s) => s.src));
+    const pairs = [
+        ...pairUp(stored, sent, lineOf, (s, n) => s.src !== null && s.src === n.src),
+        ...pairUp(stored, sent, lineOf, (s, n) => n.src === null || (s.src !== null && !known.has(n.src))),
+    ];
+    pairs.forEach(putBack);
+};
+
+// Which lines have their parts paired together: a line goes with the one it is paired with; when several stored lines hold its id, all
+// lines of that id go together.
+const groupsOf = (stored, sent, lineOf) => {
+    const done = new Set();
+    const groups = [];
+    lineOf.forEach((storedLine, sentLine) => {
+        const key = lineKey(storedLine);
+        if (done.has(key)) return;
+        const ofKey = (lines) => lines.filter((line) => lineKey(line) === key);
+        const twins = key === null ? [] : ofKey(stored);
+        if (twins.length < 2) {
+            groups.push({ stored: [storedLine], sent: [sentLine] });
+            return;
+        }
+        done.add(key);
+        groups.push({ stored: twins, sent: ofKey(sent) });
+    });
+    return groups;
+};
+
 // Gives the sent parts without an id their stored link back. Changes sentLines in place, never storedLines.
 // Also notes the cheaper parts that take the place of an owed stock part, for owedPartsRefusal.
 export function putBackLinks(storedLines, sentLines) {
-    const lineOf = linesFor(readable(storedLines), readable(sentLines));
+    const stored = readable(storedLines), sent = readable(sentLines);
+    const lineOf = linesFor(stored, sent);
+    const groups = groupsOf(stored, sent, lineOf);
     const sentObjects = list(sentLines).filter(isObj);
     sentObjects.forEach((line) => list(line.components).forEach((p) => takenCheaper.delete(p)));
-    lossesOf(sentObjects, lineOf).forEach(([s, n]) => takenCheaper.set(n.p, s.p));
+    lossesOf(sentObjects, groups, lineOf).forEach(([s, n]) => takenCheaper.set(n.p, s.p));
 
-    lineOf.forEach((storedLine, sentLine) => {
-        const stored = describeLine(storedLine);
-        if (!stored.some((s) => s.src !== null && owed(s.p))) return;
-        const sent = describeLine(sentLine);
-        const known = new Set(stored.map((s) => s.src));
-        const pairs = [
-            ...pairUp(stored, sent, (s, n) => s.src !== null && s.src === n.src),
-            ...pairUp(stored, sent, (s, n) => n.src === null || (s.src !== null && !known.has(n.src))),
-        ];
-        pairs.forEach(putBack);
-    });
+    groups.forEach((group) => putBackAmong(group.stored, group.sent, lineOf));
 }
 
-const lineKey = (line) => (isObj(line) && !isBlank(line.id) ? text(line.id) : null);
 const linkKey = (p) => JSON.stringify(marks(p, LINK));
 // One slot per stored part with a link; a slot can answer for one next part. Its place is the one in the parts of its own line, also when
 // the slots of several lines with the same id are put together.
