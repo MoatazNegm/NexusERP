@@ -110,6 +110,7 @@ import { owedPartsRefusal } from './shared/owedKeep.js';
 import { isInternalStockOrder, isInternalStockMoneyOrder, isRenamedStockOrder, orderPaymentsLE, isRealizedSale, ownLinesAreSales, paymentLE, blanketRootOf, callOffsOfBlanket, trimRef, resolveBlanketLink, blanketLinkRefusal, blanketLinkMap, isRejectedStatus, sameCustomerName } from './shared/orderMoney.js';
 import { receiveLot, supplierRef, syncLots, takeLots, lotQuantity, supplierRefusal } from './shared/supplierStock.js'; // t100: stock per supplier (lots of a stock record)
 import { takeForPart, takeForDelivery, giveBack, removeReceived, reversePart, receivedSupplier, receiveFromLine } from './shared/supplierMoves.js'; // t100: the supplier of the units an order part takes and gives back
+import { takeStockForLine, shortageText } from './shared/deliveryStock.js'; // t115: units delivered that were not on the stock row
 import { dropClientLots, keepStoredLots } from './shared/ownedLots.js'; // t100: supplierLots / takenSupplierLots are server owned
 import { S3Client, ListBucketsCommand, CreateBucketCommand, PutObjectCommand } from '@aws-sdk/client-s3';
 
@@ -17283,6 +17284,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 const deliveredRecItems = [];
                 // TR11: units this action took from each stock row through parts that reserve on it
                 const takenReserved = new Map();
+                const stockShortNotes = []; // units delivered that were not on the stock row, told in the order's log
                 for (const dItem of payload.items) {
                     // ERP-1331-DELIVERY-QTY-TEXT: a numeric text quantity (accepted by the check above) is stored as a number
                     if (typeof dItem.qty === 'string') dItem.qty = Number(dItem.qty);
@@ -17303,64 +17305,10 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                         // TR11: goods delivered from warehouse stock leave the warehouse; no row goes below zero and no
                         // unit reserved for something else is taken
                         if (oItem.productionType === 'TRADING' && !isStockOrder(order)) {
-                            const L = getItemEffectiveQty(oItem);
-                            const all = (Array.isArray(oItem.components) ? oItem.components : []).filter(sc => isPartObject(sc) && String(sc.status || '').toUpperCase() !== 'CANCELLED'); // a cancelled part is not delivered
-                            const num = (v) => Number(v) || 0;
-                            const belongs = (sc) => sc.status !== 'CANCELLED' &&
-                                (sc.source === 'STOCK' || !(sc.forStock || sc.status === 'ORDERED_FOR_STOCK' || sc.status === 'STOCKED'));
-                            const unmarked = (sc) => belongs(sc) && sc.source !== 'STOCK' && sc.source !== 'CONSUMED' &&
-                                !sc.viaWarehouse && num(sc.receivedQty) > 0;
-                            const holdsStock = (sc) => !!sc.inventoryItemId && (sc.source === 'STOCK' || !!sc.viaWarehouse || unmarked(sc));
-                            const unitsLeft = (sc) => {
-                                const received = sc.source !== 'STOCK' && sc.receivedQty !== undefined && sc.receivedQty !== null;
-                                return (received ? Math.min(num(sc.quantity), num(sc.receivedQty)) : num(sc.quantity)) - num(sc.consumedQty);
-                            };
-                            // takes at most `most` units from the part, as far as its stock row can give; returns the units taken
-                            const takeFrom = (sc, most) => {
-                                const row = (db.inventory || []).find(x => x.id === sc.inventoryItemId);
-                                const reserves = compReservedQty(order, sc) !== null;
-                                let n = most;
-                                if (row) {
-                                    const onHand = Math.max(0, num(row.quantityInStock ?? row.quantity));
-                                    const stillReserved = Math.max(0, num(row.quantityReserved) - (takenReserved.get(row.id) || 0));
-                                    n = Math.min(n, reserves ? onHand : Math.max(0, onHand - stillReserved));
-                                }
-                                if (!(n > 0)) return 0;
-                                if (row) {
-                                    takeForDelivery(row, sc, n);
-                                    if (reserves) takenReserved.set(row.id, (takenReserved.get(row.id) || 0) + n);
-                                }
-                                sc.consumedQty = num(sc.consumedQty) + n;
-                                return n;
-                            };
-                            // takes `count` units from the listed parts, one after the other
-                            const takeInOrder = (list, count, limitOf) => {
-                                let left = count;
-                                list.forEach(sc => {
-                                    if (holdsStock(sc) && left > 0) left -= takeFrom(sc, Math.min(left, limitOf(sc)));
-                                });
-                            };
-                            const own = all.filter(belongs);
-                            if (own.length < 2 || own.reduce((t, sc) => t + num(sc.quantity), 0) <= L) {
-                                takeInOrder(all, dItem.qty, sc => unmarked(sc) ? unitsLeft(sc) : num(sc.quantity) - num(sc.consumedQty));
-                            } else {
-                                // parts of the same item, or of the same number and description, are one need
-                                const twins = (a, b) => (!!a.inventoryItemId && a.inventoryItemId === b.inventoryItemId) ||
-                                    (!!a.componentNumber && a.componentNumber === b.componentNumber && a.description === b.description);
-                                let needs = [];
-                                own.forEach(sc => {
-                                    const joined = needs.filter(need => need.some(other => twins(sc, other)));
-                                    needs = needs.filter(need => !joined.includes(need));
-                                    needs.push([...joined.flat(), sc]);
-                                });
-                                needs.forEach(need => {
-                                    const listed = own.filter(sc => need.includes(sc));
-                                    const N = listed.reduce((t, sc) => t + num(sc.quantity), 0);
-                                    const count = oItem.deliveredQty >= L ? Infinity
-                                        : Math.round(N * oItem.deliveredQty / L) - Math.round(N * delivered / L);
-                                    takeInOrder(listed, count, unitsLeft);
-                                });
-                            }
+                            const short = shortageText(takeStockForLine(
+                                { order, item: oItem, rows: db.inventory || [], before: delivered, sent: dItem.qty, takenReserved },
+                                { effectiveQty: getItemEffectiveQty, reservedUnits: compReservedQty, takeUnits: takeForDelivery }));
+                            if (short) stockShortNotes.push(short);
                         }
                         deliveryDetails.push(`${dItem.qty} ${oItem.unit} of ${oItem.description}`);
                     }
@@ -17391,6 +17339,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 }
 
                 order.logs.push(createAuditLog(`Customer Delivery Confirmed (${allItemsDelivered ? 'Complete' : 'Partial'}) & POD Filed: ${payload.podFilePath}${allItemsDelivered && !fullyPaid ? ' (Awaiting full payment to FULFILL)' : ''}`, order.status, user));
+                stockShortNotes.forEach(note => order.logs.push(createAuditLog(note, order.status, user)));
                 break;
             }
 

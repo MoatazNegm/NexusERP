@@ -30,7 +30,7 @@ D = {
  'FB5721': ('As inv1 receive 4 of oBuy (dispatch-action receive-component).', '200; OLD-A 24: Delta Co. 4, 20 without a supplier.'),
  'FB5722': ('As fac1 consume 3 of TWO-B for oMake (consume-factory-component).', '200; TWO-B 7; the part has takenSupplierLots Alpha 3.'),
  'FB5723': ('As adm1 save oMake with takenSupplierLots changed to 99 of Delta Co.; save it again without the field.', '200; the part still says Alpha 3.'),
- 'FB5724': ('As adm1 confirm the delivery of 5 of oShip (2 in stock).', '200; DEL-D 0 without lots; the part says Alpha 2.'),
+ 'FB5724': ('As adm1 confirm the delivery of 5 of oShip (2 in stock).', '200; DEL-D 0 without lots, 0 reserved; the part says Alpha 2; one new entry in the order log says that 3 of 5 units of DEL-D were not available, 2 taken.'),
  'FB5725': ('As adm1 hard-delete oUsed.', '200; USE-E 5, all Delta Co.'),
  'FB5726': ('As adm1 open oMake; as fac1 consume 1 more of TWO-B; as adm1 save the copy opened before; then save the order as the consume action returned it.', '409, stock and orders unchanged; then 200: TWO-B 6 (Alpha 2, Delta Co. 4), the part says Alpha 4.'),
  'FB5727': ('Save oMake with status MANUFACTURING_COMPLETED (this uses up the rest of its stock) and line quantity 0: as sales1 with an old recordRev; as adm1 with an old one; as adm1 with the right one. Then as adm1 with the right quantity.', '403, 409, 400, stock and orders unchanged each time; then 200: the 4 reserved units of Delta Co. leave first; TWO-B 2 (Alpha), the part says Alpha 4, Delta Co. 4.'),
