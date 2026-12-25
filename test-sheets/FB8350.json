@@ -1,0 +1,51 @@
+[
+  {
+    "step_number": "1",
+    "description": "[FB8350 refused \"No RFP Needed\" save] Version: the first release holding t112-g3. Private test copy only, made-up data, Turso / Dropbox / mail off, no outside network. Seed: an admin user; one outsourcing order in the procurement screen (Outsourcing tab) with two lines and three PROCUREMENT parts in PENDING_OFFER, each noRfpNeeded = false. A \"refused save\" = the browser (or a test proxy) answers the next POST /api/v1/orders/<id>/dispatch-action (update-component) with HTTP 400 {\"error\":\"Refused by test\",\"errorAr\":\"مرفوض من الاختبار\"}; nothing is stored. One part: tick its \"No RFP Needed\" box with the save refused.",
+    "success_symptom": "The box goes back to unticked, the data is read again and one message \"Refused by test\" is shown; stored noRfpNeeded stays false and the status PENDING_OFFER.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "2",
+    "description": "[FB8351 refused untick] Tick a part (saved). Then untick it with the save refused.",
+    "success_symptom": "The box stays ticked, one message is shown; stored noRfpNeeded true, status RUNNING_OUTSOURCING_CONTRACT.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "3",
+    "description": "[FB8352 whole order, one of three refused] Untick all parts first. Tick the order box \"No RFP Needed\" and refuse only the second save.",
+    "success_symptom": "All three saves are tried; parts 1 and 3 are stored and show ticked, part 2 shows unticked; the order box shows unticked (part 2 is still false); exactly one message.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "4",
+    "description": "[FB8353 whole order, all refused] Tick the order box with all three saves refused (different error texts).",
+    "success_symptom": "Every box is as before the click, the stored parts are unchanged, one message with the FIRST refusal text.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "5",
+    "description": "[FB8354 Arabic screen] Switch to Arabic and repeat the single-part refusal; then refuse once with a body holding only {\"error\":\"\"}.",
+    "success_symptom": "First message is the Arabic text of errorAr; the second is a non-empty Arabic fallback message (no blank box, no crash), and the box goes back.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "6",
+    "description": "[FB8355 nothing refused, regression] Tick and untick one part and then the order box with every save accepted.",
+    "success_symptom": "Boxes keep the chosen value after a page reload, status moves PENDING_OFFER <-> RUNNING_OUTSOURCING_CONTRACT as before, no message.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "7",
+    "description": "[FB8356 reading again fails] Refuse a single tick and also make the following reload of orders fail.",
+    "success_symptom": "The box goes back and the refusal message is still shown; no unhandled error in the console.",
+    "points": "1",
+    "record": "status"
+  }
+]
