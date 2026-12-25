@@ -1,0 +1,51 @@
+[
+ {
+  "step_number": "1",
+  "description": "[FB9960 section A: a save keeps a finished stage] Private test copy only, made-up data, Turso / Dropbox / mail off, no outside network. Seed: minimum margin 15%; an admin user and a finance user. Each order has one line priced 101 with one part costing 100 (so the margin is below the minimum), review finished. 'Old blocked' = an order stored in NEGATIVE_MARGIN whose history holds the system entry '[AUTO] Margin Protection: Status moved from <stage> to NEGATIVE_MARGIN'. Finished stages: INVOICED, HUB_RELEASED, DELIVERED, WAITING_GOVE, FULFILLED. For each finished stage, change only the project name of an order in that stage and save.",
+  "success_symptom": "200; the order keeps its stage and the margin hold flag is on.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "2",
+  "description": "[FB9960 section B: a release gives the finished stage back] For each finished stage, release the margin block (management) on an old blocked order that came from that stage.",
+  "success_symptom": "The order returns to that stage and the hold flag is off.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "3",
+  "description": "[FB9960 section C: strategic hold on and off] Put a FULFILLED order on strategic hold, then take it off.",
+  "success_symptom": "IN_HOLD while held, then FULFILLED again with the margin flag still on; never NEGATIVE_MARGIN.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "4",
+  "description": "[FB9960 section D: an unfinished order is still blocked] Save a WAITING_FACTORY order (part ordered, not received); then release it.",
+  "success_symptom": "The save moves it to NEGATIVE_MARGIN; the release moves it to WAITING_SUPPLIERS.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "5",
+  "description": "[FB9960 section E: an older finished block does not count after a release] Old blocked order whose history is: blocked from DELIVERED, released, blocked again from WAITING_SUPPLIERS. Release it.",
+  "success_symptom": "WAITING_SUPPLIERS, not DELIVERED.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "6",
+  "description": "[FB9960 section F: typed release words and finance] Raise the minimum margin to 16% so an INVOICED order enters the block. As finance, add the note 'Margin block manually bypassed: typed note', then try to release. Then release as management.",
+  "success_symptom": "The finance release is refused and the order stays blocked; the management release returns it to INVOICED.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "7",
+  "description": "[FB9960 section G: a sent history is ignored] Save a HUB_RELEASED order sending a made-up history that says it was blocked from FULFILLED; then block it by the minimum margin and release.",
+  "success_symptom": "The release returns HUB_RELEASED.",
+  "points": "1",
+  "record": "status"
+ }
+]
