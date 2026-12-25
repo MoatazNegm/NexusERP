@@ -1,0 +1,72 @@
+[
+  {
+    "step_number": "1",
+    "description": "[FB10400 section A] Two parts with the same id on one order, 228 each, one payment of 114. Private test copy only, made-up data.",
+    "success_symptom": "Payables 456 owed, 114 paid, 342 open. The supplier ledger shows the 114 on one part only. The supplier statement closes at 342 with nothing undated.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "2",
+    "description": "[FB10401 section B] The same id on two orders; 114 paid on the second order. Private test copy only, made-up data.",
+    "success_symptom": "The second order reads 114 paid, the first 0; 342 open in total.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "3",
+    "description": "[FB10402 section C] The same id bought from two suppliers; the second is overpaid (300 on 228). Private test copy only, made-up data.",
+    "success_symptom": "The first supplier is still owed 228 in full; the second is owed 0.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "4",
+    "description": "[FB10403 section D] One of the two parts is a stock part with a unit allocated away; both are paid in full (456 of 456). Then pay 50 more. Private test copy only, made-up data.",
+    "success_symptom": "Payable 0 and nothing extra in the supplier wallet (stock PO excess 0). The further 50 stays an advance.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "5",
+    "description": "[FB10404 section E] The stock part is paid in full and one unit moved to an order in transit; the twin is half paid, then the rest is paid. Also: the twin paid in full while the moved unit is unpaid. Private test copy only, made-up data.",
+    "success_symptom": "114 open, then settled with 86 left as an advance; the twin keeps its own money.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "6",
+    "description": "[FB10405 section F] An advance of 500: allocate 114 to the second part by order and part id, then the rest. Private test copy only, made-up data.",
+    "success_symptom": "The 114 lands on the named order; both parts can be paid in full (456), 44 stays an advance, a further allocation is refused.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "7",
+    "description": "[FB10406 section G] The paid amount is stored as text (\"114\") and names the second order. Private test copy only, made-up data.",
+    "success_symptom": "The 114 counts on the second order.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "8",
+    "description": "[FB10407 section H] The order id is stored as a number on the order and as text on the payment; the payment names the second order. Private test copy only, made-up data.",
+    "success_symptom": "The 114 counts on the second order.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "9",
+    "description": "[FB10408 section I] Two parts with different ids, 100 and 200 paid. Private test copy only, made-up data.",
+    "success_symptom": "Each reads its own money, as before: 156 open.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "10",
+    "description": "[FB10409 section J] The calculation the Finance screens use, on the stored data. Private test copy only, made-up data.",
+    "success_symptom": "The same total as the server; each payment is split over the parts once.",
+    "points": "1",
+    "record": "status"
+  }
+]
