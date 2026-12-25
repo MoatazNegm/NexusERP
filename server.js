@@ -57,6 +57,7 @@ import { poDueLE } from './shared/accountMoves.js'; // R47 A2: what a PO still o
 import { statusForChecks, orderHoldNote, keepStatusBeforeHold } from './shared/orderHoldRules.js'; // t99b: a hold does not open what the status before it keeps shut
 import { saveRefusal, createRefusal, actionRefusal, sheetMayMove, keepOwnFields, reviewEnded } from './shared/orderStatusRules.js';
 import { buyingClosed, boughtStatus, cleanNewPart, cleanNewItems, partChangeRefusal, convertRefusal, cleanNewOrder, keepSupplierlessMarks } from './shared/buyingGate.js';
+import { offerSupplierDrop } from './shared/offerSupplier.js';
 import { buyingFieldsKeepStored, ORDER_CANCEL_ROLES, ROLLBACK_TO_LOGGED_DENIED, rollbackToLoggedStateRefusal, rollbackToLoggedPoRefusal, poPartsDropRefusal, dupPartLinkRefusal, poPartTermsRefusal, allocPartClientRefusal, isRealStockAllocation, allocPartActionRefusal, rfpAwardStateRefusal, issuedPoPartsOf, consumedPoPartsOf, consumedPoQtyHeld, idlessIssuedPoPairs, exemptFlagsKeepStored, EXEMPT_FLAG_FIELDS, poFieldsKeepStored, newPartsServerFields, newLinesServerCounts, droppedLineCountsLogText, LINE_PROGRESS_COUNTS, addedPartServerFields, receiptFieldsRefusal, receiveComponentRefusal, stockPartsStatusRefusal, stockPartPoStatusRefusal, lineReceiptRefusal, droppedFieldsLogText, reallyDroppedCount, PO_OWNED_FIELDS, stockCopyHoldsPo, stockDupFree, stockDupText, stockDupPartRefusal, stockPartBaseOf, stockIdCopies, primaryStockCopy, dupLineIdRefusal, pairLinesAndParts, ownStockDupPartRefusal } from './shared/orderPermissions.js';
 import { recordRevMiddleware, staleRefusal } from './shared/orderRev.js'; // a save from an old copy of an order is refused
 import { mergeBackgroundChanges } from './shared/backgroundMerge.js';
@@ -15041,7 +15042,10 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     { const osRs = ownStockRaises(order, ucItems); const osR = ownStockRaiseRefusal(db, order, osRs); if (osR) return res.status(400).json(osR);
                       osRs.forEach(r => { if (r.comp === ucNext) { payload.updates.source = 'STOCK'; payload.updates.consumedQty = r.used; } }); } }
                 if (mhRequestRefused(db, order, order.items.map(it => ({ ...it, components: partListOf(it).map(c => (c === ucComp ? Object.assign({}, ucComp, payload.updates) : c)) })))) return res.status(400).json(mhRefusalBody());
+                // t132: only a put-back to pending drops the old supplier (never the No-RFP-needed box)
+                const ucDrop = offerSupplierDrop(ucComp, payload.updates);
                 Object.assign(ucComp, payload.updates);
+                ucDrop.forEach(f => { delete ucComp[f]; });
                 if (ucComp.source === 'STOCK' && ['NEW', 'PENDING_OFFER', 'RUNNING_OUTSOURCING_CONTRACT'].includes(ucComp.status)) ucComp.status = 'RESERVED'; // R30: a part taken from stock is RESERVED
                 // X the order on the supplier path: WAITING_SUPPLIERS until the last item is delivered.
                 // R30 ruling 16:20: non-blanket orders and blanket trade/manufacturing orders are WAITING_SUPPLIERS until all items are received; only blanket outsourcing stays RUNNING_OUTSOURCING_CONTRACT.
