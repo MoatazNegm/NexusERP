@@ -24,13 +24,13 @@ def O(i,status,logs,lines,**more):
     o.update(more); return o
 SUP=dict(supplierId='s1',supplierName='Sup One')
 PROC=None
-def start(orders,src=None,inventory=None):
+def start(orders,src=None,inventory=None,payments=None):
     global PROC,W,LOG
     W=sys.argv[1]; LOG=open(W+'/log.txt','a'); src=src or DEFSRC
     db={'settings':[{'id':'system_settings','minimumMarginPct':15}],'modules':[],'users':users,'userGroups':[],'orders':orders,
         'customers':[{'id':'cu1','name':'Acme Test','logs':[]}],'suppliers':[{'id':'s1','name':'Sup One','priceList':[],'logs':[]}],
         'inventory':inventory or [{'id':'inv1','sku':'W','description':'Stock widget','quantityInStock':10,'quantityReserved':0,'lastCost':50,'unit':'pcs'}],
-        'procurement':[],'notifications':[],'ledger':[],'supplierPayments':[]}
+        'procurement':[],'notifications':[],'ledger':[],'supplierPayments':payments or []}
     open(W+'/db.json','w').write(json.dumps(db))
     env={'PATH':os.environ['PATH'],'HOME':W,'TMPDIR':W,'DB_PATH':W+'/db.json','UPLOADS_PATH':W+'/up','PORT':'3999','TURSO_ENABLED':'0','NEXUS_API_KEYS':json.dumps(keys)}
     PROC=subprocess.Popen(['node','server.js'],cwd=src or W+'/src',env=env,stdout=open(W+'/server.log','w'),stderr=subprocess.STDOUT)
