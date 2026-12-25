@@ -14044,6 +14044,11 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                             if (comp.noRfpNeeded === undefined) comp.noRfpNeeded = true;
                             if (comp.noRfpNeeded && comp.source !== 'STOCK' && ['NEW', 'PENDING_OFFER'].includes(comp.status)) {
                                 comp.status = 'RUNNING_OUTSOURCING_CONTRACT';
+                            } else if (!comp.noRfpNeeded && comp.source === 'PROCUREMENT' && comp.status === 'NEW') { // t158: a part that needs an offer goes to Procurement (left NEW it was never listed, so never bought)
+                                comp.status = 'PENDING_OFFER';
+                                if (!comp.procurementStartedAt) {
+                                    comp.procurementStartedAt = new Date().toISOString();
+                                }
                             }
                             if (item.workingResourceCount) comp.workingResourceCount = item.workingResourceCount;
                             if (item.realCost) {

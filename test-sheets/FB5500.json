@@ -359,7 +359,7 @@
   {
     "step_number": "52",
     "description": "[FB5583 section I: no-RFP un-ticked on a mixed order, and a margin block released: the review can be finished]  or9 (outsourcing line, factory line from stock): sheet, both accepted, update-component {noRfpNeeded: false}; or10 (outsourcing) and or11 (trading): accepted, unitCost 500 (NEGATIVE_MARGIN), release-margin as mgr1; finalize-study as pln1.",
-    "success_symptom": "TECHNICAL_REVIEW after each release and before each finish. Each 200; technicalReviewFinishedAt is stored and the order log has one new line \"Technical study finalized and pushed to Procurement\".",
+    "success_symptom": "TECHNICAL_REVIEW after each release and before each finish. 200; technicalReviewFinishedAt is stored and the order log has one new line \"Technical study finalized and pushed to Procurement\". or9: WAITING_FACTORY and the outsourcing part is PENDING_OFFER (t158; before: left NEW, never listed by Procurement); or10: RUNNING_OUTSOURCING_CONTRACT, part RUNNING_OUTSOURCING_CONTRACT; or11: WAITING_SUPPLIERS, part PENDING_OFFER.",
     "points": 1,
     "record": "status"
   },
