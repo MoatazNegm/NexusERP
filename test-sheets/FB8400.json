@@ -1,0 +1,44 @@
+[
+  {
+    "step_number": "1",
+    "description": "[FB8400 section A: an earlier part is removed] Version: the first release holding this fix (follow-up of t119). Private test copy only, made-up data, Turso / Dropbox / mail off, no outside network. Seed: margin-held orders (WAITING_SUPPLIERS, price 10, two parts of cost 50 x 2), parts stored WITHOUT an id; 'owing' = ORDERED with supplier s1 and a PO number. Each change is saved with PUT /api/v1/orders/:id/items/:itemId as admin. The not-owing part before an owing part is removed (once with the first part NEW, once PENDING_OFFER), so the owing part moves up one place.",
+    "success_symptom": "Both saves are accepted (200); the owing part keeps supplier, PO and quantity; the supplier payable is unchanged.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "2",
+    "description": "[FB8400 section B: parts only change places] Version: the first release holding this fix (follow-up of t119). Private test copy only, made-up data, Turso / Dropbox / mail off, no outside network. Seed: margin-held orders (WAITING_SUPPLIERS, price 10, two parts of cost 50 x 2), parts stored WITHOUT an id; 'owing' = ORDERED with supplier s1 and a PO number. Each change is saved with PUT /api/v1/orders/:id/items/:itemId as admin. Swap a new and an owing part; move an owing part that carries nested and extra fields (supplierLots, receivedQty, notes null) up one place; with two identical owing parts behind a new one, remove the new one.",
+    "success_symptom": "All three saves are accepted (200) and the supplier payable is unchanged.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "3",
+    "description": "[FB8400 section C: moved and edited] Version: the first release holding this fix (follow-up of t119). Private test copy only, made-up data, Turso / Dropbox / mail off, no outside network. Seed: margin-held orders (WAITING_SUPPLIERS, price 10, two parts of cost 50 x 2), parts stored WITHOUT an id; 'owing' = ORDERED with supplier s1 and a PO number. Each change is saved with PUT /api/v1/orders/:id/items/:itemId as admin. Remove the first part and in the same save change the owing part's cost (50 to 60), then on another order its quantity (2 to 9).",
+    "success_symptom": "Both are Refused with the margin message; the stored parts and the payable are unchanged.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "4",
+    "description": "[FB8400 section D: a second or new owing part] Version: the first release holding this fix (follow-up of t119). Private test copy only, made-up data, Turso / Dropbox / mail off, no outside network. Seed: margin-held orders (WAITING_SUPPLIERS, price 10, two parts of cost 50 x 2), parts stored WITHOUT an id; 'owing' = ORDERED with supplier s1 and a PO number. Each change is saved with PUT /api/v1/orders/:id/items/:itemId as admin. Replace the first part by a copy of the owing part; with two identical owing parts, save three; replace the first part by a different owing part.",
+    "success_symptom": "All three are Refused; the stored parts and the payable are unchanged.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "5",
+    "description": "[FB8400 section E: a part turned owing] Version: the first release holding this fix (follow-up of t119). Private test copy only, made-up data, Turso / Dropbox / mail off, no outside network. Seed: margin-held orders (WAITING_SUPPLIERS, price 10, two parts of cost 50 x 2), parts stored WITHOUT an id; 'owing' = ORDERED with supplier s1 and a PO number. Each change is saved with PUT /api/v1/orders/:id/items/:itemId as admin. While the owing part moves up, set the other part to ORDERED with supplier s1; separately set the first (new) part to ORDERED without moving anything.",
+    "success_symptom": "Both are Refused; the stored parts and the payable are unchanged.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "6",
+    "description": "[FB8400 section F: healthy order (control)] Version: the first release holding this fix (follow-up of t119). Private test copy only, made-up data, Turso / Dropbox / mail off, no outside network. Seed: margin-held orders (WAITING_SUPPLIERS, price 10, two parts of cost 50 x 2), parts stored WITHOUT an id; 'owing' = ORDERED with supplier s1 and a PO number. Each change is saved with PUT /api/v1/orders/:id/items/:itemId as admin. On an order that is not held (price 1000) add a new owing part to the line.",
+    "success_symptom": "The save is accepted (200): the margin hold rule does not apply.",
+    "points": "1",
+    "record": "status"
+  }
+]
