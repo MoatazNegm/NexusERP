@@ -1,9 +1,12 @@
 // Rules of the "made count": which lines are made here, and when the count is refused.
 const NOT_DUE = ['CANCELLED', 'ORDERED_FOR_STOCK', 'STOCKED'];
-const ARRIVED = ['RECEIVED', 'RESERVED', 'IN_STOCK', 'CONSUMED', 'Manufactured'];
+// Upper case only: a part's status is matched against this list ignoring letter case.
+const ARRIVED = ['RECEIVED', 'RESERVED', 'IN_STOCK', 'CONSUMED', 'MANUFACTURED', 'DELIVERED'];
 
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const num = (v) => Number(v) || 0;
+// Only a-z are raised, so a look-alike letter in an unknown status never turns it into a listed one.
+const upperCase = (v) => typeof v === 'string' ? v.replace(/[a-z]/g, (c) => c.toUpperCase()) : '';
 const typeOf = (line) => (line && line.productionType) || 'TRADING';
 
 export const isLineMadeHere = (line) => typeOf(line) !== 'TRADING' && typeOf(line) !== 'OUTSOURCING';
@@ -11,7 +14,7 @@ export const isLineMadeHere = (line) => typeOf(line) !== 'TRADING' && typeOf(lin
 const supplierParts = (line) => (Array.isArray(line.components) ? line.components : []).filter((p) =>
   isObject(p) && p.source === 'PROCUREMENT' && !p.forStock && !NOT_DUE.includes(p.status));
 
-const isStillDue = (part) => !ARRIVED.includes(part.status) && num(part.receivedQty) < num(part.quantity);
+const isStillDue = (part) => !ARRIVED.includes(upperCase(part.status)) && num(part.receivedQty) < num(part.quantity);
 
 export const madeCountRefusal = (line, qty) => {
   if (!isObject(line) || typeOf(line) !== 'TRADING') return null;
