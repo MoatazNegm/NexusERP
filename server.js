@@ -48,6 +48,18 @@ import { partFigureRefusal } from './shared/partFigures.js';
 const pfPartsOf = items => (Array.isArray(items) ? items : []).flatMap(item => (Array.isArray(item?.components) ? item.components : []));
 // t125: an award entry names a price when its unitCost is not absent, null or blank text
 const pfNamesPrice = sent => sent?.unitCost != null && !(typeof sent.unitCost === 'string' && sent.unitCost.trim() === '');
+// The award writes one price to every part with the id, so a bad price is unchanged only if each of them stores it.
+// An id that no part holds is compared with nothing.
+const pfAwardRefusal = (parts, entries) => {
+    for (const { id, unitCost } of entries) {
+        const targets = parts.filter(part => part != null && part.id === id).map(part => [part]);
+        for (const stored of targets.length ? targets : [[]]) {
+            const pf = partFigureRefusal(stored, [{ id, unitCost }]);
+            if (pf) return pf;
+        }
+    }
+    return null;
+};
 import { isLineMadeHere, madeCountRefusal } from './shared/madeCountRules.js';
 import { madeQtyRefusal } from './shared/madeQtyRules.js';
 import { registerAccountMoveGuards } from './shared/accountMovesRoutes.js'; // R46: money moves between accounts
@@ -10542,7 +10554,7 @@ app.put('/api/v1/orders/:id/items/:itemId', (req, res) => {
             if (refusal) return res.status(400).json(refusal);
             { const owL = owedWithoutPoRefusal(order, oldItem.components, req.body.components, String(oldItem.productionType || '').toUpperCase().trim() === 'OUTSOURCING'); if (owL) return res.status(400).json(owL); } // t117: no money owed without a PO
         }
-        { const pf = partFigureRefusal(pfPartsOf(order.items), req.body?.components); if (pf) return res.status(400).json(pf); } // t125
+        { const pf = partFigureRefusal(pfPartsOf([oldItem]), req.body?.components); if (pf) return res.status(400).json(pf); }
         EXEMPT_FLAG_FIELDS.forEach(f => { delete req.body[f]; });
         // v1.0001335 (ERP-P1-LINE-LOWER-STOCK): manufacturedQty / consumedQty are server-owned (the line and its stored parts keep theirs)
         { const lineB = { ...req.body, id: oldItem.id }; madeUsedKeepStored([oldItem], [lineB]); LINE_PROGRESS_COUNTS.forEach(f => { if (Object.prototype.hasOwnProperty.call(lineB, f)) req.body[f] = lineB[f]; else delete req.body[f]; }); } // v1.0001337 (ERP-1337-C5): all line progress counts
@@ -15329,7 +15341,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
 
                 let updatedCount = 0;
                 const mhHeldBeforeAward = mhOrderHeldForMargin(db, order);
-                if (!mhHeldBeforeAward) { const pf = partFigureRefusal(pfPartsOf(order.items), payload.components.filter(pfNamesPrice).map(({ id, unitCost }) => ({ id, unitCost }))); if (pf) return res.status(400).json(pf); } // t125
+                if (!mhHeldBeforeAward) { const pf = pfAwardRefusal(pfPartsOf(order.items), payload.components.filter(pfNamesPrice)); if (pf) return res.status(400).json(pf); }
                 order.items.forEach(item => {
                     item.components?.forEach(comp => {
                         const targetComponent = comp == null ? undefined : payload.components.find(c => c.id === comp.id);
