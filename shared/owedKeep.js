@@ -23,6 +23,7 @@ const read = (part) => {
         owed: row && !NOT_OWED.includes(status),
         kept: attempt(() => keptDelivered(c), false),
         noStatus: !c.status,
+        flagOff: c.noRfpNeeded !== undefined && !c.noRfpNeeded,
         fromStock: Boolean(c.allocatedFromStockOrderId)
     };
 };
@@ -88,7 +89,10 @@ export function owedPartsRefusal(order, nextItems) {
     for (const [key, parts] of groups(stored.filter((p) => cancelled || !p.fromStock))) {
         const statusless = parts.some((p) => p.noStatus); // else a sent part without a status is stored as NEW
         const able = (sentGroups.get(key) || []).filter((p) => counted(p) && (!p.noStatus || statusless));
-        concerned.push(...uncovered(parts, able, cancelled ? sameDebt : keepsSupplier));
+        const covers = cancelled ? sameDebt : keepsSupplier;
+        // Without a status, switching the flag off makes the server store the part as NEW: nothing owed.
+        const fits = (was, s) => (was.flagOff || !(s.noStatus && s.flagOff)) && covers(was, s);
+        concerned.push(...uncovered(parts, able, fits));
     }
     // B. Stock still on order may be given back, wholly or in part, but not made cheaper or moved.
     if (!cancelled) {
