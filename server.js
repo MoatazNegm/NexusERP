@@ -4669,16 +4669,24 @@ const keepUsedOfDeletedOrder = (order, db) => {
     });
 };
 
+// t115-g2: units received for a bought, partly received part, never more than its quantity
+const receivedUnits = (comp) => Math.min(comp.receivedQty || 0, comp.quantity || 0);
+// a part that holds its row for its full quantity (less what was taken)
+const holdsFullQty = (order, comp) => Boolean(comp.inventoryItemId && ((comp.status === 'RECEIVED' && !isStockOrder(order)) || comp.status === 'RESERVED' || comp.source === 'STOCK') && comp.source !== 'CONSUMED');
+// a bought, partly received part: it holds its row for the received units (less what was taken)
+// v1.0001195: a component bought for stock (forStock / STOCKED) is free stock, never reserved for the order
+const holdsReceivedQty = (order, comp) => Boolean(!holdsFullQty(order, comp) && comp.inventoryItemId && comp.source === 'PROCUREMENT' && !isStockOrder(order) && (comp.receivedQty || 0) > 0 && !comp.forStock && !['CANCELLED', 'ORDERED_FOR_STOCK', 'Manufactured', 'STOCKED'].includes(comp.status));
+
 // the stock row units one part of `order` reserves (the reconcile rule, moved here unchanged by v1.0001345); null = the part reserves no row
 const compReservedQty = (order, comp) => {
     if (comp == null) return null; // ERP-NULL-PART (O1-money): a null part reserves no stock
-    if (comp.inventoryItemId && ((comp.status === 'RECEIVED' && !isStockOrder(order)) || comp.status === 'RESERVED' || comp.source === 'STOCK') && comp.source !== 'CONSUMED') {
+    if (holdsFullQty(order, comp)) {
         // R23: the consumed part has left stock, so it is no longer reserved
         return Math.max(0, (comp.quantity || 0) - (comp.consumedQty || 0));
-    } else if (comp.inventoryItemId && comp.source === 'PROCUREMENT' && !isStockOrder(order) && (comp.receivedQty || 0) > 0 && !comp.forStock && !['CANCELLED', 'ORDERED_FOR_STOCK', 'Manufactured', 'STOCKED'].includes(comp.status)) {
-        // v1.0001195: a component bought for stock (forStock / STOCKED) is free stock, never reserved for the order
-        // R22 (C11): a partly received procured component is reserved for the order for the received part, at receipt.
-        return Math.min(comp.receivedQty || 0, comp.quantity || 0);
+    } else if (holdsReceivedQty(order, comp)) {
+        // R22 (C11): a partly received procured component is reserved for the order for the received part, at receipt;
+        // t115-g2: the units already taken have left stock, so they are no longer reserved
+        return Math.max(0, receivedUnits(comp) - (comp.consumedQty || 0));
     }
     return null;
 };
@@ -4791,6 +4799,32 @@ const ownStockRaiseRefusal = (db, storedOrder, raises) => {
     };
 };
 const applyOwnStockRaises = (raises) => (raises || []).forEach(r => { r.comp.source = 'STOCK'; r.comp.consumedQty = r.used; r.comp.inventoryItemId = r.stored.inventoryItemId; });
+// t115-g2: a stored row can still hold units that were taken from a partly received part of the written order.
+// units other code may have reserved on row `id` for parts of `order` that hold nothing by themselves (released PO units)
+const orderParts = (order) => (order && Array.isArray(order.items) ? order.items : []).flatMap(item => (item ? partListOf(item) : [])).filter(Boolean);
+const sumUnits = (parts, unitsOf) => parts.reduce((total, comp) => total + unitsOf(comp), 0);
+const releasedClaims = (order, id) => sumUnits(orderParts(order), comp => (
+    comp.inventoryItemId === id && hasOwnReleased(comp) && comp.poReleasedQty !== undefined && compReservedQty(order, comp) === null
+        ? Math.max(0, (comp.quantity || 0) - (comp.consumedQty || 0)) : 0));
+// how much of a raise of row `id` is covered by such stale units; units somebody claims are never used
+const staleUnits = (oldOrder, newOrder, db, id, raise, reserved, heldBefore) => {
+    const taken = sumUnits(orderParts(oldOrder), comp => (
+        comp.inventoryItemId === id && holdsReceivedQty(oldOrder, comp)
+            ? Math.max(0, Math.min(comp.consumedQty || 0, receivedUnits(comp))) : 0));
+    if (!(taken > 0)) return 0;
+
+    const isWritten = (o) => o === oldOrder || o === newOrder
+        || (o.id != null && (o.id === oldOrder.id || o.id === newOrder.id));
+    let claims = heldBefore;
+    if (newOrder.status !== OrderStatus.REJECTED) claims += releasedClaims(newOrder, id);
+    (Array.isArray(db.orders) ? db.orders : []).forEach(o => {
+        if (!o || o.status === OrderStatus.REJECTED || isWritten(o)) return;
+        claims += releasedClaims(o, id)
+            + sumUnits(orderParts(o), comp => (comp.inventoryItemId === id ? compReservedQty(o, comp) || 0 : 0));
+    });
+    const stale = Math.min(raise, taken, reserved - claims);
+    return stale > 1e-9 ? stale : 0; // rounding noise is no unit
+};
 const reconcileInventory = (oldOrder, newOrder, db) => {
     keepUsedAllocUnits(oldOrder, newOrder, db); // v1.0001336 (ERP-1336-C1)
     settleLeavingEntries(oldOrder, newOrder, db); // v1.0001343 (ERP-STOCKCANCEL-DELIVERED-ENTRY): money of an in-transit entry that left the order
@@ -4841,9 +4875,13 @@ const reconcileInventory = (oldOrder, newOrder, db) => {
                 // v1.0001196: a reservation is never negative (a release function that already freed the stock must not be released a second time)
                 // ERP-CONSUME-NORESERVE (coder consume): an odd stored reservation (text, object) is read as a number, so a text "6" is not
                 // joined as text ("6"+2 = "62") and an object does not become NaN (stored as null); a number reads exactly as before
-                invItem.quantityReserved = Math.max(0, (Number(invItem.quantityReserved) || 0) + delta);
+                const reserved = Number(invItem.quantityReserved) || 0;
+                const stale = delta > 0 && !wasRejected && oldOrder && newOrder
+                    ? staleUnits(oldOrder, newOrder, db, id, delta, reserved, oldMap.get(id) || 0) : 0;
+                const next = Math.max(0, reserved + delta - stale);
+                invItem.quantityReserved = stale ? Math.round(next * 1000) / 1000 : next;
                 syncLots(invItem);
-                console.log(`[Inventory] Reconciled ${invItem.sku}: Delta ${delta}, New Reserved: ${invItem.quantityReserved}`);
+                console.log(`[Inventory] Reconciled ${invItem.sku}: Delta ${delta - stale}, New Reserved: ${invItem.quantityReserved}`);
             }
         });
         return true;
