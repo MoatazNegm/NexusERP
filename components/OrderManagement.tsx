@@ -1341,6 +1341,10 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
     }
   };
 
+  // Close a stored order before a list or the contract screen is shown, or the look-up effect above brings its form tab back
+  // (t98). Unsaved edits of that order are dropped, as with Create New. A new form that was never saved is kept.
+  const closeOpen = () => { if (editingOrderId) resetForm(); };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (editStatus.isFrozen) return;
@@ -1903,7 +1907,7 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
           <i className="fa-solid fa-boxes-stacked"></i> Stock Orders
         </button>
         <button
-          onClick={() => setActiveTab('logged')}
+          onClick={() => { closeOpen(); setActiveTab('logged'); }}
           className={`px-8 py-2.5 rounded-lg text-xs font-black uppercase tracking-widest transition-all relative flex items-center gap-2 whitespace-nowrap ${activeTab === 'logged'
             ? (hasLoggingViolations ? 'bg-rose-50 text-rose-600 shadow-sm border border-rose-100' : 'bg-white text-blue-600 shadow-sm')
             : (hasLoggingViolations ? 'text-rose-500 hover:text-rose-700 hover:bg-rose-50' : 'text-slate-500 hover:text-slate-800')
@@ -1927,19 +1931,19 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
             New Blanket Order
           </button>
           <button
-            onClick={() => setBlanketSubTab('new_contract')}
+            onClick={() => { closeOpen(); setBlanketSubTab('new_contract'); }}
             className={`px-6 py-2 rounded-lg text-xs font-black uppercase tracking-widest transition-all ${blanketSubTab === 'new_contract' ? 'bg-white text-teal-600 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}
           >
             New Contract
           </button>
           <button
-            onClick={() => { setBlanketSubTab('logged_contracts'); setContractListMessage(null); }}
+            onClick={() => { closeOpen(); setBlanketSubTab('logged_contracts'); setContractListMessage(null); }}
             className={`px-6 py-2 rounded-lg text-xs font-black uppercase tracking-widest transition-all ${blanketSubTab === 'logged_contracts' ? 'bg-white text-teal-600 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}
           >
             Logged Contracts
           </button>
           <button
-            onClick={() => setBlanketSubTab('logged_blanket')}
+            onClick={() => { closeOpen(); setBlanketSubTab('logged_blanket'); }}
             className={`px-6 py-2 rounded-lg text-xs font-black uppercase tracking-widest transition-all flex items-center gap-1.5 ${blanketSubTab === 'logged_blanket' ? 'bg-white text-teal-600 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}
           >
             <i className="fa-solid fa-layer-group text-[10px]"></i> Logged Blanket Orders ({loggedStats.blanket})
