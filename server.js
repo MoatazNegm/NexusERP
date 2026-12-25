@@ -16753,6 +16753,17 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 break;
 
             case 'consume-factory-component':
+                // A cancelled part is refused first, whatever quantity is asked: nothing is read from stock and nothing is changed
+                const cfcAsked = payload.itemId && payload.compId
+                    ? order.items?.find(i => i?.id === payload.itemId)?.components?.find(c => c?.id === payload.compId)
+                    : null;
+                if (String(cfcAsked?.status || '').toUpperCase() === 'CANCELLED') {
+                    const cfcName = cfcAsked.description || cfcAsked.id;
+                    throw Object.assign(
+                        new Error(`Refused: the part "${cfcName}" is cancelled, so it cannot be used. Nothing was changed.`),
+                        { errorAr: `مرفوض: الجزء "${cfcName}" ملغى، لذلك لا يمكن استخدامه. لم يتم تغيير أي شيء.` }
+                    );
+                }
                 if (!payload.itemId || !payload.compId || !payload.qty) throw new Error("Item ID, Component ID and quantity required");
                 const cfcItem = order.items.find(i => i.id === payload.itemId);
                 if (!cfcItem) throw new Error("Item not found");
