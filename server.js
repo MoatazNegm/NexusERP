@@ -82,6 +82,7 @@ import { countsAsReportCost, isUnboughtComponent } from './shared/reportCost.js'
 import { orderCustomerKey, orderRefKey, duplicateOrderOf, whitespaceDuplicateOrderOf, duplicateOrderRefusal, CUSTOMER_REQUIRED, CUSTOMER_REQUIRED_AR, orderCustomerMissing } from './shared/orderInput.js'; // R38 B9
 import { computeReceivables, computePayables, orderPaidInLE, orderReceivableLE, closedContractCoverage, orderCommitmentGrossAP, orderWhtAmountAP, orderFxAP, figAP, compTaxPctAP, taxPctOrDefault, isSupplierPoPartAP, isOwnSupplierPoRowAP, apPoQtyAP, apOwnRowIndexAP, supplierAllocViewAP, viewAllocationsOfAP } from './shared/arap.js'; // v1.0001341: own PO rows + PO quantity once
 import { noPoAmendRefusal } from './shared/noPoAmendKeep.js';
+import { sourceGoneRefusal } from './shared/deadStock.js';
 import { owedRouteRefusal } from './shared/owedRouteKeep.js';
 import { owedPartsRefusal } from './shared/owedKeep.js';
 import { isInternalStockOrder, isInternalStockMoneyOrder, isRenamedStockOrder, orderPaymentsLE, isRealizedSale, ownLinesAreSales, paymentLE, blanketRootOf, callOffsOfBlanket, trimRef, resolveBlanketLink, blanketLinkRefusal, blanketLinkMap, isRejectedStatus, sameCustomerName } from './shared/orderMoney.js';
@@ -7466,6 +7467,15 @@ function liveOwedStockPartOf(orders, e, capIdx) {
 // the allocatedQty it had at the cancel, so every unit an in-transit entry of a not-cancelled order counted then and no longer counts
 // (holder cancelled, entry left) read as a unit of the stock PO again (shared/allocHeld.js heldAwayQty): 2 delivered units on PO-K1-1
 // counted on the kept stock part AND on the order that kept them (rej_ORD-K1 228 + rej_ORD-E1 91.20 on a PO of 228).
+// t123: where an in-transit entry's units can go when they leave its order (as entryLeavesOrder decides)
+function entrySourceOf(db, holder) {
+    return (e) => {
+        const t = liveOwedStockPartOf(db.orders || [], e);
+        if (t && t.so.id !== holder.id && compHasId(t.comp)) return 'live';
+        const so = (db.orders || []).find(o => o && o.id === e.allocatedFromStockOrderId);
+        return so && so.id !== holder.id ? 'kept' : 'gone';
+    };
+}
 function frozenStockPartOf(orders, e) {
     if (!isPartObject(e) || !e.allocatedFromStockOrderId) return null;
     const so = (Array.isArray(orders) ? orders : []).find(o => o && o.id === e.allocatedFromStockOrderId);
@@ -8642,6 +8652,7 @@ const updateInCollection = (col) => (req, res) => {
         // ERP-OWNSTOCK-RAISE-RESERVE: a raised used-up own-stock part is taken from stock again and reserves the extra units
         // Last of the field rules, so the refusals above judge the values as sent: a plain save writes no buying fields.
         if (Array.isArray(req.body.items)) buyingFieldsKeepStored(oldItem.items, req.body.items);
+        if (col === 'orders' && req.body.items !== undefined) { const dsS = sourceGoneRefusal(oldItem, req.body.items, entrySourceOf(db, oldItem)); if (dsS) return res.status(400).json(dsS); }
         // t124: a plain save during review may not turn a supplier-less outsourcing part into money owed
         if (Array.isArray(req.body.items)) keepSupplierlessMarks(oldItem, (oldItem.items || []).flatMap(it => (it && it.components) || []), req.body.items.flatMap(it => (it && it.components) || []));
         if (col === 'orders' && req.body.items !== undefined) { const owS = owedPartsRefusal(oldItem, req.body.items); if (owS) return res.status(400).json(owS); }
@@ -10414,6 +10425,7 @@ app.put('/api/v1/orders/:id/items/:itemId', (req, res) => {
       const ubL = usedLowerRefusal(order, nextItems.map((it, k) => (k === itemIdx ? { ...it, id: oldItem.id } : it))); if (ubL) return res.status(400).json(ubL); // v1.0001335 (ERP-P1-LINE-LOWER-STOCK)
       const alL = allocPartClientRefusal(order, nextItems, db.orders || []); if (alL) return res.status(400).json(alL); // v1.0001320 (ERP-ALLOC-RAISE-DRAIN, ERP-ALLOC-PART-REAWARD)
       const miL = tradingMirrorPoRefusal(order, nextItems, db.orders || []); if (miL) return res.status(400).json(miL); // v1.0001320 round 2 (ERP-UPDATECOMP-COSTQTY (a))
+      { const dsL = sourceGoneRefusal(order, nextItems, entrySourceOf(db, order)); if (dsL) return res.status(400).json(dsL); }
       { const owL = owedPartsRefusal(order, nextItems); if (owL) return res.status(400).json(owL); }
       if (mhRequestRefused(db, order, nextItems)) return res.status(400).json(mhRefusalBody());
       // ERP-OWNSTOCK-RAISE-RESERVE: a raised used-up own-stock part is taken from stock again and reserves the extra units
@@ -15038,6 +15050,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     const ubU = usedLowerRefusal(order, ucItems); if (ubU) return res.status(400).json(ubU); // v1.0001335 (ERP-P1-LINE-LOWER-STOCK): not below the used units
                     // v1.0001320 (ERP-ALLOC-RAISE-DRAIN, ERP-ALLOC-PART-REAWARD): a stock-allocation part keeps status / PO / source; a raise only by what the stock part holds
                     const alU = allocPartClientRefusal(order, ucItems, db.orders || []); if (alU) return res.status(400).json(alU);
+                    { const dsU = sourceGoneRefusal(order, ucItems, entrySourceOf(db, order)); if (dsU) return res.status(400).json(dsU); }
                     { const owU = owedPartsRefusal(order, ucItems); if (owU) return res.status(400).json(owU); }
                     // ERP-OWNSTOCK-RAISE-RESERVE: a raised used-up own-stock part is taken from stock again and reserves the extra units
                     { const osRs = ownStockRaises(order, ucItems); const osR = ownStockRaiseRefusal(db, order, osRs); if (osR) return res.status(400).json(osR);
