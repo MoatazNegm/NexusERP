@@ -204,8 +204,8 @@
   },
   {
     "step_number": "30",
-    "description": "[FB5855 section F: a cost sheet on an earlier order still moves part and order to RUNNING_OUTSOURCING_CONTRACT; on a held one it is refused]  The same on ofnew and ofwaith.",
-    "success_symptom": "ofnew: 200, part and order RUNNING_OUTSOURCING_CONTRACT. ofwaith: 400, nothing changed (order IN_HOLD, part as before).",
+    "description": "[FB5855 section F: a cost sheet on a LOGGED order is filed and changes no order or part status; on a held one it is refused]  The same on ofnew and ofwaith.",
+    "success_symptom": "ofnew: 200, the sheet is filed; the order stays LOGGED and the part NEW. ofwaith: 400, nothing changed (order IN_HOLD, part as before).",
     "points": 1,
     "record": "status"
   }
