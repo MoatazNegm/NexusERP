@@ -79,7 +79,7 @@ import { offerSupplierDrop } from './shared/offerSupplier.js';
 import { buyingFieldsKeepStored, ORDER_CANCEL_ROLES, ROLLBACK_TO_LOGGED_DENIED, rollbackToLoggedStateRefusal, rollbackToLoggedPoRefusal, poPartsDropRefusal, dupPartLinkRefusal, poPartTermsRefusal, allocPartClientRefusal, isRealStockAllocation, allocPartActionRefusal, rfpAwardStateRefusal, issuedPoPartsOf, consumedPoPartsOf, consumedPoQtyHeld, idlessIssuedPoPairs, exemptFlagsKeepStored, EXEMPT_FLAG_FIELDS, poFieldsKeepStored, newPartsServerFields, newLinesServerCounts, droppedLineCountsLogText, LINE_PROGRESS_COUNTS, addedPartServerFields, receiptFieldsRefusal, receiveComponentRefusal, stockPartsStatusRefusal, stockPartPoStatusRefusal, lineReceiptRefusal, droppedFieldsLogText, reallyDroppedCount, PO_OWNED_FIELDS, stockCopyHoldsPo, stockDupFree, stockDupText, stockDupPartRefusal, stockPartBaseOf, stockIdCopies, primaryStockCopy, dupLineIdRefusal, pairLinesAndParts, ownStockDupPartRefusal } from './shared/orderPermissions.js';
 import { recordRevMiddleware, staleRefusal } from './shared/orderRev.js'; // a save from an old copy of an order is refused
 import { mergeBackgroundChanges } from './shared/backgroundMerge.js';
-import { makeTextSafe, statusGate } from './shared/textGuard.js';
+import { makeTextSafe, mayHoldToString, statusGate } from './shared/textGuard.js';
 import { fieldTextGate, jsonCopy, nextInternalNumber } from './shared/fieldText.js';
 import { AI_PROVIDERS, CLAUDE_MODELS, CLAUDE_MODEL_IDS, DEFAULT_CLAUDE_MODEL, AI_MODEL_NAME_RE, MAX_AI_MODELS, normalizeModelList, effectiveOpenAiModels, isOpenRouterUrl, modelListInputError } from './shared/aiModels.js';
 import { computeStockValue } from './shared/stockValue.js';
@@ -1220,18 +1220,27 @@ const readDb = (customPath = null) => {
 
   try {
     const raw = fs.readFileSync(targetPath, 'utf8');
-    const db = makeTextSafe(JSON.parse(raw));
+    // The walk that marks odd stored values is slow on a large file, so it runs only when the text can hold one.
+    const mark = mayHoldToString(raw) ? makeTextSafe : (data) => data;
+    const db = mark(JSON.parse(raw));
     if (db.settings?.[0]?.dbSchemaVersion < CURRENT_SCHEMA_VERSION) {
       applySchemaMigrations(db, targetPath);
+      mark(db); // the migration puts copies in place
     }
     reconcileStockAllocations(db, targetPath);
     fillMissingSupplierAdvance(db); // Round 1329 (ERP-UNALLOC-PAY, money)
     noteMarginHolds(db);
-    return makeTextSafe(db);
+    return db;
   } catch (err) {
     console.error(`[DB] Read error on ${targetPath}:`, err);
     if (fs.existsSync(bakPath)) {
-      try { const bdb = makeTextSafe(JSON.parse(fs.readFileSync(bakPath, 'utf8'))); fillMissingSupplierAdvance(bdb); return makeTextSafe(bdb); } catch {}
+      try {
+        const bakRaw = fs.readFileSync(bakPath, 'utf8');
+        const bdb = JSON.parse(bakRaw);
+        if (mayHoldToString(bakRaw)) makeTextSafe(bdb);
+        fillMissingSupplierAdvance(bdb);
+        return bdb;
+      } catch {}
     }
     return {};
   }
