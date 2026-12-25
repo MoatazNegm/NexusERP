@@ -44,7 +44,7 @@
   {
     "step_number": "7",
     "description": "[FB6106 section G: orders outside the rule: blanket, contract, stock and healthy orders work as before] Issue a PO on a blanket order, a contract order and a stock order with the same figures. On a healthy order use update-component ORDERED, add-component ORDERED and an award without a price.",
-    "success_symptom": "Every action succeeds.",
+    "success_symptom": "Every action succeeds, except: on an order open for buying, update-component ORDERED and add-component ORDERED for a part with no supplier purchase order are refused HTTP 400 with nothing changed (t117-g1, t136).",
     "points": "1",
     "record": "status"
   },
