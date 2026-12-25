@@ -69,6 +69,7 @@ import { cnpOfEntry, cnpAccountList, normalizeCnpLines, cnpAutoOfRow, cnpAutoOfS
 import { poDueLE } from './shared/accountMoves.js'; // R47 A2: what a PO still owes (party entry order fill)
 import { statusForChecks, orderHoldNote, keepStatusBeforeHold } from './shared/orderHoldRules.js'; // t99b: a hold does not open what the status before it keeps shut
 import { saveRefusal, createRefusal, actionRefusal, sheetMayMove, keepOwnFields, reviewEnded } from './shared/orderStatusRules.js';
+import { stageOnSave, stageBeforeBlock } from './shared/stageKeep.js';
 import { buyingClosed, boughtStatus, cleanNewPart, cleanNewItems, partChangeRefusal, convertRefusal, cleanNewOrder, keepSupplierlessMarks } from './shared/buyingGate.js';
 import { owedWithoutPoRefusal } from './shared/owedWithoutPo.js';
 import { newPartRefusal } from './shared/newPartOwed.js';
@@ -5798,6 +5799,9 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
         const isBlanket = Boolean(order.blanketOrder || order.contractId || order.blanketContractId);
         const isStock = isStockOrder(order);
         nextStatus = evaluateMarginStatus(linesWithoutNullParts(order.items), minMargin, order.status || OrderStatus.LOGGED, marginFx(order), isBlanket, isStock, order.marginReleasedSig, blockedBeforeReviewEnd(order, oldOrder));
+
+        // a finished order keeps its stage; the margin hold flag stays on it (shared/stageKeep.js)
+        nextStatus = stageOnSave(compKeepBase ? statusForChecks(compKeepBase) : undefined, order.status, nextStatus);
 
         if (nextStatus !== order.status) {
             const old = order.status || 'NEW';
@@ -16542,7 +16546,9 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     order.status !== OrderStatus.IN_HOLD && order.status !== OrderStatus.REJECTED;
                 if (!inMarginBlock && !flagOnly) throw new Error("Order does not have a margin block");
                 if (inMarginBlock) {
-                    if (!reviewEnded(order)) order.status = OrderStatus.TECHNICAL_REVIEW; // review never ended: back to it, so it can still be finished and nothing is bought before
+                    const blockedFrom = stageBeforeBlock(order.logs); // a finished order gets its stage back
+                    if (blockedFrom) order.status = blockedFrom;
+                    else if (!reviewEnded(order)) order.status = OrderStatus.TECHNICAL_REVIEW; // review never ended: back to it, so it can still be finished and nothing is bought before
                     else order.status = ((order.items || []).length > 0 && order.items.every(i => i.productionType === 'OUTSOURCING')) ? OrderStatus.RUNNING_OUTSOURCING_CONTRACT : OrderStatus.WAITING_SUPPLIERS;
                 }
                 delete order.marginHoldOpen;
