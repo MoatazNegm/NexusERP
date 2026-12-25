@@ -137,6 +137,8 @@ const apiGuide = await dataService.get_user_guide('json', false);
 
 **Saving from an old copy (\`recordRev\`):** every order in a reply of \`/api/v1/orders...\` carries \`recordRev\`, computed from the stored order and never stored. Send it back unchanged with \`PUT /api/v1/orders/:id\` and with the add, change and delete of a line (in the body; for the delete also the header \`x-record-rev\`). If the order was changed after that copy was read, the answer is 409 \`{ code: 'STALE_COPY', error, errorAr }\` and nothing is stored: read the order again and repeat the change. A save without \`recordRev\` is not checked. A role or lock refusal (403) comes first.
 
+**Awarded cost and tax:** a plain save (\`PUT /api/v1/orders/:id\`) keeps the stored \`unitCost\` and \`taxPercent\` of a part that is \`AWARDED\` and stays \`AWARDED\`: other values sent for them are not stored, and no error is returned. To change them, use the \`update-component\` action or a new award (\`award-tender-batch\`) on \`POST /api/v1/orders/:id/dispatch-action\`.
+
 #### Blanket Contracts
 | Method | Endpoint | Description |
 |---|---|---|

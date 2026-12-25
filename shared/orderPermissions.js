@@ -1082,6 +1082,8 @@ const isFreeStatus = (status, source) => ['NEW', 'PENDING_OFFER', 'CANCELLED'].i
 // Up to these statuses a plain save may move a part to procurement.
 const OPEN_SOURCE_STATUS = ['CANCELLED', 'NEW', 'PENDING_OFFER', 'RFP_SENT', 'AWARDED'];
 const BUYING_STORED_FIELDS = ['supplierId', 'supplierName', 'receivedQty', 'receivedValueNet'];
+// A part that was awarded and stays awarded keeps these too.
+const AWARDED_STORED_FIELDS = ['unitCost', 'taxPercent'];
 const sameValue = (a, b) => a === b || (a !== null && b !== null && typeof a === 'object' && typeof b === 'object' && JSON.stringify(a) === JSON.stringify(b));
 const holdsValue = (v) => v !== undefined && v !== null && v !== '';
 const namesSupplier = (c) => [c.supplierId, c.supplierName].some(v => (typeof v === 'string' && v.trim() !== '') || Number.isFinite(v));
@@ -1110,6 +1112,10 @@ const keepPairedPart = (p, sp) => {
     const sourceBack = toProcurement && !OPEN_SOURCE_STATUS.includes(statusWith(p.source)) && !(stockCopyHoldsPo(sp) && namesSupplier(sp));
     if (sourceBack && keepStoredField(p, sp, 'source')) lost = true;
     if (changed && !isFreeStatus(p.status, p.source) && keepStoredField(p, sp, 'status')) lost = true;
+    // Looked at last: the status rule above decides which status the part ends with.
+    if (canonStatus(sp.status) === 'AWARDED' && canonStatus(p.status) === 'AWARDED') {
+        AWARDED_STORED_FIELDS.forEach(f => { if (keepStoredField(p, sp, f)) lost = true; });
+    }
     return lost;
 };
 
