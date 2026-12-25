@@ -45,7 +45,8 @@ const judge = (order, action, payload, orders) => {
         parts = owingNamed(order, list(payload.components));
         words = ['ask suppliers for offers', 'طلب عروض من الموردين'];
     } else if (action === 'award-tender-batch') {
-        parts = owingNamed(order, records(payload.components).map(c => c.id));
+        // The caller matches every truthy entry by its id; a plain value has none, so it names the parts without an id.
+        parts = owingNamed(order, list(payload.components).filter(Boolean).map(c => c.id));
         words = ['choose an offer', 'اختيار عرض'];
     } else if (action === 'set-production-type') {
         parts = owingRemoved(order, payload, orders);
