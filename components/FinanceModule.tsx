@@ -8186,7 +8186,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                                   )}
                                 </>
                               )}
-                              {o.status === OrderStatus.NEGATIVE_MARGIN && (
+                              {(o.status === OrderStatus.NEGATIVE_MARGIN || (Boolean((o as any).marginHoldOpen) && !o.blanketOrder && !o.contractId && !o.blanketContractId && !isInternalStockOrder(o as any) && o.status !== OrderStatus.IN_HOLD && o.status !== OrderStatus.REJECTED)) && (
                                 <button
                                   onClick={() => setDecisionModal({ type: 'marginRelease', entityId: o.id, entityName: o.internalOrderNumber })}
                                   className="px-1.5 py-1 min-h-[32px] bg-rose-600 hover:bg-rose-700 text-white rounded-lg text-[8px] font-black uppercase shadow-sm shadow-rose-200 shrink-0 flex flex-col items-center justify-center text-center leading-tight"

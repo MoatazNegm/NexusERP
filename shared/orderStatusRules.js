@@ -179,7 +179,7 @@ export const sheetMayMove = (from) => !['IN_HOLD', 'REJECTED', 'FULFILLED'].incl
 // The two fields only the server writes. stored = the stored order (null on a create), next = the order about to be stored.
 // Changes and returns next.
 export const keepOwnFields = (stored, next) => {
-    for (const field of ['statusBeforeHold', 'marginReleasedSig']) {
+    for (const field of ['statusBeforeHold', 'marginReleasedSig', 'marginHoldOpen']) {
         if (stored && Object.hasOwn(stored, field)) next[field] = stored[field];
         else delete next[field];
     }

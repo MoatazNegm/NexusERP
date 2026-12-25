@@ -983,6 +983,34 @@ const mhOrderHeldForMargin = (db, order) => {
     return isMarginBreach(cost, markupPct, minMargin);
 };
 
+// ERP-MARGIN-HOLD-STICKY (t133): a margin hold stays on the order until a management release
+// An order flagged as held for margin stays so until management releases it (the flag is `marginHoldOpen`).
+const marginExempt = (order) => Boolean(order.blanketOrder || order.contractId || order.blanketContractId || isStockOrder(order));
+
+// Runs on every read, so it must never throw on a broken record. It only ever sets the flag.
+const noteMarginHold = (db, order) => {
+    if (!order || typeof order !== 'object') return;
+    try {
+        if (marginExempt(order)) return;
+    } catch { /* cannot be judged: not treated as exempt */ }
+    try {
+        if (statusForChecks(order) === OrderStatus.NEGATIVE_MARGIN || mhOrderHeldForMargin(db, order)) order.marginHoldOpen = true;
+    } catch { /* figures too broken to judge */ }
+};
+
+const noteMarginHolds = (db) => {
+    if (!db || !Array.isArray(db.orders)) return;
+    db.orders.forEach(order => noteMarginHold(db, order));
+};
+
+const marginHoldExemptRefusal = (stored, next) => {
+    if (!stored?.marginHoldOpen || marginExempt(stored) || !marginExempt(next)) return null;
+    return {
+        error: 'This order was held for margin. It cannot be made a blanket order, a call-off, a contract order or a stock order until management releases the hold. It can still be returned as a standard order.',
+        errorAr: 'تم إيقاف هذا الطلب بسبب هامش الربح. لا يمكن تحويله إلى طلب إطاري أو أمر سحب أو طلب عقد أو طلب مخزون حتى تفرج عنه الإدارة. لا يزال من الممكن إرجاعه كطلب عادي.'
+    };
+};
+
 const mhPartOwesSupplier = (comp) => {
     if (!isOwnSupplierPoRowAP(comp)) return false;
     const status = String(comp.status || '').toUpperCase();
@@ -1117,6 +1145,7 @@ const readDb = (customPath = null) => {
     }
     reconcileStockAllocations(db, targetPath);
     fillMissingSupplierAdvance(db); // Round 1329 (ERP-UNALLOC-PAY, money)
+    noteMarginHolds(db);
     return makeTextSafe(db);
   } catch (err) {
     console.error(`[DB] Read error on ${targetPath}:`, err);
@@ -8506,6 +8535,8 @@ const updateInCollection = (col) => (req, res) => {
     }
     let updated = { ...oldItem, ...req.body };
     if (col === 'orders') keepOwnFields(oldItem, updated);
+    const holdRefusal = col === 'orders' && marginHoldExemptRefusal(oldItem, updated);
+    if (holdRefusal) return res.status(400).json(holdRefusal);
     if (col === 'orders') {
         // Written only by the step that finishes the review: a save keeps exactly what the stored record has.
         if (oldItem && Object.hasOwn(oldItem, 'technicalReviewFinishedAt')) updated.technicalReviewFinishedAt = oldItem.technicalReviewFinishedAt;
@@ -8575,6 +8606,11 @@ const updateInCollection = (col) => (req, res) => {
                 if (!o || o.customerName !== oldItem.name) continue;
                 const sm = stockMoneyRefusal(o, { ...o, customerName: newNm }, `renaming customer ${oldItem.name} to '${newNm}'`);
                 if (sm) return res.status(400).json({ error: sm });
+                const holdRefusal = marginHoldExemptRefusal(o, { ...o, customerName: newNm });
+                if (holdRefusal) {
+                    const number = o.internalOrderNumber || o.id;
+                    return res.status(400).json({ error: `${holdRefusal.error} (order ${number})`, errorAr: `${holdRefusal.errorAr} (الطلب ${number})` });
+                }
             }
         }
     }
@@ -9363,6 +9399,11 @@ app.post('/api/v1/customers/merge', (req, res) => {
                 if (!o || !secNames.includes(o.customerName)) continue;
                 const sm = stockMoneyRefusal(o, { ...o, customerName: primary.name }, `merging customer ${o.customerName} into '${primary.name}'`);
                 if (sm) return res.status(400).json({ error: sm });
+            const holdRefusal = marginHoldExemptRefusal(o, { ...o, customerName: primary.name });
+            if (holdRefusal) {
+                const number = o.internalOrderNumber || o.id;
+                return res.status(400).json({ error: `${holdRefusal.error} (order ${number})`, errorAr: `${holdRefusal.errorAr} (الطلب ${number})` });
+            }
             }
         }
 
@@ -13855,16 +13896,12 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 // issued PO, as the Procurement screen locks it (shared/orderPermissions.js rollbackToLoggedPoRefusal); a cancelled order reopens as before.
                 { const poRef = rollbackToLoggedPoRefusal(order, db.orders || []); if (poRef) return res.status(400).json(poRef); }
                 // ERP-HELD-ROLLBACK-BLANKET (t130): a return to Logged never makes a margin-held order a blanket order
-    // A held order must not become exempt from its hold here: that would let its parts be bought without a release.
-    const asksForBlanket = Boolean(payload && payload.isBlanket);
-    const alreadyExempt = Boolean(order.blanketOrder || order.contractId || order.blanketContractId) || isStockOrder(order);
-    if (asksForBlanket && !alreadyExempt
-        && (mhOrderHeldForMargin(db, order) || statusForChecks(order) === OrderStatus.NEGATIVE_MARGIN)) {
-        return res.status(400).json({
-            error: 'This order is held for margin and cannot be made a blanket order until management releases it or the margin recovers. It can still be returned as a standard order.',
-            errorAr: 'هذا الطلب محتجز بسبب هامش الربح ولا يمكن تحويله إلى طلب إطاري حتى تفرج عنه الإدارة أو يتحسن الهامش. لا يزال من الممكن إرجاعه كطلب عادي.'
-        });
-    }
+                // flag the hold before the parts are dropped below; a flagged order must not come out of here exempt
+                noteMarginHold(db, order);
+                if (payload && payload.isBlanket) {
+                    const holdRefusal = marginHoldExemptRefusal(order, { ...order, blanketOrder: true });
+                    if (holdRefusal) return res.status(400).json(holdRefusal);
+                }
                 // v1.0001218: what is released here is put back onto the delivered POs a cancelled order kept (reattachKeptSupplierAllocations below).
                 // v1.0001343 (ERP-STOCKCANCEL-DELIVERED-ENTRY, money): an in-transit entry the rollback takes off the order (not a kept delivered PO,
                 // which moves to keptSupplierPos below) takes its money to the live stock part its units go back to, or stays owed as a kept
@@ -16360,9 +16397,15 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
 
             case 'release-margin':
                 if (!isAdminUser(req) && !(req.roles || []).includes('management')) throw new Error("Only management can release a margin block");
-                if (order.status !== OrderStatus.NEGATIVE_MARGIN) throw new Error("Order does not have a margin block");
-                if (!reviewEnded(order)) order.status = OrderStatus.TECHNICAL_REVIEW; // review never ended: back to it, so it can still be finished and nothing is bought before
-                else order.status = ((order.items || []).length > 0 && order.items.every(i => i.productionType === 'OUTSOURCING')) ? OrderStatus.RUNNING_OUTSOURCING_CONTRACT : OrderStatus.WAITING_SUPPLIERS; // Return to procurement flow (R30 19:24: outsourcing never WAITING_SUPPLIERS)
+                const inMarginBlock = order.status === OrderStatus.NEGATIVE_MARGIN;
+                const flagOnly = !inMarginBlock && order.marginHoldOpen && !marginExempt(order) &&
+                    order.status !== OrderStatus.IN_HOLD && order.status !== OrderStatus.REJECTED;
+                if (!inMarginBlock && !flagOnly) throw new Error("Order does not have a margin block");
+                if (inMarginBlock) {
+                    if (!reviewEnded(order)) order.status = OrderStatus.TECHNICAL_REVIEW; // review never ended: back to it, so it can still be finished and nothing is bought before
+                    else order.status = ((order.items || []).length > 0 && order.items.every(i => i.productionType === 'OUTSOURCING')) ? OrderStatus.RUNNING_OUTSOURCING_CONTRACT : OrderStatus.WAITING_SUPPLIERS;
+                }
+                delete order.marginHoldOpen;
                 {
                     const dbS = (db.settings && Array.isArray(db.settings) && db.settings.length > 0) ? db.settings[0] : (db.settings || {});
                     let mm = dbS.minimumMarginPct || 15;
