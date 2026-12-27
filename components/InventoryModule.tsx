@@ -12,6 +12,7 @@ import {
   showOpeningFallback, isolate, SHOWN_LABELS, qtyForms, amountForms, matchesShown, round3,
 } from '../utils/lotView';
 import { noSupplierText, supplierLabel, namedLots, supplierWords, lotQtyWords, timerState, timerWords, componentHit, lineView, deliverView } from '../utils/stockSearch';
+import { hasOpenSupplierPart } from '../shared/madeCountRules.js';
 
 type InventoryTab = 'inventory' | 'reception' | 'hub' | 'dispatch' | 'opening';
 type InventorySubTab = 'component-stock' | 'product-stock' | 'total-stock';
@@ -1528,17 +1529,28 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
   }, [totalStockItems, stockMetricFilter, searchQuery, suppliers, language]);
 
   // Flattened rows for Hub Intake table (no rowSpan needed)
-  type HubIntakeRow = { order: CustomerOrder; item: CustomerOrderItem; mfd: number; hub: number; readyForIntake: number; isFallback: boolean };
+  type HubIntakeRow = { order: CustomerOrder; item: CustomerOrderItem; mfd: number; hub: number; readyForIntake: number; isFallback: boolean; noButton?: boolean; isOrderRow?: boolean };
+  const isInHub = (line: CustomerOrderItem) => numOf(line.hubReceivedQty) >= getItemEffectiveQty(line);
+  // Bought goods still on the way from the supplier. Made and outsourced lines are never due.
+  const isDue = (line: CustomerOrderItem) => (!line.productionType || line.productionType === 'TRADING') &&
+    getItemEffectiveQty(line) > 0 && hasOpenSupplierPart(line);
+  const allInHubText = isAr ? 'كل البنود في المركز' : 'All lines in the hub';
   const hubIntakeRows = useMemo<HubIntakeRow[]>(() => {
     const rows: HubIntakeRow[] = [];
     finishedGoodsAwaitingHub.forEach(order => {
       const hasItemLevel = order.items.some(i => round3((i.manufacturedQty || 0) - (i.hubReceivedQty || 0)) > 0);
       if (!hasItemLevel && order.status === OrderStatus.MANUFACTURING_COMPLETED) {
-        // Fallback row for legacy orders
-        order.items.forEach(item => {
+        // Fallback rows for orders with no made units waiting
+        const anyDue = order.items.some(isDue);
+        const lines = order.items.filter(item => !isDue(item) && !isInHub(item));
+        lines.forEach(item => {
           const qty = getItemEffectiveQty(item);
-          rows.push({ order, item, mfd: qty, hub: 0, readyForIntake: qty, isFallback: true });
+          rows.push({ order, item, mfd: qty, hub: 0, readyForIntake: qty, isFallback: true, noButton: anyDue });
         });
+        // Everything is in the hub: the order still needs one row for its button
+        if (!lines.length && !anyDue && order.items.length) {
+          rows.push({ order, item: order.items[0], mfd: 0, hub: 0, readyForIntake: 0, isFallback: true, isOrderRow: true });
+        }
       } else {
         order.items.forEach(item => {
           const mfd = item.manufacturedQty || 0;
@@ -1580,19 +1592,25 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
       || (!lines.some(l => l.lots.length) && searchHit(opsQuery, ...supplierWords([], suppliers)));
   });
 
-  const hubViewRows = hubIntakeRows.map(r => {
+  // The one row of an order whose lines are all in the hub stands for every line of it
+  const wholeLines = (o: CustomerOrder) => o.items.map(i => viewOf(i, 0, getItemEffectiveQty(i)));
+  const hubViewRows = hubIntakeRows.filter(r => !r.isOrderRow || !supplierFilter || wholeLines(r.order).some(l => l.qty > 0)).map(r => {
+    if (r.isOrderRow) return { ...r, lots: [] as any[] };
     if (!supplierFilter) return { ...r, lots: viewOf(r.item, numOf(r.hub), numOf(r.mfd)).lots };
     const view = intakeView(r.item, numOf(r.hub), numOf(r.mfd), supplierFilter);
     return { ...r, lots: namedLots(view.lots, suppliers), mfd: view.manufactured, hub: view.inHub, readyForIntake: view.ready };
-  }).filter(r => !supplierFilter || r.readyForIntake > 0);
+  }).filter(r => !supplierFilter || r.isOrderRow || r.readyForIntake > 0);
   const hubShownRows = hubViewRows.filter(r => {
     if (!opsQuery) return true;
     const type = getPoTypeConfig(getOrderPoType(r.order, r.item));
     const status = r.order.status === OrderStatus.MANUFACTURING_COMPLETED ? ['MFG Complete', 'اكتمل التصنيع'] : ['In Production', 'قيد الإنتاج'];
+    const orderWords = [...status, ...typeWords(type), ...timerWords(r.order, config.settings.transitToHubLimitHrs, nowMs)];
+    if (r.isOrderRow) return wholeLines(r.order).some(l => lineHit(r.order, l, 'All lines in the hub', 'كل البنود في المركز', ...orderWords));
     return lineHit(r.order, { item: r.item, lots: r.lots, qty: r.readyForIntake }, qtyForms(r.mfd, r.item.unit), qtyForms(r.hub, r.item.unit),
-      qtyForms(getItemEffectiveQty(r.item), r.item.unit), ...status, ...typeWords(type), ...timerWords(r.order, config.settings.transitToHubLimitHrs, nowMs));
+      qtyForms(getItemEffectiveQty(r.item), r.item.unit), ...orderWords);
   });
-  const hubOrderCount = supplierFilter ? new Set(hubViewRows.map(r => r.order.id)).size : finishedGoodsAwaitingHub.length;
+  // Orders that have a row; without a supplier filter the search box does not change it
+  const hubOrderCount = new Set((supplierFilter ? hubViewRows : hubIntakeRows).map(r => r.order.id)).size;
   const deliverViewRows = r49DeliverRows.map(r => {
     return { ...r, ...deliverView(r.item, suppliers, supplierFilter) };
   }).filter(r => (!supplierFilter || r.stock > 0) && (!opsQuery || lineHit(r.order, { item: r.item, lots: r.lots, qty: r.stock }, r.stock, r.approved,
@@ -3151,14 +3169,14 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
                     );
                   }
                 },
-                { key: 'lineItem', label: isAr ? 'بند الطلب' : 'Line Item', headerClassName: 'px-8 py-4 text-white', sortValue: r => plainText(r.item.description), render: r => (<><div className="font-bold text-slate-700 text-xs">{plainText(r.item.description)}</div><div className="text-[9px] text-slate-400 mt-0.5">{isAr ? 'الهدف:' : 'Target:'} {getItemEffectiveQty(r.item)} {plainText(r.item.unit)}</div></>) },
-                { key: 'supplier', label: isAr ? 'المورد' : 'Supplier', headerClassName: 'px-8 py-4 text-white', sortValue: r => supplierText((r as any).lots, suppliers, isAr), render: r => <SupplierLine lots={(r as any).lots} suppliers={suppliers} isAr={isAr} unit={r.item.unit} /> },
-                { key: 'manufactured', label: isAr ? 'المصنّع' : 'Manufactured', headerClassName: 'px-8 py-4 text-white text-center', cellClassName: 'px-8 py-6 text-center', sortValue: r => r.mfd, render: r => (<><div className="font-black text-blue-600 text-sm">{r.mfd.toLocaleString()}</div><div className="text-[9px] text-slate-400">{plainText(r.item.unit)}</div></>) },
-                { key: 'inHub', label: isAr ? 'في المركز' : 'In Hub', headerClassName: 'px-8 py-4 text-white text-center', cellClassName: 'px-8 py-6 text-center', sortValue: r => r.hub, render: r => (<><div className="font-black text-emerald-600 text-sm">{r.hub.toLocaleString()}</div><div className="text-[9px] text-slate-400">{plainText(r.item.unit)}</div></>) },
-                { key: 'readyIntake', label: isAr ? 'جاهز للاستلام' : 'Ready for Intake', headerClassName: 'px-8 py-4 text-white text-center', cellClassName: 'px-8 py-6 text-center', sortValue: r => r.readyForIntake, render: r => (<><div className="font-black text-amber-600 text-sm">{r.readyForIntake.toLocaleString()}</div><div className="text-[9px] text-slate-400">{plainText(r.item.unit)}</div></>) },
+                { key: 'lineItem', label: isAr ? 'بند الطلب' : 'Line Item', headerClassName: 'px-8 py-4 text-white', sortValue: r => r.isOrderRow ? allInHubText : plainText(r.item.description), render: r => r.isOrderRow ? <div className="font-bold text-slate-700 text-xs">{allInHubText}</div> : (<><div className="font-bold text-slate-700 text-xs">{plainText(r.item.description)}</div><div className="text-[9px] text-slate-400 mt-0.5">{isAr ? 'الهدف:' : 'Target:'} {getItemEffectiveQty(r.item)} {plainText(r.item.unit)}</div></>) },
+                { key: 'supplier', label: isAr ? 'المورد' : 'Supplier', headerClassName: 'px-8 py-4 text-white', sortValue: r => r.isOrderRow ? '' : supplierText((r as any).lots, suppliers, isAr), render: r => r.isOrderRow ? <span className="text-slate-400">—</span> : <SupplierLine lots={(r as any).lots} suppliers={suppliers} isAr={isAr} unit={r.item.unit} /> },
+                { key: 'manufactured', label: isAr ? 'المصنّع' : 'Manufactured', headerClassName: 'px-8 py-4 text-white text-center', cellClassName: 'px-8 py-6 text-center', sortValue: r => r.mfd, render: r => r.isOrderRow ? <span className="text-slate-400">—</span> : (<><div className="font-black text-blue-600 text-sm">{r.mfd.toLocaleString()}</div><div className="text-[9px] text-slate-400">{plainText(r.item.unit)}</div></>) },
+                { key: 'inHub', label: isAr ? 'في المركز' : 'In Hub', headerClassName: 'px-8 py-4 text-white text-center', cellClassName: 'px-8 py-6 text-center', sortValue: r => r.hub, render: r => r.isOrderRow ? <span className="text-slate-400">—</span> : (<><div className="font-black text-emerald-600 text-sm">{r.hub.toLocaleString()}</div><div className="text-[9px] text-slate-400">{plainText(r.item.unit)}</div></>) },
+                { key: 'readyIntake', label: isAr ? 'جاهز للاستلام' : 'Ready for Intake', headerClassName: 'px-8 py-4 text-white text-center', cellClassName: 'px-8 py-6 text-center', sortValue: r => r.readyForIntake, render: r => r.isOrderRow ? <span className="text-slate-400">—</span> : (<><div className="font-black text-amber-600 text-sm">{r.readyForIntake.toLocaleString()}</div><div className="text-[9px] text-slate-400">{plainText(r.item.unit)}</div></>) },
                 { key: 'sla', label: isAr ? 'اتفاقية مستوى الخدمة' : 'SLA', headerClassName: 'px-8 py-4 text-white', sortable: false, render: r => <ThresholdTimer order={r.order} limitHrs={config.settings.transitToHubLimitHrs} now={nowMs} /> },
                 {
-                  key: 'action', label: t('inventory.labels.action'), headerClassName: `px-8 py-4 text-white ${isAr ? 'text-left' : 'text-right'}`, cellClassName: `px-8 py-6 ${isAr ? 'text-left' : 'text-right'}`, sortable: false, render: r => (
+                  key: 'action', label: t('inventory.labels.action'), headerClassName: `px-8 py-4 text-white ${isAr ? 'text-left' : 'text-right'}`, cellClassName: `px-8 py-6 ${isAr ? 'text-left' : 'text-right'}`, sortable: false, render: r => r.noButton ? <span className="text-slate-400">—</span> : (
                     <button
                       disabled={processingId === r.order.id}
                       onClick={() => {
