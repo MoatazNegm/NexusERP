@@ -4779,9 +4779,24 @@ const holdsFullQty = (order, comp) => Boolean(comp.inventoryItemId && ((comp.sta
 // v1.0001195: a component bought for stock (forStock / STOCKED) is free stock, never reserved for the order
 const holdsReceivedQty = (order, comp) => Boolean(!holdsFullQty(order, comp) && comp.inventoryItemId && comp.source === 'PROCUREMENT' && !isStockOrder(order) && (comp.receivedQty || 0) > 0 && !comp.forStock && !['CANCELLED', 'ORDERED_FOR_STOCK', 'Manufactured', 'STOCKED'].includes(comp.status));
 
+// t116-g2: a cancelled stock part gives its unused units back once. settleCancelledHolds marks it (holdReleased, server-owned: a
+// client value counts for nothing) and a marked part reserves 0; a part cancelled before this rule has no mark and stays counted.
+const isCancelled = (comp) => typeof comp?.status === 'string' && comp.status.trim().toUpperCase() === 'CANCELLED';
+const isCancelledStockPart = (comp) => Boolean(isCancelled(comp) && comp.source === 'STOCK' && comp.inventoryItemId);
+const isObject = (value) => value !== null && typeof value === 'object';
+const hasId = (comp) => typeof comp.id === 'number' || (typeof comp.id === 'string' && comp.id !== '');
+const partsOf = (order) => (Array.isArray(order?.items) ? order.items.flatMap(item => (item ? partListOf(item) : [])) : []);
+const partsById = (order) => {
+    const map = new Map();
+    partsOf(order).forEach(comp => { if (isObject(comp) && hasId(comp) && !map.has(comp.id)) map.set(comp.id, comp); });
+    return map;
+};
+const textOf = (value) => (typeof value === 'string' || typeof value === 'number' ? String(value) : '');
+
 // the stock row units one part of `order` reserves (the reconcile rule, moved here unchanged by v1.0001345); null = the part reserves no row
 const compReservedQty = (order, comp) => {
     if (comp == null) return null; // ERP-NULL-PART (O1-money): a null part reserves no stock
+    if (isHoldReleased(comp)) return 0; // t116-g2: its units are already back in free stock
     if (holdsFullQty(order, comp)) {
         // R23: the consumed part has left stock, so it is no longer reserved
         return Math.max(0, (comp.quantity || 0) - (comp.consumedQty || 0));
@@ -4791,6 +4806,73 @@ const compReservedQty = (order, comp) => {
         return Math.max(0, receivedUnits(comp) - (comp.consumedQty || 0));
     }
     return null;
+};
+const isHoldReleased = (comp) => isCancelledStockPart(comp) && comp.holdReleased === true;
+// Changes parts of newOrder in place.
+const settleCancelledHolds = (oldOrder, newOrder) => {
+    // Read the stored side first: newOrder may share its part objects.
+    const stillCounted = new Set();
+    if (oldOrder && oldOrder.status !== OrderStatus.REJECTED) {
+        partsById(oldOrder).forEach((comp, id) => { if (isCancelledStockPart(comp) && comp.holdReleased !== true) stillCounted.add(id); });
+    }
+    partsOf(newOrder).filter(isObject).forEach(comp => {
+        if (isCancelledStockPart(comp) && hasId(comp) && !stillCounted.has(comp.id)) comp.holdReleased = true;
+        else delete comp.holdReleased;
+    });
+};
+// Units the order holds per stock row. A value that cannot be counted adds nothing.
+const heldByRow = (order) => {
+    const map = new Map();
+    partsOf(order).forEach(comp => {
+        let q = null;
+        try { q = compReservedQty(order, comp); } catch { /* quantity that cannot be turned into a number */ }
+        if (q) map.set(comp.inventoryItemId, (map.get(comp.inventoryItemId) || 0) + q);
+    });
+    return map;
+};
+const setBackRefusal = (db, storedOrder, newItems) => {
+    if (!storedOrder || storedOrder.status === OrderStatus.REJECTED || !Array.isArray(newItems)) return null;
+    const stored = partsById(storedOrder);
+    const setBack = [];
+    const items = newItems.map(item => ({
+        components: (item ? partListOf(item) : []).map(sent => {
+            if (!isObject(sent)) return sent;
+            const old = hasId(sent) ? stored.get(sent.id) : undefined;
+            const merged = { ...old, ...sent };
+            if (isHoldReleased(old) && !isCancelled(merged)) setBack.push(merged);
+            return merged;
+        }),
+    }));
+    if (!setBack.length) return null;
+    const newOrder = { ...storedOrder, items };
+    settleCancelledHolds(storedOrder, newOrder);
+    const before = heldByRow(storedOrder);
+    const after = heldByRow(newOrder);
+    const rowIds = new Set(heldByRow({ ...newOrder, items: [{ components: setBack }] }).keys());
+    const short = [];
+    rowIds.forEach(id => {
+        const row = (Array.isArray(db?.inventory) ? db.inventory : []).find(r => r && r.id === id);
+        if (!row) return;
+        const need = (after.get(id) || 0) - (before.get(id) || 0);
+        const free = Math.max(0, (Number(textOf(row.quantityInStock)) || 0) - (Number(textOf(row.quantityReserved)) || 0));
+        if (need > free) short.push({ name: textOf(row.sku) || textOf(row.id), need, free });
+    });
+    if (!short.length) return null;
+    return {
+        error: `Not enough free stock: ${short.map(s => `${s.name} (needed ${s.need}, free ${s.free})`).join(', ')}`,
+        errorAr: `المخزون المتاح غير كافٍ: ${short.map(s => `${s.name} (المطلوب ${s.need}، المتاح ${s.free})`).join('، ')}`,
+    };
+};
+
+const releasedPartRefusal = (parts, actionLabel) => {
+    if (!Array.isArray(parts)) return null;
+    const names = parts.filter(isHoldReleased).map(comp => textOf(comp.description) || textOf(comp.id));
+    if (!names.length) return null;
+    const action = textOf(actionLabel);
+    return {
+        error: `${action} is not allowed: cancelled parts whose stock was returned: ${names.join(', ')}`,
+        errorAr: `لا يمكن تنفيذ ${action}: قطع ملغاة أُعيد مخزونها: ${names.join('، ')}`,
+    };
 };
 // ERP-1334-NONCRIT (a) (v1.0001349, stored stock): production released the unused units of a bought PO lot to free stock (register-
 // manufacturing: part quantity down to the consumed units, poReleasedQty up, the stock row's reservation given back). A later raise of that
@@ -4947,6 +5029,8 @@ const reconcileInventory = (oldOrder, newOrder, db) => {
     // R24: a rejected/cancelled order already released its reservations at the rejection; do not release them again on reopen.
     const wasRejected = !!(oldOrder && oldOrder.status === OrderStatus.REJECTED);
     const oldMap = wasRejected ? new Map() : getReservedMap(oldOrder);
+    // t116-g2: settle only after counting the stored order: the two may share part objects
+    settleCancelledHolds(oldOrder, newOrder);
     const newMap = (wasRejected && newOrder && newOrder.status === OrderStatus.REJECTED) ? new Map() : getReservedMap(newOrder);
 
     // Find all unique IDs
@@ -8825,6 +8909,7 @@ const updateInCollection = (col) => (req, res) => {
         const rrS = poReleasedRaiseRefusal(oldItem, Array.isArray(req.body.items) ? req.body.items : []);
         if (rrS) return res.status(400).json(rrS);
         { const rsS = releasedRaiseStockRefusal(db, oldItem, Array.isArray(req.body.items) ? req.body.items : []); if (rsS) return res.status(400).json(rsS); } // ERP-1334-NONCRIT (a)
+        { const sbR = setBackRefusal(db, oldItem, req.body.items); if (sbR) return res.status(400).json(sbR); } // t116-g2: a released part set back to live needs free stock
         // v1.0001335 (ERP-P1-LINE-LOWER-STOCK, stored stock): manufactured / used figures are server-owned; no line below its manufactured
         // units, no line with manufactured units dropped, no part below the units production used
         if (Array.isArray(req.body.items)) madeUsedKeepStored(oldItem.items, req.body.items);
@@ -10658,6 +10743,7 @@ app.put('/api/v1/orders/:id/items/:itemId', (req, res) => {
       const trL = poPartTermsRefusal(order, nextItems, db.orders || []); if (trL) return res.status(400).json(trL); // v1.0001320 (ERP-UPDATECOMP-COSTQTY)
       const rrL = poReleasedRaiseRefusal(order, nextItems); if (rrL) return res.status(400).json(rrL); // v1.0001334 round 2 (M2): a released PO lot comes back up by its released units only
       { const rsL = releasedRaiseStockRefusal(db, order, nextItems); if (rsL) return res.status(400).json(rsL); } // ERP-1334-NONCRIT (a)
+      { const sbR = setBackRefusal(db, order, nextItems); if (sbR) return res.status(400).json(sbR); } // t116-g2: a released part set back to live needs free stock
       const ubL = usedLowerRefusal(order, nextItems.map((it, k) => (k === itemIdx ? { ...it, id: oldItem.id } : it))); if (ubL) return res.status(400).json(ubL); // v1.0001335 (ERP-P1-LINE-LOWER-STOCK)
       const alL = allocPartClientRefusal(order, nextItems, db.orders || []); if (alL) return res.status(400).json(alL); // v1.0001320 (ERP-ALLOC-RAISE-DRAIN, ERP-ALLOC-PART-REAWARD)
       const miL = tradingMirrorPoRefusal(order, nextItems, db.orders || []); if (miL) return res.status(400).json(miL); // v1.0001320 round 2 (ERP-UPDATECOMP-COSTQTY (a))
@@ -13707,6 +13793,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
             (item.components || []).forEach(comp => {
                 if (comp == null) return; // ERP-NULL-PART (O1-money): a null part holds no received stock
                 if (specificCompId && comp.id !== specificCompId) return;
+                if (isHoldReleased(comp)) return; // t116-g2: its units are already free stock, nothing to hand back
                 // v1.0001334 round 5 (C-NEW-4, ERP-CNEW4-REJECT-CONSUMED, money / stock): a consumed PO part (bought on a supplier PO, used up by
                 // production, still owed: consumedPoPartsOf) has no unit in stock and none reserved (reconcileInventory reserves nothing for a
                 // CONSUMED part; units production released went to free stock at the release). Nothing of it is released here: before, an order
@@ -15301,6 +15388,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     const trU = poPartTermsRefusal(order, ucItems, db.orders || []); if (trU) return res.status(400).json(trU);
                     const rrU = poReleasedRaiseRefusal(order, ucItems); if (rrU) return res.status(400).json(rrU); // v1.0001334 round 2 (M2): released PO units only
                     { const rsU = releasedRaiseStockRefusal(db, order, ucItems); if (rsU) return res.status(400).json(rsU); } // ERP-1334-NONCRIT (a)
+                    { const sbR = setBackRefusal(db, order, ucItems); if (sbR) return res.status(400).json(sbR); } // t116-g2: a released part set back to live needs free stock
                     const ubU = usedLowerRefusal(order, ucItems); if (ubU) return res.status(400).json(ubU); // v1.0001335 (ERP-P1-LINE-LOWER-STOCK): not below the used units
                     // v1.0001320 (ERP-ALLOC-RAISE-DRAIN, ERP-ALLOC-PART-REAWARD): a stock-allocation part keeps status / PO / source; a raise only by what the stock part holds
                     const alU = allocPartClientRefusal(order, ucItems, db.orders || []); if (alU) return res.status(400).json(alU);
@@ -15381,6 +15469,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 if (!ccComp) throw new Error("Component not found");
                 // v1.0001320 round 2 (ERP-ALLOC-PART-REAWARD): never on a real stock-allocation part (its PO is the stock order's)
                 { const r = allocPartActionRefusal(order, [ccComp], 'Cancel PO (cancel-component-po)', db.orders || []); if (r) { const e = new Error(r.error); e.errorAr = r.errorAr; throw e; } }
+                { const r = releasedPartRefusal([ccComp], 'Cancel PO (cancel-component-po)'); if (r) { const e = new Error(r.error); e.errorAr = r.errorAr; throw e; } } // t116-g2
                 const cancelReason = (payload.reason || '').trim() || 'PO cancelled by user';
                 const isExtension = Boolean(payload.isExtension);
                 // ERP (t142, money): the extension cancel must not lower money owed on a part with no purchase number
@@ -15632,6 +15721,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 if (targets.length === 0) {
                     throw new Error("No eligible components found for PO amendment extension");
                 }
+                { const r = releasedPartRefusal(targets.map(t => t.comp), 'Amend PO (amend-po-extension)'); if (r) { const e = new Error(r.error); e.errorAr = r.errorAr; throw e; } } // t116-g2
 
                 { const npR = noPoAmendRefusal(order, targets.map(t => t.comp)); if (npR) { const e = new Error(npR.error); e.errorAr = npR.errorAr; throw e; } }
                 { const nnR = noNumberAmendRefusal(order, targets.map(t => t.comp), amendFacts(getComponentAllocatedPaidAmount)); if (nnR) { const e = new Error(nnR.error); e.errorAr = nnR.errorAr; throw e; } }
