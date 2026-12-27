@@ -117,7 +117,7 @@ import { cnpOfEntry, cnpAccountList, normalizeCnpLines, cnpAutoOfRow, cnpAutoOfS
 import { poDueLE } from './shared/accountMoves.js'; // R47 A2: what a PO still owes (party entry order fill)
 import { statusForChecks, orderHoldNote, keepStatusBeforeHold } from './shared/orderHoldRules.js'; // t99b: a hold does not open what the status before it keeps shut
 import { saveRefusal, createRefusal, actionRefusal, sheetMayMove, keepOwnFields, reviewEnded, leftReviewBeforeBlock } from './shared/orderStatusRules.js';
-import { stageOnSave, stageBeforeBlock } from './shared/stageKeep.js';
+import { stageOnSave, stageBeforeBlock, isFinished } from './shared/stageKeep.js';
 import { buyingClosed, boughtStatus, cleanNewPart, cleanNewItems, partChangeRefusal, convertRefusal, cleanNewOrder, keepSupplierlessMarks } from './shared/buyingGate.js';
 import { owedWithoutPoRefusal } from './shared/owedWithoutPo.js';
 import { newPartRefusal } from './shared/newPartOwed.js';
@@ -4529,6 +4529,16 @@ const reconcileOrdersMarginOnThresholdChange = (db, oldMinMargin, newMinMargin, 
         const isStock = isStockOrder(order);
         nextStatus = evaluateMarginStatus(linesWithoutNullParts(order.items), newMinMargin, oldStatus || OrderStatus.LOGGED, marginFx(order), isBlanket, isStock, order.marginReleasedSig, blockedBeforeReviewEnd(order, null));
 
+        // A finished record keeps its stage; only the hold mark is set.
+        if (nextStatus === OrderStatus.NEGATIVE_MARGIN && isFinished(oldStatus)) {
+            order.marginHoldOpen = true;
+            return;
+        }
+        // A freed record goes back to the finished stage it was blocked from.
+        if (oldStatus === OrderStatus.NEGATIVE_MARGIN && nextStatus !== OrderStatus.NEGATIVE_MARGIN) {
+            nextStatus = stageBeforeBlock(order.logs) ?? nextStatus;
+        }
+
         if (nextStatus !== oldStatus) {
             order.status = nextStatus;
             order.loggingComplianceViolation = false;
@@ -5986,7 +5996,8 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
         nextStatus = evaluateMarginStatus(linesWithoutNullParts(order.items), minMargin, order.status || OrderStatus.LOGGED, marginFx(order), isBlanket, isStock, order.marginReleasedSig, blockedBeforeReviewEnd(order, oldOrder));
 
         // a finished order keeps its stage; the margin hold flag stays on it (shared/stageKeep.js)
-        nextStatus = stageOnSave(compKeepBase ? statusForChecks(compKeepBase) : undefined, order.status, nextStatus);
+        // and a freed one goes back to the finished stage it was blocked from
+        nextStatus = stageOnSave(compKeepBase ? statusForChecks(compKeepBase) : undefined, order.status, nextStatus, compKeepBase?.logs);
 
         if (nextStatus !== order.status) {
             const old = order.status || 'NEW';
