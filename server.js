@@ -6464,7 +6464,7 @@ const runThresholdAudit = async () => {
             let totalRevenue = 0, totalCost = 0;
             (order.items || []).forEach(it => {
                 totalRevenue += (getItemEffectiveQty(it) * it.pricePerUnit);
-                (it.components || []).forEach(c => { totalCost += (c.quantity * (c.unitCost || 0)); });
+                (it.components || []).forEach(c => { if (c !== null) totalCost += (c.quantity * (c.unitCost || 0)); });
             });
             const markupPct = totalCost > 0 ? ((totalRevenue - totalCost) / totalCost) * 100 : (totalRevenue > 0 ? 100 : 0);
 
@@ -6552,7 +6552,7 @@ const runThresholdAudit = async () => {
                     if (limitHrs > 0 && groupIds.length > 0) {
                         // For items we use strict component-level timing, taking the latest status entry among its components
                         const latestCompTime = Math.max(...(item.components || []).map(c => 
-                            c.statusUpdatedAt ? new Date(c.statusUpdatedAt).getTime() : 0
+                            c?.statusUpdatedAt ? new Date(c.statusUpdatedAt).getTime() : 0
                         ));
                         if (latestCompTime > 0) {
                             const elapsedHrs = (Date.now() - latestCompTime) / (1000 * 60 * 60);
@@ -6572,6 +6572,7 @@ const runThresholdAudit = async () => {
         // C. DYNAMIC: Component-level procurement threshold checks
         for (const item of (order.items || [])) {
             for (const comp of (item.components || [])) {
+                if (comp === null) continue;
                 const compThresholdKey = COMP_STATUS_TO_THRESHOLD[comp.status];
                 if (!compThresholdKey) continue;
 
