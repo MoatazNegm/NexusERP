@@ -16,6 +16,9 @@ const supplierParts = (line) => (Array.isArray(line.components) ? line.component
 
 const isStillDue = (part) => !ARRIVED.includes(upperCase(part.status)) && num(part.receivedQty) < num(part.quantity);
 
+// Does the line have a part bought from a supplier that has not arrived yet? Looks at the parts only, not at the line's type.
+export const hasOpenSupplierPart = (line) => supplierParts(line).some(isStillDue);
+
 export const madeCountRefusal = (line, qty) => {
   if (!isObject(line) || typeOf(line) !== 'TRADING') return null;
   const parts = supplierParts(line);
