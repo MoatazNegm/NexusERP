@@ -175,6 +175,14 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
     d.setDate(d.getDate() + days);
     return d.toISOString().split('T')[0];
   };
+  // The calendar day a stored value starts with (no time-zone conversion), or '' when it has none.
+  const getStoredDay = (value: unknown) => {
+    const match = typeof value === 'string' ? /^\d{4}-\d{2}-\d{2}/.exec(value) : null;
+    if (!match) return '';
+    const d = new Date(match[0]);
+    return !isNaN(d.getTime()) && d.toISOString().startsWith(match[0]) ? match[0] : '';
+  };
+  const isLaterThanToday = (value: unknown) => getStoredDay(value) > today;
 
   const [activeTab, setActiveTab] = useState<ManagementTab>('new');
   const [contracts, setContracts] = useState<any[]>([]);
@@ -2117,11 +2125,11 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
                           disabled={editStatus.isFrozen}
                           type="date"
                           max={new Date().toISOString().split('T')[0]} // HTML5 constraint
-                          className={`w-full p-4 border-2 rounded-2xl outline-none font-bold transition-all shadow-inner ${new Date(orderDate) > new Date(new Date().toISOString().split('T')[0])
+                          className={`w-full p-4 border-2 rounded-2xl outline-none font-bold transition-all shadow-inner ${isLaterThanToday(orderDate)
                             ? 'bg-rose-50 border-rose-200 text-rose-600 focus:border-rose-400'
                             : 'bg-slate-50 border-slate-100 focus:bg-white focus:border-blue-500'
                             }`}
-                          value={orderDate}
+                          value={getStoredDay(orderDate)}
                           onChange={e => {
                             const newPoDate = e.target.value;
                             setOrderDate(newPoDate);
@@ -2141,7 +2149,7 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
                           }}
                           required
                         />
-                        {new Date(orderDate) > new Date(new Date().toISOString().split('T')[0]) && (
+                        {isLaterThanToday(orderDate) && (
                           <div className="text-[9px] font-black text-rose-500 uppercase tracking-widest ml-1 flex items-center gap-1 animate-pulse">
                             <i className="fa-solid fa-circle-exclamation"></i> Future dates are not allowed
                           </div>
@@ -2365,9 +2373,9 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
                     <div><div className="text-[10px] opacity-40 uppercase font-black tracking-widest text-emerald-400">Grand Transaction Total</div><div className="text-4xl font-black text-emerald-400">{totals.total.toLocaleString()}</div></div>
                   </div>
                   <button
-                    disabled={editStatus.isFrozen || new Date(orderDate) > new Date(new Date().toISOString().split('T')[0])}
+                    disabled={editStatus.isFrozen || isLaterThanToday(orderDate)}
                     type="submit"
-                    className={`px-16 py-5 rounded-3xl font-black uppercase text-sm tracking-[0.2em] transition-all active:scale-95 shadow-xl relative z-10 ${editStatus.isFrozen || new Date(orderDate) > new Date(new Date().toISOString().split('T')[0])
+                    className={`px-16 py-5 rounded-3xl font-black uppercase text-sm tracking-[0.2em] transition-all active:scale-95 shadow-xl relative z-10 ${editStatus.isFrozen || isLaterThanToday(orderDate)
                       ? 'bg-slate-700 text-slate-500 cursor-not-allowed opacity-50'
                       : (editingOrderId ? 'bg-amber-600 hover:bg-amber-700' : activeTab === 'stock' ? 'bg-emerald-600 hover:bg-emerald-700 shadow-emerald-900/30' : 'bg-blue-600 hover:bg-blue-700')
                       }`}
