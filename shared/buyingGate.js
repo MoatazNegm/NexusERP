@@ -64,10 +64,11 @@ const MARK_FIELDS = ['noRfpNeeded', 'contractNumber', 'isOutsourcingRequest'];
 // The stored parts with the id of the sent one; parts without an id count as sharing one.
 const sameIdParts = (storedParts, sent) => arr(storedParts).filter(old => isObj(old) && (old.id ?? '') === (sent.id ?? ''));
 
-// Would this bought part start to be owed to a supplier nobody named? Only where every stored part with its id is owed to nobody.
+// Would this bought part start to be owed to a supplier nobody named? Only where every stored part with its id is owed to nobody;
+// a stored part that is neither bought nor owed to nobody does not count.
 const losesSupplierlessMarks = (storedParts, sent) => {
     if (boughtStatus(sent) === null || isOutsourcingNoSupplierPart(sent)) return false;
-    const same = sameIdParts(storedParts, sent);
+    const same = sameIdParts(storedParts, sent).filter(old => boughtStatus(old) !== null || isOutsourcingNoSupplierPart(old));
     return same.length > 0 && same.every(isOutsourcingNoSupplierPart);
 };
 
@@ -87,22 +88,41 @@ export const partChangeRefusal = (order, storedParts, sentParts) => {
     return arr(sentParts).some(sent => boughtStatus(sent) !== null && !takeEqual(sent)) ? refusal() : null;
 };
 
+const copyMarks = (from, to) => {
+    for (const f of MARK_FIELDS) {
+        if (Object.hasOwn(from, f)) to[f] = from[f]; else delete to[f];
+    }
+    return to;
+};
+
+// The stored part that gives the marks back: an exempt one with the same id, by preference one whose marks make the sent part
+// exempt, and among those the one at the same place among the parts with that id.
+const markSource = (storedParts, sentParts, sent) => {
+    const same = sameIdParts(storedParts, sent);
+    const exempt = same.filter(isOutsourcingNoSupplierPart);
+    const placed = same[sameIdParts(sentParts, sent).indexOf(sent)];
+    const candidates = exempt.includes(placed) ? [placed, ...exempt] : exempt;
+    return candidates.find(old => isOutsourcingNoSupplierPart(copyMarks(old, { ...sent }))) ?? candidates[0];
+};
+
 // Plain save: puts the outsourcing marks back on the sent parts that lost them; returns how many parts were put back.
 export const keepSupplierlessMarks = (order, storedParts, sentParts) => {
     if (!buyingClosed(order)) return 0;
     let kept = 0;
     for (const sent of arr(sentParts)) {
         if (!losesSupplierlessMarks(storedParts, sent)) continue;
-        const [old] = sameIdParts(storedParts, sent);
-        for (const f of MARK_FIELDS) {
-            if (Object.hasOwn(old, f)) sent[f] = old[f]; else delete sent[f];
-        }
+        copyMarks(markSource(storedParts, sentParts, sent), sent);
         kept++;
     }
     return kept;
 };
 
-export const convertRefusal = (order, part) => (buyingClosed(order) && NOT_YET_OWED.includes(canon(part?.status))) ? refusal() : null;
+// Converting sets the status to ORDERED_FOR_STOCK: a part owed to nobody must not stop being so by that.
+const convertLosesExemption = (part) => isOutsourcingNoSupplierPart(part)
+    && !isOutsourcingNoSupplierPart({ ...part, status: 'ORDERED_FOR_STOCK' });
+
+export const convertRefusal = (order, part) => (buyingClosed(order)
+    && (NOT_YET_OWED.includes(canon(part?.status)) || convertLosesExemption(part))) ? refusal() : null;
 
 export const cleanNewOrder = (order) => {
     if (!isObj(order)) return;
