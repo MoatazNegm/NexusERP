@@ -5,8 +5,9 @@ import { blanketRootOf } from './orderMoney.js';
 import { boughtStatus } from './buyingGate.js';
 import { statusForChecks, orderHoldNote } from './orderHoldRules.js'; // t99b
 import { isSupplierPoPartAP } from './arap.js'; // v1.0001334 round 4 (C-NEW-2): the consumed PO part test is the AP's own test
-import { isTakenFromStockEntry, isOlderUsedUpShape, isOlderUsedUpStockPart, ownRowAllocIndex } from './allocHeld.js'; // v1.0001334 round 4 (C-NEW-2): the PO lot of a released part
+import { isTakenFromStockEntry, isOlderUsedUpShape, isOlderUsedUpStockPart, ownRowAllocIndex, partStatusAP } from './allocHeld.js'; // v1.0001334 round 4 (C-NEW-2): the PO lot of a released part
 import { linkedTotal } from './heldUnits.js'; // t129
+import { isOnTheWayPart } from './deadStockBase.js';
 export const ORDER_CANCEL_ROLES = ['order_management', 'planning', 'sales', 'finance'];
 export const ROLLBACK_TO_LOGGED_DENIED = 'no permission to roll the order back to Logged; only the roles that may cancel the order may do it (order management, planning, sales, finance, management, admin)';
 export const canCancelOrder = (roles) => {
@@ -989,7 +990,7 @@ export const allocPartClientRefusal = (storedOrder, newItems, orders) => {
     const sentIdN = new Map();
     sent.forEach(c => { const k = partIdKey(c); if (k) sentIdN.set(k, (sentIdN.get(k) || 0) + 1); });
     const used = new Set();
-    const owned = [], raise = new Map(), badQty = []; // raise: stock part key -> { so, sc, extra, parts }
+    const owned = [], raise = new Map(), badQty = [], withdrawn = []; // raise: stock part key -> { so, sc, extra, parts }
     storedPl.forEach((pl, s) => {
         const k = partIdKey(s);
         if (!k || !isRealStockAllocation(storedOrder, s, orders)) return;
@@ -1012,6 +1013,19 @@ export const allocPartClientRefusal = (storedOrder, newItems, orders) => {
             const so = orders.find(o => o && o.id === s.allocatedFromStockOrderId);
             let sc = null;
             (so && Array.isArray(so.items) ? so.items : []).forEach(it => (it && Array.isArray(it.components) ? it.components : []).forEach(x => { if (!sc && isObjPart(x) && s.allocatedFromStockCompId && x.id === s.allocatedFromStockCompId) sc = x; }));
+            // A stock part whose purchase order is withdrawn cannot take a raise; each entry counts on its own.
+            const released = Math.max(0, Number(s.poReleasedQty) || 0);
+            // The tolerance covers fractional sums such as 0.7 + 0.1, which is a hair under 0.8.
+            if (sc && isOnTheWayPart(s) && !NOT_OWED_STATUSES.includes(canonStatus(s.status))
+                && newQ > (Number.isFinite(oldQ) ? oldQ : 0) + released + (released ? 1e-9 : 0)) {
+                // Damaged lines are left out: stockDupFree cannot read them.
+                const readable = { ...so, items: so.items.filter(it => it && Array.isArray(it.components)) };
+                const comp = stockDupFree(readable, sc.id, orders)?.primary.comp ?? sc;
+                if (NOT_OWED_STATUSES.includes(canonStatus(partStatusAP(ownRowAllocIndex(orders), readable, comp)))) {
+                    withdrawn.push({ s, newQ });
+                    return;
+                }
+            }
             const key = String(s.allocatedFromStockOrderId) + '|' + String(s.allocatedFromStockCompId ?? '');
             if (!raise.has(key)) raise.set(key, { so, sc, extra: 0, parts: [] });
             const r = raise.get(key);
@@ -1026,7 +1040,7 @@ export const allocPartClientRefusal = (storedOrder, newItems, orders) => {
         r.free = free;
         return r.extra > free;
     });
-    if (!owned.length && !over.length && !badQty.length) return null;
+    if (!owned.length && !over.length && !badQty.length && !withdrawn.length) return null;
     const num = storedOrder.internalOrderNumber || storedOrder.customerReferenceNumber || storedOrder.id;
     const ref = (s) => s.allocatedFromStockOrderRef || s.allocatedFromStockOrderId;
     const en = [], ar = [];
@@ -1058,9 +1072,16 @@ export const allocPartClientRefusal = (storedOrder, newItems, orders) => {
         en.push(`the quantity of ${badQty.length > 1 ? badQty.length + ' parts' : 'a part'} taken from stock must be a positive number: ${badQty.slice(0, 3).map(b => `${b.s.description || b.s.id} (from stock order ${ref(b.s)}: ${showV(b.s.quantity)} -> ${b.v === undefined ? 'missing' : JSON.stringify(b.v)})`).join('; ')}`);
         ar.push(`كمية مكوّن مأخوذ من المخزون يجب أن تكون رقماً موجباً (${badQty.slice(0, 3).map(b => `${b.s.id}: ${b.v === undefined ? 'مفقودة' : JSON.stringify(b.v)}`).join('، ')})`);
     }
+    if (withdrawn.length) {
+        const some = withdrawn.slice(0, 3);
+        en.push(`the stock part is no longer on a purchase order, so ${withdrawn.length > 1 ? withdrawn.length + ' parts' : 'a part'} taken from it cannot be raised: ${some.map(w => `${w.s.description || w.s.id} (from stock order ${ref(w.s)}: ${showV(w.s.quantity)} -> ${showV(w.newQ)})`).join('; ')}`);
+        ar.push(`مكوّن المخزون لم يعد على أمر شراء فلا يمكن زيادة كمية المأخوذ منه (${some.map(w => `${w.s.id} من أمر المخزون ${ref(w.s)}: ${showV(w.s.quantity)} -> ${showV(w.newQ)}`).join('، ')})`);
+    }
+    const wayOut = withdrawn.length ? '' : '; then Allocate stock again (it takes what the stock part still holds and makes the rest a procurement part to award and order), or lower the quantity';
+    const wayOutAr = withdrawn.length ? '' : '، ثم "تخصيص من المخزون" مرة أخرى (يأخذ ما بقي في مكوّن المخزون ويجعل الباقي مكوّن شراء للترسية والطلب)، أو خفّض الكمية';
     return {
-        error: `Refused: in order ${num} ${en.join('. Also ')}. Way out: Remove on that part (remove-component) gives its units back to the stock order; then Allocate stock again (it takes what the stock part still holds and makes the rest a procurement part to award and order), or lower the quantity. If your screen shows an older copy of this order, reload it and make your change again. Nothing was changed.`,
-        errorAr: `مرفوض: في الطلب ${num} ${ar.join('. وأيضاً ')}. الحل: "حذف" على هذا المكوّن (remove-component) يعيد كمياته إلى أمر المخزون، ثم "تخصيص من المخزون" مرة أخرى (يأخذ ما بقي في مكوّن المخزون ويجعل الباقي مكوّن شراء للترسية والطلب)، أو خفّض الكمية. إذا كانت الشاشة تعرض نسخة أقدم من هذا الطلب، أعد تحميله ثم أعد التعديل. لم يتم تغيير أي شيء.`
+        error: `Refused: in order ${num} ${en.join('. Also ')}. Way out: Remove on that part (remove-component) gives its units back to the stock order${wayOut}. If your screen shows an older copy of this order, reload it and make your change again. Nothing was changed.`,
+        errorAr: `مرفوض: في الطلب ${num} ${ar.join('. وأيضاً ')}. الحل: "حذف" على هذا المكوّن (remove-component) يعيد كمياته إلى أمر المخزون${wayOutAr}. إذا كانت الشاشة تعرض نسخة أقدم من هذا الطلب، أعد تحميله ثم أعد التعديل. لم يتم تغيير أي شيء.`
     };
 };
 
