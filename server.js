@@ -13966,7 +13966,8 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
             if (payload.updates && payload.updates.quantity !== undefined) qs.push(payload.updates.quantity);
             if (payload.component && payload.component.quantity !== undefined) qs.push(payload.component.quantity);
             const bad = firstFraction(qs);
-            if (bad !== undefined) throw new Error(`Fractional quantity ${bad} is not allowed (whole units only).`);
+            if (bad !== undefined) throw Object.assign(new Error(`Fractional quantity ${bad} is not allowed (whole units only).`),
+                action === 'register-manufacturing' ? { errorAr: `مرفوض: الكمية الكسرية ${bad} غير مسموح بها (وحدات صحيحة فقط). لم يتم تغيير أي شيء.` } : {});
         }
         // R30 (23:00): a LOGGED / cancelled order has nothing manufactured or reserved, so production, invoice and delivery are refused.
         if ([OrderStatus.LOGGED, OrderStatus.REJECTED, OrderStatus.TECHNICAL_REVIEW, OrderStatus.NEGATIVE_MARGIN].includes(statusForChecks(order)) &&
@@ -16952,7 +16953,8 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 const maxMfg = Math.max(0, targetQty - prevQty);
 
                 if (payload.qty > maxMfg) {
-                    throw new Error(`Cannot manufacture ${payload.qty} units. Only ${maxMfg} units remaining to meet target.`);
+                    throw Object.assign(new Error(`Cannot manufacture ${payload.qty} units. Only ${maxMfg} units remaining to meet target.`),
+                        { errorAr: `مرفوض: لا يمكن تصنيع ${payload.qty} وحدة. المتبقي لتحقيق المستهدف ${maxMfg} وحدة فقط. لم يتم تغيير أي شيء.` });
                 }
 
                 const actualPayloadQty = payload.qty;
