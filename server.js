@@ -43,9 +43,56 @@ import net from 'net';
 import { promises as dns } from 'dns';
 import multer from 'multer';
 import { isMarginBreach } from './shared/margin.js';
-import { partFigureRefusal } from './shared/partFigures.js';
+import { partFigureRefusal, lostCostRefusal, replacesPriced, idOf, isEmpty, isNoPrice, isPriced } from './shared/partFigures.js';
+import { isDeepStrictEqual } from 'node:util';
 // t125: all parts of all lines; anything that is not a list is skipped
 const pfPartsOf = items => (Array.isArray(items) ? items : []).flatMap(item => (Array.isArray(item?.components) ? item.components : []));
+// t125: which sent parts may not take the place of a priced one: an empty cost always, any no-price cost on a held order
+const pfNoCostTest = held => part => (held ? isNoPrice(part.unitCost) : isEmpty(part.unitCost));
+// t125 (held order): the awarded keep of buyingFieldsKeepStored can, among parts sharing an id, give a sent part the figures of
+// another. A part it would leave without a cost keeps what was sent if it was sent back exactly as stored, or if it was sent
+// with a cost and a stored part of that id has one (a lone awarded part with cost 0 stays as it is).
+const pfKeepBuyingWithoutCostLoss = (storedItems, sentItems) => {
+    const storedById = new Map();
+    for (const was of pfPartsOf(storedItems)) {
+        if (!was) continue;
+        const id = idOf(was);
+        if (!storedById.has(id)) storedById.set(id, []);
+        storedById.get(id).push(was);
+    }
+    const kept = [];
+    for (const part of pfPartsOf(sentItems)) {
+        const same = part ? storedById.get(idOf(part)) ?? [] : [];
+        if ((isPriced(part?.unitCost) && same.some(was => isPriced(was.unitCost)))
+            || same.some(was => isDeepStrictEqual(was, part))) kept.push([part, { ...part }]);
+    }
+    buyingFieldsKeepStored(storedItems, sentItems);
+    for (const [part, sent] of kept) {
+        if (isPriced(part.unitCost)) continue;
+        if (Object.hasOwn(sent, 'unitCost')) part.unitCost = sent.unitCost;
+        else delete part.unitCost;
+    }
+};
+// t125: an order save may not leave a priced part without a cost (judged on what would be stored)
+const pfSaveCostRefusal = (held, storedItems, sentItems) => {
+    const was = pfPartsOf(storedItems);
+    const sent = pfPartsOf(sentItems);
+    if (held && partFigureRefusal(was, sent, { keepPriced: true })) return lostCostRefusal();
+    const linesById = items => {
+        const lines = new Map();
+        for (const item of Array.isArray(items) ? items : []) {
+            if (!item) continue;
+            const id = idOf(item);
+            lines.set(id, [...(lines.get(id) ?? []), ...pfPartsOf([item])]);
+        }
+        return lines;
+    };
+    const sentLines = linesById(sentItems);
+    for (const [id, wasLine] of linesById(storedItems)) {
+        if (replacesPriced(wasLine, sentLines.get(id) ?? [], was, sent, pfNoCostTest(held))) return lostCostRefusal();
+    }
+    return null;
+};
 // t125: an award entry names a price when its unitCost is not absent, null or blank text
 const pfNamesPrice = sent => sent?.unitCost != null && !(typeof sent.unitCost === 'string' && sent.unitCost.trim() === '');
 // The award writes one price to every part with the id, so a bad price is unchanged only if each of them stores it.
@@ -8930,7 +8977,7 @@ const updateInCollection = (col) => (req, res) => {
         if (qr) return res.status(400).json(qr);
         // ERP-OWNSTOCK-RAISE-RESERVE: a raised used-up own-stock part is taken from stock again and reserves the extra units
         // Last of the field rules, so the refusals above judge the values as sent: a plain save writes no buying fields.
-        if (Array.isArray(req.body.items)) buyingFieldsKeepStored(oldItem.items, req.body.items);
+        if (Array.isArray(req.body.items)) (mhOrderHeldForMargin(db, oldItem) ? pfKeepBuyingWithoutCostLoss : buyingFieldsKeepStored)(oldItem.items, req.body.items); // t125
         if (Array.isArray(req.body.items)) stockLinksPutBack(oldItem.items, req.body.items); // t155 (money): before the rules that read the link
         if (col === 'orders' && req.body.items !== undefined) { const dsS = sourceGoneRefusal(oldItem, req.body.items, entrySourceOf(db, oldItem)); if (dsS) return res.status(400).json(dsS); }
         // t124: a plain save during review may not turn a supplier-less outsourcing part into money owed
@@ -8938,6 +8985,7 @@ const updateInCollection = (col) => (req, res) => {
         if (col === 'orders' && req.body.items !== undefined) { const owS = owedPartsRefusal(oldItem, req.body.items) || keptRaiseRefusal(oldItem, req.body.items); if (owS) return res.status(400).json(owS); }
         // t152 (money): the whole-record save may not take the "no purchase order needed" / outsourcing marks off a part with no supplier PO
         if (col === 'orders' && req.body.items !== undefined) { const moS = markOffRefusal(oldItem, req.body.items); if (moS) return res.status(400).json(moS); }
+        { const lc = pfSaveCostRefusal(mhOrderHeldForMargin(db, oldItem), oldItem.items, req.body.items); if (lc) return res.status(400).json(lc); } // t125
         { const osRs = ownStockRaises(oldItem, Array.isArray(req.body.items) ? req.body.items : []); const osR = ownStockRaiseRefusal(db, oldItem, osRs); if (osR) return res.status(400).json(osR); applyOwnStockRaises(osRs); }
     }
 
@@ -10726,6 +10774,13 @@ app.put('/api/v1/orders/:id/items/:itemId', (req, res) => {
             { const owL = owedWithoutPoRefusal(order, oldItem.components, req.body.components, String(oldItem.productionType || '').toUpperCase().trim() === 'OUTSOURCING'); if (owL) return res.status(400).json(owL); } // t117: no money owed without a PO
         }
         { const pf = partFigureRefusal(pfPartsOf([oldItem]), req.body?.components); if (pf) return res.status(400).json(pf); }
+        if (req.body?.components !== undefined) { // t125: the line edit may not leave a priced part without a cost
+            const held = mhOrderHeldForMargin(db, order);
+            const was = pfPartsOf([oldItem]);
+            const sent = pfPartsOf([req.body]);
+            if ((held && partFigureRefusal(was, sent, { keepPriced: true }))
+                || replacesPriced(was, sent, was, sent, pfNoCostTest(held))) return res.status(400).json(lostCostRefusal());
+        }
         EXEMPT_FLAG_FIELDS.forEach(f => { delete req.body[f]; });
         // v1.0001335 (ERP-P1-LINE-LOWER-STOCK): manufacturedQty / consumedQty are server-owned (the line and its stored parts keep theirs)
         { const lineB = { ...req.body, id: oldItem.id }; madeUsedKeepStored([oldItem], [lineB]); LINE_PROGRESS_COUNTS.forEach(f => { if (Object.prototype.hasOwnProperty.call(lineB, f)) req.body[f] = lineB[f]; else delete req.body[f]; }); } // v1.0001337 (ERP-1337-C5): all line progress counts
@@ -15370,6 +15425,9 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     }
                 }
                 { const pf = partFigureRefusal([ucComp], [{ ...ucComp, ...payload.updates }]); if (pf) return res.status(400).json(pf); } // t125: no negative or unreadable quantity / unit cost
+                // t125: a new part id with an empty cost would lose the cost of the part it replaces
+                if (isPriced(ucComp.unitCost) && payload.updates && Object.hasOwn(payload.updates, 'unitCost') && Object.hasOwn(payload.updates, 'id')
+                    && idOf(payload.updates) !== idOf(ucComp) && isEmpty(payload.updates.unitCost)) return res.status(400).json(lostCostRefusal());
                 // CX03: raising a stock reservation needs free stock for the extra quantity.
                 if (ucComp.source === 'STOCK' && ucComp.inventoryItemId && payload.updates && Number(payload.updates.quantity) > (Number(ucComp.quantity) || 0)) {
                     const ucInv = (db.inventory || []).find(i => i.id === ucComp.inventoryItemId);
@@ -15400,6 +15458,10 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                       osRs.forEach(r => { if (r.comp === ucNext) { payload.updates.source = 'STOCK'; payload.updates.consumedQty = r.used; } }); } }
                 if (mhRequestRefused(db, order, order.items.map(it => ({ ...it, components: partListOf(it).map(c => (c === ucComp ? Object.assign({}, ucComp, payload.updates) : c)) })))) return res.status(400).json(mhRefusalBody());
                 { const owU = owedWithoutPoRefusal(order, [ucComp], [{ ...ucComp, ...payload.updates, id: ucComp.id }], String(order.items[ucItemIdx].productionType || '').toUpperCase().trim() === 'OUTSOURCING'); if (owU) { const e = new Error(owU.error); e.errorAr = owU.errorAr; throw e; } } // t117
+                // t125: a held order keeps the cost of a priced part sent as zero ("Reset Award"); the other fields are applied.
+                // After the refusals above, which judge the values as sent.
+                if (isPriced(ucComp.unitCost) && payload.updates && Object.hasOwn(payload.updates, 'unitCost') && isNoPrice(payload.updates.unitCost)
+                    && mhOrderHeldForMargin(db, order)) delete payload.updates.unitCost;
                 // t132: only a put-back to pending drops the old supplier (never the No-RFP-needed box)
                 const ucDrop = offerSupplierDrop(ucComp, payload.updates);
                 Object.assign(ucComp, payload.updates);

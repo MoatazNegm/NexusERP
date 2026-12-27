@@ -12,8 +12,12 @@ const list = value => (Array.isArray(value) ? value : []);
 const isObject = value => typeof value === 'object' && value !== null && !Array.isArray(value);
 const hasOwn = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
 // Missing, null and empty ids all mean "no id".
-const idOf = part => (part.id === undefined || part.id === '' ? null : part.id);
-const isEmpty = value => value === null || (typeof value === 'string' && value.trim() === '');
+export const idOf = part => (part.id === undefined || part.id === '' ? null : part.id);
+export const isEmpty = value => value === null || (typeof value === 'string' && value.trim() === '');
+const numberOf = value => (typeof value === 'number' || typeof value === 'string' ? Number(value) : NaN);
+export const isPriced = value => numberOf(value) > 0;
+// Empty, equal to zero, or not there at all.
+export const isNoPrice = value => value === undefined || isEmpty(value) || numberOf(value) === 0;
 
 // Some values (a loop, a BigInt, a Symbol) cannot be turned into text or a number.
 const attempt = fn => { try { return fn(); } catch { return undefined; } };
@@ -62,7 +66,9 @@ const claim = (i, matches, owner, held) => {
     return false;
 };
 
-export const partFigureRefusal = (storedParts, sentParts) => {
+// With keepPriced, a sent part with no price whose id has a priced stored part must also be given an unpriced stored
+// part of its own.
+export const partFigureRefusal = (storedParts, sentParts, { keepPriced = false } = {}) => {
     try {
         const storedById = new Map();
         for (const part of list(storedParts)) {
@@ -71,12 +77,15 @@ export const partFigureRefusal = (storedParts, sentParts) => {
             if (storedById.has(id)) storedById.get(id).push({ part });
             else storedById.set(id, [{ part }]);
         }
-        const matches = []; // for each sent part with a bad figure: the stored parts it may be
+        const matches = []; // for each sent part that needs a stored part: the stored parts it may be
         const owner = new Map(); // stored part -> the sent part it is used for
         const held = []; // the other way round
         for (const part of list(sentParts)) {
             if (!isObject(part)) continue;
             const stored = storedById.get(idOf(part)) || [];
+            // keepPriced asks only about ids that have a priced stored part
+            const priced = stored.some(s => isPriced(s.part.unitCost));
+            if (keepPriced && !priced) continue;
             const bad = [];
             for (const field of FIELDS) {
                 if (!hasOwn(part, field)) continue;
@@ -85,12 +94,29 @@ export const partFigureRefusal = (storedParts, sentParts) => {
                 if (!isEmpty(value)) bad.push(field);
                 else if (!isEmptyAccepted(value, stored.map(s => s.part[field]))) return refusal();
             }
-            if (bad.length === 0) continue;
-            matches.push(stored.filter(s => bad.every(field => isSame(s.part[field], part[field]))));
+            const unpricedOnly = keepPriced && isNoPrice(part.unitCost) && priced;
+            if (bad.length === 0 && !unpricedOnly) continue;
+            matches.push(stored.filter(s => bad.every(field => isSame(s.part[field], part[field]))
+                && !(unpricedOnly && isPriced(s.part.unitCost))));
             if (!claim(matches.length - 1, matches, owner, held)) return refusal();
         }
         return null;
     } catch {
         return refusal(); // a part that cannot even be read is not accepted
     }
+};
+
+export const lostCostRefusal = () => ({
+    error: 'Refused: a part that has a cost cannot be left without one. Nothing was changed.',
+    errorAr: 'مرفوض: لا يمكن ترك مكوّن له تكلفة دون تكلفة. لم يتغير أي شيء.'
+});
+
+// True when, on one line, a new part with no cost takes the place of a priced one. "New": its id is in none of
+// storedScope; the priced part is gone: its id is in none of sentScope.
+export const replacesPriced = (storedLine, sentLine, storedScope, sentScope, hasNoCost) => {
+    const idsOf = parts => new Set(parts.filter(isObject).map(idOf));
+    const storedIds = idsOf(storedScope);
+    const sentIds = idsOf(sentScope);
+    return storedLine.some(part => isObject(part) && isPriced(part.unitCost) && !sentIds.has(idOf(part)))
+        && sentLine.some(part => isObject(part) && hasNoCost(part) && !storedIds.has(idOf(part)));
 };
