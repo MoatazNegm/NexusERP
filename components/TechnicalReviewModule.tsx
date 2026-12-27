@@ -7,7 +7,7 @@ import { stockPartOffer } from '../shared/stockOffer';
 import { stockDupFree } from '../shared/orderPermissions';
 import { isInternalStockOrder, orderFxRate } from '../shared/orderMoney';
 import { canRollbackToLogged, ROLLBACK_TO_LOGGED_DENIED, rollbackToLoggedStateRefusal } from '../shared/orderPermissions';
-import { canReceiveToStock } from '../shared/stockChoice';
+import { canOfferStock } from '../shared/stockChoice';
 import { PartHistory } from './PartHistory';
 
 interface AlterLineItemsViewProps {
@@ -307,6 +307,7 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
     quantity: number;
     status: string;
     poNumber?: string;
+    canStock: boolean;
   }
   const [orderedComponents, setOrderedComponents] = useState<OrderedCompRecord[] | null>(null);
   const [componentResolutions, setComponentResolutions] = useState<Record<string, CompResolution>>({});
@@ -1017,7 +1018,8 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
             supplierName: supplier?.name || 'Unknown Supplier',
             quantity: comp.quantity,
             status: comp.status,
-            poNumber: comp.poNumber
+            poNumber: comp.poNumber,
+            canStock: canOfferStock(comp, selectedOrder, orders)
           });
         }
       });
@@ -1041,9 +1043,10 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
     setIsProcessing(true);
     try {
       // Apply each resolution via dispatch actions
-      for (const rec of orderedComponents) {
-        const resolution = componentResolutions[rec.compId];
-        if (resolution === 'RECEIVE_TO_STOCK') {
+      const toStock = (rec: OrderedCompRecord) => componentResolutions[rec.compId] === 'RECEIVE_TO_STOCK';
+      // Stock requests can be refused, so they all go before any cancellation.
+      for (const rec of [...orderedComponents.filter(toStock), ...orderedComponents.filter(r => !toStock(r))]) {
+        if (toStock(rec)) {
           await dataService.dispatchAction(selectedOrder.id, 'convert-to-stock-order', { itemId: rec.itemId, compId: rec.compId });
         } else {
           // CANCEL_PO: just update component status to CANCELLED via a PUT on the order
@@ -2151,7 +2154,7 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
                           <div className="text-[9px] font-bold text-amber-600 uppercase bg-amber-50 px-2 py-0.5 rounded mt-1.5 w-fit border border-amber-100">Awaiting Delivery</div>
                         </div>
                       </div>
-                      <div className={canReceiveToStock(rec) ? 'grid grid-cols-2 gap-2' : 'grid grid-cols-1 gap-2'}>
+                      <div className={rec.canStock ? 'grid grid-cols-2 gap-2' : 'grid grid-cols-1 gap-2'}>
                         <button
                           onClick={() => setComponentResolutions(prev => ({ ...prev, [rec.compId]: 'CANCEL_PO' }))}
                           className={`px-4 py-3 rounded-xl font-black text-[10px] uppercase tracking-widest border-2 transition-all flex items-center justify-center gap-2 ${componentResolutions[rec.compId] === 'CANCEL_PO'
@@ -2161,7 +2164,7 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
                         >
                           <i className="fa-solid fa-ban"></i> Cancel Supplier PO
                         </button>
-                        {canReceiveToStock(rec) && (
+                        {rec.canStock && (
                           <button
                             onClick={() => setComponentResolutions(prev => ({ ...prev, [rec.compId]: 'RECEIVE_TO_STOCK' }))}
                             className={`px-4 py-3 rounded-xl font-black text-[10px] uppercase tracking-widest border-2 transition-all flex items-center justify-center gap-2 ${componentResolutions[rec.compId] === 'RECEIVE_TO_STOCK'

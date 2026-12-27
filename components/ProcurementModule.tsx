@@ -10,7 +10,7 @@ import { getItemEffectiveQty, getOrderPoType, getPoTypeConfig, safeHtml2Canvas, 
 import { getDynamicOrderStatusStyle } from '../constants';
 import { canRollbackToLogged, ROLLBACK_TO_LOGGED_DENIED, rollbackToLoggedStateRefusal } from '../shared/orderPermissions';
 import { poDocTotals, taxPctOrDefault } from '../shared/arap';
-import { canReceiveToStock } from '../shared/stockChoice';
+import { canOfferStock, resolutionStatusKey } from '../shared/stockChoice';
 import { createNoRfpToggles } from '../utils/noRfpToggles';
 
 // Converts SVG data URL to PNG data URL for html2canvas compatibility
@@ -1246,6 +1246,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
     quantity: number;
     status: string;
     poNumber?: string;
+    canStock: boolean;
   }
   const [pendingResolutions, setPendingResolutions] = useState<InTransitCompRecord[] | null>(null);
   const [resolutionChoices, setResolutionChoices] = useState<Record<string, CompResolution>>({});
@@ -1938,9 +1939,10 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
 
         // Apply any pending resolutions before rolling back
         if (pendingRollbackOrder && pendingResolutions && pendingResolutions.length > 0) {
-          for (const rec of pendingResolutions) {
-            const choice = resolutionChoices[rec.compId];
-            if (choice === 'RECEIVE_TO_STOCK') {
+          const toStock = (rec: InTransitCompRecord) => resolutionChoices[rec.compId] === 'RECEIVE_TO_STOCK';
+          // Stock requests can be refused, so they all go before any cancellation.
+          for (const rec of [...pendingResolutions.filter(toStock), ...pendingResolutions.filter(r => !toStock(r))]) {
+            if (toStock(rec)) {
               await dataService.dispatchAction(order.id, 'convert-to-stock-order', { itemId: rec.itemId, compId: rec.compId });
             } else {
               await dataService.cancelComponentPo(order.id, rec.itemId, rec.compId);
@@ -2427,7 +2429,8 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
             supplierName: supplier?.name || t('procurement.component.unknown'),
             quantity: comp.quantity,
             status: comp.status || '',
-            poNumber: comp.poNumber
+            poNumber: comp.poNumber,
+            canStock: canOfferStock(comp, order, allOrders)
           });
         }
       });
@@ -5768,11 +5771,11 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                             </div>
                             <div className={`text-[9px] font-bold uppercase px-2 py-0.5 rounded mt-1.5 w-fit border ${rec.status === 'ORDERED' ? 'text-emerald-600 bg-emerald-50 border-emerald-100' : rec.status === 'WAITING_CONTRACT_START' ? 'text-purple-600 bg-purple-50 border-purple-100' : 'text-amber-600 bg-amber-50 border-amber-100'
                               }`}>
-                              {rec.status === 'ORDERED' ? t('procurement.resolution.poIssued') : rec.status === 'WAITING_CONTRACT_START' ? t('procurement.resolution.awaitingContractStart') : rec.status === 'RUNNING_CONTRACT' ? t('procurement.resolution.runningContract') : t('procurement.resolution.awardedPendingPO')}
+                              {t(resolutionStatusKey(rec.status))}
                             </div>
                           </div>
                         </div>
-                        <div className={canReceiveToStock(rec) ? 'grid grid-cols-2 gap-2' : 'grid grid-cols-1 gap-2'}>
+                        <div className={rec.canStock ? 'grid grid-cols-2 gap-2' : 'grid grid-cols-1 gap-2'}>
                           <button
                             onClick={() => setResolutionChoices(prev => ({ ...prev, [rec.compId]: 'CANCEL_PO' }))}
                             className={`px-4 py-3 rounded-xl font-black text-[10px] uppercase tracking-widest border-2 transition-all flex items-center justify-center gap-2 ${resolutionChoices[rec.compId] === 'CANCEL_PO'
@@ -5782,7 +5785,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                           >
                             <i className="fa-solid fa-ban"></i> {t('procurement.resolution.cancelSupplierPO')}
                           </button>
-                          {canReceiveToStock(rec) && (
+                          {rec.canStock && (
                             <button
                               onClick={() => setResolutionChoices(prev => ({ ...prev, [rec.compId]: 'RECEIVE_TO_STOCK' }))}
                               className={`px-4 py-3 rounded-xl font-black text-[10px] uppercase tracking-widest border-2 transition-all flex items-center justify-center gap-2 ${resolutionChoices[rec.compId] === 'RECEIVE_TO_STOCK'
