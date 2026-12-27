@@ -152,7 +152,7 @@ import { computeReceivables, computePayables, orderPaidInLE, orderReceivableLE, 
 import { noNumberAmendRefusal } from './shared/noNumberAmendKeep.js';
 import { amendFacts } from './shared/noNumberAmendBase.js';
 import { extensionCancelRefusal } from './shared/extensionCancelKeep.js';
-import { noPoAmendRefusal } from './shared/noPoAmendKeep.js';
+import { noPoAmendRefusal, stuckCancelRefusal } from './shared/noPoAmendKeep.js';
 import { sourceGoneRefusal } from './shared/deadStock.js';
 import { owedRouteRefusal } from './shared/owedRouteKeep.js';
 import { noPoRevertRefusal } from './shared/noPoRevertKeep.js';
@@ -15569,6 +15569,9 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 // ERP (t142, money): the extension cancel must not lower money owed on a part with no purchase number
                 if (isExtension) { const ecR = extensionCancelRefusal(order, [ccComp], 'cancel-component-po', amendFacts(getComponentAllocatedPaidAmount)); if (ecR) { const e = new Error(ecR.error); e.errorAr = ecR.errorAr; throw e; } }
 
+                // t131: a paid part with no purchase order gets a text that does not send the user to the other action
+                if (!isExtension) { const stR = stuckCancelRefusal(order, item, ccComp, { paidOn: getComponentAllocatedPaidAmount, isStockOrder }); if (stR) { const e = new Error(stR.error); e.errorAr = stR.errorAr; throw e; } }
+
                 const res = executeComponentPoCancelOrExtension(item, ccComp, cancelReason, isExtension);
 
                 if ((res.leftoverQty > 0.0001 || res.type === 'CANCELLED') && [OrderStatus.WAITING_FACTORY, OrderStatus.MANUFACTURING, OrderStatus.READY_FOR_PRODUCTION].includes(order.status)) {
@@ -15817,7 +15820,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 }
                 { const r = releasedPartRefusal(targets.map(t => t.comp), 'Amend PO (amend-po-extension)'); if (r) { const e = new Error(r.error); e.errorAr = r.errorAr; throw e; } } // t116-g2
 
-                { const npR = noPoAmendRefusal(order, targets.map(t => t.comp)); if (npR) { const e = new Error(npR.error); e.errorAr = npR.errorAr; throw e; } }
+                { const npR = noPoAmendRefusal(order, targets.map(t => t.comp), { paidOn: getComponentAllocatedPaidAmount, isStockOrder }, targets.map(t => t.item)); if (npR) { const e = new Error(npR.error); e.errorAr = npR.errorAr; throw e; } }
                 { const nnR = noNumberAmendRefusal(order, targets.map(t => t.comp), amendFacts(getComponentAllocatedPaidAmount)); if (nnR) { const e = new Error(nnR.error); e.errorAr = nnR.errorAr; throw e; } }
                 let hasLeftover = false;
                 targets.forEach(({ item, comp }) => {
