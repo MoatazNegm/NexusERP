@@ -1077,11 +1077,25 @@ export const allocPartClientRefusal = (storedOrder, newItems, orders) => {
         en.push(`the stock part is no longer on a purchase order, so ${withdrawn.length > 1 ? withdrawn.length + ' parts' : 'a part'} taken from it cannot be raised: ${some.map(w => `${w.s.description || w.s.id} (from stock order ${ref(w.s)}: ${showV(w.s.quantity)} -> ${showV(w.newQ)})`).join('; ')}`);
         ar.push(`مكوّن المخزون لم يعد على أمر شراء فلا يمكن زيادة كمية المأخوذ منه (${some.map(w => `${w.s.id} من أمر المخزون ${ref(w.s)}: ${showV(w.s.quantity)} -> ${showV(w.newQ)}`).join('، ')})`);
     }
-    const wayOut = withdrawn.length ? '' : '; then Allocate stock again (it takes what the stock part still holds and makes the rest a procurement part to award and order), or lower the quantity';
-    const wayOutAr = withdrawn.length ? '' : '، ثم "تخصيص من المخزون" مرة أخرى (يأخذ ما بقي في مكوّن المخزون ويجعل الباقي مكوّن شراء للترسية والطلب)، أو خفّض الكمية';
+    const cancelled = over.filter(r => r.so && canonStatus(r.so.status) === 'REJECTED');
+    const stockWay = withdrawn.length ? '' : '; then Allocate stock again (it takes what the stock part still holds and makes the rest a procurement part to award and order), or lower the quantity';
+    const stockWayAr = withdrawn.length ? '' : '، ثم "تخصيص من المخزون" مرة أخرى (يأخذ ما بقي في مكوّن المخزون ويجعل الباقي مكوّن شراء للترسية والطلب)، أو خفّض الكمية';
+    let way = `Remove on that part (remove-component) gives its units back to the stock order${stockWay}.`;
+    let wayAr = `"حذف" على هذا المكوّن (remove-component) يعيد كمياته إلى أمر المخزون${stockWayAr}.`;
+    if (cancelled.length) {
+        if (!owned.length && !badQty.length && !withdrawn.length && cancelled.length === over.length) {
+            way = 'add a new part for the extra units.';
+            wayAr = 'أضف مكوّناً جديداً للكمية الإضافية.';
+        } else {
+            // a description that is not text or a number may not be printable, so the id stands in for it
+            const names = cancelled.flatMap(r => r.parts.filter(p => p.newQ > (Number.isFinite(p.oldQ) ? p.oldQ : 0))).map(({ s }) => (((typeof s.description === 'string' && s.description.trim()) || typeof s.description === 'number') && s.description) || s.id);
+            way = `for ${names.join(', ')}, add a new part for the extra units. For the other problems: ${way}`;
+            wayAr = `بالنسبة إلى ${names.join('، ')}: أضف مكوّناً جديداً للكمية الإضافية. أما المشاكل الأخرى: ${wayAr}`;
+        }
+    }
     return {
-        error: `Refused: in order ${num} ${en.join('. Also ')}. Way out: Remove on that part (remove-component) gives its units back to the stock order${wayOut}. If your screen shows an older copy of this order, reload it and make your change again. Nothing was changed.`,
-        errorAr: `مرفوض: في الطلب ${num} ${ar.join('. وأيضاً ')}. الحل: "حذف" على هذا المكوّن (remove-component) يعيد كمياته إلى أمر المخزون${wayOutAr}. إذا كانت الشاشة تعرض نسخة أقدم من هذا الطلب، أعد تحميله ثم أعد التعديل. لم يتم تغيير أي شيء.`
+        error: `Refused: in order ${num} ${en.join('. Also ')}. Way out: ${way} If your screen shows an older copy of this order, reload it and make your change again. Nothing was changed.`,
+        errorAr: `مرفوض: في الطلب ${num} ${ar.join('. وأيضاً ')}. الحل: ${wayAr} إذا كانت الشاشة تعرض نسخة أقدم من هذا الطلب، أعد تحميله ثم أعد التعديل. لم يتم تغيير أي شيء.`
     };
 };
 
