@@ -44,6 +44,7 @@ import { promises as dns } from 'dns';
 import multer from 'multer';
 import { isMarginBreach } from './shared/margin.js';
 import { partFigureRefusal, lostCostRefusal, replacesPriced, idOf, isEmpty, isNoPrice, isPriced } from './shared/partFigures.js';
+import { acceptsPrice, priceRefusal } from './shared/linePrice.js';
 import { isDeepStrictEqual } from 'node:util';
 // t125: all parts of all lines; anything that is not a list is skipped
 const pfPartsOf = items => (Array.isArray(items) ? items : []).flatMap(item => (Array.isArray(item?.components) ? item.components : []));
@@ -8922,6 +8923,13 @@ const updateInCollection = (col) => (req, res) => {
         const le = oddLineEntryRefusal(req.body.items); // v1.0001319 (ERP-ITEMS-QTY-STORE1): a null or text entry in the lines
         if (le) return res.status(400).json(le);
         { const pf = partFigureRefusal(pfPartsOf(oldItem.items), pfPartsOf(req.body.items)); if (pf) return res.status(400).json(pf); } // t125
+        // t125: a unit price sent with a line is a number, 0 or more, or unchanged (the stored lines compared with are those of the same id)
+        if (Array.isArray(req.body.items) && req.body.items.some(line => {
+            const sent = line.pricePerUnit ?? line.unitPrice ?? line.price;
+            if (sent === undefined || sent === null) return false;
+            const stored = (oldItem.items || []).filter(o => (o?.id ?? null) === (line.id ?? null));
+            return !(stored.length ? stored : [undefined]).some(old => acceptsPrice(sent, old));
+        })) return res.status(400).json(priceRefusal());
         // v1.0001337 round 2 (validator 1337 V10 / V11, stored stock): no second line with an id already on the order (a copy of a stored line)
         { const dl = dupLineIdRefusal(oldItem, req.body.items, oldItem.internalOrderNumber || oldItem.id); if (dl) return res.status(400).json(dl); }
         // v1.0001338 (ERP-1338-MINOR (e), stored stock): no copy of an own-stock part with the same id (it would reserve the same stock again)
@@ -10667,6 +10675,8 @@ app.post('/api/v1/orders/:id/items', (req, res) => {
     }
     { const why = oddPartsInRequest(item.components, undefined); if (why) return res.status(400).json(partsRefusalBody((order.items || []).length + 1, why)); } // ERP-NULL-PART (G6)
     { const pf = partFigureRefusal([], item?.components); if (pf) return res.status(400).json(pf); } // t125
+    // t125: a unit price, when sent, is a number, 0 or more
+    { const sent = item.pricePerUnit ?? item.unitPrice; if (sent !== undefined && sent !== null && !acceptsPrice(sent)) return res.status(400).json(priceRefusal()); }
     const newItem = {
         id: item.id || `item_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
         description: String(item.description).trim(),
@@ -10774,6 +10784,15 @@ app.put('/api/v1/orders/:id/items/:itemId', (req, res) => {
             { const owL = owedWithoutPoRefusal(order, oldItem.components, req.body.components, String(oldItem.productionType || '').toUpperCase().trim() === 'OUTSOURCING'); if (owL) return res.status(400).json(owL); } // t117: no money owed without a PO
         }
         { const pf = partFigureRefusal(pfPartsOf([oldItem]), req.body?.components); if (pf) return res.status(400).json(pf); }
+        { // t125: the unit price this edit sends is a number, 0 or more, or unchanged; without a pricePerUnit on either side the other price keys are read
+            const sent = [];
+            if (Object.hasOwn(req.body, 'pricePerUnit')) sent.push(req.body.pricePerUnit);
+            if ((oldItem.pricePerUnit ?? req.body.pricePerUnit ?? null) === null) {
+                const other = req.body.unitPrice ?? req.body.price;
+                if (other !== undefined && other !== null) sent.push(other);
+            }
+            if (!sent.every(price => acceptsPrice(price, oldItem))) return res.status(400).json(priceRefusal());
+        }
         if (req.body?.components !== undefined) { // t125: the line edit may not leave a priced part without a cost
             const held = mhOrderHeldForMargin(db, order);
             const was = pfPartsOf([oldItem]);
