@@ -28,7 +28,7 @@ export const canRollbackToLogged = (roles) => canCancelOrder(roles);
 // and a cancelled (REJECTED) order is reopened by the same action as before.
 // Returns '' when the rollback is allowed, otherwise the refusal text (shown by the UI, answered 400 by the server).
 export const ROLLBACK_TO_LOGGED_REFUSED_STATES = ['LOGGED', 'FULFILLED'];
-const canonStatus = (v) => (typeof v === 'string' && v.trim()) ? v.trim().toUpperCase().replace(/[\s-]+/g, '_') : '';
+export const canonStatus = (v) => (typeof v === 'string' && v.trim()) ? v.trim().toUpperCase().replace(/[\s-]+/g, '_') : '';
 export const rollbackToLoggedStateRefusal = (order, orders = []) => {
     if (!order) return '';
     const num = order.internalOrderNumber || order.customerReferenceNumber || order.id;

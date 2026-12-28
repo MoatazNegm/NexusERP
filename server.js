@@ -124,7 +124,8 @@ import { newPartRefusal } from './shared/newPartOwed.js';
 import { dropSupplierOnOutsourcing } from './shared/outsourceSupplier.js';
 import { planKeepNoStatus } from './shared/keepNoStatus.js';
 import { offerSupplierDrop } from './shared/offerSupplier.js';
-import { buyingFieldsKeepStored, lineAwardKeepStored, ORDER_CANCEL_ROLES, ROLLBACK_TO_LOGGED_DENIED, rollbackToLoggedStateRefusal, rollbackToLoggedPoRefusal, poPartsDropRefusal, dupPartLinkRefusal, poPartTermsRefusal, allocPartClientRefusal, isRealStockAllocation, allocPartActionRefusal, rfpAwardStateRefusal, issuedPoPartsOf, consumedPoPartsOf, consumedPoQtyHeld, idlessIssuedPoPairs, exemptFlagsKeepStored, EXEMPT_FLAG_FIELDS, poFieldsKeepStored, newPartsServerFields, newLinesServerCounts, droppedLineCountsLogText, LINE_PROGRESS_COUNTS, addedPartServerFields, receiptFieldsRefusal, receiveComponentRefusal, stockPartsStatusRefusal, stockPartPoStatusRefusal, lineReceiptRefusal, droppedFieldsLogText, reallyDroppedCount, PO_OWNED_FIELDS, stockCopyHoldsPo, stockDupFree, stockDupText, stockDupPartRefusal, stockPartBaseOf, stockIdCopies, primaryStockCopy, dupLineIdRefusal, pairLinesAndParts, ownStockDupPartRefusal } from './shared/orderPermissions.js';
+import { buyingFieldsKeepStored, lineAwardKeepStored, ORDER_CANCEL_ROLES, ROLLBACK_TO_LOGGED_DENIED, rollbackToLoggedStateRefusal, rollbackToLoggedPoRefusal, poPartsDropRefusal, dupPartLinkRefusal, poPartTermsRefusal, allocPartClientRefusal, isRealStockAllocation, allocPartActionRefusal, rfpAwardStateRefusal, issuedPoPartsOf, consumedPoPartsOf, consumedPoQtyHeld, idlessIssuedPoPairs, exemptFlagsKeepStored, EXEMPT_FLAG_FIELDS, poFieldsKeepStored, newPartsServerFields, newLinesServerCounts, droppedLineCountsLogText, LINE_PROGRESS_COUNTS, addedPartServerFields, receiptFieldsRefusal, receiveComponentRefusal, stockPartsStatusRefusal, stockPartPoStatusRefusal, lineReceiptRefusal, droppedFieldsLogText, reallyDroppedCount, PO_OWNED_FIELDS, stockCopyHoldsPo, stockDupFree, stockDupText, stockDupPartRefusal, stockPartBaseOf, stockIdCopies, primaryStockCopy, dupLineIdRefusal, pairLinesAndParts, ownStockDupPartRefusal, canonStatus } from './shared/orderPermissions.js';
+import { receiptKeepStored, isReceivedPart, isForStockBySpelling, RECEIPT_FIELDS } from './shared/receiptKeep.js';
 import { recordRevMiddleware, staleRefusal } from './shared/orderRev.js'; // a save from an old copy of an order is refused
 import { mergeBackgroundChanges } from './shared/backgroundMerge.js';
 import { openHistory, openAll as openHistories, copyHistory, cloneData } from './shared/storedHistory.js';
@@ -3880,7 +3881,7 @@ const tradingHubQtyWhenReady = (item) => {
     const there = parts.reduce((a, c) => {
         const st = String(c.status || '').toUpperCase(), src = String(c.source || '').toUpperCase();
         if (src === 'STOCK' || src === 'CONSUMED') return a + Math.max(0, Number(c.quantity) || 0);
-        if (c.forStock || st === 'ORDERED_FOR_STOCK' || st === 'STOCKED') return a;
+        if (c.forStock || canonStatus(c.status) === 'ORDERED_FOR_STOCK' || st === 'STOCKED') return a; // t168: any spelling
         const got = Math.max(0, Number(c.receivedQty) || 0);
         if (got > 0) return a + got;
         return a + (['RECEIVED', 'RESERVED', 'MANUFACTURED', 'IN_STOCK'].includes(st) ? Math.max(0, Number(c.quantity) || 0) : 0);
@@ -4861,7 +4862,7 @@ const receivedUnits = (comp) => Math.min(comp.receivedQty || 0, comp.quantity ||
 const holdsFullQty = (order, comp) => Boolean(comp.inventoryItemId && ((comp.status === 'RECEIVED' && !isStockOrder(order)) || comp.status === 'RESERVED' || comp.source === 'STOCK') && !isUsedUp(comp));
 // a bought, partly received part: it holds its row for the received units (less what was taken)
 // v1.0001195: a component bought for stock (forStock / STOCKED) is free stock, never reserved for the order
-const holdsReceivedQty = (order, comp) => Boolean(!holdsFullQty(order, comp) && !isUsedUp(comp) && comp.inventoryItemId && comp.source === 'PROCUREMENT' && !isStockOrder(order) && (comp.receivedQty || 0) > 0 && !comp.forStock && !['CANCELLED', 'ORDERED_FOR_STOCK', 'Manufactured', 'STOCKED'].includes(comp.status));
+const holdsReceivedQty = (order, comp) => Boolean(!holdsFullQty(order, comp) && !isUsedUp(comp) && comp.inventoryItemId && comp.source === 'PROCUREMENT' && !isStockOrder(order) && (comp.receivedQty || 0) > 0 && !comp.forStock && !['CANCELLED', 'ORDERED_FOR_STOCK', 'Manufactured', 'STOCKED'].includes(comp.status) && !isForStockBySpelling(order, comp));
 
 // t116-g2: a cancelled stock part gives its unused units back once. settleCancelledHolds marks it (holdReleased, server-owned: a
 // client value counts for nothing) and a marked part reserves 0; a part cancelled before this rule has no mark and stays counted.
@@ -6099,7 +6100,7 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
                                     // v1.0001347 (ERP-1340-NONCRIT): a part ordered for stock (convert-to-stock-order: ORDERED_FOR_STOCK, STOCKED or
                                     // forStock) keeps its status: its goods go to free warehouse stock, never to this line. Before, the hub move made it
                                     // 'Manufactured', so its later receipt no longer went to free stock (made-up ORD-H1: latch ORDERED_FOR_STOCK -> Manufactured).
-                                    else if (comp.forStock || ['ORDERED_FOR_STOCK', 'STOCKED'].includes(String(comp.status || '').toUpperCase())) { /* kept */ }
+                                    else if (comp.forStock || canonStatus(comp.status) === 'ORDERED_FOR_STOCK' || String(comp.status || '').toUpperCase() === 'STOCKED') { /* kept */ }
                                     else if (comp.status !== 'Manufactured') {
                                         settleReceipt(comp, 'Manufactured'); // the units a mark-only receipt stands for stay on record
                                         comp.status = 'Manufactured';
@@ -9007,6 +9008,7 @@ const updateInCollection = (col) => (req, res) => {
         // v1.0001335 (ERP-P1-LINE-LOWER-STOCK, stored stock): manufactured / used figures are server-owned; no line below its manufactured
         // units, no line with manufactured units dropped, no part below the units production used
         if (Array.isArray(req.body.items)) madeUsedKeepStored(oldItem.items, req.body.items);
+        if (Array.isArray(req.body.items)) receiptKeepStored(oldItem.items, req.body.items); // t168 (money): a received part keeps its store mark and stock link
         if (Array.isArray(req.body.items)) lineCntS = newLinesServerCounts(oldItem.items, req.body.items); // v1.0001336 (ERP-1336-C2): a new line or a line copy gets no client made / hub-received count
         const ubS = usedLowerRefusal(oldItem, req.body.items); // not a list: the line-list refusals below answer it
         if (ubS) return res.status(400).json(ubS);
@@ -10841,6 +10843,7 @@ app.put('/api/v1/orders/:id/items/:itemId', (req, res) => {
         }
         EXEMPT_FLAG_FIELDS.forEach(f => { delete req.body[f]; });
         // v1.0001335 (ERP-P1-LINE-LOWER-STOCK): manufacturedQty / consumedQty are server-owned (the line and its stored parts keep theirs)
+        if (Array.isArray(req.body.components)) receiptKeepStored([oldItem], [{ id: oldItem.id, components: req.body.components }], order.items); // t168 (money): a received part keeps its store mark and stock link
         { const lineB = { ...req.body, id: oldItem.id }; madeUsedKeepStored([oldItem], [lineB]); LINE_PROGRESS_COUNTS.forEach(f => { if (Object.prototype.hasOwnProperty.call(lineB, f)) req.body[f] = lineB[f]; else delete req.body[f]; }); } // v1.0001337 (ERP-1337-C5): all line progress counts
     }
     // v1.0001319 (ERP-ITEMS-PUT-NOLOCK, money): the line edit may not drop or replace a part holding an issued supplier PO (Cancel PO first).
@@ -13722,7 +13725,7 @@ const r49Prepare = (req, db, order, action, payload) => {
         const comp = parts.find(c => c.id !== undefined && c.id === p.compId);
         if (!comp) return no(400, 'Refused: the supplier part was not found on this line; nothing was changed.', 'مرفوض: جزء المورد غير موجود في هذا البند؛ لم يتغير شيء.');
         if (it.productionType !== 'TRADING') return no(400, 'Refused: receive and deliver in one step is only for trading lines (goods bought for the customer); use the normal receipt.', 'مرفوض: الاستلام والتسليم في خطوة واحدة لبنود التجارة فقط (بضاعة مشتراة للعميل)؛ استخدم الاستلام العادي.');
-        if (comp.forStock || comp.status === 'ORDERED_FOR_STOCK' || comp.source === 'STOCK') return no(400, 'Refused: this part is not bought for the customer (stock part); use the normal receipt.', 'مرفوض: هذا الجزء ليس مشترى للعميل (جزء مخزون)؛ استخدم الاستلام العادي.');
+        if (comp.forStock || canonStatus(comp.status) === 'ORDERED_FOR_STOCK' || comp.source === 'STOCK') return no(400, 'Refused: this part is not bought for the customer (stock part); use the normal receipt.', 'مرفوض: هذا الجزء ليس مشترى للعميل (جزء مخزون)؛ استخدم الاستلام العادي.');
         if (parts.some(c => c !== comp && c.source !== 'STOCK')) return no(400, 'Refused: this line has several supplier parts; receive them with the normal receipt, then deliver from the hub.', 'مرفوض: هذا البند له أكثر من جزء من الموردين؛ استلمها بالاستلام العادي ثم سلّم من المخزن.');
         const qty = whole(p.qty);
         if (qty === null) return no(400, 'Refused: the quantity must be a whole number above 0; nothing was changed.', 'مرفوض: الكمية يجب أن تكون عدداً صحيحاً أكبر من 0؛ لم يتغير شيء.');
@@ -15116,7 +15119,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 { const rcR = receiveComponentRefusal(order, item, compToReceive, isStockOrder(order)); if (rcR) { const e = new Error(rcR.error); e.errorAr = rcR.errorAr; throw e; } }
 
                 // Stock internal orders are ALWAYS components for warehouse stock, never customer trading products
-                const isTradingItem = !isStockOrder(order) && item.productionType === 'TRADING' && compToReceive.status !== 'ORDERED_FOR_STOCK' && !compToReceive.forStock;
+                const isTradingItem = !isStockOrder(order) && item.productionType === 'TRADING' && canonStatus(compToReceive.status) !== 'ORDERED_FOR_STOCK' && !compToReceive.forStock;
                 // CX06: an outsourced service (e.g. a manpower month) is received per period; it is never warehouse stock.
                 const isServiceReceipt = !isStockOrder(order) && item.productionType === 'OUTSOURCING';
                 if (isServiceReceipt) {
@@ -15140,7 +15143,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 compToReceive.receivedQty = alreadyReceived + qtyToProcess;
 
                 // CX03: goods ordered for stock go to the warehouse (inventory) only; they never count as the customer's hub quantity.
-                const forStockComp = !isStockOrder(order) && item.productionType === 'TRADING' && (compToReceive.status === 'ORDERED_FOR_STOCK' || compToReceive.forStock);
+                const forStockComp = !isStockOrder(order) && item.productionType === 'TRADING' && (canonStatus(compToReceive.status) === 'ORDERED_FOR_STOCK' || compToReceive.forStock);
                 // Special handling for external customer trading items - move directly to hub
                 if (isServiceReceipt) {
                     // the value of a received period is fixed at the unit cost valid when it was received (a later cost sheet changes only the open periods)
@@ -15166,7 +15169,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
 
                     // Check if all trading components are received and move to hub
                     // C06/TR11: warehouse stock allocated to the line (source STOCK) is available at once; only the procured parts must be received.
-                    const compReady = (comp) => comp == null || comp.source === 'STOCK' || comp.status === 'ORDERED_FOR_STOCK' || comp.forStock || ['RESERVED', 'RECEIVED', 'STOCKED', 'IN_STOCK', 'Manufactured'].includes(comp.status) || (comp.receivedQty || 0) >= (comp.quantity || 0);
+                    const compReady = (comp) => comp == null || comp.source === 'STOCK' || canonStatus(comp.status) === 'ORDERED_FOR_STOCK' || comp.forStock || ['RESERVED', 'RECEIVED', 'STOCKED', 'IN_STOCK', 'Manufactured'].includes(comp.status) || (comp.receivedQty || 0) >= (comp.quantity || 0);
                     const allTradingCompsReceived = item.components?.every(compReady) || false;
                     const allTradingItemsReady = order.items.filter(i => i.productionType === 'TRADING').every(i => (i.components || []).every(compReady));
                     if (allTradingCompsReceived && allTradingItemsReady) {
@@ -15461,6 +15464,8 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 if (!ucComp) throw new Error("Component not found");
                 dropClientLots(payload.updates); // supplier lot records are server-owned: the part keeps its stored ones
                 if (payload.updates) delete payload.updates.__proto__; // an own key of this name would set the part's prototype in Object.assign
+                // t168 (money): a received part keeps its store mark and stock link; dropped before the rules below, which judge the sent values
+                if (payload.updates && typeof payload.updates === 'object' && isReceivedPart(ucComp)) RECEIPT_FIELDS.forEach(f => { delete payload.updates[f]; });
                 // Round 1324 (ERP-IDLESS-PO-PART): the exemption fields are server-owned; an update keeps the part's stored values
                 if (payload.updates && typeof payload.updates === 'object') EXEMPT_FLAG_FIELDS.forEach(f => { delete payload.updates[f]; });
                 // Round 1325 round 3 (validator 2 must-fix, money): a stored part without a PO number gets none (nor a PO group) from the client;

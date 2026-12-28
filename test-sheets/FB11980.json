@@ -1,0 +1,58 @@
+[
+ {
+  "step_number": "1",
+  "description": "[FB11980 section A: order save] Version: the first release holding t168. Private test copy only, made-up data, Turso / Dropbox / mail off, no outside network. Seed: made-up admin, supplier s1 'Made Up Supplier'; a customer order WAITING_SUPPLIERS with a TRADING line of quantity 3 and one part (PROCUREMENT, ORDERED on a supplier PO, quantity 3), a fresh order for each step; stock is read from GET /api/v1/inventory. Receive 3 (dispatch-action receive-component). PUT /api/v1/orders/:id with the part's viaWarehouse false and another inventoryItemId, then null, then both fields left out; repeat after receiving only 1.",
+  "success_symptom": "200 each time; the part keeps viaWarehouse true and its stored inventoryItemId.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "2",
+  "description": "[FB11980 section B: line edit] Version: the first release holding t168. Private test copy only, made-up data, Turso / Dropbox / mail off, no outside network. Seed: made-up admin, supplier s1 'Made Up Supplier'; a customer order WAITING_SUPPLIERS with a TRADING line of quantity 3 and one part (PROCUREMENT, ORDERED on a supplier PO, quantity 3), a fresh order for each step; stock is read from GET /api/v1/inventory. The same sends through PUT /api/v1/orders/:id/items/:itemId.",
+  "success_symptom": "200; mark and link kept.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "3",
+  "description": "[FB11980 section C: update-component] Version: the first release holding t168. Private test copy only, made-up data, Turso / Dropbox / mail off, no outside network. Seed: made-up admin, supplier s1 'Made Up Supplier'; a customer order WAITING_SUPPLIERS with a TRADING line of quantity 3 and one part (PROCUREMENT, ORDERED on a supplier PO, quantity 3), a fresh order for each step; stock is read from GET /api/v1/inventory. The same sends (other values, null) through dispatch-action update-component.",
+  "success_symptom": "200; mark and link kept.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "4",
+  "description": "[FB11980 section D: copy and reject] Version: the first release holding t168. Private test copy only, made-up data, Turso / Dropbox / mail off, no outside network. Seed: made-up admin, supplier s1 'Made Up Supplier'; a customer order WAITING_SUPPLIERS with a TRADING line of quantity 3 and one part (PROCUREMENT, ORDERED on a supplier PO, quantity 3), a fresh order for each step; stock is read from GET /api/v1/inventory. Save the order with a second copy of the received part (same id). On another order: receive 3, save the part without the two fields, then reject-order; compare with an untouched order that was received and rejected.",
+  "success_symptom": "The copy has neither field; the stock row quantities equal those of the untouched order.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "5",
+  "description": "[FB11980 section E: not yet received] Version: the first release holding t168. Private test copy only, made-up data, Turso / Dropbox / mail off, no outside network. Seed: made-up admin, supplier s1 'Made Up Supplier'; a customer order WAITING_SUPPLIERS with a TRADING line of quantity 3 and one part (PROCUREMENT, ORDERED on a supplier PO, quantity 3), a fresh order for each step; stock is read from GET /api/v1/inventory. Before any receipt, set viaWarehouse true through each of the three paths.",
+  "success_symptom": "200; the value is stored as sent.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "6",
+  "description": "[FB11980 section F: status spelling, one part] Version: the first release holding t168. Private test copy only, made-up data, Turso / Dropbox / mail off, no outside network. Seed: made-up admin, supplier s1 'Made Up Supplier'; a customer order WAITING_SUPPLIERS with a TRADING line of quantity 3 and one part (PROCUREMENT, ORDERED on a supplier PO, quantity 3), a fresh order for each step; stock is read from GET /api/v1/inventory. Part status 'ordered for stock' (also ' Ordered-For-Stock '), first with source empty and no PO, then source PROCUREMENT on a PO. Receive 1, then 2.",
+  "success_symptom": "After 1: stock row 1 on hand, 0 reserved, line hubReceivedQty unchanged. After 3: row 3 on hand, 0 reserved, part STOCKED, inventoryItemId set, no viaWarehouse.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "7",
+  "description": "[FB11980 section G: two parts] Version: the first release holding t168. Private test copy only, made-up data, Turso / Dropbox / mail off, no outside network. Seed: made-up admin, supplier s1 'Made Up Supplier'; a customer order WAITING_SUPPLIERS with a TRADING line of quantity 3 and one part (PROCUREMENT, ORDERED on a supplier PO, quantity 3), a fresh order for each step; stock is read from GET /api/v1/inventory. A second bought part on the line; receive it fully, then the 'ordered for stock' part 1 then 2.",
+  "success_symptom": "The line's hub quantity comes only from the bought part; the for-stock units are free stock (0 reserved).",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "8",
+  "description": "[FB11980 section H: parts stored before the upgrade] Version: the first release holding t168. Private test copy only, made-up data, Turso / Dropbox / mail off, no outside network. Seed: made-up admin, supplier s1 'Made Up Supplier'; a customer order WAITING_SUPPLIERS with a TRADING line of quantity 3 and one part (PROCUREMENT, ORDERED on a supplier PO, quantity 3), a fresh order for each step; stock is read from GET /api/v1/inventory. Before the upgrade (released code) receive 1 of 3 of a part with status 'ordered for stock', source PROCUREMENT, on a TRADING line and, separately, on a MANUFACTURING line (stock row 1 on hand, 1 reserved). On the new code: cancel the order; on another receive the remaining 2 then cancel; on the trading line also deliver the 1 hub unit.",
+  "success_symptom": "Cancel: row 1 on hand, 0 reserved. Receive then cancel: row 3 on hand, 0 reserved. Delivery: row 0 on hand, 0 reserved. No reservation stays behind.",
+  "points": "1",
+  "record": "status"
+ }
+]

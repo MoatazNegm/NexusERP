@@ -1,6 +1,7 @@
 // t115: the units a delivered trading line takes from the stock rows of its parts, and what the rows did not have.
 // Takes the units of one sent item from the stock rows of its components. No row goes below zero and no unit held for something else is taken.
 import { settleReceipt } from './deliveredUnits.js';
+import { canonStatus } from './orderPermissions.js';
 export function takeStockForLine(job, tools) {
     const { order, item, rows, before, sent, takenReserved } = job;
     const L = tools.effectiveQty(item);
@@ -9,7 +10,8 @@ export function takeStockForLine(job, tools) {
     const all = (Array.isArray(item.components) ? item.components : [])
         .filter(p => p != null && typeof p === 'object' && !Array.isArray(p) && String(p.status || '').toUpperCase() !== 'CANCELLED');
     const belongs = (p) => p.status !== 'CANCELLED' &&
-        (p.source === 'STOCK' || !(p.forStock || p.status === 'ORDERED_FOR_STOCK' || p.status === 'STOCKED'));
+        (p.source === 'STOCK' || !(p.forStock || p.status === 'ORDERED_FOR_STOCK' || p.status === 'STOCKED' ||
+            (!p.viaWarehouse && canonStatus(p.status) === 'ORDERED_FOR_STOCK'))); // t168: another spelling, booked into free stock (no store mark)
     // a bought part delivered by its mark only (older data) hands its units over too, so its reservation ends here
     all.forEach(p => { if (belongs(p) && p.source === 'PROCUREMENT' && p.inventoryItemId && !p.viaWarehouse) settleReceipt(p); });
     const unmarked = (p) => belongs(p) && p.source !== 'STOCK' && p.source !== 'CONSUMED' && !p.viaWarehouse && num(p.receivedQty) > 0;
