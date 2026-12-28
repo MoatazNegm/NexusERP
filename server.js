@@ -121,7 +121,7 @@ import { stageOnSave, stageBeforeBlock, isFinished } from './shared/stageKeep.js
 import { buyingClosed, boughtStatus, cleanNewPart, cleanNewItems, partChangeRefusal, convertRefusal, cleanNewOrder, keepSupplierlessMarks } from './shared/buyingGate.js';
 import { owedWithoutPoRefusal } from './shared/owedWithoutPo.js';
 import { newPartRefusal } from './shared/newPartOwed.js';
-import { dropSupplierOnOutsourcing } from './shared/outsourceSupplier.js';
+import { capitaliseType, dropSupplierOnOutsourcing, linesWithId } from './shared/outsourceSupplier.js';
 import { planKeepNoStatus } from './shared/keepNoStatus.js';
 import { offerSupplierDrop } from './shared/offerSupplier.js';
 import { buyingFieldsKeepStored, lineAwardKeepStored, ORDER_CANCEL_ROLES, ROLLBACK_TO_LOGGED_DENIED, rollbackToLoggedStateRefusal, rollbackToLoggedPoRefusal, poPartsDropRefusal, dupPartLinkRefusal, poPartTermsRefusal, allocPartClientRefusal, isRealStockAllocation, allocPartActionRefusal, rfpAwardStateRefusal, issuedPoPartsOf, consumedPoPartsOf, consumedPoQtyHeld, idlessIssuedPoPairs, exemptFlagsKeepStored, EXEMPT_FLAG_FIELDS, poFieldsKeepStored, newPartsServerFields, newLinesServerCounts, droppedLineCountsLogText, LINE_PROGRESS_COUNTS, addedPartServerFields, receiptFieldsRefusal, receiveComponentRefusal, stockPartsStatusRefusal, stockPartPoStatusRefusal, lineReceiptRefusal, droppedFieldsLogText, reallyDroppedCount, PO_OWNED_FIELDS, stockCopyHoldsPo, stockDupFree, stockDupText, stockDupPartRefusal, stockPartBaseOf, stockIdCopies, primaryStockCopy, dupLineIdRefusal, pairLinesAndParts, ownStockDupPartRefusal, canonStatus } from './shared/orderPermissions.js';
@@ -8552,6 +8552,7 @@ const addToCollection = (col) => (req, res) => {
     let newItem = { id: `${col}_${Date.now()}`, ...req.body };
     if (col === 'orders') delete newItem.recordRev; // computed when sent, never stored
     if (col === 'orders') keepOwnFields(null, newItem);
+    if (col === 'orders' && Array.isArray(newItem.items)) newItem.items.forEach(it => capitaliseType(it)); // line types in capitals, before any rule reads them
     if (col === 'orders') { dropClientLots(newItem); keepStoredLots([], newItem.items); } // supplier lots are server-owned
     if (col === 'inventory') { // stock comes from a known supplier; the lot fields are written by the server only
         const units = Number(newItem.quantityInStock !== undefined ? newItem.quantityInStock : newItem.quantity) || 0;
@@ -9105,6 +9106,8 @@ const updateInCollection = (col) => (req, res) => {
     if (col === 'orders' && req.body.items !== undefined) {
         const le = oddLineEntryRefusal(req.body.items); // v1.0001319 (ERP-ITEMS-QTY-STORE1): a null or text entry in the lines
         if (le) return res.status(400).json(le);
+        // Line types in capitals, before any data rule reads them; a value sent back as stored (older data) stays.
+        if (Array.isArray(req.body.items)) req.body.items.forEach(it => capitaliseType(it, linesWithId(oldItem, it.id)));
         { const pf = partFigureRefusal(pfPartsOf(oldItem.items), pfPartsOf(req.body.items)); if (pf) return res.status(400).json(pf); } // t125
         // t125: a unit price sent with a line is a number, 0 or more, or unchanged (the stored lines compared with are those of the same id)
         if (Array.isArray(req.body.items) && req.body.items.some(line => {
@@ -10865,6 +10868,7 @@ app.post('/api/v1/orders/:id/items', (req, res) => {
     { const pf = partFigureRefusal([], item?.components); if (pf) return res.status(400).json(pf); } // t125
     // t125: a unit price, when sent, is a number, 0 or more
     { const sent = item.pricePerUnit ?? item.unitPrice; if (sent !== undefined && sent !== null && !acceptsPrice(sent)) return res.status(400).json(priceRefusal()); }
+    capitaliseType(item); // the line type in capitals
     const newItem = {
         id: item.id || `item_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
         description: String(item.description).trim(),
@@ -10933,6 +10937,7 @@ app.put('/api/v1/orders/:id/items/:itemId', (req, res) => {
     { const rootP = closedRootOfCallOff(order, db.orders || []); if (rootP) return res.status(400).json({ error: `Refused: order ${order.internalOrderNumber} is a call-off of the closed blanket contract ${rootP.internalOrderNumber}; the closed settlement is final - no line can be changed.` }); }
     if (noBody) return res.status(400).json(NO_BODY);
     const oldItem = order.items[itemIdx];
+    capitaliseType(req.body, [oldItem]); // the line type in capitals; a value sent back as stored stays
     { const why = oddPartsInRequest(req.body.components, oldItem && oldItem.components); if (why) return res.status(400).json(partsRefusalBody(itemIdx + 1, why)); } // ERP-NULL-PART (G6)
     // v1.0001347 (ERP-1338-NOTES c): an id sent as null, undefined or empty text is no id: the line keeps its stored id (before, the merge
     // below wrote the empty id over it and the next pass gave the line a new generated id). A rename to a free id is unchanged (round 1338 d).
