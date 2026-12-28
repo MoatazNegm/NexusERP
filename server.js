@@ -3877,20 +3877,85 @@ const isPartObject = (c) => c != null && typeof c === 'object' && !Array.isArray
 // the hub was set to the full line quantity, so a line of 4 with one bought part of 2 showed 4 at the hub after a 2-unit receipt; the
 // dispatch could hand out 2 units that never existed and a revert or cancel put them into free stock as a 'line' row (made-up ORD-VF:
 // total stock +4 from a 2-unit receipt).
-const tradingHubQtyWhenReady = (item) => {
+const linePartsOf = (item) => (item && Array.isArray(item.components) ? item.components : []).filter(c => isPartObject(c));
+const upper = (v) => String(v || '').toUpperCase();
+const units = (v) => Math.max(0, Number(v) || 0);
+const isFromStock = (c) => ['STOCK', 'CONSUMED'].includes(upper(c.source));
+// ordered or kept for free stock: never counts for the line
+const isFreeStock = (c) => !isFromStock(c) && Boolean(c.forStock || canonStatus(c.status) === 'ORDERED_FOR_STOCK' || upper(c.status) === 'STOCKED'); // t168: any spelling
+// units of a part that are there
+const comeOf = (c) => {
+    if (isFromStock(c)) return units(c.quantity);
+    if (isFreeStock(c)) return 0;
+    const got = units(c.receivedQty);
+    if (got > 0) return got;
+    return ['RECEIVED', 'RESERVED', 'MANUFACTURED', 'IN_STOCK'].includes(upper(c.status)) ? units(c.quantity) : 0;
+};
+
+const filled = (v) => v !== undefined && v !== null && v !== '';
+
+// The needs of a line: parts that are the same thing (same inventory item, or same number and description,
+// also through a chain) form one need with their summed size and arrived units.
+const needsOf = (parts) => {
+    let needs = [];
+    for (const c of parts) {
+        if (isFreeStock(c)) continue;
+        const cancelled = upper(c.status) === 'CANCELLED';
+        const kept = Math.min(units(c.receivedQty), units(c.quantity));
+        const keys = [];
+        if (filled(c.inventoryItemId)) keys.push(JSON.stringify(['item', c.inventoryItemId]));
+        if (filled(c.componentNumber)) keys.push(JSON.stringify(['number', c.componentNumber, typeof c.description, c.description]));
+        const need = { keys, size: cancelled ? kept : units(c.quantity), come: cancelled ? kept : comeOf(c) };
+        const same = needs.filter(n => n.keys.some(k => keys.includes(k)));
+        for (const n of same) {
+            need.keys.push(...n.keys);
+            need.size += n.size;
+            need.come += n.come;
+        }
+        needs = [...needs.filter(n => !same.includes(n)), need];
+    }
+    return needs.filter(n => n.size > 0);
+};
+
+// A bundle line needs ALL of its parts for each unit. Returns its needs, or null for any other line.
+const bundleNeeds = (item) => {
+    const needs = needsOf(linePartsOf(item));
+    return needs.length >= 2 && needs.reduce((a, n) => a + n.size, 0) > Number(getItemEffectiveQty(item)) + 1e-9 ? needs : null;
+};
+
+// hub count by the sum of the arrived units of all parts; `limit` caps what has arrived
+const countBySum = (item, limit = Infinity) => {
     const eff = getItemEffectiveQty(item);
-    const parts = (item && Array.isArray(item.components) ? item.components : []).filter(c => isPartObject(c));
+    const parts = linePartsOf(item);
     if (!parts.length) return eff;
-    const there = parts.reduce((a, c) => {
-        const st = String(c.status || '').toUpperCase(), src = String(c.source || '').toUpperCase();
-        if (src === 'STOCK' || src === 'CONSUMED') return a + Math.max(0, Number(c.quantity) || 0);
-        if (c.forStock || canonStatus(c.status) === 'ORDERED_FOR_STOCK' || st === 'STOCKED') return a; // t168: any spelling
-        const got = Math.max(0, Number(c.receivedQty) || 0);
-        if (got > 0) return a + got;
-        return a + (['RECEIVED', 'RESERVED', 'MANUFACTURED', 'IN_STOCK'].includes(st) ? Math.max(0, Number(c.quantity) || 0) : 0);
-    }, 0);
+    const there = parts.reduce((a, c) => a + comeOf(c), 0);
     const used = Math.max(Number(item.approvedForDispatchQty) || 0, Number(item.dispatchedQty) || 0, Number(item.deliveredQty) || 0);
-    return Math.max(Math.min(eff, there), Math.min(eff, used));
+    return Math.max(Math.min(eff, there, limit), Math.min(eff, used));
+};
+
+// hub count of a TRADING line when its parts are ready; a bundle line counts only its complete units
+const tradingHubQtyWhenReady = (item) => {
+    const needs = bundleNeeds(item);
+    if (!needs) return countBySum(item);
+    const eff = getItemEffectiveQty(item);
+    const complete = Math.min(...needs.map(n => Math.floor(Math.min(n.come, n.size) * eff / n.size + 1e-9)));
+    return countBySum(item, complete);
+};
+
+// Called once at the end of a request that changed a customer order, after processedOrderInternal's other steps: a held-back bundle
+// line gets its units when what held it back goes away without a receipt. `previous` is the order as it was before the request.
+// It never lowers a count; a cancelled (REJECTED) order is left alone.
+const afterOrderChange = (order, previous) => {
+    if (!previous || order?.status === 'REJECTED' || previous.status === 'REJECTED') return;
+    for (const line of order?.items || []) {
+        if (line?.productionType !== 'TRADING' || line.id == null || !linePartsOf(line).length) continue;
+        const before = (previous.items || []).find(i => i && i.id === line.id);
+        if (before?.productionType !== 'TRADING' || !bundleNeeds(before)) continue;
+        const beforeCount = tradingHubQtyWhenReady(before);
+        if (beforeCount >= countBySum(before)) continue; // was not held back
+        const count = tradingHubQtyWhenReady(line);
+        if (count > beforeCount && count > (Number(line.hubReceivedQty) || 0)) line.hubReceivedQty = count;
+    }
 };
 const isPartText =(v) => typeof v === 'string' || (typeof v === 'number' && Number.isFinite(v));
 const partText = (v) => (typeof v === 'string' ? v : isPartText(v) ? String(v) : '');
@@ -6296,6 +6361,7 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
     // takes them back out of poReleasedQty (from the stored value), on every route that runs this pass (order save, line edit / add /
     // delete, update-component and every other dispatch action), so the AP never counts the same PO units twice (shared/allocHeld.js)
     if (compKeepBase) settleReleasedRaise(compKeepBase, order, db.orders);
+    if (!isNew && !isStockOrder(order)) afterOrderChange(order, compKeepBase);
     return order;
 };
 
@@ -15336,15 +15402,18 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                         compToReceive.status = compToReceive.viaWarehouse ? 'RESERVED' : 'Manufactured';
                     }
 
+                    // a bundle line counts its complete units, whether or not the other lines are ready (set before the log, which names it)
+                    if (bundleNeeds(item)) item.hubReceivedQty = tradingHubQtyWhenReady(item);
+
                     order.logs.push(createAuditLog(`Trading Component Receipt: ${qtyToProcess} ${compToReceive.unit} of ${compToReceive.description} moved directly to Hub (Total Hub: ${item.hubReceivedQty}/${getItemEffectiveQty(item)})`, order.status, user));
 
                     // Check if all trading components are received and move to hub
                     // C06/TR11: warehouse stock allocated to the line (source STOCK) is available at once; only the procured parts must be received.
                     const compReady = (comp) => comp == null || comp.source === 'STOCK' || canonStatus(comp.status) === 'ORDERED_FOR_STOCK' || comp.forStock || ['RESERVED', 'RECEIVED', 'STOCKED', 'IN_STOCK', 'Manufactured'].includes(comp.status) || (comp.receivedQty || 0) >= (comp.quantity || 0);
                     const allTradingCompsReceived = item.components?.every(compReady) || false;
-                    const allTradingItemsReady = order.items.filter(i => i.productionType === 'TRADING').every(i => (i.components || []).every(compReady));
+                    const allTradingItemsReady = order.items.filter(i => i?.productionType === 'TRADING').every(i => (i.components || []).every(compReady));
                     if (allTradingCompsReceived && allTradingItemsReady) {
-                        order.items.filter(i => i.productionType === 'TRADING').forEach(i => { i.hubReceivedQty = tradingHubQtyWhenReady(i); }); // v1.0001340 (ERP-1340-F3): the units that came, not the full line
+                        order.items.filter(i => i?.productionType === 'TRADING').forEach(i => { i.hubReceivedQty = tradingHubQtyWhenReady(i); }); // v1.0001340 (ERP-1340-F3): the units that came, not the full line
                     }
                     // v1.0001340 (ERP-1340-F3): the hub count above may now stay below the line quantity (only the units that came); the move to
                     // the hub keeps its old condition (all parts of all trading lines ready), which the full-line hub count always met before
