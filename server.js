@@ -5722,6 +5722,12 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
     allocSourceSanitizeOrder(compKeepBase, order); // v1.0001319: the stock-allocation source link only as the server wrote it (whole order, once)
     // t144 (money): a stored part with no status that owes money is not turned into NEW by this pass
     const restoreNoStatus = planKeepNoStatus(compKeepBase?.items, order.items);
+    // A line that becomes OUTSOURCING gives up the supplier of its parts that are not bought yet (never a supplier payable); a stored part that
+    // owes its supplier is bought, also with no status (t159). Before the pass below, which gives ids to the parts line by line.
+    if (oldOrder) order.items.forEach((item, idx) => {
+        const droppedSup = item && item.id ? dropSupplierOnOutsourcing((oldOrder.items || []).find(i => i && i.id === item.id), item, oldOrder, order) : 0;
+        if (droppedSup) order.logs.push(createAuditLog(`[AUTO] Item ${idx + 1} is OUTSOURCING: supplier removed from ${droppedSup} part(s) not bought yet.`, order.status, user));
+    });
     order.items.forEach((item, idx) => {
         if (!item.id) item.id = `item_${Date.now()}_${idx}_${Math.random().toString(36).substr(2, 5)}`;
         if (!item.orderNumber && order.internalOrderNumber) item.orderNumber = `${order.internalOrderNumber}-${idx + 1}`;
@@ -5768,11 +5774,6 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
         // 3b. Trading Mirror Sync & Defaulting
         if (!item.productionType) {
             item.productionType = 'TRADING';
-        }
-        // A line that becomes OUTSOURCING gives up the supplier of its parts that are not bought yet (never a supplier payable).
-        if (oldOrder) {
-            const droppedSup = dropSupplierOnOutsourcing((oldOrder.items || []).find(i => i && i.id === item.id), item);
-            if (droppedSup) order.logs.push(createAuditLog(`[AUTO] Item ${idx + 1} is OUTSOURCING: supplier removed from ${droppedSup} part(s) not bought yet.`, order.status, user));
         }
 
         const isOrderApproved = Boolean(order.technicalReviewFinishedAt) || (order.status && ![OrderStatus.LOGGED, OrderStatus.TECHNICAL_REVIEW].includes(statusForChecks(order)) && !blockedBeforeReviewEnd(order, oldOrder));
@@ -10844,7 +10845,7 @@ app.put('/api/v1/orders/:id/items/:itemId', (req, res) => {
     const compKeepSnap = jsonCopy(order); // ERP-COMPKEEP: the order before this request
     order.items[itemIdx] = { ...oldItem, ...req.body };
     // Same rule as in processedOrderInternal, which cannot see the stored line here (this route passes the changed record as the old one).
-    { const droppedSup = dropSupplierOnOutsourcing(oldItem, order.items[itemIdx]);
+    { const droppedSup = dropSupplierOnOutsourcing(oldItem, order.items[itemIdx], compKeepSnap, order);
       if (droppedSup) order.logs.push(createAuditLog(`[AUTO] Item ${itemIdx + 1} is OUTSOURCING: supplier removed from ${droppedSup} part(s) not bought yet.`, order.status, user)); }
     ORDER_SAVE_KEEPS_ODD_QTY.add(order); // v1.0001319 (ERP-ITEMS-QTY-STORE1): a line's unchanged odd stored quantity stays as stored
     lineChangeLogs({ items: [oldItem] }, { items: [order.items[itemIdx]], status: order.status }, user); // R38 B11 (row 41): the line's own log (Line Item Activity)
