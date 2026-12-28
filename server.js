@@ -20451,6 +20451,9 @@ app.post('/api/v1/supplierPayments', (req, res) => {
     }
 });
 
+const noPoList = (v) => (Array.isArray(v) ? v : []);
+const hasLedgerSupplier = (part) => Boolean(part.supplierId) || (typeof part.supplierName === 'string' && part.supplierName.trim() !== '');
+
 // GET supplier ledger (balance, delivered, pending, payments)
 app.get('/api/v1/supplier-ledger/:supplierId', (req, res) => {
     try {
@@ -20480,6 +20483,8 @@ app.get('/api/v1/supplier-ledger/:supplierId', (req, res) => {
                     // v1.0001341 round 3 (ERP-1341-R3): an older used-up stock part reads DEPLETED (shared/allocHeld.js partStatusAP), here and in its row
                     // v1.0001342 (ERP-AP-CARD-UNKNOWN): an outsourcing part with no supplier is no supplier PO (isOwnSupplierPoRowAP); before, 'All suppliers' listed it as 'Unknown'
                     const ledgerStatus = partStatusAP(ledgerOwnRows, order, comp);
+                    // A cancelled order owes nothing for a part without a supplier unless it is kept
+                    if (isAll && order.status === OrderStatus.REJECTED && !hasLedgerSupplier(comp) && !keptDeliveredPart(comp)) return;
                     if (matchesSupplier && isOwnSupplierPoRowAP(comp) &&
                         !['CANCELLED', 'NEW', 'PENDING_OFFER', 'RFP_SENT', 'AWARDED'].includes(ledgerStatus)) {
                         // R21: the supplier ledger is on the GROSS basis (net + tax), because suppliers are paid gross.
@@ -20555,6 +20560,45 @@ app.get('/api/v1/supplier-ledger/:supplierId', (req, res) => {
         });
     } catch (err) {
         res.status(500).json({ error: err.message || "Failed to compute supplier ledger" });
+    }
+});
+
+const NO_PO_REPORT_ROLES = ['finance', 'management', 'admin'];
+const NO_PO_NOT_ARRIVABLE = ['CANCELLED', 'NEW', 'PENDING_OFFER', 'RFP_SENT', 'AWARDED'];
+// Read-only, for finance: cancelled orders that hold an arrived purchase part without a PO number and not marked kept
+app.get('/api/v1/reports/cancelled-delivered-no-po', (req, res) => {
+    try {
+        const roles = finRolesOf(req);
+        if (!noPoList(roles).some(r => NO_PO_REPORT_ROLES.includes(r))) return res.status(403).json({ error: "Not allowed to view this report" });
+        const db = getDb(req);
+        const suppliers = noPoList(db.suppliers);
+        const rows = [];
+        noPoList(db.orders).filter(order => order?.status === OrderStatus.REJECTED).forEach(order => {
+            noPoList(order.items).flatMap(item => noPoList(item?.components)).forEach(part => {
+                if (!part || !isOwnSupplierPoRowAP(part) || part.poNumber || keptDeliveredPart(part) || NO_PO_NOT_ARRIVABLE.includes(part.status)) return;
+                const units = deliveredUnits(part);
+                if (!(units > 0)) return;
+                const unitCost = figAP(part.unitCost);
+                const gross = units * unitCost * (1 + compTaxPctAP(part, 14) / 100);
+                const record = part.supplierId ? suppliers.find(s => s?.id === part.supplierId) : undefined;
+                rows.push({
+                    orderId: order.id ?? '',
+                    orderNumber: order.internalOrderNumber ?? '',
+                    customerName: order.customerName ?? '',
+                    componentId: part.id ?? '',
+                    description: part.description ?? '',
+                    supplierId: part.supplierId || '',
+                    supplierName: record?.name || (typeof part.supplierName === 'string' ? part.supplierName : ''),
+                    units,
+                    unitCost,
+                    // the epsilon keeps half cents such as 1.005 from rounding down
+                    amount: Math.round(gross * 100 * (1 + Number.EPSILON)) / 100
+                });
+            });
+        });
+        res.json({ count: rows.length, rows });
+    } catch (err) {
+        res.status(500).json({ error: err.message || "Failed to build the report" });
     }
 });
 
