@@ -13,10 +13,14 @@ const effQty = (item) => {
 };
 // R34 round 5 (validator 4, item 7): one shared internal-stock test (shared/orderMoney.js)
 const isStockOrderSV = isInternalStockOrder;
+// Skips null entries and non-array containers instead of throwing.
+const listSV = (x) => Array.isArray(x) ? x.filter(Boolean) : [];
+const numSV = (v) => { try { return Number(v) || 0; } catch { return 0; } };
+const isTradingLineSV = (item) => [undefined, null, '', 'TRADING'].includes(item.productionType);
 const poTypeSV = (order) => {
     if (isStockOrderSV(order)) return 'Stock';
     if (order && (order.blanketOrder || order.contractId || order.blanketContractId)) return 'Blanket';
-    const items = (order && order.items) || [];
+    const items = listSV(order && order.items);
     if (items.some(i => ['MANUFACTURING', 'OUTSOURCING'].includes(String(i.productionType || '').toUpperCase().trim()))) return 'Manufacturing';
     if (items.some(i => String(i.productionType || '').toUpperCase().trim() === 'TRADING')) return 'Trade';
     return 'Manufacturing';
@@ -38,7 +42,7 @@ const isItemTradeSV = (inv, orders) => {
     const order = findOrderByRef(orders, inv.orderRef);
     if (!order || isStockOrderSV(order)) return false;
     if (poTypeSV(order) === 'Trade') return true;
-    return (order.items || []).some(it => it.productionType === 'TRADING' && (
+    return listSV(order.items).some(it => it.productionType === 'TRADING' && (
         partsSV(it).some(c => c != null && (c.inventoryItemId === inv.id || c.componentNumber === inv.sku || c.description === inv.description)) ||
         it.orderNumber === inv.sku || it.description === inv.description));
 };
@@ -57,8 +61,8 @@ const productUnitValueSV = (item) => {
 // they are not counted again as product-hub stock (server.js transferReceivedItemsToFreeStock subtracts them the same way).
 const warehouseBackedQtySV = (item) => partsSV(item).reduce((s, c) => {
     if (c == null) return s; // ERP-NULL-PART (O1-money): a null part (odd stored data) counts 0, as a plain-value part already does
-    if (c.viaWarehouse) return s + Math.max(0, (Number(c.receivedQty) || 0) - (Number(c.consumedQty) || 0));
-    if (c.source === 'STOCK' && c.inventoryItemId) return s + Math.max(0, (Number(c.quantity) || 0) - (Number(c.consumedQty) || 0));
+    if (c.viaWarehouse) return s + Math.max(0, numSV(c.receivedQty) - numSV(c.consumedQty));
+    if (c.source === 'STOCK' && c.inventoryItemId) return s + Math.max(0, numSV(c.quantity) - numSV(c.consumedQty));
     return s;
 }, 0);
 const r2 = x => Math.round((Number(x) + Number.EPSILON) * 100) / 100;
@@ -73,6 +77,8 @@ export const STOCK_CATEGORIES = [
 ];
 
 export const computeStockValue = (inventory = [], orders = []) => {
+    const rows = listSV(inventory);
+    const orderList = listSV(orders);
     const cats = {};
     STOCK_CATEGORIES.forEach(c => { cats[c.key] = { ...c, value: 0, quantity: 0, lines: 0, items: [] }; });
     const add = (key, row) => {
@@ -80,20 +86,20 @@ export const computeStockValue = (inventory = [], orders = []) => {
         c.value += row.value; c.quantity += row.quantity; c.lines += 1;
         c.items.push({ ...row, value: r2(row.value), unitValue: r2(row.unitValue) });
     };
-    (inventory || []).forEach(inv => {
+    rows.forEach(inv => {
         const qty = Number(inv.quantityInStock) || 0;
         const unit = Number(inv.lastCost) || 0;
         if (qty === 0) return;
         const row = { id: inv.id, sku: inv.sku || '', description: inv.description || '', ref: inv.orderRef || 'STOCK', quantity: qty, unitValue: unit, value: qty * unit };
-        if (isItemTradeSV(inv, orders)) add('trading_goods', row);
-        else if (isComponentPoLinkedSV(inv, orders)) add('components_po', row);
+        if (isItemTradeSV(inv, orderList)) add('trading_goods', row);
+        else if (isComponentPoLinkedSV(inv, orderList)) add('components_po', row);
         else add('components_free', row);
     });
-    (orders || []).forEach(order => {
+    orderList.forEach(order => {
         if (order.status === 'REJECTED') return;
-        (order.items || []).forEach(item => {
+        listSV(order.items).forEach(item => {
             if (!isStockOrderSV(order)) {
-                const inWarehouse = item.productionType === 'TRADING' ? warehouseBackedQtySV(item) : 0;
+                const inWarehouse = isTradingLineSV(item) ? warehouseBackedQtySV(item) : 0;
                 const inHub = Math.max(0, (Number(item.hubReceivedQty) || 0) - (Number(item.dispatchedQty) || 0) - inWarehouse);
                 if (inHub > 0) {
                     const unit = productUnitValueSV(item);
