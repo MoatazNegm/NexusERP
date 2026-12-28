@@ -25,6 +25,38 @@ const matches = (row, entry) => {
     return shared.length > 0 && shared.every((k) => row[k] === entry[k]);
 };
 
+const text = (v) => String(v ?? '');
+const samePo = (row, entry) => ['group', 'owner', 'po'].every((k) => text(row[k]) === text(entry[k]));
+
+// Named amounts that carry a `po` go first, to rows equal in group, owner and po (compared as text). Amounts of one
+// such place are netted, so a negative one takes its own money back. Returns what was placed of each entry.
+const givePo = (list, positions, entries, give) => {
+    const places = new Map();
+    for (const e of entries) {
+        if (!given(e.po)) continue;
+        const key = JSON.stringify([text(e.group), text(e.owner), text(e.po)]);
+        if (!places.has(key)) places.set(key, []);
+        places.get(key).push(e);
+    }
+    const placed = new Map();
+    for (const same of places.values()) {
+        let wanted = round2(same.reduce((t, e) => t + e.amount, 0));
+        let got = 0;
+        for (const i of positions) {
+            if (!samePo(list[i], same[0])) continue;
+            const take = give(i, wanted);
+            wanted = round2(wanted - take);
+            got = round2(got + take);
+        }
+        for (const e of same) {
+            const part = Math.max(0, Math.min(got, round2(e.amount)));
+            placed.set(e, part);
+            got = round2(got - part);
+        }
+    }
+    return placed;
+};
+
 export function shareById(rows, totals, named = []) {
     if (!Array.isArray(rows)) return [];
     const list = Array.from(rows);
@@ -60,9 +92,13 @@ export function shareById(rows, totals, named = []) {
             return take;
         };
 
-        for (const entry of Array.isArray(named) ? named : []) {
-            if (idOf(entry) !== id || !Number.isFinite(entry.amount) || entry.amount <= 0) continue;
+        const mine = (Array.isArray(named) ? named : []).filter((e) => idOf(e) === id && Number.isFinite(e.amount));
+        const placed = givePo(list, positions, mine, give);
+        for (const entry of mine) {
+            if (entry.amount <= 0) continue;
             let wanted = round2(entry.amount);
+            const already = Math.min(wanted, placed.get(entry) || 0);
+            wanted = round2(wanted - already);
             for (const i of positions) {
                 if (matches(list[i], entry)) wanted = round2(wanted - give(i, wanted));
             }

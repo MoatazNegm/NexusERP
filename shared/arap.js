@@ -314,7 +314,7 @@ export const supplierAllocViewAP = (orders, sps, idx) => {
             if (!amt) return;
             const k = keyOf(a.componentId, sp.supplierId);
             if (!pieces.has(k)) pieces.set(k, []);
-            pieces.get(k).push({ pid: sp.id, sid: sp.supplierId, cid: String(a.componentId), oid: labelAP(a.orderId), date: sp.date, amount: amt, seq: seq++ });
+            pieces.get(k).push({ pid: sp.id, sid: sp.supplierId, cid: String(a.componentId), oid: labelAP(a.orderId), po: labelAP(a.poNumber), date: sp.date, amount: amt, seq: seq++ });
         });
     });
     const total = (k) => r2w((pieces.get(k) || []).reduce((t, p) => t + p.amount, 0));
@@ -334,7 +334,7 @@ export const supplierAllocViewAP = (orders, sps, idx) => {
         pieces.set(from, (pieces.get(from) || []).filter(p => p.amount > 0.004));
         return out;
     };
-    const give = (o, c, got) => { if (!got.length) return; const to = keyOfPart(c); if (!pieces.has(to)) pieces.set(to, []); pieces.get(to).push(...got.map(p => ({ ...p, cid: String(c.id), oid: labelAP(o.id) }))); };
+    const give = (o, c, got) => { if (!got.length) return; const to = keyOfPart(c); if (!pieces.has(to)) pieces.set(to, []); pieces.get(to).push(...got.map(p => ({ ...p, cid: String(c.id), oid: labelAP(o.id), po: '' }))); };
     // v1.0001341 round 3 (ERP-1341-R3): an older used-up stock part (shared/allocHeld.js partStatusAP) is a delivered PO, its money counts on it
     const gross = (o, c) => NOT_COMMITTED_AP.includes(String(partStatusAP(ix, o, c) || '').toUpperCase()) ? 0 : apPoQtyAP(ix, o, c) * figAP(c.unitCost) * (1 + (compTaxPctAP(c, 14) / 100));
     // t178: a part and the other supplier PO rows with its id, each with what it can take
@@ -419,12 +419,42 @@ export const supplierAllocViewAP = (orders, sps, idx) => {
     const totals = {}, named = [];
     pieces.forEach((ps, k) => {
         totals[k] = ps.reduce((t, p) => r2w(t + p.amount), 0);
-        if (shared.has(k)) ps.forEach(p => named.push({ id: k, group: p.oid, owner: labelAP(p.sid), amount: p.amount }));
+        if (shared.has(k)) ps.forEach(p => named.push({ id: k, group: p.oid, owner: labelAP(p.sid), po: p.po, amount: p.amount }));
     });
-    const paid = shareById(poRows.map(({ o, c }) => ({ id: keyOfPart(c), group: labelAP(o.id), owner: labelAP(c.supplierId), cap: gross(o, c) })), totals, named);
+    const shareRow = (k, { o, c }) => ({ id: k, group: labelAP(o.id), owner: labelAP(c.supplierId), po: labelAP(c.poNumber), cap: gross(o, c) });
+    const paid = shareById(poRows.map((r) => shareRow(keyOfPart(r.c), r)), totals, named);
     const paidOfPart = new Map(); // part -> money it reads
     const rowIds = new Set(poRows.map(({ c }) => String(c.id)));
     poRows.forEach(({ c }, i) => paidOfPart.set(c, r2w((paidOfPart.get(c) || 0) + paid[i])));
+    // Parts left out of the rows only because their order is rejected: when two or more carry an id that no row part
+    // carries, the id's money is given out once over them (each supplier's own money when suppliers differ).
+    const rejectedOfId = new Map();
+    list.forEach(o => {
+        if (o.status !== REJECTED) return;
+        const add = (c) => {
+            if (!c || typeof c !== 'object' || c.id === undefined || c.id === null || rowIds.has(String(c.id))) return;
+            if (!isOwnSupplierPoRowAP(c) || NOT_COMMITTED_AP.includes(partStatusAP(ix, o, c)) || isKeptDeliveredPoAP(c)) return;
+            if (!rejectedOfId.has(String(c.id))) rejectedOfId.set(String(c.id), new Map());
+            rejectedOfId.get(String(c.id)).set(c, { o, c });
+        };
+        (o.items || []).forEach(it => it && partsOfAP(it).forEach(add));
+        (o.keptSupplierPos || []).forEach(add);
+    });
+    const rejectedGroups = [];
+    rejectedOfId.forEach((parts, id) => {
+        if (parts.size < 2) return;
+        const rows = [...parts.values()];
+        const money = [...pieces.values()].flat().filter(p => p.cid === id).sort((a, b) => a.seq - b.seq);
+        const suppliers = new Set(rows.map(r => labelAP(r.c.supplierId)));
+        suppliers.forEach(s => {
+            const mates = suppliers.size > 1 ? rows.filter(r => labelAP(r.c.supplierId) === s) : rows;
+            const ps = suppliers.size > 1 ? money.filter(p => labelAP(p.sid) === s) : money;
+            const got = shareById(mates.map(r => shareRow(id, r)), { [id]: ps.reduce((t, p) => r2w(t + p.amount), 0) },
+                ps.map(p => ({ id, group: p.oid, owner: labelAP(p.sid), po: p.po, amount: p.amount })));
+            mates.forEach((r, i) => paidOfPart.set(r.c, got[i]));
+            rejectedGroups.push({ rows: mates, ps });
+        });
+    });
     // a part that is no supplier PO row reads the money of its id as before, but nothing when a supplier PO row carries that id
     const paidOf = (c) => {
         if (!c || typeof c !== 'object' || c.id === undefined || c.id === null) return 0;
@@ -434,15 +464,24 @@ export const supplierAllocViewAP = (orders, sps, idx) => {
     let paymentParts = null; // part -> Map(paymentId -> amount), parts that share their id only; built when first asked
     const splitPayments = () => {
         const out = new Map();
-        shared.forEach(k => {
-            const rows = rowsOfKey.get(k), left = rows.map(r => paidOf(r.c)), ps = (pieces.get(k) || []).map(p => ({ ...p }));
+        const groups = [...shared].map(k => ({ rows: rowsOfKey.get(k), ps: pieces.get(k) || [] }));
+        groups.concat(rejectedGroups).forEach((group) => {
+            const rows = group.rows, left = rows.map(r => paidOf(r.c)), ps = group.ps.map(p => ({ ...p }));
             rows.forEach(r => out.set(r.c, new Map()));
-            const hand = (p, i) => {
-                const t = r2w(Math.min(p.amount, left[i]));
+            const hand = (p, i, most = Infinity) => {
+                const t = r2w(Math.min(p.amount, left[i], most));
                 if (!(t > 0)) return;
                 p.amount = r2w(p.amount - t); left[i] = r2w(left[i] - t);
                 const m = out.get(rows[i].c); m.set(p.pid, r2w((m.get(p.pid) || 0) + t));
             };
+            // Money paid on a PO is shown on the part of that PO first, up to the part's value.
+            const room = rows.map(r => r2w(Math.max(0, gross(r.o, r.c))));
+            ps.forEach(p => rows.forEach((r, i) => {
+                if (!p.po || p.oid !== labelAP(r.o.id) || labelAP(p.sid) !== labelAP(r.c.supplierId) || p.po !== labelAP(r.c.poNumber)) return;
+                const before = left[i];
+                hand(p, i, room[i]);
+                room[i] = r2w(room[i] - (before - left[i]));
+            }));
             ps.forEach(p => rows.forEach((r, i) => { if (p.oid === labelAP(r.o.id)) hand(p, i); }));
             ps.forEach(p => rows.forEach((r, i) => hand(p, i)));
         });

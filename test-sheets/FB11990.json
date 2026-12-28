@@ -1,0 +1,44 @@
+[
+ {
+  "step_number": "1",
+  "description": "[FB11990 section A: money lands on the named PO] Version: the first release holding t178-g1. Private test copy only, made-up data, Turso / Dropbox / mail off, no outside network. Seed: made-up admin, supplier s1 'Made Up Supplier', issued POs; each part is PROCUREMENT, ORDERED, quantity 2 x 100 + 14% tax = 228; a fresh order for each step. One order, two parts with the same id, one on PO-1 and one on PO-2. POST /api/v1/supplierPayments 228 with orderId and poNumber PO-2; repeat on a fresh order with poNumber only. Read the supplier ledger and Finance > supplier PO tab.",
+  "success_symptom": "The allocation carries poNumber PO-2; the PO-2 part is paid 228 and the PO-1 part 0, on the ledger and on the screen. A second payment naming PO-2 stays an advance; one naming PO-1 is allocated to PO-1.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "2",
+  "description": "[FB11990 section B: older rows without a PO number] Version: the first release holding t178-g1. Private test copy only, made-up data, Turso / Dropbox / mail off, no outside network. Seed: made-up admin, supplier s1 'Made Up Supplier', issued POs; each part is PROCUREMENT, ORDERED, quantity 2 x 100 + 14% tax = 228; a fresh order for each step. Stored payment rows with no poNumber on parts that share an id (seeded). Read payables and ledger before and after the upgrade.",
+  "success_symptom": "Same figures as before the upgrade.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "3",
+  "description": "[FB11990 section C: one amount on rejected orders] Version: the first release holding t178-g1. Private test copy only, made-up data, Turso / Dropbox / mail off, no outside network. Seed: made-up admin, supplier s1 'Made Up Supplier', issued POs; each part is PROCUREMENT, ORDERED, quantity 2 x 100 + 14% tax = 228; a fresh order for each step. Older data: two parts with one id on two REJECTED orders (not kept delivered), status ORDERED, one stored payment row of 114 on that id.",
+  "success_symptom": "114 is read once in total (per part and per payment), on the named order first.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "4",
+  "description": "[FB11990 section D: a rejected part is not payable] Version: the first release holding t178-g1. Private test copy only, made-up data, Turso / Dropbox / mail off, no outside network. Seed: made-up admin, supplier s1 'Made Up Supplier', issued POs; each part is PROCUREMENT, ORDERED, quantity 2 x 100 + 14% tax = 228; a fresh order for each step. A rejected order with a part (not kept delivered) sharing its id with a part on a live order. Pay by orderId, by poNumber, and allocate by componentId with that orderId.",
+  "success_symptom": "Nothing is allocated to the rejected order; a request naming the part id with the rejected order is refused (400) and does not go to the live part.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "5",
+  "description": "[FB11990 section E: kept delivered stays payable] Version: the first release holding t178-g1. Private test copy only, made-up data, Turso / Dropbox / mail off, no outside network. Seed: made-up admin, supplier s1 'Made Up Supplier', issued POs; each part is PROCUREMENT, ORDERED, quantity 2 x 100 + 14% tax = 228; a fresh order for each step. Cancel an order whose PO the supplier delivered on (kept), then pay 228 naming it.",
+  "success_symptom": "228 is allocated to the kept part and read on it.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "6",
+  "description": "[FB11990 section F: cancel and reopen with two POs] Version: the first release holding t178-g1. Private test copy only, made-up data, Turso / Dropbox / mail off, no outside network. Seed: made-up admin, supplier s1 'Made Up Supplier', issued POs; each part is PROCUREMENT, ORDERED, quantity 2 x 100 + 14% tax = 228; a fresh order for each step. Two POs with one part id on one order, both paid from one advance payment; cancel the order (kept delivered) so money is released and put back.",
+  "success_symptom": "Each PO keeps its own 228 on its own allocation row (rows of two POs are not merged); the advance is unchanged.",
+  "points": "1",
+  "record": "status"
+ }
+]
