@@ -13925,6 +13925,16 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
         }
     };
 
+    // t115-g4 (stored stock): parts received before the store mark (viaWarehouse) existed hold their units on their stock row already.
+    const numOr0 = (v) => { try { return Number(v) || 0; } catch { return 0; } };
+    const isUnmarkedBought = (c) => !c.viaWarehouse && c.source !== 'STOCK' && !c.forStock && !['ORDERED_FOR_STOCK', 'STOCKED'].includes(c.status);
+    // Units an unmarked part still holds on the stock row it names (0 if that row is gone).
+    const heldOnRow = (c, db) => {
+        if (!c.inventoryItemId || !Array.isArray(db.inventory) || !db.inventory.some(r => r && r.id === c.inventoryItemId)) return 0;
+        return Math.max(0, numOr0(c.receivedQty) || (['RECEIVED', 'RESERVED'].includes(c.status) ? numOr0(c.quantity) : 0));
+    };
+    const isOlderBooked = (c, db) => isUnmarkedBought(c) && (heldOnRow(c, db) > 0 || numOr0(c.releasedToStockQty) > 0);
+
     // --- RELEASES RECEIVED ITEMS FROM CUSTOMER RESERVATION TO GENERAL WAREHOUSE COMPONENT STOCK ---
     // t187: the last argument names one part by its id, or is the part object itself when only that object is meant (ids can repeat).
     const transferReceivedItemsToFreeStock = (order, db, reason, user, specificCompId = null) => {
@@ -13943,9 +13953,13 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
             // (made-up ORD-X1: total stock 142 -> 144), a delivered unit counted too, and a revert-po then the cancel did the same.
             // Shipped but not delivered units still return to free stock as before (model question, unchanged).
             const hubParts = (item.components || []).filter(c => isPartObject(c));
+            // t115-g4: an older booked part (no mark) counts exactly like a marked one.
+            const older = new Set(hubParts.filter(c => isOlderBooked(c, db)));
             const onStockRow = hubParts.reduce((a, c) => a + (c.viaWarehouse ? Math.max(0, Number(c.receivedQty) || 0) + Math.max(0, Number(c.releasedToStockQty) || 0)
+                : older.has(c) ? (heldOnRow(c, db) || Math.max(0, numOr0(c.receivedQty))) + Math.max(0, numOr0(c.releasedToStockQty))
                 : (c.source === 'STOCK' ? Math.max(0, Number(c.quantity) || 0) : 0)), 0);
-            const takenFromRows = hubParts.reduce((a, c) => a + ((c.viaWarehouse || c.source === 'STOCK') ? Math.max(0, Number(c.consumedQty) || 0) : 0), 0);
+            const takenFromRows = hubParts.reduce((a, c) => a + ((c.viaWarehouse || c.source === 'STOCK') ? Math.max(0, Number(c.consumedQty) || 0)
+                : older.has(c) ? Math.max(0, numOr0(c.consumedQty)) : 0), 0);
             const deliveredOffHub = Math.max(0, (Number(item.deliveredQty) || 0) - takenFromRows);
             const hubQty = Math.max(0, (Number(item.hubReceivedQty) || 0) - onStockRow - deliveredOffHub);
             if (isTrading && hubQty > 0 && (!specificCompId || (item.components || []).some(c => c != null && isSpecific(c)))) {
@@ -13953,10 +13967,11 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 const desc = item.description || (item.components && item.components[0]?.description) || 'Trading Item';
                 const unit = item.unit || (item.components && item.components[0]?.unit) || 'pcs';
                 const cost = (item.components && item.components[0]?.unitCost) || item.realCost || item.pricePerUnit || 0;
+                const owners = item.components && item.components.filter(c => !older.has(c)); // t115-g4: their units are on a row already
 
                 let invItem = db.inventory.find(i => (i.sku && sku && i.sku.toLowerCase() === sku.toLowerCase()) || (i.description && desc && i.description.toLowerCase() === desc.toLowerCase()));
                 if (invItem) {
-                    receiveFromLine(invItem, db.suppliers, item.components, hubQty);
+                    receiveFromLine(invItem, db.suppliers, owners, hubQty);
                     invItem.lastCost = cost || invItem.lastCost || 0;
                     invItem.lastUpdated = new Date().toISOString();
                     delete invItem.orderRef;
@@ -13975,7 +13990,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                         lastUpdated: new Date().toISOString()
                     };
                     db.inventory.push(invItem);
-                    receiveFromLine(invItem, db.suppliers, item.components, hubQty);
+                    receiveFromLine(invItem, db.suppliers, owners, hubQty);
                 }
 
                 if (!invItem.logs) invItem.logs = [];
@@ -15999,7 +16014,10 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 // stock row by a delivery): they cannot go back to free stock and their PO stays owed, as for a part production used up.
                 const rvItem = order.items[itemIdx];
                 const rvTrading = !isStockOrder(order) && rvItem.productionType === 'TRADING' && comp.source !== 'STOCK';
-                const rvHub = (rvTrading && comp.viaWarehouse) ? Math.max(0, Number(comp.receivedQty) || 0) : 0;
+                // t115-g4: an unmarked part still holding its units on its stock row (older data) comes off the hub the same way.
+                const rvHub = !rvTrading ? 0
+                    : comp.viaWarehouse ? Math.max(0, Number(comp.receivedQty) || 0)
+                    : isUnmarkedBought(comp) ? heldOnRow(comp, db) : 0;
                 const rvHubLeft = Math.max(0, (Number(rvItem.hubReceivedQty) || 0) - rvHub);
                 const rvGone = Math.max(Number(rvItem.dispatchedQty) || 0, Number(rvItem.deliveredQty) || 0);
                 if (rvTrading && ((Number(comp.consumedQty) || 0) > 0 || (rvHub > 0 && rvGone > rvHubLeft))) {
