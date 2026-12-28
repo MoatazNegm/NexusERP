@@ -3,6 +3,9 @@ const NOT_DUE = ['CANCELLED', 'NEW', 'PENDING_OFFER', 'RFP_SENT', 'AWARDED'];
 const isPlain = (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
 const listOf = (v) => (Array.isArray(v) ? v : []);
 const attempt = (read) => { try { return read(); } catch { return NaN; } };
+const isAbove0 = (v) => typeof v === 'number' && v > 0;
+// The same part with a unit cost that is not 0, to ask `due` whether only the cost makes the amount 0.
+const withCost = (part) => Object.create(Object.getPrototypeOf(part), { ...Object.getOwnPropertyDescriptors(part), unitCost: { value: 1, enumerable: true } });
 
 // The components without a PO number that the cancel must treat like components with one: Map part -> arrived units.
 export const noNumberPlan = (order, due, arrived) => {
@@ -11,9 +14,11 @@ export const noNumberPlan = (order, due, arrived) => {
         for (const part of listOf(isPlain(line) ? line.components : null)) {
             if (!isPlain(part) || part.poNumber) continue;
             const sum = attempt(() => due(order, part));
-            if (typeof sum !== 'number' || !(sum > 0)) continue;
+            const owed = isAbove0(sum);
+            if (typeof sum === 'number' && sum < 0) continue;
             const units = attempt(() => Number(arrived(part)));
-            plan.set(part, units > 0 ? units : 0);
+            if (owed) plan.set(part, units > 0 ? units : 0);
+            else if (units > 0 && isAbove0(attempt(() => due(order, withCost(part))))) plan.set(part, units);
         }
     }
     return plan;
