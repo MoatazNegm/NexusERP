@@ -9003,7 +9003,7 @@ const updateInCollection = (col) => (req, res) => {
         if (col === 'orders' && req.body.items !== undefined) { const dsS = sourceGoneRefusal(oldItem, req.body.items, entrySourceOf(db, oldItem)); if (dsS) return res.status(400).json(dsS); }
         // t124: a plain save during review may not turn a supplier-less outsourcing part into money owed
         if (Array.isArray(req.body.items)) keepSupplierlessMarks(oldItem, (oldItem.items || []).flatMap(it => (it && it.components) || []), req.body.items.flatMap(it => (it && it.components) || []));
-        if (col === 'orders' && req.body.items !== undefined) { const owS = owedPartsRefusal(oldItem, req.body.items) || keptRaiseRefusal(oldItem, req.body.items); if (owS) return res.status(400).json(owS); }
+        if (col === 'orders' && req.body.items !== undefined) { const owS = owedPartsRefusal(oldItem, req.body.items) || keptRaiseRefusal(oldItem, req.body.items, db.orders); if (owS) return res.status(400).json(owS); }
         // t152 (money): the whole-record save may not take the "no purchase order needed" / outsourcing marks off a part with no supplier PO
         if (col === 'orders' && req.body.items !== undefined) { const moS = markOffRefusal(oldItem, req.body.items); if (moS) return res.status(400).json(moS); }
         { const lc = pfSaveCostRefusal(mhOrderHeldForMargin(db, oldItem), oldItem.items, req.body.items); if (lc) return res.status(400).json(lc); } // t125
@@ -10836,7 +10836,7 @@ app.put('/api/v1/orders/:id/items/:itemId', (req, res) => {
       const miL = tradingMirrorPoRefusal(order, nextItems, db.orders || []); if (miL) return res.status(400).json(miL); // v1.0001320 round 2 (ERP-UPDATECOMP-COSTQTY (a))
       if (Array.isArray(req.body.components)) stockLinksPutBack([oldItem], [{ id: oldItem.id, components: req.body.components }]); // t155 (money): before the rules that read the link
       { const dsL = sourceGoneRefusal(order, nextItems, entrySourceOf(db, order)); if (dsL) return res.status(400).json(dsL); }
-      { const owL = owedPartsRefusal(order, nextItems) || keptRaiseRefusal(order, nextItems); if (owL) return res.status(400).json(owL); }
+      { const owL = owedPartsRefusal(order, nextItems) || keptRaiseRefusal(order, nextItems, db.orders); if (owL) return res.status(400).json(owL); }
       if (mhRequestRefused(db, order, nextItems)) return res.status(400).json(mhRefusalBody());
       // ERP-OWNSTOCK-RAISE-RESERVE: a raised used-up own-stock part is taken from stock again and reserves the extra units
       { const osRs = ownStockRaises(order, [nextItems[itemIdx]]); const osR = ownStockRaiseRefusal(db, order, osRs); if (osR) return res.status(400).json(osR); applyOwnStockRaises(osRs); } }
@@ -15486,7 +15486,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     // v1.0001320 (ERP-ALLOC-RAISE-DRAIN, ERP-ALLOC-PART-REAWARD): a stock-allocation part keeps status / PO / source; a raise only by what the stock part holds
                     const alU = allocPartClientRefusal(order, ucItems, db.orders || []); if (alU) return res.status(400).json(alU);
                     { const dsU = sourceGoneRefusal(order, ucItems, entrySourceOf(db, order)); if (dsU) return res.status(400).json(dsU); }
-                    { const owU = owedPartsRefusal(order, ucItems) || keptRaiseRefusal(order, ucItems); if (owU) return res.status(400).json(owU); }
+                    { const owU = owedPartsRefusal(order, ucItems) || keptRaiseRefusal(order, ucItems, db.orders); if (owU) return res.status(400).json(owU); }
                     // ERP-OWNSTOCK-RAISE-RESERVE: a raised used-up own-stock part is taken from stock again and reserves the extra units
                     { const osRs = ownStockRaises(order, ucItems); const osR = ownStockRaiseRefusal(db, order, osRs); if (osR) return res.status(400).json(osR);
                       osRs.forEach(r => { if (r.comp === ucNext) { payload.updates.source = 'STOCK'; payload.updates.consumedQty = r.used; } }); } }
