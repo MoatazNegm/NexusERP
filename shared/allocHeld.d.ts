@@ -1,10 +1,10 @@
-export declare const isTakenFromStockEntry: (c: any) => boolean;
+export declare const isTakenFromStockEntry: (c: any, orders?: any[], own?: any) => boolean;
 export declare const ownRowAllocIndex: (orders: any[]) => Map<string, number>;
-export declare const heldAwayQty: (index: Map<string, number>, order: any, comp: any) => number;
-export declare const poReleasedQty: (comp: any) => number;
+export declare const heldAwayQty: (index: Map<string, number>, order: any, comp: any, orders?: any[]) => number;
+export declare const poReleasedQty: (comp: any, orders?: any[], own?: any) => number;
 export declare const isOlderUsedUpShape: (order: any, comp: any) => boolean;
 export declare const isOlderUsedUpStockPart: (index: Map<string, number> | null | undefined, order: any, comp: any) => boolean;
-export declare const partStatusAP: (index: Map<string, number> | null | undefined, order: any, comp: any) => any;
-export declare const releasedLotAfter: (stored: any, newQty: any) => { stored: any; lot: number; q: number; rel: number; over: number } | null;
-export declare const settleReleasedRaise: (storedOrder: any, order: any) => number;
-export declare const poReleasedRaiseRefusal: (storedOrder: any, newItems: any[]) => { error: string; errorAr: string } | null;
+export declare const partStatusAP: (index: Map<string, number> | null | undefined, order: any, comp: any, orders?: any[]) => any;
+export declare const releasedLotAfter: (stored: any, newQty: any, orders?: any[], own?: any) => { stored: any; lot: number; q: number; rel: number; over: number } | null;
+export declare const settleReleasedRaise: (storedOrder: any, order: any, orders?: any[]) => number;
+export declare const poReleasedRaiseRefusal: (storedOrder: any, newItems: any[], orders?: any[]) => { error: string; errorAr: string } | null;

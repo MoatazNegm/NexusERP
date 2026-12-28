@@ -109,7 +109,7 @@ export const ProfitabilityReport: React.FC<ProfitabilityReportProps> = ({ orders
         item.components?.forEach(comp => {
           const componentTotal = comp.quantity * (comp.unitCost || 0);
           plannedCost += componentTotal;
-          if (countsAsReportCost(comp)) cost += ((Number(comp.quantity) || 0) + poReleasedQty(comp)) * (comp.unitCost || 0); // v1.0001334 round 3 (M3): + released PO units
+          if (countsAsReportCost(comp)) cost += ((Number(comp.quantity) || 0) + poReleasedQty(comp, orders, order)) * (comp.unitCost || 0); // v1.0001334 round 3 (M3): + released PO units
           if ((comp.unitCost === 0 && comp.source === 'PROCUREMENT') || isUnboughtComponent(comp)) hasPendingCosts = true;
         });
       });
@@ -205,7 +205,7 @@ export const ProfitabilityReport: React.FC<ProfitabilityReportProps> = ({ orders
       if (!counts) return;
       revenueExclTax += (getItemEffectiveQty(item) * item.pricePerUnit);
       item.components?.forEach(comp => {
-        if (countsAsReportCost(comp)) totalCostNet += (((Number(comp.quantity) || 0) + poReleasedQty(comp)) * (comp.unitCost || 0)); // R38 B6: ruling 6; v1.0001334 round 3 (M3): + released PO units
+        if (countsAsReportCost(comp)) totalCostNet += (((Number(comp.quantity) || 0) + poReleasedQty(comp, orders, order)) * (comp.unitCost || 0)); // R38 B6: ruling 6; v1.0001334 round 3 (M3): + released PO units
       });
     });
     // R34 round 7 (O-c): no 1% withholding cut (revenue = NET line values, as in Finance > Ledger)

@@ -7,17 +7,17 @@ import { keptDeliveredPart } from './cancelKeep.js';
 const attempt = (fn, otherwise) => { try { return fn(); } catch { return otherwise; } };
 
 // keptDeliveredPart: only a delivered purchase the cancel kept is owed on a cancelled order (it also leaves out a part not bought yet)
-const isOwed = part => keptDeliveredPart(part) && isOwnSupplierPoRowAP(part);
+const isOwed = (part, orders, order) => keptDeliveredPart(part) && isOwnSupplierPoRowAP(part, orders, order);
 
 // owedReader(orders, order) -> part => null | { supplier, quantities: [quantity, units held besides it], unitCost, taxPercent }
 export function owedReader(orders, order) {
     let index; // built once, and only when an owed row is met
     const held = part => {
         index ??= apOwnRowIndexAP(Array.isArray(orders) ? orders : []);
-        return heldAwayQty(index, order, part);
+        return heldAwayQty(index, order, part, orders);
     };
     return part => {
-        if (!attempt(() => isOwed(part), true)) return null;
+        if (!attempt(() => isOwed(part, orders, order), true)) return null;
         return {
             supplier: attempt(() => String(part.supplierId || part.supplierName || ''), '(unreadable)'),
             quantities: [attempt(() => figAP(part.quantity), 0), attempt(() => held(part), 0)],

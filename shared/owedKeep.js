@@ -1,5 +1,6 @@
 import { supplierRow, keptDelivered, moneyTerms } from './owedKeepBase.js';
 import { takeCheaperNotes } from './stockLinks.js';
+import { isDeadLink } from './deadLink.js';
 
 const NOT_OWED = ['CANCELLED', 'NEW', 'PENDING_OFFER', 'RFP_SENT', 'AWARDED'];
 const plainOnly = (v) => (Array.isArray(v) ? v.filter((x) => x !== null && typeof x === 'object' && !Array.isArray(x)) : []);
@@ -16,8 +17,12 @@ const sourceId = (v) => (v === undefined || v === null || v === '' ? '' : attemp
 }, '(unreadable)'));
 
 // One part as the rule sees it. `key` is its group: the part id as text, or null for all parts without an id.
-const read = (part) => {
+const read = (part, orders, order) => {
     const c = { ...part, quantity: figure(part.quantity), unitCost: figure(part.unitCost), taxPercent: figure(part.taxPercent), receivedQty: figure(part.receivedQty) };
+    if (isDeadLink(part, orders, order)) {
+        delete c.allocatedFromStockOrderId;
+        delete c.allocatedFromStockCompId;
+    }
     const terms = moneyTerms(c);
     const status = attempt(() => String(c.status || '').toUpperCase(), 'NEW');
     // An unreadable supplier or number is not a missing one: then the source decides.
@@ -38,7 +43,7 @@ const read = (part) => {
         look: JSON.stringify([c.status, c.poNumber, c.source].map((v) => attempt(() => String(v ?? ''), '(unreadable)')))
     };
 };
-const partsOf = (items) => plainOnly(items).flatMap((line) => plainOnly(line.components)).map(read);
+const partsOf = (items, orders, order) => plainOnly(items).flatMap((line) => plainOnly(line.components)).map((p) => read(p, orders, order));
 const groups = (parts) => {
     const map = new Map();
     for (const p of parts) map.has(p.key) ? map.get(p.key).push(p) : map.set(p.key, [p]);
@@ -88,15 +93,15 @@ const refusal = (order, parts) => {
 };
 
 // Called before a write stores `nextItems` on `order`: null, or the refusal when money owed to a supplier would be lost.
-export function owedPartsRefusal(order, nextItems) {
+export function owedPartsRefusal(order, nextItems, orders) {
     const cancelled = order?.status === 'REJECTED';
     const replacedParts = takeCheaperNotes(nextItems); // read on a cancelled order too: that drops the notes
     const counted = (p) => p.owed && (!cancelled || p.kept);
-    const sentGroups = groups(partsOf(nextItems));
+    const sentGroups = groups(partsOf(nextItems, orders, order));
     const lost = [];
     const cheaper = [];
 
-    for (const [key, stored] of groups(partsOf(order?.items))) {
+    for (const [key, stored] of groups(partsOf(order?.items, orders, order))) {
         const sent = sentGroups.get(key) || [];
         const bought = stored.filter((p) => !p.fromStock);
         const entries = stored.filter((p) => p.fromStock);
@@ -140,7 +145,7 @@ export function owedPartsRefusal(order, nextItems) {
         }
     }
     // C. Without an id, a cheaper part may stand in the place of stock still on order (found by putBackLinks).
-    const replaced = cancelled ? [] : replacedParts.map(read);
+    const replaced = cancelled ? [] : replacedParts.map((p) => read(p, orders, order));
     const concerned = lost.length || cheaper.length ? [...lost, ...cheaper] : replaced;
     return concerned.length ? refusal(order, concerned) : null;
 }

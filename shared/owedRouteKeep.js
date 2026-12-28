@@ -9,7 +9,7 @@ const records = (v) => list(v).filter(x => x && typeof x === 'object');
 const attempt = (read, fallback) => { try { return read(); } catch { return fallback; } };
 
 // A part whose amount cannot be worked out does not stop the others from being judged.
-const owing = (order, part) => attempt(() => supplierOwed(order, part) > 0, false);
+const owing = (order, part, orders) => attempt(() => supplierOwed(order, part, orders) > 0, false);
 // Only a proven share of a stock record counts as one.
 const shareOfStock = (order, part, orders) => attempt(() => fromStock(order, part, list(orders)), false);
 
@@ -25,16 +25,16 @@ const refusal = (action, en, ar, parts) => {
     };
 };
 
-const owingNamed = (order, ids) => records(order.items)
+const owingNamed = (order, ids, orders) => records(order.items)
     .flatMap(line => records(line.components))
-    .filter(part => ids.includes(part.id) && owing(order, part));
+    .filter(part => ids.includes(part.id) && owing(order, part, orders));
 
 const owingRemoved = (order, payload, orders) => {
     const type = String(payload.type).trim().toUpperCase();
     const line = records(order.items).find(l => l.id === payload.itemId);
     if (!line || !TYPES.includes(type) || order.blanketOrder) return [];
     if (type !== 'TRADING' && (line.productionType || 'TRADING') !== 'TRADING') return [];
-    return records(line.components).filter(part => owing(order, part) && !shareOfStock(order, part, orders));
+    return records(line.components).filter(part => owing(order, part, orders) && !shareOfStock(order, part, orders));
 };
 
 const judge = (order, action, payload, orders) => {
@@ -42,11 +42,11 @@ const judge = (order, action, payload, orders) => {
     let parts = [];
     let words = [];
     if (action === 'send-rfp-batch') {
-        parts = owingNamed(order, list(payload.components));
+        parts = owingNamed(order, list(payload.components), orders);
         words = ['ask suppliers for offers', 'طلب عروض من الموردين'];
     } else if (action === 'award-tender-batch') {
         // The caller matches every truthy entry by its id; a plain value has none, so it names the parts without an id.
-        parts = owingNamed(order, list(payload.components).filter(Boolean).map(c => c.id));
+        parts = owingNamed(order, list(payload.components).filter(Boolean).map(c => c.id), orders);
         words = ['choose an offer', 'اختيار عرض'];
     } else if (action === 'set-production-type') {
         parts = owingRemoved(order, payload, orders);

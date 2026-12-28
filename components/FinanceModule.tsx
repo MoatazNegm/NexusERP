@@ -9,7 +9,7 @@ import { isTakenFromStockEntry, ownRowAllocIndex, heldAwayQty, poReleasedQty, pa
 // on a supplier PO whose unused units production released to free stock keeps the whole PO (quantity + poReleasedQty), the same
 // quantity as /api/v1/ap, the supplier ledger and statement (shared/arap.js) and the report cost (costBasisQty, ruling R31); every other
 // part (own stock, entries taken from stock, parts never released) reads quantity exactly as before.
-const costQtyOf = (c: any) => numOf(c && c.quantity) + poReleasedQty(c);
+const costQtyOf = (c: any, orders: any[], own: any) => numOf(c && c.quantity) + poReleasedQty(c, orders, own);
 import { computeCashBank, directPaymentIds, isDirectRecord } from '../shared/cashBank';
 import { computeReceivables, computePayables, orderPaidInAP, orderPaidInLE, orderWhtAmountAP, orderFxAP, keptDeliveredPoCostByOrder, compTaxPctAP, taxPctLabel, supplierAllocViewAP, viewAllocationsOfAP, isOwnSupplierPoRowAP } from '../shared/arap';
 import { countsAsReportCost } from '../shared/reportCost'; // ERP-FIN-AWARD-AP (v1.0001330): ruling 6, a part not bought is no cost
@@ -931,7 +931,7 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
           if (!countsAsReportCost(c)) return;
           // v1.0001334 round 2 (M1): + units of the PO released to free stock after production (costQtyOf), the quantity the AP counts,
           // so 'Costs without a supplier payable' no longer goes negative by the released units (was 342 -> -456 after two releases)
-          const cNet = costQtyOf(c) * numOf(c.unitCost);
+          const cNet = costQtyOf(c, orders, o) * numOf(c.unitCost);
           netCost += cNet;
           const cTax = compTaxPctAP(c, 0);
           orderInputTax += cNet * (cTax / 100);
@@ -1002,7 +1002,7 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
       // R34 round 5 (validator 4, item 5, ruling C23): procurement costs are already in L.E.; no rate multiplication
       (o.items || []).forEach(it => {
         (it.components || []).forEach(c => {
-          const cNet = costQtyOf(c) * numOf(c.unitCost); // odd-tax fix: unreadable figure or percent = 0, missing percent = 14; v1.0001334 round 2 (M1): + released PO units
+          const cNet = costQtyOf(c, orders, o) * numOf(c.unitCost); // odd-tax fix: unreadable figure or percent = 0, missing percent = 14; v1.0001334 round 2 (M1): + released PO units
           const cTax = compTaxPctAP(c, 0);
           totalSupplierCommitted += (cNet + (cNet * (cTax / 100)));
         });
@@ -2692,7 +2692,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
         // released to free stock), the same quantity as the order's /api/v1/ap row and the report cost (costBasisQty); before, ORD-B1
         // showed Supp. AP 570 against an AP row of 1,140 and, once the PO was paid, a per-order variance of 570. plannedCost (minimum
         // margin alert) keeps quantity, as Profitability.
-        const cCostNet = costQtyOf(c) * numOf(c.unitCost);
+        const cCostNet = costQtyOf(c, orders, order) * numOf(c.unitCost);
         cost += cCostNet;
         const cTaxRate = compTaxPctAP(c, 0);
         const cTax = cCostNet * (cTaxRate / 100);
@@ -2705,7 +2705,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
         // not an outsourcing part with no supplier). Up to cb71e8e an own-stock part (source STOCK, RESERVED, no supplier, no PO) still
         // went into Supp. AP (ORD-A1 342 against an AP row of 228; ORD-A9, B4, H1-H3, J2, J4, M1, M2, R2, T1, T2, U2 with no AP row),
         // while the Ledger already counts it in 'Costs without a supplier payable'.
-        if (isOwnSupplierPoRowAP(c)) grossSourcedCost += (cCostNet + cTax);
+        if (isOwnSupplierPoRowAP(c, orders, order)) grossSourcedCost += (cCostNet + cTax);
         else noSupplierGrossCost += (cCostNet + cTax);
       });
     });
@@ -2828,7 +2828,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
       poVariance,
       isPoBalanced
     };
-  }, [supplierPayments]);
+  }, [supplierPayments, orders]);
 
   const getOrderProjectName = useCallback((order: CustomerOrder): string => {
     if (plainText(order.projectName).trim() !== '') {
@@ -2935,13 +2935,13 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
       ((o as any).keptSupplierPos || []).forEach((c: any) => { if (isKeptPo(c)) parts.push(c); });
       parts.forEach(c => {
         if (!c.supplierId && !c.supplierName) return;
-        if (NOT_ISSUED_PO_STATUSES.includes(partStatusAP(allocOwnRows, o, c))) return; // v1.0001341 round 3 (ERP-1341-R3): an older used-up stock part reads DEPLETED
-        if (isTakenFromStockEntry(c)) return; // ERP-ALLOC-DUPBLOCK: counted on its stock part (heldAwayQty), as in the PO view
+        if (NOT_ISSUED_PO_STATUSES.includes(partStatusAP(allocOwnRows, o, c, orders))) return; // v1.0001341 round 3 (ERP-1341-R3): an older used-up stock part reads DEPLETED
+        if (isTakenFromStockEntry(c, orders, o)) return; // ERP-ALLOC-DUPBLOCK: counted on its stock part (heldAwayQty), as in the PO view
         const sKey = lowerText(c.supplierId) || lowerText(c.supplierName) || 'unknown';
         if (!compBySupplier[sKey]) {
           compBySupplier[sKey] = { totalCommitted: 0, totalDelivered: 0, inputTax: 0, compCount: 0 };
         }
-        const net = (numOf(c.quantity) + heldAwayQty(allocOwnRows, o, c)) * numOf(c.unitCost); // NaN leftovers: an unreadable figure counts as 0; ERP-ALLOC-DUPBLOCK: + units allocated away
+        const net = (numOf(c.quantity) + heldAwayQty(allocOwnRows, o, c, orders)) * numOf(c.unitCost); // NaN leftovers: an unreadable figure counts as 0; ERP-ALLOC-DUPBLOCK: + units allocated away
         const taxRate = compTaxPctAP(c, 0); // odd-tax fix: a missing percent = 14 (was 0 here, 14 in the PO table and the server AP); null 0 as before
         const tax = net * (taxRate / 100);
         const gross = net + tax;
@@ -3042,11 +3042,11 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
       lineGroups.forEach(({ it, comps }) => {
         comps.forEach((c: any) => {
           if (!c.supplierId && !c.supplierName) return;
-          const rowStatus = partStatusAP(allocOwnRows, o, c); // v1.0001341 round 3 (ERP-1341-R3): an older used-up stock part reads DEPLETED (filter and row)
+          const rowStatus = partStatusAP(allocOwnRows, o, c, orders); // v1.0001341 round 3 (ERP-1341-R3): an older used-up stock part reads DEPLETED (filter and row)
           if (['CANCELLED', 'NEW', 'PENDING_OFFER', 'RFP_SENT', 'AWARDED'].includes(rowStatus)) return;
           // ERP-ALLOC-DUPBLOCK: goods allocated out of RECEIVED stock are no purchase of this order (the server AP, supplier ledger and
           // supplier payments never count them); the PO stays with the stock part, which counts them through heldAwayQty below
-          if (isTakenFromStockEntry(c)) return;
+          if (isTakenFromStockEntry(c, orders, o)) return;
           const kept = isKeptPo(c);
 
           // second gap fix (sweep): a stored supplier name or PO number that is not text (object, number) is read through plainText
@@ -3059,7 +3059,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
           const groupKey = `${o.id}__${sId}__${poNum}${c.keptOnPoRevert ? '__kept_rv' : ''}`;
 
           // ERP-ALLOC-DUPBLOCK: a stock part's PO also holds the units allocated away from it as received stock (0 for a part never allocated)
-          const heldAway = heldAwayQty(allocOwnRows, o, c);
+          const heldAway = heldAwayQty(allocOwnRows, o, c, orders);
           const poQty = numOf(c.quantity) + heldAway;
           const net = poQty * numOf(c.unitCost); // second gap fix (sweep): text figures read as numbers or 0, never added as text
           const taxRate = compTaxPctAP(c, 0); // same reading as before (missing 14, null 0, unreadable 0), now from one shared place
@@ -8487,12 +8487,12 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                                             {fs.sort(`ordComp-${o.id}`, orderComponents, {
                                               description: (c: any) => c.description, targetItem: (c: any) => c.parentItemDesc, supplier: (c: any) => c.supplierName,
                                               qty: (c: any) => c.quantity || 0, unitCost: (c: any) => numOf(c.unitCost),
-                                              net: (c: any) => costQtyOf(c) * numOf(c.unitCost),
-                                              vat: (c: any) => costQtyOf(c) * numOf(c.unitCost) * (compTaxPctAP(c, 0) / 100),
-                                              gross: (c: any) => { const n = costQtyOf(c) * numOf(c.unitCost); return n + n * (compTaxPctAP(c, 0) / 100); },
+                                              net: (c: any) => costQtyOf(c, orders, o) * numOf(c.unitCost),
+                                              vat: (c: any) => costQtyOf(c, orders, o) * numOf(c.unitCost) * (compTaxPctAP(c, 0) / 100),
+                                              gross: (c: any) => { const n = costQtyOf(c, orders, o) * numOf(c.unitCost); return n + n * (compTaxPctAP(c, 0) / 100); },
                                               stage: () => (pl.isInvoiced ? 1 : 0),
                                             }).map((c, cIdx) => {
-                                              const cNet = costQtyOf(c) * numOf(c.unitCost); // second gap fix (sweep): text figures never shown as NaN; v1.0001334 round 2 (M1): + released PO units, as the card
+                                              const cNet = costQtyOf(c, orders, o) * numOf(c.unitCost); // second gap fix (sweep): text figures never shown as NaN; v1.0001334 round 2 (M1): + released PO units, as the card
                                               const cTaxRate = compTaxPctAP(c, 0); // odd-tax fix: missing = 14 like the order card and the server AP; null 0, unreadable 0
                                               const cTax = cNet * (cTaxRate / 100);
                                               const cGross = cNet + cTax;
@@ -8512,7 +8512,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                                                   </td>
                                                   <td className="px-5 py-3 text-center font-mono">
                                                     {plainText(c.quantity)} {plainText(c.unit)}
-                                                    {poReleasedQty(c) > 0 && <div className="text-[9px] text-slate-400" data-testid="comp-po-released">{language === 'ar' ? `+${poReleasedQty(c)} أعيدت للمخزون (ضمن أمر الشراء)` : `+${poReleasedQty(c)} released to stock (on the PO)`}</div>}
+                                                    {poReleasedQty(c, orders, o) > 0 && <div className="text-[9px] text-slate-400" data-testid="comp-po-released">{language === 'ar' ? `+${poReleasedQty(c, orders, o)} أعيدت للمخزون (ضمن أمر الشراء)` : `+${poReleasedQty(c, orders, o)} released to stock (on the PO)`}</div>}
                                                   </td>
                                                   <td className="px-5 py-3 text-end font-mono">
                                                     {numOf(c.unitCost).toLocaleString()}
