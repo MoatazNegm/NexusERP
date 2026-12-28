@@ -63,37 +63,108 @@ if (!Object.prototype.hasOwnProperty.call(STATUS_CONFIG, '-')) {
   });
 }
 
-// Where a row sits: a field name, or a row of a list (by its id when it has one, else by its place).
-type Step = string | { at: number; len: number; id?: string };
+// Where a row sits: a field name, or a row of a list (by its id when it has one).
+type Step = string | { at: number; id?: string };
+type Was = { field: string; value: any; shown: string };
+type Odd = Was & { path: Step[]; node: Rec };
 
-// Statuses replaced on objects of a record that have no row key of their own (nested objects, rows without id).
-const loose = new Map<string, { path: Step[]; field: string; value: any; shown: string }[]>();
+// Statuses replaced on objects of a record that have no row key and are reached by names and row ids alone.
+const loose = new Map<string, (Was & { path: Step[] })[]>();
 
-const step = (row: any, at: number, len: number): Step =>
-  ({ at, len, id: isRec(row) && row.id !== undefined && row.id !== null ? String(row.id) : undefined });
+// Any other object with a replaced status (above all a row without id) may be moved by the screens, so its
+// place says nothing: it carries a reference field, which copies keep and every body sent loses again.
+// Equal stored values of one record share a reference.
+const REF = '_guardRef';
+const isRef = (v: any): boolean => typeof v === 'string' && /^guard#\d+$/.test(v);
+const refs = new Map<string, Was[]>();
+const refsOf = new Map<string, Map<string, string>>(); // per record ('' = none): stored values -> reference
+let refCount = 0;
+
+const step = (row: any, at: number): Step =>
+  ({ at, id: isRec(row) && row.id !== undefined && row.id !== null ? String(row.id) : undefined });
 
 const find = (v: any, path: Step[]): any => path.reduce((node: any, s) => {
   if (typeof s === 'string') return isRec(node) ? node[s] : undefined;
   if (!Array.isArray(node)) return undefined;
-  if (s.id !== undefined) {
-    const same = (r: any) => isRec(r) && String(r.id) === s.id;
-    return same(node[s.at]) ? node[s.at] : node.find(same);
-  }
-  // Without an id the place is only trusted while no row was removed.
-  return node.length >= s.len ? node[s.at] : undefined;
+  const same = (r: any) => isRec(r) && String(r.id) === s.id;
+  return same(node[s.at]) ? node[s.at] : node.find(same);
 }, v);
+
+// Takes over the replaced statuses one reply showed for each record ('' = outside any record).
+const remember = (seen: Map<string, Odd[]>): void => seen.forEach((odd, record) => {
+  const byPath: (Was & { path: Step[] })[] = [];
+  const nodes = new Map<Rec, Was[]>();
+  odd.forEach(({ node, path, ...was }) => {
+    if (record && path.every(s => typeof s === 'string' || s.id !== undefined)) byPath.push({ ...was, path });
+    else if (Object.isExtensible(node)) nodes.set(node, [...(nodes.get(node) || []), was]);
+  });
+  const before = refsOf.get(record);
+  const now = new Map<string, string>(record ? [] : before);
+  nodes.forEach((was, node) => {
+    let same: string;
+    try { same = JSON.stringify(was); } catch { same = `#${refCount}`; }
+    const ref = now.get(same) ?? before?.get(same) ?? `guard#${++refCount}`;
+    now.set(same, ref);
+    refs.set(ref, was);
+    node[REF] = ref;
+  });
+  if (!record) {
+    refsOf.set(record, now);
+    return;
+  }
+  // A record read again forgets the values it no longer holds.
+  const live = new Set(now.values());
+  before?.forEach(ref => { if (!live.has(ref)) refs.delete(ref); });
+  if (now.size) refsOf.set(record, now);
+  else refsOf.delete(record);
+  if (byPath.length) loose.set(record, byPath);
+  else loose.delete(record);
+});
+
+// Removes the references from parsed body data; with `restore`, first puts back what each one stands for.
+// Not recursive, so that no depth of nesting can make it throw.
+const resolveRefs = (data: any, restore: boolean): boolean => {
+  let changed = false;
+  const todo = [data];
+  while (todo.length) {
+    const v = todo.pop();
+    if (!v || typeof v !== 'object') continue;
+    if (!Array.isArray(v) && isRef(v[REF])) {
+      if (restore) refs.get(v[REF])?.forEach(was => { if (v[was.field] === was.shown) v[was.field] = was.value; });
+      delete v[REF];
+      changed = true;
+    }
+    Object.keys(v).forEach(k => todo.push(v[k]));
+  }
+  return changed;
+};
+
+// The same on the text of a body; a body without references comes back as the very same string.
+const unref = (body: string, restore: boolean): string => {
+  if (!body.includes(REF)) return body;
+  try {
+    const data = JSON.parse(body);
+    return resolveRefs(data, restore) ? JSON.stringify(data) : body;
+  } catch { return body; }
+};
 
 const rowKey = (parent: string | null, list: string, row: any): string | null =>
   parent && isRec(row) && row.id !== undefined && row.id !== null ? `${parent}/${list}:${String(row.id)}` : null;
 
 // `levels`: given when `status` of this object is guarded; names the list fields below it whose rows are too.
+// `open`: given while looking for the records of a wrapped reply; the outermost objects with an id are those.
 const clean = (v: any, shape: Shape | undefined, key: string | null, levels?: string[],
-  odd?: { path: Step[]; field: string; value: any; shown: string }[], path: Step[] = []): void => {
+  odd?: Odd[], path: Step[] = [], open?: (id: string | number) => Odd[]): void => {
   if (Array.isArray(v)) {
-    v.forEach((row, at) => clean(row, undefined, null, undefined, odd, [...path, step(row, at, v.length)]));
+    v.forEach((row, at) => clean(row, undefined, null, undefined, odd, [...path, step(row, at)], open));
     return;
   }
   if (!isRec(v)) return;
+  if (open && (typeof v.id === 'string' || typeof v.id === 'number')) {
+    odd = open(v.id);
+    path = [];
+    open = undefined;
+  }
   const kept = new Map<string, { had: boolean; value: any; shown?: string }>();
   const blank = (f: string) => {
     // ERP-1389-NUMBER-DESC / ERP-1394-PROC-NUMBER-DESC: a stored finite number is handed over as its digits (search, Expand All
@@ -115,7 +186,7 @@ const clean = (v: any, shape: Shape | undefined, key: string | null, levels?: st
     if (value === undefined || value === null || typeof value === 'string') return;
     const shown = typeof value === 'number' && Number.isFinite(value) ? String(value) : '-';
     if (key) kept.set(f, { had: true, value, shown });
-    else odd?.push({ path, field: f, value, shown });
+    else odd?.push({ node: v, path, field: f, value, shown });
     v[f] = shown;
   });
   if (key) {
@@ -129,8 +200,8 @@ const clean = (v: any, shape: Shape | undefined, key: string | null, levels?: st
     const below = levels && k === levels[0] ? levels.slice(1) : undefined;
     if (Array.isArray(child) && (rows || below)) {
       child.forEach((row, at) => clean(row, rows, rows ? rowKey(key, k, row) : null, below, odd,
-        [...path, k, step(row, at, child.length)]));
-    } else clean(child, undefined, null, undefined, odd, [...path, k]);
+        [...path, k, step(row, at)], open));
+    } else clean(child, undefined, null, undefined, odd, [...path, k], open);
   });
 };
 
@@ -158,64 +229,65 @@ export const guardReply = (parts: string[], data: any): any => {
   const [collection, , action] = parts;
   const shape = ENTITIES[collection];
   const isRecordAddress = parts.length <= 2 || (collection === 'orders' && action === 'dispatch-action');
+  const seen = new Map<string, Odd[]>();
+  const of = (record: string): Odd[] => {
+    if (!seen.has(record)) seen.set(record, []);
+    return seen.get(record)!;
+  };
+  const outside = of('');
   if (shape && isRecordAddress) {
     const levels = collection === 'orders' ? ['items', 'components'] : undefined;
     const one = (row: any) => {
       const rid = isRec(row) ? row.id : undefined;
       if (rid === undefined || rid === null) {
-        clean(row, undefined, null, levels);
+        clean(row, undefined, null, levels, outside);
         return;
       }
       const record = `${collection}:${String(rid)}`;
-      const odd: { path: Step[]; field: string; value: any; shown: string }[] = [];
-      clean(row, shape, record, levels, odd);
-      if (odd.length) loose.set(record, odd);
-      else loose.delete(record);
+      clean(row, shape, record, levels, of(record));
     };
     if (Array.isArray(data)) data.forEach(one);
     else one(data);
   } else if (collection === 'procurement' && parts[1] === 'history' && parts.length === 2 && Array.isArray(data)) {
     // History of one part: read only, the status of each row is guarded.
-    data.forEach(row => clean(row, undefined, null, []));
+    data.forEach(row => clean(row, undefined, null, [], outside));
   } else if (!shape && parts.length <= 2) {
-    // Records of the other collections: only `orderStatus` is replaced there, and a save of the record puts it back.
-    const one = (row: any) => {
-      if (!isRec(row) || (typeof row.id !== 'string' && typeof row.id !== 'number')) {
-        clean(row, undefined, null);
-        return;
-      }
-      const record = `${collection}:${String(row.id)}`;
-      const odd: { path: Step[]; field: string; value: any; shown: string }[] = [];
-      clean(row, undefined, null, undefined, odd);
-      if (odd.length) loose.set(record, odd);
-      else loose.delete(record);
-    };
-    if (Array.isArray(data)) data.forEach(one);
-    else one(data);
+    // Records of the other collections, bare or wrapped: only `orderStatus` is replaced there.
+    clean(data, undefined, null, undefined, outside, [], id => of(`${collection}:${String(id)}`));
   } else {
-    clean(data, undefined, null);
+    clean(data, undefined, null, undefined, outside);
   }
+  remember(seen);
   return data;
 };
 
 // The body of a save sent to the address `parts`; returns the text to send.
+// Stated limit: order actions other than "update-component" get no stored value back; only the guard's
+// own reference fields are removed from them.
 export const guardSave = (parts: string[], body: string): string => {
-  const [collection, id] = parts;
+  const [collection, id, action] = parts;
   const shape = ENTITIES[collection];
-  if (parts.length > 2) return body;
+  if (parts.length > 2) {
+    return collection === 'orders' && action === 'dispatch-action' ? guardComponentEdit(id, body) : unref(body, true);
+  }
   let data: any;
   try { data = JSON.parse(body); } catch { return body; }
-  const rid = id ?? (isRec(data) ? data.id : undefined);
-  if (rid === undefined || rid === null) return body;
-  const record = `${collection}:${String(rid)}`;
-  let changed = !!shape && putBack(data, shape, record);
-  loose.get(record)?.forEach(was => {
-    const node = find(data, was.path);
-    if (!isRec(node) || node[was.field] !== was.shown) return;
-    node[was.field] = was.value;
-    changed = true;
-  });
-  return changed ? JSON.stringify(data) : body;
+  let changed = false;
+  // A list sent to the collection itself is a list of records, each with its own id.
+  (parts.length === 1 && Array.isArray(data) ? data : [data]).forEach((row: any) => { try {
+    const rid = id ?? (isRec(row) ? row.id : undefined);
+    if (rid === undefined || rid === null) return;
+    const record = `${collection}:${String(rid)}`;
+    if (shape && putBack(row, shape, record)) changed = true;
+    loose.get(record)?.forEach(was => {
+      const node = find(row, was.path);
+      if (!isRec(node) || node[was.field] !== was.shown) return;
+      node[was.field] = was.value;
+      changed = true;
+    });
+  } catch { /* an id that cannot be made into text: that record is left as sent */ } });
+  if (resolveRefs(data, true)) changed = true;
+  try { return changed ? JSON.stringify(data) : body; } catch { return body; } // nested too deeply to write
 };
 
 // A component edit (order action "update-component") sends the changed fields only. A field that
@@ -223,8 +295,9 @@ export const guardSave = (parts: string[], body: string): string => {
 export const guardComponentEdit = (orderId: string, body: string): string => {
   let data: any;
   try { data = JSON.parse(body); } catch { return body; }
-  const p = data?.action === 'update-component' ? data.payload : null;
-  if (!p || !isRec(p.updates)) return body;
+  if (data?.action !== 'update-component') return unref(body, false);
+  const p = data.payload;
+  if (!p || !isRec(p.updates)) return unref(body, true);
   const was = stored.get(`orders:${orderId}/items:${p.itemId}/components:${p.compId}`);
   let changed = false;
   was?.forEach((w, f) => {
@@ -232,6 +305,7 @@ export const guardComponentEdit = (orderId: string, body: string): string => {
     delete p.updates[f];
     changed = true;
   });
+  if (resolveRefs(data, true)) changed = true;
   return changed ? JSON.stringify(data) : body;
 };
 
@@ -239,13 +313,20 @@ export const guardComponentEdit = (orderId: string, body: string): string => {
 export const guardedFetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
   const found = String(typeof input === 'object' && 'url' in input ? input.url : input).match(/\/api\/v1\/([^?#]*)/);
   const parts = found ? found[1].split('/').filter(Boolean) : [];
-  if (!parts.length || !BUSINESS.includes(parts[0])) return fetch(input, init);
   const method = (init?.method || 'GET').toUpperCase();
+  const body = init?.body;
+  // Whatever the address, no body leaves with a reference field in it.
+  const sending = (text: string) => (text === body ? init : { ...init, body: text });
+  if (!parts.length || !BUSINESS.includes(parts[0])) {
+    return fetch(input, typeof body === 'string' ? sending(unref(body, true)) : init);
+  }
   let send = init;
-  if ((method === 'PUT' || method === 'PATCH') && typeof init?.body === 'string') {
-    send = { ...init, body: guardSave(parts, init.body) };
-  } else if (method === 'POST' && parts[0] === 'orders' && parts[2] === 'dispatch-action' && typeof init?.body === 'string') {
-    send = { ...init, body: guardComponentEdit(decodeURIComponent(parts[1]), init.body) };
+  if (typeof body === 'string') {
+    if (method === 'PUT' || method === 'PATCH' || (method === 'POST' && parts.length === 1)) {
+      send = sending(guardSave(parts, body));
+    } else if (method === 'POST' && parts[0] === 'orders' && parts[2] === 'dispatch-action') {
+      send = sending(guardComponentEdit(decodeURIComponent(parts[1]), body));
+    } else send = sending(unref(body, true));
   }
   const res = await fetch(input, send);
   if (res.ok) {
