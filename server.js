@@ -3722,6 +3722,8 @@ const getRecipients = (groupIds, db) => {
 };
 
 // --- LOGGING & ID HELPERS ---
+// t188: kinds whose history is written only by the server, never taken from the caller.
+const OWNED_HISTORY = ['users', 'userGroups', 'settings', 'inventory'];
 const createAuditLog = (message, status, user) => ({
     timestamp: new Date().toISOString(),
     message,
@@ -8617,6 +8619,7 @@ const addToCollection = (col) => (req, res) => {
     }
 
     if (col === 'inventory') { delete newItem.openingLots; delete newItem.openingBaseline; } // R50: opening lines only through /api/v1/inventory/opening-balance
+    if (OWNED_HISTORY.includes(col)) delete newItem.logs; // t188
     if (['customers', 'suppliers', 'inventory', 'users', 'userGroups', 'settings'].includes(col)) {
         if (!newItem.logs) newItem.logs = [createAuditLog('Entity registered', undefined, user)];
         if (col === 'suppliers' && !newItem.priceList) newItem.priceList = [];
@@ -8905,6 +8908,7 @@ const updateInCollection = (col) => (req, res) => {
             const user = req.headers['x-user'] || 'System';
             if (col === 'settings') { const sc = settingsCreateRefusal(req, db, req.body); if (sc) return res.status(sc.status).json({ error: sc.error }); }
             let newItem = { id: req.params.id, ...req.body };
+            if (col === 'settings') delete newItem.logs; // t188
             if (col === 'settings') { const oe = normalizeOpenAiOnCreate(newItem); if (oe) return res.status(400).json({ error: oe }); }
             if (col === 'settings' && newItem.claudeConfig) {
                 const k = typeof newItem.claudeConfig.apiKey === 'string' && !isMaskedSecret(newItem.claudeConfig.apiKey) ? newItem.claudeConfig.apiKey.trim() : '';
@@ -9142,6 +9146,9 @@ const updateInCollection = (col) => (req, res) => {
         }
 
         const merged = { ...oldItem, ...req.body };
+        // t188: encryptSettings must not see the caller's history
+        if (oldItem.logs === undefined) delete merged.logs;
+        else merged.logs = oldItem.logs;
 
         // If update omitted or passed empty API key / passwords / logo, preserve existing values
         if (oldItem.geminiConfig?.apiKey && (!req.body.geminiConfig?.apiKey || req.body.geminiConfig.apiKey === '')) {
@@ -9523,8 +9530,9 @@ const updateInCollection = (col) => (req, res) => {
         }
     }
 
-    if (['inventory', 'users', 'userGroups', 'settings'].includes(col)) {
-        if (!updated.logs) updated.logs = [];
+    if (OWNED_HISTORY.includes(col)) {
+        // t188: set after encryptSettings, whose copy would flatten a stored non-list history
+        updated.logs = copyHistory(oldItem.logs);
         updated.logs.push(createAuditLog('Record updated', undefined, user));
     }
     // R50: the opening lines of an inventory row are written only by /api/v1/inventory/opening-balance (a client echo never changes them)
