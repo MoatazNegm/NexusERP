@@ -161,6 +161,7 @@ import { supplierOwed } from './shared/owedRouteBase.js';
 import { noNumberPlan, markKeptPart, keptDeliveredPart, supplierPurseKey } from './shared/cancelKeep.js'; // t149
 import { removeRefusal } from './shared/removeKeep.js'; // t177
 import { owedPartsRefusal } from './shared/owedKeep.js';
+import { isUsedUp, markUsedUp } from './shared/usedUp.js'; // t165
 import { markOffRefusal } from './shared/markOffKeep.js'; // t152
 import { putBackLinks as stockLinksPutBack, linkKeepers as stockLinkKeepers } from './shared/stockLinks.js';
 import { keptRaiseRefusal } from './shared/raiseKeep.js';
@@ -4253,7 +4254,7 @@ const madeUsedKeepStored = (storedItems, newItems) => {
         (Array.isArray(it.components) ? it.components : []).forEach(c => {
             if (!obj(c) || !idOk(c)) return;
             const sc = partOf.get(c);
-            if (sc) keep(c, sc, 'consumedQty'); else if (partIds.has(String(c.id))) delete c.consumedQty; // a copy of a stored part id
+            if (sc) { keep(c, sc, 'consumedQty'); keep(c, sc, 'usedUp'); } else if (partIds.has(String(c.id))) { delete c.consumedQty; delete c.usedUp; } // a copy of a stored part id
         });
     });
 };
@@ -4832,10 +4833,10 @@ const keepUsedOfDeletedOrder = (order, db) => {
 // t115-g2: units received for a bought, partly received part, never more than its quantity
 const receivedUnits = (comp) => Math.min(comp.receivedQty || 0, comp.quantity || 0);
 // a part that holds its row for its full quantity (less what was taken)
-const holdsFullQty = (order, comp) => Boolean(comp.inventoryItemId && ((comp.status === 'RECEIVED' && !isStockOrder(order)) || comp.status === 'RESERVED' || comp.source === 'STOCK') && comp.source !== 'CONSUMED');
+const holdsFullQty = (order, comp) => Boolean(comp.inventoryItemId && ((comp.status === 'RECEIVED' && !isStockOrder(order)) || comp.status === 'RESERVED' || comp.source === 'STOCK') && !isUsedUp(comp));
 // a bought, partly received part: it holds its row for the received units (less what was taken)
 // v1.0001195: a component bought for stock (forStock / STOCKED) is free stock, never reserved for the order
-const holdsReceivedQty = (order, comp) => Boolean(!holdsFullQty(order, comp) && comp.inventoryItemId && comp.source === 'PROCUREMENT' && !isStockOrder(order) && (comp.receivedQty || 0) > 0 && !comp.forStock && !['CANCELLED', 'ORDERED_FOR_STOCK', 'Manufactured', 'STOCKED'].includes(comp.status));
+const holdsReceivedQty = (order, comp) => Boolean(!holdsFullQty(order, comp) && !isUsedUp(comp) && comp.inventoryItemId && comp.source === 'PROCUREMENT' && !isStockOrder(order) && (comp.receivedQty || 0) > 0 && !comp.forStock && !['CANCELLED', 'ORDERED_FOR_STOCK', 'Manufactured', 'STOCKED'].includes(comp.status));
 
 // t116-g2: a cancelled stock part gives its unused units back once. settleCancelledHolds marks it (holdReleased, server-owned: a
 // client value counts for nothing) and a marked part reserves 0; a part cancelled before this rule has no mark and stays counted.
@@ -6178,7 +6179,7 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
 
                     // AUTO-CONSUME any remaining STOCK components that missed the start trigger or were added later
                     // (a cancelled part takes nothing from the warehouse, whatever its source)
-                    if (comp.inventoryItemId && db.inventory && comp.source !== 'CONSUMED' && String(comp.status || '').toUpperCase() !== 'CANCELLED') {
+                    if (comp.inventoryItemId && db.inventory && !isUsedUp(comp) && String(comp.status || '').toUpperCase() !== 'CANCELLED') {
                         const invItem = db.inventory.find(inv => inv.id === comp.inventoryItemId);
                         if (invItem) {
                             const consumedQty = Math.max(0, (comp.quantity || 0) - (comp.consumedQty || 0));
@@ -6187,7 +6188,7 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
                             // quantityReserved will be handled by reconcileInventory side-effect
                             comp.consumedQty = comp.quantity || 0;
                             
-                            comp.source = 'CONSUMED';
+                            markUsedUp(comp);
                             console.log(`[Inventory] [AUTO_MFG_FINISH] Consumed ${consumedQty} of ${invItem.sku}.`);
                         }
                     }
@@ -7835,7 +7836,7 @@ function keepEntryOnStockOrder(so, holder, e, qty, user) {
     const ref = holder.internalOrderNumber || holder.customerReferenceNumber || holder.id;
     const soGone = so.status === OrderStatus.REJECTED || so.status === 'REJECTED';
     const rec = { ...e };
-    ['allocatedFromStockOrderId', 'allocatedFromStockItemId', 'allocatedFromStockCompId', ALLOC_MARK_F, 'inventoryItemId', 'viaWarehouse', 'consumedQty', 'releasedToStockQty', 'allocatedQty', 'poReleasedQty', 'reservedQty', 'cancellationReason', 'revertedPoNumber', 'revertReason', 'keptOnPoRevert', 'takenSupplierLots'].forEach(f => { delete rec[f]; });
+    ['allocatedFromStockOrderId', 'allocatedFromStockItemId', 'allocatedFromStockCompId', ALLOC_MARK_F, 'inventoryItemId', 'viaWarehouse', 'consumedQty', 'usedUp', 'releasedToStockQty', 'allocatedQty', 'poReleasedQty', 'reservedQty', 'cancellationReason', 'revertedPoNumber', 'revertReason', 'keptOnPoRevert', 'takenSupplierLots'].forEach(f => { delete rec[f]; });
     Object.assign(rec, {
         id: `${e.id}__kept_so`, source: 'PROCUREMENT', quantity: qty, receivedQty: qty, status: 'IN_STOCK', statusUpdatedAt: now,
         keptOnOrderCancel: true, ...(e.poNumber ? {} : { keptNoPo: true }), lastAction: 'KEPT_ON_STOCK_ORDER_CANCEL', lastActionComment: `Delivered on Order ${ref} (allocated in transit); that order no longer holds it and ${soGone ? 'this stock order was cancelled' : 'the stock part it came from is not on a PO now'}`,
@@ -15473,6 +15474,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 }
                 // v1.0001335 (ERP-P1-LINE-LOWER-STOCK): the used count is server-owned (consume / production only); an update keeps the stored one
                 if (payload.updates && typeof payload.updates === 'object' && Object.prototype.hasOwnProperty.call(payload.updates, 'consumedQty')) delete payload.updates.consumedQty;
+                if (payload.updates && typeof payload.updates === 'object') delete payload.updates.usedUp; // t165: server-owned too
                 // v1.0001319 (ERP-ITEMS-PUT-NOLOCK, money): an update may not take an issued PO part off its PO (PO number, source, status back
                 // to before the PO or CANCELLED without Cancel PO, a stock-allocation link)
                 if (payload.updates && typeof payload.updates === 'object') { const ucNext = { ...ucComp, ...payload.updates }; const poU = poPartsDropRefusal(order, order.items.map(it => (it && Array.isArray(it.components) && it.components.includes(ucComp) ? { ...it, components: it.components.map(c => (c === ucComp ? ucNext : c)) } : it)), db.orders || []); if (poU) return res.status(400).json(poU);
@@ -15944,7 +15946,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     const nowKept = new Date().toISOString();
                     const nKept = (order.keptSupplierPos || []).filter(k => k && k.keptFromComponentId === comp.id).length + 1;
                     const keptRec = { ...comp };
-                    ['inventoryItemId', 'viaWarehouse', 'consumedQty', 'releasedToStockQty', 'allocatedQty', 'poReleasedQty', 'reservedQty', 'cancellationReason', 'revertedPoNumber', 'revertReason', 'takenSupplierLots'].forEach(f => { delete keptRec[f]; });
+                    ['inventoryItemId', 'viaWarehouse', 'consumedQty', 'usedUp', 'releasedToStockQty', 'allocatedQty', 'poReleasedQty', 'reservedQty', 'cancellationReason', 'revertedPoNumber', 'revertReason', 'takenSupplierLots'].forEach(f => { delete keptRec[f]; });
                     Object.assign(keptRec, {
                         id: `${comp.id}__kept_rv${nKept}`,
                         quantity: rvDelivered, receivedQty: rvDelivered, status: 'IN_STOCK', statusUpdatedAt: nowKept,
@@ -17156,7 +17158,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 if (mItem.productionType === 'MANUFACTURING') {
                     const effQ = getItemEffectiveQty(mItem) || targetQty || 0;
                     mParts.forEach(comp => {
-                        if (!comp.inventoryItemId || comp.source === 'CONSUMED' || !db.inventory || comp.manualConsumption) return; // CX07: what the factory consumed by hand is final; no proportional top-up
+                        if (!comp.inventoryItemId || isUsedUp(comp) || !db.inventory || comp.manualConsumption) return; // CX07: what the factory consumed by hand is final; no proportional top-up
                         if (String(comp.status || '').toUpperCase() === 'CANCELLED') return; // a cancelled part takes nothing
                         const invItem = db.inventory.find(inv => inv.id === comp.inventoryItemId);
                         if (!invItem) return;
@@ -17165,7 +17167,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                         if (delta > 0) {
                             takeForPart(invItem, comp, delta);
                             comp.consumedQty = (comp.consumedQty || 0) + delta;
-                            if (comp.consumedQty >= (comp.quantity || 0) - 0.0005) comp.source = 'CONSUMED';
+                            if (comp.consumedQty >= (comp.quantity || 0) - 0.0005) markUsedUp(comp);
                         }
                     });
                 }
@@ -17269,7 +17271,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 ));
 
                 if (cfcComp.consumedQty >= cfcTotalAllocated) {
-                    cfcComp.source = 'CONSUMED';
+                    markUsedUp(cfcComp);
                 }
                 break;
 
