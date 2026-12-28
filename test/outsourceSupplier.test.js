@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { dropSupplierOnOutsourcing as drop } from '../shared/outsourceSupplier.js';
+import { capitaliseType, linesWithId, dropSupplierOnOutsourcing as drop } from '../shared/outsourceSupplier.js';
 
 const part = (extra = {}) => ({ id: 'a', source: 'PROCUREMENT', status: 'PENDING_OFFER', supplierId: 's1', supplierName: 'Sup One', ...extra });
 const line = (productionType, ...components) => ({ id: 'l1', productionType, components });
@@ -21,11 +21,39 @@ test('a bought part keeps its supplier', () => {
 });
 
 test('a line already OUTSOURCING, or not becoming one, is left alone', () => {
-  for (const [before, after] of [[' outsourcing ', 'OUTSOURCING'], ['TRADING', 'MANUFACTURING'], ['TRADING', '']]) {
+  for (const [before, after] of [['TRADING', 'MANUFACTURING'], ['TRADING', '']]) {
     const next = line(after, part());
     assert.equal(drop(line(before, part()), next), 0);
     assert.deepEqual(next.components[0], part());
   }
+});
+
+test('a stored type not exactly OUTSOURCING does not count as already OUTSOURCING', () => {
+  const next = line('OUTSOURCING', part());
+  assert.equal(drop(line(' outsourcing ', part()), next), 1);
+  assert.deepEqual(next.components[0], bare);
+});
+
+test('nothing is dropped when the type is identical to the stored one', () => {
+  const next = line('outsourcing', part());
+  assert.equal(drop(line('outsourcing', part()), next), 0);
+  assert.deepEqual(next.components[0], part());
+});
+
+test('a sent line type is stored in capitals; a value sent back as stored and other values stay', () => {
+  for (const [sent, stored] of [['manufacturing', 'MANUFACTURING'], [' Trading ', 'TRADING'], ['\toutsourcing\n', 'OUTSOURCING']]) {
+    const next = line(sent);
+    capitaliseType(next);
+    assert.equal(next.productionType, stored);
+  }
+  const old = { items: [null, line('outsourcing')] };
+  for (const [sent, stored] of [['outsourcing', 'outsourcing'], ['Outsourcing', 'OUTSOURCING'], ['manufactured', 'manufactured'], ['', ''], [7, 7], [undefined, undefined]]) {
+    const next = line(sent);
+    capitaliseType(next, linesWithId(old, 'l1'));
+    assert.equal(next.productionType, stored);
+  }
+  capitaliseType(null);
+  assert.deepEqual(linesWithId(null, 'l1'), []);
 });
 
 test('type and status ignore case and blanks; a missing stored type is TRADING', () => {

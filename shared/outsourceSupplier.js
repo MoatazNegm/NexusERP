@@ -8,6 +8,17 @@ const isFilled = (v) => isText(v) && String(v).trim() !== '';
 const normal = (v) => (typeof v === 'string' ? v.trim().toUpperCase() : '');
 
 const isOutsourcing = (l) => normal(l.productionType) === 'OUTSOURCING';
+const LINE_TYPES = ['MANUFACTURING', 'TRADING', 'OUTSOURCING'];
+
+export const linesWithId = (order, id) => (Array.isArray(order?.items)
+  ? order.items.filter((l) => isPlainObject(l) && l.id === id) : []);
+
+// Changes `line` in place. A type identical to one in `storedLines` is older data sent back: it stays.
+export const capitaliseType = (line, storedLines = []) => {
+  if (!isPlainObject(line) || !LINE_TYPES.includes(normal(line.productionType))) return;
+  if (storedLines.some((s) => s.productionType === line.productionType)) return;
+  line.productionType = normal(line.productionType);
+};
 
 // Parts without an id count as sharing one.
 const idKey = (part) => (isText(part.id) ? String(part.id) : '');
@@ -102,7 +113,8 @@ const partsKeptForAmount = (storedLine, line, storedOrder, order) => {
 
 export const dropSupplierOnOutsourcing = (storedLine, line, storedOrder = { items: [storedLine] }, order = { items: [line] }) => {
   if (!isPlainObject(storedLine) || !isPlainObject(line) || !Array.isArray(line.components)) return 0;
-  if (!isOutsourcing(line) || isOutsourcing(storedLine)) return 0;
+  if (line.productionType === storedLine.productionType) return 0;
+  if (!isOutsourcing(line) || storedLine.productionType === 'OUTSOURCING') return 0;
   const storedParts = Array.isArray(storedLine.components) ? storedLine.components.filter(isPlainObject) : [];
   const kept = partsKeptForAmount(storedLine, line, storedOrder, order);
   let changed = 0;
