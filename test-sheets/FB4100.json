@@ -135,7 +135,7 @@
  {
   "step_number": "20",
   "description": "[FB4130 section D: Hard delete refusal names the admin only (ERP-HARDDEL-MSG)] Data: scripts/fb4100/seed.py on a private copy (Turso off, mail off, no outside network), users adm1 (admin), fin1 (finance), mgt1 (management), om1 (order management). Each section starts from fresh data. As fin1 send hard-delete-order for ORD-BILL2.",
-  "success_symptom": "403 \"Unauthorized: Only an admin can hard delete an order\".",
+  "success_symptom": "403 \"Refused: only an admin can hard delete an order.\"",
   "points": 1,
   "record": "status"
  },
@@ -149,7 +149,7 @@
  {
   "step_number": "22",
   "description": "[FB4132 section D: Hard delete refusal names the admin only (ERP-HARDDEL-MSG)] Data: scripts/fb4100/seed.py on a private copy (Turso off, mail off, no outside network), users adm1 (admin), fin1 (finance), mgt1 (management), om1 (order management). Each section starts from fresh data. As om1 send the same.",
-  "success_symptom": "403 with the same English text.",
+  "success_symptom": "403 \"Refused: only an admin can hard delete an order.\"",
   "points": 1,
   "record": "status"
  },

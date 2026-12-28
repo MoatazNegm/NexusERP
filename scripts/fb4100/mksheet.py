@@ -39,9 +39,9 @@ sec('C', 'Finance billing list does not scroll the page sideways on a phone (ERP
     ('FB4125', 'At 1366 px width.', 'The header is on one line as before; no page scroll.'),
 ])
 sec('D', 'Hard delete refusal names the admin only (ERP-HARDDEL-MSG)', [
-    ('FB4130', 'As fin1 send hard-delete-order for ORD-BILL2.', '403 "Unauthorized: Only an admin can hard delete an order".'),
+    ('FB4130', 'As fin1 send hard-delete-order for ORD-BILL2.', '403 "Refused: only an admin can hard delete an order."'),
     ('FB4131', 'Read errorAr of the same answer.', 'Arabic text naming the admin only (no management).'),
-    ('FB4132', 'As om1 send the same.', '403 with the same English text.'),
+    ('FB4132', 'As om1 send the same.', '403 "Refused: only an admin can hard delete an order."'),
     ('FB4133', 'As mgt1 send the same.', '403 "Refused: only an admin can hard delete an order." (unchanged).'),
     ('FB4134', 'Read the stored orders.', 'ORD-BILL2 is still there.'),
     ('FB4135', 'As adm1 send the same.', '200 and the order is gone.'),
