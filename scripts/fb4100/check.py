@@ -166,7 +166,7 @@ def section_c(b, run):
 
 
 # ---------------------------------------------------------------- D: hard delete refusal text
-NEW_HD = 'Unauthorized: Only an admin can hard delete an order'
+NEW_HD = 'Refused: only an admin can hard delete an order.'
 
 
 def section_d(b, run):
