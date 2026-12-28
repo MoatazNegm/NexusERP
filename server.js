@@ -149,7 +149,8 @@ import { settingsSecretsWrapJson, prepareSettingsSave } from './shared/settingsS
 import { UNASSIGNED_MONEY_ACCOUNT, UNASSIGNED_LABEL, moneyAccountsOf, findMoneyAccount, isMoneyAccountLabel, moneyAccountMovements, computeTreasuryReport, lowestBalanceFrom } from './shared/moneyAccounts.js'; // R36 B3
 import { countsAsReportCost, isUnboughtComponent } from './shared/reportCost.js';
 import { orderCustomerKey, orderRefKey, duplicateOrderOf, whitespaceDuplicateOrderOf, duplicateOrderRefusal, CUSTOMER_REQUIRED, CUSTOMER_REQUIRED_AR, orderCustomerMissing } from './shared/orderInput.js'; // R38 B9
-import { computeReceivables, computePayables, orderPaidInLE, orderReceivableLE, closedContractCoverage, orderCommitmentGrossAP, orderWhtAmountAP, orderFxAP, figAP, compTaxPctAP, taxPctOrDefault, isSupplierPoPartAP, isOwnSupplierPoRowAP, apPoQtyAP, apOwnRowIndexAP, supplierAllocViewAP, viewAllocationsOfAP } from './shared/arap.js'; // v1.0001341: own PO rows + PO quantity once
+import { computeReceivables, computePayables, orderPaidInLE, orderReceivableLE, closedContractCoverage, orderCommitmentGrossAP, orderWhtAmountAP, orderFxAP, figAP, compTaxPctAP, taxPctOrDefault, isSupplierPoPartAP, isOwnSupplierPoRowAP, apPoQtyAP, apOwnRowIndexAP, supplierAllocViewAP, viewAllocationsOfAP, supplierPoRowsAP } from './shared/arap.js'; // v1.0001341: own PO rows + PO quantity once
+import { releaseShares } from './shared/releaseShares.js'; // t181: parts that share an id
 import { noNumberAmendRefusal } from './shared/noNumberAmendKeep.js';
 import { amendFacts } from './shared/noNumberAmendBase.js';
 import { extensionCancelRefusal } from './shared/extensionCancelKeep.js';
@@ -7696,14 +7697,22 @@ function releaseSupplierAllocationsOfOrder(db, order) {
     // Cancel / reopen voids the order's POs: what was allocated to them returns to the supplier general wallet (unallocated advance, no refund).
     // v1.0001218: returns what was released ([{ sp, alloc }], payment order) so reattachKeptSupplierAllocations can put back the part a kept PO still covers.
     repointTakenEntryAllocations(db, orderPoComponents(order).map(x => x.comp)); // v1.0001341 round 2 (ERP-1341-F1)
-    const ids = new Set(), compById = {};
-    orderPoComponents(order).forEach(({ comp: c }) => { if (c.id) { ids.add(c.id); compById[c.id] = c; } });
+    const leaving = [], compById = {};
+    orderPoComponents(order).forEach(({ comp: c }) => { if (c.id) { leaving.push({ part: c, orderId: order.id }); compById[c.id] = c; } });
+    // t181 (money): parts of other orders can carry the same id. Of such an id only what this order's parts read of each payment is
+    // released (supplierAllocViewAP paidByPaymentOf); the rest stays on the other orders' supplier PO rows.
+    const leavingIds = new Set(leaving.map(e => String(e.part.id)));
+    const staying = supplierPoRowsAP(db.orders || []).filter(r => r.o.id !== order.id && leavingIds.has(String(r.c.id))).map(r => ({ part: r.c, orderId: r.o.id }));
+    const view = staying.length ? supplierAllocViewAP(db.orders || [], db.supplierPayments || []) : null;
+    // no per-part reading (the other parts of the id are other suppliers'): the part reads every record of its id, except in the
+    // payments of a supplier that is not its own and holds one of those other parts
+    const readingOf = (c) => view.paidByPaymentOf(c) || new Map((db.supplierPayments || [])
+        .filter(sp => sp && (String(sp.supplierId) === String(c.supplierId) || !staying.some(s => String(s.part.id) === String(c.id) && String(s.part.supplierId) === String(sp.supplierId))))
+        .map(sp => [sp.id, (sp.allocations || []).filter(a => a && String(a.componentId) === String(c.id)).reduce((t, a) => t + (Number(a.amount) || 0), 0)]));
     const released = [];
-    (db.supplierPayments || []).forEach(sp => {
-        const mine = (sp.allocations || []).filter(x => ids.has(x.componentId));
-        if (!mine.length) return;
+    releaseShares(db.supplierPayments || [], leaving, staying, readingOf).forEach(({ payment: sp, kept, released: mine }) => {
         const back = mine.reduce((t, x) => t + (Number(x.amount) || 0), 0);
-        sp.allocations = sp.allocations.filter(x => !ids.has(x.componentId));
+        sp.allocations = kept;
         sp.unallocatedAdvance = Math.round(((Number(sp.unallocatedAdvance) || 0) + back) * 100) / 100;
         mine.forEach(x => spRecordMove(sp, Number(x.amount) || 0, { kind: 'RELEASE', orderId: x.orderId, orderNumber: x.orderNumber, componentId: x.componentId })); // R35 round 2 (G2)
         // v1.0001219: the PO (supplier + PO number) each released allocation sat on is captured here, before the cancel / reopen changes the components.

@@ -290,6 +290,11 @@ const poRowsAP = (list, ix) => {
     });
     return rows;
 };
+// t181: the same rows for a route that releases money (server.js releaseSupplierAllocationsOfOrder): [{ o: order, c: part }]
+export const supplierPoRowsAP = (orders) => {
+    const list = (Array.isArray(orders) ? orders : []).filter(o => o && typeof o === 'object');
+    return poRowsAP(list, apOwnRowIndexAP(list));
+};
 const labelAP = (v) => (v === undefined || v === null) ? '' : String(v); // t178: order and supplier ids are compared as text on both sides
 export const supplierAllocViewAP = (orders, sps, idx) => {
     const list = (Array.isArray(orders) ? orders : []).filter(o => o && typeof o === 'object');
