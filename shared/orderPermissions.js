@@ -1241,10 +1241,11 @@ export const buyingFieldsKeepStored = (storedItems, newItems) => {
     return n;
 };
 
-const LINE_AWARD_FIELDS = ['supplierId', 'supplierName', ...AWARDED_STORED_FIELDS];
+const LINE_AWARD_FIELDS = ['status', 'source', 'supplierId', 'supplierName', 'awardId', ...AWARDED_STORED_FIELDS];
 
-// Edit of one line: a stored AWARDED part keeps its status (unless a plain save may set the sent one) and, while it
-// stays AWARDED, its supplier, cost and tax. Changes `sentParts` in place; returns the number of parts corrected.
+// Edit of one line: a part stored as AWARDED keeps its award (the fields above), whatever is sent for them; a field the
+// stored part does not have is not added. An award changes only through update-component or a new award.
+// Changes `sentParts` in place; returns the number of parts corrected.
 export const lineAwardKeepStored = (storedLine, sentParts) => {
     if (!isObjPart(storedLine) || !Array.isArray(sentParts)) return 0;
     // The caller already knows the line, so both sides go in without a line id: only the parts are paired.
@@ -1252,8 +1253,8 @@ export const lineAwardKeepStored = (storedLine, sentParts) => {
     let n = 0;
     partOf.forEach((sp, p) => {
         if (canonStatus(sp.status) !== 'AWARDED') return;
-        let lost = !isFreeStatus(p.status, p.source) && keepStoredField(p, sp, 'status');
-        if (canonStatus(p.status) === 'AWARDED') LINE_AWARD_FIELDS.forEach(f => { if (keepStoredField(p, sp, f)) lost = true; });
+        let lost = false;
+        LINE_AWARD_FIELDS.forEach(f => { if (keepStoredField(p, sp, f)) lost = true; });
         if (lost) n++;
     });
     return n;
