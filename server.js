@@ -14255,7 +14255,8 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
             if (payload.component && payload.component.quantity !== undefined) qs.push(payload.component.quantity);
             const bad = firstFraction(qs);
             if (bad !== undefined) throw Object.assign(new Error(`Fractional quantity ${bad} is not allowed (whole units only).`),
-                action === 'register-manufacturing' ? { errorAr: `مرفوض: الكمية الكسرية ${bad} غير مسموح بها (وحدات صحيحة فقط). لم يتم تغيير أي شيء.` } : {});
+                action === 'register-manufacturing' ? { errorAr: `مرفوض: الكمية الكسرية ${bad} غير مسموح بها (وحدات صحيحة فقط). لم يتم تغيير أي شيء.` }
+                    : action === 'consume-factory-component' ? { errorAr: `مرفوض: الكمية الكسرية ${bad} غير مسموح بها (وحدات كاملة فقط).` } : {});
         }
         // R30 (23:00): a LOGGED / cancelled order has nothing manufactured or reserved, so production, invoice and delivery are refused.
         if ([OrderStatus.LOGGED, OrderStatus.REJECTED, OrderStatus.TECHNICAL_REVIEW, OrderStatus.NEGATIVE_MARGIN].includes(statusForChecks(order)) &&
@@ -17337,18 +17338,21 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 // used quantity: text, true or a list reached .toFixed below and answered with a raw program error
                 const uq = partQtyRefusal(payload.qty);
                 if (uq) throw Object.assign(new Error(uq.error), { errorAr: uq.errorAr });
-                if (!payload.itemId || !payload.compId || !payload.qty) throw new Error("Item ID, Component ID and quantity required");
+                if (!payload.itemId || !payload.compId || !payload.qty) throw Object.assign(new Error("Item ID, Component ID and quantity required"), { errorAr: 'مرفوض: معرّف البند ومعرّف الجزء والكمية مطلوبة.' });
                 const cfcItem = order.items.find(i => i.id === payload.itemId);
-                if (!cfcItem) throw new Error("Item not found");
+                if (!cfcItem) throw Object.assign(new Error("Item not found"), { errorAr: 'مرفوض: البند غير موجود.' });
                 const cfcComp = (cfcItem.components || []).find(c => c != null && c.id === payload.compId);
-                if (!cfcComp) throw new Error("Component not found");
+                if (!cfcComp) throw Object.assign(new Error("Component not found"), { errorAr: 'مرفوض: الجزء غير موجود.' });
 
                 const cfcTotalAllocated = cfcComp.quantity || 0;
                 const cfcAlreadyConsumed = cfcComp.consumedQty || 0;
                 const cfcRemaining = Math.max(0, cfcTotalAllocated - cfcAlreadyConsumed);
 
                 if (payload.qty > cfcRemaining) {
-                    throw new Error(`Cannot consume ${payload.qty} units. Only ${cfcRemaining} units remaining in allocation.`);
+                    throw Object.assign(
+                        new Error(`Cannot consume ${payload.qty} units. Only ${cfcRemaining} units remaining in allocation.`),
+                        { errorAr: `مرفوض: لا يمكن استهلاك ${payload.qty} وحدة. المتبقي في التخصيص ${cfcRemaining} وحدة فقط.` }
+                    );
                 }
                 const cfcConsumedQty = payload.qty;
                 if (cfcConsumedQty <= 0) throw new Error("Quantity must be greater than zero");
@@ -18145,6 +18149,13 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
             res.status(500).json({ error: "Failed to save data" });
         }
     } catch (e) {
+        // Reading a field of an absent payload throws a TypeError, whatever the action.
+        if (e instanceof TypeError && (payload === undefined || payload === null)) {
+            return res.status(400).json({
+                error: 'Refused: the request details are missing. Nothing was changed.',
+                errorAr: 'مرفوض: تفاصيل الطلب مفقودة. لم يتم تغيير أي شيء.',
+            });
+        }
         res.status(e.httpStatus || 400).json({ error: e.message, ...(e.code ? { code: e.code } : {}), ...(e.errorAr ? { errorAr: e.errorAr } : {}) });
     }
 });
