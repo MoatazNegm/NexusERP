@@ -9,7 +9,8 @@ const NOT_OWED = new Set(['CANCELLED', 'NEW', 'PENDING_OFFER', 'RFP_SENT', 'AWAR
 const attempt = (fn, fallback) => { try { return fn(); } catch { return fallback; } };
 const isMissing = (v) => v === undefined || v === null || v === '';
 // An id as text; all missing values are the same (null), a value that has no text gets a key of its own.
-const idText = (v) => (isMissing(v) ? null : attempt(() => 't' + String(v), 'unreadable'));
+const UNREADABLE = 'unreadable';
+const idText = (v) => (isMissing(v) ? null : attempt(() => 't' + String(v), UNREADABLE));
 
 const partsOf = (lines) => (Array.isArray(lines) ? lines : [])
     .flatMap((line) => (isObj(line) && Array.isArray(line.components) ? line.components.filter(isObj) : []));
@@ -36,12 +37,16 @@ const describe = (part) => {
     };
 };
 
-const describeStored = (part, sourceOf) => {
+// `seenIds`: the ids of the stored parts before this one.
+const describeStored = (part, sourceOf, seenIds) => {
     const quantity = attempt(() => Number(part.quantity), NaN);
     const s = describe(part);
     s.isProtected = s.owed && quantity > 0 && attempt(() => sourceOf(part), undefined) !== 'live';
-    // a part with its own poReleasedQty keeps its amount when the quantity goes down
-    s.lowest = Object.hasOwn(part, 'poReleasedQty') ? 0 : quantity;
+    // Units taken off are added to poReleasedQty afterwards, which keeps the amount. That happens by id, on the first
+    // stored part carrying it only: a part with no usable id, or a later one of the same id, gets no such allowance.
+    const findable = s.id !== null && s.id !== UNREADABLE && !seenIds.has(s.id);
+    seenIds.add(s.id);
+    s.lowest = findable && Object.hasOwn(part, 'poReleasedQty') ? 0 : quantity;
     return s;
 };
 
@@ -179,7 +184,8 @@ const refusal = (order, part) => {
 
 export const sourceGoneRefusal = (order, nextItems, sourceOf) => {
     if (!isObj(order) || order.status === 'REJECTED') return null;
-    const stored = partsOf(order.items).map((part) => describeStored(part, sourceOf));
+    const seenIds = new Set();
+    const stored = partsOf(order.items).map((part) => describeStored(part, sourceOf, seenIds));
     if (!stored.some((s) => s.isProtected)) return null;
     const next = partsOf(nextItems).map(describe);
 
