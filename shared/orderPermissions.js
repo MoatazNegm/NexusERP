@@ -459,7 +459,7 @@ export const poFieldsKeepStored = (storedItems, newItems) => {
 export const NEW_PART_SERVER_FIELDS = ['receivedQty', 'status'];
 const NEW_PART_KEEP_STATUS = ['NEW', 'PENDING_OFFER'];
 const NEW_PART_SCREEN_STATUS = ['NEW', 'PENDING_OFFER', 'RESERVED', 'ORDERED'];
-const NEW_PART_SERVER_ONLY = ['consumedQty', 'receivedValueNet'];
+const NEW_PART_SERVER_ONLY = ['consumedQty', 'usedUp', 'receivedValueNet'];
 const NON_TEXT_STATUS = '(not text)';
 const rqIsZero = (v) => v === null || v === undefined || v === '' || Number(v) === 0;
 const rqIsCleanZero = (v) => v === null || v === undefined || v === 0;
