@@ -8,6 +8,7 @@ import { isSupplierPoPartAP } from './arap.js'; // v1.0001334 round 4 (C-NEW-2):
 import { isTakenFromStockEntry, isOlderUsedUpShape, isOlderUsedUpStockPart, ownRowAllocIndex, partStatusAP } from './allocHeld.js'; // v1.0001334 round 4 (C-NEW-2): the PO lot of a released part
 import { linkedTotal } from './heldUnits.js'; // t129
 import { isOnTheWayPart } from './deadStockBase.js';
+import { deliveredUnits } from './deliveredUnits.js';
 export const ORDER_CANCEL_ROLES = ['order_management', 'planning', 'sales', 'finance'];
 export const ROLLBACK_TO_LOGGED_DENIED = 'no permission to roll the order back to Logged; only the roles that may cancel the order may do it (order management, planning, sales, finance, management, admin)';
 export const canCancelOrder = (roles) => {
@@ -66,7 +67,11 @@ export const isRealStockAllocation = (order, c, orders) => {
     if (c.allocatedFromStockCompId === undefined || c.allocatedFromStockCompId === null || c.allocatedFromStockCompId === '') return true;
     return (Array.isArray(so.items) ? so.items : []).some(it => it && Array.isArray(it.components) && it.components.some(sc => isObjPart(sc) && sc.id === c.allocatedFromStockCompId));
 };
-export const issuedPoPartsOf = (order, orders) => {
+// t173 (money): a bought part with no status whose units arrived is still owed to its supplier; the rollback lock and the line quantity
+// change (server.js alterLineQtyPlan) hold it like an ORDERED one. issuedPoPartsOf itself does not list it (other steps read it).
+export const isDeliveredNoStatusPart = (order, c, orders) => isObjPart(c) && !canonStatus(c.status) &&
+    String(c.source || '').trim().toUpperCase() === 'PROCUREMENT' && deliveredUnits(c) > 0 && !isRealStockAllocation(order, c, orders);
+const poPartsOf = (order, orders, withDeliveredNoStatus) => {
     const out = [];
     (order && Array.isArray(order.items) ? order.items : []).forEach(it => {
         (it && Array.isArray(it.components) ? it.components : []).forEach(c => {
@@ -77,6 +82,7 @@ export const issuedPoPartsOf = (order, orders) => {
             // still locks it (documented in DEVELOPMENT.md; screens unchanged in this round).
             if (c.allocatedFromStockOrderId && isRealStockAllocation(order, c, orders)) return;
             const st = canonStatus(c.status);
+            if (withDeliveredNoStatus && isDeliveredNoStatusPart(order, c, orders)) { out.push(c); return; }
             // v1.0001341 round 3 (ERP-1341-R3, money, older data): an older used-up stock part (shared/allocHeld.js isOlderUsedUpStockPart:
             // NEW / PENDING_OFFER with quantity 0 as v1.0001340 left it, used units recorded) is the delivered DEPLETED part it is, so it
             // locks like one (before, a rollback of its stock order to Logged dropped it and released its supplier payment)
@@ -87,6 +93,7 @@ export const issuedPoPartsOf = (order, orders) => {
     });
     return out;
 };
+export const issuedPoPartsOf = (order, orders) => poPartsOf(order, orders, false);
 // v1.0001334 round 3 (C-NEW, money): a part bought on a supplier PO that production used up has source CONSUMED and keeps its PO number;
 // the AP, the supplier ledger and statement still count it as owed (shared/arap.js isSupplierPoPartAP: CONSUMED with a PO number, not
 // CANCELLED / NEW / PENDING_OFFER / RFP_SENT / AWARDED). issuedPoPartsOf counts only source PROCUREMENT (its quantity rules depend on
@@ -115,11 +122,11 @@ export const consumedPoPartsOf = (order, orders) => {
 };
 export const rollbackToLoggedPoRefusal = (order, orders) => {
     if (!order || canonStatus(order.status) === 'REJECTED') return null;
-    const parts = [...issuedPoPartsOf(order, orders), ...consumedPoPartsOf(order, orders)]; // v1.0001334 round 3 (C-NEW): + consumed PO parts
+    const parts = [...poPartsOf(order, orders, true), ...consumedPoPartsOf(order, orders)]; // v1.0001334 round 3 (C-NEW): + consumed PO parts
     if (!parts.length) return null;
     const num = order.internalOrderNumber || order.customerReferenceNumber || order.id;
     const n = parts.length, many = n > 1;
-    const list = parts.slice(0, 3).map(c => `${c.poNumber || 'PO without number'} (${c.description || c.id || 'part'}, ${c.status})`).join(', ') + (n > 3 ? ` and ${n - 3} more` : '');
+    const list = parts.slice(0, 3).map(c => `${c.poNumber || 'PO without number'} (${c.description || c.id || 'part'}, ${isDeliveredNoStatusPart(order, c, orders) ? 'no status' : c.status})`).join(', ') + (n > 3 ? ` and ${n - 3} more` : '');
     const listAr = parts.slice(0, 3).map(c => `${c.poNumber || 'بدون رقم'}`).join('، ') + (n > 3 ? ` و${n - 3} أخرى` : '');
     return {
         error: `Refused: order ${num} has ${n} active supplier PO${many ? 's' : ''}: ${list}. A rollback to Logged would drop ${many ? 'them' : 'it'} from the order without cancelling ${many ? 'them' : 'it'} and release ${many ? 'their' : 'its'} supplier payments. Cancel each PO first with Cancel PO on its part (a PO with units received or money paid: use the PO Extension & Amendment workflow), or cancel the order, which cancels or keeps its POs. Nothing was changed.`,

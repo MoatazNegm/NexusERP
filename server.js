@@ -124,7 +124,7 @@ import { newPartRefusal } from './shared/newPartOwed.js';
 import { capitaliseType, dropSupplierOnOutsourcing, linesWithId } from './shared/outsourceSupplier.js';
 import { planKeepNoStatus } from './shared/keepNoStatus.js';
 import { offerSupplierDrop } from './shared/offerSupplier.js';
-import { buyingFieldsKeepStored, lineAwardKeepStored, ORDER_CANCEL_ROLES, ROLLBACK_TO_LOGGED_DENIED, rollbackToLoggedStateRefusal, rollbackToLoggedPoRefusal, poPartsDropRefusal, dupPartLinkRefusal, poPartTermsRefusal, allocPartClientRefusal, isRealStockAllocation, allocPartActionRefusal, rfpAwardStateRefusal, issuedPoPartsOf, consumedPoPartsOf, consumedPoQtyHeld, idlessIssuedPoPairs, exemptFlagsKeepStored, EXEMPT_FLAG_FIELDS, poFieldsKeepStored, newPartsServerFields, newLinesServerCounts, droppedLineCountsLogText, LINE_PROGRESS_COUNTS, addedPartServerFields, receiptFieldsRefusal, receiveComponentRefusal, stockPartsStatusRefusal, stockPartPoStatusRefusal, lineReceiptRefusal, droppedFieldsLogText, reallyDroppedCount, PO_OWNED_FIELDS, stockCopyHoldsPo, stockDupFree, stockDupText, stockDupPartRefusal, stockPartBaseOf, stockIdCopies, primaryStockCopy, dupLineIdRefusal, pairLinesAndParts, ownStockDupPartRefusal, canonStatus } from './shared/orderPermissions.js';
+import { buyingFieldsKeepStored, lineAwardKeepStored, ORDER_CANCEL_ROLES, ROLLBACK_TO_LOGGED_DENIED, rollbackToLoggedStateRefusal, rollbackToLoggedPoRefusal, isDeliveredNoStatusPart, poPartsDropRefusal, dupPartLinkRefusal, poPartTermsRefusal, allocPartClientRefusal, isRealStockAllocation, allocPartActionRefusal, rfpAwardStateRefusal, issuedPoPartsOf, consumedPoPartsOf, consumedPoQtyHeld, idlessIssuedPoPairs, exemptFlagsKeepStored, EXEMPT_FLAG_FIELDS, poFieldsKeepStored, newPartsServerFields, newLinesServerCounts, droppedLineCountsLogText, LINE_PROGRESS_COUNTS, addedPartServerFields, receiptFieldsRefusal, receiveComponentRefusal, stockPartsStatusRefusal, stockPartPoStatusRefusal, lineReceiptRefusal, droppedFieldsLogText, reallyDroppedCount, PO_OWNED_FIELDS, stockCopyHoldsPo, stockDupFree, stockDupText, stockDupPartRefusal, stockPartBaseOf, stockIdCopies, primaryStockCopy, dupLineIdRefusal, pairLinesAndParts, ownStockDupPartRefusal, canonStatus } from './shared/orderPermissions.js';
 import { receiptKeepStored, isReceivedPart, isForStockBySpelling, RECEIPT_FIELDS } from './shared/receiptKeep.js';
 import { recordRevMiddleware, staleRefusal } from './shared/orderRev.js'; // a save from an old copy of an order is refused
 import { mergeBackgroundChanges } from './shared/backgroundMerge.js';
@@ -4114,7 +4114,8 @@ const alterLineQtyPlan = (order, item, newQty, orders) => {
     // consumed part 2 -> 0 (Beta Metals payable 855 -> 171, the 2 used units back in stock) and ORD-A1 1 -> 0 its bracket still RECEIVED
     // (Alpha Parts 1,482 -> 1,254). A released PO lot (poReleasedQty) still moves units from used to released (consumedPoQtyHeld false).
     const isCons = (c) => !isAlloc(c) && consumedPoQtyHeld(order, c, orders);
-    const isPo = (c) => !isAlloc(c) && (issuedPoPartsOf({ id: order.id, items: [{ components: [c] }] }, orders).length > 0 || isCons(c));
+    const isNoStatus = (c) => isDeliveredNoStatusPart(order, c, orders); // t173: a delivered part with no status is held as well
+    const isPo = (c) => !isAlloc(c) && (isNoStatus(c) || issuedPoPartsOf({ id: order.id, items: [{ components: [c] }] }, orders).length > 0 || isCons(c));
     const isProt = (c) => isAlloc(c) || isPo(c);
     const num = (v) => Number(v) || 0;
     const ratio = currentQty > 0 ? newQty / currentQty : 1;
@@ -4159,7 +4160,7 @@ const alterLineQtyPlan = (order, item, newQty, orders) => {
     const ordNum = order.internalOrderNumber || order.customerReferenceNumber || order.id;
     const lineNo = (order.items || []).indexOf(item) + 1;
     const nm = (c) => String(c.description || c.id || 'part').slice(0, 60);
-    const who = (c) => isAlloc(c) ? `the stock allocation from stock order ${c.allocatedFromStockOrderRef || c.allocatedFromStockOrderId} (${nm(c)})` : `the part on PO ${c.poNumber || 'without number'} (${nm(c)}, ${c.status}${isCons(c) ? ', used by production' : ''})`;
+    const who = (c) => isAlloc(c) ? `the stock allocation from stock order ${c.allocatedFromStockOrderRef || c.allocatedFromStockOrderId} (${nm(c)})` : `the part on PO ${c.poNumber || 'without number'} (${nm(c)}, ${isNoStatus(c) ? 'no status' : c.status}${isCons(c) ? ', used by production' : ''})`;
     const whoAr = (c) => isAlloc(c) ? `التخصيص من أمر المخزون ${c.allocatedFromStockOrderRef || c.allocatedFromStockOrderId}` : `المكوّن على أمر الشراء ${c.poNumber || 'بدون رقم'}${isCons(c) ? ' (استخدمه الإنتاج)' : ''}`;
     const en = [], ar = [];
     moved.forEach(([c, t]) => { en.push(`${who(c)}: ${c.quantity} -> ${t}`); ar.push(`${whoAr(c)}: ${c.quantity} -> ${t}`); });
