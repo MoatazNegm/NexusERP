@@ -7,7 +7,7 @@ const listOf = (v) => (Array.isArray(v) ? v : []);
 // a bill, a kept part or a debt to a vendor, whose units arrived and whose money belongs to this record
 const isHeld = (p) => {
     if (!isPart(p) || p.fromStore || (!p.billNo && p.keptUnnumbered !== true && p.vendorBill !== true)) return false;
-    return (Number(p.arrivedQty) || 0) > 0 || Boolean(p.kept) || (p.origin === 'O_BUY' && ARRIVED.includes(String(p.stage || '').toUpperCase()));
+    return (Number(p.arrivedQty) || 0) > 0 || Boolean(p.kept) || p.usedDebt === true || (p.origin === 'O_BUY' && ARRIVED.includes(String(p.stage || '').toUpperCase()));
 };
 
 export function removeRefusal(record, payments) {
@@ -15,8 +15,9 @@ export function removeRefusal(record, payments) {
     const aside = listOf(record && record.aside).filter(isHeld);
     const held = [...lined, ...aside];
     if (!held.length) return null;
-    // the part a payment names; when an id is there twice the part on a line goes first
-    const byId = new Map([...aside, ...lined].map((p) => [String(p.id), p]));
+    // the part a payment names; when an id is there twice a part held only as used goes last, then the part on a line goes first
+    const usedOnly = (p) => p.usedDebt === true && !isHeld({ ...p, usedDebt: false });
+    const byId = new Map([...[...aside, ...lined].filter(usedOnly), ...[...aside, ...lined].filter((p) => !usedOnly(p))].map((p) => [String(p.id), p]));
     const paid = new Map();
     listOf(payments).forEach((payment) => listOf(payment.moves).forEach((m) => {
         if (!m || m.recordId !== record.id || m.partId === undefined || m.partId === null) return;

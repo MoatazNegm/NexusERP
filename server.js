@@ -8040,22 +8040,34 @@ const settleStockParts = (db, ids, user) => {
 // t177: the rule is shared/removeKeep.js, over the lines and the kept records (keptSupplierPos); a delivered part
 // without a PO number counts too
 const REMOVE_STAGE = { CANCELLED: 'P_VOID', NEW: 'P_NEW', PENDING_OFFER: 'P_ASKED', RFP_SENT: 'P_QUOTED', AWARDED: 'P_CHOSEN', ORDERED: 'P_PLACED', RECEIVED: 'P_IN', STOCKED: 'P_SHELVED', IN_STOCK: 'P_ONHAND', DELIVERED: 'P_HANDED' };
-const removeViewPart = (c) => !isPartObject(c) ? null : {
-    id: c.id, billNo: c.poNumber, keptUnnumbered: c.keptNoPo === true, vendorBill: isOwnSupplierPoRowAP(c),
-    fromStore: Boolean(isTakenFromStockEntry(c) || isInTransitEntry(c) || c.allocatedFromStockOrderId), kept: Boolean(isKeptDeliveredPo(c)),
+// a value that cannot be turned into text (hostile JSON) is swapped for the fallback
+const plain = (v, fallback) => { try { String(v); return v; } catch { return fallback; } };
+const USED = ['MANUFACTURED', 'RESERVED', 'CONSUMED', 'DEPLETED'];
+const NOT_BOUGHT = ['CANCELLED', 'NEW', 'PENDING_OFFER', 'RFP_SENT', 'AWARDED'];
+// bought from a supplier and already used by production, whether or not it was counted as received
+const isUsedDebt = (c) => {
+    const status = String(plain(c.status, '') || '').toUpperCase();
+    return isOwnSupplierPoRowAP(c) && !c.allocatedFromStockOrderId && (USED.includes(status) || (c.source === 'CONSUMED' && !NOT_BOUGHT.includes(status)));
+};
+const removeViewPart = (c, live) => !isPartObject(c) ? null : {
+    id: plain(c.id), billNo: plain(c.poNumber, '?'), usedDebt: live && isUsedDebt(c), keptUnnumbered: c.keptNoPo === true, vendorBill: isOwnSupplierPoRowAP(c),
+    fromStore: Boolean(isTakenFromStockEntry(c) || isInTransitEntry(c) || c.allocatedFromStockOrderId), kept: Boolean(isKeptDeliveredPo({ ...c, status: plain(c.status, '') })),
     origin: c.source === 'PROCUREMENT' ? 'O_BUY' : (c.source === 'CONSUMED' ? 'O_USED' : 'O_STORE'),
-    stage: REMOVE_STAGE[String(c.status || '').toUpperCase()] || '', arrivedQty: c.receivedQty,
+    stage: REMOVE_STAGE[String(plain(c.status, '') || '').toUpperCase()] || '', arrivedQty: plain(c.receivedQty, 0),
 };
 function paidDeliveredPoDeleteRefusal(order, db) {
+    if (!order) return null;
+    const live = order.status !== OrderStatus.REJECTED;
+    const view = (c) => removeViewPart(c, live);
     const found = removeRefusal({
         id: order.id,
-        lines: ((order && order.items) || []).map(it => ({ parts: partListOf(it).map(removeViewPart) })),
-        aside: (Array.isArray(order && order.keptSupplierPos) ? order.keptSupplierPos : []).map(removeViewPart),
-    }, (db.supplierPayments || []).map(sp => ({ moves: (sp.allocations || []).map(a => a && { recordId: a.orderId, partId: a.componentId, amount: a.amount }) })));
+        lines: (Array.isArray(order.items) ? order.items : []).map(it => ({ parts: it ? partListOf(it).map(view) : [] })),
+        aside: (Array.isArray(order.keptSupplierPos) ? order.keptSupplierPos : []).map(view),
+    }, (Array.isArray(db?.supplierPayments) ? db.supplierPayments : []).map(sp => ({ moves: (Array.isArray(sp?.allocations) ? sp.allocations : []).map(a => a && { recordId: a.orderId, partId: plain(a.componentId), amount: plain(a.amount, 0) }) })));
     if (!found) return null;
-    const billName = b => b === '-' ? 'no PO number' : b;
+    const billName = b => b === '-' ? 'no PO number' : plain(b, '?');
     const byPo = new Map(found.kind === 'PAID' ? found.list.map(([b, amt]) => [billName(b), amt]) : []);
-    const ref = order.internalOrderNumber || order.customerReferenceNumber || order.id;
+    const ref = plain(order.internalOrderNumber, '') || plain(order.customerReferenceNumber, '') || plain(order.id, '');
     if (!byPo.size) {
         // ERP-HARDDEL-UNPAID-DELIVERED (supervisor ruling 2026-12-17 (5)): a delivered but UNPAID own supplier PO is a debt to the supplier
         // that a hard delete would remove from what is owed (AP, supplier ledger, statement). Refused too (400, nothing changed).
