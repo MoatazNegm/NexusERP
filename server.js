@@ -14726,7 +14726,8 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 // v1.0001217: what each supplier PO delivered is captured BEFORE the release below (the release moves receivedQty of goods to releasedToStockQty).
                 const deliveredBeforeCancel = {};
                 // t149: a delivered status alone proves the delivery too (shared/deliveredUnits.js); an entry allocated from stock by its counts only
-                const rjUnits = (comp) => comp.allocatedFromStockOrderId ? (Number(comp.receivedQty) || 0) + (Number(comp.releasedToStockQty) || 0) : deliveredUnits(comp);
+                // t160: only a real stock allocation (isRealStockAllocation) counts as one; a link to nothing counts like no link
+                const rjUnits = (comp) => isRealStockAllocation(order, comp, db.orders || []) ? (Number(comp.receivedQty) || 0) + (Number(comp.releasedToStockQty) || 0) : deliveredUnits(comp);
                 order.items.forEach(item => (item.components || []).forEach(comp => { if (comp == null) return; deliveredBeforeCancel[comp.id] = rjUnits(comp); }));
                 // t149: a part that is owed without a PO number is cancelled exactly like one with a number (before, the cancel passed it by and
                 // the AP dropped its delivered units with it)
