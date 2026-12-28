@@ -8231,6 +8231,8 @@ const settleLeavingEntries = (oldOrder, newOrder, db) => {
     (Array.isArray(newOrder.keptSupplierPos) ? newOrder.keptSupplierPos : []).forEach(c => { if (compHasId(c)) still.add(String(c.id)); });
     oldOrder.items.forEach(it => (compIsObj(it) ? partListOf(it) : []).forEach(c => { if (isInTransitEntry(c) && compHasId(c) && !still.has(String(c.id))) entryLeavesOrder(db, newOrder, c, 'System'); }));
 };
+// The row of this payment that a returned amount is added to (undefined: a new row is added). Money of two POs stays on two rows.
+const findSameRow = (sp, row) => (sp.allocations || []).find(x => x.componentId === row.componentId && x.orderId === row.orderId && String(x.poNumber ?? '') === String(row.poNumber ?? ''));
 function reattachKeptSupplierAllocations(db, order, released, opts = {}) {
     const keptByPo = {};
     const capIdx = apOwnRowIndexAP(db.orders || []); // v1.0001342 (ERP-STOCKCANCEL-KEPT): the cap reads the AP's PO quantity (kept used units too)
@@ -8259,7 +8261,7 @@ function reattachKeptSupplierAllocations(db, order, released, opts = {}) {
             if (!(take > 0.004)) return;
             const row = k.comp.id === alloc.componentId ? { ...alloc, amount: take, date: new Date().toISOString() } : { ...alloc, componentId: k.comp.id, itemDescription: k.comp.description || alloc.itemDescription, amount: take, movedFromComponentId: alloc.componentId, date: new Date().toISOString() };
             // one allocation row per payment and component (merge when the same payment already covers that component)
-            const same = (sp.allocations || []).find(x => x.componentId === row.componentId && x.orderId === row.orderId);
+            const same = findSameRow(sp, row);
             if (same) same.amount = Math.round(((Number(same.amount) || 0) + take) * 100) / 100;
             else sp.allocations = (sp.allocations || []).concat([row]);
             sp.unallocatedAdvance = Math.round(((Number(sp.unallocatedAdvance) || 0) - take) * 100) / 100;
@@ -8276,7 +8278,7 @@ function reattachKeptSupplierAllocations(db, order, released, opts = {}) {
             if (!(take > 0.004)) return;
             const row = { ...alloc, componentId: k.comp.id, orderId: k.holder.id, orderNumber: k.holder.internalOrderNumber || k.holder.id, itemDescription: k.comp.description || alloc.itemDescription, amount: take,
                 movedFromComponentId: alloc.componentId, movedFromOrderId: alloc.orderId === undefined ? (order.id === undefined ? null : order.id) : alloc.orderId, date: new Date().toISOString() };
-            const same = (sp.allocations || []).find(x => x.componentId === row.componentId && x.orderId === row.orderId);
+            const same = findSameRow(sp, row);
             const capRow = same || row;
             if (same) same.amount = Math.round(((Number(same.amount) || 0) + take) * 100) / 100;
             else sp.allocations = (sp.allocations || []).concat([row]);
@@ -20128,6 +20130,9 @@ const supplierPaidView = (db, supplierId) => {
 const poHeldQtyOf = (idx, order, comp) => { const away = heldAwayQty(idx, order, comp); return away > 0 ? (Number(comp.quantity) || 0) + away : (comp.quantity || 0); };
 const poComponentEntries = (db, supplierId, { orderId, poNumber, componentId, all } = {}) => {
     const out = [];
+    const rejected = new Set(); // entries of rejected orders that may not be paid
+    const isRejectedOrder = (o) => o.status === OrderStatus.REJECTED || o.status === 'REJECTED';
+    const given = (v) => v !== undefined && v !== null && v !== '';
     const allocOwnRows = ownRowAllocIndex(db.orders || []); // ERP-ALLOC-DUPBLOCK
     (db.orders || []).forEach(order => orderPoComponents(order).forEach(({ comp }) => {  // v1.0001218: kept delivered POs of a reopened order too
         // a fully consumed procured component keeps its PO and supplier (source turns CONSUMED), so payments to that PO still allocate to it
@@ -20137,15 +20142,27 @@ const poComponentEntries = (db, supplierId, { orderId, poNumber, componentId, al
         const hit = all || (componentId && comp.id === componentId) || (!componentId && ((orderId && order.id === orderId) || (poNumber && comp.poNumber === poNumber)));
         if (!hit) return;
         const taxRate = comp.taxPercent !== undefined ? comp.taxPercent : 14;
-        out.push({ comp, componentId: comp.id, orderId: order.id, orderNumber: order.internalOrderNumber, itemDescription: comp.description, poNumber: comp.poNumber, totalCost: poHeldQtyOf(allocOwnRows, order, comp) * (comp.unitCost || 0) * (1 + taxRate / 100), at: comp.procurementStartedAt || comp.statusUpdatedAt || order.dataEntryTimestamp });
+        const entry = { comp, componentId: comp.id, orderId: order.id, orderNumber: order.internalOrderNumber, itemDescription: comp.description, poNumber: comp.poNumber, totalCost: poHeldQtyOf(allocOwnRows, order, comp) * (comp.unitCost || 0) * (1 + taxRate / 100), at: comp.procurementStartedAt || comp.statusUpdatedAt || order.dataEntryTimestamp };
+        if (isRejectedOrder(order) && !isKeptDeliveredPo(comp)) rejected.add(entry);
+        out.push(entry);
     }));
     out.sort((a, b) => new Date(a.at).getTime() - new Date(b.at).getTime());
     // t178: parts of several orders or POs can carry the named part id: the order / PO named with it says which one is meant
+    let narrowed = out;
     if (componentId && out.length > 1) {
         const meant = out.filter(e => (!orderId || e.orderId === orderId) && (!poNumber || e.poNumber === poNumber));
-        if (meant.length) return meant;
+        if (meant.length) narrowed = meant;
     }
-    return out;
+    // A part id named with a rejected order that carries it never falls back to the same id on another order.
+    if (componentId && orderId && (db.orders || []).some(o => o.id === orderId && isRejectedOrder(o) && orderPoComponents(o).some(({ comp }) => comp.id === componentId))) {
+        narrowed = narrowed.filter(e => e.orderId === orderId);
+    }
+    const open = narrowed.filter(e => !rejected.has(e)); // a part of a rejected order is paid only when it stays owed (kept delivered)
+    if (componentId || !orderId || !poNumber) return open;
+    // Order and PO both named: of the parts sharing an id across POs, the one matching both is paid first.
+    const first = new Set(open.filter(e => e.orderId === orderId && e.poNumber === poNumber
+        && open.some(x => x.componentId === e.componentId && given(x.poNumber) && String(x.poNumber) !== String(e.poNumber))));
+    return [...first, ...open.filter(e => !first.has(e))];
 };
 // allocate up to `amount` of an unallocated pool to the given entries; returns { allocations, rest }
 const allocateToEntries = (db, supplierId, entries, amount) => {
@@ -20156,7 +20173,7 @@ const allocateToEntries = (db, supplierId, entries, amount) => {
         const open = Math.round((e.totalCost - paidView.paidOf(e.comp)) * 100) / 100;
         if (open <= 0.004) continue;
         const take = Math.round(Math.min(open, rest) * 100) / 100;
-        allocations.push({ componentId: e.componentId, orderId: e.orderId, orderNumber: e.orderNumber, itemDescription: e.itemDescription, amount: take });
+        allocations.push({ componentId: e.componentId, orderId: e.orderId, orderNumber: e.orderNumber, itemDescription: e.itemDescription, amount: take, ...(e.poNumber !== undefined && e.poNumber !== null && e.poNumber !== '' ? { poNumber: e.poNumber } : {}) });
         rest = Math.round((rest - take) * 100) / 100;
     }
     return { allocations, rest };
