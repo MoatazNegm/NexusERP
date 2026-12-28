@@ -1,3 +1,4 @@
+import { OWNED_FIELDS, applyOwned, dropOwned } from './callerMarks.js';
 // Shared order permission rule used by both client and server (v1.0001227, supervisor ruling 2026-11-11).
 // Rolling an order back to LOGGED (Rollback to Logged; reopen of a cancelled order) is allowed only for the roles that
 // may cancel the order: the reject-order roles below, plus admin and management (who may do every gated order action).
@@ -334,7 +335,9 @@ export const idlessIssuedPoPairs = (storedOrder, newItems, orders) => {
 // v1.0001334 (ERP-MFG-RELEASE-PO-AP-DROP): poReleasedQty (units of a supplier PO part released to free stock after production, still owed
 // to the supplier; written only by register-manufacturing with confirmRelease) is server-owned the same way: a client write keeps the
 // stored value, a new part or a copy gets none, add-component / update-component / the line edit drop a sent one.
-export const EXEMPT_FLAG_FIELDS = ['allocatedQty', 'isExtension', 'forStock', 'originalQuantity', 'splitFromExtensionPo', 'poReleasedQty', 'keptNoPo']; // keptNoPo (t149): written by the order cancel only
+// t175: the list and the rule are in callerMarks.js; the marks of a cancel / PO revert are server-owned like keptNoPo
+export const EXEMPT_FLAG_FIELDS = [...new Set([...OWNED_FIELDS, 'splitFromExtensionPo', 'poReleasedQty'])];
+export const dropOwnedPartFields = (values, stored = null) => { dropOwned(values, stored); EXEMPT_FLAG_FIELDS.forEach(f => { delete values[f]; }); };
 const ownPF = (o, f) => Object.prototype.hasOwnProperty.call(o, f);
 // t171: when several stored lines hold one line id, step (2) looks inside all the lines of that id together.
 // The pairing of the sent lines / parts to the stored ones described above; skip: the fields the score leaves out. Returns
@@ -422,7 +425,7 @@ const pairSentToStored = (storedItems, newItems, skip) => {
 };
 export const exemptFlagsKeepStored = (storedItems, newItems) => {
     if (!Array.isArray(newItems)) return;
-    const setFrom = (x, s) => EXEMPT_FLAG_FIELDS.forEach(f => { if (s && ownPF(s, f)) x[f] = s[f]; else delete x[f]; });
+    const setFrom = (x, s) => { applyOwned(x, s); EXEMPT_FLAG_FIELDS.forEach(f => { if (s && ownPF(s, f)) x[f] = s[f]; else delete x[f]; }); };
     const { sentLines, lineOf, partOf, entries } = pairSentToStored(storedItems, newItems, EXEMPT_FLAG_FIELDS);
     sentLines.forEach(({ x }) => {
         setFrom(x, lineOf.get(x) || null);
