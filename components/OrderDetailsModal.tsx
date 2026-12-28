@@ -82,7 +82,7 @@ const LogTimeline: React.FC<{ logs: LogEntry[], title?: string }> = ({ logs: raw
   );
 };
 
-const BoMTable: React.FC<{ components: ManufacturingComponent[]; orderCurrency: string }> = ({ components: rawComponents, orderCurrency }) => {
+const BoMTable: React.FC<{ components: ManufacturingComponent[]; orderCurrency: string; orders?: CustomerOrder[]; order?: CustomerOrder }> = ({ components: rawComponents, orderCurrency, orders, order }) => {
   // Line-description fix: components read through objList; a description, unit or status that is not text shows as ''.
   const components = objList<ManufacturingComponent>(rawComponents);
   const { language } = useLanguage();
@@ -104,7 +104,7 @@ const BoMTable: React.FC<{ components: ManufacturingComponent[]; orderCurrency: 
         <div className="text-right">
           <div className="text-[10px] font-bold text-slate-400 uppercase">Est. Mfg Cost</div>
           <div className="text-sm font-black text-slate-900">
-            {components.reduce((sum, c) => sum + ((numOf(c.quantity) + poReleasedQty(c)) * numOf(c.unitCost)), 0).toLocaleString()} {orderCurrency}
+            {components.reduce((sum, c) => sum + ((numOf(c.quantity) + poReleasedQty(c, orders, order)) * numOf(c.unitCost)), 0).toLocaleString()} {orderCurrency}
           </div>
         </div>
       </div>
@@ -140,10 +140,10 @@ const BoMTable: React.FC<{ components: ManufacturingComponent[]; orderCurrency: 
                     )}
                   </td>
                   <td className="px-4 py-3"><div className="flex items-center gap-2"><i className={`fa-solid ${isService ? 'fa-user-gear text-indigo-400' : 'fa-box text-amber-400'} text-[10px]`}></i><span className="font-bold text-slate-700">{plainText(comp.description)}</span></div></td>
-                  <td className="px-4 py-3 font-medium text-slate-500">{plainText(comp.quantity)} <span className="text-[9px] uppercase">{plainText(comp.unit)}</span>{poReleasedQty(comp) > 0 && <span data-testid="part-released" className="block text-[9px] text-slate-400">{language === 'ar' ? `+ ${poReleasedQty(comp)} أعيدت إلى المخزون الحر (ضمن أمر الشراء)` : `+ ${poReleasedQty(comp)} released to free stock (on the PO)`}</span>}</td>
+                  <td className="px-4 py-3 font-medium text-slate-500">{plainText(comp.quantity)} <span className="text-[9px] uppercase">{plainText(comp.unit)}</span>{poReleasedQty(comp, orders, order) > 0 && <span data-testid="part-released" className="block text-[9px] text-slate-400">{language === 'ar' ? `+ ${poReleasedQty(comp, orders, order)} أعيدت إلى المخزون الحر (ضمن أمر الشراء)` : `+ ${poReleasedQty(comp, orders, order)} released to free stock (on the PO)`}</span>}</td>
                   <td className="px-4 py-3"><span className={`px-2 py-0.5 rounded-md text-[8px] font-black border uppercase tracking-tighter ${comp.source === 'STOCK' ? 'bg-blue-50 text-blue-600 border-blue-100' : 'bg-amber-50 text-amber-600 border-amber-100'}`}>{plainText(comp.source)}</span></td>
                   <td className="px-4 py-3"><div className="flex items-center gap-1.5"><div className={`w-1.5 h-1.5 rounded-full ${comp.status === 'RECEIVED' || comp.status === 'AVAILABLE' || comp.status === 'RESERVED' ? 'bg-green-500 shadow-[0_0_8px_rgba(34,197,94,0.4)]' : 'bg-amber-400'}`}></div><span className="text-[9px] font-bold text-slate-500 uppercase">{plainText(comp.status).replace('_', ' ')}</span></div></td>
-                  <td className="px-4 py-3 text-right font-mono font-black text-slate-900">{comp.unitCost > 0 ? `${((numOf(comp.quantity) + poReleasedQty(comp)) * numOf(comp.unitCost)).toLocaleString()} ${orderCurrency}` : 'PENDING'}</td>
+                  <td className="px-4 py-3 text-right font-mono font-black text-slate-900">{comp.unitCost > 0 ? `${((numOf(comp.quantity) + poReleasedQty(comp, orders, order)) * numOf(comp.unitCost)).toLocaleString()} ${orderCurrency}` : 'PENDING'}</td>
                 </tr>
               );
             })}
@@ -156,12 +156,13 @@ const BoMTable: React.FC<{ components: ManufacturingComponent[]; orderCurrency: 
 
 interface OrderDetailsModalProps {
   order: CustomerOrder;
+  orders?: CustomerOrder[]; // every order (t179: a dead stock link is only seen against the whole list)
   onClose: () => void;
   delayReason?: string | null;
   config: AppConfig;
 }
 
-export const OrderDetailsModal: React.FC<OrderDetailsModalProps> = ({ order: initialOrder, onClose, delayReason, config }) => {
+export const OrderDetailsModal: React.FC<OrderDetailsModalProps> = ({ order: initialOrder, orders, onClose, delayReason, config }) => {
   const [order, setOrder] = useState<CustomerOrder>(initialOrder);
   const [expandedItemId, setExpandedItemId] = useState<string | null>(null);
   const [expandedTab, setExpandedTab] = useState<'bom' | 'logs'>('bom');
@@ -640,7 +641,7 @@ export const OrderDetailsModal: React.FC<OrderDetailsModalProps> = ({ order: ini
                           <button onClick={(e) => { e.stopPropagation(); setExpandedTab('bom'); }} className={`pb-3 text-[10px] font-black uppercase tracking-[0.15em] transition-all relative ${expandedTab === 'bom' ? 'text-blue-600' : 'text-slate-400 hover:text-slate-600'}`}>Manufacturing BoM{expandedTab === 'bom' && <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-blue-600 rounded-full"></div>}</button>
                           <button onClick={(e) => { e.stopPropagation(); setExpandedTab('logs'); }} className={`pb-3 text-[10px] font-black uppercase tracking-[0.15em] transition-all relative ${expandedTab === 'logs' ? 'text-blue-600' : 'text-slate-400 hover:text-slate-600'}`}>Line Item Activity{expandedTab === 'logs' && <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-blue-600 rounded-full"></div>}</button>
                         </div>
-                        {expandedTab === 'bom' ? (<div className="animate-in fade-in duration-500">{objList(item.components).length > 0 ? (<BoMTable components={item.components} orderCurrency={orderCurrency} />) : (<div className="py-12 text-center bg-white rounded-2xl border-2 border-dashed border-slate-100"><div className="w-16 h-16 bg-slate-50 rounded-full flex items-center justify-center mx-auto mb-4"><i className="fa-solid fa-microscope text-2xl text-slate-200"></i></div><p className="text-xs text-slate-400 font-bold uppercase tracking-widest">No manufacturing study complete</p></div>)}</div>) : (<div className="animate-in fade-in duration-500"><div className="bg-white p-6 rounded-2xl border border-slate-100 shadow-sm"><LogTimeline logs={item.logs} /></div></div>)}
+                        {expandedTab === 'bom' ? (<div className="animate-in fade-in duration-500">{objList(item.components).length > 0 ? (<BoMTable components={item.components} orderCurrency={orderCurrency} orders={orders} order={order} />) : (<div className="py-12 text-center bg-white rounded-2xl border-2 border-dashed border-slate-100"><div className="w-16 h-16 bg-slate-50 rounded-full flex items-center justify-center mx-auto mb-4"><i className="fa-solid fa-microscope text-2xl text-slate-200"></i></div><p className="text-xs text-slate-400 font-bold uppercase tracking-widest">No manufacturing study complete</p></div>)}</div>) : (<div className="animate-in fade-in duration-500"><div className="bg-white p-6 rounded-2xl border border-slate-100 shadow-sm"><LogTimeline logs={item.logs} /></div></div>)}
                       </div>
                     )}
                   </div>

@@ -9,6 +9,7 @@ import { isTakenFromStockEntry, isOlderUsedUpShape, isOlderUsedUpStockPart, ownR
 import { linkedTotal } from './heldUnits.js'; // t129
 import { isOnTheWayPart } from './deadStockBase.js';
 import { deliveredUnits } from './deliveredUnits.js';
+import { isDeadLink } from './deadLink.js';
 export const ORDER_CANCEL_ROLES = ['order_management', 'planning', 'sales', 'finance'];
 export const ROLLBACK_TO_LOGGED_DENIED = 'no permission to roll the order back to Logged; only the roles that may cancel the order may do it (order management, planning, sales, finance, management, admin)';
 export const canCancelOrder = (roles) => {
@@ -62,6 +63,7 @@ const isObjPart = (c) => c != null && typeof c === 'object' && !Array.isArray(c)
 export const isRealStockAllocation = (order, c, orders) => {
     if (!isObjPart(c) || !c.allocatedFromStockOrderId) return false;
     if (!Array.isArray(orders)) return true; // no order list given: the link as stored (as on 1318)
+    if (isDeadLink(c, orders, order)) return false; // t179
     const so = orders.find(o => o && o.id === c.allocatedFromStockOrderId);
     if (!so || (order && so.id === order.id)) return false;
     if (c.allocatedFromStockCompId === undefined || c.allocatedFromStockCompId === null || c.allocatedFromStockCompId === '') return true;
@@ -957,8 +959,8 @@ const showV = (v) => (emptyV(v) ? 'empty' : (typeof v === 'object' ? JSON.string
 // above the lot is refused by poReleasedRaiseRefusal with its own text); any other change of its quantity (a part used whole, a part
 // without id or not the one the released-units rule follows, a value that is not a number of 0 or more) is refused here.
 const firstOfId = (items) => { const m = new Map(); (Array.isArray(items) ? items : []).forEach(it => (it && Array.isArray(it.components) ? it.components : []).forEach(c => { const k = isObjPart(c) && partIdKey(c); if (k && !m.has(k)) m.set(k, c); })); return m; };
-const releasedLotMove = (p, c, first) => {
-    if (!Object.prototype.hasOwnProperty.call(p, 'poReleasedQty') || isTakenFromStockEntry(p) || p.source === 'STOCK') return false; // never released
+const releasedLotMove = (p, c, first, orders) => {
+    if (!Object.prototype.hasOwnProperty.call(p, 'poReleasedQty') || isTakenFromStockEntry(p, orders) || p.source === 'STOCK') return false; // never released
     const pk = partIdKey(p);
     if (!pk || partIdKey(c) !== pk || first.get(pk) !== p) return false; // the released-units rule (settleReleasedRaise) follows the first part of the id
     const q = (typeof c.quantity === 'number' || (typeof c.quantity === 'string' && c.quantity.trim() !== '')) ? Number(c.quantity) : NaN;
@@ -971,7 +973,7 @@ const releasedLotMove = (p, c, first) => {
 // id), whose lowering moves units from used to released inside the lot (settleReleasedRaise), so the payable stays.
 export const consumedPoQtyHeld = (order, c, orders) => {
     if (!consumedPoPartsOf({ id: order && order.id, items: [{ components: [c] }] }, orders).length) return false;
-    if (!Object.prototype.hasOwnProperty.call(c, 'poReleasedQty') || isTakenFromStockEntry(c) || c.source === 'STOCK') return true;
+    if (!Object.prototype.hasOwnProperty.call(c, 'poReleasedQty') || isTakenFromStockEntry(c, orders, order) || c.source === 'STOCK') return true;
     const k = partIdKey(c);
     return !k || firstOfId(order && order.items).get(k) !== c;
 };
@@ -989,7 +991,7 @@ export const poPartTermsRefusal = (storedOrder, newItems, orders) => {
     m.consumed.forEach(p => {
         if (!m.match.has(p)) return;
         const c = m.sent[m.match.get(p)];
-        const ch = PO_TERM_FIELDS.filter(([f]) => !sameTerm(p[f], c[f]) && !(f === 'quantity' && releasedLotMove(p, c, first)));
+        const ch = PO_TERM_FIELDS.filter(([f]) => !sameTerm(p[f], c[f]) && !(f === 'quantity' && releasedLotMove(p, c, first, orders)));
         if (ch.length) bad.push({ p, ch: ch.map(([f, en, ar]) => ({ en: `${en} ${showV(p[f])} -> ${showV(c[f])}`, ar })) });
     });
     if (!bad.length) return null;

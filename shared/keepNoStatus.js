@@ -1,5 +1,6 @@
 // A stored part with no status that owes money keeps having no status through a save. See TASK.md.
 import { owesMoney, NOT_OWED_STATUSES } from './keepNoStatusHelpers.js';
+import { holderOfLines } from './deadLink.js';
 
 const isPart = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
 // '' = none given; null = odd (an object), which is equal to nothing.
@@ -56,11 +57,12 @@ const matchParts = (stored, sent) => {
     return pairs.stored;
 };
 
-export const planKeepNoStatus = (storedLines, nextLines) => {
+export const planKeepNoStatus = (storedLines, nextLines, orders) => {
     const keep = [];
+    const holder = holderOfLines(storedLines, orders);
     for (const [{ part: before }, { part: after }] of matchParts(listParts(storedLines), listParts(nextLines))) {
         skipOdd(() => {
-            if (after.status || before.status || !owesMoney(before)) return;
+            if (after.status || before.status || !owesMoney(before, orders, holder)) return;
             keep.push({ after, had: Object.hasOwn(before, 'status'), status: before.status });
         });
     }

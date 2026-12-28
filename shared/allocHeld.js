@@ -12,6 +12,7 @@
 // not-cancelled orders count as their own PO rows (in transit), never below 0. A part with no allocatedQty gives 0, so every
 // figure of a part that was never allocated reads exactly as before.
 import { isInternalStockOrder } from './orderMoney.js'; // v1.0001341 round 3 (ERP-1341-R3): the stock order test of the older used-up part
+import { isDeadLink } from './deadLink.js';
 
 const isObj = (c) => c != null && typeof c === 'object' && !Array.isArray(c);
 const num = (v) => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
@@ -27,8 +28,8 @@ const NOT_COMMITTED = ['CANCELLED', 'NEW', 'PENDING_OFFER', 'RFP_SENT', 'AWARDED
 // receipt before its goods reach the company; goods taken from received stock never get one).
 const STOCK_ALLOC_MARK = 'stockAllocMark'; // = ALLOC_MARK_F in server.js
 const fromStockMarkOf = (c) => (isObj(c[STOCK_ALLOC_MARK]) && typeof c[STOCK_ALLOC_MARK].fromStock === 'boolean') ? c[STOCK_ALLOC_MARK].fromStock : null;
-export const isTakenFromStockEntry = (c) => {
-    if (!isObj(c) || !c.allocatedFromStockOrderId) return false;
+export const isTakenFromStockEntry = (c, orders, own) => {
+    if (!isObj(c) || !c.allocatedFromStockOrderId || isDeadLink(c, orders, own)) return false;
     if (c.source === 'STOCK') return true;
     if (c.source !== 'CONSUMED') return false;
     const m = fromStockMarkOf(c);
@@ -36,8 +37,8 @@ export const isTakenFromStockEntry = (c) => {
 };
 
 // allocation entry a supplier PO row counts on its own (in transit), same filter as the server AP rows
-const countsAsOwnPoRow = (c) => isObj(c) && Boolean(c.allocatedFromStockOrderId) && Boolean(c.allocatedFromStockCompId) &&
-    (c.source === 'PROCUREMENT' || (c.source === 'CONSUMED' && c.poNumber)) && !isTakenFromStockEntry(c) &&
+const countsAsOwnPoRow = (c, orders, own) => isObj(c) && Boolean(c.allocatedFromStockOrderId) && Boolean(c.allocatedFromStockCompId) &&
+    (c.source === 'PROCUREMENT' || (c.source === 'CONSUMED' && c.poNumber)) && !isDeadLink(c, orders, own) && !isTakenFromStockEntry(c, orders, own) &&
     !NOT_COMMITTED.includes(String(c.status || '').toUpperCase());
 export const isOwnPoRowEntry = countsAsOwnPoRow; // v1.0001341: read by shared/arap.js supplierAllocViewAP
 // v1.0001341 round 2 (ERP-1341-F2): ids of the in-transit entries a cancel kept as delivered POs and holds off their stock part
@@ -58,7 +59,7 @@ export const heldOnCancelIds = (order) => {
 // consumption figures), but the supplier delivered the whole PO: those units stay in the PO commitment (AP, supplier ledger, statement,
 // supplier payment PO list), the same way heldAwayQty keeps units allocated away. 0 for a part never released, and for an own-stock part
 // or an entry taken from received stock (no PO of its own), so every other part reads exactly as before.
-export const poReleasedQty = (comp) => (isObj(comp) && !isTakenFromStockEntry(comp) && comp.source !== 'STOCK') ? Math.max(0, num(comp.poReleasedQty)) : 0;
+export const poReleasedQty = (comp, orders, own) => (isObj(comp) && !isTakenFromStockEntry(comp, orders, own) && comp.source !== 'STOCK') ? Math.max(0, num(comp.poReleasedQty)) : 0;
 
 // v1.0001334 round 2 (ERP-MFG-RELEASE-PO-AP-DROP, M2, money): once production released the unused units of a PO lot, the part's
 // quantity + poReleasedQty is the PO lot the supplier delivered and stays so: a later quantity change of that part moves units between
@@ -71,7 +72,7 @@ export const poReleasedQty = (comp) => (isObj(comp) && !isTakenFromStockEntry(co
 // (order save, line edit, update-component) refuses a quantity above the PO lot (those units were never bought on that PO). A part that
 // never had a release (no poReleasedQty field: the server writes it only at the release, and the field is server-owned) is unchanged.
 const r3 = (v) => Number(Number(v).toFixed(3));
-const carriesRel = (c) => isObj(c) && Object.prototype.hasOwnProperty.call(c, 'poReleasedQty') && !isTakenFromStockEntry(c) && c.source !== 'STOCK';
+const carriesRel = (c, orders, own) => isObj(c) && Object.prototype.hasOwnProperty.call(c, 'poReleasedQty') && !isTakenFromStockEntry(c, orders, own) && c.source !== 'STOCK';
 const partsById = (items) => {
     const m = new Map();
     (Array.isArray(items) ? items : []).forEach(it => (isObj(it) && Array.isArray(it.components) ? it.components : []).forEach(c => {
@@ -81,43 +82,43 @@ const partsById = (items) => {
 };
 // { stored, lot, q, rel, over } for a stored released part and the quantity a write gives it (rel: the released units after the write,
 // over: units above the PO lot); null when the part had no release or the quantity is unchanged / not a number
-export const releasedLotAfter = (stored, newQty) => {
-    if (!carriesRel(stored)) return null;
+export const releasedLotAfter = (stored, newQty, orders, own) => {
+    if (!carriesRel(stored, orders, own)) return null;
     const q = (typeof newQty === 'number' || (typeof newQty === 'string' && newQty.trim() !== '')) ? Number(newQty) : NaN;
     if (!Number.isFinite(q)) return null;
     const sq = num(stored.quantity);
     if (r3(q) === r3(sq)) return null;
-    const lot = r3(sq + poReleasedQty(stored)), qq = Math.max(0, q);
+    const lot = r3(sq + poReleasedQty(stored, orders, own)), qq = Math.max(0, q);
     return { stored, lot, q: r3(qq), rel: r3(Math.max(0, lot - qq)), over: r3(Math.max(0, qq - lot)) };
 };
-export const settleReleasedRaise = (storedOrder, order) => {
+export const settleReleasedRaise = (storedOrder, order, orders) => {
     if (!isObj(storedOrder) || !isObj(order)) return 0;
     const before = partsById(storedOrder.items);
     let n = 0;
-    (Array.isArray(order.items) ? order.items : []).forEach(it => (isObj(it) && Array.isArray(it.components) ? it.components : []).forEach(c => {
-        if (!carriesRel(c) || c.id === undefined || c.id === null || c.id === '') return; // a copy or a new part carries no released units
+    (Array.isArray(order.items) ? order.items : []).forEach(it => (isObj(it) && Array.isArray(it.components) ? it.components : []).forEach(c => { // a copy or a new part carries no released units
+        if (!carriesRel(c, orders, storedOrder) || c.id === undefined || c.id === null || c.id === '') return;
         const s = before.get(String(c.id));
-        const r = s ? releasedLotAfter(s, c.quantity) : null;
+        const r = s ? releasedLotAfter(s, c.quantity, orders, storedOrder) : null;
         if (!r) return;
         c.poReleasedQty = r.rel;
         n += 1;
     }));
     return n;
 };
-export const poReleasedRaiseRefusal = (storedOrder, newItems) => {
+export const poReleasedRaiseRefusal = (storedOrder, newItems, orders) => {
     if (!isObj(storedOrder)) return null;
     const before = partsById(storedOrder.items);
     const bad = [];
-    (Array.isArray(newItems) ? newItems : []).forEach(it => (isObj(it) && Array.isArray(it.components) ? it.components : []).forEach(c => {
-        if (!carriesRel(c) || c.id === undefined || c.id === null || c.id === '') return; // the part that carries the released units
+    (Array.isArray(newItems) ? newItems : []).forEach(it => (isObj(it) && Array.isArray(it.components) ? it.components : []).forEach(c => { // the part that carries the released units
+        if (!carriesRel(c, orders, storedOrder) || c.id === undefined || c.id === null || c.id === '') return;
         const s = before.get(String(c.id));
-        const r = s ? releasedLotAfter(s, c.quantity) : null;
+        const r = s ? releasedLotAfter(s, c.quantity, orders, storedOrder) : null;
         if (r && r.over > 0) bad.push(r);
     }));
     if (!bad.length) return null;
     const ref = storedOrder.internalOrderNumber || storedOrder.customerReferenceNumber || storedOrder.id;
     const po = (r) => r.stored.poNumber || 'PO without number';
-    const list = bad.slice(0, 3).map(r => `${r.stored.description || r.stored.id || 'part'} on ${po(r)} (PO lot ${r.lot}: ${num(r.stored.quantity)} on the order, ${poReleasedQty(r.stored)} released to free stock; asked ${r.q})`).join('; ') + (bad.length > 3 ? ` and ${bad.length - 3} more` : '');
+    const list = bad.slice(0, 3).map(r => `${r.stored.description || r.stored.id || 'part'} on ${po(r)} (PO lot ${r.lot}: ${num(r.stored.quantity)} on the order, ${poReleasedQty(r.stored, orders, storedOrder)} released to free stock; asked ${r.q})`).join('; ') + (bad.length > 3 ? ` and ${bad.length - 3} more` : '');
     const listAr = bad.slice(0, 3).map(r => `${po(r)} (كمية أمر الشراء ${r.lot}، المطلوب ${r.q})`).join('؛ ') + (bad.length > 3 ? ` و${bad.length - 3} أخرى` : '');
     return {
         error: `Refused: order ${ref} would raise a part bought on a supplier PO above that PO: ${list}. Production released the unused units of this PO to free stock; the part can come back up to the PO lot only. More units were never bought on this PO: award and issue a new supplier PO for them. Nothing was changed.`,
@@ -131,7 +132,7 @@ export const poReleasedRaiseRefusal = (storedOrder, newItems) => {
 // round 1336 C1, record `allocUsedKept` on that order, any status; a reopen writes the negative record). Those units were bought on the
 // stock part's PO and used up; before, the PO dropped them (PO-SR2-1 570 -> 114 after the order that used 4 of its units was cancelled).
 const ALLOC_USED_KEPT = 'allocUsedKept'; // = ALLOC_USED_KEPT_F in server.js
-export const ownRowAllocIndex = (orders) => {
+export const ownRowAllocIndex = (orders, known = orders) => {
     const m = new Map();
     (Array.isArray(orders) ? orders : []).forEach(o => {
         if (!isObj(o)) return;
@@ -143,9 +144,9 @@ export const ownRowAllocIndex = (orders) => {
         if (o.status === 'REJECTED') return;
         (Array.isArray(o.items) ? o.items : []).forEach(it => {
             (isObj(it) && Array.isArray(it.components) ? it.components : []).forEach(c => {
-                if (!countsAsOwnPoRow(c)) return;
-                const k = `${c.allocatedFromStockOrderId}::${c.allocatedFromStockCompId}`;
-                m.set(k, (m.get(k) || 0) + Math.max(0, num(c.quantity)) + poReleasedQty(c)); // v1.0001334: + units released after production (still its own PO row)
+                if (!countsAsOwnPoRow(c, known, o)) return;
+                const k = `${c.allocatedFromStockOrderId}::${c.allocatedFromStockCompId}`; // v1.0001334: + units released after production (still its own PO row)
+                m.set(k, (m.get(k) || 0) + Math.max(0, num(c.quantity)) + poReleasedQty(c, known, o));
             });
         });
     });
@@ -155,10 +156,10 @@ export const ownRowAllocIndex = (orders) => {
 // units of the part's PO that left it through allocations and that no other PO row counts (0 for a part never allocated)
 // v1.0001334 (ERP-MFG-RELEASE-PO-AP-DROP): plus the units released to free stock after production (poReleasedQty), so the PO view, the
 // supplier PO cards and the supplier payment PO list keep the whole PO the way the AP and the supplier ledger do
-export const heldAwayQty = (index, order, comp) => {
-    if (!isObj(comp) || isTakenFromStockEntry(comp)) return 0;
+export const heldAwayQty = (index, order, comp, orders) => {
+    if (!isObj(comp) || isTakenFromStockEntry(comp, orders, order)) return 0;
     const kept = (index && isObj(order)) ? Math.max(0, num(index.get(`kept::${order.id}::${comp.id}`))) : 0; // v1.0001341: used units kept off the base
-    const rel = poReleasedQty(comp) + kept;
+    const rel = poReleasedQty(comp, orders, order) + kept;
     const a = num(comp.allocatedQty);
     if (!(a > 0)) return rel;
     const own = (index && isObj(order) && index.get(`${order.id}::${comp.id}`)) || 0;
@@ -177,6 +178,6 @@ export const heldAwayQty = (index, order, comp) => {
 const OLDER_USED_UP_FROM = ['PENDING_OFFER', 'NEW'];
 export const isOlderUsedUpShape = (order, comp) => isObj(comp) && isObj(order) && !comp.allocatedFromStockOrderId && comp.source === 'PROCUREMENT' &&
     Boolean(comp.poNumber) && OLDER_USED_UP_FROM.includes(comp.status) && isInternalStockOrder(order);
-export const isOlderUsedUpStockPart = (index, order, comp) => Boolean(index) && isOlderUsedUpShape(order, comp) && !(num(comp.quantity) > 0) &&
+export const isOlderUsedUpStockPart = (index, order, comp, orders) => Boolean(index) && isOlderUsedUpShape(order, comp) && !(num(comp.quantity) > 0) &&
     num(index.get(`kept::${order.id}::${comp.id}`)) > 0;
-export const partStatusAP = (index, order, comp) => isOlderUsedUpStockPart(index, order, comp) ? 'DEPLETED' : (isObj(comp) ? comp.status : undefined);
+export const partStatusAP = (index, order, comp, orders) => isOlderUsedUpStockPart(index, order, comp, orders) ? 'DEPLETED' : (isObj(comp) ? comp.status : undefined);

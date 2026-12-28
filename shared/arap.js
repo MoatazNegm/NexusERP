@@ -11,6 +11,7 @@ import { isInternalStockOrder, orderFxRate, orderPaymentsLE, blanketRootOf, isCl
 import { keptDeliveredPart } from './cancelKeep.js'; // t149
 import { shareById } from './shareById.js'; // t178
 import { poReleasedQty, isTakenFromStockEntry, ownRowAllocIndex, heldAwayQty, isOwnPoRowEntry, heldOnCancelIds, partStatusAP } from './allocHeld.js'; // v1.0001334 (ERP-MFG-RELEASE-PO-AP-DROP); v1.0001341: the PO quantity of a stock part (ERP-INTRANSIT-AP-DOUBLE, ERP-ALLOC-G1)
+import { isDeadLink } from './deadLink.js';
 
 const REJECTED = 'REJECTED';
 const r2w = x => Math.round((Number(x) + Number.EPSILON) * 100) / 100;
@@ -231,7 +232,7 @@ export const isSupplierPoPartAP = (comp) => Boolean(comp) && (comp.source === 'P
 // v1.0001341 (ERP-ALLOC-G1, money): a supplier PO row of its own. An entry an allocation took from RECEIVED stock (shared/allocHeld.js
 // isTakenFromStockEntry, also after production used it up and its source turned CONSUMED with the stock part's PO number) is not: its
 // units stay in the stock part's PO (heldAwayQty below). isSupplierPoPartAP itself is unchanged (the order-change rules read it).
-export const isOwnSupplierPoRowAP = (comp) => isSupplierPoPartAP(comp) && !isTakenFromStockEntry(comp) && !isOutsourcingNoSupplierPartAP(comp);
+export const isOwnSupplierPoRowAP = (comp, orders, own) => isSupplierPoPartAP(comp) && !isTakenFromStockEntry(comp, orders, own) && !isOutsourcingNoSupplierPartAP(comp);
 // v1.0001342 (ERP-AP-CARD-UNKNOWN, money display; user ruling 2026-12-14 'outsourcing parts have no supplier'): an outsourcing part is
 // paid against its contract cost sheet (the people procurement hires directly), never to a supplier. Such a part = a non-stock part with NO
 // supplier (no supplier id, no supplier name) and NO supplier PO number that carries an outsourcing mark: No RFP needed, status
@@ -252,7 +253,7 @@ export const isOutsourcingNoSupplierPartAP = (comp) => Boolean(comp) && typeof c
 // transit were owed twice (on the stock part and on the target order's entry: a PO of 570 showed 912 payable). The supplier payment PO
 // list and the Finance PO view already read heldAwayQty. `idx` = ownRowAllocIndex(orders) (built once per reading). For a part never
 // allocated this is quantity + released units, exactly as before.
-export const apPoQtyAP = (idx, order, comp) => figAP(comp.quantity) + heldAwayQty(idx, order, comp);
+export const apPoQtyAP = (idx, order, comp, orders) => figAP(comp.quantity) + heldAwayQty(idx, order, comp, orders);
 export const apOwnRowIndexAP = (orders) => ownRowAllocIndex(orders || []);
 // v1.0001341 (ERP-INTRANSIT-AP-DOUBLE, money) and round 2 (ERP-1341-F1, money): how the stored supplier payment allocations count on
 // the supplier POs once an allocation from stock is read the v1.0001341 way. Read-only: stored allocations are never changed; every
@@ -284,7 +285,7 @@ const poRowsAP = (list, ix) => {
     const rows = [];
     list.forEach(o => {
         const rejected = o.status === REJECTED;
-        const add = (c) => { if (c && typeof c === 'object' && c.id !== undefined && c.id !== null && isOwnSupplierPoRowAP(c) && !NOT_COMMITTED_AP.includes(partStatusAP(ix, o, c))) rows.push({ o, c }); };
+        const add = (c) => { if (c && typeof c === 'object' && c.id !== undefined && c.id !== null && isOwnSupplierPoRowAP(c, list, o) && !NOT_COMMITTED_AP.includes(partStatusAP(ix, o, c, list))) rows.push({ o, c }); };
         (o.items || []).forEach(it => it && partsOfAP(it).forEach(c => { if (!rejected || isKeptDeliveredPoAP(c)) add(c); }));
         (o.keptSupplierPos || []).forEach(c => { if (isKeptDeliveredPoAP(c)) add(c); });
     });
@@ -304,7 +305,7 @@ export const supplierAllocViewAP = (orders, sps, idx) => {
     const suppliersOfId = new Map();
     const noteSupplier = (c) => { const k = String(c.id); if (!suppliersOfId.has(k)) suppliersOfId.set(k, new Set()); suppliersOfId.get(k).add(labelAP(c.supplierId)); };
     poRows.forEach(({ c }) => noteSupplier(c));
-    list.forEach(o => (o.items || []).forEach(it => it && partsOfAP(it).forEach(c => { if (c && c.id !== undefined && c.id !== null && isTakenFromStockEntry(c)) noteSupplier(c); })));
+    list.forEach(o => (o.items || []).forEach(it => it && partsOfAP(it).forEach(c => { if (c && c.id !== undefined && c.id !== null && isTakenFromStockEntry(c, list, o)) noteSupplier(c); })));
     const keyOf = (id, supplierId) => { const k = String(id), of = suppliersOfId.get(k); return of && of.size > 1 ? `${k}\u0000${labelAP(supplierId)}` : k; };
     const keyOfPart = (c) => keyOf(c.id, c.supplierId);
     const rowsOfKey = new Map(); // key -> its supplier PO rows
@@ -341,7 +342,7 @@ export const supplierAllocViewAP = (orders, sps, idx) => {
     };
     const give = (o, c, got) => { if (!got.length) return; const to = keyOfPart(c); if (!pieces.has(to)) pieces.set(to, []); pieces.get(to).push(...got.map(p => ({ ...p, cid: String(c.id), oid: labelAP(o.id), po: '' }))); };
     // v1.0001341 round 3 (ERP-1341-R3): an older used-up stock part (shared/allocHeld.js partStatusAP) is a delivered PO, its money counts on it
-    const gross = (o, c) => NOT_COMMITTED_AP.includes(String(partStatusAP(ix, o, c) || '').toUpperCase()) ? 0 : apPoQtyAP(ix, o, c) * figAP(c.unitCost) * (1 + (compTaxPctAP(c, 14) / 100));
+    const gross = (o, c) => NOT_COMMITTED_AP.includes(String(partStatusAP(ix, o, c, list) || '').toUpperCase()) ? 0 : apPoQtyAP(ix, o, c, list) * figAP(c.unitCost) * (1 + (compTaxPctAP(c, 14) / 100));
     // t178: a part and the other supplier PO rows with its id, each with what it can take
     const twinsOf = (o, c) => [{ o, c }, ...(rowsOfKey.get(keyOfPart(c)) || []).filter(r => r.c !== c)].map(r => ({ ...r, cap: gross(r.o, r.c) }));
     // t178: the money of a part's id beyond the value of ALL parts that carry it (one part: total - its value, as before)
@@ -364,12 +365,13 @@ export const supplierAllocViewAP = (orders, sps, idx) => {
         (o.keptSupplierPos || []).forEach(c => comps.push(c));
         comps.forEach(e => {
             if (!e || typeof e !== 'object' || !e.allocatedFromStockOrderId || e.id === undefined || e.id === null) return;
+            if (isDeadLink(e, list, o)) return;
             const sk = `${e.allocatedFromStockOrderId}::${e.allocatedFromStockCompId}`;
             const sp = partAt.get(sk);
             if (!sp || sp.c === e) return;
-            if (isTakenFromStockEntry(e)) { taken.push({ o, e, sp }); stockParts.set(sk, sp); return; }
-            const heldKept = held.has(String(e.id)) && isOwnSupplierPoRowAP(e) && !NOT_COMMITTED_AP.includes(String(e.status || '').toUpperCase());
-            if ((!rej && isOwnPoRowEntry(e)) || heldKept) { own.push({ o, e, sp }); stockParts.set(sk, sp); }
+            if (isTakenFromStockEntry(e, list, o)) { taken.push({ o, e, sp }); stockParts.set(sk, sp); return; }
+            const heldKept = held.has(String(e.id)) && isOwnSupplierPoRowAP(e, list, o) && !NOT_COMMITTED_AP.includes(String(e.status || '').toUpperCase());
+            if ((!rej && isOwnPoRowEntry(e, list, o)) || heldKept) { own.push({ o, e, sp }); stockParts.set(sk, sp); }
         });
         (o.items || []).forEach(it => it && partsOfAP(it).forEach(c => { if (c && c.id !== undefined && c.id !== null && (figAP(c.allocatedQty) > 0 || ix.get(`kept::${o.id}::${c.id}`) > 0)) stockParts.set(`${o.id}::${c.id}`, { o, c }); }));
     });
@@ -514,11 +516,11 @@ export const keptDeliveredPoCostByOrder = (orders = []) => {
         const comps = [];
         if (o.status === REJECTED) (o.items || []).forEach(it => partsOfAP(it).forEach(comp => { if (isKeptDeliveredPoAP(comp)) comps.push(comp); }));
         (o.keptSupplierPos || []).forEach(comp => { if (isKeptDeliveredPoAP(comp)) comps.push(comp); });
-        let v = 0;
+        let v = 0; // v1.0001341: own PO rows only
         comps.forEach(comp => {
-            if (!isOwnSupplierPoRowAP(comp) || ['CANCELLED', 'NEW', 'PENDING_OFFER', 'RFP_SENT', 'AWARDED'].includes(comp.status)) return; // v1.0001341: own PO rows only
+            if (!isOwnSupplierPoRowAP(comp, orders, o) || ['CANCELLED', 'NEW', 'PENDING_OFFER', 'RFP_SENT', 'AWARDED'].includes(comp.status)) return; // v1.0001334: + units released after production; v1.0001341: units allocated away counted once (heldAwayQty)
             const mul = 1 + (compTaxPctAP(comp, 14) / 100); // odd-tax fix: an unreadable percent or figure counts 0 (was NaN / joined text)
-            v += apPoQtyAP(idx, o, comp) * figAP(comp.unitCost) * mul; // v1.0001334: + units released after production; v1.0001341: units allocated away counted once (heldAwayQty)
+            v += apPoQtyAP(idx, o, comp, orders) * figAP(comp.unitCost) * mul;
         });
         if (v > 0.004) out.set(o.id, r2w(v));
     });
@@ -549,9 +551,9 @@ export const computePayables = (db) => {
             // v1.0001341 (ERP-ALLOC-G1): an entry taken from received stock is no PO row of its own, also once production used it up
             // v1.0001341 round 3 (ERP-1341-R3): an older used-up stock part (NEW / PENDING_OFFER with quantity 0, used units recorded) reads DEPLETED
             // v1.0001342 (ERP-AP-CARD-UNKNOWN): an outsourcing part with no supplier is no supplier payable (isOwnSupplierPoRowAP leaves it out)
-            if (!comp || !isOwnSupplierPoRowAP(comp) || ['CANCELLED', 'NEW', 'PENDING_OFFER', 'RFP_SENT', 'AWARDED'].includes(partStatusAP(idx, o, comp))) return;
+            if (!comp || !isOwnSupplierPoRowAP(comp, orders, o) || ['CANCELLED', 'NEW', 'PENDING_OFFER', 'RFP_SENT', 'AWARDED'].includes(partStatusAP(idx, o, comp, orders))) return; // v1.0001341 (ERP-INTRANSIT-AP-DOUBLE): units allocated away once (heldAwayQty, not allocatedQty); // v1.0001334 (ERP-MFG-RELEASE-PO-AP-DROP): + units released to stock after production, still owed
             const mul = 1 + (compTaxPctAP(comp, 14) / 100); // odd-tax fix: an unreadable percent or figure counts 0, so one odd row no longer makes the AP total NaN (dashboard 0.00)
-            const committed = apPoQtyAP(idx, o, comp) * figAP(comp.unitCost) * mul; // v1.0001341 (ERP-INTRANSIT-AP-DOUBLE): units allocated away once (heldAwayQty, not allocatedQty); // v1.0001334 (ERP-MFG-RELEASE-PO-AP-DROP): + units released to stock after production, still owed
+            const committed = apPoQtyAP(idx, o, comp, orders) * figAP(comp.unitCost) * mul;
             const k = comp.supplierId || comp.supplierName || '';
             // v1.0001342 (ERP-AP-CARD-UNKNOWN): a part whose supplier record was deleted is still owed (counted as before); its row now shows the
             // supplier name stored on the part instead of 'Unknown' (only when no supplier record carries the id)
