@@ -74,7 +74,7 @@ D = {
  'FB5595': (BLK + 'oy3 is back in TECHNICAL_REVIEW; issue-invoice as fin1; finalize-study as pln1. ' + BUY + ' Then issue-invoice as fin1, finalize-study as pln1 and adm1.', 'The first issue-invoice is 400, nothing changed. ' + R2 + ' WAITING_SUPPLIERS; after the receipt IN_PRODUCT_HUB, then INVOICED. The last finalize-study is 400.'),
  'FB5596': ('The same on oy4, with void-invoice as fin1 after the invoice and before the last finalize-study.', 'The first issue-invoice is 400. ' + R2 + ' WAITING_SUPPLIERS; after the receipt IN_PRODUCT_HUB, then INVOICED and ISSUE_INVOICE. The last finalize-study is 400.'),
  'FB5597': ('finalize-study on on0 MANUFACTURING, on1 MANUFACTURING_COMPLETED, on2 INVOICED, on3 ISSUE_INVOICE as pln1 and adm1.', 'Each ' + R4), 'FB5598': ('The same on oe0 to oe3 (log line and field of the finish are there).', 'Each ' + R4),
- 'FB5599': ('The same on oo0 to oo3 (a factory line from stock and an outsourcing line with a NEW part).', 'Each ' + R4),
+ 'FB5599': ('finalize-study as pln1 on oo0 to oo3 (MANUFACTURING, MANUFACTURING_COMPLETED, INVOICED, ISSUE_INVOICE; a factory line from stock and an outsourcing line with a NEW part that needs an offer), then again as pln1 and adm1.', 'Each: ' + R2 + ' WAITING_FACTORY, the part is PENDING_OFFER; then ' + R4),
 }
 SEC = {'0': 'A', '1': 'B', '2': 'C', '3': 'D', '4': 'E', '5': 'F', '6': 'G', '7': 'H', '8': 'I', '9': 'J'}
 T = re.findall(r"check\('(FB55\d\d)', '((?:[^'\\]|\\.)*)'", open(os.path.join(HERE, 'api.mjs'), encoding='utf-8').read())

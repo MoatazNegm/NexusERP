@@ -116,7 +116,7 @@ import { registerCnpRoutes } from './shared/cnpRoutes.js'; // R47: CnP (Cost & P
 import { cnpOfEntry, cnpAccountList, normalizeCnpLines, cnpAutoOfRow, cnpAutoOfSupplierRecord, cnpAutoCopyOf, cnpValueAccountList, lockedKindsOf, kindOfValueId, DIMENSION_LABELS, correctedPartiesOf } from './shared/cnp.js'; // R47: reverse / correct carry the CnP; R48: automatic analysis tags
 import { poDueLE } from './shared/accountMoves.js'; // R47 A2: what a PO still owes (party entry order fill)
 import { statusForChecks, orderHoldNote, keepStatusBeforeHold } from './shared/orderHoldRules.js'; // t99b: a hold does not open what the status before it keeps shut
-import { saveRefusal, createRefusal, actionRefusal, sheetMayMove, keepOwnFields, reviewEnded, leftReviewBeforeBlock } from './shared/orderStatusRules.js';
+import { saveRefusal, createRefusal, actionRefusal, sheetMayMove, keepOwnFields, reviewEnded, leftReviewBeforeBlock, canonStage, checkOpen, records, waitingOutsourcedParts } from './shared/orderStatusRules.js';
 import { stageOnSave, stageBeforeBlock, isFinished } from './shared/stageKeep.js';
 import { buyingClosed, boughtStatus, cleanNewPart, cleanNewItems, partChangeRefusal, convertRefusal, cleanNewOrder, keepSupplierlessMarks } from './shared/buyingGate.js';
 import { owedWithoutPoRefusal } from './shared/owedWithoutPo.js';
@@ -20947,6 +20947,29 @@ app.get('{*path}', (req, res) => {
 // v1.0001200: the startup repairs run AFTER the Turso hydrate (see the boot block below), so a fresh
 // disk never repairs/writes the empty stub before the real data is back. Skipped while read-only;
 // the hydrate retry runs them once the data is in.
+// In these statuses the parts are not handed to the buyers by a repair.
+const NO_HANDOVER_STAGES = ['LOGGED', 'TECHNICAL_REVIEW', 'NEGATIVE_MARGIN', 'IN_HOLD', 'REJECTED', 'FULFILLED'];
+
+// An order whose review is over can still hold outsourced parts that the buyers never got. Hand them over.
+const repairWaitingOutsourcedParts = (db, targetPath = DB_PATH) => {
+    const now = new Date().toISOString();
+    let changed = false;
+    for (const order of records(db?.orders)) {
+        if (!reviewEnded(order) || checkOpen(order) || order.rolledBackToLogged) continue;
+        if (NO_HANDOVER_STAGES.includes(canonStage(order.status) ?? 'LOGGED')) continue;
+        const parts = waitingOutsourcedParts(order);
+        if (!parts.length) continue;
+        for (const part of parts) {
+            part.status = 'PENDING_OFFER';
+            part.statusUpdatedAt = now;
+            if (!part.procurementStartedAt) part.procurementStartedAt = now;
+        }
+        appendRepairLog(order, createAuditLog(`[AUTO] Data repair: ${parts.length} outsourced part(s) moved to PENDING_OFFER`, order.status, 'System'));
+        changed = true;
+    }
+    if (changed) writeDb(db, targetPath);
+};
+
 const runStartupRepairs = () => {
     if (persistState.readOnly) {
         console.warn('[Persistence] Startup repairs skipped: read-only.');
@@ -20955,6 +20978,7 @@ const runStartupRepairs = () => {
     const startupDb = readDb();
     repairNegativeMarginOrders(startupDb);
     repairTradingMirrorOrders(startupDb);
+    repairWaitingOutsourcedParts(startupDb);
     reconcileStockAllocations(startupDb, DB_PATH);
     syncAuthoritativeUsersToSandboxes(startupDb);
     seedOpenAiModelListOnce();
