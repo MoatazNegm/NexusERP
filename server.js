@@ -11037,6 +11037,8 @@ app.put('/api/v1/orders/:id/items/:itemId', (req, res) => {
         if (Array.isArray(req.body.components)) keepStoredLots([oldItem], [{ id: oldItem.id, components: req.body.components }]);
         if (Array.isArray(req.body.components)) exemptFlagsKeepStored([oldItem], [{ id: oldItem.id, components: req.body.components }]);
         if (Array.isArray(req.body.components)) poDroppedL = poFieldsKeepStored([oldItem], [{ id: oldItem.id, components: req.body.components }]); // Round 1325 round 3 (money)
+        // Money: an awarded part keeps its award. Before the refusals below, which judge the values the line will store.
+        if (Array.isArray(req.body.components)) lineAwardKeepStored(oldItem, req.body.components);
         if (Array.isArray(req.body.components)) newPartsServerFields([oldItem], [{ id: oldItem.id, components: req.body.components }], { out: rcvOutL }); // Round 1326 (ERP-PART-RECEIVED-CLIENT (1))
         if (Array.isArray(req.body.components)) {
             const refusal = partChangeRefusal(order, oldItem.components, req.body.components);
@@ -11088,8 +11090,6 @@ app.put('/api/v1/orders/:id/items/:itemId', (req, res) => {
       if (mhRequestRefused(db, order, nextItems)) return res.status(400).json(mhRefusalBody());
       // ERP-OWNSTOCK-RAISE-RESERVE: a raised used-up own-stock part is taken from stock again and reserves the extra units
       { const osRs = ownStockRaises(order, [nextItems[itemIdx]]); const osR = ownStockRaiseRefusal(db, order, osRs); if (osR) return res.status(400).json(osR); applyOwnStockRaises(osRs); } }
-    // Money: an awarded part keeps its award. After every refusal above (they judge the values as sent), before the merge.
-    if (Array.isArray(req.body.components)) lineAwardKeepStored(oldItem, req.body.components);
     const compKeepSnap = jsonCopy(order); // ERP-COMPKEEP: the order before this request
     order.items[itemIdx] = { ...oldItem, ...req.body };
     // Same rule as in processedOrderInternal, which cannot see the stored line here (this route passes the changed record as the old one).
