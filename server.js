@@ -5682,6 +5682,68 @@ function dropLeftEntryEchoes(snapshot, order, db, user) {
     if (!Array.isArray(order.logs)) order.logs = [];
     dropped.forEach(c => order.logs.push(createAuditLog(`Part "${c.description || c.id}" (allocated in transit from a stock order, supplier PO ${c.poNumber || ''}) left this order earlier and its units and money moved with it; the copy sent with this save was not stored again.`, order.status, user || 'System')));
 }
+// The stored line of each sent line of an order (used to tell whether a line's production type really changes). Line ids can be
+// missing or repeated in older or hand-made data: such lines are matched one to one, the most alike pairs first.
+const isLineObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+const lineText = (v) => (Number.isFinite(v) || typeof v === 'string' ? String(v).trim() : '');
+
+const describeLine = (line, pos) => {
+  const parts = Array.isArray(line.components) ? line.components.filter(isLineObject) : [];
+  return {
+    line,
+    pos,
+    orderNumber: lineText(line.orderNumber),
+    description: lineText(line.description),
+    parts: parts.map((p) => ({ id: lineText(p.id), description: lineText(p.description) })),
+  };
+};
+
+// How alike a sent and a stored line are, most telling first.
+const lineCloseness = (sent, stored) => [
+  sent.line === stored.line,
+  sent.orderNumber !== '' && sent.orderNumber === stored.orderNumber,
+  sent.parts.filter((p) => stored.parts.some((s) => (p.id || s.id ? p.id === s.id : p.description !== '' && p.description === s.description))).length,
+  sent.description !== '' && sent.description === stored.description,
+  sent.pos === stored.pos,
+].map(Number);
+
+const closerPairFirst = (a, b) => {
+  const i = a.score.findIndex((v, k) => v !== b.score[k]);
+  return i < 0 ? 0 : b.score[i] - a.score[i];
+};
+
+// The stored line of each sent line, by position in `items`.
+const findStoredLines = (items, storedItems) => {
+  const sent = [];
+  items.forEach((line, pos) => { if (isLineObject(line)) sent.push(describeLine(line, pos)); });
+  const stored = [];
+  if (Array.isArray(storedItems)) storedItems.forEach((line, pos) => { if (isLineObject(line)) stored.push(describeLine(line, pos)); });
+
+  // Stored lines per id; all lines without one share the key ''.
+  const keyOf = ({ line }) => line.id || '';
+  const groups = new Map();
+  for (const s of stored) {
+    if (!groups.has(keyOf(s))) groups.set(keyOf(s), []);
+    groups.get(keyOf(s)).push(s);
+  }
+
+  const found = [];
+  const pairs = [];
+  for (const line of sent) {
+    const key = keyOf(line);
+    const candidates = groups.get(key) || [];
+    if (key !== '' && candidates.length < 2) found[line.pos] = candidates[0]?.line;
+    else for (const s of candidates) pairs.push({ sent: line, stored: s, score: lineCloseness(line, s) });
+  }
+  const taken = new Set();
+  for (const pair of pairs.sort(closerPairFirst)) {
+    if (found[pair.sent.pos] || taken.has(pair.stored)) continue;
+    found[pair.sent.pos] = pair.stored.line;
+    taken.add(pair.stored);
+  }
+  return found;
+};
+
 const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipStatusEval = false, keepSnapshot = null) => {
     // ERP-COMPKEEP: the order as it was before this request (a separate copy); callers that pass the same object as
     // oldOrder give that copy as keepSnapshot instead.
@@ -5754,8 +5816,9 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
     const restoreNoStatus = planKeepNoStatus(compKeepBase?.items, order.items);
     // A line that becomes OUTSOURCING gives up the supplier of its parts that are not bought yet (never a supplier payable); a stored part that
     // owes its supplier is bought, also with no status (t159). Before the pass below, which gives ids to the parts line by line.
+    const storedLines = oldOrder ? findStoredLines(order.items, oldOrder.items) : [];
     if (oldOrder) order.items.forEach((item, idx) => {
-        const droppedSup = item && item.id ? dropSupplierOnOutsourcing((oldOrder.items || []).find(i => i && i.id === item.id), item, oldOrder, order) : 0;
+        const droppedSup = dropSupplierOnOutsourcing(storedLines[idx], item, oldOrder, order);
         if (droppedSup) order.logs.push(createAuditLog(`[AUTO] Item ${idx + 1} is OUTSOURCING: supplier removed from ${droppedSup} part(s) not bought yet.`, order.status, user));
     });
     order.items.forEach((item, idx) => {
