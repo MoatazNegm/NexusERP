@@ -8021,8 +8021,11 @@ function deliveredUnitsBackReceived(t, holder, e, opts, user) {
     const hid = holder && holder.id !== undefined ? holder.id : null;
     const recs = Array.isArray(comp[DELIVERED_BACK_F]) ? comp[DELIVERED_BACK_F] : [];
     if (recs.some(r => r && String(r.entryId) === String(e.id) && r.orderId === hid)) return 0;
-    const delivered = Math.min(Math.max(0, Number(e.quantity) || 0), entryDeliveredQty(e));
-    let back = delivered - allocUsedNum(e); // v1.0001345 round 2 (O2): used units never come back (round 1: all delivered units on a hard delete)
+    // t129: units released unused were delivered too: judge delivery on everything the entry holds (on a copy)
+    const held = poReleasedQty(e) > 0 ? unitsHeld(e) : NaN;
+    const all = Number.isFinite(held) ? { ...e, quantity: held } : e;
+    const delivered = Math.min(Math.max(0, Number(all.quantity) || 0), entryDeliveredQty(all));
+    let back = delivered - allocUsedNum(all); // v1.0001345 round 2 (O2): used units never come back (round 1: all delivered units on a hard delete)
     back = Math.max(0, Math.min(delivered, Number(back.toFixed(3))));
     if (!(back > 0)) return 0;
     comp.receivedQty = Number(((Number(comp.receivedQty) || 0) + back).toFixed(3));
