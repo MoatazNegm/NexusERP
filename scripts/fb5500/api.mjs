@@ -185,5 +185,5 @@ if (SEC === 'J') {
   const FOUR = ['MANUFACTURING', 'MANUFACTURING_COMPLETED', 'INVOICED', 'ISSUE_INVOICE'], all = async (ok, p) => { for (const [i, s] of FOUR.entries()) await R.noFin(ok, p + i, s); };
   await check('FB5597', 'these four statuses, review open, nothing left to buy: refused (400)', ok => all(ok, 'n'));
   await check('FB5598', 'these four statuses, review finished, a part to buy is NEW: refused (400)', ok => all(ok, 'e'));
-  await check('FB5599', 'these four statuses, review open, only an outsourcing line has a NEW part: refused (400)', ok => all(ok, 'o'));
+  await check('FB5599', 'these four statuses, review open, only an outsourcing line has a NEW part that needs an offer: finished once to WAITING_FACTORY, the part is PENDING_OFFER', async ok => { for (const [i, s] of FOUR.entries()) { const k = 'o' + i; await R.fin(ok, k, s, 'WAITING_FACTORY'); ok(R.part(k, 1).status === 'PENDING_OFFER', k + ' part ' + R.part(k, 1).status); await R.noFin(ok, k, 'WAITING_FACTORY'); } });
 }

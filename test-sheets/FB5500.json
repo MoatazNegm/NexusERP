@@ -470,8 +470,8 @@
   },
   {
     "step_number": "68",
-    "description": "[FB5599 section J: these four statuses, review open, only an outsourcing line has a NEW part: refused (400)]  The same on oo0 to oo3 (a factory line from stock and an outsourcing line with a NEW part).",
-    "success_symptom": "Each 400 with an English and an Arabic text; every stored order is byte for byte as before.",
+    "description": "[FB5599 section J: these four statuses, review open, only an outsourcing line has a NEW part that needs an offer: finished once to WAITING_FACTORY, the part is PENDING_OFFER]  finalize-study as pln1 on oo0 to oo3 (MANUFACTURING, MANUFACTURING_COMPLETED, INVOICED, ISSUE_INVOICE; a factory line from stock and an outsourcing line with a NEW part that needs an offer), then again as pln1 and adm1.",
+    "success_symptom": "Each: 200; technicalReviewFinishedAt is stored and the order log has one new line \"Technical study finalized and pushed to Procurement\". WAITING_FACTORY, the part is PENDING_OFFER; then 400 with an English and an Arabic text; every stored order is byte for byte as before.",
     "points": 1,
     "record": "status"
   }

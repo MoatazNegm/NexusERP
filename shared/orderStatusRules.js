@@ -86,12 +86,12 @@ const ENDED_WORDS = 'Technical study finalized and pushed to Procurement';
 
 // Old or imported data: anything may stand where a list or an entry is expected.
 const isRecord = (x) => x !== null && typeof x === 'object' && !Array.isArray(x);
-const records = (x) => Array.isArray(x) ? x.filter(isRecord) : [];
+export const records = (x) => Array.isArray(x) ? x.filter(isRecord) : [];
 // A time as a number; NaN when it is not a readable time.
 const timeOf = (v) => typeof v === 'string' ? Date.parse(v) : NaN;
 
 // Is the check of the order open: never ended, or the order was back in a check status after the end?
-const checkOpen = (order) => {
+export const checkOpen = (order) => {
     if (!isRecord(order)) return false;
     const logs = records(order.logs);
     const lastEnded = logs.findLastIndex(e => e.message === ENDED_WORDS);
@@ -145,9 +145,15 @@ export const leftReviewBeforeBlock = (order) => {
     return lastCheck >= 0 && !isSheetEntry(later[0]) && !isReleaseEntry(later[0]);
 };
 
+// A part that must be bought and has had no step yet.
+const newBuyPart = (p) => p.source === 'PROCUREMENT' && p.status === 'NEW';
+// On an outsourced line such a part waits only when an offer is asked for: the switch is there and off.
+export const waitingOutsourcedParts = (order) => records(order?.items).filter(l => l.productionType === 'OUTSOURCING')
+    .flatMap(l => records(l.components)).filter(p => newBuyPart(p) && p.noRfpNeeded !== undefined && !p.noRfpNeeded);
+
 // Does a part of the order still wait for the end of the check, so that the buyers do not see it yet?
-const partWaits = (order) => records(order.items).some(l => l.productionType !== 'OUTSOURCING' &&
-    records(l.components).some(p => p.source === 'PROCUREMENT' && p.status === 'NEW'));
+const partWaits = (order) => waitingOutsourcedParts(order).length > 0 ||
+    records(order.items).some(l => l.productionType !== 'OUTSOURCING' && records(l.components).some(newBuyPart));
 
 // From these statuses a review can be ended only when it is open and a part still waits. Without that end the part stays NEW, which
 // Procurement does not list. The order can get here from the hub or the factory with its review open (margin block released).
