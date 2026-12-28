@@ -3266,3 +3266,12 @@ User request 2026-12-17: the inventory / stock keeper enters the parts he alread
 - **Order screen (`components/OrderManagement.tsx`):** the refusal of an old copy shows the English text, then the Arabic one, whatever language is saved in the browser. The screen no longer uses `useLanguage`.
 - **Not changed:** a request without a body on an order that exists (or a line that exists) still answers 500, as before release 1362; nothing is stored.
 - **Sheet FB5600** has 6 new steps (33 in 7 sections): F (FB5650-FB5653) requests without a body, U (FB5660-FB5661) the message on the order screen in Chromium. Section U needs a built `dist/`.
+
+## Units taken from a stock order, parts without an id (task t170; APP_VERSION left to the release)
+
+- **Fault:** `allocPartClientRefusal` limits a raise of a part taken from a stock order to the free units of its stock part, but skips a part without an id and an id that is sent more than once. 4 -> 900 answered 200 and the stock part stood at 0 free / 900 taken. Received stock sent without its link lost the link: its units were reserved and free at once.
+- **Fix:** `shared/stockTaken.js` `settleStockTaken(storedLines, sentLines, freeOf)`, called by `stockTakenRefusal` in `server.js` in the order save, the line edit and update-component, after `putBackLinks`. It gives a part without an id its stock link back, counts all parts of one stock part together (own id, shared id, no id) and refuses more than the free units with 400 in English and Arabic. Free units are rounded to 3 decimals, as the units asked for.
+- **Rules:** a part removed in the same save does not pay for a raise of another one (as for parts with ids). A cancelled order is not judged. A link that names no stock part is not judged.
+- **Dead links (t179):** a link that is given back brings the mark `deadLinkReceived` of its receipt with it, as `putBackLinks` does. Without it a received part that `putBackLinks` leaves alone (set back to AWARDED or NEW, cancelled, or own stock) would hold a dead link that counts as a real one.
+- **Not changed:** a copy of a received part without an id is stored as a plain own-stock part and is not limited; a plain own-stock part can still be raised above the free stock; the status, PO number and source of a part without an id are not guarded here.
+- **Tests:** `test/stock-taken.test.js`, sheet FB12000 (`scripts/fb12000/`).

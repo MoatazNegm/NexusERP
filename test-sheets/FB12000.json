@@ -1,0 +1,44 @@
+[
+  {
+    "step_number": "1",
+    "description": "[FB12000 section A] One taken part, with its own id and without an id, by order save and by line edit, its stock link sent and left out: unchanged, lowered, raised by one, by exactly the free units, by one more, and to 900 (also as text). Order with parts taken from a stock order whose part has 12 units; parts still on order, and received stock with and without a PO number. Private test copy only, made-up data.",
+    "success_symptom": "By the free units and below: accepted (200), and the part keeps its stock link. One more or 900: refused (400) in English and Arabic, nothing changed. The part without an id gets the same answers as the one with an id.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "2",
+    "description": "[FB12001 section B] Two parts taken from one stock part, on one line and on two lines (own ids, no ids, one shared id, one with and one without an id): both raised, one raised and one lowered, one removed. Order with parts taken from a stock order whose part has 12 units; parts still on order, and received stock with and without a PO number. Private test copy only, made-up data.",
+    "success_symptom": "All parts of one stock part count together: more than the free units in all is refused (400), a rise that they cover is accepted. A removed part does not pay for a rise in the same save.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "3",
+    "description": "[FB12002 section C] The parts of an order moved, swapped or renamed in the same save: lines swapped, a part moved to another line, a line removed or renamed, notes or description changed, a new part beside or in the place of the taken one. Order with parts taken from a stock order whose part has 12 units; parts still on order, and received stock with and without a PO number. Private test copy only, made-up data.",
+    "success_symptom": "A rise far above the free units is refused (400) in every form. Unchanged saves and new parts of another kind are accepted, with one exception as before: a part without an id that is still on order and is moved to another line or whose line is renamed, link sent, is refused.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "4",
+    "description": "[FB12003 section D] The action update-component on one of two parts of one stock part (own ids, one shared id, one with and one without an id): lowered, by the free units, one more, 900. Order with parts taken from a stock order whose part has 12 units; parts still on order, and received stock with and without a PO number. Private test copy only, made-up data.",
+    "success_symptom": "Lowered and by the free units: accepted. One more and 900: refused (400), nothing changed.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "5",
+    "description": "[FB12004 section E] 180 random saves with several of these changes at once. Order with parts taken from a stock order whose part has 12 units; parts still on order, and received stock with and without a PO number. Private test copy only, made-up data.",
+    "success_symptom": "After every save the free units and the taken units of the stock part add up to 12, and the reserved units in the inventory equal the taken ones.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "6",
+    "description": "[FB12005 section F] A received part without an id whose stock order is gone (its receipt left the mark deadLinkReceived), sent back without its stock link and without the mark, by order save and by line edit, with and without a stock record, used by production, set back to AWARDED or NEW, and on the shelf. Private test copy only, made-up data.",
+    "success_symptom": "Accepted (200), and the part holds its stock link and the mark, both as stored. A link without the mark would count as a real one and change what is owed.",
+    "points": "1",
+    "record": "status"
+  }
+]

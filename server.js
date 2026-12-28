@@ -166,6 +166,7 @@ import { owedPartsRefusal } from './shared/owedKeep.js';
 import { isUsedUp, markUsedUp } from './shared/usedUp.js'; // t165
 import { markOffRefusal } from './shared/markOffKeep.js'; // t152
 import { putBackLinks as stockLinksPutBack, linkKeepers as stockLinkKeepers } from './shared/stockLinks.js';
+import { settleStockTaken } from './shared/stockTaken.js'; // t170
 import { keptRaiseRefusal } from './shared/raiseKeep.js';
 import { planStockReturn } from './shared/stockReturn.js';
 // t137 (money): the units a removed allocated entry gives back to its stock part. On a cancelled order (judged on `order`, the
@@ -7999,6 +8000,30 @@ function liveOwedStockPartOf(orders, e, capIdx) {
     const ix = capIdx || apOwnRowIndexAP(orders || []);
     return NOT_OWED_PO_ST.includes(String(partStatusAP(ix, t.so, t.comp) || '').toUpperCase()) ? null : t;
 }
+// t170 (money, stored stock): parts without an id (or that share one) take no more units than their stock part has free, as allocPartClientRefusal
+// decides for a part with its own id; all parts of one stock part are counted together. A part without an id gets its stock link back first.
+function stockTakenRefusal(db, order, nextItems) {
+    if (!order || order.status === OrderStatus.REJECTED || order.status === 'REJECTED' || !Array.isArray(nextItems)) return null;
+    const orders = db.orders || [];
+    const freeOf = (c) => {
+        if (!isRealStockAllocation(order, c, orders)) return null;
+        const so = orders.find(o => o && o.id === c.allocatedFromStockOrderId);
+        const own = stockIdCopies(so, c.allocatedFromStockCompId)[0];
+        if (!own || so.status === OrderStatus.REJECTED || so.status === 'REJECTED') return 0;
+        const dup = stockDupFree(so, own.comp.id, orders);
+        // 3 decimals, as the units asked for are rounded: 0.3 - 0.1 free covers 0.2 asked
+        return Number((dup ? dup.free : Math.max(0, Number(own.comp.quantity) || 0)).toFixed(3));
+    };
+    const over = settleStockTaken(order.items, nextItems, freeOf);
+    if (!over.length) return null;
+    const num = order.internalOrderNumber || order.customerReferenceNumber || order.id;
+    const row = ({ piece, asked, free }) => ({ what: String(piece.description || piece.componentNumber || 'part'), ref: String(piece.allocatedFromStockOrderRef || piece.allocatedFromStockOrderId), asked, free });
+    const rows = over.slice(0, 3).map(row);
+    return {
+        error: `Refused: in order ${num} ${rows.map(r => `stock order ${r.ref} holds only ${r.free} more of ${r.what}, the change asks for ${r.asked} more`).join('; ')}. A stock-allocation part may be raised only by what its stock part still holds. Lower the quantity, or remove the part and Allocate stock again. Nothing was changed.`,
+        errorAr: `مرفوض: في الطلب ${num} ${rows.map(r => `أمر المخزون ${r.ref} لم يبق به إلا ${r.free} والتعديل يطلب ${r.asked} إضافية`).join('؛ ')}. لا تُزاد كمية مكوّن التخصيص من المخزون إلا بقدر ما بقي في مكوّن المخزون. خفّض الكمية، أو احذف المكوّن ثم خصّص من المخزون مرة أخرى. لم يتم تغيير أي شيء.`
+    };
+}
 // v1.0001343 round 2 (C2 / O1, money): the stock part an entry came from when its stock order no longer reconciles it: a cancelled stock
 // order (part on its lines or in keptSupplierPos) or a reopened one that moved the delivered part to keptSupplierPos. Such a part keeps
 // the allocatedQty it had at the cancel, so every unit an in-transit entry of a not-cancelled order counted then and no longer counts
@@ -9241,6 +9266,7 @@ const updateInCollection = (col) => (req, res) => {
         // Last of the field rules, so the refusals above judge the values as sent: a plain save writes no buying fields.
         if (Array.isArray(req.body.items)) (mhOrderHeldForMargin(db, oldItem) ? pfKeepBuyingWithoutCostLoss : buyingFieldsKeepStored)(oldItem.items, req.body.items); // t125
         if (Array.isArray(req.body.items)) stockLinksPutBack(oldItem.items, req.body.items, db.orders); // t155 (money): before the rules that read the link
+        { const stS = stockTakenRefusal(db, oldItem, req.body.items); if (stS) return res.status(400).json(stS); } // t170
         if (col === 'orders' && req.body.items !== undefined) { const dsS = sourceGoneRefusal(oldItem, req.body.items, entrySourceOf(db, oldItem)); if (dsS) return res.status(400).json(dsS); }
         // t124: a plain save during review may not turn a supplier-less outsourcing part into money owed
         if (Array.isArray(req.body.items)) keepSupplierlessMarks(oldItem, (oldItem.items || []).flatMap(it => (it && it.components) || []), req.body.items.flatMap(it => (it && it.components) || []));
@@ -11085,6 +11111,7 @@ app.put('/api/v1/orders/:id/items/:itemId', (req, res) => {
       const alL = allocPartClientRefusal(order, nextItems, db.orders || []); if (alL) return res.status(400).json(alL); // v1.0001320 (ERP-ALLOC-RAISE-DRAIN, ERP-ALLOC-PART-REAWARD)
       const miL = tradingMirrorPoRefusal(order, nextItems, db.orders || []); if (miL) return res.status(400).json(miL); // v1.0001320 round 2 (ERP-UPDATECOMP-COSTQTY (a))
       if (Array.isArray(req.body.components)) stockLinksPutBack([oldItem], [{ id: oldItem.id, components: req.body.components }], db.orders); // t155 (money): before the rules that read the link
+      { const stL = stockTakenRefusal(db, order, nextItems); if (stL) return res.status(400).json(stL); } // t170
       { const dsL = sourceGoneRefusal(order, nextItems, entrySourceOf(db, order)); if (dsL) return res.status(400).json(dsL); }
       { const owL = owedPartsRefusal(order, nextItems, db.orders) || keptRaiseRefusal(order, nextItems, db.orders); if (owL) return res.status(400).json(owL); }
       if (mhRequestRefused(db, order, nextItems)) return res.status(400).json(mhRefusalBody());
@@ -15758,6 +15785,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     const ubU = usedLowerRefusal(order, ucItems); if (ubU) return res.status(400).json(ubU); // v1.0001335 (ERP-P1-LINE-LOWER-STOCK): not below the used units
                     // v1.0001320 (ERP-ALLOC-RAISE-DRAIN, ERP-ALLOC-PART-REAWARD): a stock-allocation part keeps status / PO / source; a raise only by what the stock part holds
                     const alU = allocPartClientRefusal(order, ucItems, db.orders || []); if (alU) return res.status(400).json(alU);
+                    { const stU = stockTakenRefusal(db, order, ucItems); if (stU) return res.status(400).json(stU); } // t170
                     { const dsU = sourceGoneRefusal(order, ucItems, entrySourceOf(db, order)); if (dsU) return res.status(400).json(dsU); }
                     { const owU = owedPartsRefusal(order, ucItems, db.orders) || keptRaiseRefusal(order, ucItems, db.orders); if (owU) return res.status(400).json(owU); }
                     // ERP-OWNSTOCK-RAISE-RESERVE: a raised used-up own-stock part is taken from stock again and reserves the extra units
