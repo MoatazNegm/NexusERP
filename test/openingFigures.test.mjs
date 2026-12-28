@@ -1,7 +1,9 @@
 // Scenarios for utils/openingFigures.ts, made-up data only. Run: node test/openingFigures.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { supplierChoices, shownStock, openingTotals, onHandAfter } from '../utils/openingFigures.ts';
+import './register-ts.mjs';
+
+const { supplierChoices, shownStock, openingTotals, onHandAfter } = await import('../utils/openingFigures.ts');
 
 test('a supplier without an id is left out; one without a name shows its id', () => {
   assert.deepEqual(supplierChoices([{ id: 's1', name: 'Alpha', extra: 1 }, { name: 'No id' }, { id: '', name: 'Empty' }, null, { id: 's2' }]),

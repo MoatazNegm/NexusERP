@@ -1,9 +1,11 @@
-// Run: node test/lotView.test.mjs (node 24). Made-up data only.
+// Run: node test/lotView.test.mjs (Node 20 or newer). Made-up data only.
 import assert from 'node:assert/strict';
-import {
+import './register-ts.mjs';
+
+const {
   NO_SUPPLIER, lotsOf, lotsForView, viewForSupplier, matchesSearch, orderItemLots, supplierStock, partLots, partShare, partReceived, partConsumed, partInView, lineBelongsTo, intakeView,
   showOpeningFallback, openingLineFor, isolate, SHOWN_LABELS, numberForms, qtyForms, amountForms, matchesShown,
-} from '../utils/lotView.ts';
+} = await import('../utils/lotView.ts');
 
 let count = 0;
 const scenario = (name, fn) => { fn(); count++; console.log('ok - ' + name); };
