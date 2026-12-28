@@ -124,7 +124,7 @@ import { newPartRefusal } from './shared/newPartOwed.js';
 import { capitaliseType, dropSupplierOnOutsourcing, linesWithId } from './shared/outsourceSupplier.js';
 import { planKeepNoStatus } from './shared/keepNoStatus.js';
 import { offerSupplierDrop } from './shared/offerSupplier.js';
-import { buyingFieldsKeepStored, lineAwardKeepStored, ORDER_CANCEL_ROLES, ROLLBACK_TO_LOGGED_DENIED, rollbackToLoggedStateRefusal, rollbackToLoggedPoRefusal, isDeliveredNoStatusPart, poPartsDropRefusal, dupPartLinkRefusal, poPartTermsRefusal, allocPartClientRefusal, isRealStockAllocation, allocPartActionRefusal, rfpAwardStateRefusal, issuedPoPartsOf, consumedPoPartsOf, consumedPoQtyHeld, idlessIssuedPoPairs, exemptFlagsKeepStored, EXEMPT_FLAG_FIELDS, poFieldsKeepStored, newPartsServerFields, newLinesServerCounts, droppedLineCountsLogText, LINE_PROGRESS_COUNTS, addedPartServerFields, receiptFieldsRefusal, receiveComponentRefusal, stockPartsStatusRefusal, stockPartPoStatusRefusal, lineReceiptRefusal, droppedFieldsLogText, reallyDroppedCount, PO_OWNED_FIELDS, stockCopyHoldsPo, stockDupFree, stockDupText, stockDupPartRefusal, stockPartBaseOf, stockIdCopies, primaryStockCopy, dupLineIdRefusal, pairLinesAndParts, ownStockDupPartRefusal, canonStatus } from './shared/orderPermissions.js';
+import { buyingFieldsKeepStored, lineAwardKeepStored, ORDER_CANCEL_ROLES, ROLLBACK_TO_LOGGED_DENIED, rollbackToLoggedStateRefusal, rollbackToLoggedPoRefusal, isDeliveredNoStatusPart, poPartsDropRefusal, dupPartLinkRefusal, poPartTermsRefusal, allocPartClientRefusal, isRealStockAllocation, allocPartActionRefusal, rfpAwardStateRefusal, issuedPoPartsOf, consumedPoPartsOf, consumedPoQtyHeld, idlessIssuedPoPairs, exemptFlagsKeepStored, EXEMPT_FLAG_FIELDS, dropOwnedPartFields, poFieldsKeepStored, newPartsServerFields, newLinesServerCounts, droppedLineCountsLogText, LINE_PROGRESS_COUNTS, addedPartServerFields, receiptFieldsRefusal, receiveComponentRefusal, stockPartsStatusRefusal, stockPartPoStatusRefusal, lineReceiptRefusal, droppedFieldsLogText, reallyDroppedCount, PO_OWNED_FIELDS, stockCopyHoldsPo, stockDupFree, stockDupText, stockDupPartRefusal, stockPartBaseOf, stockIdCopies, primaryStockCopy, dupLineIdRefusal, pairLinesAndParts, ownStockDupPartRefusal, canonStatus } from './shared/orderPermissions.js';
 import { receiptKeepStored, isReceivedPart, isForStockBySpelling, RECEIPT_FIELDS } from './shared/receiptKeep.js';
 import { recordRevMiddleware, staleRefusal } from './shared/orderRev.js'; // a save from an old copy of an order is refused
 import { mergeBackgroundChanges } from './shared/backgroundMerge.js';
@@ -11062,7 +11062,7 @@ app.put('/api/v1/orders/:id/items/:itemId', (req, res) => {
             if ((held && partFigureRefusal(was, sent, { keepPriced: true }))
                 || replacesPriced(was, sent, was, sent, pfNoCostTest(held))) return res.status(400).json(lostCostRefusal());
         }
-        EXEMPT_FLAG_FIELDS.forEach(f => { delete req.body[f]; });
+        dropOwnedPartFields(req.body);
         // v1.0001335 (ERP-P1-LINE-LOWER-STOCK): manufacturedQty / consumedQty are server-owned (the line and its stored parts keep theirs)
         if (Array.isArray(req.body.components)) receiptKeepStored([oldItem], [{ id: oldItem.id, components: req.body.components }], order.items); // t168 (money): a received part keeps its store mark and stock link
         { const lineB = { ...req.body, id: oldItem.id }; madeUsedKeepStored([oldItem], [lineB]); LINE_PROGRESS_COUNTS.forEach(f => { if (Object.prototype.hasOwnProperty.call(lineB, f)) req.body[f] = lineB[f]; else delete req.body[f]; }); } // v1.0001337 (ERP-1337-C5): all line progress counts
@@ -15510,7 +15510,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
 
                 if (acItem.productionType === 'OUTSOURCING') throw new Error("Rejected: an outsourcing line has no components; fill in its outsourcing request instead.");
                 // Round 1324 (ERP-IDLESS-PO-PART): a new part gets no client exemption field (allocatedQty, isExtension, forStock, ...)
-                if (payload.component && typeof payload.component === 'object') EXEMPT_FLAG_FIELDS.forEach(f => { delete payload.component[f]; });
+                if (payload.component && typeof payload.component === 'object') dropOwnedPartFields(payload.component);
                 // Round 1325 round 3 (validator 2 must-fix, money): nor a client PO number / PO group (only the server's PO flows set them)
                 if (payload.component && typeof payload.component === 'object') PO_OWNED_FIELDS.forEach(f => { delete payload.component[f]; });
                 // Round 1329 (ERP-1326-NICE N2): nor a client receivedQty / receipt status / consumedQty / receivedValueNet (as the order save)
@@ -15707,7 +15707,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 // t168 (money): a received part keeps its store mark and stock link; dropped before the rules below, which judge the sent values
                 if (payload.updates && typeof payload.updates === 'object' && isReceivedPart(ucComp)) RECEIPT_FIELDS.forEach(f => { delete payload.updates[f]; });
                 // Round 1324 (ERP-IDLESS-PO-PART): the exemption fields are server-owned; an update keeps the part's stored values
-                if (payload.updates && typeof payload.updates === 'object') EXEMPT_FLAG_FIELDS.forEach(f => { delete payload.updates[f]; });
+                if (payload.updates && typeof payload.updates === 'object') dropOwnedPartFields(payload.updates, ucComp);
                 // Round 1325 round 3 (validator 2 must-fix, money): a stored part without a PO number gets none (nor a PO group) from the client;
                 // on a part holding a PO the sent value stays, so the refusals below still refuse a cleared or changed PO number
                 if (payload.updates && typeof payload.updates === 'object' && !stockCopyHoldsPo(ucComp)) PO_OWNED_FIELDS.forEach(f => { delete payload.updates[f]; });
