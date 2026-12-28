@@ -4374,10 +4374,13 @@ const reconcileStockAllocations = (db, targetPath = null, onlyStockIds = null) =
     });
     db.orders.forEach(order => {
         const isStock = isStockOrder(order);
-        if (!isStock || order.status === OrderStatus.REJECTED || order.status === 'REJECTED') return;
+        if (order.status === OrderStatus.REJECTED || order.status === 'REJECTED') return;
         if (onlyStockIds && !onlyStockIds.has(order.id)) return;
+        // Other kinds report a change only if the order differs afterwards: two parts may take turns writing one line.
+        const changedBefore = changed;
+        const before = isStock ? null : JSON.stringify(order);
 
-        if (order.loggingComplianceViolation) {
+        if (isStock && order.loggingComplianceViolation) {
             order.loggingComplianceViolation = false;
             changed = true;
         }
@@ -4385,11 +4388,14 @@ const reconcileStockAllocations = (db, targetPath = null, onlyStockIds = null) =
         const allocList = allocationsByStockOrder.get(order.id) || [];
         const partIds = stockPartIdsOf(order); // ERP-ALLOC-PART
 
-        (order.items || []).forEach(item => {
+        const reconcileLines = () => (order.items || []).forEach(item => {
             // ERP-ALLOC-PART F2: a line with two or more parts (where an older version copied one part's figures onto another)
             const multiPart = (Array.isArray(item.components) ? item.components.filter(compIsObj).length : 0) > 1;
             // ERP-ALLOC-PART: which parts of this line an allocation names (objects only; an odd entry is matched in the loop as before)
             const heldBy = partListOf(item).map(c => compIsObj(c) ? allocList.filter(a => allocNamesPart(a, item, c, partIds)) : null);
+            // Read before any figure changes: does a part of this line show by itself that units went out?
+            const partShowsOut = partListOf(item).some((c, i) => compIsObj(c) &&
+                ((Number(c.allocatedQty) || 0) > 0 || heldBy[i].some(a => a.quantity > 0)));
             partListOf(item).forEach((comp, ci) => {
                 // ERP-NULL-PART (O1): a null or plain-value part (number, text, true/false) has no figures to reconcile and
                 // cannot be written to; it is left as stored (an object or list part is handled as before)
@@ -4401,9 +4407,16 @@ const reconcileStockAllocations = (db, targetPath = null, onlyStockIds = null) =
                 const heldByOther = heldBy.some((m, j) => j !== ci && Array.isArray(m) && m.some(a => a.compId && partIds.has(a.compId)));
 
                 const totalAllocated = matchingAllocs.reduce((sum, a) => sum + (Number(a.quantity) || 0), 0);
+                // Other kinds: leave alone an entry that only takes units, and a part whose sibling is the one that gave them.
+                if (!isStock && !(totalAllocated > 0) && !((Number(comp.allocatedQty) || 0) > 0) &&
+                    (comp.allocatedFromStockOrderId || partShowsOut)) return;
 
                 // ERP-ALLOC-LINE (a): the line follows only when it mirrors the part (stockLineFollows, tested before anything changes)
                 const lineFollows = stockLineFollows(item, comp);
+                // Other kinds, the part's own base: a cancel (keepUsedAllocUnits) has already taken used units off originalQuantity, and
+                // without one nothing was used, so free plus allocated is the whole. A two-part line's figure is not a part's.
+                const ownBase = isStock ? undefined : (comp.originalQuantity ?? (multiPart ? undefined : item.originalQuantity));
+                const wholeUnits = Math.max(0, Number(((Number(comp.quantity) || 0) + (Number(comp.allocatedQty) || 0)).toFixed(3)));
                 if (totalAllocated > 0) {
                     // ERP-ALLOC-PART F2: on a line with several parts, a part that an allocation names by its own part id has
                     // its base (originalQuantity) as this code uses it; mark it so that dropping that allocation later gives
@@ -4417,7 +4430,7 @@ const reconcileStockAllocations = (db, targetPath = null, onlyStockIds = null) =
                         changed = true;
                     }
                     // Determine base quantity
-                    const baseQty = comp.originalQuantity !== undefined
+                    const baseQty = !isStock ? (ownBase ?? wholeUnits) : comp.originalQuantity !== undefined
                         ? comp.originalQuantity
                         : (item.originalQuantity !== undefined
                             ? item.originalQuantity
@@ -4462,7 +4475,9 @@ const reconcileStockAllocations = (db, targetPath = null, onlyStockIds = null) =
                     // allocation to every part of the line and set this part's originalQuantity from the line or another part).
                     // Its originalQuantity is not trusted: received stock takes its received quantity; anything else keeps its
                     // stored quantity. Nothing is copied from the line or from another part; the line keeps its figures.
-                    const baseQty = stockPartReceivedBase(comp) !== null ? stockPartReceivedBase(comp) : Math.max(0, Number(comp.quantity) || 0);
+                    const received = stockPartReceivedBase(comp);
+                    const baseQty = !isStock ? (ownBase ?? received ?? wholeUnits)
+                        : (received !== null ? received : Math.max(0, Number(comp.quantity) || 0));
                     comp.originalQuantity = baseQty;
                     comp.allocatedQty = 0;
                     comp.quantity = baseQty;
@@ -4474,7 +4489,8 @@ const reconcileStockAllocations = (db, targetPath = null, onlyStockIds = null) =
                     // All allocations removed
                     // ERP-ALLOC-PART: a part that never held an allocation is not set from the line or from another part's figures
                     const lineOwn = lineFollows && (!heldByOther || comp.originalQuantity !== undefined);
-                    const baseQty = comp.originalQuantity !== undefined ? comp.originalQuantity : ((item.originalQuantity !== undefined && !heldByOther) ? item.originalQuantity : (comp.quantity || 0));
+                    const baseQty = !isStock ? (ownBase ?? wholeUnits)
+                        : (comp.originalQuantity !== undefined ? comp.originalQuantity : ((item.originalQuantity !== undefined && !heldByOther) ? item.originalQuantity : (comp.quantity || 0)));
                     comp.allocatedQty = 0;
                     if (!heldByOther || lineOwn) item.allocatedQty = 0;
                     comp.quantity = baseQty;
@@ -4485,6 +4501,15 @@ const reconcileStockAllocations = (db, targetPath = null, onlyStockIds = null) =
                 }
             });
         });
+        reconcileLines();
+        if (isStock) return;
+        // A part released after a held sibling can leave the shared line showing its own figures, which the next pass
+        // puts right. Pass until the order settles, so a second run finds nothing to do; the cap only rules out a loop.
+        for (let left = 5, last = before; left > 0 && JSON.stringify(order) !== last; left--) {
+            last = JSON.stringify(order);
+            reconcileLines();
+        }
+        changed = changedBefore || JSON.stringify(order) !== before;
     });
 
     if (changed && targetPath) {
