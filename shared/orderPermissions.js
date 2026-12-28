@@ -358,12 +358,12 @@ const pairSentToStored = (storedItems, newItems, skip) => {
     // the pair whose two lines are paired, and only then the place. Two such entries are two stored parts, whatever they hold.
     const isCopy = (s, x) => Object.keys(s).length === Object.keys(x).length && Object.keys(s).every(f => own(x, f) && sameJ(s[f], x[f]));
     const near = (se, xe) => se.line ? (isCopy(se.x, xe.x) ? 4 : 0) + (lineOf.get(xe.line) === se.line ? 2 : 0) : 0;
-    const pickAll = (sList, candsOf, used, onPair) => {
+    const pickAll = (sList, candsOf, used, onPair, rank = () => 0) => {
         const all = [];
         sList.forEach((se, so) => candsOf(se.x).forEach((xe) => {
-            if (!used.has(xe.x)) all.push({ s: se.x, slot: se.line ? se : se.x, x: xe.x, v: score(se.x, xe.x) * 8 + near(se, xe) + (xe.i === se.i ? 1 : 0), so, xi: xe.i });
+            if (!used.has(xe.x)) all.push({ r: rank(se.x, xe.x), s: se.x, slot: se.line ? se : se.x, x: xe.x, v: score(se.x, xe.x) * 8 + near(se, xe) + (xe.i === se.i ? 1 : 0), so, xi: xe.i });
         }));
-        all.sort((a, b) => (b.v - a.v) || (a.so - b.so) || (a.xi - b.xi));
+        all.sort((a, b) => (b.r - a.r) || (b.v - a.v) || (a.so - b.so) || (a.xi - b.xi));
         const done = new Set();
         all.forEach(p => { if (done.has(p.slot) || used.has(p.x)) return; done.add(p.slot); used.add(p.x); onPair(p.x, p.s); });
     };
@@ -377,8 +377,25 @@ const pairSentToStored = (storedItems, newItems, skip) => {
     });
     const partOf = new Map(), usedSentParts = new Set(), pairedParts = new Set();
     const pair = (x, sp) => { usedSentParts.add(x); pairedParts.add(sp); partOf.set(x, sp); };
+    const allSent = sentLines.flatMap(e => entries(e.x.components));
+    const claimed = new Set(allSent.map(e => partKey(e.x)).filter(Boolean));
+    // A description that is missing, null (as for ids) or '' is the same one.
+    const descOf = (c) => holdsValue(c.description) ? c.description : '';
+    // Above 0, the two are the same awarded part and pair ahead of any other choice.
+    const awardedRank = (sp, x) => {
+        if (canonStatus(sp.status) !== 'AWARDED' || !sameJ(descOf(sp), descOf(x))) return 0;
+        if (canonStatus(x.status) === 'AWARDED') return 2;
+        return !partKey(x) && !holdsValue(x.status) ? 1 : 0;
+    };
     const pairParts = (stored, cands) =>
-        pickAll(stored, (sp) => { const k = partKey(sp); return cands.filter(e => (k ? partKey(e.x) === k : !partKey(e.x))); }, usedSentParts, pair);
+        pickAll(stored, (sp) => {
+            const k = partKey(sp);
+            return cands.filter((e) => {
+                if (!k) return !partKey(e.x);
+                if (partKey(e.x)) return partKey(e.x) === k;
+                return !claimed.has(k) && awardedRank(sp, e.x) > 0;
+            });
+        }, usedSentParts, pair, awardedRank);
     const linesOfKey = (lines, key) => lines.filter(e => lineKey(e.x) === key);
     const partsOfLines = (lines) => lines.flatMap(({ x: line }) => entries(line.components).map(e => ({ ...e, line })));
     const sharedDone = new Set();
@@ -390,9 +407,8 @@ const pairSentToStored = (storedItems, newItems, skip) => {
         sharedDone.add(key);
         pairParts(partsOfLines(twins), partsOfLines(linesOfKey(sentLines, key)));
     });
-    const allSent = sentLines.flatMap(e => entries(e.x.components));
     const leftStored = sItems.flatMap(sl => entries(isObjPart(sl) ? sl.components : null)).filter(({ x: sp }) => partKey(sp) && !pairedParts.has(sp)).map(({ x }) => ({ x, i: -1 }));
-    pickAll(leftStored, (sp) => allSent.filter(e => partKey(e.x) === partKey(sp)), usedSentParts, pair);
+    pickAll(leftStored, (sp) => allSent.filter(e => partKey(e.x) === partKey(sp)), usedSentParts, pair, awardedRank);
     return { sentLines, lineOf, partOf, entries };
 };
 export const exemptFlagsKeepStored = (storedItems, newItems) => {
@@ -491,7 +507,13 @@ export const newPartsServerFields = (storedItems, newItems, opts = {}) => {
     const onCreate = receiptOnly && !(Array.isArray(storedItems) && storedItems.length);
     let n = 0;
     sentLines.forEach(({ x, i: li }) => entries(x.components).forEach(({ x: p, i: ci }) => {
-        if (partOf.get(p)) return;
+        const sp = partOf.get(p);
+        if (sp) {
+            // t180 (money): an awarded part sent without its id is paired to the stored one; no id-based step after this covers it on a
+            // line edit, so the receipt and used figures are the stored ones here.
+            if (!holdsValue(p.id) && holdsValue(sp.id)) ['receivedQty', ...NEW_PART_SERVER_ONLY].forEach(f => { keepStoredField(p, sp, f); });
+            return;
+        }
         // the record keeps only the values really taken away (a kept status / a dropped 0 is not judged later)
         const { lostSt, lostRq, lostOther } = cleanUnpairedPart(p, receiptOnly);
         // on create, a bought status still on the part is removed by cleanNewItems after this call: record it too
@@ -674,8 +696,11 @@ export const newLinesServerCounts = (storedItems, newItems) => {
 };
 // v1.0001337 round 2 (validator 1337, V9-V11, stored stock): the same one-to-one pairing of the sent lines / parts to the stored ones,
 // for madeUsedKeepStored in server.js (the stored progress counts / used units go to the paired sent entry only; a copy gets none).
+const BUYING_SKIP = [...EXEMPT_FLAG_FIELDS, ...PO_OWNED_FIELDS];
 export const pairLinesAndParts = (storedItems, newItems) => {
-    const { lineOf, partOf } = pairSentToStored(storedItems, newItems, [...EXEMPT_FLAG_FIELDS, ...PO_OWNED_FIELDS, ...NEW_LINE_SERVER_COUNTS, 'consumedQty']);
+    const { lineOf } = pairSentToStored(storedItems, newItems, [...BUYING_SKIP, ...NEW_LINE_SERVER_COUNTS, 'consumedQty']);
+    // Parts are paired exactly as buyingFieldsKeepStored pairs them.
+    const { partOf } = pairSentToStored(storedItems, newItems, BUYING_SKIP);
     return { lineOf, partOf };
 };
 // v1.0001337 round 2 (validator 1337, V9-V11, stored stock): one line id per order line. Before: add-line (POST /orders/:id/items) with
@@ -1197,10 +1222,11 @@ const cleanAddedPart = (p) => {
 // Changes newItems in place, never storedItems; returns how many parts lost something that was sent.
 export const buyingFieldsKeepStored = (storedItems, newItems) => {
     if (!Array.isArray(newItems)) return 0;
-    const { sentLines, partOf, entries } = pairSentToStored(storedItems, newItems, [...EXEMPT_FLAG_FIELDS, ...PO_OWNED_FIELDS]);
+    const { sentLines, partOf, entries } = pairSentToStored(storedItems, newItems, BUYING_SKIP);
     let n = 0;
     sentLines.forEach(({ x }) => entries(x.components).forEach(({ x: p }) => {
         const sp = partOf.get(p);
+        if (sp && !holdsValue(p.id) && holdsValue(sp.id)) p.id = sp.id;
         if (sp ? keepPairedPart(p, sp) : cleanAddedPart(p)) n++;
     }));
     return n;
