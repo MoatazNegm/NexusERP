@@ -1,6 +1,8 @@
-// node 24: bundle first (utils.ts has no file endings): npx esbuild test/stockSearch.test.mjs --bundle --platform=node --format=esm --external:html2canvas --outfile=<file>.mjs && node <file>.mjs
+// Run: node test/stockSearch.test.mjs (Node 20 or newer). Made-up data only.
 import assert from 'node:assert/strict';
-import { componentHit, timerWords, timerState, lineView, deliverView } from '../utils/stockSearch.ts';
+import './register-ts.mjs';
+
+const { componentHit, timerWords, timerState, lineView, deliverView } = await import('../utils/stockSearch.ts');
 
 const suppliers = [{ id: 's1', name: 'Alpha' }, { id: 's2', name: 'Delta' }];
 const view = (supplierFilter = '', more = []) => ({ suppliers, supplierFilter, poLinked: false, more });
