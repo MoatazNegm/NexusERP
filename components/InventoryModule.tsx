@@ -11,6 +11,7 @@ import {
   NO_SUPPLIER, lotKey, lotsForView, viewForSupplier, matchesSearch, orderItemLots, partLots, partShare, partReceived, partConsumed, partInView, lineBelongsTo, intakeView,
   showOpeningFallback, isolate, SHOWN_LABELS, qtyForms, amountForms, matchesShown, round3,
 } from '../utils/lotView';
+import { figureRows, withoutEmptyParts } from '../utils/screenRows';
 import { noSupplierText, supplierLabel, namedLots, supplierWords, lotQtyWords, timerState, timerWords, componentHit, lineView, deliverView } from '../utils/stockSearch';
 import { hasOpenSupplierPart } from '../shared/madeCountRules.js';
 
@@ -1079,8 +1080,8 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
       dataService.getOrders(),
       dataService.getSuppliers()
     ]);
-    setItems(invData);
-    setAllOrders(orderData);
+    setItems(figureRows(invData));
+    setAllOrders(withoutEmptyParts(orderData));
     setSuppliers(suppData);
     setLoading(false);
   };

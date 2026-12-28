@@ -309,4 +309,79 @@ scenario('missing or odd part fields never crash', () => {
   }
 });
 
+const shownRows = (rows) => rows.map(r => [r.id, r.quantityInStock, r.quantityReserved]);
+const stockLot = (supplierId, quantity, reserved = 0) => ({ supplierId, supplierName: supplierId ?? '', quantity, reserved });
+
+scenario('negative row without lots is listed under "No supplier recorded" only', () => {
+  const rows = [{ id: 'n', quantityInStock: -3 }];
+  const before = JSON.stringify(rows);
+  assert.deepEqual(shownRows(viewForSupplier(rows, NO_SUPPLIER)), [['n', -3, 0]]);
+  assert.deepEqual(viewForSupplier(rows, 's1'), []);
+  assert.equal(viewForSupplier(rows, ''), rows);
+  assert.equal(JSON.stringify(rows), before);
+});
+
+scenario('negative lot under a named supplier keeps its value and its reserved', () => {
+  const rows = [
+    { id: 'a', quantityInStock: 3, supplierLots: [stockLot('s1', -2), stockLot('s2', 5)] },
+    { id: 'b', quantityInStock: -4, supplierLots: [stockLot('s1', -4, 1)] },
+    { id: 'c', quantityInStock: -0.001, supplierLots: [stockLot('s1', -0.001)] },
+  ];
+  assert.deepEqual(shownRows(viewForSupplier(rows, 's1')), [['a', -2, 0], ['b', -4, 1], ['c', -0.001, 0]]);
+  assert.deepEqual(shownRows(viewForSupplier(rows, 's2')), [['a', 5, 0]]);
+});
+
+scenario('a zero row is still left out', () => {
+  const rows = [
+    { id: 'z', quantityInStock: 0 },
+    { id: 'y', quantityInStock: 0, supplierLots: [stockLot('s1', 0), stockLot(null, 0)] },
+    { id: 'x', quantityInStock: -0.0004 },
+    { id: 'w', quantityInStock: 0, supplierLots: [stockLot('s1', 0, -1)] },
+  ];
+  assert.deepEqual(viewForSupplier(rows, 's1'), []);
+  assert.deepEqual(viewForSupplier(rows, NO_SUPPLIER), []);
+});
+
+scenario('lots that cancel to 0 are left out unless units are reserved', () => {
+  const rows = [
+    { id: 'c', quantityInStock: 0, supplierLots: [stockLot('s1', 3), stockLot('s1', -3)] },
+    { id: 'd', quantityInStock: 0, supplierLots: [stockLot('s1', 0.1), stockLot('s1', 0.2), stockLot('s1', -0.3)] },
+    { id: 'r', quantityInStock: 0, supplierLots: [stockLot('s1', 3, 2), stockLot('s1', -3)] },
+    { id: 'm', quantityInStock: 0, supplierLots: [stockLot('s1', 0, 0.001)] },
+  ];
+  assert.deepEqual(shownRows(viewForSupplier(rows, 's1')), [['r', 0, 2], ['m', 0, 0.001]]);
+});
+
+scenario('the per-filter sums add up to the unfiltered total', () => {
+  const rows = [
+    { id: 'p', quantityInStock: 4, supplierLots: [stockLot('s1', -2), stockLot('s2', 6)] },
+    { id: 'q', quantityInStock: -3 },
+    { id: 'r', quantityInStock: -1.5, supplierLots: [stockLot('s2', -1.5)] },
+    { id: 's', quantityInStock: 7 },
+    { id: 't', quantityInStock: 0, supplierLots: [stockLot('s1', 5), stockLot(null, -5)] },
+  ];
+  const total = (list) => list.reduce((n, r) => n + r.quantityInStock, 0);
+  const sums = ['s1', 's2', NO_SUPPLIER].map(f => total(viewForSupplier(rows, f)));
+  assert.deepEqual(sums, [3, 4.5, -1]);
+  assert.equal(sums.reduce((n, v) => n + v, 0), total(viewForSupplier(rows, '')));
+});
+
+scenario('a record below zero is listed once under "No supplier recorded", also with the empty lot list the server stores', () => {
+  const rows = [
+    { id: 'e', quantityInStock: -3, quantityReserved: 2, supplierLots: [] },
+    { id: 'm', quantityInStock: -3, quantityReserved: 2 },
+    { id: 'z', quantityInStock: 0, supplierLots: [] },
+    { id: 'n', quantityInStock: -4, supplierLots: [stockLot('s1', -4)] },
+    { id: 'o', quantityInStock: -1, supplierLots: [null, stockLot(null, 0)] },
+    { id: 'p', quantityInStock: 5, supplierLots: [stockLot('s1', 5)] },
+  ];
+  const before = JSON.stringify(rows);
+  assert.deepEqual(shownRows(viewForSupplier(rows, NO_SUPPLIER)), [['e', -3, 2], ['m', -3, 2], ['o', -1, 0]]);
+  assert.deepEqual(shownRows(viewForSupplier(rows, 's1')), [['n', -4, 0], ['p', 5, 0]]);
+  assert.deepEqual(viewForSupplier(rows, 's2'), []);
+  const total = (list) => list.reduce((n, r) => n + r.quantityInStock, 0);
+  assert.equal(total(viewForSupplier(rows, NO_SUPPLIER)) + total(viewForSupplier(rows, 's1')), total(rows));
+  assert.equal(JSON.stringify(rows), before);
+});
+
 console.log(count + ' scenarios passed');
