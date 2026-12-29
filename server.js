@@ -3726,6 +3726,7 @@ const getRecipients = (groupIds, db) => {
 // --- LOGGING & ID HELPERS ---
 // t188: kinds whose history is written only by the server, never taken from the caller.
 const OWNED_HISTORY = ['users', 'userGroups', 'settings', 'inventory'];
+const KEPT_HISTORY = ['modules', 'contracts', 'notifications']; // t167: the same, without an entry of their own on an update
 const createAuditLog = (message, status, user) => ({
     timestamp: new Date().toISOString(),
     message,
@@ -9141,6 +9142,7 @@ const updateInCollection = (col) => (req, res) => {
     if (col === 'orders') ['takenSupplierLots', 'supplierLots'].forEach(k => { if (oldItem[k] !== undefined) updated[k] = JSON.parse(JSON.stringify(oldItem[k])); else delete updated[k]; }); // server-owned
     // The history of an order or a stock row is written by the server only: start from a copy of the stored list, never from the body.
     if (col === 'orders' || col === 'inventory') updated.logs = copyHistory(oldItem.logs);
+    if (KEPT_HISTORY.includes(col)) updated.logs = copyHistory(oldItem?.logs); // t167: always set; without a stored history nothing is written, whatever the body holds
     if (col === 'inventory') {
         ['supplierLots', 'supplierId', 'supplierName'].forEach(k => { if (oldItem[k] !== undefined) updated[k] = JSON.parse(JSON.stringify(oldItem[k])); else delete updated[k]; }); // server-owned
         const figure = (r) => Number(r.quantityInStock !== undefined ? r.quantityInStock : r.quantity) || 0;
