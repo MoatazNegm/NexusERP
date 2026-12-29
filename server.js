@@ -122,6 +122,7 @@ import { buyingClosed, boughtStatus, cleanNewPart, cleanNewItems, partChangeRefu
 import { owedWithoutPoRefusal } from './shared/owedWithoutPo.js';
 import { newPartRefusal } from './shared/newPartOwed.js';
 import { capitaliseType, dropSupplierOnOutsourcing, linesWithId } from './shared/outsourceSupplier.js';
+import { itemsRefusal, typeRefusal } from './shared/lineInput.js'; // t143: the lines are a list, a line type is text
 import { planKeepNoStatus } from './shared/keepNoStatus.js';
 import { offerSupplierDrop } from './shared/offerSupplier.js';
 import { buyingFieldsKeepStored, lineAwardKeepStored, ORDER_CANCEL_ROLES, ROLLBACK_TO_LOGGED_DENIED, rollbackToLoggedStateRefusal, rollbackToLoggedPoRefusal, isDeliveredNoStatusPart, poPartsDropRefusal, dupPartLinkRefusal, poPartTermsRefusal, allocPartClientRefusal, isRealStockAllocation, allocPartActionRefusal, rfpAwardStateRefusal, issuedPoPartsOf, consumedPoPartsOf, consumedPoQtyHeld, idlessIssuedPoPairs, exemptFlagsKeepStored, EXEMPT_FLAG_FIELDS, dropOwnedPartFields, poFieldsKeepStored, newPartsServerFields, newLinesServerCounts, droppedLineCountsLogText, LINE_PROGRESS_COUNTS, addedPartServerFields, receiptFieldsRefusal, receiveComponentRefusal, stockPartsStatusRefusal, stockPartPoStatusRefusal, lineReceiptRefusal, droppedFieldsLogText, reallyDroppedCount, PO_OWNED_FIELDS, stockCopyHoldsPo, stockDupFree, stockDupText, stockDupPartRefusal, stockPartBaseOf, stockIdCopies, primaryStockCopy, dupLineIdRefusal, pairLinesAndParts, ownStockDupPartRefusal, canonStatus } from './shared/orderPermissions.js';
@@ -4044,6 +4045,11 @@ function lineQtyRefusalBody(lineNo, sent) {
 // v1.0001319 (ERP-ITEMS-QTY-STORE1): an entry of an order's line list that is not a line (null, text, a number, true/false, a list) is
 // refused 400 in English and Arabic on the order save (it answered 200 and stored the text spread into a line, or 500 for null).
 const LINE_KIND_EN = (v) => (v === null ? 'empty (null)' : Array.isArray(v) ? 'a list' : typeof v === 'string' ? 'text' : typeof v === 'number' ? 'a number' : typeof v === 'boolean' ? 'a true/false value' : 'not a line');
+// t143: the first line whose type is no text (a value sent back as stored stays)
+const lineTypesRefusal = (items, storedOf = () => []) => {
+    for (const [i, it] of (Array.isArray(items) ? items : []).entries()) { const tr = typeRefusal(it, i + 1, storedOf(it)); if (tr) return tr; }
+    return null;
+};
 const oddLineEntryRefusal = (items) => {
     if (!Array.isArray(items)) return null;
     const i = items.findIndex(it => it == null || typeof it !== 'object' || Array.isArray(it));
@@ -8631,6 +8637,7 @@ const addToCollection = (col) => (req, res) => {
     if (col === 'settings') req.body = stripClientCipher(req.body, null).body;
     // R37: relay settings on create: admin only when they differ, replies masked.
     if (col === 'settings') { relayWrapJson(req, res); const rs = relaySaveCheck(req, null, req.body); if (rs.error) return res.status(rs.status).json({ error: rs.error, ...(rs.code ? { code: rs.code } : {}) }); req.body = rs.body; }
+    if (col === 'orders' && req.body?.items) { const ir = itemsRefusal(req.body.items) || lineTypesRefusal(req.body.items); if (ir) return res.status(400).json(ir); } // t143
     if (col === 'orders') { const fq_ = orderFraction(req.body || {}); if (fq_ !== undefined) return res.status(400).json({ error: `Rejected: fraction ${fq_} is not allowed (whole units only).` }); }
     // v1.0001337 round 2 (validator 1337, stored stock): a new order holds each line id once
     if (col === 'orders' && req.body && Array.isArray(req.body.items)) { const dl = dupLineIdRefusal(null, req.body.items, req.body.internalOrderNumber); if (dl) return res.status(400).json(dl);
@@ -9196,7 +9203,7 @@ const updateInCollection = (col) => (req, res) => {
     }
 
     if (col === 'orders' && req.body.items !== undefined) {
-        const le = oddLineEntryRefusal(req.body.items); // v1.0001319 (ERP-ITEMS-QTY-STORE1): a null or text entry in the lines
+        const le = itemsRefusal(req.body.items) || oddLineEntryRefusal(req.body.items) || lineTypesRefusal(req.body.items, (it) => linesWithId(oldItem, it.id)); // t143; v1.0001319 (ERP-ITEMS-QTY-STORE1): a null or text entry in the lines
         if (le) return res.status(400).json(le);
         // Line types in capitals, before any data rule reads them; a value sent back as stored (older data) stays.
         if (Array.isArray(req.body.items)) req.body.items.forEach(it => capitaliseType(it, linesWithId(oldItem, it.id)));
@@ -10961,6 +10968,7 @@ app.post('/api/v1/orders/:id/items', (req, res) => {
     { const pf = partFigureRefusal([], item?.components); if (pf) return res.status(400).json(pf); } // t125
     // t125: a unit price, when sent, is a number, 0 or more
     { const sent = item.pricePerUnit ?? item.unitPrice; if (sent !== undefined && sent !== null && !acceptsPrice(sent)) return res.status(400).json(priceRefusal()); }
+    { const tr = typeRefusal(item, (order.items || []).length + 1); if (tr) return res.status(400).json(tr); } // t143
     capitaliseType(item); // the line type in capitals
     const newItem = {
         id: item.id || `item_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
@@ -11030,6 +11038,7 @@ app.put('/api/v1/orders/:id/items/:itemId', (req, res) => {
     { const rootP = closedRootOfCallOff(order, db.orders || []); if (rootP) return res.status(400).json({ error: `Refused: order ${order.internalOrderNumber} is a call-off of the closed blanket contract ${rootP.internalOrderNumber}; the closed settlement is final - no line can be changed.` }); }
     if (noBody) return res.status(400).json(NO_BODY);
     const oldItem = order.items[itemIdx];
+    { const tr = typeRefusal(req.body, itemIdx + 1, [oldItem]); if (tr) return res.status(400).json(tr); } // t143
     capitaliseType(req.body, [oldItem]); // the line type in capitals; a value sent back as stored stays
     { const why = oddPartsInRequest(req.body.components, oldItem && oldItem.components); if (why) return res.status(400).json(partsRefusalBody(itemIdx + 1, why)); } // ERP-NULL-PART (G6)
     // v1.0001347 (ERP-1338-NOTES c): an id sent as null, undefined or empty text is no id: the line keeps its stored id (before, the merge
