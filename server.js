@@ -164,6 +164,7 @@ import { supplierOwed } from './shared/owedRouteBase.js';
 import { noNumberPlan, markKeptPart, keptDeliveredPart, supplierPurseKey } from './shared/cancelKeep.js'; // t149
 import { isUnprotectedOwed, unprotectedOwedPartsOf, statusLabel } from './shared/unprotectedOwed.js'; // t196
 import { capturedByPart, isAsked, pursesOfId, keptTargetsFor } from './shared/twinKeep.js'; // t176: parts that share one id
+import { partsWithIdOf, paidOnPart } from './shared/paidOnPart.js'; // t210
 import { removeRefusal } from './shared/removeKeep.js'; // t177
 import { owedPartsRefusal } from './shared/owedKeep.js';
 import { isUsedUp, markUsedUp } from './shared/usedUp.js'; // t165
@@ -14293,16 +14294,18 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
     const getComponentAllocatedPaidAmount = (targetComp) => {
         if (!db.supplierPayments || !targetComp) return 0;
         let paid = 0;
+        // t210: when several bought parts carry the id, only the money this part holds (shared/paidOnPart.js)
+        const holders = partsWithIdOf(db.orders, targetComp);
+        const own = holders.length > 1 ? supplierAllocViewAP(db.orders || [], db.supplierPayments || []).paidByPaymentOf(targetComp) : null; // null: no other bought part shares its money, the id alone tells it
+        const holderId = own && String(holders.find(h => h.part === targetComp)?.order.id ?? order.id);
+        const givenAway = Boolean(own) && (db.orders || []).some(o => (o?.items || []).some(it => (it?.components || []).some(c => isPartObject(c) && String(c.allocatedFromStockOrderId ?? '') === holderId && String(c.allocatedFromStockCompId ?? '') === String(targetComp.id))));
         (db.supplierPayments || []).forEach(sp => {
             const matchesSupplier = targetComp.supplierId ? sp.supplierId === targetComp.supplierId :
                 (targetComp.supplierName && sp.supplierName && sp.supplierName.trim().toLowerCase() === targetComp.supplierName.trim().toLowerCase());
             if (matchesSupplier) {
-                let allocFound = false;
+                if (own) { paid += paidOnPart(sp.allocations, targetComp, holders, own.get(sp.id), givenAway); return; }
                 (sp.allocations || []).forEach(alloc => {
-                    if (alloc.componentId === targetComp.id) {
-                        paid += (alloc.amount || 0);
-                        allocFound = true;
-                    }
+                    if (alloc.componentId === targetComp.id) paid += (alloc.amount || 0);
                 });
             }
         });
@@ -14319,7 +14322,8 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
         const orderCancelled = Boolean(opts.orderCancelled);
         // delivered on this PO = still held for the order (receivedQty) + already released to free stock by an order cancel (releasedToStockQty, v1.0001217)
         const receivedQty = (opts.receivedQty !== undefined && opts.receivedQty !== null) ? (Number(opts.receivedQty) || 0) : deliveredUnits(comp, db.orders, order);
-        const compPaidAmount = getComponentAllocatedPaidAmount(comp);
+        // t210: opts.paid was read before anything changed: a changed part would shift the shares of the others with its id
+        const compPaidAmount = opts.paid !== undefined ? opts.paid : getComponentAllocatedPaidAmount(comp);
         const taxRate = comp.taxPercent !== undefined ? comp.taxPercent : 14;
         const grossUnitCost = (comp.unitCost || 0) * (1 + (taxRate / 100));
         const paidUnits = grossUnitCost > 0 ? (compPaidAmount / grossUnitCost) : 0;
@@ -16112,8 +16116,9 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 if (isExtension) { const ecR = extensionCancelRefusal(order, targets.map(t => t.comp), 'cancel-po-batch', amendFacts(getComponentAllocatedPaidAmount)); if (ecR) { const e = new Error(ecR.error); e.errorAr = ecR.errorAr; throw e; } }
 
                 let hasLeftover = false;
-                targets.forEach(({ item, comp }) => {
-                    const res = executeComponentPoCancelOrExtension(item, comp, cancelReason, isExtension);
+                targets.forEach(t => { t.paid = getComponentAllocatedPaidAmount(t.comp); }); // t210
+                targets.forEach(({ item, comp, paid }) => {
+                    const res = executeComponentPoCancelOrExtension(item, comp, cancelReason, isExtension, { paid });
                     if (res.leftoverQty > 0.0001 || res.type === 'CANCELLED') hasLeftover = true;
                 });
 
@@ -16164,8 +16169,9 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 { const npR = noPoAmendRefusal(order, targets.map(t => t.comp), { paidOn: getComponentAllocatedPaidAmount, isStockOrder }, targets.map(t => t.item)); if (npR) { const e = new Error(npR.error); e.errorAr = npR.errorAr; throw e; } }
                 { const nnR = noNumberAmendRefusal(order, targets.map(t => t.comp), amendFacts(getComponentAllocatedPaidAmount)); if (nnR) { const e = new Error(nnR.error); e.errorAr = nnR.errorAr; throw e; } }
                 let hasLeftover = false;
-                targets.forEach(({ item, comp }) => {
-                    const res = executeComponentPoCancelOrExtension(item, comp, cancelReason, true);
+                targets.forEach(t => { t.paid = getComponentAllocatedPaidAmount(t.comp); }); // t210
+                targets.forEach(({ item, comp, paid }) => {
+                    const res = executeComponentPoCancelOrExtension(item, comp, cancelReason, true, { paid });
                     if (res.leftoverQty > 0.0001 || res.type === 'CANCELLED') hasLeftover = true;
                 });
 
