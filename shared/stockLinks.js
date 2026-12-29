@@ -2,6 +2,8 @@
 import { supplierRow as isBill, moneyTerms } from './owedKeepBase.js';
 import { pairLinesAndParts } from './orderPermissions.js';
 import { isDeadLink, holderOfLines, RECEIPT_MARK } from './deadLink.js';
+import { lostParts } from './lostParts.js';
+import { partRules } from './partFacts.js';
 const linesFor = (storedLines, sentLines) => pairLinesAndParts(storedLines, sentLines).lineOf;
 
 const LINK = ['allocatedFromStockOrderId', 'allocatedFromStockOrderRef', 'allocatedFromStockCompId', 'allocatedFromStockItemId'];
@@ -282,6 +284,17 @@ export const takeCheaperNotes = (sentLines) =>
         return was ?? [];
     });
 
+const flatParts = (lines) => list(lines).filter(isObj).flatMap((line) => list(line.components).filter(isObj));
+
+// Notes the replaced parts beside the cheaper ones; a sent part that has a note already keeps it and gets the others as well.
+const noteReplaced = (storedLines, sentLines, orders, own) => {
+    const stored = flatParts(storedLines);
+    for (const [was, now] of lostParts(stored, flatParts(sentLines), partRules(stored, orders, own))) {
+        const noted = [takenCheaper.get(now) ?? []].flat();
+        if (!noted.includes(was)) takenCheaper.set(now, [...noted, was]);
+    }
+};
+
 // Lines whose id has no text form keep their place but are not shown to linesFor, which needs the text.
 const readable = (lines) => list(lines).map((l) => (isObj(l) && !textless(l.id) ? l : null));
 
@@ -321,7 +334,7 @@ const groupsOf = (stored, sent, lineOf) => {
 };
 
 // Gives the sent parts without an id their stored link back. Changes sentLines in place, never storedLines.
-// Also notes the cheaper parts that take the place of an owed stock part, for owedPartsRefusal.
+// Also notes the cheaper parts that take the place of an owed stock part, and the replaced parts, for owedPartsRefusal.
 export function putBackLinks(storedLines, sentLines, orders) {
     const own = holderOfLines(storedLines, orders);
     const stored = readable(storedLines), sent = readable(sentLines);
@@ -330,6 +343,7 @@ export function putBackLinks(storedLines, sentLines, orders) {
     const sentObjects = list(sentLines).filter(isObj);
     sentObjects.forEach((line) => list(line.components).forEach((p) => takenCheaper.delete(p)));
     lossesOf(sentObjects, groups, lineOf, orders, own).forEach(([s, n]) => takenCheaper.set(n.p, s.p));
+    noteReplaced(storedLines, sentLines, orders, own);
 
     groups.forEach((group) => putBackAmong(group.stored, group.sent, lineOf, orders, own));
 }
