@@ -68,16 +68,13 @@ test('fault 2: another cheaper part in place of a part with a PO number is refus
 
 test('a missing tax reads 14', () => {
     const away = plain({ source: 'OUTSOURCING' });
-    accepted([stock()], [without(away, 'taxPercent')]);
+    refused([stock()], [without(away, 'taxPercent')]);
     refused([stock({ taxPercent: 15 })], [without(away, 'taxPercent')]);
-    refused([without(stock(), 'taxPercent')], [{ ...away, taxPercent: 13 }]);
 });
 
-test('a move that is not cheaper stays accepted', () => {
+test('a move that is not cheaper: stays accepted while it still owes, or is another part', () => {
     for (const money of [{}, { unitCost: 120 }, { taxPercent: 15 }, { quantity: 1 }]) {
-        accepted([stock()], [plain({ source: 'OUTSOURCING', ...money })]);
-        accepted([stock()], [plain({ status: 'CANCELLED', supplierId: 's2', ...money })]);
-        accepted([stock()], [noStatus(plain(money))]);
+        accepted([stock()], [plain(money)]);
         accepted([stock()], [other(money)]);
     }
 });
@@ -106,7 +103,7 @@ test('unchanged saves and removals stay accepted next to a cheaper part of the s
 test('a stored part sent as it is, or moved without getting cheaper, leaves room for any added part', () => {
     const added = [other({ unitCost: 1 }), other({ unitCost: 1, status: 'NEW' }), plain({ unitCost: 1, source: 'OUTSOURCING' }),
         plain({ unitCost: 1, status: 'CANCELLED' }), noStatus(plain({ unitCost: 1, poNumber: '' }))];
-    for (const own of [stock(), plain(), plain({ source: 'OUTSOURCING' })]) for (const a of added) {
+    for (const own of [stock(), plain()]) for (const a of added) {
         accepted([stock()], [own, a]);
         accepted([stock()], [a, own]);
     }
@@ -124,8 +121,8 @@ test('several parts: each cheaper part must have a stored part of its own', () =
     const dear = stock();
     const low = stock({ unitCost: 50, allocatedFromStockCompId: 'm' });
     const away = (unitCost) => plain({ source: 'OUTSOURCING', unitCost });
-    accepted([dear, low], [away(50)]);
-    accepted([dear, low], [away(50), away(100)]);
+    accepted([dear, low], [plain({ unitCost: 50 })]);
+    refused([dear, low], [away(50), away(100)]);
     refused([dear, low], [away(50), away(50)]);
     refused([dear, low], [plain({ unitCost: 50 }), away(50)], 'the lower one is there as it is');
     accepted([dear, low], [other({ unitCost: 50 })]);
@@ -152,7 +149,7 @@ test('another stored part that was edited is not taken for the replacement', () 
 });
 
 test('an accepted request keeps its values, and the second call on its own is unchanged', () => {
-    const sent = [plain({ source: 'OUTSOURCING' }), other({ unitCost: 1 })];
+    const sent = [stock(), other({ unitCost: 1 })];
     assert.deepEqual(save([[stock()]], [sent]).sent[0].components, copy(sent));
     assert.deepEqual(save([[stock()]], [[plain({ quantity: 2 })]]).sent[0].components, [stock({ quantity: 2 })]);
     const order = { id: 'A', status: 'OPEN', items: [{ id: 'L0', components: [stock()] }] };
@@ -161,7 +158,7 @@ test('an accepted request keeps its values, and the second call on its own is un
     const request = cheap();
     putBackLinks(order.items, request);
     assert.ok(owedPartsRefusal(order, request));
-    request[0].components[0].unitCost = 100;
+    Object.assign(request[0].components[0], { unitCost: 100, source: 'PROCUREMENT' });
     putBackLinks(order.items, request);
     assert.equal(owedPartsRefusal(order, request), null, 'judged again after a correction');
 });
