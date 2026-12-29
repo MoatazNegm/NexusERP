@@ -169,12 +169,17 @@ const DEFAULT_TAX_PERCENT = 14;
 
 export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refreshKey, currentUser }) => {
   const today = new Date().toISOString().split('T')[0];
-  const getDatePlusDays = (dateStr: string, days: number) => {
-    const d = new Date(dateStr);
-    if (isNaN(d.getTime())) return String(dateStr || '-');
-    d.setDate(d.getDate() + days);
-    return d.toISOString().split('T')[0];
+  // Calendar day written in the value plus `days`, counted in UTC so that the browser
+  // time zone and summer time cannot move it; null when there is no such date.
+  const addDays = (value: string, days: number): string | null => {
+    let d = new Date(value);
+    if (isNaN(d.getTime())) return null;
+    const written = /^\d{4}-\d{2}-\d{2}/.exec(value);
+    if (written) d = new Date(written[0]);
+    d.setUTCDate(d.getUTCDate() + Number(days));
+    return isNaN(d.getTime()) ? null : d.toISOString().split('T')[0];
   };
+  const getDatePlusDays = (dateStr: string, days: number) => addDays(dateStr, days) ?? String(dateStr || '-');
   // The calendar day a stored value starts with (no time-zone conversion), or '' when it has none.
   const getStoredDay = (value: unknown) => {
     const match = typeof value === 'string' ? /^\d{4}-\d{2}-\d{2}/.exec(value) : null;
@@ -2135,11 +2140,8 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
                             setOrderDate(newPoDate);
                             // R38 B9: a cleared or invalid date no longer throws "Invalid time value"; the delivery figures wait for a valid date.
                             if (deliveryInputMode === 'days') {
-                              const d = new Date(newPoDate);
-                              if (!isNaN(d.getTime())) {
-                                d.setDate(d.getDate() + (Number(targetDeliveryDays) || 0));
-                                if (!isNaN(d.getTime())) setTargetDeliveryDate(d.toISOString().split('T')[0]);
-                              }
+                              const date = addDays(newPoDate, Number(targetDeliveryDays) || 0);
+                              if (date !== null) setTargetDeliveryDate(date);
                             } else {
                               const start = new Date(newPoDate);
                               const end = new Date(targetDeliveryDate);
@@ -2176,9 +2178,8 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
                                 const val = e.target.value === '' ? '' : parseInt(e.target.value);
                                 setTargetDeliveryDays(val);
                                 if (val !== '' && orderDate) {
-                                  const d = new Date(orderDate);
-                                  d.setDate(d.getDate() + val);
-                                  if (!isNaN(d.getTime())) setTargetDeliveryDate(d.toISOString().split('T')[0]); // R38 B9: invalid order date guarded
+                                  const date = addDays(orderDate, val);
+                                  if (date !== null) setTargetDeliveryDate(date); // R38 B9: invalid order date guarded
                                 }
                               }}
                             />
