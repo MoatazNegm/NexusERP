@@ -162,6 +162,7 @@ import { noPoRevertRefusal } from './shared/noPoRevertKeep.js';
 import { deliveredUnits, settleReceipt } from './shared/deliveredUnits.js';
 import { supplierOwed } from './shared/owedRouteBase.js';
 import { noNumberPlan, markKeptPart, keptDeliveredPart, supplierPurseKey } from './shared/cancelKeep.js'; // t149
+import { isUnprotectedOwed, unprotectedOwedPartsOf, statusLabel } from './shared/unprotectedOwed.js'; // t196
 import { capturedByPart, isAsked, pursesOfId, keptTargetsFor } from './shared/twinKeep.js'; // t176: parts that share one id
 import { removeRefusal } from './shared/removeKeep.js'; // t177
 import { owedPartsRefusal } from './shared/owedKeep.js';
@@ -4189,7 +4190,7 @@ const alterLineQtyPlan = (order, item, newQty, orders) => {
     // (Alpha Parts 1,482 -> 1,254). A released PO lot (poReleasedQty) still moves units from used to released (consumedPoQtyHeld false).
     const isCons = (c) => !isAlloc(c) && consumedPoQtyHeld(order, c, orders);
     const isNoStatus = (c) => isDeliveredNoStatusPart(order, c, orders); // t173: a delivered part with no status is held as well
-    const isPo = (c) => !isAlloc(c) && (isNoStatus(c) || issuedPoPartsOf({ id: order.id, items: [{ components: [c] }] }, orders).length > 0 || isCons(c));
+    const isPo = (c) => !isAlloc(c) && (isNoStatus(c) || issuedPoPartsOf({ id: order.id, items: [{ components: [c] }] }, orders).length > 0 || isCons(c) || isUnprotectedOwed(order, c, orders)); // t196: owed, whatever its status reads
     const isProt = (c) => isAlloc(c) || isPo(c);
     const num = (v) => Number(v) || 0;
     const ratio = currentQty > 0 ? newQty / currentQty : 1;
@@ -4233,8 +4234,9 @@ const alterLineQtyPlan = (order, item, newQty, orders) => {
     if (!moved.length && !failed.length) return { targets, refusal: null };
     const ordNum = order.internalOrderNumber || order.customerReferenceNumber || order.id;
     const lineNo = (order.items || []).indexOf(item) + 1;
+    const anyUnprotected = unprotectedOwedPartsOf(order, orders).length > 0; // t196
     const nm = (c) => String(c.description || c.id || 'part').slice(0, 60);
-    const who = (c) => isAlloc(c) ? `the stock allocation from stock order ${c.allocatedFromStockOrderRef || c.allocatedFromStockOrderId} (${nm(c)})` : `the part on PO ${c.poNumber || 'without number'} (${nm(c)}, ${isNoStatus(c) ? 'no status' : c.status}${isCons(c) ? ', used by production' : ''})`;
+    const who = (c) => isAlloc(c) ? `the stock allocation from stock order ${c.allocatedFromStockOrderRef || c.allocatedFromStockOrderId} (${nm(c)})` : `the part on PO ${c.poNumber || 'without number'} (${nm(c)}, ${isNoStatus(c) ? 'no status' : anyUnprotected ? statusLabel(c.status) : c.status}${isCons(c) ? ', used by production' : ''})`;
     const whoAr = (c) => isAlloc(c) ? `التخصيص من أمر المخزون ${c.allocatedFromStockOrderRef || c.allocatedFromStockOrderId}` : `المكوّن على أمر الشراء ${c.poNumber || 'بدون رقم'}${isCons(c) ? ' (استخدمه الإنتاج)' : ''}`;
     const en = [], ar = [];
     moved.forEach(([c, t]) => { en.push(`${who(c)}: ${c.quantity} -> ${t}`); ar.push(`${whoAr(c)}: ${c.quantity} -> ${t}`); });
