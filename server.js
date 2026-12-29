@@ -3729,6 +3729,23 @@ const getRecipients = (groupIds, db) => {
 // t188: kinds whose history is written only by the server, never taken from the caller.
 const OWNED_HISTORY = ['users', 'userGroups', 'settings', 'inventory'];
 const KEPT_HISTORY = ['modules', 'contracts', 'notifications']; // t167: the same, without an entry of their own on an update
+const CONTACTS = ['customers', 'suppliers']; // t208: the same, with entries of their own on an update
+// t208: the parts of a sent price list that the stored one does not hold: by id, or by their content when they have none.
+const newPriceListParts = (() => {
+    const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+    const objectsOf = list => (Array.isArray(list) ? list.filter(isObject) : []);
+    // the JSON text of a value, with the fields of every object in one order
+    const sameText = value => JSON.stringify(value, (key, v) => (isObject(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1))) : v));
+    const hasId = part => part.id !== undefined && part.id !== null && part.id !== '';
+    const mark = part => (hasId(part) ? `id ${sameText(part.id)}` : `part ${sameText(part)}`);
+    return (storedParts, sentParts) => {
+        const known = new Set(objectsOf(storedParts).map(mark));
+        return objectsOf(sentParts).filter(part => !known.has(mark(part)));
+    };
+})();
+// The stored record of the deleted suppliers is judged, never what the request says (both spellings, as in services/dataService.ts).
+const isDeletedSuppliersRecord = stored => stored.isDeletedSupplier === true ||
+    (typeof stored.name === 'string' && ['deleted suppliers', 'deleted suppleirs'].includes(stored.name.trim().toLowerCase()));
 const createAuditLog = (message, status, user) => ({
     timestamp: new Date().toISOString(),
     message,
@@ -8794,7 +8811,7 @@ const addToCollection = (col) => (req, res) => {
     }
 
     if (col === 'inventory') { delete newItem.openingLots; delete newItem.openingBaseline; } // R50: opening lines only through /api/v1/inventory/opening-balance
-    if (OWNED_HISTORY.includes(col)) delete newItem.logs; // t188
+    if (OWNED_HISTORY.includes(col) || CONTACTS.includes(col)) delete newItem.logs; // t188, t208
     if (['customers', 'suppliers', 'inventory', 'users', 'userGroups', 'settings'].includes(col)) {
         if (!newItem.logs) newItem.logs = [createAuditLog('Entity registered', undefined, user)];
         if (col === 'suppliers' && !newItem.priceList) newItem.priceList = [];
@@ -9148,8 +9165,8 @@ const updateInCollection = (col) => (req, res) => {
     if (col === 'orders') { if (oldItem[ALLOC_HELD_CANCEL_F] !== undefined) updated[ALLOC_HELD_CANCEL_F] = JSON.parse(JSON.stringify(oldItem[ALLOC_HELD_CANCEL_F])); else delete updated[ALLOC_HELD_CANCEL_F]; } // v1.0001341 round 2 (ERP-1341-F2)
     if (col === 'orders') { if (oldItem[ALLOC_LEFT_F] !== undefined) updated[ALLOC_LEFT_F] = JSON.parse(JSON.stringify(oldItem[ALLOC_LEFT_F])); else delete updated[ALLOC_LEFT_F]; } // v1.0001344 (F4)
     if (col === 'orders') ['takenSupplierLots', 'supplierLots'].forEach(k => { if (oldItem[k] !== undefined) updated[k] = JSON.parse(JSON.stringify(oldItem[k])); else delete updated[k]; }); // server-owned
-    // The history of an order or a stock row is written by the server only: start from a copy of the stored list, never from the body.
-    if (col === 'orders' || col === 'inventory') updated.logs = copyHistory(oldItem.logs);
+    // The history of an order, a stock row, a customer or a supplier is written by the server only: start from a copy of the stored list, never from the body.
+    if (col === 'orders' || col === 'inventory' || CONTACTS.includes(col)) updated.logs = copyHistory(oldItem.logs);
     if (KEPT_HISTORY.includes(col)) updated.logs = copyHistory(oldItem?.logs); // t167: always set; without a stored history nothing is written, whatever the body holds
     if (col === 'inventory') {
         ['supplierLots', 'supplierId', 'supplierName'].forEach(k => { if (oldItem[k] !== undefined) updated[k] = JSON.parse(JSON.stringify(oldItem[k])); else delete updated[k]; }); // server-owned
@@ -9697,8 +9714,10 @@ const updateInCollection = (col) => (req, res) => {
         }
     }
 
-    if (col === 'customers' || col === 'suppliers') {
-        if (!updated.logs) updated.logs = [];
+    if (col === 'suppliers' && !isDeletedSuppliersRecord(oldItem)) { // t208
+        newPriceListParts(oldItem.priceList, req.body.priceList).forEach(p => updated.logs.push(createAuditLog(`Part added to price list: ${p.partNumber || p.description}`, undefined, user)));
+    }
+    if (CONTACTS.includes(col)) {
         updated.logs.push(createAuditLog('Profile updated', undefined, user));
 
         if (updated.isHold !== oldItem.isHold) {
