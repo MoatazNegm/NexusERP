@@ -11,6 +11,7 @@ import { linkedTotal } from './heldUnits.js'; // t129
 import { isOnTheWayPart } from './deadStockBase.js';
 import { deliveredUnits } from './deliveredUnits.js';
 import { isDeadLink } from './deadLink.js';
+import { unprotectedOwedPartsOf, statusLabel } from './unprotectedOwed.js'; // t196
 export const ORDER_CANCEL_ROLES = ['order_management', 'planning', 'sales', 'finance'];
 export const ROLLBACK_TO_LOGGED_DENIED = 'no permission to roll the order back to Logged; only the roles that may cancel the order may do it (order management, planning, sales, finance, management, admin)';
 export const canCancelOrder = (roles) => {
@@ -125,11 +126,14 @@ export const consumedPoPartsOf = (order, orders) => {
 };
 export const rollbackToLoggedPoRefusal = (order, orders) => {
     if (!order || canonStatus(order.status) === 'REJECTED') return null;
-    const parts = [...poPartsOf(order, orders, true), ...consumedPoPartsOf(order, orders)]; // v1.0001334 round 3 (C-NEW): + consumed PO parts
+    const held = [...poPartsOf(order, orders, true), ...consumedPoPartsOf(order, orders)]; // v1.0001334 round 3 (C-NEW): + consumed PO parts
+    const unprotected = unprotectedOwedPartsOf(order, orders); // t196
+    // A part can be in both lists (same object): it counts once.
+    const parts = unprotected.length ? [...new Set([...held, ...unprotected])] : held;
     if (!parts.length) return null;
     const num = order.internalOrderNumber || order.customerReferenceNumber || order.id;
     const n = parts.length, many = n > 1;
-    const list = parts.slice(0, 3).map(c => `${c.poNumber || 'PO without number'} (${c.description || c.id || 'part'}, ${isDeliveredNoStatusPart(order, c, orders) ? 'no status' : c.status})`).join(', ') + (n > 3 ? ` and ${n - 3} more` : '');
+    const list = parts.slice(0, 3).map(c => `${c.poNumber || 'PO without number'} (${c.description || c.id || 'part'}, ${isDeliveredNoStatusPart(order, c, orders) ? 'no status' : unprotected.length ? statusLabel(c.status) : c.status})`).join(', ') + (n > 3 ? ` and ${n - 3} more` : '');
     const listAr = parts.slice(0, 3).map(c => `${c.poNumber || 'بدون رقم'}`).join('، ') + (n > 3 ? ` و${n - 3} أخرى` : '');
     return {
         error: `Refused: order ${num} has ${n} active supplier PO${many ? 's' : ''}: ${list}. A rollback to Logged would drop ${many ? 'them' : 'it'} from the order without cancelling ${many ? 'them' : 'it'} and release ${many ? 'their' : 'its'} supplier payments. Cancel each PO first with Cancel PO on its part (a PO with units received or money paid: use the PO Extension & Amendment workflow), or cancel the order, which cancels or keeps its POs. Nothing was changed.`,
