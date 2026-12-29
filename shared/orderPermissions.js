@@ -1250,6 +1250,25 @@ export const buyingFieldsKeepStored = (storedItems, newItems) => {
 
 const LINE_AWARD_FIELDS = ['status', 'source', 'supplierId', 'supplierName', 'awardId', ...AWARDED_STORED_FIELDS];
 
+// Gives `part` the award fields of the stored part it stands for; true when something sent for them was lost.
+export const keepAwardFields = (part, storedPart) => {
+    let lost = false;
+    LINE_AWARD_FIELDS.forEach(f => { if (keepStoredField(part, storedPart, f)) lost = true; });
+    return lost;
+};
+
+// t211: edit of one line: which of the sent parts stand for a stored part, and which awarded parts no sent part stands for.
+// Judges the values as they are now, so call it before anything cleans `sentParts`. Changes nothing.
+// `kept` holds [sent part, stored awarded part] pairs.
+export const lineAwardPairing = (storedLine, sentParts) => {
+    const stored = isObjPart(storedLine) && Array.isArray(storedLine.components) ? storedLine.components : [];
+    const { partOf } = pairSentToStored([{ components: stored }], [{ components: sentParts }], [...EXEMPT_FLAG_FIELDS, ...PO_OWNED_FIELDS]);
+    const awarded = stored.filter(c => isObjPart(c) && canonStatus(c.status) === 'AWARDED');
+    const kept = [...partOf].filter(([, sp]) => awarded.includes(sp));
+    const found = new Set(kept.map(([, sp]) => sp));
+    return { partOf, awarded, kept, missing: awarded.filter(sp => !found.has(sp)) };
+};
+
 // Edit of one line: a part stored as AWARDED keeps its award (the fields above), whatever is sent for them; a field the
 // stored part does not have is not added. An award changes only through update-component or a new award.
 // Changes `sentParts` in place; returns the number of parts corrected.
@@ -1260,9 +1279,7 @@ export const lineAwardKeepStored = (storedLine, sentParts) => {
     let n = 0;
     partOf.forEach((sp, p) => {
         if (canonStatus(sp.status) !== 'AWARDED') return;
-        let lost = false;
-        LINE_AWARD_FIELDS.forEach(f => { if (keepStoredField(p, sp, f)) lost = true; });
-        if (lost) n++;
+        if (keepAwardFields(p, sp)) n++;
     });
     return n;
 };
