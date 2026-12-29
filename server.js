@@ -125,7 +125,7 @@ import { capitaliseType, dropSupplierOnOutsourcing, linesWithId } from './shared
 import { itemsRefusal, typeRefusal } from './shared/lineInput.js'; // t143: the lines are a list, a line type is text
 import { planKeepNoStatus } from './shared/keepNoStatus.js';
 import { offerSupplierDrop } from './shared/offerSupplier.js';
-import { buyingFieldsKeepStored, lineAwardKeepStored, ORDER_CANCEL_ROLES, ROLLBACK_TO_LOGGED_DENIED, rollbackToLoggedStateRefusal, rollbackToLoggedPoRefusal, isDeliveredNoStatusPart, poPartsDropRefusal, dupPartLinkRefusal, poPartTermsRefusal, allocPartClientRefusal, isRealStockAllocation, allocPartActionRefusal, rfpAwardStateRefusal, issuedPoPartsOf, consumedPoPartsOf, consumedPoQtyHeld, idlessIssuedPoPairs, exemptFlagsKeepStored, EXEMPT_FLAG_FIELDS, dropOwnedPartFields, poFieldsKeepStored, newPartsServerFields, newLinesServerCounts, droppedLineCountsLogText, LINE_PROGRESS_COUNTS, addedPartServerFields, receiptFieldsRefusal, receiveComponentRefusal, stockPartsStatusRefusal, stockPartPoStatusRefusal, lineReceiptRefusal, droppedFieldsLogText, reallyDroppedCount, PO_OWNED_FIELDS, stockCopyHoldsPo, stockDupFree, stockDupText, stockDupPartRefusal, stockPartBaseOf, stockIdCopies, primaryStockCopy, dupLineIdRefusal, pairLinesAndParts, ownStockDupPartRefusal, canonStatus } from './shared/orderPermissions.js';
+import { buyingFieldsKeepStored, lineAwardKeepStored, lineAwardPairing, keepAwardFields, ORDER_CANCEL_ROLES, ROLLBACK_TO_LOGGED_DENIED, rollbackToLoggedStateRefusal, rollbackToLoggedPoRefusal, isDeliveredNoStatusPart, poPartsDropRefusal, dupPartLinkRefusal, poPartTermsRefusal, allocPartClientRefusal, isRealStockAllocation, allocPartActionRefusal, rfpAwardStateRefusal, issuedPoPartsOf, consumedPoPartsOf, consumedPoQtyHeld, idlessIssuedPoPairs, exemptFlagsKeepStored, EXEMPT_FLAG_FIELDS, dropOwnedPartFields, poFieldsKeepStored, newPartsServerFields, newLinesServerCounts, droppedLineCountsLogText, LINE_PROGRESS_COUNTS, addedPartServerFields, receiptFieldsRefusal, receiveComponentRefusal, stockPartsStatusRefusal, stockPartPoStatusRefusal, lineReceiptRefusal, droppedFieldsLogText, reallyDroppedCount, PO_OWNED_FIELDS, stockCopyHoldsPo, stockDupFree, stockDupText, stockDupPartRefusal, stockPartBaseOf, stockIdCopies, primaryStockCopy, dupLineIdRefusal, pairLinesAndParts, ownStockDupPartRefusal, canonStatus } from './shared/orderPermissions.js';
 import { receiptKeepStored, isReceivedPart, isForStockBySpelling, RECEIPT_FIELDS } from './shared/receiptKeep.js';
 import { recordRevMiddleware, staleRefusal } from './shared/orderRev.js'; // a save from an old copy of an order is refused
 import { mergeBackgroundChanges } from './shared/backgroundMerge.js';
@@ -5839,6 +5839,17 @@ const findStoredLines = (items, storedItems) => {
   return found;
 };
 
+// t211: the awarded parts on the line of the running line edit; the one-part limit of a TRADING line never removes them
+const LINE_EDIT_KEEPS = new WeakSet();
+const awardedPartRefusal = (part) => {
+    const textOf = (v) => ((typeof v === 'string' && v.trim()) || typeof v === 'number' ? String(v) : '');
+    const name = textOf(part.description) || textOf(part.id);
+    const named = name ? ` "${name}"` : '';
+    return {
+        error: `Refused: this edit would remove the awarded part${named}. Remove it with Remove on that part first. Nothing was changed.`,
+        errorAr: `مرفوض: هذا التعديل سيحذف المكون الذي تمت ترسيته${named}. احذفه أولاً باستخدام زر الحذف (Remove) على هذا المكون. لم يتم تغيير أي شيء.`,
+    };
+};
 const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipStatusEval = false, keepSnapshot = null) => {
     // ERP-COMPKEEP: the order as it was before this request (a separate copy); callers that pass the same object as
     // oldOrder give that copy as keepSnapshot instead.
@@ -6098,8 +6109,10 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
                             // dropped by the cap; remove-component keeps every part except the one it names (both checked before the rules above).
                             if (!capPoKeys) capPoKeys = capStoredPoKeys(compKeepBase);
                             const remKeepSet = removeKeeps && removeKeeps.get(item);
-                            const capKeepAlso = (c) => (remKeepSet ? remKeepSet.has(c) : (capPoKeys.size > 0 && capPoKeys.has(capPoKey(c))));
-                            item.components = wasStored ? item.components.filter((c, i) => { const s = wasStored(c); return i === 0 || c === comp || s || capKeepAlso(c); }) : (rbActed ? item.components.filter(c => { const s = rbActed(c); return c === comp || s || capKeepAlso(c); }) : item.components.filter(c => c === comp || capKeepAlso(c))); // ERP-NULL-PART round 2 (G1): comp is item.components[0] unless that is null
+                            const capKeepAlso = (c) => LINE_EDIT_KEEPS.has(c) || (remKeepSet ? remKeepSet.has(c) : (capPoKeys.size > 0 && capPoKeys.has(capPoKey(c))));
+                            // t211: the awarded parts of a line edit use up their stored ids first, so a copy of one does not stay in its place
+                            { const taken = wasStored || rbActed; if (taken) item.components.filter(c => LINE_EDIT_KEEPS.has(c)).forEach(c => taken(c)); }
+                            item.components = wasStored ? item.components.filter((c, i) => { const s = !LINE_EDIT_KEEPS.has(c) && wasStored(c); return i === 0 || c === comp || s || capKeepAlso(c); }) : (rbActed ? item.components.filter(c => { const s = !LINE_EDIT_KEEPS.has(c) && rbActed(c); return c === comp || s || capKeepAlso(c); }) : item.components.filter(c => c === comp || capKeepAlso(c))); // ERP-NULL-PART round 2 (G1): comp is item.components[0] unless that is null
                         }
                     }
                 }
@@ -11095,6 +11108,8 @@ app.put('/api/v1/orders/:id/items/:itemId', (req, res) => {
     }
     // Round 1324 (ERP-IDLESS-PO-PART): the line keeps its stored exemption fields (allocatedQty, isExtension, forStock, originalQuantity,
     // splitFromExtensionPo); the parts sent keep theirs as stored, a new part gets none
+    // t211: judged on the parts as sent, before the passes below change them
+    const award = req.body && Object.hasOwn(req.body, 'components') ? lineAwardPairing(oldItem, req.body.components) : null;
     let poDroppedL = 0; const rcvOutL = []; // Round 1326 (ERP-PART-RECEIVED-CLIENT (3)): counts for the order log line
     if (req.body && typeof req.body === 'object') {
         // supplier lot records are server-owned: the line keeps its stored ones (the merge below), the sent parts get theirs back
@@ -11105,6 +11120,10 @@ app.put('/api/v1/orders/:id/items/:itemId', (req, res) => {
         // Money: an awarded part keeps its award. Before the refusals below, which judge the values the line will store.
         if (Array.isArray(req.body.components)) lineAwardKeepStored(oldItem, req.body.components);
         if (Array.isArray(req.body.components)) newPartsServerFields([oldItem], [{ id: oldItem.id, components: req.body.components }], { out: rcvOutL }); // Round 1326 (ERP-PART-RECEIVED-CLIENT (1))
+        if (Array.isArray(req.body.components) && award.awarded.length) { // t211: that pass pairs the changed values again: the award stays with the part judged above
+            award.kept.forEach(([p, sp]) => keepAwardFields(p, sp));
+            req.body.components.forEach(p => { if (p && typeof p === 'object' && !award.partOf.has(p)) delete p.awardId; });
+        }
         if (Array.isArray(req.body.components)) {
             const refusal = partChangeRefusal(order, oldItem.components, req.body.components);
             if (refusal) return res.status(400).json(refusal);
@@ -11140,6 +11159,7 @@ app.put('/api/v1/orders/:id/items/:itemId', (req, res) => {
       { const dlL = dupLineIdRefusal(order, nextItems, order.internalOrderNumber || order.id); if (dlL) return res.status(400).json(dlL); }
       { const osL = ownStockDupPartRefusal(order, nextItems, order.internalOrderNumber || order.id); if (osL) return res.status(400).json(osL); } // v1.0001338 (ERP-1338-MINOR (e))
       const poL = poPartsDropRefusal(order, nextItems, db.orders || []); if (poL) return res.status(400).json(poL);
+      if (award?.missing.length) return res.status(400).json(awardedPartRefusal(award.missing[0])); // t211
       const dupL = dupPartLinkRefusal(order, nextItems); if (dupL) return res.status(400).json(dupL); // v1.0001319 (validator 1319 round 2)
       const sdL = stockDupPartRefusal(order, nextItems, isStockOrder(order)); if (sdL) return res.status(400).json(sdL); // Round 1325 (ERP-STOCK-DUPPART-ALLOC)
       const trL = poPartTermsRefusal(order, nextItems, db.orders || []); if (trL) return res.status(400).json(trL); // v1.0001320 (ERP-UPDATECOMP-COSTQTY)
@@ -11166,7 +11186,11 @@ app.put('/api/v1/orders/:id/items/:itemId', (req, res) => {
     order.logs = order.logs || [];
     order.logs.push(createAuditLog(`Line item updated: ${order.items[itemIdx].description || oldItem.description}`, order.status, user));
 
+    // t211: without a `components` field the stored parts themselves are on the edited line
+    const awardedParts = award ? award.kept.map(([p]) => p) : lineAwardPairing(oldItem, oldItem.components).awarded;
+    awardedParts.forEach(p => LINE_EDIT_KEEPS.add(p));
     const updated = processedOrderInternal(order, db, user, false, order, false, compKeepSnap);
+    awardedParts.forEach(p => LINE_EDIT_KEEPS.delete(p));
     // Round 1326 (ERP-PART-RECEIVED-CLIENT (3)); round 2 (N3): only what the order processing did not set back anyway
     { const dl = droppedFieldsLogText(poDroppedL, reallyDroppedCount(rcvOutL, updated.items)); if (dl) { updated.logs = updated.logs || []; updated.logs.push(createAuditLog(dl, updated.status, user)); } }
     // ERP-ALLOC-LEFT (c): a stock allocation this line change or delete drops releases its inventory reservation (as the order save does)
