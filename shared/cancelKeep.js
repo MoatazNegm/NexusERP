@@ -17,8 +17,7 @@ export const noNumberPlan = (order, due, arrived) => {
             const owed = isAbove0(sum);
             if (typeof sum === 'number' && sum < 0) continue;
             const units = attempt(() => Number(arrived(part)));
-            if (owed) plan.set(part, units > 0 ? units : 0);
-            else if (units > 0 && isAbove0(attempt(() => due(order, withCost(part))))) plan.set(part, units);
+            if (owed || isAbove0(attempt(() => due(order, withCost(part))))) plan.set(part, units > 0 ? units : 0);
         }
     }
     return plan;
