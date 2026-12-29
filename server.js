@@ -162,6 +162,7 @@ import { noPoRevertRefusal } from './shared/noPoRevertKeep.js';
 import { deliveredUnits, settleReceipt } from './shared/deliveredUnits.js';
 import { supplierOwed } from './shared/owedRouteBase.js';
 import { noNumberPlan, markKeptPart, keptDeliveredPart, supplierPurseKey } from './shared/cancelKeep.js'; // t149
+import { capturedByPart, isAsked, pursesOfId, keptTargetsFor } from './shared/twinKeep.js'; // t176: parts that share one id
 import { removeRefusal } from './shared/removeKeep.js'; // t177
 import { owedPartsRefusal } from './shared/owedKeep.js';
 import { isUsedUp, markUsedUp } from './shared/usedUp.js'; // t165
@@ -7840,8 +7841,8 @@ function releaseSupplierAllocationsOfOrder(db, order) {
     // Cancel / reopen voids the order's POs: what was allocated to them returns to the supplier general wallet (unallocated advance, no refund).
     // v1.0001218: returns what was released ([{ sp, alloc }], payment order) so reattachKeptSupplierAllocations can put back the part a kept PO still covers.
     repointTakenEntryAllocations(db, orderPoComponents(order).map(x => x.comp)); // v1.0001341 round 2 (ERP-1341-F1)
-    const leaving = [], compById = {};
-    orderPoComponents(order).forEach(({ comp: c }) => { if (c.id) { leaving.push({ part: c, orderId: order.id }); compById[c.id] = c; } });
+    const leaving = [], compById = {}, parts = orderPoComponents(order).map(x => x.comp);
+    parts.forEach(c => { if (c.id) { leaving.push({ part: c, orderId: order.id }); compById[c.id] = c; } });
     // t181 (money): parts of other orders can carry the same id. Of such an id only what this order's parts read of each payment is
     // released (supplierAllocViewAP paidByPaymentOf); the rest stays on the other orders' supplier PO rows.
     const leavingIds = new Set(leaving.map(e => String(e.part.id)));
@@ -7856,6 +7857,12 @@ function releaseSupplierAllocationsOfOrder(db, order) {
         return new Map((db.supplierPayments || []).filter(sp => sp && paymentOpenToPartAP(sp, c, others))
             .map(sp => [sp.id, (sp.allocations || []).filter(a => a && String(a.componentId) === String(c.id)).reduce((t, a) => t + (Number(a.amount) || 0), 0)]));
     };
+    // t176: the PO the money names, when a part with that id is on it; else (older records name none) the POs of all parts with that id
+    const poText = (v) => (v === undefined || v === null ? '' : String(v));
+    const purses = (alloc, c, sp) => {
+        const po = poText(alloc.poNumber), named = po ? pursesOfId(parts.filter(p => poText(p?.poNumber) === po), c.id, p => supplierPoKey(p, sp)) : [];
+        return named.length ? named : pursesOfId(parts, c.id, p => supplierPoKey(p, sp));
+    };
     const released = [];
     releaseShares(db.supplierPayments || [], leaving, staying, readingOf).forEach(({ payment: sp, kept, released: mine }) => {
         const back = mine.reduce((t, x) => t + (Number(x.amount) || 0), 0);
@@ -7863,14 +7870,14 @@ function releaseSupplierAllocationsOfOrder(db, order) {
         sp.unallocatedAdvance = Math.round(((Number(sp.unallocatedAdvance) || 0) + back) * 100) / 100;
         mine.forEach(x => spRecordMove(sp, Number(x.amount) || 0, { kind: 'RELEASE', orderId: x.orderId, orderNumber: x.orderNumber, componentId: x.componentId })); // R35 round 2 (G2)
         // v1.0001219: the PO (supplier + PO number) each released allocation sat on is captured here, before the cancel / reopen changes the components.
-        mine.forEach(alloc => { const c = compById[alloc.componentId]; released.push({ sp, alloc, poKey: supplierPoKey(c, sp), comp: c }); }); // v1.0001343: + the part (linked targets)
+        mine.forEach(alloc => { const c = compById[alloc.componentId]; released.push({ sp, alloc, poKeys: c ? purses(alloc, c, sp) : [], comp: c }); }); // t176: the PO the money was paid on; v1.0001343: + the part (linked targets)
     });
     return released;
 }
 // t187 (money): revert-po undoes the PO of ONE part, and other parts (another line, another order) can carry its id. Only the money
 // of `comp` (the object) leaves the payments: what supplierAllocViewAP paidByPaymentOf reads on it, taken from the records naming
 // this order first, then those naming no order, then the rest; a record taken in part keeps the remainder. Without a per-part
-// reading every record of the id is released, by the supplier rule above. Returns [{ sp, alloc, poKey, comp }].
+// reading every record of the id is released, by the supplier rule above. Returns [{ sp, alloc, poKeys, comp }].
 function releasePartPayments(db, order, comp) {
     const r2 = (x) => Math.round(x * 100) / 100;
     // read before any payment changes: null when the id alone tells which money is this part's
@@ -7906,7 +7913,7 @@ function releasePartPayments(db, order, comp) {
         const back = taken.reduce((t, x) => t + (Number(x.amount) || 0), 0);
         sp.unallocatedAdvance = r2((Number(sp.unallocatedAdvance) || 0) + back);
         taken.forEach(x => spRecordMove(sp, Number(x.amount) || 0, { kind: 'RELEASE', orderId: x.orderId, orderNumber: x.orderNumber, componentId: x.componentId })); // R35 round 2 (G2)
-        taken.forEach(alloc => released.push({ sp, alloc, poKey: supplierPoKey(comp, sp), comp })); // v1.0001343: + the part (linked targets)
+        taken.forEach(alloc => released.push({ sp, alloc, poKeys: [supplierPoKey(comp, sp)], comp })); // v1.0001343: + the part (linked targets)
     });
     return released;
 }
@@ -8486,13 +8493,12 @@ function reattachKeptSupplierAllocations(db, order, released, opts = {}) {
     // v1.0001343 (ERP-STOCKCANCEL-DELIVERED-ENTRY, money): after this order's own kept POs, released money goes onto the rows of the SAME
     // supplier PO that an allocation from stock links to it and that stay owed (linkedPoTargets below)
     const linked = linkedPoTargetsOf(db, order, capIdx);
-    ordered.forEach(({ sp, alloc, poKey, comp: relComp }) => {
+    ordered.forEach(({ sp, alloc, poKeys, comp: relComp }) => {
         let left = Math.round(Math.min(Number(alloc.amount) || 0, Number(sp.unallocatedAdvance) || 0) * 100) / 100;
-        const kept = (!opts.linkedOnly && poKey && keptByPo[poKey]) || null;
         // a payment to one supplier never lands on another supplier's PO
-        const keptOk = Boolean(kept) && !(sp.supplierId && kept[0].comp.supplierId && sp.supplierId !== kept[0].comp.supplierId);
+        const kept = opts.linkedOnly ? [] : keptTargetsFor(keptByPo, poKeys, k => !(sp.supplierId && k.comp.supplierId && sp.supplierId !== k.comp.supplierId));
         const own = (k) => k.comp.id === alloc.componentId ? 0 : (k.comp.keptFromComponentId && k.comp.keptFromComponentId === alloc.componentId ? 1 : 2);
-        const targets = keptOk ? kept.map((k, i) => ({ k, i })).sort((a, b) => (own(a.k) - own(b.k)) || (a.i - b.i)).map(x => x.k) : [];
+        const targets = kept.map((k, i) => ({ k, i })).sort((a, b) => (own(a.k) - own(b.k)) || (a.i - b.i)).map(x => x.k);
         targets.forEach(k => {
             if (!(left > 0.004) || !(k.capLeft > 0.004)) return;
             const take = Math.round(Math.min(left, k.capLeft) * 100) / 100;
@@ -14115,7 +14121,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
     // t187: the last argument names one part by its id, or is the part object itself when only that object is meant (ids can repeat).
     const transferReceivedItemsToFreeStock = (order, db, reason, user, specificCompId = null) => {
         if (!db.inventory) db.inventory = [];
-        const isSpecific = isPartObject(specificCompId) ? (c) => c === specificCompId : (c) => c.id === specificCompId;
+        const isSpecific = (c) => isAsked(c, specificCompId);
 
         (order.items || []).forEach(item => {
             // 1. Customer Trading Items received to Product Hub (move from Product Stock to Component Stock)
@@ -14390,7 +14396,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
             return { type: 'EXTENSION', comp, originalQty, newPoQty, leftoverQty, newCompCreated };
         } else {
             // Case 1: No items received and no payments made - standard cancellation
-            transferReceivedItemsToFreeStock(order, db, `Supplier PO Cancellation: ${cancelReason}`, user, comp.id);
+            transferReceivedItemsToFreeStock(order, db, `Supplier PO Cancellation: ${cancelReason}`, user, comp); // t176: this part, not every part with its id
 
             const oldPoNumber = comp.poNumber || 'N/A';
             const oldSupplier = comp.supplierName || comp.supplierId || 'N/A';
@@ -15002,15 +15008,14 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     order.technicalReviewFinishedAt = new Date().toISOString();
                 }
                 // v1.0001217: what each supplier PO delivered is captured BEFORE the release below (the release moves receivedQty of goods to releasedToStockQty).
-                const deliveredBeforeCancel = {};
                 // t149: a delivered status alone proves the delivery too (shared/deliveredUnits.js); an entry allocated from stock by its counts only
                 // t160: only a real stock allocation (isRealStockAllocation) counts as one; a link to nothing counts like no link
                 const rjUnits = (comp) => isRealStockAllocation(order, comp, db.orders || []) ? (Number(comp.receivedQty) || 0) + (Number(comp.releasedToStockQty) || 0) : deliveredUnits(comp, db.orders, order);
-                order.items.forEach(item => (item.components || []).forEach(comp => { if (comp == null) return; deliveredBeforeCancel[comp.id] = rjUnits(comp); }));
+                const deliveredBeforeCancel = capturedByPart(order.items, rjUnits); // t176: per part, not per id
                 // t149: a part that is owed without a PO number is cancelled exactly like one with a number (before, the cancel passed it by and
                 // the AP dropped its delivered units with it)
                 const rjNoNumber = noNumberPlan(order, (o, p) => supplierOwed(o, p, db.orders), rjUnits);
-                const rjDelivered = (comp) => rjNoNumber.has(comp) ? rjNoNumber.get(comp) : (deliveredBeforeCancel[comp.id] || 0);
+                const rjDelivered = (comp) => rjNoNumber.has(comp) ? rjNoNumber.get(comp) : deliveredBeforeCancel(comp);
                 // Release all received components and trading items in Hub to general warehouse component stock (a received service is not stock: CX06)
                 transferReceivedItemsToFreeStock(order, db, `Order Rejection: ${payload?.reason || 'Business decision'}`, user);
                 // CX12: supplier POs of the cancelled order that received nothing are cancelled (supplier commitment drops).
