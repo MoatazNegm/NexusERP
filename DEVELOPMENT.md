@@ -3417,3 +3417,12 @@ User request 2026-12-17: the inventory / stock keeper enters the parts he alread
 - **Not changed:** TRADING to MANUFACTURING, any type to TRADING, an owed part with a status and a part held by a PO stay refused. A line with nothing owed is cleared as before. `send-rfp-batch` and `award-tender-batch` still refuse such a part.
 - **Known, as the saves do:** a NEW part that still has a PO number, beside a kept part, starts to owe on the OUTSOURCING line.
 - **Tests:** `test/owedRouteKeep.test.js`, sheet FB12020 (`scripts/fb12020/`).
+## Units released from a trading line with a part bought for stock are booked once (task t189)
+
+- **Fault 1 (stock):** on a trading line with units at the Product Hub and a part bought for stock, a revert or cancel took the stock part for hub units. The hub units were added to stock and stayed in `hubReceivedQty` too.
+- **Fix 1:** `planRelease` (`shared/hubPlan.js`) says what leaves the hub count and what each part still adds to a stock row. It acts only on a line with a direct part (hub units, no stock row) beside a part bought for stock or beside released units already off the hub; any other line runs the earlier code (null).
+- **New part field `releasedOffHubQty`:** how many of `releasedToStockQty` the hub count no longer holds. Payables, ledger and delivered units never read it. `keepCounts` (`shared/statusKeep.js`) puts it back when a save leaves it out.
+- **Fault 2 (stock):** after the rest of a PO was cancelled (extension), a fully received warehouse part became `Manufactured` and lost its reservation: at the hub and free to sell. `arrivedStatus` now gives `RESERVED`, also at the automatic move to the hub.
+- **Not changed:** the automatic move still drops the reservation of a warehouse part whose PO was not amended (sheets FB3815, FB3844 pin it). Stored records that are already wrong are not repaired.
+- **Overlap:** t148 changes the same function `transferReceivedItemsToFreeStock`. When it is merged, a part bought for stock (`isFreeStock`) must never count as a hub or row part there.
+- **Tests:** `test/hubPlan.test.js`, sheet FB12560 (`scripts/fb12560/`).

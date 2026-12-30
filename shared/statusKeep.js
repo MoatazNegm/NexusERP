@@ -6,7 +6,7 @@ import { isRealStockAllocation, pairLinesAndParts } from './orderPermissions.js'
 
 const ARRIVED = ['RECEIVED', 'RESERVED', 'STOCKED'];
 const NINE = [...ARRIVED, 'IN_STOCK', 'IN_MANUFACTURING', 'MANUFACTURED', 'CONSUMED', 'DEPLETED', 'DELIVERED'];
-const COUNT_FIELDS = ['receivedQty', 'releasedToStockQty', RECEIPT_MARK];
+const COUNT_FIELDS = ['receivedQty', 'releasedToStockQty', 'releasedOffHubQty', RECEIPT_MARK]; // releasedOffHubQty: t189
 
 // The result of read(), or the fallback when it throws.
 const safely = (read, fallback) => {
