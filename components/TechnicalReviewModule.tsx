@@ -9,6 +9,7 @@ import { stockDupFree } from '../shared/orderPermissions';
 import { isInternalStockOrder, orderFxRate } from '../shared/orderMoney';
 import { canRollbackToLogged, ROLLBACK_TO_LOGGED_DENIED, rollbackToLoggedStateRefusal } from '../shared/orderPermissions';
 import { canOfferStock } from '../shared/stockChoice';
+import { switchQuestion } from '../shared/switchQuestion';
 import { PartHistory } from './PartHistory';
 
 interface AlterLineItemsViewProps {
@@ -1520,9 +1521,8 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
                                   </button>
                                   <button
                                     onClick={() => {
-                                      if (selectedItem.productionType === 'TRADING' && selectedItem.components?.length && !selectedOrder.blanketOrder) {
-                                        if (!confirm("Switching to Outsourcing will remove the automatically generated mirror component. Continue?")) return;
-                                      }
+                                      const question = switchQuestion(selectedOrder, selectedItem, 'OUTSOURCING', orders);
+                                      if (question && !confirm(question)) return;
                                       dataService.setProductionType(selectedOrder.id, selectedItem.id, 'OUTSOURCING').then(o => updateOrderInState(o));
                                     }}
                                     className={`px-4 py-2 rounded-lg text-[10px] font-black uppercase transition-all ${selectedItem.productionType === 'OUTSOURCING' ? 'bg-white text-violet-600 shadow-sm' : 'text-slate-400 hover:text-slate-600'}`}
@@ -1531,9 +1531,8 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
                                   </button>
                                   <button
                                     onClick={() => {
-                                      if (selectedItem.productionType === 'TRADING' && selectedItem.components?.length && !selectedOrder.blanketOrder) {
-                                        if (!confirm("Switching to Manufacturing will remove the automatically generated mirror component. Continue?")) return;
-                                      }
+                                      const question = switchQuestion(selectedOrder, selectedItem, 'MANUFACTURING', orders);
+                                      if (question && !confirm(question)) return;
                                       dataService.setProductionType(selectedOrder.id, selectedItem.id, 'MANUFACTURING').then(o => updateOrderInState(o));
                                     }}
                                     className={`px-4 py-2 rounded-lg text-[10px] font-black uppercase transition-all ${selectedItem.productionType === 'MANUFACTURING' ? 'bg-white text-indigo-600 shadow-sm' : 'text-slate-400 hover:text-slate-600'}`}

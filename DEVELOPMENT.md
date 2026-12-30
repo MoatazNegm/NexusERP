@@ -3433,3 +3433,10 @@ User request 2026-12-17: the inventory / stock keeper enters the parts he alread
 - **Fix:** `dropSupplierOnAddedParts` (`shared/outsourceSupplier.js`) removes `supplierId` and `supplierName` from parts that are new on such a line, whatever status or PO number was sent. Called in `processedOrderInternal` for a new order, in `POST /orders/:id/items` and in `PUT /orders/:id/items/:itemId`, with the same log line as for a change of type.
 - **Not changed:** stored parts of the line, stock parts, and a part moved from another line that is bought or owed keep their supplier. The cost of the part stays. Stored records that are already wrong are not repaired.
 - **Tests:** `test/outsourceAddedParts.test.js`, sheet FB12580 (`scripts/fb12580/`).
+
+### t159: the question before a line becomes OUTSOURCING says when the parts stay (screen text, non-critical)
+
+- **Fault:** on Technical Review the Outsourcing button asked "will remove the automatically generated mirror component" also for a line whose parts the server keeps, because money is still owed on them.
+- **Fix:** `switchQuestion` (`shared/switchQuestion.js`) gives the question of the Outsourcing and Manufacturing buttons. It asks `keepsOwedParts` (`shared/owedRouteKeep.js`), the same rule as the `set-production-type` action, so question and action agree.
+- **Not changed:** the removal text, when nothing is asked, and the server. When the server refuses the switch, the question before it still says the part will be removed.
+- **Tests:** `test/switchQuestion.test.js`; no new sheet (non-critical).
