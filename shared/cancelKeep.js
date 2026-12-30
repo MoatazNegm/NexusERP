@@ -29,7 +29,7 @@ export const markKeptPart = (part, units) => {
 };
 
 // A part that a cancel (or a return) kept, because units of it had arrived.
-export const keptDeliveredPart = (part) => Boolean(part && (part.poNumber || part.keptNoPo === true) && (part.keptOnOrderCancel || part.keptOnPoRevert || part.lastAction === 'KEPT_ON_ORDER_CANCEL') && !NOT_DUE.includes(String(part.status || '').toUpperCase()));
+export const keptDeliveredPart = (part) => Boolean(part && (part.poNumber || part.keptNoPo === true) && (part.keptOnOrderCancel || part.keptOnPoRevert || part.lastAction === 'KEPT_ON_ORDER_CANCEL') && !NOT_DUE.includes(typeof part.status === 'string' ? part.status : String(part.status || '').toUpperCase()));
 
 // The purse of a part: money released from a purse may only go back into the same purse. null = none.
 // Without a PO number the part is a purse of its own: a JSON list, so it ends with ']' and is never the purse of a usual PO number.

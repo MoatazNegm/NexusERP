@@ -15143,7 +15143,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 order.items.forEach(item => (item.components || []).forEach(comp => {
                     if (comp != null && rjNoNumber.has(comp)) markKeptPart(comp, rjNoNumber.get(comp)); // t149
                     if (comp != null && (comp.source === 'PROCUREMENT' || comp.source === 'CONSUMED') && (comp.poNumber || rjNoNumber.has(comp)) && (comp.supplierId || comp.supplierName)
-                        && !['CANCELLED', 'NEW', 'PENDING_OFFER', 'RFP_SENT', 'AWARDED'].includes(String(comp.status || '').toUpperCase())
+                        && !['CANCELLED', 'NEW', 'PENDING_OFFER', 'RFP_SENT', 'AWARDED'].includes(typeof comp.status === 'string' ? comp.status : String(comp.status || '').toUpperCase()) // t190: exact spelling, as the payables
                         && (rjDelivered(comp) > 0 || comp.source === 'CONSUMED')) comp.keptOnOrderCancel = true;
                     if (comp != null && rjConsumedPo.has(comp)) comp.keptOnOrderCancel = true; // v1.0001334 round 5 (C-NEW-4): also one stored without a supplier name
                 }));

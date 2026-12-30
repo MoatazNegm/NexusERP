@@ -34,6 +34,8 @@ const read = (part, orders, order) => {
         name: nameOf(c.description, c.id),
         row,
         owed: row && !NOT_OWED.includes(status),
+        // t190: the stored text of one of those words in another letter case, else ''. The payables still owe it.
+        odd: typeof c.status === 'string' && c.status !== status && NOT_OWED.includes(status) ? c.status : '',
         kept: attempt(() => keptDelivered(c), false),
         noStatus: !c.status,
         flagOff: c.noRfpNeeded !== undefined && !c.noRfpNeeded,
@@ -101,8 +103,11 @@ export function owedPartsRefusal(order, nextItems, orders) {
     const lost = [];
     const cheaper = [];
 
-    for (const [key, stored] of groups(partsOf(order?.items, orders, order))) {
-        const sent = sentGroups.get(key) || [];
+    for (const [key, parts] of groups(partsOf(order?.items, orders, order))) {
+        // t190: a stored odd spelling owes. A sent one owes only when it repeats the stored text of a part it stands for.
+        const stored = parts.map((p) => (p.odd ? { ...p, owed: p.row } : p));
+        const oddTexts = new Set(stored.filter(counted).map((p) => p.odd).filter(Boolean));
+        const sent = (sentGroups.get(key) || []).map((s) => (oddTexts.has(s.odd) ? { ...s, owed: s.row } : s));
         const bought = stored.filter((p) => !p.fromStock);
         const entries = stored.filter((p) => p.fromStock);
         const looksLike = (parts, s) => parts.some((p) => p.look === s.look);
@@ -117,7 +122,9 @@ export function owedPartsRefusal(order, nextItems, orders) {
         const covers = cancelled ? sameDebt : keepsSupplier;
         // Without a status, switching the flag off makes the server store the part as NEW: nothing owed.
         // Next to a stored stock entry, a sent part with the stock link is that entry, never the bought part.
+        // An odd spelling is kept only by its own stored text: not by no status, nor in the place of another part.
         const fits = (was, s) => (was.flagOff || !(s.noStatus && s.flagOff)) &&
+            !(was.odd && s.noStatus) && (!s.odd || s.odd === was.odd) &&
             (was.fromStock || !entries.length || !linked.has(s)) && covers(was, s);
         lost.push(...uncovered(owing, sent.filter(owes), fits));
 
