@@ -123,7 +123,7 @@ import { stageOnSave, stageBeforeBlock, isFinished } from './shared/stageKeep.js
 import { buyingClosed, boughtStatus, cleanNewPart, cleanNewItems, partChangeRefusal, convertRefusal, cleanNewOrder, keepSupplierlessMarks } from './shared/buyingGate.js';
 import { owedWithoutPoRefusal } from './shared/owedWithoutPo.js';
 import { newPartRefusal } from './shared/newPartOwed.js';
-import { capitaliseType, dropSupplierOnOutsourcing, linesWithId } from './shared/outsourceSupplier.js';
+import { capitaliseType, dropSupplierOnAddedParts, dropSupplierOnOutsourcing, linesWithId } from './shared/outsourceSupplier.js';
 import { itemsRefusal, typeRefusal } from './shared/lineInput.js'; // t143: the lines are a list, a line type is text
 import { planKeepNoStatus } from './shared/keepNoStatus.js';
 import { offerSupplierDrop } from './shared/offerSupplier.js';
@@ -6163,6 +6163,10 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
         const droppedSup = dropSupplierOnOutsourcing(storedLines[idx], item, oldOrder, order);
         if (droppedSup) order.logs.push(createAuditLog(`[AUTO] Item ${idx + 1} is OUTSOURCING: supplier removed from ${droppedSup} part(s) not bought yet.`, order.status, user));
     });
+    else order.items.forEach((item, idx) => { // a new order (t143): every part is new, whatever status or PO number was sent
+        const droppedSup = dropSupplierOnAddedParts(undefined, item, null, order);
+        if (droppedSup) order.logs.push(createAuditLog(`[AUTO] Item ${idx + 1} is OUTSOURCING: supplier removed from ${droppedSup} part(s) not bought yet.`, order.status, user));
+    });
     numberLines(order);
     order.items.forEach((item, idx) => {
         if (!item.id) item.id = `item_${Date.now()}_${idx}_${Math.random().toString(36).substr(2, 5)}`;
@@ -11333,6 +11337,9 @@ app.post('/api/v1/orders/:id/items', (req, res) => {
     order.logs = order.logs || [];
     order.logs.push(createAuditLog(`Line item added: ${newItem.description} (${newItem.quantity} ${newItem.unit})`, order.status, user));
 
+    // t143: the parts of a new OUTSOURCING line name no supplier; processedOrderInternal gets the changed order as the old one here.
+    { const droppedSup = dropSupplierOnAddedParts(undefined, newItem, compKeepSnap, order);
+      if (droppedSup) order.logs.push(createAuditLog(`[AUTO] Item ${order.items.length} is OUTSOURCING: supplier removed from ${droppedSup} part(s) not bought yet.`, order.status, user)); }
     const updated = processedOrderInternal(order, db, user, false, order, false, compKeepSnap);
     // Round 1326 (ERP-PART-RECEIVED-CLIENT (3)); round 2 (N3): only what the order processing did not set back anyway (a STOCK part sent RESERVED)
     { const dl = droppedFieldsLogText(poDroppedA, reallyDroppedCount(rcvOutA, updated.items)); if (dl) { updated.logs = updated.logs || []; updated.logs.push(createAuditLog(dl, updated.status, user)); } }
@@ -11479,6 +11486,9 @@ app.put('/api/v1/orders/:id/items/:itemId', (req, res) => {
     order.items[itemIdx] = { ...oldItem, ...req.body };
     // Same rule as in processedOrderInternal, which cannot see the stored line here (this route passes the changed record as the old one).
     { const droppedSup = dropSupplierOnOutsourcing(oldItem, order.items[itemIdx], compKeepSnap, order);
+      if (droppedSup) order.logs.push(createAuditLog(`[AUTO] Item ${itemIdx + 1} is OUTSOURCING: supplier removed from ${droppedSup} part(s) not bought yet.`, order.status, user)); }
+    // t143: the same for a part added to a line that is OUTSOURCING already (its stored parts stay as they are).
+    { const droppedSup = dropSupplierOnAddedParts(compKeepSnap.items[itemIdx], order.items[itemIdx], compKeepSnap, order);
       if (droppedSup) order.logs.push(createAuditLog(`[AUTO] Item ${itemIdx + 1} is OUTSOURCING: supplier removed from ${droppedSup} part(s) not bought yet.`, order.status, user)); }
     ORDER_SAVE_KEEPS_ODD_QTY.add(order); // v1.0001319 (ERP-ITEMS-QTY-STORE1): a line's unchanged odd stored quantity stays as stored
     lineChangeLogs({ items: [oldItem] }, { items: [order.items[itemIdx]], status: order.status }, user); // R38 B11 (row 41): the line's own log (Line Item Activity)

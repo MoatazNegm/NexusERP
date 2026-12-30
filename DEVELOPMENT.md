@@ -3426,3 +3426,10 @@ User request 2026-12-17: the inventory / stock keeper enters the parts he alread
 - **Not changed:** the automatic move still drops the reservation of a warehouse part whose PO was not amended (sheets FB3815, FB3844 pin it). Stored records that are already wrong are not repaired.
 - **Overlap:** t148 changes the same function `transferReceivedItemsToFreeStock`. When it is merged, a part bought for stock (`isFreeStock`) must never count as a hub or row part there.
 - **Tests:** `test/hubPlan.test.js`, sheet FB12560 (`scripts/fb12560/`).
+
+### t143: a part new on an OUTSOURCING line names no supplier (critical, money)
+
+- **Fault:** a line added as OUTSOURCING, a new order with such a line, or a part added by line edit to a line already OUTSOURCING kept the supplier sent with it. The service started by itself and the amount was owed to the supplier. Outsourcing has no supplier (user's ruling 2026-12-14).
+- **Fix:** `dropSupplierOnAddedParts` (`shared/outsourceSupplier.js`) removes `supplierId` and `supplierName` from parts that are new on such a line, whatever status or PO number was sent. Called in `processedOrderInternal` for a new order, in `POST /orders/:id/items` and in `PUT /orders/:id/items/:itemId`, with the same log line as for a change of type.
+- **Not changed:** stored parts of the line, stock parts, and a part moved from another line that is bought or owed keep their supplier. The cost of the part stays. Stored records that are already wrong are not repaired.
+- **Tests:** `test/outsourceAddedParts.test.js`, sheet FB12580 (`scripts/fb12580/`).

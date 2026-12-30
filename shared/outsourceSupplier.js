@@ -91,3 +91,30 @@ export const dropSupplierOnOutsourcing = (storedLine, line, storedOrder = { item
   }
   return changed;
 };
+
+// A part new on an OUTSOURCING line gives up its supplier. A stored part of the same line stays as it is, and so
+// does a stored part of another line that is bought or on which an amount is due. A change of type is not handled here.
+export const dropSupplierOnAddedParts = (storedLine, line, storedOrder, order, match = matchParts) => {
+  if (!isPlainObject(line) || !Array.isArray(line.components) || line.productionType !== 'OUTSOURCING') return 0;
+  if (storedLine !== undefined && storedLine?.productionType !== 'OUTSOURCING') return 0;
+  const storedLines = listOf(storedOrder, 'items');
+  const sameLine = storedLine && (findLine(storedLines, storedLine) ?? storedLine);
+  const stored = entriesOf(sameLine, storedLines, (part) => (
+    { keep: isDue(storedOrder, part) || !isNotBought(part) }));
+  const sent = entriesOf(line, listOf(order, 'items'), () => ({}));
+  const pairs = match(stored, sent);
+  const kept = new Set();
+  for (const t of sent) {
+    const s = t.here ? pairs.get(t) : undefined;
+    if (s && (s.here || s.keep)) kept.add(t.part);
+  }
+  let changed = 0;
+  for (const part of line.components) {
+    if (!isPlainObject(part) || part.source === 'STOCK' || kept.has(part)) continue;
+    if (!isFilled(part.supplierId) && !isFilled(part.supplierName)) continue;
+    delete part.supplierId;
+    delete part.supplierName;
+    changed += 1;
+  }
+  return changed;
+};
