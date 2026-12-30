@@ -4,6 +4,7 @@ import { pairLinesAndParts } from './orderPermissions.js';
 import { isDeadLink, holderOfLines, RECEIPT_MARK } from './deadLink.js';
 import { lostParts } from './lostParts.js';
 import { partRules } from './partFacts.js';
+import { keepReceiptMarks } from './receiptMark.js'; // t212
 const linesFor = (storedLines, sentLines) => pairLinesAndParts(storedLines, sentLines).lineOf;
 
 const LINK = ['allocatedFromStockOrderId', 'allocatedFromStockOrderRef', 'allocatedFromStockCompId', 'allocatedFromStockItemId'];
@@ -336,6 +337,7 @@ const groupsOf = (stored, sent, lineOf) => {
 // Gives the sent parts without an id their stored link back. Changes sentLines in place, never storedLines.
 // Also notes the cheaper parts that take the place of an owed stock part, and the replaced parts, for owedPartsRefusal.
 export function putBackLinks(storedLines, sentLines, orders) {
+    keepReceiptMarks(storedLines, sentLines); // t212 (money): first, so that every rule below reads the server's own mark
     const own = holderOfLines(storedLines, orders);
     const stored = readable(storedLines), sent = readable(sentLines);
     const lineOf = linesFor(stored, sent);

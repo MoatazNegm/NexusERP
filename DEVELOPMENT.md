@@ -3346,3 +3346,13 @@ User request 2026-12-17: the inventory / stock keeper enters the parts he alread
 - **Changed on purpose:** a bought stored part no longer protects a part that does not stand for it.
 - **Known:** (1) a line edit that adds an open copy under the id of an owed part without a status and changes that part's description and quantity still loses the owed amount, in a later pass (`shared/keepNoStatus.js`), as before. (2) Older orders whose parts have no ids: switching many large lines in one save is slow (10 lines of 100 parts: 6 to 30 seconds).
 - **Tests:** `test/matchParts.test.js`, `test/outsourceSupplier*.test.js`, `test/switchEdited.test.js`, sheet FB11431 (`scripts/fb11431/`).
+
+## The receipt mark of a part without an id (task t212; APP_VERSION left to the release)
+
+- **Fault:** `deadLinkReceived` (`shared/deadLink.js`) is written by the server when a part with a dead stock link is received. For a part without an id, an order save or line edit stored whatever the client sent: leaving the mark out dropped it, sending it set it.
+- **Fix:** `keepReceiptMarks` (`shared/receiptMark.js`), the first step of `putBackLinks` (`shared/stockLinks.js`), so every later rule reads the server's own mark. Each sent part without an id is paired one to one with the closest stored one of its line group; it has the mark exactly when that stored part has it.
+- **Money:** no amount owed changed in the cases tried; the lost mark only switched off a second guard (`owedPartsRefusal`).
+- **Not changed:** parts with an id, the link rules, a new order and a new line (they do not call `putBackLinks`).
+- **Added at the merge:** a value that holds itself (in memory only, never in a request) is written as a loop; without it `test/shared-line-id.test.js` never ended.
+- **Open reading:** two sent lines that share one new id are paired as one group.
+- **Tests:** `test/receiptMark.test.js`, sheet FB12370 (`scripts/fb12370/`).

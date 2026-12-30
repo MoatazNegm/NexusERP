@@ -1,0 +1,51 @@
+[
+  {
+    "step_number": "1",
+    "description": "[FB12370 section G] A part without an id holds the server's mark of a received dead link. The order save or the line edit sends the part with the mark left out, false, null, or as stored; tried for used (CONSUMED) and own-stock (STOCK) parts in the states Manufactured, AWARDED, NEW, CANCELLED, IN_STOCK, RESERVED. Made-up data in a private test copy only; each case has its own order and stock order.",
+    "success_symptom": "200 and the part still has deadLinkReceived true (before the fix the mark was lost in 84 of 144 cases).",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "2",
+    "description": "[FB12371 section H] The stored part has no mark, and the client sends one, with the stock link sent or left out. Made-up data in a private test copy only; each case has its own order and stock order.",
+    "success_symptom": "200 and the stored part has no field deadLinkReceived (before the fix all 72 cases stored the client's mark).",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "3",
+    "description": "[FB12372 section I] The same parts with an id. Made-up data in a private test copy only; each case has its own order and stock order.",
+    "success_symptom": "200, the link stays, and a mark sent as stored stays. Unchanged by the fix.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "4",
+    "description": "[FB12373 section K] The part is sent without its mark, then a second write sets it to used and Manufactured. Made-up data in a private test copy only; each case has its own order and stock order.",
+    "success_symptom": "200 and the mark is still there after the first write.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "5",
+    "description": "[FB12374 section M] As FB12373 by line edit, and then the owed part is removed from the line. Made-up data in a private test copy only; each case has its own order and stock order.",
+    "success_symptom": "The removal is refused with 400 and 456.00 stays owed to the supplier.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "6",
+    "description": "[FB12375 section L] A client sends a mark on an owed part that has none stored. Made-up data in a private test copy only; each case has its own order and stock order.",
+    "success_symptom": "200, no mark is stored and the amount owed stays 456.00.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "7",
+    "description": "[FB12376 section N] One line holds a marked bolt and an unmarked nut without ids. They are sent without marks in the other order, with a mark on the nut, with the bolt left out, or with the line renamed (order save). Made-up data in a private test copy only; each case has its own order and stock order.",
+    "success_symptom": "200 and only the bolt has the mark; with the bolt left out no part has it.",
+    "points": "1",
+    "record": "status"
+  }
+]
