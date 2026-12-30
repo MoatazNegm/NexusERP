@@ -3356,3 +3356,10 @@ User request 2026-12-17: the inventory / stock keeper enters the parts he alread
 - **Added at the merge:** a value that holds itself (in memory only, never in a request) is written as a loop; without it `test/shared-line-id.test.js` never ended.
 - **Open reading:** two sent lines that share one new id are paired as one group.
 - **Tests:** `test/receiptMark.test.js`, sheet FB12370 (`scripts/fb12370/`).
+
+## A deposit on a PO amended to 0 units (task t210 g2; APP_VERSION left to the release)
+
+- **Fault:** two parts share an id, each with a PO, and a deposit below the price of one unit lies on the first. PO Extension & Amendment keeps only the whole units the money pays for, here 0. The amounts report gives money only up to a part's value, so it then showed the deposit on the other part; the first read 0 paid and its PO could be cancelled.
+- **Fix:** `partShares` (`shared/partShares.js`), called in `getComponentAllocatedPaidAmount` (`server.js`) around `supplierAllocViewAP(...).paidByPaymentOf`: a part with a PO number and no units is read as if it had 1 unit, on a copy. Stored data and the report itself are unchanged.
+- **Not changed:** `revert-po` still drops the PO of such a 0 unit part; while the deposit names no PO, the other part cannot be cancelled either (its own read still shows the deposit).
+- **Tests:** `test/partShares.test.js`, sheet FB12410 (`scripts/fb12410/`).

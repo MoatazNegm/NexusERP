@@ -1,0 +1,37 @@
+[
+  {
+    "step_number": "1",
+    "description": "[FB12410 section A] Amend the first PO (PO Extension & Amendment): it keeps 0 units and its number. Then cancel it in every way: Cancel PO on the part, Cancel PO batch, both with the extension option, and after a second amendment. Every order has two parts with one id, each on its own PO of 114 (PO-A, PO-B, 2 units of 57) with one supplier, and a deposit of 50 (less than one unit) on the first, when not said otherwise. Read after each step: the answer, the order's parts, what the supplier is owed. Private test copy only.",
+    "success_symptom": "Cancel PO and batch: refused (400) as a paid PO, nothing changed; Cancel PO names 50 L.E. The other ways: the PO, the supplier and what is owed stay.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "2",
+    "description": "[FB12411 section B] The same with other shapes: the two parts in two orders and money that names no order; both parts on one PO number; two deposits of 20 and 30; a trading line. Every order has two parts with one id, each on its own PO of 114 (PO-A, PO-B, 2 units of 57) with one supplier, and a deposit of 50 (less than one unit) on the first, when not said otherwise. Read after each step: the answer, the order's parts, what the supplier is owed. Private test copy only.",
+    "success_symptom": "All refused (400) with 50 L.E. paid, nothing changed. Before the fix (commit 0e9a7fb) the first two lost their PO.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "3",
+    "description": "[FB12412 section C] PO stored at 0 units before the fix: deposit 50; units stored as text and 56.99 paid; the second part at 0 units with the first paid in full, each payment naming its PO. Every order has two parts with one id, each on its own PO of 114 (PO-A, PO-B, 2 units of 57) with one supplier, and a deposit of 50 (less than one unit) on the first, when not said otherwise. Read after each step: the answer, the order's parts, what the supplier is owed. Private test copy only.",
+    "success_symptom": "All refused (400) with the amount paid (50, 56.99, 50), nothing changed.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "4",
+    "description": "[FB12413 section D] What must go on: no money; the deposit names the first PO and the second is cancelled; 0 units and no money; 0 units and the money is another supplier's; the second at 0 units and the money names the first PO. Every order has two parts with one id, each on its own PO of 114 (PO-A, PO-B, 2 units of 57) with one supplier, and a deposit of 50 (less than one unit) on the first, when not said otherwise. Read after each step: the answer, the order's parts, what the supplier is owed. Private test copy only.",
+    "success_symptom": "All cancelled: no PO number, the part waits for an offer again.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "5",
+    "description": "[FB12414 section E] Limits: the deposit names no PO and the second part is cancelled; the first paid in full by money that names no PO and the second at 0 units; 57 pays exactly one unit. Every order has two parts with one id, each on its own PO of 114 (PO-A, PO-B, 2 units of 57) with one supplier, and a deposit of 50 (less than one unit) on the first, when not said otherwise. Read after each step: the answer, the order's parts, what the supplier is owed. Private test copy only.",
+    "success_symptom": "First: refused as paid (50 L.E.), as before the fix. Second: refused, the text says the money names no PO (FB12300). Third: amended to 1 unit, then refused with 57 L.E. paid.",
+    "points": "1",
+    "record": "status"
+  }
+]

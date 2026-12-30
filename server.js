@@ -170,6 +170,7 @@ import { noNumberPlan, markKeptPart, keptDeliveredPart, supplierPurseKey } from 
 import { isUnprotectedOwed, unprotectedOwedPartsOf, statusLabel } from './shared/unprotectedOwed.js'; // t196
 import { capturedByPart, isAsked, pursesOfId, keptTargetsFor } from './shared/twinKeep.js'; // t176: parts that share one id
 import { partsWithIdOf, paidOnPart } from './shared/paidOnPart.js'; // t210
+import { partShares } from './shared/partShares.js'; // t210 g2
 import { unnamedMoneyRefusal } from './shared/unnamedMoney.js'; // t210 g1
 import { removeRefusal } from './shared/removeKeep.js'; // t177
 import { owedPartsRefusal } from './shared/owedKeep.js';
@@ -14570,7 +14571,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
         let paid = 0;
         // t210: when several bought parts carry the id, only the money this part holds (shared/paidOnPart.js)
         const holders = partsWithIdOf(db.orders, targetComp);
-        const own = holders.length > 1 ? supplierAllocViewAP(db.orders || [], db.supplierPayments || []).paidByPaymentOf(targetComp) : null; // null: no other bought part shares its money, the id alone tells it
+        const own = holders.length > 1 ? partShares(db.orders || [], targetComp, (list, part) => supplierAllocViewAP(list, db.supplierPayments || []).paidByPaymentOf(part)) : null; // null: no other bought part shares its money, the id alone tells it
         const holderId = own && String(holders.find(h => h.part === targetComp)?.order.id ?? order.id);
         const givenAway = Boolean(own) && (db.orders || []).some(o => (o?.items || []).some(it => (it?.components || []).some(c => isPartObject(c) && String(c.allocatedFromStockOrderId ?? '') === holderId && String(c.allocatedFromStockCompId ?? '') === String(targetComp.id))));
         (db.supplierPayments || []).forEach(sp => {
