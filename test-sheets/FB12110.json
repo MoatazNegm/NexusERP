@@ -1,0 +1,51 @@
+[
+  {
+    "step_number": "1",
+    "description": "[FB12110 section A] An older copy of the data lies beside the data file. In the newer file an order's list of lines holds an entry that is no line (empty, 5, 0, a text, an empty text, true, false; data version none, 3 and 7) and a new order was added. Sign in, open the order list, save another order. Private test copy only, made-up data.",
+    "success_symptom": "Everything answers 200. The new order is still there, the entry is gone, the real line, its parts and the stock figures are as before, the order's history has one entry with the place and value.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "2",
+    "description": "[FB12111 section B] Several such entries on one order, one on an order in technical review, one order with nothing else in its list. Open the list three times, save the order, then send such an entry in a save. Private test copy only, made-up data.",
+    "success_symptom": "Each entry is noted once with its place in the stored list, with the order's status and user System. Lines without a number get the number of their stored place. The order can be saved. The save that sends such an entry is refused (400).",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "3",
+    "description": "[FB12112 section C] The data file itself cannot be read and the older copy holds such an entry. Open the order list twice. Private test copy only, made-up data.",
+    "success_symptom": "The copy is shown without the entry, the history entry carries the time of the copy, both answers are the same, nothing is written to either file.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "4",
+    "description": "[FB12113 section D] Data without such an entry: a line with an empty part, an empty object and a list among the lines. Open the list and the order. Private test copy only, made-up data.",
+    "success_symptom": "A read writes nothing. The empty part, the object and the list stay. No history entry.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "5",
+    "description": "[FB12114 section E] The order's history is stored as a text, as an object, as null or is missing, and the order has such an entry. Private test copy only, made-up data.",
+    "success_symptom": "The stored value stays first in the history, the new entry comes after it.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "6",
+    "description": "[FB12115 section F] Start the server with such an entry in a sandbox data file and in the live file, then start it again. Private test copy only, made-up data.",
+    "success_symptom": "The start-up check reports no error, both files are clean with one history entry, the live file keeps its newest order, the second start changes nothing.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "7",
+    "description": "[FB12116 section G] The data file cannot be written (read-only) and an older copy lies beside it. Open the list twice; make the file writable and open it again. Private test copy only, made-up data.",
+    "success_symptom": "The newest data is shown, not the older copy, and the file is untouched. When it can be written, it is saved clean with one history entry.",
+    "points": "1",
+    "record": "status"
+  }
+]

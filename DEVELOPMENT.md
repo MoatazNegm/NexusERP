@@ -3281,3 +3281,11 @@ User request 2026-12-17: the inventory / stock keeper enters the parts he alread
 - **Older data:** a taken part without an id, or sharing its id with another part, leaves no kept record, so its delivered units were owed no more after the removal. `removalRefusal` (`server.js`, `removedPartRefusal` in `shared/deadStock.js`) refuses that on the line delete, line edit, order save, remove-component, set-production-type and rollback-to-logged, and names the way out (cancel the whole order, or roll it back when an id is shared).
 - **Known limit:** two taken parts that share one id, both delivered: every removal is refused after the cancel, the cancel and the rollback of the order too.
 - **Tests:** `test/takenPartRemoval.test.js`, sheet FB12050 (`scripts/fb12050/`).
+
+## An entry in an order's lines that is no line (task t158; APP_VERSION left to the release)
+
+- **Fault:** a stored entry of `order.items` that is null or a plain value (number, text, true/false) made `readDb` fail. It then handed out the older `.local.bak` copy, and the next save of anything wrote that copy over the newer data file: what was added since was gone, and the save answered 200.
+- **Fix:** `shared/orderLines.js` `dropNonLines(db, at)`, called in `readDb` after `openHistories` and before the migration, for the `.local.bak` copy (with the file's own time, nothing written) and in the start-up sweep over sandbox files. The entry is taken out once, its place and value go into the order's history, and lines without a number get the one of their stored place.
+- **Saving:** `reconcileStockAllocations` returns true when it has saved; only otherwise `readDb` saves the clean data itself. A save that fails does not fail the read.
+- **Not changed:** objects and lists among the lines, null parts (ERP-NULL-PART), and the refusal (400) of a save that sends such an entry. Any other odd value that makes a read fail still leads to the older copy.
+- **Tests:** `test/orderLines.test.js`, sheet FB12110 (`scripts/fb12110/`).
