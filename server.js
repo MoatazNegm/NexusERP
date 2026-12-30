@@ -134,6 +134,7 @@ import { openHistory, openAll as openHistories, copyHistory, cloneData } from '.
 import { dropNonLines } from './shared/orderLines.js'; // t158: entries of an order's lines that are no line
 import { makeTextSafe, mayHoldToString, statusGate } from './shared/textGuard.js';
 import { fieldTextGate, jsonCopy, nextInternalNumber } from './shared/fieldText.js';
+import { numberLines } from './shared/lineNumbers.js'; // t158: a line number that no other line of the order has
 import { AI_PROVIDERS, CLAUDE_MODELS, CLAUDE_MODEL_IDS, DEFAULT_CLAUDE_MODEL, AI_MODEL_NAME_RE, MAX_AI_MODELS, normalizeModelList, effectiveOpenAiModels, isOpenRouterUrl, modelListInputError } from './shared/aiModels.js';
 import { computeStockValue } from './shared/stockValue.js';
 import { unitsHeld } from './shared/heldUnits.js';
@@ -4606,11 +4607,8 @@ const reconcileStockAllocations = (db, targetPath = null, onlyStockIds = null) =
     // 2. Reconcile stock orders & repair item metadata / split award POs
     if (!onlyStockIds) db.orders.forEach(order => {
         const isApproved = Boolean(order.technicalReviewFinishedAt) && !order.rolledBackToLogged && order.status && ![OrderStatus.LOGGED, OrderStatus.TECHNICAL_REVIEW, OrderStatus.REJECTED].includes(order.status);
-        (order.items || []).forEach((it, idx) => {
-            if (!it.orderNumber && order.internalOrderNumber) {
-                it.orderNumber = `${order.internalOrderNumber}-${idx + 1}`;
-                changed = true;
-            }
+        if (numberLines(order)) changed = true;
+        (order.items || []).forEach((it) => {
             if (isApproved && it.isAccepted === false) {
                 it.isAccepted = true;
                 changed = true;
@@ -6104,9 +6102,9 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
         const droppedSup = dropSupplierOnOutsourcing(storedLines[idx], item, oldOrder, order);
         if (droppedSup) order.logs.push(createAuditLog(`[AUTO] Item ${idx + 1} is OUTSOURCING: supplier removed from ${droppedSup} part(s) not bought yet.`, order.status, user));
     });
+    numberLines(order);
     order.items.forEach((item, idx) => {
         if (!item.id) item.id = `item_${Date.now()}_${idx}_${Math.random().toString(36).substr(2, 5)}`;
-        if (!item.orderNumber && order.internalOrderNumber) item.orderNumber = `${order.internalOrderNumber}-${idx + 1}`;
         if (!item.logs) item.logs = [];
         if (!item.components) item.components = [];
         // ERP-ALLOC-REM: link fields only as the server wrote them; a plain remainder leaves with its allocation.
