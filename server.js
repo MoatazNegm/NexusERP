@@ -3740,18 +3740,161 @@ const getRecipients = (groupIds, db) => {
 const OWNED_HISTORY = ['users', 'userGroups', 'settings', 'inventory'];
 const KEPT_HISTORY = ['modules', 'contracts', 'notifications']; // t167: the same, without an entry of their own on an update
 const CONTACTS = ['customers', 'suppliers']; // t208: the same, with entries of their own on an update
-// t208: the parts of a sent price list that the stored one does not hold: by id, or by their content when they have none.
-const newPriceListParts = (() => {
+// t208: the parts of a sent price list that the stored one does not hold (by id; without one by part number, then by description),
+// and the text that names a part in the history.
+const { newPriceListParts, priceListPartName } = (() => {
     const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
     const objectsOf = list => (Array.isArray(list) ? list.filter(isObject) : []);
-    // the JSON text of a value, with the fields of every object in one order
-    const sameText = value => JSON.stringify(value, (key, v) => (isObject(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1))) : v));
-    const hasId = part => part.id !== undefined && part.id !== null && part.id !== '';
-    const mark = part => (hasId(part) ? `id ${sameText(part.id)}` : `part ${sameText(part)}`);
-    return (storedParts, sentParts) => {
-        const known = new Set(objectsOf(storedParts).map(mark));
-        return objectsOf(sentParts).filter(part => !known.has(mark(part)));
+    // the JSON text of a value, with the fields of every object in one order; built with a stack, so any depth works
+    class Piece {
+        constructor(text) {
+            this.text = text;
+        }
+    }
+    const sameText = value => {
+        const out = [];
+        const todo = [value];
+        while (todo.length > 0) {
+            const v = todo.pop();
+            if (v instanceof Piece) {
+                out.push(v.text);
+            } else if (Array.isArray(v)) {
+                todo.push(new Piece(']'));
+                for (let i = v.length - 1; i >= 0; i -= 1) {
+                    todo.push(v[i]);
+                    if (i > 0) todo.push(new Piece(','));
+                }
+                out.push('[');
+            } else if (isObject(v)) {
+                const keys = Object.keys(v).sort((x, y) => (x < y ? -1 : 1));
+                todo.push(new Piece('}'));
+                for (let i = keys.length - 1; i >= 0; i -= 1) {
+                    todo.push(v[keys[i]]);
+                    todo.push(new Piece(`${JSON.stringify(keys[i])}:`));
+                    if (i > 0) todo.push(new Piece(','));
+                }
+                out.push('{');
+            } else {
+                out.push(String(JSON.stringify(v)));
+            }
+        }
+        return out.join('');
     };
+
+    // The text of a field: a string, or the digits of a finite number; otherwise none. Blanks only count as none.
+    const textOf = value => {
+        const text = typeof value === 'string' ? value : typeof value === 'number' && Number.isFinite(value) ? String(value) : '';
+        return text.trim() === '' ? '' : text;
+    };
+    const same = text => text.trim().toLowerCase();
+
+    const hasId = item => item.id !== undefined && item.id !== null && item.id !== '';
+    // ids are the same when their texts are the same; other values by content, whatever the order of fields
+    const idKey = id => (typeof id === 'string' ? `s${id}` : typeof id === 'number' && Number.isFinite(id) ? `s${id}` : `j${sameText(id)}`);
+
+    // A group of stored items with one key, in stored order; `free` holds those without an id, the only ones a sent item with an id may be paired with.
+    const take = (list, slot) => {
+        while (slot.at < list.length && list[slot.at].paired) slot.at += 1;
+        return slot.at < list.length ? list[slot.at] : undefined;
+    };
+    const add = (index, key, entry) => {
+        let group = index.get(key);
+        if (!group) {
+            group = { all: [], free: [], atAll: { at: 0 }, atFree: { at: 0 } };
+            index.set(key, group);
+        }
+        group.all.push(entry);
+        if (!entry.hasId) group.free.push(entry);
+    };
+    // the first free stored item of the group that may be paired with the sent item
+    const find = (index, key, sent) => {
+        const group = index.get(key);
+        if (!group) return undefined;
+        return sent.hasId ? take(group.free, group.atFree) : take(group.all, group.atAll);
+    };
+
+    // The items of the sent list that the stored list does not hold.
+    const newItems = (storedItems, sentItems) => {
+        const stored = objectsOf(storedItems);
+        const sent = objectsOf(sentItems);
+
+        const storedIds = new Set();
+        for (const item of stored) if (hasId(item)) storedIds.add(idKey(item.id));
+
+        // step 1: items with a stored id are not new; stored items with a sent id take no part in step 2
+        const sentIds = new Set();
+        const open = [];
+        const entriesOfSent = sent.map(item => {
+            const entry = { item, hasId: hasId(item), paired: false };
+            if (entry.hasId) {
+                const key = idKey(item.id);
+                if (storedIds.has(key)) {
+                    entry.paired = true;
+                    sentIds.add(key);
+                }
+            }
+            entry.partNumber = textOf(item.partNumber);
+            entry.description = textOf(item.description);
+            return entry;
+        });
+        for (const entry of entriesOfSent) if (!entry.paired) open.push(entry);
+
+        const byCode = new Map();
+        const noCodeByTitle = new Map();
+        const codeByTitle = new Map();
+        const bare = [];
+        const bareGroup = { all: bare, free: [], atAll: { at: 0 }, atFree: { at: 0 } };
+        for (const item of stored) {
+            const entry = { hasId: hasId(item), paired: false };
+            if (entry.hasId && sentIds.has(idKey(item.id))) continue;
+            const code = textOf(item.partNumber);
+            const title = textOf(item.description);
+            if (code) {
+                add(byCode, same(code), entry);
+                if (title) add(codeByTitle, same(title), entry);
+            } else if (title) {
+                add(noCodeByTitle, same(title), entry);
+            } else {
+                bareGroup.all.push(entry);
+                if (!entry.hasId) bareGroup.free.push(entry);
+            }
+        }
+
+        const round = (finder) => {
+            for (const sentEntry of open) {
+                if (sentEntry.paired) continue;
+                const partner = finder(sentEntry);
+                if (partner) {
+                    partner.paired = true;
+                    sentEntry.paired = true;
+                }
+            }
+        };
+        // a: both have a part number, equal
+        round(s => (s.partNumber ? find(byCode, same(s.partNumber), s) : undefined));
+        // b: neither has a part number, both have a description, equal
+        round(s => (!s.partNumber && s.description ? find(noCodeByTitle, same(s.description), s) : undefined));
+        // c: exactly one has a part number, both have a description, equal
+        round(s => {
+            if (!s.description) return undefined;
+            return s.partNumber ? find(noCodeByTitle, same(s.description), s) : find(codeByTitle, same(s.description), s);
+        });
+        // d: neither has a part number or a description
+        round(s => {
+            if (s.partNumber || s.description) return undefined;
+            const slot = s.hasId ? take(bareGroup.free, bareGroup.atFree) : take(bareGroup.all, bareGroup.atAll);
+            return slot;
+        });
+
+        return entriesOfSent.filter(entry => !entry.paired).map(entry => entry.item);
+    };
+
+    // The text that names an item in a history line.
+    const itemLabel = item => {
+        if (!isObject(item)) return '(no part number or description)';
+        return textOf(item.partNumber) || textOf(item.description) || '(no part number or description)';
+    };
+    return { newPriceListParts: newItems, priceListPartName: itemLabel };
 })();
 // The stored record of the deleted suppliers is judged, never what the request says (both spellings, as in services/dataService.ts).
 const isDeletedSuppliersRecord = stored => stored.isDeletedSupplier === true ||
@@ -9782,7 +9925,7 @@ const updateInCollection = (col) => (req, res) => {
     }
 
     if (col === 'suppliers' && !isDeletedSuppliersRecord(oldItem)) { // t208
-        newPriceListParts(oldItem.priceList, req.body.priceList).forEach(p => updated.logs.push(createAuditLog(`Part added to price list: ${p.partNumber || p.description}`, undefined, user)));
+        newPriceListParts(oldItem.priceList, req.body.priceList).forEach(p => updated.logs.push(createAuditLog(`Part added to price list: ${priceListPartName(p)}`, undefined, user)));
     }
     if (CONTACTS.includes(col)) {
         updated.logs.push(createAuditLog('Profile updated', undefined, user));

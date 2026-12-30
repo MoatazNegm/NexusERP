@@ -1,0 +1,44 @@
+[
+  {
+    "step_number": "1",
+    "description": "[FB12270 section A] Nothing new, but the part has no id in one of the two lists: price changed; uploaded again with new ids; part number in other case or with blanks; id lost; a part number added to a part that had only a description; other order of parts; id 5 sent as \"5\"; part number 5 sent as \"5\". Made-up suppliers in a private test copy only. A supplier is stored with a price list, then saved with a sent list; read the answer, the stored list and the history lines 'Part added to price list: ...'.",
+    "success_symptom": "200, the list is stored as sent, no 'Part added' line (before the fix: a false line).",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "2",
+    "description": "[FB12271 section B] Really new parts: beside a part whose price changed; another id with the same number; another number with the same description; a second copy; ids \"a\" and \"A\"; the first parts of an empty list. Made-up suppliers in a private test copy only. A supplier is stored with a price list, then saved with a sent list; read the answer, the stored list and the history lines 'Part added to price list: ...'.",
+    "success_symptom": "One line for each new part, with its part number (or its description), in the order sent.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "3",
+    "description": "[FB12272 section C] The name in the line: neither part number nor description; blanks only; a part number that is an object; both are objects; part number 0; part number null. Made-up suppliers in a private test copy only. A supplier is stored with a price list, then saved with a sent list; read the answer, the stored list and the history lines 'Part added to price list: ...'.",
+    "success_symptom": "200 each time, never an error 500. The line names the part number, else the description, else '(no part number or description)'; never 'undefined' or an empty name.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "4",
+    "description": "[FB12273 section D] Odd lists: null, a text, a number, an object, a list with no part objects in it, no list sent. Made-up suppliers in a private test copy only. A supplier is stored with a price list, then saved with a sent list; read the answer, the stored list and the history lines 'Part added to price list: ...'.",
+    "success_symptom": "200, no 'Part added' line, no error.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "5",
+    "description": "[FB12274 section E] Only the server writes the history: a save that also sends a forged history entry, then a save that sends an empty history, then a restart of the server. Made-up suppliers in a private test copy only. A supplier is stored with a price list, then saved with a sent list; read the answer, the stored list and the history lines 'Part added to price list: ...'.",
+    "success_symptom": "The forged entry is not stored, nothing is wiped, only the really new part has a line, and the history is the same after the restart.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "6",
+    "description": "[FB12275 section F] Neighbours: the Deleted Suppliers record; the add part button's route; a price change after it; a customer sent with a price list. Made-up suppliers in a private test copy only. A supplier is stored with a price list, then saved with a sent list; read the answer, the stored list and the history lines 'Part added to price list: ...'.",
+    "success_symptom": "No line on the Deleted Suppliers record and on the customer; one line for the added part and none for the later price change.",
+    "points": "1",
+    "record": "status"
+  }
+]
