@@ -3275,3 +3275,9 @@ User request 2026-12-17: the inventory / stock keeper enters the parts he alread
 - **Dead links (t179):** a link that is given back brings the mark `deadLinkReceived` of its receipt with it, as `putBackLinks` does. Without it a received part that `putBackLinks` leaves alone (set back to AWARDED or NEW, cancelled, or own stock) would hold a dead link that counts as a real one.
 - **Not changed:** a copy of a received part without an id is stored as a plain own-stock part and is not limited; a plain own-stock part can still be raised above the free stock; the status, PO number and source of a part without an id are not guarded here.
 - **Tests:** `test/stock-taken.test.js`, sheet FB12000 (`scripts/fb12000/`).
+
+## Removing a part taken from a cancelled stock order (task t184; APP_VERSION left to the release)
+- **Rule (user, 2026-12-28):** after the stock order or its PO was cancelled or reverted, the taken part or its line may be removed. Units that never arrived are owed no more (money paid for them goes to the supplier's wallet); delivered units stay owed as a kept record on the stock order (`entryLeavesOrder`). A part with an active PO is still refused (`poPartsDropRefusal`).
+- **Older data:** a taken part without an id, or sharing its id with another part, leaves no kept record, so its delivered units were owed no more after the removal. `removalRefusal` (`server.js`, `removedPartRefusal` in `shared/deadStock.js`) refuses that on the line delete, line edit, order save, remove-component, set-production-type and rollback-to-logged, and names the way out (cancel the whole order, or roll it back when an id is shared).
+- **Known limit:** two taken parts that share one id, both delivered: every removal is refused after the cancel, the cancel and the rollback of the order too.
+- **Tests:** `test/takenPartRemoval.test.js`, sheet FB12050 (`scripts/fb12050/`).

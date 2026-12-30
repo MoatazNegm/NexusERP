@@ -1,7 +1,7 @@
 import { isObj, isOnTheWayPart } from './deadStockBase.js';
 
 // Refuses a write that would lower (or turn into something else) a part whose units can no longer go back to the record
-// they were taken from: the amount owed to the supplier would silently disappear. Removing a part is never refused.
+// they were taken from: the amount owed to the supplier would silently disappear. Removing a part is refused by removedPartRefusal below only.
 
 const NOT_OWED = new Set(['CANCELLED', 'NEW', 'PENDING_OFFER', 'RFP_SENT', 'AWARDED']);
 
@@ -203,4 +203,87 @@ export const sourceGoneRefusal = (order, nextItems, sourceOf) => {
         if (groups.some((g) => g.stored.some((s) => s.isProtected)) && !canPair(groups)) return refusal(order, partToName(groups));
     }
     return null;
+};
+
+// Gives every one of `parts` (stored, without id) a sent part of its own with the same pair. A sent part belongs to a
+// bucket, of which only `room` may be used here. Returns the first part that gets none, else undefined.
+const firstUnpaired = (parts, partnersOf, bucketOf, room) => {
+    const ownerOf = new Map(); // sent part -> stored part
+    const isFull = (bucket) => [...ownerOf.keys()].filter((n) => bucketOf(n) === bucket).length >= room(bucket);
+    const pairUp = (start) => {
+        const via = new Map([[start, null]]); // stored part -> the step that would take its sent part away
+        const queue = [start];
+        const visit = (owner, step) => { if (!via.has(owner)) { via.set(owner, step); queue.push(owner); } };
+        for (const x of queue) {
+            for (const y of partnersOf(x)) {
+                const owner = ownerOf.get(y);
+                if (owner === x) continue;
+                if (owner) { visit(owner, { from: x, takes: y, drops: y }); continue; }
+                const bucket = bucketOf(y);
+                if (isFull(bucket)) {
+                    // usable only if another part of this bucket is given back
+                    for (const [n, w] of ownerOf) if (bucketOf(n) === bucket) visit(w, { from: x, takes: y, drops: n });
+                    continue;
+                }
+                let step = via.get(x);
+                if (step) ownerOf.delete(step.drops);
+                ownerOf.set(y, x);
+                while (step) {
+                    const before = via.get(step.from);
+                    if (before) ownerOf.delete(before.drops);
+                    ownerOf.set(step.takes, step.from);
+                    step = before;
+                }
+                return true;
+            }
+        }
+        return false;
+    };
+    return parts.find((part) => !pairUp(part));
+};
+
+const removedRefusal = (order, part) => {
+    const record = firstName(order.internalOrderNumber, order.customerReferenceNumber, order.id);
+    const name = firstName(part.description, part.id);
+    // the cancel is refused too while two parts share one id (older data)
+    const id = idText(part.id);
+    const shared = id !== null && partsOf(order.items).some((p) => p !== part && idText(p.id) === id);
+    return {
+        error: `Record ${record}, part "${name}": the supplier delivered units of this part and only this part shows that they are owed, ` +
+            'so removing it would take money off what the supplier is owed. ' + (shared
+            ? 'Another part of this record has the same id (older data): roll the record back to Logged instead'
+            : 'Cancel this whole record instead') + ': delivered units then stay owed. Nothing was changed.',
+        errorAr: `السجل ${record}، البند "${name}": سلّم المورد وحدات من هذا البند، وهذا البند وحده يُثبت أنها مستحقة، ` +
+            'لذلك فإن حذفه سيُنقص المبلغ المستحق للمورد. ' + (shared
+            ? 'يوجد بند آخر في هذا السجل بنفس المعرّف (بيانات قديمة): أعد السجل إلى حالة "مسجل" بدلاً من ذلك'
+            : 'ألغِ هذا السجل بالكامل بدلاً من ذلك') + '، فتبقى الوحدات المستلمة مستحقة. لم يتم تغيير أي شيء.',
+    };
+};
+
+// t184: refuses a write that leaves the record without a part whose money is written nowhere else. carried(part): its money stays in the
+// books without it, or nothing of it is owed then (units that never arrived, after the source record or its PO was cancelled).
+export const removedPartRefusal = (order, nextItems, sourceOf, carried) => {
+    if (!isObj(order) || order.status === 'REJECTED') return null;
+    const stored = partsOf(order.items).map((part) => ({ part, ...describe(part) }));
+    const required = stored.filter(({ part, owed }) => owed && attempt(() => Number(part.quantity), NaN) > 0 &&
+        attempt(() => sourceOf(part), undefined) !== 'live' && !attempt(() => carried(part), false));
+    if (!required.length) return null;
+
+    const next = partsOf(nextItems).map((part) => ({ part, ...describe(part) }));
+    const storedById = groupBy(stored.filter((s) => s.id !== null), (s) => s.id);
+    const nextById = groupBy(next.filter((n) => n.id !== null), (n) => n.id);
+    const nextByPair = groupBy(next, (n) => n.pair);
+    // parts whose namesake was sent are paired first, so that the one named is the one that is gone
+    const sent = new Set(next.map((n) => attempt(() => n.part.description, undefined)));
+    required.sort((a, b) => Number(sent.has(b.part.description)) - Number(sent.has(a.part.description)));
+
+    for (const [id, list] of groupBy(required.filter((s) => s.id !== null), (s) => s.id)) {
+        const count = (nextById.get(id) || []).length;
+        if (list.length > count) return removedRefusal(order, list[count].part);
+    }
+    // a sent part with a stored id stands for that id first: only those left over are free for a part without one
+    const bucketOf = (n) => (storedById.has(n.id) ? n.id : null);
+    const room = (id) => (id === null ? Infinity : Math.max(0, nextById.get(id).length - storedById.get(id).length));
+    const lost = firstUnpaired(required.filter((s) => s.id === null), (s) => nextByPair.get(s.pair) || [], bucketOf, room);
+    return lost ? removedRefusal(order, lost.part) : null;
 };

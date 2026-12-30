@@ -156,7 +156,7 @@ import { noNumberAmendRefusal } from './shared/noNumberAmendKeep.js';
 import { amendFacts } from './shared/noNumberAmendBase.js';
 import { extensionCancelRefusal } from './shared/extensionCancelKeep.js';
 import { noPoAmendRefusal, stuckCancelRefusal } from './shared/noPoAmendKeep.js';
-import { sourceGoneRefusal } from './shared/deadStock.js';
+import { sourceGoneRefusal, removedPartRefusal } from './shared/deadStock.js';
 import { owedRouteRefusal } from './shared/owedRouteKeep.js';
 import { noPoRevertRefusal } from './shared/noPoRevertKeep.js';
 import { deliveredUnits, settleReceipt } from './shared/deliveredUnits.js';
@@ -8096,6 +8096,26 @@ function frozenStockPartOf(orders, e) {
     const k = (Array.isArray(so.keptSupplierPos) ? so.keptSupplierPos : []).find(c => isPartObject(c) && c.id === pid && !c.allocatedFromStockOrderId);
     return k ? { so, comp: k, fromKept: true } : null;
 }
+// t184 (money): asked before a write that leaves `order` with `nextItems`. After the stock order or its PO was cancelled or reverted a taken part
+// may be removed (user ruling 2026-12-28): units that never arrived are owed no more, delivered ones stay owed on the stock order
+// (entryLeavesOrder). Refused only where that record cannot be made and the debt for delivered units would be lost: older data, a taken part
+// without an id or sharing its id.
+function removalRefusal(db, order, nextItems) {
+    const orders = db.orders || [];
+    // another kind of part with the same id does not stand for the taken part
+    const taken = (Array.isArray(nextItems) ? nextItems : []).map(it => (compIsObj(it) ? { ...it, components: partListOf(it).filter(c => isPartObject(c) && c.allocatedFromStockOrderId) } : it));
+    const holds = (items, e) => (Array.isArray(items) ? items : []).some(it => compIsObj(it) && partListOf(it).some(c => isPartObject(c) && c !== e && compHasId(c) && String(c.id) === String(e.id)));
+    const sourceOf = entrySourceOf(db, order);
+    const carried = (e) => {
+        if (!(entryDeliveredQty(e) + poReleasedQty(e, orders, order) > 0)) return true;
+        if (compHasId(e) && allocHeldEntryIds(order).has(String(e.id))) return true;
+        if (sourceOf(e) !== 'kept') return false;
+        if (compHasId(e) && !holds(nextItems, e) && !holds(order.items.map(it => (compIsObj(it) ? { ...it, components: partListOf(it).filter(c => isInTransitEntry(c, orders)) } : it)), e)) return true;
+        const fz = frozenStockPartOf(orders, e); // the kept stock PO counts these units again
+        return Boolean(fz && entryOwedOn(fz.so, fz.comp, fz.fromKept, orders));
+    };
+    return removedPartRefusal(order, taken, sourceOf, carried);
+}
 // takes the delivered units of `e` (an own PO row of `holder` until now) off that part once, when the AP counts the part; the holder keeps a
 // server-owned record (ALLOC_HELD_CANCEL_F, frozen: true) so the same units are never taken twice and the admin hard delete gives
 // nothing back for them (the delivered units stay owed once: on the order that kept them, or on the kept record of the stock order)
@@ -9315,7 +9335,7 @@ const updateInCollection = (col) => (req, res) => {
         if (Array.isArray(req.body.items)) (mhOrderHeldForMargin(db, oldItem) ? pfKeepBuyingWithoutCostLoss : buyingFieldsKeepStored)(oldItem.items, req.body.items); // t125
         if (Array.isArray(req.body.items)) stockLinksPutBack(oldItem.items, req.body.items, db.orders); // t155 (money): before the rules that read the link
         { const stS = stockTakenRefusal(db, oldItem, req.body.items); if (stS) return res.status(400).json(stS); } // t170
-        if (col === 'orders' && req.body.items !== undefined) { const dsS = sourceGoneRefusal(oldItem, req.body.items, entrySourceOf(db, oldItem)); if (dsS) return res.status(400).json(dsS); }
+        if (col === 'orders' && req.body.items !== undefined) { const rmS = removalRefusal(db, oldItem, req.body.items); if (rmS) return res.status(400).json(rmS); const dsS = sourceGoneRefusal(oldItem, req.body.items, entrySourceOf(db, oldItem)); if (dsS) return res.status(400).json(dsS); }
         // t124: a plain save during review may not turn a supplier-less outsourcing part into money owed
         if (Array.isArray(req.body.items)) keepSupplierlessMarks(oldItem, (oldItem.items || []).flatMap(it => (it && it.components) || []), req.body.items.flatMap(it => (it && it.components) || []));
         if (col === 'orders' && req.body.items !== undefined) { const owS = owedPartsRefusal(oldItem, req.body.items, db.orders) || keptRaiseRefusal(oldItem, req.body.items, db.orders); if (owS) return res.status(400).json(owS); }
@@ -11171,6 +11191,7 @@ app.put('/api/v1/orders/:id/items/:itemId', (req, res) => {
       const miL = tradingMirrorPoRefusal(order, nextItems, db.orders || []); if (miL) return res.status(400).json(miL); // v1.0001320 round 2 (ERP-UPDATECOMP-COSTQTY (a))
       if (Array.isArray(req.body.components)) stockLinksPutBack([oldItem], [{ id: oldItem.id, components: req.body.components }], db.orders); // t155 (money): before the rules that read the link
       { const stL = stockTakenRefusal(db, order, nextItems); if (stL) return res.status(400).json(stL); } // t170
+      { const rmL = removalRefusal(db, order, nextItems); if (rmL) return res.status(400).json(rmL); } // t184
       { const dsL = sourceGoneRefusal(order, nextItems, entrySourceOf(db, order)); if (dsL) return res.status(400).json(dsL); }
       { const owL = owedPartsRefusal(order, nextItems, db.orders) || keptRaiseRefusal(order, nextItems, db.orders); if (owL) return res.status(400).json(owL); }
       if (mhRequestRefused(db, order, nextItems)) return res.status(400).json(mhRefusalBody());
@@ -11227,6 +11248,7 @@ app.delete('/api/v1/orders/:id/items/:itemId', (req, res) => {
     { const poD = poPartsDropRefusal(order, order.items.filter((_, k) => k !== itemIdx), db.orders || []); if (poD) return res.status(400).json(poD); }
     // v1.0001335 (ERP-P1-LINE-LOWER-STOCK, stored stock): a line with manufactured units cannot be removed
     { const ubD = usedLowerRefusal(order, order.items.filter((_, k) => k !== itemIdx)); if (ubD) return res.status(400).json(ubD); }
+    { const rmD = removalRefusal(db, order, order.items.filter((_, k) => k !== itemIdx)); if (rmD) return res.status(400).json(rmD); } // t184
     { const owD = owedPartsRefusal(order, order.items.filter((_, k) => k !== itemIdx), db.orders); if (owD) return res.status(400).json(owD); }
     const compKeepSnap = jsonCopy(order); // ERP-COMPKEEP: the order before this request
     const removed = order.items.splice(itemIdx, 1)[0];
@@ -14650,7 +14672,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 { const stRef = rollbackToLoggedStateRefusal(order, db.orders || []); if (stRef) throw new Error(stRef); }
                 // v1.0001318 (ERP-ROLLBACK-PO-LOCK-API): refused (400, English and Arabic, nothing changed) while a procurement part has an
                 // issued PO, as the Procurement screen locks it (shared/orderPermissions.js rollbackToLoggedPoRefusal); a cancelled order reopens as before.
-                { const poRef = rollbackToLoggedPoRefusal(order, db.orders || []); if (poRef) return res.status(400).json(poRef); }
+                { const poRef = rollbackToLoggedPoRefusal(order, db.orders || []) || removalRefusal(db, order, []); if (poRef) return res.status(400).json(poRef); } // + t184
                 // ERP-HELD-ROLLBACK-BLANKET (t130): a return to Logged never makes a margin-held order a blanket order
                 // flag the hold before the parts are dropped below; a flagged order must not come out of here exempt
                 noteMarginHold(db, order);
@@ -15208,6 +15230,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     }
                 }
                 
+                if (!order.blanketOrder && (newType === 'TRADING' || oldType === 'TRADING')) { const rmT = removalRefusal(db, order, order.items.map(it => (it === sptItem ? { ...it, components: [] } : it))); if (rmT) return res.status(400).json(rmT); } // t184
                 { const orR = owedRouteRefusal(order, 'set-production-type', payload, db.orders || []); if (orR) { const e = new Error(orR.error); e.errorAr = orR.errorAr; throw e; } }
                 sptItem.productionType = newType;
                 sptItem.techTouched = true;
@@ -15707,6 +15730,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 if (!rcComp) throw new Error("Component not found");
                 // v1.0001319 (ERP-ITEMS-PUT-NOLOCK, money): a part holding an issued supplier PO is not removed here (Cancel PO first)
                 { const poR = poPartsDropRefusal(order, order.items.map(it => (it === rcItem ? { ...it, components: rcItem.components.filter(c => c !== rcComp) } : it)), db.orders || []); if (poR) return res.status(400).json(poR); }
+                { const rmR = removalRefusal(db, order, order.items.map(it => (it === rcItem ? { ...it, components: rcItem.components.filter(c => c !== rcComp) } : it))); if (rmR) return res.status(400).json(rmR); } // t184
                 { const owR = owedPartsRefusal(order, order.items.map(it => (it === rcItem ? { ...it, components: rcItem.components.filter(c => c !== rcComp) } : it)), db.orders); if (owR) return res.status(400).json(owR); }
                 repointTakenEntryAllocations(db, [rcComp]); // v1.0001341 round 2 (ERP-1341-F1): older money on an entry taken from stock stays on its stock part
 
