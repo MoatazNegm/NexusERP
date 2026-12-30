@@ -3388,3 +3388,10 @@ User request 2026-12-17: the inventory / stock keeper enters the parts he alread
 - **Fix:** `keptRaiseRefusal` (`shared/raiseKeep.js`) also refuses when a stored part with `allocatedFromStockOrderId` and a usable id is no longer sent under that id: 400 in English and Arabic, naming the order and up to 3 parts and pointing to Remove. Parts sharing an id need as many sent; ids count as text, on any line. This is asked before the rules on raised worth and owed money.
 - **Not changed:** Remove on the part (`remove-component`), Return to Logged, deleting a line, orders that are not cancelled, parts without a usable id, parts not taken from stock. `owedPartsRefusal` still comes first when part of the units is unused.
 - **Tests:** `test/raiseKeep.test.js`, sheet FB12440 (`scripts/fb12440/`).
+## No PO on a part that names no supplier (task t195; APP_VERSION left to the release)
+
+- **Fault:** `issue-po-batch` issued a PO on an awarded part without a supplier on a line that is not OUTSOURCING (for example after an outsourcing award, PO, revert, and the line changed to MANUFACTURING). Its value became payable to 'Unknown'.
+- **Fix:** `poSupplierRefusal` (`shared/poSupplier.js`), asked after the older checks and before anything is changed: 400 in both languages for the whole batch. The way out is to award the part again with a supplier.
+- **Names a supplier:** an id that is in the supplier list (compared as text), or a kept supplier name (deleted supplier, old data).
+- **Not changed:** OUTSOURCING lines (no supplier, user ruling 2026-12-14), and parts already ORDERED without a supplier in stored data.
+- **Tests:** `test/poSupplier.test.js`, sheet FB12520 (`scripts/fb12520/`).

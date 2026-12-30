@@ -161,6 +161,7 @@ import { amendFacts } from './shared/noNumberAmendBase.js';
 import { extensionCancelRefusal } from './shared/extensionCancelKeep.js';
 import { noPoAmendRefusal, stuckCancelRefusal } from './shared/noPoAmendKeep.js';
 import { sourceGoneRefusal, removedPartRefusal } from './shared/deadStock.js';
+import { poSupplierRefusal } from './shared/poSupplier.js';
 import { owedRouteRefusal } from './shared/owedRouteKeep.js';
 import { noPoRevertRefusal } from './shared/noPoRevertKeep.js';
 import { deliveredUnits, settleReceipt } from './shared/deliveredUnits.js';
@@ -16380,6 +16381,9 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                       e.errorAr = `مرفوض: ${ipLinked.slice(0, 3).map(c => c.id).join('، ')} مكوّن مأخوذ من أمر مخزون؛ يتبع أمر شراء أمر المخزون ولا يمكن لهذا الطلب إصدار أمر شراء خاص به عليه. الحل: "حذف" على هذا المكوّن (remove-component) يعيد كمياته إلى أمر المخزون، ثم أضف مكوّناً جديداً ورسِّه، أو خصّص من المخزون مرة أخرى. لم يتم تغيير أي شيء.`;
                       throw e;
                   } }
+
+                // t195 (money): after the older checks, so their answers stay first
+                { const nsR = poSupplierRefusal(order, selectedComponents, db.suppliers); if (nsR) { const e = new Error(nsR.error); e.errorAr = nsR.errorAr; throw e; } }
 
                 let updatedCount = 0;
                 let auditDetails = [];

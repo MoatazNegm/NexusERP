@@ -1,0 +1,51 @@
+[
+  {
+    "step_number": "1",
+    "description": "[FB12520 section A] An awarded part names no supplier (no id, null, empty, blanks, or a deleted supplier without a kept name) on a MANUFACTURING or TRADING line or a line with no type. Issue a PO on it. Made-up data in a private test copy only; each case has its own order.",
+    "success_symptom": "400 in English and Arabic that asks for a supplier; the order is unchanged (before the fix: 200 and the value was owed to 'Unknown').",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "2",
+    "description": "[FB12521 section B] The same with outsourcing marks or a contract number on the part only, on a blanket order and on a stock order. Made-up data in a private test copy only; each case has its own order.",
+    "success_symptom": "400, the order is unchanged: only the line's type excuses a part.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "3",
+    "description": "[FB12522 section C] A batch in which one part names no supplier (same line, another line), and a batch of five such parts. Made-up data in a private test copy only; each case has its own order.",
+    "success_symptom": "400 for the whole batch and nothing is changed; the part with a supplier can then be issued alone (200, 114.00 owed to Alpha). At most three parts are named, then 'and 2 more'.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "4",
+    "description": "[FB12523 section D] After the refusal the part is awarded again to a supplier, then the PO is issued. Made-up data in a private test copy only; each case has its own order.",
+    "success_symptom": "Both answer 200 and 114.00 is owed to Alpha.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "5",
+    "description": "[FB12524 section E] Award without a supplier on an OUTSOURCING line, issue the PO, revert it, change the line to MANUFACTURING or TRADING, issue the PO again. Made-up data in a private test copy only; each case has its own order.",
+    "success_symptom": "The last step answers 400 and nothing is owed (before the fix: 114.00 owed to 'Unknown').",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "6",
+    "description": "[FB12525 section F] Parts in order: supplier named, number id, deleted supplier with its name kept, name only, an OUTSOURCING part without a supplier, mixed lines, and a part without a supplier that is not chosen. Made-up data in a private test copy only; each case has its own order.",
+    "success_symptom": "200 as before; the value is owed to the named supplier, the OUTSOURCING part waits for its contract start.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "7",
+    "description": "[FB12526 section G] A part without a supplier and also: a blank PO number, a part not awarded, another part still waiting for an offer, an unknown part id. Made-up data in a private test copy only; each case has its own order.",
+    "success_symptom": "400 with the older check's own text, as before.",
+    "points": "1",
+    "record": "status"
+  }
+]
