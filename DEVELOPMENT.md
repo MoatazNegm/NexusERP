@@ -3281,3 +3281,11 @@ User request 2026-12-17: the inventory / stock keeper enters the parts he alread
 - **Older data:** a taken part without an id, or sharing its id with another part, leaves no kept record, so its delivered units were owed no more after the removal. `removalRefusal` (`server.js`, `removedPartRefusal` in `shared/deadStock.js`) refuses that on the line delete, line edit, order save, remove-component, set-production-type and rollback-to-logged, and names the way out (cancel the whole order, or roll it back when an id is shared).
 - **Known limit:** two taken parts that share one id, both delivered: every removal is refused after the cancel, the cancel and the rollback of the order too.
 - **Tests:** `test/takenPartRemoval.test.js`, sheet FB12050 (`scripts/fb12050/`).
+
+## The same parts in another order owe the same (task t172; APP_VERSION left to the release)
+
+- **Fault:** `shared/keepNoStatus.js` puts "no status" back on a stored part that has none and owes a supplier. It paired parts without an id, or with one shared id, by their place in the list. The same parts sent in another order (order save or line edit) put it on the wrong part: 57 owed went to 0, answer 200.
+- **Fix:** the sent part that stands for a stored one is now the closest one. Only parts with the same id (over all lines), or without an id in the same line, are compared. Fewest different fields first (`supplierId` and `supplierName` count as one, `id` is not compared), then the same line, the same place, the stored order, the sent order.
+- **Limit:** without an id, more than 2 different fields are a pair only at the same place or with the same description.
+- **Not changed:** `planKeepNoStatus(storedLines, nextLines, orders)`, the owed test with the orders and their holder (t179), and what is put back. A part that owed nothing takes its own sent part, so it never becomes owed.
+- **Tests:** `test/keepNoStatusOrder.test.js`, sheet FB12170 (`scripts/fb12170/`).
