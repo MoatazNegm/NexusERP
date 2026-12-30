@@ -873,6 +873,16 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
     return hasCostSheetUploaded(o);
   };
 
+  // The tick of the whole-order box. With no entry for the order, a procurement part stored as needing an RFP
+  // unticks it. The header layout still follows isOrderNoRfp.
+  const isOrderNoRfpBoxTicked = (o: CustomerOrder) => {
+    // own keys only: an id such as 'toString' is not an entry
+    const hasEntry = Object.prototype.hasOwnProperty.call(noRfpOverrides, o.id) && noRfpOverrides[o.id] !== undefined;
+    const needsRfp = () => (o.items || []).some(it =>
+      (it.components || []).some(c => c.source === 'PROCUREMENT' && c.noRfpNeeded === false));
+    return !hasEntry && needsRfp() ? false : isOrderNoRfp(o);
+  };
+
   const isCompNoRfp = (o: CustomerOrder, item: CustomerOrderItem, comp: ManufacturingComponent) => {
     const compKey = `${o.id}_${item.id}_${comp.id}`;
     if (noRfpOverrides[compKey] !== undefined) return noRfpOverrides[compKey];
@@ -3410,7 +3420,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                             >
                               <input
                                 type="checkbox"
-                                checked={isOrderNoRfp(o)}
+                                checked={isOrderNoRfpBoxTicked(o)}
                                 onChange={(e) => handleToggleOrderNoRfp(o.id, e.target.checked)}
                                 className="rounded border-slate-300 text-amber-600 focus:ring-amber-500 h-3.5 w-3.5 cursor-pointer"
                               />
@@ -3611,19 +3621,19 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                                 <label
                                   onClick={(e) => e.stopPropagation()}
                                   className={`inline-flex items-center gap-2 px-3 py-2 rounded-xl border text-[9px] font-black uppercase cursor-pointer select-none transition-all ${
-                                    isOrderNoRfp(o)
+                                    isOrderNoRfpBoxTicked(o)
                                       ? 'bg-amber-50 border-amber-300 text-amber-900 shadow-sm'
                                       : 'bg-slate-50 border-slate-200 text-slate-500 hover:border-slate-300'
                                   }`}
                                 >
                                   <input
                                     type="checkbox"
-                                    checked={isOrderNoRfp(o)}
+                                    checked={isOrderNoRfpBoxTicked(o)}
                                     onChange={(e) => handleToggleOrderNoRfp(o.id, e.target.checked)}
                                     className="rounded border-slate-300 text-amber-600 focus:ring-amber-500 h-3.5 w-3.5 cursor-pointer"
                                   />
                                   <span className="flex items-center gap-1.5 whitespace-nowrap">
-                                    <i className={`fa-solid ${isOrderNoRfp(o) ? 'fa-bolt text-amber-500' : 'fa-paper-plane text-slate-400'} text-[9px]`}></i>
+                                    <i className={`fa-solid ${isOrderNoRfpBoxTicked(o) ? 'fa-bolt text-amber-500' : 'fa-paper-plane text-slate-400'} text-[9px]`}></i>
                                     No RFP Needed
                                   </span>
                                 </label>
