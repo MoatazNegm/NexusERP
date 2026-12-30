@@ -168,6 +168,7 @@ import { noNumberPlan, markKeptPart, keptDeliveredPart, supplierPurseKey } from 
 import { isUnprotectedOwed, unprotectedOwedPartsOf, statusLabel } from './shared/unprotectedOwed.js'; // t196
 import { capturedByPart, isAsked, pursesOfId, keptTargetsFor } from './shared/twinKeep.js'; // t176: parts that share one id
 import { partsWithIdOf, paidOnPart } from './shared/paidOnPart.js'; // t210
+import { unnamedMoneyRefusal } from './shared/unnamedMoney.js'; // t210 g1
 import { removeRefusal } from './shared/removeKeep.js'; // t177
 import { owedPartsRefusal } from './shared/owedKeep.js';
 import { isUsedUp, markUsedUp } from './shared/usedUp.js'; // t165
@@ -14581,6 +14582,14 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
         return Math.round(paid * 100) / 100;
     };
 
+    // t210 g1: what unnamedMoneyRefusal reads; throws the refusal, before anything is written
+    const refuseUnnamedMoney = (parts, action) => {
+        const r = unnamedMoneyRefusal(order, parts, action, {
+            payments: db.supplierPayments || [], paidOn: getComponentAllocatedPaidAmount, deliveredOn: (c) => deliveredUnits(c, db.orders, order),
+            poParts: (o) => supplierPoRowsAP(db.orders || []).filter(x => x.o === o).map(x => x.c) });
+        if (r) { const e = new Error(r.error); e.errorAr = r.errorAr; throw e; }
+    };
+
     // Helper: Execute Case 1 (Standard PO Cancel) or Case 2 (PO Extension & Amendment)
     // opts.orderCancelled (v1.0001217, reject-order only): the customer order is cancelled, opts.receivedQty is what the supplier delivered
     // on this PO (captured before the cancel released goods to free stock). The PO is amended to the delivered quantity (or kept as it is when
@@ -16192,6 +16201,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 // t131: a paid part with no purchase order gets a text that does not send the user to the other action
                 if (!isExtension) { const stR = stuckCancelRefusal(order, item, ccComp, { paidOn: getComponentAllocatedPaidAmount, isStockOrder }); if (stR) { const e = new Error(stR.error); e.errorAr = stR.errorAr; throw e; } }
 
+                refuseUnnamedMoney([ccComp], 'Cancel PO (cancel-component-po)');
                 const res = executeComponentPoCancelOrExtension(item, ccComp, cancelReason, isExtension);
 
                 if ((res.leftoverQty > 0.0001 || res.type === 'CANCELLED') && [OrderStatus.WAITING_FACTORY, OrderStatus.MANUFACTURING, OrderStatus.READY_FOR_PRODUCTION].includes(order.status)) {
@@ -16390,6 +16400,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 // ERP (t142, money): as cancel-component-po; one such part refuses the whole batch, before anything is written
                 if (isExtension) { const ecR = extensionCancelRefusal(order, targets.map(t => t.comp), 'cancel-po-batch', amendFacts(getComponentAllocatedPaidAmount)); if (ecR) { const e = new Error(ecR.error); e.errorAr = ecR.errorAr; throw e; } }
 
+                refuseUnnamedMoney(targets.map(t => t.comp), 'Cancel PO batch (cancel-po-batch)');
                 let hasLeftover = false;
                 targets.forEach(t => { t.paid = getComponentAllocatedPaidAmount(t.comp); }); // t210
                 targets.forEach(({ item, comp, paid }) => {
@@ -16443,6 +16454,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
 
                 { const npR = noPoAmendRefusal(order, targets.map(t => t.comp), { paidOn: getComponentAllocatedPaidAmount, isStockOrder }, targets.map(t => t.item)); if (npR) { const e = new Error(npR.error); e.errorAr = npR.errorAr; throw e; } }
                 { const nnR = noNumberAmendRefusal(order, targets.map(t => t.comp), amendFacts(getComponentAllocatedPaidAmount)); if (nnR) { const e = new Error(nnR.error); e.errorAr = nnR.errorAr; throw e; } }
+                refuseUnnamedMoney(targets.map(t => t.comp), 'PO Extension & Amendment (amend-po-extension)');
                 let hasLeftover = false;
                 targets.forEach(t => { t.paid = getComponentAllocatedPaidAmount(t.comp); }); // t210
                 targets.forEach(({ item, comp, paid }) => {

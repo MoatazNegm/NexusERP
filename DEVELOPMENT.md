@@ -3313,3 +3313,11 @@ User request 2026-12-17: the inventory / stock keeper enters the parts he alread
 - **Also:** `liveOwedStockPartOf` returns no live part for such an entry, so lowering it is refused (`sourceGoneRefusal`); an entry used up in production stays owed on a cancelled order.
 - **Not changed:** a stock part still on the same PO, reverted and not bought again, or on a cancelled stock order; an entry without an id (task t184). Cancelling the customer order still puts units that never arrived onto the new purchase (456 too much owed to the new supplier), as before: open, its own item.
 - **Tests:** `test/entryLeaving.test.js`, sheet FB12070 (`scripts/fb12070/`).
+
+## Money that names a part id but no PO (task t210 g1; APP_VERSION left to the release)
+
+- **Fault:** two parts of one order share an id and are on two POs, and a payment names the id but no PO. The amounts report shows that money on the first part, so the second read 0 paid and its PO could be cancelled, although it may be the one that was paid.
+- **Fix:** `shared/unnamedMoney.js` `unnamedMoneyRefusal`, called by `refuseUnnamedMoney` (`server.js`) in `cancel-component-po`, `cancel-po-batch` and `amend-po-extension` before anything is written: 400 in English and Arabic, naming every part in doubt and the way out (`revert-po`).
+- **Not refused:** parts on the same PO, money that names a PO or another order, another supplier, a part with units received. `revert-po` (the way out) and cancelling the whole order are unchanged.
+- **Parts without a PO number:** each counts as a PO of its own. `revert-po` refuses such a part, so its text names another way out. When no part has a number, the only step left is to record the delivery.
+- **Tests:** `test/unnamedMoney.test.js`, sheet FB12300 (`scripts/fb12300/`).
