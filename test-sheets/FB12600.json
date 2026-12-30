@@ -1,0 +1,44 @@
+[
+  {
+    "step_number": "1",
+    "description": "[FB12600 section A] Open orders with contract CT-1 and no blanket link, whose blanket mark is false, missing or true (also with withholding tax, a null link, a second save, opened by reference and from the logged list). Change the project, Save. Private test copy only, made-up data.",
+    "success_symptom": "Saved (200). Contract kept, no blanket link sent or stored, the mark stays (missing = not blanket), receivables unchanged.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "2",
+    "description": "[FB12601 section B] Open call-offs (blanket link ORD-ROOT) with no mark or mark false, with and without a contract of their own. Change the project, Save. Private test copy only, made-up data.",
+    "success_symptom": "Saved (200). Link and contract each stay in their own field, the order does not become blanket, receivables unchanged.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "3",
+    "description": "[FB12602 section C] Roll a blanket order with a contract back to Logged, once as Standard Order and once as Blanket Order. Open it, change the project, Save. Private test copy only, made-up data.",
+    "success_symptom": "Standard stays standard and its amount stays in the receivables; Blanket stays blanket.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "4",
+    "description": "[FB12603 section D] Open an order (contract with mark false, call-off, contract with mark true), press Stock Orders by mistake, type the order's own number, then its customer and reference again, change the project, Save. Private test copy only, made-up data.",
+    "success_symptom": "The blanket tab comes back. Mark, contract, link and receivables are as before.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "5",
+    "description": "[FB12604 section E] Open orders whose contract is free text ('see email') and one marked blanket whose contract was deleted. Save (New Orders shows no project field; on the blanket tab change the project). Private test copy only, made-up data.",
+    "success_symptom": "Free text: opens under New Orders, saved, text kept, not blanket. Marked order: opens under Blanket Orders and stays blanket.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "6",
+    "description": "[FB12605 section F] Choose another contract; clear the contract of a call-off; save a plain order opened right after a blanket one; save a stock order. Private test copy only, made-up data.",
+    "success_symptom": "Only the contract changes. The plain and the stock order are not blanket and carry no contract or link.",
+    "points": "1",
+    "record": "status"
+  }
+]

@@ -3448,3 +3448,11 @@ User request 2026-12-17: the inventory / stock keeper enters the parts he alread
 - **Not changed:** parts on which an amount is due, ordered parts and parts without a status keep supplier, number and amount. Stored records that are already wrong are not repaired.
 - **Changed on purpose:** two unit tests that said a `PENDING_OFFER` part with a PO number is bought.
 - **Tests:** `test/outsourceSupplierOrderNumber.test.js`, sheet FB12680 (`scripts/fb12680/`).
+### t200: an opened order keeps its blanket mark and its links (critical, money)
+
+- **Fault 1:** the order form put `contractId` into `blanketContractId` too, so saving an order that has only a contract was refused (`Blanket contract "..." not found.`).
+- **Fault 2 (money):** the form set `blanketOrder` for every order with a contract or a blanket link. Saving a call-off, or an order rolled back as Standard Order, made it blanket and its receivable dropped to 0. A call-off without a contract also got the link as its contract.
+- **Fix (`components/OrderManagement.tsx`, `loadOrder` and the look-up effect):** the stored mark, contract and link are loaded each into their own field. A missing mark counts as not blanket. New orders still take the mark from the tab.
+- **With t193:** `loadsAsBlanket` still chooses the tab an order opens under; it no longer decides the mark.
+- **Not changed:** an order that has a contract and no mark stays unmarked and keeps its receivable. Stored orders that an earlier save made blanket are not repaired.
+- **Tests:** sheet FB12600 (`scripts/fb12600/`, real screens).

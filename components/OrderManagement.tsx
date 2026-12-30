@@ -281,7 +281,7 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
     return !!(order.blanketOrder || order.contractId || order.blanketContractId);
   };
 
-  // t193: the form's blanket box (saved back with the order) is ticked only for a blanket order or a reference that names a stored contract.
+  // t193: the form opens on the blanket tab only for a blanket order or a reference that names a stored contract (t200: the mark itself is loaded as stored).
   // The lists and filters keep isOrderBlanket.
   const loadsAsBlanket = (order: CustomerOrder): boolean => marginBlanket(order, { contracts: contractsLoaded ? contracts : null, orders: existingOrders });
 
@@ -511,12 +511,6 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
     if (!editingOrderId) lastAutoLoadedRef.current = null;
   }, [editingOrderId]);
 
-  const getOrderContractId = (order: CustomerOrder): string => {
-    if (order.contractId) return order.contractId;
-    if (order.blanketContractId) return order.blanketContractId;
-    return '';
-  };
-
   // R38 B8: one rule for "this PO reference identifies that order", used by the auto-retrieval below and by Save.
   const refIdentifiesOrder = (o: CustomerOrder, ref: string, cust: string): boolean => {
     const normalizedRef = ref.trim().toLowerCase();
@@ -610,7 +604,7 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
         } else if (isBlanket && (activeTab !== 'blanket' || blanketSubTab !== 'new_blanket')) {
           setActiveTab('blanket');
           setBlanketSubTab('new_blanket');
-          setBlanketOrder(true);
+          setBlanketOrder(!!match.blanketOrder); // t200: the stored mark, never the tab
         } else if (!isBlanket && !isStock && activeTab !== 'new') {
           setActiveTab('new');
           setBlanketOrder(false);
@@ -718,7 +712,6 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
   const loadOrder = (match: CustomerOrder) => {
     const isBlanket = loadsAsBlanket(match);
     const isStock = isStockOrder(match);
-    const resolvedContractId = getOrderContractId(match);
 
     setCustomerName(isStock ? 'Internal Stock' : (match.customerName || ''));
 
@@ -731,10 +724,10 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
     setOrderDate(match.orderDate || today);
     setPaymentSlaDays(isStock ? 0 : (match.paymentSlaDays || config.settings.defaultPaymentSlaDays));
     setAppliesWithholdingTax(isStock ? false : (match.appliesWithholdingTax || false));
-    setBlanketOrder(isStock ? false : isBlanket);
+    setBlanketOrder(isStock ? false : !!match.blanketOrder); // t200: the stored mark, not the tab the order is shown under
     setProjectName(isStock ? '' : (match.projectName || ''));
-    setBlanketContractId(isStock ? '' : (match.blanketContractId || resolvedContractId));
-    setContractId(isStock ? '' : resolvedContractId);
+    setBlanketContractId(isStock ? '' : (match.blanketContractId || ''));
+    setContractId(isStock ? '' : (match.contractId || ''));
     const loadedDeliveryDays = isStock ? 0 : (match.targetDeliveryDays || 30);
     setTargetDeliveryDays(loadedDeliveryDays);
     setTargetDeliveryDate(isStock ? '' : (match.targetDeliveryDate || getDatePlusDays(match.orderDate || today, loadedDeliveryDays)));
