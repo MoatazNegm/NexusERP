@@ -3373,3 +3373,11 @@ User request 2026-12-17: the inventory / stock keeper enters the parts he alread
 - **Before the release:** the Git history still holds the old password, so it must be changed at the mail server. A record saved earlier can hold a copy of it, and a saved password wins over `SMTP_PASSWORD`: after the change, type the new one in Settings. Where none is saved, set `SMTP_PASSWORD` first or no mail goes out.
 - **Known, older:** `sendEmail` does not check the mail server's certificate (`rejectUnauthorized: false`).
 - **Tests:** sheet FB12460 (`scripts/fb12460/`).
+
+## A part that arrived stays owed when its status changes (task t198; APP_VERSION left to the release)
+
+- **Fault:** a bought part that is RECEIVED, RESERVED or STOCKED without a `receivedQty` has only its status as proof of the delivery. A line edit or `update-component` that set another status (IN_STOCK, DELIVERED, CONSUMED ...) wiped it out, and cancelling the order then dropped the debt (228 to 0). An ORDERED part that never arrived could be given such a status too, and a line edit that left out `receivedQty` lost the count.
+- **Fix:** `shared/statusKeep.js`, called after the other refusals and before anything is stored. `partsStatusRefusal` / `partStatusRefusal`: an owed part with nothing received gets none of the nine statuses of an arrived part (400, English and Arabic; Receive is the way). `keepPartsArrived` / `keepPartArrived`: the units that the status alone proved are written to `receivedQty` when the status changes (with `deadLinkReceived` for a link to nothing). In the order save and the line edit, which replace whole parts, a count left out of the request (`receivedQty`, `releasedToStockQty`, `deadLinkReceived`) stays as stored.
+- **Which units arrived:** the same test as the order cancel: `deliveredUnits`, and for an entry really taken from a stock order its counts only.
+- **Not changed:** the order save still ignores most sent statuses (`buyingFieldsKeepStored`); a count that is sent, also as 0, is judged by the older rules. Parts already stored with a later status and no count are task t183, not this one.
+- **Tests:** `test/statusKeep.test.js`, sheet FB12510 (`scripts/fb12510/`).

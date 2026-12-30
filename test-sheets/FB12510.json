@@ -1,0 +1,44 @@
+[
+ {
+  "step_number": "1",
+  "description": "[FB12510 section A] A bought part that is RECEIVED, RESERVED or STOCKED without a received quantity is set to IN_STOCK, IN_MANUFACTURING, MANUFACTURED, CONSUMED, DEPLETED or DELIVERED, by line edit and by update-component; then the order is cancelled. Made-up data in a private test copy only. Each case has its own order, supplier and part: 4 units at 50 plus 14 percent tax = 228 owed.",
+  "success_symptom": "200. The part gets the status and a received quantity of 4; 228 stays owed, also after the order is cancelled (before the fix: no quantity, 0 owed after the cancel).",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "2",
+  "description": "[FB12511 section B] An ORDERED part with nothing received is set to one of the nine statuses of an arrived part (also typed ' in-stock '), by line edit and by update-component; then the order is cancelled. Made-up data in a private test copy only. Each case has its own order, supplier and part: 4 units at 50 plus 14 percent tax = 228 owed.",
+  "success_symptom": "400 with an English and an Arabic text, the stored parts are unchanged; after the cancel 0 is owed (before the fix: 14 of these 20 were stored).",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "3",
+  "description": "[FB12512 section C] Order save and line edit leave out the stored count of a part: received quantity 4 (status changed or not) or 4 units passed on to free stock; then the order is cancelled. Made-up data in a private test copy only. Each case has its own order, supplier and part: 4 units at 50 plus 14 percent tax = 228 owed.",
+  "success_symptom": "200. The stored count stays and 228 stays owed after the cancel (before the fix: the count was gone in 6 of the 10 cases, and in 5 of them the 228 owed too).",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "4",
+  "description": "[FB12513 section D] Unchanged behaviour: a part saved as it is; an ORDERED part at cost 0 set to DELIVERED; 1 of 4 units received and set to IN_STOCK; an order save that sends another status. Made-up data in a private test copy only. Each case has its own order, supplier and part: 4 units at 50 plus 14 percent tax = 228 owed.",
+  "success_symptom": "200. No count is written on an unchanged part; the part at cost 0 becomes DELIVERED; the count of 1 stays; the order save keeps the stored status.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "5",
+  "description": "[FB12514 section E] A line edit with two parts: one arrived and one ORDERED. First both get a later status, then only the arrived one. Made-up data in a private test copy only. Each case has its own order, supplier and part: 4 units at 50 plus 14 percent tax = 228 owed.",
+  "success_symptom": "First: 400, neither part changes. Second: 200, only the arrived part gets its count; 228 of the 456 stays owed after the cancel.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "6",
+  "description": "[FB12515 section F] An ORDERED part is refused IN_STOCK, then received with Receive; then the order is cancelled. Made-up data in a private test copy only. Each case has its own order, supplier and part: 4 units at 50 plus 14 percent tax = 228 owed.",
+  "success_symptom": "The refusal changes nothing, Receive works, and 228 stays owed after the cancel.",
+  "points": "1",
+  "record": "status"
+ }
+]

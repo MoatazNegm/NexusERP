@@ -175,6 +175,7 @@ import { unnamedMoneyRefusal } from './shared/unnamedMoney.js'; // t210 g1
 import { removeRefusal } from './shared/removeKeep.js'; // t177
 import { owedPartsRefusal } from './shared/owedKeep.js';
 import { harmfulFirstParts } from './shared/unmarkedMirror.js'; // t199
+import { partStatusRefusal, partsStatusRefusal, keepPartArrived, keepPartsArrived } from './shared/statusKeep.js'; // t198
 import { isUsedUp, markUsedUp } from './shared/usedUp.js'; // t165
 import { markOffRefusal } from './shared/markOffKeep.js'; // t152
 import { putBackLinks as stockLinksPutBack, linkKeepers as stockLinkKeepers } from './shared/stockLinks.js';
@@ -9601,6 +9602,9 @@ const updateInCollection = (col) => (req, res) => {
         // t152 (money): the whole-record save may not take the "no purchase order needed" / outsourcing marks off a part with no supplier PO
         if (col === 'orders' && req.body.items !== undefined) { const moS = markOffRefusal(oldItem, req.body.items); if (moS) return res.status(400).json(moS); }
         { const lc = pfSaveCostRefusal(mhOrderHeldForMargin(db, oldItem), oldItem.items, req.body.items); if (lc) return res.status(400).json(lc); } // t125
+        // t198 (money): a part that never arrived gets no status of an arrived one; an arrived part keeps its count when its status changes
+        { const stA = partsStatusRefusal(oldItem, oldItem.items, req.body.items, db.orders); if (stA) return res.status(400).json(stA); }
+        keepPartsArrived(oldItem, oldItem.items, req.body.items, db.orders);
         { const osRs = ownStockRaises(oldItem, Array.isArray(req.body.items) ? req.body.items : []); const osR = ownStockRaiseRefusal(db, oldItem, osRs); if (osR) return res.status(400).json(osR); applyOwnStockRaises(osRs); }
     }
 
@@ -11443,6 +11447,11 @@ app.put('/api/v1/orders/:id/items/:itemId', (req, res) => {
       { const dsL = sourceGoneRefusal(order, nextItems, entrySourceOf(db, order)); if (dsL) return res.status(400).json(dsL); }
       { const owL = owedPartsRefusal(order, nextItems, db.orders) || keptRaiseRefusal(order, nextItems, db.orders); if (owL) return res.status(400).json(owL); }
       if (mhRequestRefused(db, order, nextItems)) return res.status(400).json(mhRefusalBody());
+      if (Array.isArray(req.body.components)) { // t198 (money), as in the order save
+          const sentLine = [{ id: oldItem.id, components: req.body.components }];
+          const stA = partsStatusRefusal(order, [oldItem], sentLine, db.orders); if (stA) return res.status(400).json(stA);
+          keepPartsArrived(order, [oldItem], sentLine, db.orders);
+      }
       // ERP-OWNSTOCK-RAISE-RESERVE: a raised used-up own-stock part is taken from stock again and reserves the extra units
       { const osRs = ownStockRaises(order, [nextItems[itemIdx]]); const osR = ownStockRaiseRefusal(db, order, osRs); if (osR) return res.status(400).json(osR); applyOwnStockRaises(osRs); } }
     const compKeepSnap = jsonCopy(order); // ERP-COMPKEEP: the order before this request
@@ -16159,6 +16168,8 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 // After the refusals above, which judge the values as sent.
                 if (isPriced(ucComp.unitCost) && payload.updates && Object.hasOwn(payload.updates, 'unitCost') && isNoPrice(payload.updates.unitCost)
                     && mhOrderHeldForMargin(db, order)) delete payload.updates.unitCost;
+                { const stA = partStatusRefusal(order, ucComp, payload.updates, db.orders); if (stA) return res.status(400).json(stA); } // t198 (money)
+                keepPartArrived(order, ucComp, payload.updates, db.orders);
                 // t132: only a put-back to pending drops the old supplier (never the No-RFP-needed box)
                 const ucDrop = offerSupplierDrop(ucComp, payload.updates);
                 Object.assign(ucComp, payload.updates);
