@@ -168,3 +168,49 @@ test('the inputs are not changed', () => {
     assert.ok(keptRaiseRefusal(order, next));
     assert.strictEqual(JSON.stringify([order, next]), before);
 });
+
+const TAKEN = { id: 's1', description: 'bolt', quantity: 4, unitCost: 100, allocatedFromStockOrderId: 'so1' };
+const resent = changed({ allocatedFromStockOrderId: undefined }, TAKEN);
+
+test('stock-taken: dropping the id is refused', () => {
+    refused([TAKEN], [changed({ id: 'new', quantity: 40 }, TAKEN)], 'new id');
+    refused([TAKEN], [changed({ id: undefined, quantity: 40 }, TAKEN)], 'no id');
+    refused([TAKEN], [], 'nothing in its place');
+    for (const next of [[], [{ components: [] }], null, undefined, 'x']) {
+        assert.ok(keptRaiseRefusal(orderOf([TAKEN]), next)?.error, 'line dropped');
+    }
+    refused([changed({ id: 0 }, TAKEN)], [], 'number id');
+});
+
+test('stock-taken: the id is what counts, as text, on any line', () => {
+    accepted([TAKEN], [resent], 'no mark on the sent part');
+    accepted([changed({ id: 5 }, TAKEN)], [changed({ id: '5' }, resent)]);
+    const order = { status: 'REJECTED', items: [{ components: [TAKEN] }, { components: [] }] };
+    assert.strictEqual(keptRaiseRefusal(order, [{ components: [] }, { components: [resent] }]), null);
+});
+
+test('stock-taken: parts sharing an id need as many sent', () => {
+    const half = changed({ quantity: 2 }, TAKEN);
+    refused([half, half], [changed({ quantity: 1 }, half)]);
+    accepted([half, half], [half, half]);
+    const order = { status: 'REJECTED', items: [{ components: [half] }, { components: [half] }] };
+    assert.ok(keptRaiseRefusal(order, lines(half))?.error);
+});
+
+test('stock-taken: no usable id, not from stock, or order not cancelled is not judged', () => {
+    for (const id of [undefined, null, '', NaN, Infinity, {}, ['a']]) accepted([changed({ id }, TAKEN)], [], String(id));
+    accepted([changed({ allocatedFromStockOrderId: '' }, TAKEN)], []);
+    accepted([KEPT], [], 'used but not taken from stock');
+    assert.strictEqual(judge([TAKEN], [], { status: 'APPROVED' }), null);
+});
+
+test('stock-taken: the refusal names the order and at most 3 dropped parts, in both languages', () => {
+    const stored = [1, 2, 3, 4, 5].map(n => changed({ id: `s${n}`, description: n === 2 ? '' : `bolt${n}` }, TAKEN));
+    const { error, errorAr } = judge(stored, [stored[4]], { internalOrderNumber: 'INT-7' });
+    for (const text of [error, errorAr]) {
+        for (const wanted of ['INT-7', 'bolt1', 's2', 'bolt3']) assert.ok(text.includes(wanted), wanted);
+        assert.ok(!text.includes('bolt4') && !text.includes('bolt5'));
+    }
+    assert.match(error, /Use Remove on the part/);
+    assert.match(errorAr, /إزالة/);
+});

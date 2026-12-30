@@ -3381,3 +3381,10 @@ User request 2026-12-17: the inventory / stock keeper enters the parts he alread
 - **Which units arrived:** the same test as the order cancel: `deliveredUnits`, and for an entry really taken from a stock order its counts only.
 - **Not changed:** the order save still ignores most sent statuses (`buyingFieldsKeepStored`); a count that is sent, also as 0, is judged by the older rules. Parts already stored with a later status and no count are task t183, not this one.
 - **Tests:** `test/statusKeep.test.js`, sheet FB12510 (`scripts/fb12510/`).
+
+## A part taken from stock cannot leave a cancelled order by a save (task t163; APP_VERSION left to the release)
+
+- **Fault:** on a cancelled order an order save or line edit could drop a used-up part taken from a stock order and send it again under a new id with any quantity (4 units became 40). Removal was not judged there.
+- **Fix:** `keptRaiseRefusal` (`shared/raiseKeep.js`) also refuses when a stored part with `allocatedFromStockOrderId` and a usable id is no longer sent under that id: 400 in English and Arabic, naming the order and up to 3 parts and pointing to Remove. Parts sharing an id need as many sent; ids count as text, on any line. This is asked before the rules on raised worth and owed money.
+- **Not changed:** Remove on the part (`remove-component`), Return to Logged, deleting a line, orders that are not cancelled, parts without a usable id, parts not taken from stock. `owedPartsRefusal` still comes first when part of the units is unused.
+- **Tests:** `test/raiseKeep.test.js`, sheet FB12440 (`scripts/fb12440/`).

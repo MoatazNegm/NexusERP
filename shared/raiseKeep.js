@@ -115,8 +115,23 @@ const raisesOwed = (sent, stored, read) => {
         .some(supplier => totalsHigher(after.get(supplier) ?? [], before.get(supplier) ?? []));
 };
 
-// null, or a refusal { error, errorAr } when a change would raise what a part of a cancelled order is worth,
-// or what is owed on it.
+// Stored parts taken from stock that the change no longer holds under their id. Parts sharing an id cannot be told
+// apart, so all of them are listed when fewer are sent. Parts without a usable id are not judged.
+const droppedStock = (sent, stored) => [...stored].flatMap(([key, parts]) => {
+    if (key === null) return [];
+    const taken = parts.filter(part => present(part.allocatedFromStockOrderId));
+    return (sent.get(key)?.length ?? 0) < taken.length ? taken : [];
+});
+
+const addNames = (names, parts) => {
+    for (const part of parts) {
+        const name = nameOf(part.description) ?? nameOf(part.id);
+        if (name !== null) names.add(name);
+    }
+};
+
+// null, or a refusal { error, errorAr } when a change would raise what a part of a cancelled order is worth
+// or what is owed on it, or would no longer hold a part taken from stock under its id.
 export function keptRaiseRefusal(order, nextItems, orders) {
     if (order?.status !== 'REJECTED') return null;
 
@@ -124,6 +139,18 @@ export function keptRaiseRefusal(order, nextItems, orders) {
     const sent = byId(partsOf(nextItems));
     const before = byId(partsOf(order.items));
     const names = new Set();
+    const orderName = nameOf(order.internalOrderNumber) ?? nameOf(order.customerReferenceNumber) ?? nameOf(order.id) ?? '?';
+
+    const dropped = droppedStock(sent, before);
+    if (dropped.length > 0) {
+        addNames(names, dropped);
+        const parts = [...names].slice(0, NAMED_PARTS);
+        return {
+            error: `Order ${orderName} is cancelled: parts taken from stock cannot be dropped or re-entered under a new id (${parts.join(', ')}). Use Remove on the part instead.`,
+            errorAr: `الطلب ${orderName} ملغى: لا يمكن إسقاط القطع المأخوذة من المخزون أو إعادة إدخالها بمعرّف جديد (${parts.join('، ')}). استخدم «إزالة» على القطعة بدلاً من ذلك.`,
+        };
+    }
+
     let refused = false;
     // Stored groups first, then the ids found only in the sent parts.
     for (const key of new Set([...before.keys(), ...sent.keys()])) {
@@ -132,14 +159,10 @@ export function keptRaiseRefusal(order, nextItems, orders) {
         const frozen = stored.filter(isFrozen);
         if (!(frozen.length > 0 && raises(next, stored)) && !raisesOwed(next, stored, read)) continue;
         refused = true;
-        for (const part of frozen.length > 0 ? frozen : next.filter(row => read(row) !== null)) {
-            const name = nameOf(part.description) ?? nameOf(part.id);
-            if (name !== null) names.add(name);
-        }
+        addNames(names, frozen.length > 0 ? frozen : next.filter(row => read(row) !== null));
     }
     if (!refused) return null;
 
-    const orderName = nameOf(order.internalOrderNumber) ?? nameOf(order.customerReferenceNumber) ?? nameOf(order.id) ?? '?';
     const parts = [...names].slice(0, NAMED_PARTS);
     return {
         error: `Order ${orderName} is cancelled: its kept parts cannot be raised in quantity, unit cost or tax (${parts.join(', ') || 'unnamed part'}).`,
