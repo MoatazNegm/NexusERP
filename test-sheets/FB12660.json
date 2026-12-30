@@ -36,8 +36,8 @@
   },
   {
     "step_number": "6",
-    "description": "[FB12665 section F] Neighbours: Manufactured with neither PO number nor send id; ORDERED with Cancel PO; RECEIVED without a count amended on both kinds of line; IN_STOCK with 1 of 4 counted, amended; IN_STOCK with 4 units passed on to free stock. Private test copy only, made-up data: 4 units at 50 plus 14 percent tax = 228 owed, no stored received quantity.",
-    "success_symptom": "As before the fix: 0 owed after the order cancel; 0 owed and the part back at PENDING_OFFER; RESERVED without a count, or Manufactured with a count of 4, 228 owed; RESERVED with 1 unit, 57 owed; Cancel PO refused and 228 owed.",
+    "description": "[FB12665 section F] Neighbours: ORDERED with Cancel PO; RECEIVED without a count amended on both kinds of line; IN_STOCK with 1 of 4 counted, amended; IN_STOCK with 4 units passed on to free stock. Private test copy only, made-up data: 4 units at 50 plus 14 percent tax = 228 owed, no stored received quantity.",
+    "success_symptom": "As before the fix: 0 owed and the part back at PENDING_OFFER; RESERVED without a count, or Manufactured with a count of 4, 228 owed; RESERVED with 1 unit, 57 owed; Cancel PO refused and 228 owed.",
     "points": "1",
     "record": "status"
   }

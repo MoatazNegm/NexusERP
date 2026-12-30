@@ -15485,9 +15485,11 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 // v1.0001218 (validator G2, G3): every supplier PO the cancel keeps because the supplier delivered on it is marked keptOnOrderCancel
                 // (AP keeps it although the order is REJECTED; a reopen moves it to order.keptSupplierPos), and the money that was paid on it goes back
                 // onto it up to its kept value (supplier PO wallet); only the excess stays in the supplier general wallet.
+                // t217: a part without a supplier stays due as well when units of it arrived and money is due for them; one whose values cannot be read is left out
+                const rjDueNoSupplier = (comp) => { try { return rjDelivered(comp) > 0 && supplierOwed(order, comp, db.orders) > 0; } catch { return false; } };
                 order.items.forEach(item => (item.components || []).forEach(comp => {
                     if (comp != null && rjNoNumber.has(comp)) markKeptPart(comp, rjNoNumber.get(comp)); // t149
-                    if (comp != null && (comp.source === 'PROCUREMENT' || comp.source === 'CONSUMED') && (comp.poNumber || rjNoNumber.has(comp)) && (comp.supplierId || comp.supplierName)
+                    if (comp != null && (comp.source === 'PROCUREMENT' || comp.source === 'CONSUMED') && (comp.poNumber || rjNoNumber.has(comp)) && (comp.supplierId || comp.supplierName || rjDueNoSupplier(comp))
                         && !['CANCELLED', 'NEW', 'PENDING_OFFER', 'RFP_SENT', 'AWARDED'].includes(typeof comp.status === 'string' ? comp.status : String(comp.status || '').toUpperCase()) // t190: exact spelling, as the payables
                         && (rjDelivered(comp) > 0 || comp.source === 'CONSUMED')) comp.keptOnOrderCancel = true;
                     if (comp != null && rjConsumedPo.has(comp)) comp.keptOnOrderCancel = true; // v1.0001334 round 5 (C-NEW-4): also one stored without a supplier name

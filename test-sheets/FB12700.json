@@ -1,0 +1,23 @@
+[
+  {
+    "step_number": "1",
+    "description": "[FB12700 section G] A bought part that arrived (RECEIVED, STOCKED, RESERVED, IN_STOCK, IN_MANUFACTURING, MANUFACTURED, CONSUMED, DEPLETED, DELIVERED, also typed otherwise), with only a supplier, with no PO number and no supplier, or with a PO number and no supplier: Cancel PO, hard delete, order cancel, hard delete again. Private test copy only, made-up data: 4 units at 50 plus 14 percent tax = 228 owed, no stored received quantity.",
+    "success_symptom": "Cancel PO and both hard deletes are refused (400), the order cancel works (200) and 228 stays owed after every step. Free stock: 4 units for the three delivered marks, 0 for the others, as before. Before the fix the order cancel dropped the debt.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "2",
+    "description": "[FB12701 section H] The same parts: the PO is amended, then hard delete, order cancel, hard delete again. Private test copy only, made-up data: 4 units at 50 plus 14 percent tax = 228 owed, no stored received quantity.",
+    "success_symptom": "The amend and the order cancel work (200), both hard deletes are refused (400), 228 stays owed after every step.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "3",
+    "description": "[FB12702 section I] A service part (contract number, no RFP needed, or outsourcing request) without a supplier: Cancel PO, then order cancel. An ORDERED part without a supplier: order cancel, then hard delete. Private test copy only, made-up data: 4 units at 50 plus 14 percent tax = 228 owed, no stored received quantity.",
+    "success_symptom": "All steps work (200) and nothing is owed: a service without a supplier is a cost, and a part that never arrived does not stay due.",
+    "points": "1",
+    "record": "status"
+  }
+]
