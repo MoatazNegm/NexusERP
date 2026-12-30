@@ -44,13 +44,14 @@ test('parts without an id: the stored one stays, the new one does not', () => {
 });
 
 test('a part moved from another line keeps its supplier only when bought or due', () => {
-  for (const [extra, keeps] of [[{ status: 'ORDERED' }, true], [{ status: 'AWARDED' }, true], [{ poNumber: 'PO-1' }, true], [{ status: 'NEW' }, false], [{}, false]]) {
+  for (const [extra, keeps] of [[{ status: 'ORDERED' }, true], [{ status: 'AWARDED' }, true], [{ status: undefined, poNumber: 'PO-1' }, true], [{ poNumber: 'PO-1' }, false], [{ status: 'NEW' }, false], [{}, false]]) {
     for (const storedLine of [undefined, line('OUTSOURCING', [])]) {
       const stored = { status: 'WAITING_SUPPLIERS', items: [line('TRADING', [part(extra)], 'l0'), ...(storedLine ? [storedLine] : [])] };
       const next = line('OUTSOURCING', [part({ ...extra, ...(keeps ? {} : { status: 'ORDERED' }) })]);
       const order = { status: 'WAITING_SUPPLIERS', items: [line('TRADING', [], 'l0'), next] };
       assert.equal(drop(storedLine, next, stored, order), keeps ? 0 : 1, JSON.stringify(extra));
       assert.equal(next.components[0].supplierId, keeps ? 's1' : undefined);
+      assert.equal(next.components[0].poNumber, keeps ? extra.poNumber : undefined); // t159 g2: a number alone would still be owed
     }
   }
 });

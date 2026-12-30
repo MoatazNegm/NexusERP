@@ -1,0 +1,23 @@
+[
+  {
+    "step_number": "1",
+    "description": "[FB12680 section A] A TRADING or MANUFACTURING line has one part with a PO number, status New or Pending offer (with a supplier, only a supplier name, or none; 0 or 1 piece delivered; order logged, in technical review, active or blanket). Nothing is owed. Change the line to OUTSOURCING by the type action, the order save, the line save or the type alone; finish the study where it is open; save the order again. One order per case, parts of 2 pieces at 50 plus 14% tax (114). Private test copy only, made-up data.",
+    "success_symptom": "Accepted (200). 0 is owed after every step. The part names no supplier and no PO number; the old number is kept in releasedPoNumber (Part History) and a log line says 'supplier removed from 1 part(s) not bought yet'. Exception: the type action on a TRADING line of an order that is not a blanket removes the part as before.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "2",
+    "description": "[FB12681 section B] The same change on a line that also has a part without a status whose 114 is owed to another supplier, in both orders of the parts, New and Pending offer, all four ways. One order per case, parts of 2 pieces at 50 plus 14% tax (114). Private test copy only, made-up data.",
+    "success_symptom": "Accepted (200). The owed part keeps its supplier and exactly 114 stays owed. The New or Pending offer part loses supplier and PO number.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "3",
+    "description": "[FB12682 section C] Change the line to OUTSOURCING by order save, line save and type alone when its part is Ordered with a PO number, has no status with and without a PO number, or is New without a PO number. One order per case, parts of 2 pieces at 50 plus 14% tax (114). Private test copy only, made-up data.",
+    "success_symptom": "Accepted (200). The first three keep supplier, PO number and the 114 owed. The New part without a PO number loses its supplier and 0 is owed.",
+    "points": "1",
+    "record": "status"
+  }
+]

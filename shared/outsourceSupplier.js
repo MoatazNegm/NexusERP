@@ -1,5 +1,5 @@
-// A line that becomes OUTSOURCING gives up the supplier of its parts that are not bought yet,
-// except where an amount is due on the stored part that the sent one stands for.
+// A line that becomes OUTSOURCING gives up the supplier and the order number of its parts that are not bought yet
+// (the number moves to releasedPoNumber), except where an amount is due on the stored part that the sent one stands for.
 import { supplierOwed } from './owedRouteBase.js'; // the amount set-production-type refuses on
 import { matchParts } from './matchParts.js';
 
@@ -24,12 +24,22 @@ export const capitaliseType = (line, storedLines = []) => {
 // Parts without an id count as sharing one.
 const idKey = (part) => (isText(part.id) ? String(part.id) : '');
 
-const isNotBought = ({ status, poNumber }) => {
-  const statusOpen = status === undefined || status === null
-    || (typeof status === 'string' && ['', 'NEW', 'PENDING_OFFER'].includes(normal(status)));
-  const noPo = poNumber === undefined || poNumber === null
-    || (typeof poNumber === 'string' && poNumber.trim() === '');
-  return statusOpen && noPo;
+const isEmpty = (v) => v === undefined || v === null || (typeof v === 'string' && v.trim() === '');
+
+// An order number tells that a part is bought only where the status is empty.
+const isNotBought = ({ status, poNumber }) => ['NEW', 'PENDING_OFFER'].includes(normal(status)) || (isEmpty(status) && isEmpty(poNumber));
+
+// Takes the supplier and the order number off a part; false when it has neither.
+const release = (part) => {
+  const hasNumber = isFilled(part.poNumber);
+  if (!hasNumber && !isFilled(part.supplierId) && !isFilled(part.supplierName)) return false;
+  delete part.supplierId;
+  delete part.supplierName;
+  if (hasNumber) {
+    part.releasedPoNumber = part.poNumber;
+    delete part.poNumber;
+  }
+  return true;
 };
 
 const listOf = (holder, name) => (isPlainObject(holder) && Array.isArray(holder[name]) ? holder[name] : []);
@@ -84,15 +94,12 @@ export const dropSupplierOnOutsourcing = (storedLine, line, storedOrder = { item
   let changed = 0;
   for (const part of line.components) {
     if (!isPlainObject(part) || part.source === 'STOCK' || kept.has(part)) continue;
-    if (!isFilled(part.supplierId) && !isFilled(part.supplierName)) continue;
-    delete part.supplierId;
-    delete part.supplierName;
-    changed += 1;
+    if (release(part)) changed += 1;
   }
   return changed;
 };
 
-// A part new on an OUTSOURCING line gives up its supplier. A stored part of the same line stays as it is, and so
+// A part new on an OUTSOURCING line gives up its supplier and order number. A stored part of the same line stays as it is, and so
 // does a stored part of another line that is bought or on which an amount is due. A change of type is not handled here.
 export const dropSupplierOnAddedParts = (storedLine, line, storedOrder, order, match = matchParts) => {
   if (!isPlainObject(line) || !Array.isArray(line.components) || line.productionType !== 'OUTSOURCING') return 0;
@@ -111,10 +118,7 @@ export const dropSupplierOnAddedParts = (storedLine, line, storedOrder, order, m
   let changed = 0;
   for (const part of line.components) {
     if (!isPlainObject(part) || part.source === 'STOCK' || kept.has(part)) continue;
-    if (!isFilled(part.supplierId) && !isFilled(part.supplierName)) continue;
-    delete part.supplierId;
-    delete part.supplierName;
-    changed += 1;
+    if (release(part)) changed += 1;
   }
   return changed;
 };

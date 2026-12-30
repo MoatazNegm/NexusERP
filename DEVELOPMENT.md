@@ -3440,3 +3440,11 @@ User request 2026-12-17: the inventory / stock keeper enters the parts he alread
 - **Fix:** `switchQuestion` (`shared/switchQuestion.js`) gives the question of the Outsourcing and Manufacturing buttons. It asks `keepsOwedParts` (`shared/owedRouteKeep.js`), the same rule as the `set-production-type` action, so question and action agree.
 - **Not changed:** the removal text, when nothing is asked, and the server. When the server refuses the switch, the question before it still says the part will be removed.
 - **Tests:** `test/switchQuestion.test.js`; no new sheet (non-critical).
+
+### t159 g2: a NEW or PENDING_OFFER part with a PO number is not bought (critical, money)
+
+- **Fault:** `shared/outsourceSupplier.js` read any PO number as bought. A part with status `NEW` or `PENDING_OFFER` and a PO number, not owed before, kept both when its line became OUTSOURCING; the order pass or `finalize-study` then started the service and the amount was owed. Without a supplier it was owed to "Unknown", because of the number alone.
+- **Fix:** such a part is not bought. It gives up its supplier and its PO number; the number is kept in `releasedPoNumber`, as when an order is cancelled, so Part History still shows it. A PO number means bought only when the status is empty. The log line of an order save and a line save says so. `dropSupplierOnAddedParts` (t143) follows the same rule.
+- **Not changed:** parts on which an amount is due, ordered parts and parts without a status keep supplier, number and amount. Stored records that are already wrong are not repaired.
+- **Changed on purpose:** two unit tests that said a `PENDING_OFFER` part with a PO number is bought.
+- **Tests:** `test/outsourceSupplierOrderNumber.test.js`, sheet FB12680 (`scripts/fb12680/`).

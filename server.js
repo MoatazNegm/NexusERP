@@ -6161,7 +6161,7 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
     const storedLines = oldOrder ? findStoredLines(order.items, oldOrder.items) : [];
     if (oldOrder) order.items.forEach((item, idx) => {
         const droppedSup = dropSupplierOnOutsourcing(storedLines[idx], item, oldOrder, order);
-        if (droppedSup) order.logs.push(createAuditLog(`[AUTO] Item ${idx + 1} is OUTSOURCING: supplier removed from ${droppedSup} part(s) not bought yet.`, order.status, user));
+        if (droppedSup) order.logs.push(createAuditLog(`[AUTO] Item ${idx + 1} is OUTSOURCING: supplier removed from ${droppedSup} part(s) not bought yet (an order number left on them is released).`, order.status, user));
     });
     else order.items.forEach((item, idx) => { // a new order (t143): every part is new, whatever status or PO number was sent
         const droppedSup = dropSupplierOnAddedParts(undefined, item, null, order);
@@ -11488,7 +11488,7 @@ app.put('/api/v1/orders/:id/items/:itemId', (req, res) => {
     order.items[itemIdx] = { ...oldItem, ...req.body };
     // Same rule as in processedOrderInternal, which cannot see the stored line here (this route passes the changed record as the old one).
     { const droppedSup = dropSupplierOnOutsourcing(oldItem, order.items[itemIdx], compKeepSnap, order);
-      if (droppedSup) order.logs.push(createAuditLog(`[AUTO] Item ${itemIdx + 1} is OUTSOURCING: supplier removed from ${droppedSup} part(s) not bought yet.`, order.status, user)); }
+      if (droppedSup) order.logs.push(createAuditLog(`[AUTO] Item ${itemIdx + 1} is OUTSOURCING: supplier removed from ${droppedSup} part(s) not bought yet (an order number left on them is released).`, order.status, user)); }
     // t143: the same for a part added to a line that is OUTSOURCING already (its stored parts stay as they are).
     { const droppedSup = dropSupplierOnAddedParts(compKeepSnap.items[itemIdx], order.items[itemIdx], compKeepSnap, order);
       if (droppedSup) order.logs.push(createAuditLog(`[AUTO] Item ${itemIdx + 1} is OUTSOURCING: supplier removed from ${droppedSup} part(s) not bought yet.`, order.status, user)); }

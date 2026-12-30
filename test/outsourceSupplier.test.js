@@ -13,7 +13,7 @@ test('the example: supplier taken off a part not bought', () => {
 });
 
 test('a bought part keeps its supplier', () => {
-  for (const extra of [{ status: 'ORDERED' }, { status: 5 }, { poNumber: 'PO-1' }, { poNumber: 0 }]) {
+  for (const extra of [{ status: 'ORDERED' }, { status: 5 }, { status: '', poNumber: 'PO-1' }, { status: null, poNumber: 0 }]) {
     const next = line('OUTSOURCING', part(extra));
     assert.equal(drop(line('TRADING', part(extra)), next), 0);
     assert.deepEqual(next.components[0], part(extra));
