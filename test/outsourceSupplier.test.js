@@ -69,10 +69,10 @@ test('a status sent with the change does not count when a stored part exists', (
   assert.equal(drop(line('TRADING', part({ status: 'NEW' })), dropped), 1);
 });
 
-test('stored parts sharing an id, or without one, must all be not bought', () => {
+test('of stored parts sharing an id, or without one, only the one the sent part stands for decides', () => {
   for (const id of ['a', undefined]) {
     const next = line('OUTSOURCING', part({ id }));
-    assert.equal(drop(line('TRADING', part({ id }), part({ id, status: 'ORDERED' })), next), 0);
+    assert.equal(drop(line('TRADING', part({ id }), part({ id, status: 'ORDERED' })), next), 1);
   }
 });
 

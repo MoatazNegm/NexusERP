@@ -3338,3 +3338,11 @@ User request 2026-12-17: the inventory / stock keeper enters the parts he alread
 - **t193:** until it is in, `mhOrderHeldForMargin` lets any reference text free an order, so `linkWriteRefusal` never refuses. `mhOrderHeldForMargin(db, order)` must keep judging by the `db` it is given, not by a store it remembers.
 - **Not covered:** restoring a backup.
 - **Tests:** `test/contractGuards.test.js`, sheet FB12350 (`scripts/fb12350/`).
+
+## A line changed to OUTSOURCING: which parts give up their supplier (task t143 g1; APP_VERSION left to the release)
+
+- **Fault:** parts that share an id, or have none, were judged together: one bought part protected the supplier of an open one, which then became owed. An owed part without a status, edited in more than two fields in the same save, lost its supplier instead.
+- **Fix:** `shared/matchParts.js` says which one stored part each sent part stands for (one to one; same PO number first, then same status, then the fewest differing fields). `dropSupplierOnOutsourcing` (`shared/outsourceSupplier.js`) decides each part by that stored part: owed or bought keeps the supplier, anything else gives it up. `server.js` is unchanged.
+- **Changed on purpose:** a bought stored part no longer protects a part that does not stand for it.
+- **Known:** (1) a line edit that adds an open copy under the id of an owed part without a status and changes that part's description and quantity still loses the owed amount, in a later pass (`shared/keepNoStatus.js`), as before. (2) Older orders whose parts have no ids: switching many large lines in one save is slow (10 lines of 100 parts: 6 to 30 seconds).
+- **Tests:** `test/matchParts.test.js`, `test/outsourceSupplier*.test.js`, `test/switchEdited.test.js`, sheet FB11431 (`scripts/fb11431/`).
