@@ -168,18 +168,21 @@ type ManagementTab = 'new' | 'logged' | 'blanket' | 'stock';
 const DEFAULT_TAX_PERCENT = 14;
 
 export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refreshKey, currentUser }) => {
-  const today = new Date().toISOString().split('T')[0];
-  // Calendar day written in the value plus `days`, counted in UTC so that the browser
-  // time zone and summer time cannot move it; null when there is no such date.
-  const addDays = (value: string, days: number): string | null => {
-    let d = new Date(value);
-    if (isNaN(d.getTime())) return null;
-    const written = /^\d{4}-\d{2}-\d{2}/.exec(value);
-    if (written) d = new Date(written[0]);
-    d.setUTCDate(d.getUTCDate() + Number(days));
-    return isNaN(d.getTime()) ? null : d.toISOString().split('T')[0];
+  // The user's own calendar day ('en-CA' writes it as YYYY-MM-DD).
+  const today = new Date().toLocaleDateString('en-CA', { year: 'numeric', month: '2-digit', day: '2-digit' });
+  // A day is kept as YYYY-MM-DD text and counted in UTC, where every day has 24 hours; only the clock is read in local time.
+  function utcDay(d: Date) { return isNaN(d.getTime()) ? '' : d.toISOString().split('T')[0]; }
+  function localDay(d: Date) {
+    const day = new Date(0);
+    day.setUTCFullYear(d.getFullYear(), d.getMonth(), d.getDate());
+    return utcDay(day);
+  }
+  // The day n days after a YYYY-MM-DD day, or '' when there is none.
+  const addDays = (day: string, n: number) => {
+    const d = new Date(day);
+    d.setUTCDate(d.getUTCDate() + Number(n));
+    return utcDay(d);
   };
-  const getDatePlusDays = (dateStr: string, days: number) => addDays(dateStr, days) ?? String(dateStr || '-');
   // The calendar day a stored value starts with (no time-zone conversion), or '' when it has none.
   const getStoredDay = (value: unknown) => {
     const match = typeof value === 'string' ? /^\d{4}-\d{2}-\d{2}/.exec(value) : null;
@@ -188,6 +191,26 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
     return !isNaN(d.getTime()) && d.toISOString().startsWith(match[0]) ? match[0] : '';
   };
   const isLaterThanToday = (value: unknown) => getStoredDay(value) > today;
+  // The day written in a text that Date can read, whatever time or zone stands beside it; '' for any other text.
+  const getWrittenDay = (text: string) => {
+    const d = new Date(text);
+    if (isNaN(d.getTime())) return '';
+    if (/^(\d{4}|[+-]\d{6})(-\d{2}){0,2}$/.test(text)) return utcDay(d); // Date reads these as UTC
+    const start = /^\d{4}-\d{2}(-\d{2}|(?=T))/i.exec(text);
+    if (start) return utcDay(new Date(start[0]));
+    // Read as UTC (the last zone in a text counts), the clock shows what is written. Midnight as 24:00 belongs to the day before it.
+    const written = new Date(`${text.replace(/\([^)]*\)?/g, ' ').replace(/\b24:00(:00)?\b/, '00:00')} UTC`);
+    return utcDay(written) || localDay(d);
+  };
+  // The day to count from: the written day of a stored or typed text, or '' when it cannot be read.
+  const getDay = (value: any) => {
+    if (!value) return '';
+    return typeof value === 'string' ? getStoredDay(value) || getWrittenDay(value.trim()) : localDay(new Date(value));
+  };
+  const getDatePlusDays = (dateStr: string, days: number) => {
+    const day = getDay(dateStr);
+    return (day && addDays(day, days)) || String(dateStr || '-');
+  };
 
   const [activeTab, setActiveTab] = useState<ManagementTab>('new');
   const [contracts, setContracts] = useState<any[]>([]);
@@ -845,15 +868,27 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
     }
   };
 
+  const startsWithTime = (text: string) => [
+    /^(T|[\s,]+(at\s+)?)(([01]?\d|2[0-3]):[0-5]\d(:([0-5]\d|60))?|24:00(:00)?)(?![\d:])/i,
+    /^T([01]\d|2[0-3])([0-5]\d){0,2}(?![\d:])/,
+    /^[\s,]+(at\s+)?(0?\d|1[0-2])\s*[ap]\.?m\b/i,
+  ].some(time => time.test(text));
+  const isZone = (text: string) => {
+    if (/^(Z|[+-]\d{2}:?\d{2}|\+\d{2}|(UTC|GMT)(\s*[+-]\d{1,2}(:?\d{2})?)?|(E|C|M|P|AK|A|AE|AC|AW|NZ|CE|EE|WE)[SD]?T|BST|IST|MSK|JST|KST|HKT|SGT|PKT|GST)$/.test(text)) return true;
+    try {
+      return /^[A-Z][a-z]+\/[A-Z]/.test(text) && Boolean(new Intl.DateTimeFormat('en', { timeZone: text })); // throws on an unknown name
+    } catch {
+      return false;
+    }
+  };
   const normalizeDate = (val: any): string => {
     if (!val || typeof val !== 'string') return '';
     const trimmed = val.trim();
     if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
-    const d = new Date(trimmed);
-    if (!isNaN(d.getTime())) {
-      return d.toISOString().split('T')[0];
-    }
-    return trimmed;
+    // A time or a zone after a real day keeps the day, also where Date cannot read the two together.
+    const rest = trimmed.slice(10);
+    if (getStoredDay(trimmed) && (startsWithTime(rest) || isZone(rest.trim()))) return trimmed.slice(0, 10);
+    return getWrittenDay(trimmed) || trimmed;
   };
 
   const normalizeCurrency = (rawCurr: any): Currency => {
@@ -2129,7 +2164,7 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
                         <input
                           disabled={editStatus.isFrozen}
                           type="date"
-                          max={new Date().toISOString().split('T')[0]} // HTML5 constraint
+                          max={localDay(new Date())} // HTML5 constraint
                           className={`w-full p-4 border-2 rounded-2xl outline-none font-bold transition-all shadow-inner ${isLaterThanToday(orderDate)
                             ? 'bg-rose-50 border-rose-200 text-rose-600 focus:border-rose-400'
                             : 'bg-slate-50 border-slate-100 focus:bg-white focus:border-blue-500'
@@ -2140,8 +2175,9 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
                             setOrderDate(newPoDate);
                             // R38 B9: a cleared or invalid date no longer throws "Invalid time value"; the delivery figures wait for a valid date.
                             if (deliveryInputMode === 'days') {
-                              const date = addDays(newPoDate, Number(targetDeliveryDays) || 0);
-                              if (date !== null) setTargetDeliveryDate(date);
+                              const day = getDay(newPoDate);
+                              const deliveryDay = day && addDays(day, Number(targetDeliveryDays) || 0);
+                              if (deliveryDay) setTargetDeliveryDate(deliveryDay);
                             } else {
                               const start = new Date(newPoDate);
                               const end = new Date(targetDeliveryDate);
@@ -2178,8 +2214,9 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
                                 const val = e.target.value === '' ? '' : parseInt(e.target.value);
                                 setTargetDeliveryDays(val);
                                 if (val !== '' && orderDate) {
-                                  const date = addDays(orderDate, val);
-                                  if (date !== null) setTargetDeliveryDate(date); // R38 B9: invalid order date guarded
+                                  const day = getDay(orderDate);
+                                  const deliveryDay = day && addDays(day, Number(val));
+                                  if (deliveryDay) setTargetDeliveryDate(deliveryDay); // R38 B9: invalid order date guarded
                                 }
                               }}
                             />
