@@ -164,7 +164,7 @@ import { sourceGoneRefusal, removedPartRefusal } from './shared/deadStock.js';
 import { poSupplierRefusal } from './shared/poSupplier.js';
 import { owedRouteRefusal, keepsOwedParts } from './shared/owedRouteKeep.js';
 import { noPoRevertRefusal } from './shared/noPoRevertKeep.js';
-import { deliveredUnits, settleReceipt } from './shared/deliveredUnits.js';
+import { deliveredUnits, settleReceipt, isLaterPart } from './shared/deliveredUnits.js';
 import { movedOn as entryMovedOn, planLeaving as planEntryLeaving } from './shared/entryLeaving.js'; // t186
 import { supplierOwed } from './shared/owedRouteBase.js';
 import { noNumberPlan, markKeptPart, keptDeliveredPart, supplierPurseKey } from './shared/cancelKeep.js'; // t149
@@ -8591,16 +8591,18 @@ const isUsedDebt = (c) => {
     const status = String(plain(c.status, '') || '').toUpperCase();
     return isOwnSupplierPoRowAP(c) && !c.allocatedFromStockOrderId && (USED.includes(status) || (c.source === 'CONSUMED' && !NOT_BOUGHT.includes(status)));
 };
-const removeViewPart = (c, live, orders) => !isPartObject(c) ? null : {
+// t183: the count of a part whose status alone proves it arrived
+const provenQty = (c, order, orders) => (!Number(plain(c.receivedQty, 0)) && isLaterPart(c, orders, order) ? deliveredUnits(c, orders, order) : 0);
+const removeViewPart = (c, live, orders, order) => !isPartObject(c) ? null : {
     id: plain(c.id), billNo: plain(c.poNumber, '?'), usedDebt: live && isUsedDebt(c), keptUnnumbered: c.keptNoPo === true, vendorBill: isOwnSupplierPoRowAP(c, orders),
     fromStore: Boolean(isTakenFromStockEntry(c, orders) || isInTransitEntry(c, orders) || c.allocatedFromStockOrderId), kept: Boolean(isKeptDeliveredPo({ ...c, status: plain(c.status, '') })),
     origin: c.source === 'PROCUREMENT' ? 'O_BUY' : (c.source === 'CONSUMED' ? 'O_USED' : 'O_STORE'),
-    stage: REMOVE_STAGE[String(plain(c.status, '') || '').toUpperCase()] || '', arrivedQty: plain(c.receivedQty, 0),
+    stage: REMOVE_STAGE[String(plain(c.status, '') || '').toUpperCase()] || '', arrivedQty: (live && provenQty(c, order, orders)) || plain(c.receivedQty, 0),
 };
 function paidDeliveredPoDeleteRefusal(order, db) {
     if (!order) return null;
     const live = order.status !== OrderStatus.REJECTED;
-    const view = (c) => removeViewPart(c, live, db && db.orders);
+    const view = (c) => removeViewPart(c, live, db && db.orders, order);
     const found = removeRefusal({
         id: order.id,
         lines: (Array.isArray(order.items) ? order.items : []).map(it => ({ parts: it ? partListOf(it).map(view) : [] })),
@@ -14710,7 +14712,9 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
         const taxRate = comp.taxPercent !== undefined ? comp.taxPercent : 14;
         const grossUnitCost = (comp.unitCost || 0) * (1 + (taxRate / 100));
         const paidUnits = grossUnitCost > 0 ? (compPaidAmount / grossUnitCost) : 0;
-        const hasReceivedOrPaid = receivedQty > 0 || compPaidAmount > 0.01;
+        // t183: delivered in full and proven by its status alone: nothing is left to amend, and the status stays as the proof of it
+        const keepsStage = isExtension && !orderCancelled && isLaterPart(comp, db.orders, order);
+        const hasReceivedOrPaid = receivedQty > 0 || compPaidAmount > 0.01 || keepsStage;
 
         if (hasReceivedOrPaid) {
             if (!isExtension) {
@@ -14764,6 +14768,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 if (!(!isStockOrder(order) && item.productionType === 'OUTSOURCING')) comp.status = 'IN_STOCK'; // goods were released to free stock by the cancel; a service keeps its contract status (CX06)
                 comp.lastAction = 'KEPT_ON_ORDER_CANCEL';
                 comp.lastActionComment = cancelReason;
+            } else if (keepsStage) { // t183: status and counts stay as stored
             } else if (receivedQty >= newPoQty) {
                 const nextStatus = isStockOrder(order) ? 'STOCKED' : (item.productionType === 'TRADING' ? tradingArrivedStatus(comp) : 'RESERVED'); // t189
                 settleReceipt(comp, nextStatus, db.orders);

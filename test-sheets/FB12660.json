@@ -1,0 +1,44 @@
+[
+  {
+    "step_number": "1",
+    "description": "[FB12660 section A] A bought part that is IN_STOCK, IN_MANUFACTURING, MANUFACTURED, CONSUMED, DEPLETED or DELIVERED (also typed 'received' or ' in-stock ') gets its PO amended, on a trading and on a manufacturing line. Private test copy only, made-up data: 4 units at 50 plus 14 percent tax = 228 owed, no stored received quantity.",
+    "success_symptom": "200. The part keeps its status, no count is written and 228 stays owed (a trading line whose only part is IN_STOCK moves to the hub at once, as before: its part becomes Manufactured). Before the fix: 0 owed.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "2",
+    "description": "[FB12661 section B] For the same parts: cancel the component PO, cancel the PO batch, hard delete the order; then cancel the order. Private test copy only, made-up data: 4 units at 50 plus 14 percent tax = 228 owed, no stored received quantity.",
+    "success_symptom": "The first three are refused (400) and change nothing. The order cancel works and 228 stays owed.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "3",
+    "description": "[FB12662 section C] For the same parts: amend the PO (also twice, and through Cancel PO with the extension), then Cancel PO, hard delete and order cancel. Private test copy only, made-up data: 4 units at 50 plus 14 percent tax = 228 owed, no stored received quantity.",
+    "success_symptom": "No chain loses the debt: 228 stays owed after every step; Cancel PO and hard delete are refused (400).",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "4",
+    "description": "[FB12663 section D] For the same parts: set the status to ORDERED, then Cancel PO and cancel the order; set IN_STOCK to DELIVERED, amend, cancel the order. Private test copy only, made-up data: 4 units at 50 plus 14 percent tax = 228 owed, no stored received quantity.",
+    "success_symptom": "With ORDERED a received quantity of 4 is stored, and 4 used units for CONSUMED, DEPLETED and DELIVERED. With DELIVERED no count is written. 228 stays owed after every step.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "5",
+    "description": "[FB12664 section E] An arrived part with a supplier and no PO number; an arrived part with 114 of its 228 paid, amended and then hard deleted. Private test copy only, made-up data: 4 units at 50 plus 14 percent tax = 228 owed, no stored received quantity.",
+    "success_symptom": "Cancel PO is refused, 228 stays owed after the order cancel. With the payment: amended (200), hard delete refused (400), 228 stays.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "6",
+    "description": "[FB12665 section F] Neighbours: Manufactured with neither PO number nor send id; ORDERED with Cancel PO; RECEIVED without a count amended on both kinds of line; IN_STOCK with 1 of 4 counted, amended; IN_STOCK with 4 units passed on to free stock. Private test copy only, made-up data: 4 units at 50 plus 14 percent tax = 228 owed, no stored received quantity.",
+    "success_symptom": "As before the fix: 0 owed after the order cancel; 0 owed and the part back at PENDING_OFFER; RESERVED without a count, or Manufactured with a count of 4, 228 owed; RESERVED with 1 unit, 57 owed; Cancel PO refused and 228 owed.",
+    "points": "1",
+    "record": "status"
+  }
+]

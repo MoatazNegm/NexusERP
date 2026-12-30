@@ -1,11 +1,10 @@
 // t198 (money): what a write may do when it changes the status of a stored part.
-import { deliveredUnits } from './deliveredUnits.js';
+import { deliveredUnits, isLaterPart, isUsedPart, spelled, PROOF_STAGES } from './deliveredUnits.js';
 import { isDeadLink, RECEIPT_MARK } from './deadLink.js';
 import { supplierOwed } from './owedRouteBase.js';
 import { isRealStockAllocation, pairLinesAndParts } from './orderPermissions.js';
 
 const ARRIVED = ['RECEIVED', 'RESERVED', 'STOCKED'];
-const NINE = [...ARRIVED, 'IN_STOCK', 'IN_MANUFACTURING', 'MANUFACTURED', 'CONSUMED', 'DEPLETED', 'DELIVERED'];
 const COUNT_FIELDS = ['receivedQty', 'releasedToStockQty', 'releasedOffHubQty', RECEIPT_MARK]; // releasedOffHubQty: t189
 
 // The result of read(), or the fallback when it throws.
@@ -26,8 +25,6 @@ const isPlain = (value) => safely(() => {
 const changesStage = (stored, sent) => isPlain(stored) && isPlain(sent)
   && safely(() => Object.hasOwn(sent, 'status') && sent.status !== stored.status, false);
 
-const spelled = (stage) => (typeof stage === 'string' ? stage.trim().toUpperCase().replace(/[ -]+/g, '_') : null);
-
 const countOf = (stored, field) => safely(() => Number(stored[field]) || 0, 0);
 
 // The number of arrived units, or 0 when facts gives no finite number above 0.
@@ -39,19 +36,25 @@ const arrivedOf = (stored, facts) => safely(() => {
 export const laterStageRefusal = (stored, sent, facts) => {
   if (!changesStage(stored, sent)) return null;
   const to = safely(() => spelled(sent.status), null);
-  if (!NINE.includes(to)) return null;
-  if (NINE.includes(safely(() => spelled(stored.status), null))) return null;
+  if (!PROOF_STAGES.includes(to)) return null;
+  if (PROOF_STAGES.includes(safely(() => spelled(stored.status), null))) return null;
   if (arrivedOf(stored, facts) > 0) return null;
   return safely(() => facts.owes(stored) === true, false) ? { to } : null;
 };
 
 export const keepArrivedCount = (stored, sent, facts) => {
   if (!changesStage(stored, sent)) return;
-  if (ARRIVED.includes(sent.status)) return;
+  const later = safely(() => facts.later(stored) === true, false);
+  // the delivered marks prove the delivery themselves, but not that the units of a later part are gone
+  if (!later && ARRIVED.includes(sent.status)) return;
   if (countOf(stored, 'receivedQty') !== 0 || countOf(stored, 'releasedToStockQty') !== 0) return;
   const units = arrivedOf(stored, facts);
   if (units === 0) return;
+  // still a later part after the write: its status goes on proving the delivery
+  if (later && safely(() => facts.later({ ...stored, ...sent }) === true, false)) return;
   sent.receivedQty = units;
+  if (later && safely(() => facts.used(stored) === true, false)
+    && !(count(Object.hasOwn(sent, 'consumedQty') ? sent.consumedQty : stored.consumedQty) > 0)) sent.consumedQty = units;
   if (safely(() => facts.loose(stored) === true, false)) sent[RECEIPT_MARK] = true;
 };
 
@@ -72,6 +75,8 @@ const factsOf = (order, orders) => ({
   arrived: (part) => (isRealStockAllocation(order, part, orders || []) ? count(part.receivedQty) + count(part.releasedToStockQty) : deliveredUnits(part, orders, order)),
   owes: (part) => supplierOwed(order, part, orders) > 0,
   loose: (part) => isDeadLink(part, orders, order),
+  later: (part) => isLaterPart(part, orders, order),
+  used: (part) => isUsedPart(part, orders, order),
 });
 
 const refusalBody = (part, to) => {
