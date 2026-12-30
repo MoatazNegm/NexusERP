@@ -3273,7 +3273,7 @@ User request 2026-12-17: the inventory / stock keeper enters the parts he alread
 - **Fix:** `shared/stockTaken.js` `settleStockTaken(storedLines, sentLines, freeOf)`, called by `stockTakenRefusal` in `server.js` in the order save, the line edit and update-component, after `putBackLinks`. It gives a part without an id its stock link back, counts all parts of one stock part together (own id, shared id, no id) and refuses more than the free units with 400 in English and Arabic. Free units are rounded to 3 decimals, as the units asked for.
 - **Rules:** a part removed in the same save does not pay for a raise of another one (as for parts with ids). A cancelled order is not judged. A link that names no stock part is not judged.
 - **Dead links (t179):** a link that is given back brings the mark `deadLinkReceived` of its receipt with it, as `putBackLinks` does. Without it a received part that `putBackLinks` leaves alone (set back to AWARDED or NEW, cancelled, or own stock) would hold a dead link that counts as a real one.
-- **Not changed:** a copy of a received part without an id is stored as a plain own-stock part and is not limited; a plain own-stock part can still be raised above the free stock; the status, PO number and source of a part without an id are not guarded here.
+- **Not changed:** a copy of a received part without an id is stored as a plain own-stock part (limited by the free stock since t194, see below); the status, PO number and source of a part without an id are not guarded here.
 - **Tests:** `test/stock-taken.test.js`, sheet FB12000 (`scripts/fb12000/`).
 
 ## Removing a part taken from a cancelled stock order (task t184; APP_VERSION left to the release)
@@ -3289,3 +3289,10 @@ User request 2026-12-17: the inventory / stock keeper enters the parts he alread
 - **Saving:** `reconcileStockAllocations` returns true when it has saved; only otherwise `readDb` saves the clean data itself. A save that fails does not fail the read.
 - **Not changed:** objects and lists among the lines, null parts (ERP-NULL-PART), and the refusal (400) of a save that sends such an entry. Any other odd value that makes a read fail still leads to the older copy.
 - **Tests:** `test/orderLines.test.js`, sheet FB12110 (`scripts/fb12110/`).
+
+## Own-stock parts never take more than the free stock (task t194; APP_VERSION left to the release)
+- **Rule:** per stock row, over all lines of the order: when a change takes more own-stock units (`source` STOCK, or RESERVED without a PO number) than the row has free (`quantityInStock - quantityReserved`), it is refused with 400 in English and Arabic and nothing is stored. Accepted: a raise by exactly the free units, unchanged or lowered parts, units moved inside one order, an older order that already holds too much and is not raised. Before, 14 in stock / 8 reserved took a raise from 4 to 900 (904 reserved).
+- **Where:** `freeStockRefusal` (`shared/ownStockFree.js`), called by `ownStockRefusal` (`server.js`) right before `reconcileInventory` in the new order, order save, add line, line edit and dispatch-action. `ownStockRefusal` counts as `reconcileInventory` does: cancelled stock parts settled, stale units (`staleUnits`) taken as free.
+- **Not checked:** `receive-component` (a receipt brings its own units, also on a row that is over-held already), the line delete (only lowers), parts taken from a stock order (`shared/stockTaken.js`).
+- **Older texts:** the free-stock refusals of add-component and update-component now have an Arabic text too.
+- **Tests:** `test/ownStockFree.test.js`, sheet FB12250 (`scripts/fb12250/`).
