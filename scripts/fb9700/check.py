@@ -29,7 +29,7 @@ def clearsup(c):
     next(p for p in c if not p.get('allocatedFromStockOrderId')).update(supplierId='',supplierName='')
 def two(i): return order(i,[B('s'+i),E_('s'+i)])
 def lone(i): return order(i,[noid(E_('z',quantity=4))])
-src=order('so9',[B('src',quantity=40)]); src['id']='so9'
+src=order('so9',[B('src',quantity=40,poNumber='PO-E')]); src['id']='so9'
 orders=[src,two('A0'),order('A1',[E_('d'),P('d','NEW',allocatedFromStockOrderId='so9',unitCost=0)]),
     two('A2'),two('A3'),two('A4'),lone('N5'),lone('N6'),lone('N7'),lone('N8'),lone('N9')]
 try:

@@ -3304,3 +3304,12 @@ User request 2026-12-17: the inventory / stock keeper enters the parts he alread
 - **Limit:** without an id, more than 2 different fields are a pair only at the same place or with the same description.
 - **Not changed:** `planKeepNoStatus(storedLines, nextLines, orders)`, the owed test with the orders and their holder (t179), and what is put back. A part that owed nothing takes its own sent part, so it never becomes owed.
 - **Tests:** `test/keepNoStatusOrder.test.js`, sheet FB12170 (`scripts/fb12170/`).
+
+## Taken units and a stock part bought again (task t186; APP_VERSION left to the release)
+- **Rule:** a part taken in transit from a stock part belongs to the purchase it was taken on. When that stock part's PO was reverted or cancelled and the part was bought again (other price or supplier, also under the same PO number), the taken units never go onto the new purchase. Before, they did: delivered units of 456 read 45.60 at the new price, or moved to the other supplier.
+- **Only a taken part that is a PO row of its own** (`isOwnPoRowEntry`, `shared/allocHeld.js`, the test the payables use) can stay behind on another purchase. One taken before the first PO (`AWARDED`, no PO number) was never bought apart: the payables count its units on the stock part, whatever award or PO that part has now, so they go back to it and what is owed stays the same (2280, not 1824).
+- **Which purchase:** `movedOn` in `shared/entryLeaving.js`, fed by `leavingPairOf` (`server.js`): another award is another purchase; else the PO group (`sendPoId`); else the PO number, where the number before an amendment counts as the same. Unknown is not another purchase.
+- **Leaving the order:** `entryLeavesOrder` keeps delivered (and released) units owed as a kept record on the stock order, money for undelivered units goes to the supplier's wallet, and `entryUnitsOffStockPart` takes the units off the size of the stock part once, because its new purchase never held them.
+- **Also:** `liveOwedStockPartOf` returns no live part for such an entry, so lowering it is refused (`sourceGoneRefusal`); an entry used up in production stays owed on a cancelled order.
+- **Not changed:** a stock part still on the same PO, reverted and not bought again, or on a cancelled stock order; an entry without an id (task t184). Cancelling the customer order still puts units that never arrived onto the new purchase (456 too much owed to the new supplier), as before: open, its own item.
+- **Tests:** `test/entryLeaving.test.js`, sheet FB12070 (`scripts/fb12070/`).

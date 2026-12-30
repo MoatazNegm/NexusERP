@@ -1,0 +1,58 @@
+[
+ {
+  "step_number": "1",
+  "description": "[FB12070 section A] The stock part's PO is reverted or cancelled and the part is bought again (cheaper, same price, from another supplier, under the same PO number, twice), with 0, 2 or 4 of the taken units arrived. Then the taken part leaves the customer order: save without it, remove part, delete line, line edit without parts, rollback to Logged. Orders are made-up; every case has its own two suppliers, a stock order with a supplier PO of 20 units at 114 with tax, and a customer order that takes 4 of them (456) before they arrive. Read after each step: what the AP and the supplier ledger show as owed, the wallet, the stock part's quantity and the units in the warehouse; then save the order again unchanged and read once more.",
+  "success_symptom": "Accepted (200). Arrived units stay owed to the first supplier at the old price (456, 228 or 0 less), nothing is added to the new purchase, the stock part stays 16. Saving again changes nothing.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "2",
+  "description": "[FB12071 section B] The same with the 456 paid before (cheaper, other supplier). Orders are made-up; every case has its own two suppliers, a stock order with a supplier PO of 20 units at 114 with tax, and a customer order that takes 4 of them (456) before they arrive. Read after each step: what the AP and the supplier ledger show as owed, the wallet, the stock part's quantity and the units in the warehouse; then save the order again unchanged and read once more.",
+  "success_symptom": "Accepted (200). Money for units that never arrived goes to the first supplier's wallet (456, 228 or 0); arrived units stay owed and paid; paid money stays 456 in all.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "3",
+  "description": "[FB12072 section C] The stock part is still on the same PO, also after that PO was amended to a new number. Remove the taken part every way. Orders are made-up; every case has its own two suppliers, a stock order with a supplier PO of 20 units at 114 with tax, and a customer order that takes 4 of them (456) before they arrive. Read after each step: what the AP and the supplier ledger show as owed, the wallet, the stock part's quantity and the units in the warehouse; then save the order again unchanged and read once more.",
+  "success_symptom": "Accepted (200). As before: the 4 units go back to the stock part, what is owed does not change.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "4",
+  "description": "[FB12073 section D] The PO is reverted and not bought again, or the stock order is cancelled. Remove the taken part every way. Orders are made-up; every case has its own two suppliers, a stock order with a supplier PO of 20 units at 114 with tax, and a customer order that takes 4 of them (456) before they arrive. Read after each step: what the AP and the supplier ledger show as owed, the wallet, the stock part's quantity and the units in the warehouse; then save the order again unchanged and read once more.",
+  "success_symptom": "Accepted (200). As before: only units that never arrived are owed no more; arrived units stay owed on the stock order.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "5",
+  "description": "[FB12074 section E] All 4 units arrived and were used in production, then the stock part is bought again (cheaper, other supplier). Cancel the customer order, or remove the part every way. Orders are made-up; every case has its own two suppliers, a stock order with a supplier PO of 20 units at 114 with tax, and a customer order that takes 4 of them (456) before they arrive. Read after each step: what the AP and the supplier ledger show as owed, the wallet, the stock part's quantity and the units in the warehouse; then save the order again unchanged and read once more.",
+  "success_symptom": "The cancel is accepted or refused, the removals too; in every case the 456 stays owed to the first supplier and nothing is added to the other one.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "6",
+  "description": "[FB12075 section F] Send the taken part without its id and stock link, cheaper, with status NEW or CANCELLED (stock part on the same PO, or bought again); also lower its quantity after the stock part was bought again. Orders are made-up; every case has its own two suppliers, a stock order with a supplier PO of 20 units at 114 with tax, and a customer order that takes 4 of them (456) before they arrive. Read after each step: what the AP and the supplier ledger show as owed, the wallet, the stock part's quantity and the units in the warehouse; then save the order again unchanged and read once more.",
+  "success_symptom": "Refused (400) in English and Arabic, nothing changed.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "7",
+  "description": "[FB12076 section G] A second order holds 5 units of the same stock part. The part is bought again, then the first order's part is removed every way, with 0, 2 or 4 arrived. Orders are made-up; every case has its own two suppliers, a stock order with a supplier PO of 20 units at 114 with tax, and a customer order that takes 4 of them (456) before they arrive. Read after each step: what the AP and the supplier ledger show as owed, the wallet, the stock part's quantity and the units in the warehouse; then save the order again unchanged and read once more.",
+  "success_symptom": "Accepted (200). Only the first order's 4 units come off: stock part 11, the second order keeps its 5.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "8",
+  "description": "[FB12077 section H] Take 4 units of a stock part that was never on a PO, before or after its first award. Award the stock part again (cheaper, another supplier, more than once) or not, then issue its PO; also revert that PO and buy again. Then the taken part leaves the customer order: save without it, remove part, delete line, rollback to Logged, and line edit without parts while it is not awarded. Orders are made-up; every case has its own two suppliers, a stock order with a supplier PO of 20 units at 114 with tax, and a customer order that takes 4 of them before that PO is issued. Read after each step: what the AP and the supplier ledger show as owed, the wallet, the stock part's quantity and the units in the warehouse; then save the order again unchanged and read once more.",
+  "success_symptom": "Accepted (200). The PO holds all 20 units: what is owed stays the same (2280 at 114 a unit, 228 at 11.40), the stock part is 20 again. Saving again changes nothing.",
+  "points": "1",
+  "record": "status"
+ }
+]
