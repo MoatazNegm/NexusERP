@@ -3782,7 +3782,7 @@ const getRecipients = (groupIds, db) => {
 // --- LOGGING & ID HELPERS ---
 // t188: kinds whose history is written only by the server, never taken from the caller.
 const OWNED_HISTORY = ['users', 'userGroups', 'settings', 'inventory'];
-const KEPT_HISTORY = ['modules', 'contracts', 'notifications']; // t167: the same, without an entry of their own on an update
+const KEPT_HISTORY = ['modules', 'contracts', 'notifications', 'procurement']; // t167, t215: the same, without an entry of their own on an update
 const CONTACTS = ['customers', 'suppliers']; // t208: the same, with entries of their own on an update
 // t208: the parts of a sent price list that the stored one does not hold (by id; without one by part number, then by description),
 // and the text that names a part in the history.
@@ -9123,6 +9123,7 @@ const addToCollection = (col) => (req, res) => {
 
     if (col === 'inventory') { delete newItem.openingLots; delete newItem.openingBaseline; } // R50: opening lines only through /api/v1/inventory/opening-balance
     if (OWNED_HISTORY.includes(col) || CONTACTS.includes(col)) delete newItem.logs; // t188, t208
+    if (col === 'procurement') { delete newItem.logs; delete newItem['__proto__']; } // t215: no history from the caller; an own '__proto__' key would bring one back in a later copy
     if (['customers', 'suppliers', 'inventory', 'users', 'userGroups', 'settings'].includes(col)) {
         if (!newItem.logs) newItem.logs = [createAuditLog('Entity registered', undefined, user)];
         if (col === 'suppliers' && !newItem.priceList) newItem.priceList = [];
@@ -9480,6 +9481,7 @@ const updateInCollection = (col) => (req, res) => {
     // The history of an order, a stock row, a customer or a supplier is written by the server only: start from a copy of the stored list, never from the body.
     if (col === 'orders' || col === 'inventory' || CONTACTS.includes(col)) updated.logs = copyHistory(oldItem.logs);
     if (KEPT_HISTORY.includes(col)) updated.logs = copyHistory(oldItem?.logs); // t167: always set; without a stored history nothing is written, whatever the body holds
+    if (col === 'procurement') delete updated['__proto__']; // t215: as on the create
     if (col === 'inventory') {
         ['supplierLots', 'supplierId', 'supplierName'].forEach(k => { if (oldItem[k] !== undefined) updated[k] = JSON.parse(JSON.stringify(oldItem[k])); else delete updated[k]; }); // server-owned
         const figure = (r) => Number(r.quantityInStock !== undefined ? r.quantityInStock : r.quantity) || 0;

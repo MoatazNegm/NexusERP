@@ -1,0 +1,44 @@
+[
+  {
+    "step_number": "1",
+    "description": "[FB12640 section A] An admin and a CRM user save a stored procurement record that has one history entry, sending a forged history, an empty one, null, a text, a number, an object and false. Private test copy only, made-up data.",
+    "success_symptom": "Accepted (200) each time. The other sent field is stored, the history stays exactly the stored one, in the answer and when read again.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "2",
+    "description": "[FB12641 section B] A CRM user creates procurement records, sending the same seven kinds of history. Private test copy only, made-up data.",
+    "success_symptom": "Accepted (201). The new records hold the sent fields and no history.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "3",
+    "description": "[FB12642 section C] Save, with a forged history, a record that has none and records whose stored history is an empty list, null, a text or an object. Private test copy only, made-up data.",
+    "success_symptom": "Accepted (200). Without a stored history none is written; an odd stored one stays exactly as it is.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "4",
+    "description": "[FB12643 section D] Create and save with a forged history hidden under the key __proto__. Private test copy only, made-up data.",
+    "success_symptom": "Accepted (201 and 200). The stored records do not hold the forged entry anywhere.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "5",
+    "description": "[FB12644 section E] Save other fields; save a record that does not exist; save and create as a user with no role and without signing in; restart the server. Private test copy only, made-up data.",
+    "success_symptom": "Other fields are merged as sent (200); 404; 403; 401. The record and its history are the same after the restart.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "6",
+    "description": "[FB12645 section F] Neighbours: save modules, contracts and notifications with an empty history; create a customer and a supplier with a forged history and save them with an empty one. Private test copy only, made-up data.",
+    "success_symptom": "Modules, contracts and notifications keep the stored history. Customer and supplier hold only 'Entity registered' and 'Profile updated'.",
+    "points": "1",
+    "record": "status"
+  }
+]
