@@ -1,0 +1,37 @@
+[
+ {
+  "step_number": "1",
+  "description": "[FB12450 section A] The part is stored without a status, with an empty one, or as \"new\", \" New \" or \"rfp sent\". An order save, a line edit or update part sends a unit cost of 0 or 40, quantity 1 or tax 0 (also together with the status ORDERED, and on a trade line). Orders are made-up; each has its own supplier and a part of 2 x 50 + 14% = 114. Read after each step: what the supplier ledger and the payables show as owed, and the order's parts. Private test copy only.",
+  "success_symptom": "Refused (400, English and Arabic), nothing changes, 114 stays owed.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "2",
+  "description": "[FB12451 section B] The same stored parts on a trade line of 2: the line quantity goes from 2 to 1 (order save, line edit, line edit with only the quantity). A line of 1 that is made here, with such a part of 2, is set to trade. Orders are made-up; each has its own supplier and a part of 2 x 50 + 14% = 114. Read after each step: what the supplier ledger and the payables show as owed, and the order's parts. Private test copy only.",
+  "success_symptom": "Refused (400, English and Arabic), nothing changes, 114 stays owed. Before the fix the part followed the line and the debt fell to 57.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "3",
+  "description": "[FB12452 section C] Older data: a trade line of 1 holds such a part of 2. The order is saved, the line is edited, only a line note is sent, or the order is put on hold; the line quantity does not change. Orders are made-up; each has its own supplier and a part of 2 x 50 + 14% = 114. Read after each step: what the supplier ledger and the payables show as owed, and the order's parts. Private test copy only.",
+  "success_symptom": "Accepted (200). The part keeps its quantity 2 and 114 stays owed.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "4",
+  "description": "[FB12453 section D] Neighbours. Such a part is saved unchanged, with unit cost 60, or its trade line goes from 2 to 3. A part stored as \"NEW\" gets a lower unit cost, quantity, tax or line quantity. A part stored as \"ORDERED\" on a trade line whose quantity goes down. Orders are made-up; each has its own supplier and a part of 2 x 50 + 14% = 114. Read after each step: what the supplier ledger and the payables show as owed, and the order's parts. Private test copy only.",
+  "success_symptom": "Unchanged: 114. Unit cost 60: 136.80. Line quantity 3: 171. A \"NEW\" part owes 0 and stays free to change. The \"ORDERED\" one is refused as before.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "5",
+  "description": "[FB12454 section E] The line holds two such parts (2 x 50 and 1 x 20, together 136.80), with or without ids. They are sent in the other order, unchanged or with a unit cost of 40 on the first one. Orders are made-up; each has its own supplier and a part of 2 x 50 + 14% = 114. Read after each step: what the supplier ledger and the payables show as owed, and the order's parts. Private test copy only.",
+  "success_symptom": "The other order alone is accepted and 136.80 stays owed. With the lower unit cost it is refused and nothing changes.",
+  "points": "1",
+  "record": "status"
+ }
+]

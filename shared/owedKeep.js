@@ -1,6 +1,7 @@
 import { supplierRow, keptDelivered, moneyTerms } from './owedKeepBase.js';
 import { takeCheaperNotes } from './stockLinks.js';
 import { isDeadLink } from './deadLink.js';
+import { unmarkedNotKept } from './unmarkedParts.js';
 
 const NOT_OWED = ['CANCELLED', 'NEW', 'PENDING_OFFER', 'RFP_SENT', 'AWARDED'];
 const plainOnly = (v) => (Array.isArray(v) ? v.filter((x) => x !== null && typeof x === 'object' && !Array.isArray(x)) : []);
@@ -154,5 +155,8 @@ export function owedPartsRefusal(order, nextItems, orders) {
     // C. Without an id, a cheaper part may stand in the place of stock still on order (found by putBackLinks).
     const replaced = cancelled ? [] : replacedParts.map((p) => read(p, orders, order));
     const concerned = lost.length || cheaper.length ? [...lost, ...cheaper] : replaced;
-    return concerned.length ? refusal(order, concerned) : null;
+    if (concerned.length) return refusal(order, concerned);
+    // D. t199: a bought part with a missing or oddly spelled status also keeps its quantity, unit cost and tax percent.
+    const unmarked = plainOnly(unmarkedNotKept(order, nextItems, orders)).map((p) => ({ name: nameOf(p.description, p.id) }));
+    return unmarked.length ? refusal(order, unmarked) : null;
 }

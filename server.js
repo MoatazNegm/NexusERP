@@ -173,6 +173,7 @@ import { partsWithIdOf, paidOnPart } from './shared/paidOnPart.js'; // t210
 import { unnamedMoneyRefusal } from './shared/unnamedMoney.js'; // t210 g1
 import { removeRefusal } from './shared/removeKeep.js'; // t177
 import { owedPartsRefusal } from './shared/owedKeep.js';
+import { harmfulFirstParts } from './shared/unmarkedMirror.js'; // t199
 import { isUsedUp, markUsedUp } from './shared/usedUp.js'; // t165
 import { markOffRefusal } from './shared/markOffKeep.js'; // t152
 import { putBackLinks as stockLinksPutBack, linkKeepers as stockLinkKeepers } from './shared/stockLinks.js';
@@ -4286,12 +4287,22 @@ const tradingMirrorPoRefusal = (storedOrder, newItems, orders) => {
     consumedPoPartsOf(storedOrder, orders).forEach(c => { if (c.id !== undefined && c.id !== null && c.id !== '' && !issued.has(String(c.id))) issued.set(String(c.id), c); });
     // Round 1324 (ERP-IDLESS-PO-PART): an issued PO part stored without an id is paired by PO number, description and place
     const idlPairs = idlessIssuedPoPairs(storedOrder, newItems, orders);
-    if (!issued.size && !idlPairs.size) return null;
+    const looksAfter = (c) => (c.id !== undefined && c.id !== null && c.id !== '') ? issued.has(String(c.id)) : idlPairs.has(c);
     const isObj = (c) => c != null && typeof c === 'object' && !Array.isArray(c);
     const storedItems = Array.isArray(storedOrder.items) ? storedOrder.items : [];
     const sameQty = (a, b) => Number(a) === Number(b) && Number.isFinite(Number(a));
     const bad = [];
+    // t199 (money): a part without a status, or with an odd spelling ("new"), is owed as well; the mirror may not lower it either
+    const hasLineId = (it) => it.id !== undefined && it.id !== null && it.id !== '';
+    const harmful = new Map(harmfulFirstParts(storedOrder, newItems, orders, looksAfter, getItemEffectiveQty).map(h => [h.index, h]));
     newItems.forEach((it, i) => {
+        const h = harmful.get(i);
+        if (h) {
+            const unchanged = hasLineId(it) && storedItems.some(s => isObj(s) && s.id === it.id && (s.productionType || 'TRADING') === 'TRADING' &&
+                sameQty(getItemEffectiveQty(s), getItemEffectiveQty(it)));
+            if (!unchanged) bad.push({ lineNo: i + 1, comp: h.part, from: h.from, to: h.to });
+            return; // line quantity and type kept: the sync keeps the part as stored (keepIssuedPoQty)
+        }
         if (!isObj(it) || !Array.isArray(it.components) || (it.productionType || 'TRADING') !== 'TRADING') return;
         const comp = it.components.find(isObj);
         if (!comp) return;
@@ -4312,9 +4323,9 @@ const tradingMirrorPoRefusal = (storedOrder, newItems, orders) => {
         bad.push({ lineNo: i + 1, comp: sPart, from: sPart.quantity, to: eff });
     });
     if (!bad.length) return null;
-    const num = storedOrder.internalOrderNumber || storedOrder.customerReferenceNumber || storedOrder.id;
+    const num = storedOrder.internalOrderNumber || storedOrder.customerReferenceNumber || storedOrder.id || '';
     return {
-        error: `Refused: in order ${num} the line quantity change would change the quantity of a part with an issued supplier PO: ${bad.slice(0, 3).map(b => `line ${b.lineNo}, ${b.comp.poNumber || 'PO'} (${b.comp.description || b.comp.id}: ${b.from} -> ${b.to})`).join('; ')}. On a trade line the part follows the line quantity (also when a line is set back to TRADING), and the quantity of an issued PO changes only through the PO Extension & Amendment workflow (amend-po-extension), or by Cancel PO on that part and a new award. Other line fields (description, price, dates) can still be changed, and a line may be set to the quantity its PO part holds. Nothing was changed.`,
+        error: `Refused: in order ${num} the line quantity change would change the quantity of a part with an issued supplier PO: ${bad.slice(0, 3).map(b => `line ${b.lineNo}, ${b.comp.poNumber || 'PO'} (${b.comp.description || b.comp.id || 'part without a name'}: ${b.from} -> ${b.to})`).join('; ')}. On a trade line the part follows the line quantity (also when a line is set back to TRADING), and the quantity of an issued PO changes only through the PO Extension & Amendment workflow (amend-po-extension), or by Cancel PO on that part and a new award. Other line fields (description, price, dates) can still be changed, and a line may be set to the quantity its PO part holds. Nothing was changed.`,
         errorAr: `مرفوض: في الطلب ${num} تغيير كمية البند سيغيّر كمية مكوّن عليه أمر شراء مورد صادر (${bad.slice(0, 3).map(b => `البند ${b.lineNo}، ${b.comp.poNumber || ''}: ${b.from} -> ${b.to}`).join('؛ ')}). في بند التجارة يتبع المكوّن كمية البند (وكذلك عند إرجاع البند إلى التجارة)، ولا تتغير كمية أمر شراء صادر إلا عبر مسار تمديد وتعديل أمر الشراء، أو بإلغاء أمر الشراء من المكوّن ثم ترسية جديدة. يمكن تعديل حقول البند الأخرى (الوصف والسعر والتواريخ)، ويمكن ضبط البند على الكمية التي يحملها مكوّن أمر الشراء. لم يتم تغيير أي شيء.`
     };
 };
@@ -6050,7 +6061,11 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
     const storedIssuedIdless = (compKeepBase && !isStockOrder(order)) ? idlessIssuedPoPairs(compKeepBase, order.items, db.orders || []) : null;
     const storedIssuedPoOf = (comp) => (!compIsObj(comp) ? null : ((comp.id !== undefined && comp.id !== null && comp.id !== '')
         ? ((storedIssuedPo && storedIssuedPo.get(String(comp.id))) || null) : ((storedIssuedIdless && storedIssuedIdless.get(comp)) || null)));
-    const keepIssuedPoQty = (comp) => Boolean(storedIssuedPoOf(comp) && (issuedPoPartsOf({ items: [{ components: [comp] }] }).length > 0 || consumedPoPartsOf({ items: [{ components: [comp] }] }).length > 0));
+    const holdsIssuedPo = (comp) => Boolean(storedIssuedPoOf(comp) && (issuedPoPartsOf({ items: [{ components: [comp] }] }).length > 0 || consumedPoPartsOf({ items: [{ components: [comp] }] }).length > 0));
+    // t199 (money): an owed part without a status (or with an odd spelling of one) is not lowered by the mirror either; decided once here,
+    // before any quantity is written
+    const unmarkedKept = new Set((compKeepBase && !isStockOrder(order)) ? harmfulFirstParts(compKeepBase, order.items, db.orders, holdsIssuedPo, getItemEffectiveQty).map(h => h.part) : []);
+    const keepIssuedPoQty = (comp) => holdsIssuedPo(comp) || unmarkedKept.has(comp);
     const keptOddQty = []; // v1.0001318 (ERP-PUT-QTY0): [line, stored odd quantity] put back at the end of this pass
     // v1.0001318 recheck: the same exact exemption as the refusal (computed before ids are given to new lines)
     const oddQtyExempt = ORDER_SAVE_KEEPS_ODD_QTY.has(order) && compKeepBase && Array.isArray(compKeepBase.items) && Array.isArray(order.items)
