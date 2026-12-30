@@ -3296,3 +3296,11 @@ User request 2026-12-17: the inventory / stock keeper enters the parts he alread
 - **Not checked:** `receive-component` (a receipt brings its own units, also on a row that is over-held already), the line delete (only lowers), parts taken from a stock order (`shared/stockTaken.js`).
 - **Older texts:** the free-stock refusals of add-component and update-component now have an Arabic text too.
 - **Tests:** `test/ownStockFree.test.js`, sheet FB12250 (`scripts/fb12250/`).
+
+## The same parts in another order owe the same (task t172; APP_VERSION left to the release)
+
+- **Fault:** `shared/keepNoStatus.js` puts "no status" back on a stored part that has none and owes a supplier. It paired parts without an id, or with one shared id, by their place in the list. The same parts sent in another order (order save or line edit) put it on the wrong part: 57 owed went to 0, answer 200.
+- **Fix:** the sent part that stands for a stored one is now the closest one. Only parts with the same id (over all lines), or without an id in the same line, are compared. Fewest different fields first (`supplierId` and `supplierName` count as one, `id` is not compared), then the same line, the same place, the stored order, the sent order.
+- **Limit:** without an id, more than 2 different fields are a pair only at the same place or with the same description.
+- **Not changed:** `planKeepNoStatus(storedLines, nextLines, orders)`, the owed test with the orders and their holder (t179), and what is put back. A part that owed nothing takes its own sent part, so it never becomes owed.
+- **Tests:** `test/keepNoStatusOrder.test.js`, sheet FB12170 (`scripts/fb12170/`).
