@@ -1,0 +1,44 @@
+[
+  {
+    "step_number": "1",
+    "description": "[FB12500 section A] Free text exempts nothing. Made-up under-margin orders whose contractId and/or blanketContractId is free text ('see email', 'tbd'): buy, save unchanged, buy again. Also a good-margin order with free text, free text added to an order that is not held, and such an order whose line price then falls under the minimum. Private test copy only.",
+    "success_symptom": "Every save is accepted (200) and the stored text stays. Under the minimum: the order is held (NEGATIVE_MARGIN) and the purchase is refused (400) before and after the save. Good margin: not held, purchase 200.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "2",
+    "description": "[FB12501 section B] Real references work as before. Under-margin orders naming a stored contract (contractId, with blanks, or blanketContractId), a stored blanket order (by number, customer reference or id) or being a blanket order: save and buy. Then one without a reference, one naming another customer's blanket order and one naming a cancelled blanket order. Private test copy only.",
+    "success_symptom": "The first seven: saved, not held, purchase 200. The last three: held, purchase 400.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "3",
+    "description": "[FB12502 section C] A held order: save it with its free text unchanged (blanks added), with other text, with a stored contract, with the blanket flag, with a new text or a blanket link on an order that had none, with the text cleared. Then release it as management and buy; try the release as procurement. Private test copy only.",
+    "success_symptom": "Text unchanged or cleared: 200, the purchase stays 400. Every new or changed reference and the blanket flag: 400 in English and Arabic. Released by management: 200, purchase 200. Procurement cannot release.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "4",
+    "description": "[FB12503 section D] Rollback to Logged without choosing blanket or not (free text, a stored contract, a call-off); the server start with orders stored as NEGATIVE_MARGIN (free text, a stored contract); the company minimum margin raised over the margin of two running orders (free text, a stored contract). Private test copy only.",
+    "success_symptom": "Rollback: only the stored contract becomes a blanket order. Start: free text stays NEGATIVE_MARGIN and held, the stored contract goes to TECHNICAL_REVIEW. Raised minimum: free text NEGATIVE_MARGIN, the contract order unchanged.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "5",
+    "description": "[FB12504 section E] A held order of customer Beta names the blanket order of customer Acme (a link that counts as none). Merge the two customers, each way round; release the order and merge again. Then merge and rename a customer whose held order has free text, and one with a real call-off. Private test copy only.",
+    "success_symptom": "Merges before the release: 400 in English and Arabic with the order named, nothing changed. After the release: 200. Free text does not stop a merge or rename (200, still held). The call-off keeps its link (purchase 200).",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "6",
+    "description": "[FB12505 screens] The screens, with a free-text under-margin order (NEGATIVE_MARGIN) and one naming a stored contract, both in made-up data: Dashboard counts and list, Finance orders row, Technical Review, Procurement purchase button and Rollback Order dialog, Profitability audit, and Order Management opening each order. Private test copy only.",
+    "success_symptom": "Free text: counted as blocked on the Dashboard, release button and breach mark in Finance, margin badge in Technical Review, purchase button disabled in Procurement, dialog starts on not blanket, marked under the threshold in Profitability, opens in the New Orders tab. The contract order: none of these marks, opens in the Blanket tab, dialog starts on blanket. No mark flashes on the contract order while the page loads.",
+    "points": "1",
+    "record": "status"
+  }
+]

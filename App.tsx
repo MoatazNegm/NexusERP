@@ -32,6 +32,7 @@ import { dataService } from './services/dataService';
 import { AppConfig, OrderStatus, CustomerOrder, AIProvider, User, UserRole, UserGroup, DEFAULT_CURRENCY, AdminSandboxInfo } from './types';
 import { getItemEffectiveQty, getOrderCurrency, objList, plainText, numOf } from './utils';
 import { poReleasedQty } from './shared/allocHeld';
+import { marginBlanket } from './shared/contractLink'; // t193
 
 // Backend handles threshold calculation (isOverdue flag)
 
@@ -46,6 +47,7 @@ const App: React.FC = () => {
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(true);
   const [isSidebarHovered, setIsSidebarHovered] = useState(false);
   const [orders, setOrders] = useState<CustomerOrder[]>([]);
+  const [contracts, setContracts] = useState<any[] | null>(null); // t193: null = not known (yet)
   const [userGroups, setUserGroups] = useState<UserGroup[]>([]);
   const [isDbReady, setIsDbReady] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
@@ -114,6 +116,7 @@ const App: React.FC = () => {
     localStorage.removeItem('nexus_user');
     setCurrentUser(null);
     setOrders([]);
+    setContracts(null);
     setAdminSandboxes([]);
     setRefreshKey(prev => prev + 1);
   };
@@ -160,12 +163,14 @@ const App: React.FC = () => {
       }
       try {
         await dataService.init();
-        const [allOrders, allGroups, backendConfig] = await Promise.all([
+        const [allOrders, allGroups, backendConfig, allContracts] = await Promise.all([
           dataService.getOrders(),
           dataService.getUserGroups(),
-          dataService.getAppConfig()
+          dataService.getAppConfig(),
+          dataService.getContracts().catch(() => null)
         ]);
         setOrders(allOrders);
+        setContracts(allContracts);
         setUserGroups(allGroups);
 
         // AUTHORITATIVE SYNC: Backend config overwrites local state on startup
@@ -323,7 +328,8 @@ const App: React.FC = () => {
       return acc;
     }, {} as Record<string, { count: number, hasOverdue: boolean, hasViolation: boolean }>);
 
-    const negativeMarginOrders = orders.filter(o => o.status === OrderStatus.NEGATIVE_MARGIN && !o.blanketOrder && !o.contractId && !o.blanketContractId);
+    const underMargin = (o: CustomerOrder) => o.status === OrderStatus.NEGATIVE_MARGIN && !marginBlanket(o, { contracts, orders });
+    const negativeMarginOrders = orders.filter(underMargin);
 
     return {
       totalRevenue,
@@ -336,9 +342,9 @@ const App: React.FC = () => {
       marginPct: marginRevenue > 0 ? ((marginRevenue - totalCost) / marginRevenue) * 100 : 0,
       statusCounts,
       negativeMarginOrders,
-      riskCount: orders.filter(o => (o.status === OrderStatus.NEGATIVE_MARGIN && !o.blanketOrder && !o.contractId && !o.blanketContractId) || o.status === OrderStatus.IN_HOLD).length
+      riskCount: orders.filter(o => underMargin(o) || o.status === OrderStatus.IN_HOLD).length
     };
-  }, [orders, config.settings]);
+  }, [orders, contracts, config.settings]);
 
   const canExportDashboardPdf = effectiveRoles.includes('management');
 
@@ -724,16 +730,16 @@ const App: React.FC = () => {
           </div>
         );
       case 'orders': return <OrderManagement config={config} refreshKey={refreshKey} currentUser={currentUser} />;
-      case 'technicalReview': return <TechnicalReviewModule config={config} refreshKey={refreshKey} currentUser={currentUser} />;
+      case 'technicalReview': return <TechnicalReviewModule config={config} contracts={contracts} refreshKey={refreshKey} currentUser={currentUser} />;
       case 'finance': return <FinanceModule config={config} refreshKey={refreshKey} currentUser={currentUser} />;
       case 'sourcing': return <SourcingModule config={config} refreshKey={refreshKey} currentUser={currentUser} />;
-      case 'procurement': return <ProcurementModule config={config} refreshKey={refreshKey} currentUser={currentUser} />;
+      case 'procurement': return <ProcurementModule config={config} contracts={contracts} refreshKey={refreshKey} currentUser={currentUser} />;
       case 'factory': return <FactoryModule config={config} refreshKey={refreshKey} currentUser={currentUser} />;
       case 'inventory': return <InventoryModule config={config} refreshKey={refreshKey} currentUser={currentUser} userRoles={effectiveRoles} />;
       case 'shipment': return <ShipmentModule config={config} refreshKey={refreshKey} currentUser={currentUser} />;
       case 'suppliers': return <SupplierModule currentUser={currentUser} userRoles={effectiveRoles} refreshKey={refreshKey} config={config} />;
       case 'crm': return <CRMModule refreshKey={refreshKey} currentUser={currentUser} />;
-      case 'reporting': return <ProfitabilityReport orders={orders} config={config} printedBy={currentUser?.username} />;
+      case 'reporting': return <ProfitabilityReport orders={orders} contracts={contracts} config={config} printedBy={currentUser?.username} />;
       case 'accountStatus': return <LanguageProvider pageId="finance"><div className="p-4 md:p-8 max-w-[1600px] mx-auto" data-testid="mgmt-account-status"><AccountStatusView refreshKey={refreshKey} companyName={config.settings.companyName} printedBy={currentUser?.username} /></div></LanguageProvider>;
       case 'systemLogs': return <SystemLogs refreshKey={refreshKey} />;
       case 'govEInvoice': return <GovEInvoiceModule refreshKey={refreshKey} currentUser={currentUser} />;

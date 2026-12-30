@@ -3356,3 +3356,17 @@ User request 2026-12-17: the inventory / stock keeper enters the parts he alread
 - **Added at the merge:** a value that holds itself (in memory only, never in a request) is written as a loop; without it `test/shared-line-id.test.js` never ended.
 - **Open reading:** two sent lines that share one new id are paired as one group.
 - **Tests:** `test/receiptMark.test.js`, sheet FB12370 (`scripts/fb12370/`).
+
+## Only a contract that exists takes an order out of the margin rule (task t193, money; APP_VERSION left to the release)
+
+- **Fault:** any text in `contractId` or `blanketContractId` counted as a contract. An order under its minimum margin with free text there was not held and its PO went through. A rollback to Logged made such an order a blanket order, and the order form ticked "blanket" for it.
+- **Rule:** `namesContract(order, { contracts, orders })` (`shared/contractLink.js`): a reference counts when it is the id of a stored contract, or names a live blanket order of the same customer (`blanketRootOf`, the app's link rule). Free text counts as none. The save is still accepted and the text is kept.
+- **Server (`refExempt`):** PO check, `mhOrderHeldForMargin`, `marginExempt` (hold mark, `release-margin`), start-up repair, minimum margin change, order save, margin alert, rollback to Logged.
+- **Held order, whole save:** a reference sent as stored (or cleared) is accepted; a new or changed one, a stored contract, the blanket flag or a stock order is refused (400) as before.
+- **Customer merge and rename:** refused when a held order's reference would name a real blanket order afterwards; the refusal reads the orders as they will be.
+- **Screens (`marginBlanket`):** Dashboard, Finance orders row, Technical Review, Procurement purchase and rollback dialog, Profitability audit, order form. Until the contracts are loaded any reference counts, so a contract order does not flash as a breach.
+- **Choice:** a link to a cancelled blanket order, or to another customer's, counts as none. Call-offs of a blanket order that is cancelled later are therefore judged by their own margin.
+- **Effect on stored data:** existing under-margin orders with free text are marked held at the next read and go to NEGATIVE_MARGIN at the next save; management can release them.
+- **Not changed:** lists, tabs, filters and type labels still show an order with any reference as Blanket; money, project and supplier-path reads of the two fields.
+- **t204:** the refusals of `shared/contractGuards.js` now take effect; sections C to E of sheet FB12350 run.
+- **Tests:** `test/contractLink.test.js`, sheet FB12500 (`scripts/fb12500/`). `scripts/fb9900` used a contract id without a contract as its blanket order; it now uses the flag.

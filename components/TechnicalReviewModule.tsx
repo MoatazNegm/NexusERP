@@ -3,6 +3,7 @@ import { dataService } from '../services/dataService';
 import { CustomerOrder, CustomerOrderItem, InventoryItem, ManufacturingComponent, OrderStatus, Supplier, SupplierPart, AppConfig, CompStatus, User, getItemEffectiveStatus } from '../types';
 import { getItemEffectiveQty, getOrderCurrency, getOrderConversionRate, calculateCatalogMatchScore, getTechReviewStartTime, getOrderPoType, getPoTypeConfig, plainText, objList, lowerText, numOf } from '../utils';
 import { isMarginBreach } from '../shared/margin';
+import { marginBlanket } from '../shared/contractLink'; // t193
 import { stockPartOffer } from '../shared/stockOffer';
 import { stockDupFree } from '../shared/orderPermissions';
 import { isInternalStockOrder, orderFxRate } from '../shared/orderMoney';
@@ -180,6 +181,7 @@ const isOrderBlanket = (o: CustomerOrder) => {
 interface TechnicalReviewModuleProps {
   config: AppConfig;
   refreshKey?: number;
+  contracts?: any[] | null; // null = not loaded
   currentUser: User;
 }
 
@@ -265,7 +267,7 @@ const ThresholdDisplay: React.FC<{ order: CustomerOrder, config: AppConfig }> = 
   );
 };
 
-export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ config, refreshKey, currentUser }) => {
+export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ config, refreshKey, currentUser, contracts }) => {
   const [orders, setOrders] = useState<CustomerOrder[]>([]);
   const [inventory, setInventory] = useState<InventoryItem[]>([]);
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
@@ -1109,7 +1111,7 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
     // else the company minimum (a customer with 5% is not blocked at 11.1%, a 15% company minimum would be).
     const custMin = customerMinMargins[selectedOrder.customerName];
     const minMarginEff = custMin !== undefined ? custMin : config.settings.minimumMarginPct;
-    const isViolated = !isInternalStock && !isOrderBlanket(selectedOrder) && isMarginBreach(totalCost, markupPct, minMarginEff, isOrderBlanket(selectedOrder));
+    const isViolated = !isInternalStock && !marginBlanket(selectedOrder, { contracts, orders }) && isMarginBreach(totalCost, markupPct, minMarginEff);
 
     return {
       revenue: totalRevenue,
@@ -1298,7 +1300,7 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
                             </span>
                           ) : (
                             <>
-                              {o.status === OrderStatus.NEGATIVE_MARGIN && !isOrderBlanket(o) && (
+                              {o.status === OrderStatus.NEGATIVE_MARGIN && !marginBlanket(o, { contracts, orders }) && (
                                 <span className="px-2 py-0.5 bg-rose-600 text-white text-[8px] font-black uppercase rounded animate-pulse">Margin Breach</span>
                               )}
                               <div className="flex-1 max-w-[100px] h-2 bg-slate-100 rounded-full overflow-hidden">

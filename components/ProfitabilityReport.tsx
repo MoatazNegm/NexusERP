@@ -3,6 +3,7 @@ import React, { useState, useMemo, useEffect } from 'react';
 import { CustomerOrder, AppConfig, OrderStatus, Customer, Supplier, LedgerEntry, DEFAULT_CURRENCY } from '../types';
 import { getItemEffectiveQty, getOrderCurrency, getOrderConversionRate, plainText } from '../utils';
 import { isMarginBreach } from '../shared/margin';
+import { marginBlanket } from '../shared/contractLink'; // t193
 import { orderFxRate, isBlanketRootOrder, blanketRootOf, isInternalStockOrder, isRealizedSale } from '../shared/orderMoney';
 import { countsAsReportCost, isUnboughtComponent } from '../shared/reportCost';
 // v1.0001334 round 3 (M3, money, ruling R31 2026-10-22: order cost is everything dedicated to the order): a supplier PO part whose unused
@@ -17,6 +18,7 @@ import { exportReportExcel, ReportMeta, ReportTable, fileStamp, Cell } from '../
 
 interface ProfitabilityReportProps {
   orders: CustomerOrder[];
+  contracts?: any[] | null; // null = not loaded
   config: AppConfig;
   printedBy?: string;
 }
@@ -24,7 +26,7 @@ interface ProfitabilityReportProps {
 type Period = 'this_year' | 'last_year' | 'last_12_months' | 'all_time';
 type MainTab = 'audit' | 'analysis' | 'supplier';
 
-export const ProfitabilityReport: React.FC<ProfitabilityReportProps> = ({ orders, config, printedBy }) => {
+export const ProfitabilityReport: React.FC<ProfitabilityReportProps> = ({ orders, contracts, config, printedBy }) => {
   const [activeTab, setActiveTab] = useState<MainTab>('audit');
 
   // Tab 1 (Audit) State
@@ -127,7 +129,7 @@ export const ProfitabilityReport: React.FC<ProfitabilityReportProps> = ({ orders
       const marginAmt = revenue - costInOrderCurrency;
       const marginPctOnSales = revenue > 0 ? (marginAmt / revenue) * 100 : 0;
       const markupPct = costInOrderCurrency > 0 ? (marginAmt / costInOrderCurrency) * 100 : (revenue > 0 ? 100 : 0);
-      const isOrderBlanket = !!(order.blanketOrder || order.contractId || order.blanketContractId);
+      const isOrderBlanket = marginBlanket(order, { contracts, orders });
       // R34 round 8 (validator 7, observation): the customer's own minimum margin when set, else the company minimum (the server gate).
       const custMinA = customers.find(c => c.name === order.customerName)?.minimumMarginPct;
       const plannedMarkupPct = plannedCost > 0 ? ((revenue - plannedCost) / plannedCost) * 100 : (revenue > 0 ? 100 : 0);
@@ -136,8 +138,8 @@ export const ProfitabilityReport: React.FC<ProfitabilityReportProps> = ({ orders
     });
   };
 
-  const activeAuditData = useMemo(() => processAuditData(auditOpenOrders), [auditOpenOrders, config.settings.minimumMarginPct, coveredBlanketRootIds, customers]);
-  const fulfilledAuditData = useMemo(() => processAuditData(auditFulfilledOrders), [auditFulfilledOrders, config.settings.minimumMarginPct, coveredBlanketRootIds, customers]);
+  const activeAuditData = useMemo(() => processAuditData(auditOpenOrders), [auditOpenOrders, config.settings.minimumMarginPct, coveredBlanketRootIds, customers, contracts]);
+  const fulfilledAuditData = useMemo(() => processAuditData(auditFulfilledOrders), [auditFulfilledOrders, config.settings.minimumMarginPct, coveredBlanketRootIds, customers, contracts]);
 
   // Multi-currency amendment: totals split by currency. Margin totals are the
   // sum of the order-native margins (no cross-currency conversion).

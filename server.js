@@ -205,6 +205,7 @@ const stockBackOnRemove = (order, entry, so, item, comp, db, target = order, don
     return plan.back;
 };
 import { linkWriteRefusal, makeDeleteContract } from './shared/contractGuards.js'; // t204
+import { namesContract } from './shared/contractLink.js'; // t193
 import { isInternalStockOrder, isInternalStockMoneyOrder, isRenamedStockOrder, orderPaymentsLE, isRealizedSale, ownLinesAreSales, paymentLE, blanketRootOf, callOffsOfBlanket, trimRef, resolveBlanketLink, blanketLinkRefusal, blanketLinkMap, isRejectedStatus, sameCustomerName } from './shared/orderMoney.js';
 import { receiveLot, supplierRef, syncLots, takeLots, lotQuantity, supplierRefusal } from './shared/supplierStock.js'; // t100: stock per supplier (lots of a stock record)
 import { takeForPart, takeForDelivery, giveBack, removeReceived, reversePart, receivedSupplier, receiveFromLine } from './shared/supplierMoves.js'; // t100: the supplier of the units an order part takes and gives back
@@ -1043,9 +1044,12 @@ const orderComponentsRequiringPo = (order) => {
         .filter(comp => comp.source === 'PROCUREMENT');
 };
 
-const canIssuePoForOrder = (order, minMargin) => {
+// t193: outside the margin rule as a blanket or contract order; a reference that names no stored contract or blanket order counts as none
+const refExempt = (db, order) => Boolean(order.blanketOrder || namesContract(order, db));
+
+const canIssuePoForOrder = (db, order, minMargin) => {
     // A flagged hold stays until a management release, whatever the figures or the minimum (exempt kinds aside).
-    if (order.marginHoldOpen && !(isStockOrder(order) || order.blanketOrder || order.contractId || order.blanketContractId)) return false;
+    if (order.marginHoldOpen && !(isStockOrder(order) || refExempt(db, order))) return false;
 
     const procurementComponents = orderComponentsRequiringPo(order);
     if (procurementComponents.length === 0) return false;
@@ -1060,7 +1064,7 @@ const canIssuePoForOrder = (order, minMargin) => {
 
     if (isStockOrder(order)) return true;
     // Blanket orders are exempt from margin protection checks for PO issuance
-    if (order.blanketOrder || order.contractId || order.blanketContractId) return true;
+    if (refExempt(db, order)) return true;
 
     let totalRevenue = 0;
     let totalCost = 0;
@@ -1094,7 +1098,7 @@ const mhMinimumMarginPct = (db, order) => {
 
 // A flagged hold stays until a management release; without the flag, same margin figures as canIssuePoForOrder.
 const mhOrderHeldForMargin = (db, order) => {
-    if (isStockOrder(order) || order.blanketOrder || order.contractId || order.blanketContractId) return false;
+    if (isStockOrder(order) || refExempt(db, order)) return false;
     if (order.marginHoldOpen) return true;
     const minMargin = mhMinimumMarginPct(db, order);
     const rate = marginFx(order);
@@ -1111,13 +1115,13 @@ const mhOrderHeldForMargin = (db, order) => {
 
 // ERP-MARGIN-HOLD-STICKY (t133): a margin hold stays on the order until a management release
 // An order flagged as held for margin stays so until management releases it (the flag is `marginHoldOpen`).
-const marginExempt = (order) => Boolean(order.blanketOrder || order.contractId || order.blanketContractId || isStockOrder(order));
+const marginExempt = (db, order) => Boolean(refExempt(db, order) || isStockOrder(order));
 
 // Runs on every read, so it must never throw on a broken record. It only ever sets the flag.
 const noteMarginHold = (db, order) => {
     if (!order || typeof order !== 'object') return;
     try {
-        if (marginExempt(order)) return;
+        if (marginExempt(db, order)) return;
     } catch { /* cannot be judged: not treated as exempt */ }
     try {
         if (statusForChecks(order) === OrderStatus.NEGATIVE_MARGIN || mhOrderHeldForMargin(db, order)) order.marginHoldOpen = true;
@@ -1129,8 +1133,9 @@ const noteMarginHolds = (db) => {
     db.orders.forEach(order => noteMarginHold(db, order));
 };
 
-const marginHoldExemptRefusal = (stored, next) => {
-    if (!stored?.marginHoldOpen || marginExempt(stored) || !marginExempt(next)) return null;
+// `after`: the store as it will be, where it changes with the order (a customer rename or merge moves the orders a reference may name)
+const marginHoldExemptRefusal = (db, stored, next, after = db) => {
+    if (!stored?.marginHoldOpen || marginExempt(db, stored) || !marginExempt(after, next)) return null;
     return {
         error: 'This order was held for margin. It cannot be made a blanket order, a call-off, a contract order or a stock order until management releases the hold. It can still be returned as a standard order.',
         errorAr: 'تم إيقاف هذا الطلب بسبب هامش الربح. لا يمكن تحويله إلى طلب إطاري أو أمر سحب أو طلب عقد أو طلب مخزون حتى تفرج عنه الإدارة. لا يزال من الممكن إرجاعه كطلب عادي.'
@@ -3967,7 +3972,7 @@ const repairNegativeMarginOrders = (db, targetPath = DB_PATH) => {
     let changed = false;
     db.orders.forEach(order => {
         if (order.status !== OrderStatus.NEGATIVE_MARGIN) return;
-        const isBlanket = Boolean(order.blanketOrder || order.contractId || order.blanketContractId);
+        const isBlanket = refExempt(db, order);
         if (isBlanket) {
             const hasComponents = (order.items || []).some(i => i.components && i.components.length > 0);
             const anyAccepted = (order.items || []).some(i => i.isAccepted);
@@ -4815,7 +4820,7 @@ const reconcileOrdersMarginOnThresholdChange = (db, oldMinMargin, newMinMargin, 
         const oldStatus = order.status;
         let nextStatus = oldStatus || OrderStatus.LOGGED;
 
-        const isBlanket = Boolean(order.blanketOrder || order.contractId || order.blanketContractId);
+        const isBlanket = refExempt(db, order);
         const isStock = isStockOrder(order);
         nextStatus = evaluateMarginStatus(linesWithoutNullParts(order.items), newMinMargin, oldStatus || OrderStatus.LOGGED, marginFx(order), isBlanket, isStock, order.marginReleasedSig, blockedBeforeReviewEnd(order, null));
 
@@ -6385,7 +6390,7 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
 
         // Skip margin check for Internal Stock orders (they always have 0 revenue)
         let nextStatus = order.status || OrderStatus.LOGGED;
-        const isBlanket = Boolean(order.blanketOrder || order.contractId || order.blanketContractId);
+        const isBlanket = refExempt(db, order);
         const isStock = isStockOrder(order);
         nextStatus = evaluateMarginStatus(linesWithoutNullParts(order.items), minMargin, order.status || OrderStatus.LOGGED, marginFx(order), isBlanket, isStock, order.marginReleasedSig, blockedBeforeReviewEnd(order, oldOrder));
 
@@ -6855,7 +6860,7 @@ const runThresholdAudit = async () => {
         }
 
         // A4. Negative Margin (status-based, not time-based - exempting blanket orders and stock orders)
-        if (!isStock && order.status === 'NEGATIVE_MARGIN' && !order.blanketOrder && !order.contractId && !order.blanketContractId) {
+        if (!isStock && order.status === 'NEGATIVE_MARGIN' && !refExempt(db, order)) {
             let totalRevenue = 0, totalCost = 0;
             (order.items || []).forEach(it => {
                 totalRevenue += (getItemEffectiveQty(it) * it.pricePerUnit);
@@ -9405,7 +9410,7 @@ const updateInCollection = (col) => (req, res) => {
     }
     let updated = { ...oldItem, ...req.body };
     if (col === 'orders') keepOwnFields(oldItem, updated);
-    const holdRefusal = col === 'orders' && marginHoldExemptRefusal(oldItem, updated);
+    const holdRefusal = col === 'orders' && marginHoldExemptRefusal(db, oldItem, updated);
     if (holdRefusal) return res.status(400).json(holdRefusal);
     if (col === 'orders') {
         // Written only by the step that finishes the review: a save keeps exactly what the stored record has.
@@ -9454,8 +9459,10 @@ const updateInCollection = (col) => (req, res) => {
     // ERP-HELD-EXEMPT (t127): a whole-order save never takes a margin-held order out of the rule
     // A save must not make a held order exempt from the margin hold. The stored order decides whether it is held, so
     // better prices or costs in the same request do not help: the margin is saved first, the exemption after it.
+    // t193: a reference carried unchanged that names no stored contract exempts nothing, so it does not stop the save; a new or changed one does.
+    const addsRef = (field) => trimRef(updated[field]) !== '' && trimRef(updated[field]) !== trimRef(oldItem[field]);
     if (col === 'orders' && mhOrderHeldForMargin(db, oldItem) &&
-        (updated.blanketOrder || updated.contractId || updated.blanketContractId || isStockOrder(updated))) {
+        (updated.blanketOrder || isStockOrder(updated) || namesContract(updated, db) || addsRef('contractId') || addsRef('blanketContractId'))) {
         return res.status(400).json({
             error: 'This order is held for margin. It cannot be made exempt (contract, blanket or internal stock) until management releases it.',
             errorAr: 'هذا الطلب موقوف بسبب هامش الربح. لا يمكن إعفاؤه (عقد أو طلب إطاري أو مخزون داخلي) حتى تفرج عنه الإدارة.'
@@ -9473,11 +9480,13 @@ const updateInCollection = (col) => (req, res) => {
     if (col === 'customers' && typeof req.body.name === 'string') {
         const newNm = String(req.body.name).trim().replace(/\s+/g, ' ');
         if (newNm && newNm !== String(oldItem.name || '')) {
+            const renamed = (o) => (o && o.customerName === oldItem.name ? { ...o, customerName: newNm } : o);
+            const after = { ...db, orders: (db.orders || []).map(renamed) }; // t193
             for (const o of (db.orders || [])) {
-                if (!o || o.customerName !== oldItem.name) continue;
-                const sm = stockMoneyRefusal(o, { ...o, customerName: newNm }, `renaming customer ${oldItem.name} to '${newNm}'`);
+                if (!o || (o.customerName !== oldItem.name && !o.marginHoldOpen)) continue;
+                const sm = o.customerName === oldItem.name && stockMoneyRefusal(o, { ...o, customerName: newNm }, `renaming customer ${oldItem.name} to '${newNm}'`);
                 if (sm) return res.status(400).json({ error: sm });
-                const holdRefusal = marginHoldExemptRefusal(o, { ...o, customerName: newNm });
+                const holdRefusal = marginHoldExemptRefusal(db, o, renamed(o), after);
                 if (holdRefusal) {
                     const number = o.internalOrderNumber || o.id;
                     return res.status(400).json({ error: `${holdRefusal.error} (order ${number})`, errorAr: `${holdRefusal.errorAr} (الطلب ${number})` });
@@ -10258,12 +10267,13 @@ const ordersFreedByMerge = (db, primary, secondaryIds) => {
         const idx = customers.findIndex(c => c.id === id);
         if (idx !== -1) movedNames.push(customers.splice(idx, 1)[0].name);
     });
-    const after = { ...db, customers };
+    const moved = (o) => (o && movedNames.includes(o.customerName) ? { ...o, customerName: primary.name } : o);
+    const after = { ...db, customers, orders: (db.orders || []).map(moved) }; // t193: a reference is read as it will be after the merge
     // An order the rule cannot read (broken lines) does not count as held, so it does not stop a merge.
     // t127 judges by the figures: with the noted mark left in, every marked order would read as held after the merge (t138).
     const isHeld = (store, o) => { try { return mhOrderHeldForMargin(store, { ...o, marginHoldOpen: false }); } catch { return false; } };
     return (db.orders || []).filter(o => o && isHeld(db, { ...o })
-        && !isHeld(after, { ...o, customerName: movedNames.includes(o.customerName) ? primary.name : o.customerName }));
+        && !isHeld(after, moved(o)));
 };
 
 
@@ -10294,11 +10304,13 @@ app.post('/api/v1/customers/merge', (req, res) => {
         // anything changes; the merged records' orders take the primary's name)
         {
             const secNames = secondaryIds.map(id => db.customers.find(c => c.id === id)).filter(Boolean).map(c => c.name);
+            const moved = (o) => (o && secNames.includes(o.customerName) ? { ...o, customerName: primary.name } : o);
+            const after = { ...db, orders: (db.orders || []).map(moved) }; // t193
             for (const o of (db.orders || [])) {
-                if (!o || !secNames.includes(o.customerName)) continue;
-                const sm = stockMoneyRefusal(o, { ...o, customerName: primary.name }, `merging customer ${o.customerName} into '${primary.name}'`);
+                if (!o || (!secNames.includes(o.customerName) && !o.marginHoldOpen)) continue;
+                const sm = secNames.includes(o.customerName) && stockMoneyRefusal(o, { ...o, customerName: primary.name }, `merging customer ${o.customerName} into '${primary.name}'`);
                 if (sm) return res.status(400).json({ error: sm });
-            const holdRefusal = marginHoldExemptRefusal(o, { ...o, customerName: primary.name });
+            const holdRefusal = marginHoldExemptRefusal(db, o, moved(o), after);
             if (holdRefusal) {
                 const number = o.internalOrderNumber || o.id;
                 return res.status(400).json({ error: `${holdRefusal.error} (order ${number})`, errorAr: `${holdRefusal.errorAr} (الطلب ${number})` });
@@ -14913,7 +14925,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 // flag the hold before the parts are dropped below; a flagged order must not come out of here exempt
                 noteMarginHold(db, order);
                 if (payload && payload.isBlanket) {
-                    const holdRefusal = marginHoldExemptRefusal(order, { ...order, blanketOrder: true });
+                    const holdRefusal = marginHoldExemptRefusal(db, order, { ...order, blanketOrder: true });
                     if (holdRefusal) return res.status(400).json(holdRefusal);
                 }
                 // v1.0001218: what is released here is put back onto the delivered POs a cancelled order kept (reattachKeptSupplierAllocations below).
@@ -14959,7 +14971,8 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     // v1.0001228 (validator r24b): only a blanket contract root (contractId) defaults to blanket. An Outsourcing line or a
                     // call-off link (blanketContractId) never makes a normal order a blanket root: that moved its AR to committed 0 and
                     // turned a call-off into a root. payload.isBlanket stays authoritative; real blankets carry the flag from creation.
-                    order.blanketOrder = Boolean(order.contractId);
+                    // t193: a contractId that names no stored contract or blanket order is free text and makes no blanket.
+                    order.blanketOrder = namesContract({ ...order, blanketContractId: '' }, db);
                 }
 
                 // Restore any stock-allocated components back to their source stock orders
@@ -16311,7 +16324,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 const poView = (order.items || []).some(it => Array.isArray(it.components) && it.components.some(c => c == null))
                     ? { ...order, items: order.items.map(it => Array.isArray(it.components) ? { ...it, components: it.components.filter(c => c != null) } : it) }
                     : order;
-                if (!canIssuePoForOrder(poView, minMargin)) {
+                if (!canIssuePoForOrder(db, poView, minMargin)) {
                     throw new Error("Cannot issue PO: not all procurement components in the order have reached AWARDED status, or margin protection is active.");
                 }
 
@@ -17458,7 +17471,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
             case 'release-margin':
                 if (!isAdminUser(req) && !(req.roles || []).includes('management')) throw new Error("Only management can release a margin block");
                 const inMarginBlock = order.status === OrderStatus.NEGATIVE_MARGIN;
-                const flagOnly = !inMarginBlock && order.marginHoldOpen && !marginExempt(order) &&
+                const flagOnly = !inMarginBlock && order.marginHoldOpen && !marginExempt(db, order) &&
                     order.status !== OrderStatus.IN_HOLD && order.status !== OrderStatus.REJECTED;
                 if (!inMarginBlock && !flagOnly) throw new Error("Order does not have a margin block");
                 if (inMarginBlock) {
