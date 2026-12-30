@@ -203,6 +203,7 @@ const stockBackOnRemove = (order, entry, so, item, comp, db, target = order, don
     }
     return plan.back;
 };
+import { linkWriteRefusal, makeDeleteContract } from './shared/contractGuards.js'; // t204
 import { isInternalStockOrder, isInternalStockMoneyOrder, isRenamedStockOrder, orderPaymentsLE, isRealizedSale, ownLinesAreSales, paymentLE, blanketRootOf, callOffsOfBlanket, trimRef, resolveBlanketLink, blanketLinkRefusal, blanketLinkMap, isRejectedStatus, sameCustomerName } from './shared/orderMoney.js';
 import { receiveLot, supplierRef, syncLots, takeLots, lotQuantity, supplierRefusal } from './shared/supplierStock.js'; // t100: stock per supplier (lots of a stock record)
 import { takeForPart, takeForDelivery, giveBack, removeReceived, reversePart, receivedSupplier, receiveFromLine } from './shared/supplierMoves.js'; // t100: the supplier of the units an order part takes and gives back
@@ -9047,6 +9048,7 @@ const addToCollection = (col) => (req, res) => {
         // R34 round 13 (validator 12, defect 1): a new order never moves an existing call-off to another contract (e.g. a new contract
         // whose internal number equals the customer reference another call-off is linked by).
         { const sh = blanketLinkShiftRefusal(blanketLinkMap(db.orders || []), [...(db.orders || []), newItem], newItem.id, true); if (sh) return res.status(400).json({ error: sh }); }
+        { const lr = linkWriteRefusal(db, 'orders', null, newItem, mhOrderHeldForMargin); if (lr) return res.status(400).json(lr); } // t204: no other order's margin hold ends by this write
         { const dlc = droppedLineCountsLogText(lineCntC); if (dlc) { newItem.logs = Array.isArray(newItem.logs) ? newItem.logs : []; newItem.logs.push(createAuditLog(dlc, newItem.status, user)); } } // v1.0001336 (ERP-1336-C2)
         { const dl = droppedFieldsLogText(poDroppedC, reallyDroppedCount(rcvOutC, newItem.items)); if (dl) { newItem.logs = Array.isArray(newItem.logs) ? newItem.logs : []; newItem.logs.push(createAuditLog(dl, newItem.status, user)); } } // Round 1326 (ERP-PART-RECEIVED-CLIENT (3))
         { const fsN = ownStockRefusal(db, null, newItem); if (fsN) return res.status(400).json(fsN); } // t194
@@ -9158,6 +9160,7 @@ const addToCollection = (col) => (req, res) => {
     if (col === 'settings') newItem = encryptSettings(newItem);
     if (col === 'ledger' && req.cnpStamp) Object.assign(newItem, req.cnpStamp); // R47: CnP stamp (shared/cnpRoutes.js)
     if (col === 'ledger') cnpAutoStamp(db, newItem); // R48: automatic analysis tags of the document (analysis only, no booking change)
+    if (col === 'contracts') { const lr = linkWriteRefusal(db, 'contracts', null, newItem, mhOrderHeldForMargin); if (lr) return res.status(400).json(lr); } // t204: no other order's margin hold ends by this write
     db[col].push(newItem);
     if (writeDb(db, getDbPath(req))) {
         if (col === 'users' || col === 'userGroups') {
@@ -9906,6 +9909,7 @@ const updateInCollection = (col) => (req, res) => {
             const sh = blanketLinkShiftRefusal(blanketLinkMap(db.orders || []), (db.orders || []).map(o => o.id === oldItem.id ? updated : o), oldItem.id, relinked);
             if (sh) return res.status(400).json({ error: sh });
         }
+        { const lr = linkWriteRefusal(db, 'orders', oldItem, updated, mhOrderHeldForMargin); if (lr) return res.status(400).json(lr); } // t204: no other order's margin hold ends by this write
         { const fsS = ownStockRefusal(db, oldItem, updated); if (fsS) return res.status(400).json(fsS); } // t194
         { const sl_ = sourcelessRefusal(db, oldItem, updated, compReservedQty); if (sl_) return res.status(400).json(sl_); } // t203
         reconcileInventory(oldItem, updated, db);
@@ -9988,6 +9992,7 @@ const updateInCollection = (col) => (req, res) => {
         });
     }
 
+    if (col === 'contracts') { const lr = linkWriteRefusal(db, 'contracts', oldItem, updated, mhOrderHeldForMargin); if (lr) return res.status(400).json(lr); } // t204: no other order's margin hold ends by this write
     db[col][index] = updated;
     if (col === 'orders') settleStockParts(db, stockOrderIdsOf(oldItem, updated), user); // v1.0001345 round 2
     settleCapMovedStockMoney(db); // v1.0001343 (ERP-STOCKCANCEL-DELIVERED-ENTRY)
@@ -10029,28 +10034,9 @@ const deleteFromCollection = (col) => (req, res) => {
 
 // R38 B10 (ERP-IT18-CONTRACTDEL): the Order Management Delete button of a contract template calls DELETE /api/v1/contracts/:id,
 // which was never registered (404 "Cannot DELETE"). Only an UNLINKED contract may be deleted: one that no order names in its
-// contractId, whatever that order's status (a rejected blanket order still names it). Same access as the other contract
+// contractId or blanketContractId (t204, shared/contractGuards.js), whatever that order's status (a rejected blanket order still names it). Same access as the other contract
 // writes (POST / PUT /api/v1/contracts): any identified user; no identity is refused before this handler, as for POST / PUT.
-const deleteContractTemplate = (req, res) => {
-    const db = getDb(req);
-    const id = String(req.params.id || '');
-    const list = Array.isArray(db.contracts) ? db.contracts : [];
-    if (!list.some(k => k && k.id === id)) {
-        return res.status(404).json({ error: `Contract "${id}" was not found.`, errorAr: `لم يتم العثور على العقد "${id}".` });
-    }
-    const linked = (db.orders || []).filter(o => o && o.contractId === id);
-    if (linked.length > 0) {
-        const nums = linked.map(o => o.internalOrderNumber || o.id).join(', ');
-        return res.status(400).json({
-            error: `Cannot delete contract "${id}" because it has ${linked.length} linked order${linked.length > 1 ? 's' : ''} (${nums}).`,
-            errorAr: `لا يمكن حذف العقد "${id}" لأنه مرتبط بعدد ${linked.length} من الأوامر (${nums}).`,
-            linkedOrders: linked.map(o => o.internalOrderNumber || o.id)
-        });
-    }
-    db.contracts = list.filter(k => !(k && k.id === id));
-    if (writeDb(db, getDbPath(req))) return res.json({ message: 'Deleted', id });
-    return res.status(500).json({ error: 'Delete failed' });
-};
+const deleteContractTemplate = makeDeleteContract({ getDb, writeDb, getDbPath });
 
 // --- ROUTES ---
 // R47 (user request 2026-12-10, amendments A1 + A2): CnP accounts (shared/cnpRoutes.js), registered first: its gate checks a CnP
@@ -18658,6 +18644,8 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
         // t194: a receipt brings its own units into stock, so it takes none of the free ones
         if (action !== 'receive-component') { const fsD = ownStockRefusal(db, oldOrder, order); if (fsD) return res.status(400).json(fsD); }
         { const sl_ = sourcelessRefusal(db, oldOrder, order, compReservedQty); if (sl_) return res.status(400).json(sl_); } // t203
+        // t204: a rollback to Logged (as a blanket, or a reopen) ends no other order's margin hold
+        if (action === 'rollback-to-logged') { const orders0 = db.orders.map((o, i) => i === index ? oldOrder : o); const lr = linkWriteRefusal({ ...db, orders: orders0 }, 'orders', oldOrder, order, mhOrderHeldForMargin); if (lr) return res.status(400).json(lr); }
         reconcileInventory(oldOrder, order, db);
 
         db.orders[index] = order;

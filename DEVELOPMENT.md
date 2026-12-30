@@ -3328,3 +3328,13 @@ User request 2026-12-17: the inventory / stock keeper enters the parts he alread
 - **Fix:** `cleanUnpairedPart` (`shared/orderPermissions.js`) keeps CANCELLED on a new part with `source` STOCK and an `inventoryItemId`, stores it in this spelling and sets `holdReleased`. It covers the new order, order save, add line, line edit and add-component. The free-units check of add-component (`server.js`) skips such a part.
 - **Not changed:** a new cancelled part without a stock row still loses the status; `receivedQty`, `consumedQty`, `usedUp` and `receivedValueNet` are still dropped and noted; setting the part back to live needs enough free units.
 - **Tests:** sheet FB12330 (`scripts/fb12330/`).
+
+## A stored contract lifts no margin hold; a named contract is not deleted (task t204; APP_VERSION left to the release)
+
+- **Fault 1 (shows only with t193):** an under-margin order is held when its contract reference names nothing. Anyone allowed to store a contract could free it without management: store the contract it names (or a blanket order with that number) and the purchase went through.
+- **Fault 2:** `DELETE /api/v1/contracts/:id` looked at `contractId` only, letter for letter. A contract named in `blanketContractId`, or with blanks around it, was deleted.
+- **Fix:** `shared/contractGuards.js`. `linkWriteRefusal(db, kind, stored, next, isHeld)` asks `mhOrderHeldForMargin` for every other order, with the store as it is and as it would be. An order that is held now and would not be afterwards: 400 (English and Arabic, all such orders named), nothing stored. Called in `server.js` right before a contract or an order is stored: new, edit, and `rollback-to-logged` (as a blanket order, or a rejected blanket order opened again). `makeDeleteContract` makes the delete handler: both fields, blanks ignored, any order status.
+- **Way out for the user:** management releases the margin of the named orders, or their reference is changed; then the contract can be stored. No role may skip it.
+- **t193:** until it is in, `mhOrderHeldForMargin` lets any reference text free an order, so `linkWriteRefusal` never refuses. `mhOrderHeldForMargin(db, order)` must keep judging by the `db` it is given, not by a store it remembers.
+- **Not covered:** restoring a backup.
+- **Tests:** `test/contractGuards.test.js`, sheet FB12350 (`scripts/fb12350/`).
