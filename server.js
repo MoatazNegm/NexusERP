@@ -43,6 +43,7 @@ import net from 'net';
 import { promises as dns } from 'dns';
 import multer from 'multer';
 import { isMarginBreach } from './shared/margin.js';
+import { freeStockRefusal } from './shared/ownStockFree.js';
 import { partFigureRefusal, lostCostRefusal, replacesPriced, idOf, isEmpty, isNoPrice, isPriced } from './shared/partFigures.js';
 import { acceptsPrice, priceRefusal } from './shared/linePrice.js';
 import { isDeepStrictEqual } from 'node:util';
@@ -5047,6 +5048,28 @@ const setBackRefusal = (db, storedOrder, newItems) => {
     };
 };
 
+// t194 (stored stock): the free-stock check of every order write, right before reconcileInventory books the same change. It judges copies,
+// counted as reconcileInventory counts them: cancelled stock parts settled, and stale units (staleUnits) taken as free, because the
+// raise is booked on them first.
+const ownStockRefusal = (db, oldOrder, newOrder) => {
+    if (!newOrder) return null;
+    const after = jsonCopy(newOrder);
+    settleCancelledHolds(oldOrder, after);
+    const unitsOf = (order, part) => { try { return compReservedQty(order, part); } catch { return null; } }; // a quantity that is no number
+    const view = (order) => (order ? { ...order, items: [{ components: partsOf(order).filter(isObject) }] } : null);
+    const wasRejected = Boolean(oldOrder && oldOrder.status === OrderStatus.REJECTED);
+    const held = oldOrder && !wasRejected ? heldByRow(oldOrder) : new Map();
+    const now = heldByRow(after);
+    const inventory = (Array.isArray(db.inventory) ? db.inventory : []).filter(isObject).map(row => {
+        const raise = (now.get(row.id) || 0) - (held.get(row.id) || 0);
+        if (!(raise > 0) || !oldOrder || wasRejected) return row;
+        const reserved = Number(row.quantityReserved) || 0;
+        const stale = staleUnits(oldOrder, after, db, row.id, raise, reserved, held.get(row.id) || 0);
+        return stale ? { ...row, quantityReserved: reserved - stale } : row;
+    });
+    return freeStockRefusal({ inventory }, view(oldOrder), view(after), unitsOf);
+};
+
 const releasedPartRefusal = (parts, actionLabel) => {
     if (!Array.isArray(parts)) return null;
     const names = parts.filter(isHoldReleased).map(comp => textOf(comp.description) || textOf(comp.id));
@@ -8841,6 +8864,7 @@ const addToCollection = (col) => (req, res) => {
         { const sh = blanketLinkShiftRefusal(blanketLinkMap(db.orders || []), [...(db.orders || []), newItem], newItem.id, true); if (sh) return res.status(400).json({ error: sh }); }
         { const dlc = droppedLineCountsLogText(lineCntC); if (dlc) { newItem.logs = Array.isArray(newItem.logs) ? newItem.logs : []; newItem.logs.push(createAuditLog(dlc, newItem.status, user)); } } // v1.0001336 (ERP-1336-C2)
         { const dl = droppedFieldsLogText(poDroppedC, reallyDroppedCount(rcvOutC, newItem.items)); if (dl) { newItem.logs = Array.isArray(newItem.logs) ? newItem.logs : []; newItem.logs.push(createAuditLog(dl, newItem.status, user)); } } // Round 1326 (ERP-PART-RECEIVED-CLIENT (3))
+        { const fsN = ownStockRefusal(db, null, newItem); if (fsN) return res.status(400).json(fsN); } // t194
         reconcileInventory(null, newItem, db);
     }
 
@@ -9697,6 +9721,7 @@ const updateInCollection = (col) => (req, res) => {
             const sh = blanketLinkShiftRefusal(blanketLinkMap(db.orders || []), (db.orders || []).map(o => o.id === oldItem.id ? updated : o), oldItem.id, relinked);
             if (sh) return res.status(400).json({ error: sh });
         }
+        { const fsS = ownStockRefusal(db, oldItem, updated); if (fsS) return res.status(400).json(fsS); } // t194
         reconcileInventory(oldItem, updated, db);
         // R38 B11 (row 41): a screen edit names each line change in the order log and in the line's own log (Line Item Activity): line
         // added, line removed, line updated (the fields that changed, old -> new). The plain "Order modified" line stays as before.
@@ -11067,6 +11092,7 @@ app.post('/api/v1/orders/:id/items', (req, res) => {
     { const dl = droppedFieldsLogText(poDroppedA, reallyDroppedCount(rcvOutA, updated.items)); if (dl) { updated.logs = updated.logs || []; updated.logs.push(createAuditLog(dl, updated.status, user)); } }
     // Round 1329 (ERP-1326-NICE N5): a line added with stock parts reserves that stock (as add-component, the line edit, the line
     // delete and the order save do through reconcileInventory); before, the reservation of the added line was missing (undercount)
+    { const fsA = ownStockRefusal(db, compKeepSnap, updated); if (fsA) return res.status(400).json(fsA); } // t194
     reconcileInventory(compKeepSnap, updated, db);
     const idx = db.orders.findIndex(o => o.id === order.id);
     db.orders[idx] = updated;
@@ -11214,6 +11240,7 @@ app.put('/api/v1/orders/:id/items/:itemId', (req, res) => {
     awardedParts.forEach(p => LINE_EDIT_KEEPS.delete(p));
     // Round 1326 (ERP-PART-RECEIVED-CLIENT (3)); round 2 (N3): only what the order processing did not set back anyway
     { const dl = droppedFieldsLogText(poDroppedL, reallyDroppedCount(rcvOutL, updated.items)); if (dl) { updated.logs = updated.logs || []; updated.logs.push(createAuditLog(dl, updated.status, user)); } }
+    { const fsL = ownStockRefusal(db, compKeepSnap, updated); if (fsL) return res.status(400).json(fsL); } // t194
     // ERP-ALLOC-LEFT (c): a stock allocation this line change or delete drops releases its inventory reservation (as the order save does)
     reconcileInventory(compKeepSnap, updated, db);
     const idx = db.orders.findIndex(o => o.id === order.id);
@@ -15679,7 +15706,8 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     if (invItem) {
                         const available = (invItem.quantityInStock || 0) - (invItem.quantityReserved || 0);
                         if (newComp.quantity > available) {
-                            throw new Error(`Insufficient stock: only ${available} ${invItem.unit} available (${invItem.quantityInStock} in stock, ${invItem.quantityReserved || 0} reserved)`);
+                            throw Object.assign(new Error(`Insufficient stock: only ${available} ${invItem.unit} available (${invItem.quantityInStock} in stock, ${invItem.quantityReserved || 0} reserved)`),
+                                { errorAr: `المخزون غير كافٍ: المتاح ${available} ${invItem.unit} فقط (الموجود ${invItem.quantityInStock}، المحجوز ${invItem.quantityReserved || 0}). لم يتم تغيير أي شيء.` });
                         }
                         // Reservation is applied once by reconcileInventory after the action.
                         invItem.lastUpdated = new Date().toISOString();
@@ -15856,7 +15884,8 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     if (ucInv) {
                         const ucFree = (Number(ucInv.quantityInStock) || 0) - (Number(ucInv.quantityReserved) || 0);
                         const ucExtra = Number(payload.updates.quantity) - (Number(ucComp.quantity) || 0);
-                        if (ucExtra > ucFree) throw new Error(`Rejected: insufficient free stock: only ${ucFree} free (${ucInv.quantityInStock} in stock, ${ucInv.quantityReserved || 0} reserved), ${ucExtra} more needed`);
+                        if (ucExtra > ucFree) throw Object.assign(new Error(`Rejected: insufficient free stock: only ${ucFree} free (${ucInv.quantityInStock} in stock, ${ucInv.quantityReserved || 0} reserved), ${ucExtra} more needed`),
+                            { errorAr: `مرفوض: المخزون الحر غير كافٍ: المتاح ${ucFree} فقط (الموجود ${ucInv.quantityInStock}، المحجوز ${ucInv.quantityReserved || 0})، والمطلوب ${ucExtra} إضافية. لم يتم تغيير أي شيء.` });
                     }
                 }
                 // v1.0001335 (ERP-P1-LINE-LOWER-STOCK): the used count is server-owned (consume / production only); an update keeps the stored one
@@ -18412,6 +18441,8 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
         // giving a part the id of another part of its line)
         { const sdD = stockDupPartRefusal(oldOrder, order.items, isStockOrder(order) || isStockOrder(oldOrder)); if (sdD) { const e = new Error(sdD.error); e.errorAr = sdD.errorAr; throw e; } }
         order = processedOrderInternal(order, db, user, false, oldOrder, skipStatusEval);
+        // t194: a receipt brings its own units into stock, so it takes none of the free ones
+        if (action !== 'receive-component') { const fsD = ownStockRefusal(db, oldOrder, order); if (fsD) return res.status(400).json(fsD); }
         reconcileInventory(oldOrder, order, db);
 
         db.orders[index] = order;
