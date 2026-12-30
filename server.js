@@ -43,6 +43,7 @@ import net from 'net';
 import { promises as dns } from 'dns';
 import multer from 'multer';
 import { isMarginBreach } from './shared/margin.js';
+import { sourcelessRefusal, holdBackReceipt } from './shared/noSourceFree.js';
 import { freeStockRefusal } from './shared/ownStockFree.js';
 import { partFigureRefusal, lostCostRefusal, replacesPriced, idOf, isEmpty, isNoPrice, isPriced } from './shared/partFigures.js';
 import { acceptsPrice, priceRefusal } from './shared/linePrice.js';
@@ -9906,6 +9907,7 @@ const updateInCollection = (col) => (req, res) => {
             if (sh) return res.status(400).json({ error: sh });
         }
         { const fsS = ownStockRefusal(db, oldItem, updated); if (fsS) return res.status(400).json(fsS); } // t194
+        { const sl_ = sourcelessRefusal(db, oldItem, updated, compReservedQty); if (sl_) return res.status(400).json(sl_); } // t203
         reconcileInventory(oldItem, updated, db);
         // R38 B11 (row 41): a screen edit names each line change in the order log and in the line's own log (Line Item Activity): line
         // added, line removed, line updated (the fields that changed, old -> new). The plain "Order modified" line stays as before.
@@ -11279,6 +11281,7 @@ app.post('/api/v1/orders/:id/items', (req, res) => {
     // Round 1329 (ERP-1326-NICE N5): a line added with stock parts reserves that stock (as add-component, the line edit, the line
     // delete and the order save do through reconcileInventory); before, the reservation of the added line was missing (undercount)
     { const fsA = ownStockRefusal(db, compKeepSnap, updated); if (fsA) return res.status(400).json(fsA); } // t194
+    { const sl_ = sourcelessRefusal(db, compKeepSnap, updated, compReservedQty); if (sl_) return res.status(400).json(sl_); } // t203
     reconcileInventory(compKeepSnap, updated, db);
     const idx = db.orders.findIndex(o => o.id === order.id);
     db.orders[idx] = updated;
@@ -11428,6 +11431,7 @@ app.put('/api/v1/orders/:id/items/:itemId', (req, res) => {
     { const dl = droppedFieldsLogText(poDroppedL, reallyDroppedCount(rcvOutL, updated.items)); if (dl) { updated.logs = updated.logs || []; updated.logs.push(createAuditLog(dl, updated.status, user)); } }
     { const fsL = ownStockRefusal(db, compKeepSnap, updated); if (fsL) return res.status(400).json(fsL); } // t194
     // ERP-ALLOC-LEFT (c): a stock allocation this line change or delete drops releases its inventory reservation (as the order save does)
+    { const sl_ = sourcelessRefusal(db, compKeepSnap, updated, compReservedQty); if (sl_) return res.status(400).json(sl_); } // t203
     reconcileInventory(compKeepSnap, updated, db);
     const idx = db.orders.findIndex(o => o.id === order.id);
     db.orders[idx] = updated;
@@ -11470,6 +11474,7 @@ app.delete('/api/v1/orders/:id/items/:itemId', (req, res) => {
 
     const updated = processedOrderInternal(order, db, user, false, order, false, compKeepSnap);
     // ERP-ALLOC-LEFT (c): a stock allocation this line change or delete drops releases its inventory reservation (as the order save does)
+    { const sl_ = sourcelessRefusal(db, compKeepSnap, updated, compReservedQty); if (sl_) return res.status(400).json(sl_); } // t203
     reconcileInventory(compKeepSnap, updated, db);
     const idx = db.orders.findIndex(o => o.id === order.id);
     db.orders[idx] = updated;
@@ -15784,8 +15789,9 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     if (rcvDue !== null ? !(Number((rcvDue - qtyToProcess).toFixed(3)) > 0) : compToReceive.receivedQty >= totalOrdered) {
                         compToReceive.status = isStockOrder(order) ? 'STOCKED' : 'RESERVED';
                     }
+                    const held_ = holdBackReceipt(db, oldOrder, order, compReservedQty);
                     compToReceive.statusUpdatedAt = new Date().toISOString();
-                    const targetDest = isStockOrder(order) ? 'Warehouse Stock' : 'Reserved for Order';
+                    const targetDest = isStockOrder(order) || held_.length ? 'Warehouse Stock' : 'Reserved for Order';
                     order.logs.push(createAuditLog(`Component Receipt: Received ${qtyToProcess} ${compToReceive.unit || 'pcs'} of ${compToReceive.description} into ${targetDest} (Total received: ${compToReceive.receivedQty}/${totalOrdered})`, order.status, user));
                 }
                 // Auto-fulfill Internal Stock orders when all components are delivered to stock
@@ -18651,6 +18657,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
         order = processedOrderInternal(order, db, user, false, oldOrder, skipStatusEval);
         // t194: a receipt brings its own units into stock, so it takes none of the free ones
         if (action !== 'receive-component') { const fsD = ownStockRefusal(db, oldOrder, order); if (fsD) return res.status(400).json(fsD); }
+        { const sl_ = sourcelessRefusal(db, oldOrder, order, compReservedQty); if (sl_) return res.status(400).json(sl_); } // t203
         reconcileInventory(oldOrder, order, db);
 
         db.orders[index] = order;
