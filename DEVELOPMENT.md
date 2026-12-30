@@ -3381,3 +3381,11 @@ User request 2026-12-17: the inventory / stock keeper enters the parts he alread
 - **Which units arrived:** the same test as the order cancel: `deliveredUnits`, and for an entry really taken from a stock order its counts only.
 - **Not changed:** the order save still ignores most sent statuses (`buyingFieldsKeepStored`); a count that is sent, also as 0, is judged by the older rules. Parts already stored with a later status and no count are task t183, not this one.
 - **Tests:** `test/statusKeep.test.js`, sheet FB12510 (`scripts/fb12510/`).
+
+## No PO on a part that names no supplier (task t195; APP_VERSION left to the release)
+
+- **Fault:** `issue-po-batch` issued a PO on an awarded part without a supplier on a line that is not OUTSOURCING (for example after an outsourcing award, PO, revert, and the line changed to MANUFACTURING). Its value became payable to 'Unknown'.
+- **Fix:** `poSupplierRefusal` (`shared/poSupplier.js`), asked after the older checks and before anything is changed: 400 in both languages for the whole batch. The way out is to award the part again with a supplier.
+- **Names a supplier:** an id that is in the supplier list (compared as text), or a kept supplier name (deleted supplier, old data).
+- **Not changed:** OUTSOURCING lines (no supplier, user ruling 2026-12-14), and parts already ORDERED without a supplier in stored data.
+- **Tests:** `test/poSupplier.test.js`, sheet FB12520 (`scripts/fb12520/`).
