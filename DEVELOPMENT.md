@@ -3275,3 +3275,11 @@ User request 2026-12-17: the inventory / stock keeper enters the parts he alread
 - **Dead links (t179):** a link that is given back brings the mark `deadLinkReceived` of its receipt with it, as `putBackLinks` does. Without it a received part that `putBackLinks` leaves alone (set back to AWARDED or NEW, cancelled, or own stock) would hold a dead link that counts as a real one.
 - **Not changed:** a copy of a received part without an id is stored as a plain own-stock part and is not limited; a plain own-stock part can still be raised above the free stock; the status, PO number and source of a part without an id are not guarded here.
 - **Tests:** `test/stock-taken.test.js`, sheet FB12000 (`scripts/fb12000/`).
+
+## An entry in an order's lines that is no line (task t158; APP_VERSION left to the release)
+
+- **Fault:** a stored entry of `order.items` that is null or a plain value (number, text, true/false) made `readDb` fail. It then handed out the older `.local.bak` copy, and the next save of anything wrote that copy over the newer data file: what was added since was gone, and the save answered 200.
+- **Fix:** `shared/orderLines.js` `dropNonLines(db, at)`, called in `readDb` after `openHistories` and before the migration, for the `.local.bak` copy (with the file's own time, nothing written) and in the start-up sweep over sandbox files. The entry is taken out once, its place and value go into the order's history, and lines without a number get the one of their stored place.
+- **Saving:** `reconcileStockAllocations` returns true when it has saved; only otherwise `readDb` saves the clean data itself. A save that fails does not fail the read.
+- **Not changed:** objects and lists among the lines, null parts (ERP-NULL-PART), and the refusal (400) of a save that sends such an entry. Any other odd value that makes a read fail still leads to the older copy.
+- **Tests:** `test/orderLines.test.js`, sheet FB12110 (`scripts/fb12110/`).

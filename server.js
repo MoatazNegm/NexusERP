@@ -130,6 +130,7 @@ import { receiptKeepStored, isReceivedPart, isForStockBySpelling, RECEIPT_FIELDS
 import { recordRevMiddleware, staleRefusal } from './shared/orderRev.js'; // a save from an old copy of an order is refused
 import { mergeBackgroundChanges } from './shared/backgroundMerge.js';
 import { openHistory, openAll as openHistories, copyHistory, cloneData } from './shared/storedHistory.js';
+import { dropNonLines } from './shared/orderLines.js'; // t158: entries of an order's lines that are no line
 import { makeTextSafe, mayHoldToString, statusGate } from './shared/textGuard.js';
 import { fieldTextGate, jsonCopy, nextInternalNumber } from './shared/fieldText.js';
 import { AI_PROVIDERS, CLAUDE_MODELS, CLAUDE_MODEL_IDS, DEFAULT_CLAUDE_MODEL, AI_MODEL_NAME_RE, MAX_AI_MODELS, normalizeModelList, effectiveOpenAiModels, isOpenRouterUrl, modelListInputError } from './shared/aiModels.js';
@@ -1286,11 +1287,16 @@ const readDb = (customPath = null) => {
     const mark = mayHoldToString(raw) ? makeTextSafe : (data) => data;
     const db = mark(JSON.parse(raw));
     openHistories(db); // ERP-ODD-HISTORY (t156): before anything reads or adds to a history
+    const linesDropped = dropNonLines(db, new Date().toISOString()); // t158: before the migration and all else that reads the lines
     if (db.settings?.[0]?.dbSchemaVersion < CURRENT_SCHEMA_VERSION) {
       applySchemaMigrations(db, targetPath);
       mark(db); // the migration puts copies in place
     }
-    reconcileStockAllocations(db, targetPath);
+    const saved = reconcileStockAllocations(db, targetPath);
+    if (linesDropped && !saved) {
+      // t158: a save that fails must not make this read fall back to the older copy
+      try { writeDb(db, targetPath); } catch (err) { console.error(`[DB] Save after a read failed on ${targetPath}:`, err.message); }
+    }
     fillMissingSupplierAdvance(db); // Round 1329 (ERP-UNALLOC-PAY, money)
     noteMarginHolds(db);
     return db;
@@ -1301,7 +1307,9 @@ const readDb = (customPath = null) => {
         const bakRaw = fs.readFileSync(bakPath, 'utf8');
         const bdb = JSON.parse(bakRaw);
         if (mayHoldToString(bakRaw)) makeTextSafe(bdb);
-        openHistories(bdb); fillMissingSupplierAdvance(bdb);
+        openHistories(bdb);
+        dropNonLines(bdb, fs.statSync(bakPath).mtime.toISOString()); // t158: the copy's own time, so every read gives the same; nothing is written
+        fillMissingSupplierAdvance(bdb);
         return bdb;
       } catch {}
     }
@@ -21240,6 +21248,7 @@ const migrateAllSandboxesOnStartup = () => {
         try {
             const raw = fs.readFileSync(targetPath, 'utf8');
             const db = openHistories(JSON.parse(raw));
+            const linesDropped = dropNonLines(db, new Date().toISOString()); // t158
             const currentVersion = db.settings?.[0]?.dbSchemaVersion || 0;
             if (currentVersion < CURRENT_SCHEMA_VERSION) {
                 applySchemaMigrations(db, targetPath);
@@ -21247,7 +21256,8 @@ const migrateAllSandboxesOnStartup = () => {
             } else {
                 skipped++;
             }
-            reconcileStockAllocations(db, targetPath);
+            const saved = reconcileStockAllocations(db, targetPath);
+            if (linesDropped && !saved) writeDb(db, targetPath);
         } catch (err) {
             errored++;
             console.error(`[Migration] Failed to migrate ${file}:`, err.message);
