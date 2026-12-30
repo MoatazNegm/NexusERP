@@ -1,0 +1,37 @@
+[
+ {
+  "step_number": "1",
+  "description": "[FB12190 section A] The part is stored as \"new\", \"New\", \"pending_offer\" or without a status, on a MANUFACTURING and a TRADING line. An order save or a line edit sends NEW or PENDING_OFFER, another spelling, or an empty status. Orders are made-up; each has its own supplier and one part of 2 x 50 + 14% = 114. Read after each step: what the supplier ledger and the payables show as owed, and the order's parts. Private test copy only.",
+  "success_symptom": "Refused (400, English and Arabic), nothing changes, 114 stays owed. Some of the other-spelling saves are accepted (200) because the server keeps the stored status itself; the 114 stays there too.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "2",
+  "description": "[FB12190 section B] The part or its line is taken out: save, line edit, line delete, remove part; or update part sends NEW. Orders are made-up; each has its own supplier and one part of 2 x 50 + 14% = 114. Read after each step: what the supplier ledger and the payables show as owed, and the order's parts. Private test copy only.",
+  "success_symptom": "Refused (400), 114 stays owed, as for a part without a status.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "3",
+  "description": "[FB12190 section C] Neighbours. The order is saved unchanged: accepted, 114 stays. A part stored as \"NEW\" exactly owes 0 and may be changed or removed freely. A part stored as \"ORDERED\" and sent as \"new\": refused. Orders are made-up; each has its own supplier and one part of 2 x 50 + 14% = 114. Read after each step: what the supplier ledger and the payables show as owed, and the order's parts. Private test copy only.",
+  "success_symptom": "Neighbours. The order is saved unchanged: accepted, 114 stays. A part stored as \"NEW\" exactly owes 0 and may be changed or removed freely. A part stored as \"ORDERED\" and sent as \"new\": refused.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "4",
+  "description": "[FB12190 section D] The whole order is cancelled. Both units had arrived, with or without a PO number: 114 stays owed. Nothing had arrived: 0. Stored \"NEW\": 0 before and after. Orders are made-up; each has its own supplier and one part of 2 x 50 + 14% = 114. Read after each step: what the supplier ledger and the payables show as owed, and the order's parts. Private test copy only.",
+  "success_symptom": "The whole order is cancelled. Both units had arrived, with or without a PO number: 114 stays owed. Nothing had arrived: 0. Stored \"NEW\": 0 before and after.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "5",
+  "description": "[FB12190 section E] An order that is already cancelled, with a kept delivered part stored as \"new\", without a status, or \"ORDERED\": saved unchanged it owes 114; a lower price or the status NEW is refused; after reopening the order 114 is still owed. A paid PO (114) whose units arrived: after the cancel the payment is still on the PO and the supplier's wallet is 0. Orders are made-up; each has its own supplier and one part of 2 x 50 + 14% = 114. Read after each step: what the supplier ledger and the payables show as owed, and the order's parts. Private test copy only.",
+  "success_symptom": "An order that is already cancelled, with a kept delivered part stored as \"new\", without a status, or \"ORDERED\": saved unchanged it owes 114; a lower price or the status NEW is refused; after reopening the order 114 is still owed. A paid PO (114) whose units arrived: after the cancel the payment is still on the PO and the supplier's wallet is 0.",
+  "points": "1",
+  "record": "status"
+ }
+]
