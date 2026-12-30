@@ -1,6 +1,6 @@
 // Three actions set a part back to a state that owes nothing, or remove it. While money is owed to a supplier on that
 // part they are refused, so the amount cannot silently become 0. Reads only; never throws. See TASK.md.
-import { supplierOwed, fromStock } from './owedRouteBase.js';
+import { supplierOwed, fromStock, heldByPo } from './owedRouteBase.js';
 
 const TYPES = ['TRADING', 'MANUFACTURING', 'OUTSOURCING'];
 
@@ -29,11 +29,21 @@ const owingNamed = (order, ids, orders) => records(order.items)
     .flatMap(line => records(line.components))
     .filter(part => ids.includes(part.id) && owing(order, part, orders));
 
+// t159: a TRADING line of an order that is not a blanket order keeps all its parts on becoming OUTSOURCING when money is owed on it,
+// each amount on a part with no status, and no PO holds a part of it. If that cannot be read, the answer is no. Ask before the line changes.
+export const keepsOwedParts = (order, line, type, orders) => attempt(() => {
+    if (type !== 'OUTSOURCING' || order.blanketOrder || (line.productionType || 'TRADING') !== 'TRADING') return false;
+    const due = records(line.components).filter(part => owing(order, part, orders) && !shareOfStock(order, part, orders));
+    return due.length > 0 && due.every(part => [undefined, null, ''].includes(part.status)) &&
+        !heldByPo(order, line, list(orders)).length;
+}, false);
+
 const owingRemoved = (order, payload, orders) => {
     const type = String(payload.type).trim().toUpperCase();
     const line = records(order.items).find(l => l.id === payload.itemId);
     if (!line || !TYPES.includes(type) || order.blanketOrder) return [];
     if (type !== 'TRADING' && (line.productionType || 'TRADING') !== 'TRADING') return [];
+    if (keepsOwedParts(order, line, type, orders)) return [];
     return records(line.components).filter(part => owing(order, part, orders) && !shareOfStock(order, part, orders));
 };
 

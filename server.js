@@ -162,7 +162,7 @@ import { extensionCancelRefusal } from './shared/extensionCancelKeep.js';
 import { noPoAmendRefusal, stuckCancelRefusal } from './shared/noPoAmendKeep.js';
 import { sourceGoneRefusal, removedPartRefusal } from './shared/deadStock.js';
 import { poSupplierRefusal } from './shared/poSupplier.js';
-import { owedRouteRefusal } from './shared/owedRouteKeep.js';
+import { owedRouteRefusal, keepsOwedParts } from './shared/owedRouteKeep.js';
 import { noPoRevertRefusal } from './shared/noPoRevertKeep.js';
 import { deliveredUnits, settleReceipt } from './shared/deliveredUnits.js';
 import { movedOn as entryMovedOn, planLeaving as planEntryLeaving } from './shared/entryLeaving.js'; // t186
@@ -15523,12 +15523,15 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     }
                 }
                 
-                if (!order.blanketOrder && (newType === 'TRADING' || oldType === 'TRADING')) { const rmT = removalRefusal(db, order, order.items.map(it => (it === sptItem ? { ...it, components: [] } : it))); if (rmT) return res.status(400).json(rmT); } // t184
+                // t159 (money): asked before the line changes. A TRADING line whose owed parts have no status keeps its parts on the way to
+                // OUTSOURCING, as an order save, a line save and a blanket order do; before, this action alone refused it.
+                const sptKeeps = keepsOwedParts(order, sptItem, newType, db.orders || []);
+                if (!sptKeeps && !order.blanketOrder && (newType === 'TRADING' || oldType === 'TRADING')) { const rmT = removalRefusal(db, order, order.items.map(it => (it === sptItem ? { ...it, components: [] } : it))); if (rmT) return res.status(400).json(rmT); } // t184
                 { const orR = owedRouteRefusal(order, 'set-production-type', payload, db.orders || []); if (orR) { const e = new Error(orR.error); e.errorAr = orR.errorAr; throw e; } }
                 sptItem.productionType = newType;
                 sptItem.techTouched = true;
                 // User ruling 2026-10-21 (22:08): an OUTSOURCING line is an outsourcing request, not a set of components; its single procurement entry is the request form.
-                if (newType === 'OUTSOURCING') (sptItem.components || []).forEach(c => { if (c.source === 'PROCUREMENT') c.isOutsourcingRequest = true; });
+                if (newType === 'OUTSOURCING') (sptItem.components || []).forEach(c => { if (sptKeeps && !c) return; if (c.source === 'PROCUREMENT') c.isOutsourcingRequest = true; });
                 
                 if (order.status === OrderStatus.LOGGED) {
                     order.status = OrderStatus.TECHNICAL_REVIEW;
@@ -15549,7 +15552,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     }
                 } else {
                     if (oldType === 'TRADING') {
-                        if (!order.blanketOrder) {
+                        if (!order.blanketOrder && !sptKeeps) {
                             // The user switched OUT of TRADING in a non-blanket order. Wipe mirror entry.
                             sptItem.components = [];
                             order.logs.push(createAuditLog(`Item ${sptItemIdx + 1} set to ${newType}. Removed TRADING mirror component.`, order.status, user));

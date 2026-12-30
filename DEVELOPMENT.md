@@ -3408,3 +3408,12 @@ User request 2026-12-17: the inventory / stock keeper enters the parts he alread
 - **Not changed:** lists, tabs, filters and type labels still show an order with any reference as Blanket; money, project and supplier-path reads of the two fields.
 - **t204:** the refusals of `shared/contractGuards.js` now take effect; sections C to E of sheet FB12350 run.
 - **Tests:** `test/contractLink.test.js`, sheet FB12500 (`scripts/fb12500/`). `scripts/fb9900` used a contract id without a contract as its blanket order; it now uses the flag.
+## A line switched to OUTSOURCING never loses what is owed on a part with no status (task t159)
+
+- **Fault 1:** a part with a supplier and no status counts as bought (ruling 2026-12-25). Order save, line save, a blanket order and the action from MANUFACTURING switch its line to OUTSOURCING and keep supplier and amount; the action `set-production-type` from TRADING on a normal order refused it.
+- **Fix 1:** `keepsOwedParts(order, line, type, orders)` (`shared/owedRouteKeep.js`): true for TRADING (or no type) to OUTSOURCING on a normal order when money is owed on the line, all of it on parts with no status, and no PO, issued or consumed (`heldByPo` in `shared/owedRouteBase.js`), holds a part of the line. `owedRouteRefusal` then accepts and `server.js` leaves all parts in place, so the check for removed parts (t184) is not asked.
+- **Fault 2 (money):** the end of the study gives such a part the status RUNNING_OUTSOURCING_CONTRACT; a return to Logged then dropped it and the amount owed became 0, whichever way the line was switched.
+- **Fix 2:** `isUnprotectedOwed` (`shared/unprotectedOwed.js`) counts that status too: the return to Logged is refused while an amount is owed. Way out: Cancel PO on the part (nothing delivered), or cancel the order. A part with no supplier or no cost does not hold the order. As wanted side effect the quantity of such a line is not lowered below the owed units (`alter-line-item-qty`).
+- **Not changed:** TRADING to MANUFACTURING, any type to TRADING, an owed part with a status and a part held by a PO stay refused. A line with nothing owed is cleared as before. `send-rfp-batch` and `award-tender-batch` still refuse such a part.
+- **Known, as the saves do:** a NEW part that still has a PO number, beside a kept part, starts to owe on the OUTSOURCING line.
+- **Tests:** `test/owedRouteKeep.test.js`, sheet FB12020 (`scripts/fb12020/`).

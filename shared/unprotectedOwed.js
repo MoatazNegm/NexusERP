@@ -1,8 +1,8 @@
-// t196: parts the amounts report owes on although their stored status reads as not yet bought.
+// t196: parts the amounts report owes on although their stored status reads as not yet bought, or only as running outsourcing (t159).
 import { supplierOwed } from './owedRouteBase.js';
 import { isRealStockAllocation } from './orderPermissions.js';
 
-const NOT_BOUGHT = ['', 'NEW', 'PENDING_OFFER', 'RFP_SENT', 'AWARDED', 'CANCELLED'];
+const NOT_BOUGHT = ['', 'NEW', 'PENDING_OFFER', 'RFP_SENT', 'AWARDED', 'CANCELLED', 'RUNNING_OUTSOURCING_CONTRACT'];
 const isObj = (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
 // A missing, blank or non-text status reads as empty.
 const readStatus = (v) => (typeof v === 'string' ? v.trim().toUpperCase().replace(/[\s-]+/g, '_') : '');
