@@ -500,7 +500,15 @@ const emptyish = (v) => v === null || v === undefined || v === '' || v === 0;
 const cleanUnpairedPart = (p, receiptOnly) => {
     let lostSt = '', lostRq;
     const sentSt = ownPF(p, 'status') ? canonStatus(p.status) : '';
-    if (receiptOnly) {
+    if (sentSt === 'CANCELLED' && p.source === 'STOCK' && p.inventoryItemId) {
+        // t213: a part from a stock row that is added already cancelled is kept as cancelled and holds nothing
+        p.status = 'CANCELLED';
+        p.holdReleased = true;
+        if (receiptOnly) {
+            if (ownPF(p, 'receivedQty') && p.receivedQty === '') delete p.receivedQty;
+            else if (ownPF(p, 'receivedQty') && !rqIsCleanZero(p.receivedQty)) { lostRq = p.receivedQty; delete p.receivedQty; }
+        } else if (ownPF(p, 'receivedQty')) { if (!rqIsZero(p.receivedQty)) lostRq = p.receivedQty; delete p.receivedQty; }
+    } else if (receiptOnly) {
         if (ownPF(p, 'receivedQty') && p.receivedQty === '') delete p.receivedQty; // Round 1329 (1327 a): silent
         else if (ownPF(p, 'receivedQty') && !rqIsCleanZero(p.receivedQty)) { lostRq = p.receivedQty; delete p.receivedQty; }
         if (ownPF(p, 'status') && p.status !== null && p.status !== undefined && typeof p.status !== 'string') { lostSt = NON_TEXT_STATUS; delete p.status; }

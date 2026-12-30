@@ -3321,3 +3321,10 @@ User request 2026-12-17: the inventory / stock keeper enters the parts he alread
 - **Not refused:** parts on the same PO, money that names a PO or another order, another supplier, a part with units received. `revert-po` (the way out) and cancelling the whole order are unchanged.
 - **Parts without a PO number:** each counts as a PO of its own. `revert-po` refuses such a part, so its text names another way out. When no part has a number, the only step left is to record the delivery.
 - **Tests:** `test/unnamedMoney.test.js`, sheet FB12300 (`scripts/fb12300/`).
+
+## A stock part added already cancelled holds nothing (task t213; APP_VERSION left to the release)
+
+- **Fault:** a new part from a stock row sent as CANCELLED lost its status as a client value, became RESERVED and held its units; above the free units it was refused.
+- **Fix:** `cleanUnpairedPart` (`shared/orderPermissions.js`) keeps CANCELLED on a new part with `source` STOCK and an `inventoryItemId`, stores it in this spelling and sets `holdReleased`. It covers the new order, order save, add line, line edit and add-component. The free-units check of add-component (`server.js`) skips such a part.
+- **Not changed:** a new cancelled part without a stock row still loses the status; `receivedQty`, `consumedQty`, `usedUp` and `receivedValueNet` are still dropped and noted; setting the part back to live needs enough free units.
+- **Tests:** sheet FB12330 (`scripts/fb12330/`).

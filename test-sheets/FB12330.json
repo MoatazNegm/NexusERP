@@ -1,0 +1,44 @@
+[
+  {
+    "step_number": "1",
+    "description": "[FB12330 section A] A cancelled stock part is added: status CANCELLED, ' Cancelled ' or 'cancelled'; holdReleased sent as false, true, \"no\", 0 or not at all. Made-up data in a private test copy only. Each case has its own stock row (10 on hand, 2 held by another order, 8 free). Sections A to D run through each way to add a part: order save, line edit, add-component, new line, new order.",
+    "success_symptom": "200. The part is stored CANCELLED with holdReleased true, the row stays at 2 reserved, no \"were not stored\" line in the history (before the fix: RESERVED, 7 reserved).",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "2",
+    "description": "[FB12331 section B] The cancelled part asks for 50 units while 8 are free. Made-up data in a private test copy only. Each case has its own stock row (10 on hand, 2 held by another order, 8 free). Sections A to D run through each way to add a part: order save, line edit, add-component, new line, new order.",
+    "success_symptom": "200, stored CANCELLED, still 2 reserved (before the fix: refused with 400).",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "3",
+    "description": "[FB12332 section C] The cancelled part also carries receivedQty 3, consumedQty 2 and usedUp. Made-up data in a private test copy only. Each case has its own stock row (10 on hand, 2 held by another order, 8 free). Sections A to D run through each way to add a part: order save, line edit, add-component, new line, new order.",
+    "success_symptom": "200, CANCELLED, 2 reserved; these figures are not stored and the history has one \"were not stored\" line.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "4",
+    "description": "[FB12333 section D] Unchanged behaviour: a cancelled part that is bought or has no stock row; a live part of 5; a live part of 9 while 8 are free. Made-up data in a private test copy only. Each case has its own stock row (10 on hand, 2 held by another order, 8 free). Sections A to D run through each way to add a part: order save, line edit, add-component, new line, new order.",
+    "success_symptom": "The first two lose CANCELLED, with the history line. The live 5 is RESERVED and the row has 7 reserved. The live 9 is refused with 400 and nothing changes.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "5",
+    "description": "[FB12334 section E] After the add (order save, line edit, add-component): save the order again; remove the part; cancel the order; delete the order; set the part back to live; set it back to live and cancel it again. Made-up data in a private test copy only. Each case has its own stock row (10 on hand, 2 held by another order, 8 free). Sections A to D run through each way to add a part: order save, line edit, add-component, new line, new order.",
+    "success_symptom": "The row stays at 2 reserved, except while the part is live (7). On hand stays 10 and no second stock row appears.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "6",
+    "description": "[FB12335 section F] A cancelled part of 50 is set back to live while 8 are free; a live part of 3 and a cancelled part are added in one save. Made-up data in a private test copy only. Each case has its own stock row (10 on hand, 2 held by another order, 8 free). Sections A to D run through each way to add a part: order save, line edit, add-component, new line, new order.",
+    "success_symptom": "The first is refused with 400 and stays CANCELLED. In the second only the 3 live units are added: 5 reserved.",
+    "points": "1",
+    "record": "status"
+  }
+]

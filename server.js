@@ -15907,8 +15907,8 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     }
                 }
 
-                // If STOCK source, check availability and reserve
-                if (newComp.source === 'STOCK' && newComp.inventoryItemId) {
+                // If STOCK source, check availability and reserve (t213: a cancelled one holds nothing, so any quantity is accepted)
+                if (newComp.source === 'STOCK' && newComp.inventoryItemId && newComp.status !== 'CANCELLED') {
                     const invItem = (db.inventory || []).find(i => i.id === newComp.inventoryItemId);
                     if (invItem) {
                         const available = (invItem.quantityInStock || 0) - (invItem.quantityReserved || 0);
