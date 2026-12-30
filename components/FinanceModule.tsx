@@ -4,6 +4,7 @@ import { dataService } from '../services/dataService';
 import { CustomerOrder, Customer, Supplier, OrderStatus, AppConfig, User, getItemEffectiveStatus, CustomerOrderItem, ManufacturingComponent, CostSheetRecord } from '../types';
 import { getItemEffectiveQty, getOrderConversionRate, getOrderCurrency, getStatusLimitHours, getTechReviewStartTime, getOrderPoType, getPoTypeConfig, safeHtml2Canvas, getOrderHoldInfo, einvoiceHref, plainText, objList, orderView, lowerText, asList, isObj, numOf } from '../utils';
 import { isMarginBreach } from '../shared/margin';
+import { marginBlanket } from '../shared/contractLink'; // t193
 import { isTakenFromStockEntry, ownRowAllocIndex, heldAwayQty, poReleasedQty, partStatusAP } from '../shared/allocHeld'; // ERP-ALLOC-DUPBLOCK; poReleasedQty: v1.0001334 round 2 (M1)
 // v1.0001334 round 2 (ERP-MFG-RELEASE-PO-AP-DROP, M1, money): the units of a part that the order's cost and supplier AP count. A part bought
 // on a supplier PO whose unused units production released to free stock keeps the whole PO (quantity + poReleasedQty), the same
@@ -7852,7 +7853,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
             ) : (() => {
               const renderOrderRowContent = (o: CustomerOrder, orderIdx: number) => {
                 const pl = (o as any).pl || getPL(o);
-                const isBlanketOrder = !!(o.blanketOrder || o.contractId || o.blanketContractId);
+                const isBlanketOrder = marginBlanket(o, { contracts, orders }); // t193
                 const showBlanketBadge = isBlanketOrder && isOrderNoRfpNeeded(o);
                 // R34 round 8 (validator 7, observation): the customer's own minimum margin when set, else the company minimum (the server gate).
                 const custMinB = customers.find(c => c.name === o.customerName)?.minimumMarginPct;
@@ -8191,7 +8192,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                                   )}
                                 </>
                               )}
-                              {(o.status === OrderStatus.NEGATIVE_MARGIN || (Boolean((o as any).marginHoldOpen) && !o.blanketOrder && !o.contractId && !o.blanketContractId && !isInternalStockOrder(o as any) && o.status !== OrderStatus.IN_HOLD && o.status !== OrderStatus.REJECTED)) && (
+                              {(o.status === OrderStatus.NEGATIVE_MARGIN || (Boolean((o as any).marginHoldOpen) && !marginBlanket(o, { contracts, orders }) && !isInternalStockOrder(o as any) && o.status !== OrderStatus.IN_HOLD && o.status !== OrderStatus.REJECTED)) && (
                                 <button
                                   onClick={() => setDecisionModal({ type: 'marginRelease', entityId: o.id, entityName: o.internalOrderNumber })}
                                   className="px-1.5 py-1 min-h-[32px] bg-rose-600 hover:bg-rose-700 text-white rounded-lg text-[8px] font-black uppercase shadow-sm shadow-rose-200 shrink-0 flex flex-col items-center justify-center text-center leading-tight"

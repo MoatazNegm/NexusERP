@@ -11,6 +11,7 @@ import { getDynamicOrderStatusStyle } from '../constants';
 import { canRollbackToLogged, ROLLBACK_TO_LOGGED_DENIED, rollbackToLoggedStateRefusal } from '../shared/orderPermissions';
 import { poDocTotals, taxPctOrDefault } from '../shared/arap';
 import { canOfferStock, resolutionStatusKey } from '../shared/stockChoice';
+import { marginBlanket, reopenIsBlanket } from '../shared/contractLink'; // t193
 import { createNoRfpToggles } from '../utils/noRfpToggles';
 
 // Converts SVG data URL to PNG data URL for html2canvas compatibility
@@ -693,6 +694,7 @@ interface ProcurementModuleProps {
   config: AppConfig;
   refreshKey?: number;
   currentUser: User;
+  contracts?: any[] | null; // null = not loaded
 }
 
 const getCompLimit = (status: CompStatus, settings: any) => {
@@ -756,7 +758,7 @@ export const formatSupplierName = (s?: Supplier): string => {
   return res || 'Unknown Supplier';
 };
 
-const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refreshKey, currentUser }) => {
+const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refreshKey, currentUser, contracts }) => {
   const { t, language } = useLanguage();
   const isAr = language === 'ar';
   const [orders, setOrders] = useState<CustomerOrder[]>([]);
@@ -1275,13 +1277,17 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
     );
   };
 
+  // t193: a margin block stops the purchase unless the order is a blanket or names a stored contract (or has an Outsourcing line, as before)
+  const poBlockedByMargin = (order: CustomerOrder): boolean => order.status === OrderStatus.NEGATIVE_MARGIN
+    && !(marginBlanket(order, { contracts, orders: allOrders }) || (order.items && order.items.some(i => i.productionType === 'OUTSOURCING')));
+
   // v1.0001229: the 'Rollback Order' dialog starts on the order's real classification, the rule the server applies when the request names none
   // (rollback-to-logged, v1.0001228): the blanket flag the order carries; without a flag only a blanket contract link (contractId). A call-off
   // (blanketContractId, no flag) stays a call-off; an Outsourcing line or the Outsourcing tab never pre-selects 'Blanket Order'. The user's
   // explicit choice in the dialog is still sent as isBlanket and stays authoritative.
   const rollbackDefaultIsBlanket = (order: CustomerOrder): boolean => {
     if (order.blanketOrder !== undefined && order.blanketOrder !== null) return Boolean(order.blanketOrder);
-    return Boolean(order.contractId);
+    return reopenIsBlanket(order, { contracts, orders: allOrders });
   };
 
 
@@ -3548,7 +3554,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                             )}
                             {readyForPo && allOrderProcurementAwarded && (
                               <button
-                                disabled={(o.status === OrderStatus.NEGATIVE_MARGIN && !isOrderBlanketType(o)) || !allOrderProcurementAwarded}
+                                disabled={poBlockedByMargin(o) || !allOrderProcurementAwarded}
                                 onClick={async (e) => {
                                   e.stopPropagation();
                                   const po = await dataService.getUniquePoNumber();
@@ -3565,7 +3571,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                                     setActiveAction({ type: 'PO', order: o, item: sameSupplier[0].item, comp: sameSupplier[0].comp });
                                   }
                                 }}
-                                className={`px-5 py-2.5 rounded-xl text-[10px] font-black uppercase shadow-lg flex items-center gap-2 transition-all ${(o.status === OrderStatus.NEGATIVE_MARGIN && !isOrderBlanketType(o)) || !allOrderProcurementAwarded ? 'bg-slate-200 text-slate-400 cursor-not-allowed' : 'bg-emerald-600 text-white hover:bg-emerald-700 shadow-emerald-100'
+                                className={`px-5 py-2.5 rounded-xl text-[10px] font-black uppercase shadow-lg flex items-center gap-2 transition-all ${poBlockedByMargin(o) || !allOrderProcurementAwarded ? 'bg-slate-200 text-slate-400 cursor-not-allowed' : 'bg-emerald-600 text-white hover:bg-emerald-700 shadow-emerald-100'
                                   }`}
                               >
                                 <i className="fa-solid fa-file-invoice"></i> {t('procurement.po.issuePOAll')}
@@ -4116,7 +4122,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
 
                                         {allOrderProcurementAwarded && (
                                           <button
-                                            disabled={(o.status === OrderStatus.NEGATIVE_MARGIN && !isOrderBlanketType(o)) || !allOrderProcurementAwarded}
+                                            disabled={poBlockedByMargin(o) || !allOrderProcurementAwarded}
                                             onClick={async () => {
                                               const po = await dataService.getUniquePoNumber();
                                               setPoNumberInput(po);
@@ -4134,7 +4140,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                                               setContractStartDate(contractInfo.contractStartDate);
                                               setActiveAction({ type: 'PO', order: o, item: i, comp: c });
                                             }}
-                                            className={`px-4 py-2 rounded-lg text-[9px] font-black uppercase shadow-sm transition-all ${(o.status === OrderStatus.NEGATIVE_MARGIN && !isOrderBlanketType(o)) || !allOrderProcurementAwarded ? 'bg-slate-200 text-slate-400 cursor-not-allowed grayscale' : 'bg-blue-600 text-white hover:bg-blue-700'}`}
+                                            className={`px-4 py-2 rounded-lg text-[9px] font-black uppercase shadow-sm transition-all ${poBlockedByMargin(o) || !allOrderProcurementAwarded ? 'bg-slate-200 text-slate-400 cursor-not-allowed grayscale' : 'bg-blue-600 text-white hover:bg-blue-700'}`}
                                           >
                                             Issue PO
                                           </button>
@@ -4151,7 +4157,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                                           Reset Award
                                         </button>
                                       </div>
-                                      {o.status === OrderStatus.NEGATIVE_MARGIN && !isOrderBlanketType(o) && (
+                                      {poBlockedByMargin(o) && (
                                         <div className="flex items-center gap-1.5 text-[8px] font-black text-rose-500 uppercase animate-pulse">
                                           <i className="fa-solid fa-triangle-exclamation"></i>
                                           {t('procurement.actions.financialBreach')}

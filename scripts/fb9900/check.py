@@ -12,7 +12,7 @@ odd={'text':TEXT,'object':OBJ,'number':7,'true':True}
 empty={'absent':'__none__','null':None,'blank':'','zero':0,'false':False}
 lst=[{'timestamp':'2026-12-01T08:00:00.000Z','message':'earlier','status':'LOGGED','user':'seed'},'old line']
 orders=[O('t_'+k,v) for k,v in odd.items()]+[O('e_'+k,v) for k,v in empty.items()]+[O('list',lst)]
-orders+=[O('b_text',TEXT,blanketOrder=True),O('b_num',7,ACC,contractId='c1'),O('after')]
+orders+=[O('b_text',TEXT,blanketOrder=True),O('b_num',7,ACC,blanketOrder=True),O('after')]  # t193: a contractId that names no stored contract is free text, so the flag makes it a blanket
 skip=[O('s_logged',TEXT,status='LOGGED'),O('s_cost',True,[{'id':'l2','description':'W','quantity':1,'pricePerUnit':100,'logs':[],'components':[{'id':'c1','quantity':2,'unitCost':5}]}])]
 fails=[]
 def ok(tag,cond,why):

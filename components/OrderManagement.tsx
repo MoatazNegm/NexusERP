@@ -1,6 +1,7 @@
 
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { isInternalStockOrder } from '../shared/orderMoney';
+import { marginBlanket } from '../shared/contractLink'; // t193
 import { statusForChecks, orderHoldNote } from '../shared/orderHoldRules';
 import { orderCustomerKey, orderRefKey, duplicateOrderOf, CUSTOMER_REQUIRED, orderCustomerMissing } from '../shared/orderInput';
 import { dataService } from '../services/dataService';
@@ -214,6 +215,7 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
 
   const [activeTab, setActiveTab] = useState<ManagementTab>('new');
   const [contracts, setContracts] = useState<any[]>([]);
+  const [contractsLoaded, setContractsLoaded] = useState(false); // t193
   const [contractId, setContractId] = useState('');
   const [blanketSubTab, setBlanketSubTab] = useState<'new_blanket' | 'new_contract' | 'logged_contracts' | 'logged_blanket'>('new_blanket');
   const [contractFormId, setContractFormId] = useState('');
@@ -279,6 +281,10 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
     return !!(order.blanketOrder || order.contractId || order.blanketContractId);
   };
 
+  // t193: the form's blanket box (saved back with the order) is ticked only for a blanket order or a reference that names a stored contract.
+  // The lists and filters keep isOrderBlanket.
+  const loadsAsBlanket = (order: CustomerOrder): boolean => marginBlanket(order, { contracts: contractsLoaded ? contracts : null, orders: existingOrders });
+
   const getLastEditedInfo = (order: CustomerOrder) => {
     const realUserLogs = objList<any>(order.logs) // gap fix G3: logs not a list / null entry read safely
       .filter(log =>
@@ -304,11 +310,12 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
     const [c, o, ct] = await Promise.all([
       dataService.getCustomers(), 
       dataService.getOrders(),
-      dataService.getContracts().catch(() => [])
+      dataService.getContracts().catch(() => null)
     ]);
     setCustomers(c);
     setExistingOrders(o);
-    setContracts(ct);
+    setContracts(ct || []);
+    setContractsLoaded(ct !== null);
   };
 
   const loggedOrders = useMemo(() => {
@@ -593,7 +600,7 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
     const duplicate = editingOrderId ? serverDuplicateOf(customerReferenceNumber, customerForSave(), editingOrderId) : undefined;
 
     if (match) {
-      const isBlanket = isOrderBlanket(match);
+      const isBlanket = loadsAsBlanket(match);
       const isStock = isStockOrder(match);
       if (match.id === editingOrderId) {
         // Ensure the active tab aligns with whether it is a stock, blanket, or normal order
@@ -653,7 +660,7 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
         });
         return;
       }
-      const tIsBlanket = isOrderBlanket(target);
+      const tIsBlanket = loadsAsBlanket(target);
       const tIsStock = isStockOrder(target);
 
       console.debug(`[OrderManagement] Auto-detected existing PO: ${customerReferenceNumber} (isStock: ${tIsStock}, isBlanket: ${tIsBlanket})`);
@@ -709,7 +716,7 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
   const storedQty = (qty: any): any => (qty === undefined || qty === null) ? '' : qty;
 
   const loadOrder = (match: CustomerOrder) => {
-    const isBlanket = isOrderBlanket(match);
+    const isBlanket = loadsAsBlanket(match);
     const isStock = isStockOrder(match);
     const resolvedContractId = getOrderContractId(match);
 
