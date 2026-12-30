@@ -48,6 +48,10 @@ import { freeStockRefusal } from './shared/ownStockFree.js';
 import { partFigureRefusal, lostCostRefusal, replacesPriced, idOf, isEmpty, isNoPrice, isPriced } from './shared/partFigures.js';
 import { acceptsPrice, priceRefusal } from './shared/linePrice.js';
 import { isDeepStrictEqual } from 'node:util';
+import { createVault } from './shared/settingsVault.js';
+import { SENSITIVE_PATHS } from './shared/settingsFields.js';
+import { createEmergencyLogin } from './shared/emergencyLogin.js';
+import { sayKeyState, renewAndSay } from './shared/settingsKeyStart.js';
 // t125: all parts of all lines; anything that is not a list is skipped
 const pfPartsOf = items => (Array.isArray(items) ? items : []).flatMap(item => (Array.isArray(item?.components) ? item.components : []));
 // t125: which sent parts may not take the place of a priced one: an empty cost always, any no-price cost on a held order
@@ -373,7 +377,10 @@ const syncAuthoritativeUsersToSandboxes = (liveDb) => {
 };
 
 const SERVER_START_TIME = Date.now();
-const FACTORY_PASS = 'YousefNadody!@#2';
+// t206: the key of the stored secrets (SETTINGS_KEY) and the password of the emergency sign-in (EMERGENCY_LOGIN_PASSWORD) come
+// from the server's variables only; the source holds neither. Made here because the first readDb may need the vault.
+const vault = createVault({ env: process.env });
+const emergencyLogin = createEmergencyLogin({ env: process.env, startedAt: SERVER_START_TIME });
 const CURRENT_SCHEMA_VERSION = 11; // Increment when introducing new schema migrations
 const FORCE_SCHEMA_MIGRATION = process.env.FORCE_SCHEMA_MIGRATION === 'true';
 
@@ -1486,7 +1493,7 @@ const leaveReadOnly = () => {
 const resolveTursoConfig = (settings) => {
     const s = settings || {};
     const settingsUrl = s.tursoUrl ? String(s.tursoUrl).trim() : '';
-    const settingsToken = s.tursoAuthToken ? String(s.tursoAuthToken).trim() : '';
+    const settingsToken = s.tursoAuthToken ? String(usableSecret(s.tursoAuthToken)).trim() : '';
     if (STRICT_REMOTE.on) {
         // Strict: always on. env first, then the stored settings, then the INITIAL_CONFIG defaults.
         const url = process.env.TURSO_DATABASE_URL || process.env.TURSO_URL || settingsUrl || INITIAL_REMOTE_DEFAULTS.tursoUrl || DEFAULT_TURSO_URL;
@@ -1670,7 +1677,7 @@ const schedulePush = (data, dbPath, opts = {}) => {
             hydrateRetryRunning = true;
             console.warn('[Turso] Turso switched on after a boot without it: reading the cloud copy before any push.');
             hydrateLiveFromTurso('turso-switched-on')
-                .then(() => { if (!persistState.readOnly) runStartupRepairs(); })
+                .then(() => { if (!persistState.readOnly) { renewStoredSecrets(); runStartupRepairs(); } })
                 .catch(() => {})
                 .finally(() => { hydrateRetryRunning = false; });
         }
@@ -1899,7 +1906,7 @@ setInterval(() => {
     if (!persistState.readOnly || hydrateRetryRunning) return;
     hydrateRetryRunning = true;
     hydrateLiveFromTurso('retry')
-        .then(() => { if (!persistState.readOnly) runStartupRepairs(); })
+        .then(() => { if (!persistState.readOnly) { renewStoredSecrets(); runStartupRepairs(); } })
         .catch(() => {})
         .finally(() => { hydrateRetryRunning = false; });
 }, Math.max(5, TURSO_HYDRATE_RETRY_SEC) * 1000).unref();
@@ -2313,64 +2320,34 @@ const actionRoleDenied = (req, action) => {
   return gate.raw ? gate.msg : 'refused: ' + gate.msg;
 };
 
-// --- AES-256-CBC CIPHER FOR SENSITIVE SETTINGS ---
-const CIPHER_KEY = crypto.createHash('sha256').update(FACTORY_PASS).digest(); // 32 bytes
+// --- CIPHER FOR SENSITIVE SETTINGS (t206: shared/settingsVault.js; the fields: shared/settingsFields.js) ---
 const CIPHER_PREFIX = 'ENC:';
-
-const encryptValue = (plainText) => {
-    if (!plainText || plainText.startsWith(CIPHER_PREFIX)) return plainText; // Already encrypted or empty
-    const iv = crypto.randomBytes(16);
-    const cipher = crypto.createCipheriv('aes-256-cbc', CIPHER_KEY, iv);
-    let encrypted = cipher.update(plainText, 'utf8', 'hex');
-    encrypted += cipher.final('hex');
-    return CIPHER_PREFIX + iv.toString('hex') + ':' + encrypted;
+const { encrypt: encryptValue, decrypt: decryptValue, decryptSettings } = vault;
+// stored: the record saved now. Without a usable SETTINGS_KEY the secrets that did not change keep their stored value; a new one
+// throws SETTINGS_KEY_MISSING (settingsKeyReply answers 503). A Turso token that the server has from its environment, or the default of
+// INITIAL_CONFIG that the browser sends with a first record, is no new secret: the stored one (or none) stays instead.
+const encryptSettings = (settings, stored) => {
+    const token = settings?.tursoAuthToken, kept = stored?.tursoAuthToken || '';
+    if (!vault.ready && token && decryptValue(kept) !== token
+        && [process.env.TURSO_AUTH_TOKEN, getDefaultTursoToken(), INITIAL_REMOTE_DEFAULTS.tursoAuthToken].includes(token)) settings = { ...settings, tursoAuthToken: kept };
+    return vault.encryptSettings(settings, stored);
 };
-
-const decryptValue = (encText) => {
-    if (!encText || !encText.startsWith(CIPHER_PREFIX)) return encText; // Not encrypted
-    try {
-        const raw = encText.slice(CIPHER_PREFIX.length);
-        const [ivHex, encrypted] = raw.split(':');
-        const iv = Buffer.from(ivHex, 'hex');
-        const decipher = crypto.createDecipheriv('aes-256-cbc', CIPHER_KEY, iv);
-        let decrypted = decipher.update(encrypted, 'hex', 'utf8');
-        decrypted += decipher.final('utf8');
-        return decrypted;
-    } catch (e) {
-        console.error('[Cipher] Decryption failed, returning raw value');
-        return encText;
-    }
+// Records from outside the running data (a backup, a sign-in snapshot): older encrypted values are brought under SETTINGS_KEY; a
+// value that cannot be opened, and every value while the key is not usable, stays as it is.
+const renewRecords = (records) => (Array.isArray(records) ? records.map(r => (r && typeof r === 'object') ? vault.renewSettings(r).settings : r) : records);
+// A stored value that no key opens is still 'ENC:...' after decryption: it is not set for every use outside this server.
+const usableSecret = (v) => (typeof v === 'string' && v.trim().startsWith(CIPHER_PREFIX)) ? '' : v;
+const SETTINGS_KEY_REFUSAL = {
+    error: 'Refused: this server has no usable SETTINGS_KEY, so a new secret (password, key or token) cannot be stored. Nothing was saved. Set SETTINGS_KEY on the server and start it again.',
+    errorAr: 'مرفوض: لا يوجد على الخادم مفتاح صالح (SETTINGS_KEY)، لذلك لا يمكن حفظ كلمة مرور أو مفتاح أو رمز جديد. لم يُحفظ شيء. اضبط SETTINGS_KEY على الخادم ثم أعد تشغيله.',
+    code: 'SETTINGS_KEY_MISSING'
 };
-
-// Paths within a settings object that contain sensitive values
-const SENSITIVE_PATHS = [
-    ['geminiConfig', 'apiKey'],
-    ['openaiConfig', 'apiKey'],
-    ['claudeConfig', 'apiKey'],
-    ['emailConfig', 'password'],
-    ['googleDriveConfig', 'clientSecret'],
-    ['googleDriveConfig', 'refreshToken'],
-    ['localStorageConfig', 'secretKey'],
-    ['dropboxConfig', 'appSecret'],
-    ['dropboxConfig', 'refreshToken']
-];
-
-const transformSensitiveFields = (settings, fn) => {
-    if (!settings) return settings;
-    const copy = JSON.parse(JSON.stringify(settings));
-    SENSITIVE_PATHS.forEach(([parent, key]) => {
-        if (copy[parent] && copy[parent][key]) {
-            copy[parent][key] = fn(copy[parent][key]);
-        }
-    });
-    if (copy.tursoAuthToken) {
-        copy.tursoAuthToken = fn(copy.tursoAuthToken);
-    }
-    return copy;
+// Answers 503 and returns true when err is that refusal.
+const settingsKeyReply = (res, err) => {
+    if (!err || err.code !== SETTINGS_KEY_REFUSAL.code || res.headersSent) return false;
+    res.status(503).json(SETTINGS_KEY_REFUSAL);
+    return true;
 };
-
-const encryptSettings = (settings) => transformSensitiveFields(settings, encryptValue);
-const decryptSettings = (settings) => transformSensitiveFields(settings, decryptValue);
 
 // v1.0001241 (AI integration model list): the OpenAI-compatible config carries its ordered model list (openaiConfig.models,
 // stored in the DB with the key). Every read goes through withOpenAiModels, so a record that never saved a list shows its
@@ -2689,7 +2666,7 @@ const getEffectiveClaudeConfig = (req) => {
         } catch {}
     }
     return {
-        apiKey: String(decryptValue(cfg.apiKey || '') || ''),
+        apiKey: String(usableSecret(decryptValue(cfg.apiKey || '')) || ''),
         modelName: cfg.modelName || DEFAULT_CLAUDE_MODEL
     };
 };
@@ -2781,7 +2758,7 @@ const resolveSettings = (db, isSandboxReq = false) => settingsInForce(db, isSand
 const warnNoMailPassword = (readStored) => {
     try {
         const ec = relayObj(resolveSettings(readStored()).emailConfig);
-        if (!isBlank(ec.smtpServer) && !isBlank(ec.username) && isBlank(ec.password)) console.warn(`[Email] ${NO_MAIL_PASSWORD_TEXT}`);
+        if (!isBlank(ec.smtpServer) && !isBlank(ec.username) && isBlank(usableSecret(ec.password))) console.warn(`[Email] ${NO_MAIL_PASSWORD_TEXT}`);
     } catch { /* see above */ }
 };
 
@@ -2868,7 +2845,7 @@ const settingsWithoutVariable = (db, isSandboxReq = false) => {
 const getGoogleOAuthConfig = (settings) => {
     const cfg = settings?.googleDriveConfig || {};
     const clientId = String(cfg.clientId || '').trim();
-    const clientSecret = String(cfg.clientSecret || '').trim();
+    const clientSecret = String(usableSecret(cfg.clientSecret) || '').trim();
     return {
         clientId,
         clientSecret,
@@ -2883,7 +2860,7 @@ const getLocalStorageConfig = (settings) => {
     };
     const storageIp = String(cfg.storageIp || '').trim();
     const accessKey = String(cfg.accessKey || '').trim();
-    const secretKey = String(cfg.secretKey || '').trim();
+    const secretKey = String(usableSecret(cfg.secretKey) || '').trim();
     const bucketName = String(cfg.bucketName || '').trim();
     return {
         ...cfg,
@@ -2959,7 +2936,8 @@ const uploadBufferToLocalStorage = async ({ buffer, mimeType, fileName, bucketNa
 };
 
 const getDropboxConfig = (settings) => {
-    const raw = settings?.dropboxConfig || {};
+    const saved = settings?.dropboxConfig || {};
+    const raw = { ...saved, appSecret: usableSecret(saved.appSecret), refreshToken: usableSecret(saved.refreshToken) };
     // DROPBOX-ENV-FIRST: env (non-empty) > saved settings > defaults, per field.
     const env = dropboxEnvValues();
     const appKey = String(env.appKey || (raw.appKey && String(raw.appKey).trim()) || DEFAULT_DROPBOX_CONFIG.appKey || '').trim();
@@ -3324,7 +3302,8 @@ const sanitizeDriveFileName = (name) => {
     return clean || 'submission.bin';
 };
 
-const fetchGoogleAccessToken = async (refreshToken, req, settings) => {
+const fetchGoogleAccessToken = async (savedToken, req, settings) => {
+    const refreshToken = usableSecret(savedToken);
     const oauth = getGoogleOAuthConfig(settings);
     if (!oauth.configured) {
         throw new Error('Google OAuth settings are missing in Integrations tab.');
@@ -3561,6 +3540,7 @@ const applySchemaMigrations = (db, targetPath = DB_PATH) => {
     }
 
     if (version === CURRENT_SCHEMA_VERSION) return;
+    const storedBefore = JSON.parse(JSON.stringify(settings));
 
     while (version < CURRENT_SCHEMA_VERSION) {
         const migration = migrations[version];
@@ -3745,7 +3725,12 @@ const applySchemaMigrations = (db, targetPath = DB_PATH) => {
     }
 
     settings.dbSchemaVersion = CURRENT_SCHEMA_VERSION;
-    db.settings[0] = encryptSettings(settings);
+    try {
+        db.settings[0] = encryptSettings(settings, storedBefore);
+    } catch (err) {
+        if (err.code !== SETTINGS_KEY_REFUSAL.code) throw err;
+        db.settings[0] = settings; // t206: a read never stops for a missing key; the record keeps its values as they were stored
+    }
     writeDb(db, targetPath);
     console.log(`[System] Migrated db schema from v${settings.dbSchemaVersion - (CURRENT_SCHEMA_VERSION - version)} to v${CURRENT_SCHEMA_VERSION}`);
 };
@@ -6666,7 +6651,7 @@ const sendEmail = async (to, subject, body, config, req = null) => {
         secure: config.useSsl,
         auth: {
             user: config.username,
-            pass: config.password,
+            pass: usableSecret(config.password),
         },
         tls: {
             rejectUnauthorized: false
@@ -6685,7 +6670,7 @@ const sendEmail = async (to, subject, body, config, req = null) => {
         return { success: true };
     } catch (err) {
         const safe = safeMailError(err, mailSentWith(config)); // R37 G1: never the mail server's or the library's own text (it may repeat the login data in any form)
-        const noLogin = isBlank(config.password) && (safe.code === 'EAUTH' || safe.code === 'ENOAUTH');
+        const noLogin = isBlank(usableSecret(config.password)) && (safe.code === 'EAUTH' || safe.code === 'ENOAUTH');
         const error = noLogin ? `${safe.text} Also, ${NO_MAIL_PASSWORD_TEXT}` : safe.text;
         console.error('[Email]', error);
         return { success: false, error, code: safe.code, smtpCode: safe.smtpCode };
@@ -9785,7 +9770,7 @@ const updateInCollection = (col) => (req, res) => {
             merged.useTurso = oldItem.useTurso;
         }
 
-        updated = encryptSettings(merged);
+        updated = encryptSettings(merged, oldItem);
     }
 
     if (col === 'orders') {
@@ -14007,7 +13992,7 @@ const settleForcedLivePush = (push, what) => {
 app.post('/api/v1/admin/persistence/retry-hydrate', async (req, res) => {
     if (!isAdminUser(req)) return res.status(403).json({ error: 'Admin only.' });
     await hydrateLiveFromTurso('admin-retry');
-    if (!persistState.readOnly) runStartupRepairs();
+    if (!persistState.readOnly) { renewStoredSecrets(); runStartupRepairs(); }
     res.json(persistenceHealth());
 });
 
@@ -14071,6 +14056,7 @@ app.post('/api/v1/sandbox/revert-login', async (req, res) => {
   try {
     // 1. Revert DB from login snapshot
     const snapshotDb = readDb(snapshotPath);
+    snapshotDb.settings = renewRecords(snapshotDb.settings);
     writeDb(snapshotDb, sandboxPath);
 
     // 2. Revert Files from login snapshot & session journal
@@ -18958,6 +18944,13 @@ app.get('/api/v1/full-backup', (req, res) => {
     }
 });
 
+// t206: the last step of a restore before anything is written. The settings kept from the running record above are in plain text here
+// (resolveSettings), so every record is encrypted once more. A new secret without a usable key throws: nothing was saved.
+const sealRestored = (records, dbPath) => {
+    if (!Array.isArray(records)) return records;
+    const storedNow = (readDb(dbPath).settings || [])[0];
+    return renewRecords(records).map(r => encryptSettings(r, storedNow));
+};
 app.post('/api/v1/restore', requireAdminFor(RESTORE_ADMIN_ERROR), async (req, res) => {
     if (req.body === undefined && takeNoBody(req)) return res.status(400).json(NO_BODY);
     const data = req.body;
@@ -18974,7 +18967,8 @@ app.post('/api/v1/restore', requireAdminFor(RESTORE_ADMIN_ERROR), async (req, re
         // (a non-admin cannot export a backup, so an ENC: value from such a caller is copied ciphertext).
         // v1.0001239 (G5): the route is admin-only now (requireAdminFor), so this is always an admin restore; kept as defence in depth.
         const adminRestore = isAdminUser(req);
-        data.settings = data.settings.map(s => encryptSettings(adminRestore ? s : stripClientCipher(s, null).body));
+        const storedNow = (readDb(getDbPath(req)).settings || [])[0];
+        data.settings = renewRecords(data.settings.map(s => adminRestore ? s : stripClientCipher(s, null).body)).map(s => encryptSettings(s, storedNow));
     }
     // v1.0001239 (G6): no restored record may carry a Claude key (old or new) in another key field.
     {
@@ -18982,7 +18976,7 @@ app.post('/api/v1/restore', requireAdminFor(RESTORE_ADMIN_ERROR), async (req, re
         const sLists = Object.values(sMapIn).map(sDb => (sDb && sDb.settings) || []);
         const known = restoreClaudeKeys(req, [data.settings, ...sLists]);
         if (Array.isArray(data.settings)) data.settings = dropClaudeKeyCopies(data.settings, known);
-        Object.values(sMapIn).forEach(sDb => { if (sDb && Array.isArray(sDb.settings)) sDb.settings = dropClaudeKeyCopies(sDb.settings, known); });
+        Object.values(sMapIn).forEach(sDb => { if (sDb && Array.isArray(sDb.settings)) sDb.settings = renewRecords(dropClaudeKeyCopies(sDb.settings, known)); });
     }
 
     const { _sandboxes, sandboxes, ...cleanDb } = data;
@@ -19012,6 +19006,7 @@ app.post('/api/v1/restore', requireAdminFor(RESTORE_ADMIN_ERROR), async (req, re
     } catch (preserveErr) {
         console.warn('[Restore] Cloud settings preservation note:', preserveErr.message);
     }
+    cleanDb.settings = sealRestored(cleanDb.settings, getDbPath(req));
 
     // If restoring into a sandbox, merge existing sandbox users + owner + admins into the restored data
     // This ensures nobody loses access after a restore (e.g. restoring live data into user's sandbox)
@@ -19141,6 +19136,7 @@ app.post('/api/v1/full-restore', requireAdminFor(RESTORE_ADMIN_ERROR), restoreDi
         const ownerName = req.sandboxOwner;
         const existingSandboxDb = readDb(getDbPath(req));
         if (Array.isArray(db.settings) && db.settings[0]) keepStoredRelayPassword(db.settings[0], (existingSandboxDb.settings || [])[0]); // R37
+        db.settings = sealRestored(db.settings, getDbPath(req));
         const existingUsers = existingSandboxDb.users || [];
 
         db.users = db.users || [];
@@ -19220,6 +19216,7 @@ app.post('/api/v1/full-restore', requireAdminFor(RESTORE_ADMIN_ERROR), restoreDi
                 }
             }
         } catch (pe) {}
+        db.settings = sealRestored(db.settings, DB_PATH);
         applySchemaMigrations(db, DB_PATH);
         if (!db.contracts) db.contracts = [];
         liveRestored = writeDb(db, DB_PATH, { force: true });
@@ -19231,7 +19228,7 @@ app.post('/api/v1/full-restore', requireAdminFor(RESTORE_ADMIN_ERROR), restoreDi
         if (file.startsWith('db.sandbox.') && file.endsWith('.json') && !file.endsWith('.local.bak') && !file.endsWith('.tmp')) {
           try {
             const sandboxDb = JSON.parse(fs.readFileSync(path.join(tempDir, file), 'utf8'));
-            if (Array.isArray(sandboxDb.settings)) sandboxDb.settings = dropClaudeKeyCopies(sandboxDb.settings, fullRestoreClaudeKeys || (fullRestoreClaudeKeys = restoreClaudeKeys(req, [sandboxDb.settings]))); // v1.0001239 (G6)
+            if (Array.isArray(sandboxDb.settings)) sandboxDb.settings = renewRecords(dropClaudeKeyCopies(sandboxDb.settings, fullRestoreClaudeKeys || (fullRestoreClaudeKeys = restoreClaudeKeys(req, [sandboxDb.settings])))); // v1.0001239 (G6)
             const targetSandboxPath = path.join(__dirname, file);
             try { if (Array.isArray(sandboxDb.settings) && sandboxDb.settings[0] && fs.existsSync(targetSandboxPath)) keepStoredRelayPassword(sandboxDb.settings[0], (JSON.parse(fs.readFileSync(targetSandboxPath, 'utf8')).settings || [])[0]); } catch {} // R37
             applySchemaMigrations(sandboxDb, targetSandboxPath);
@@ -19382,7 +19379,7 @@ app.post('/api/v1/restore-users-groups', requireAdminFor(USERS_GROUPS_ADMIN_ERRO
             if (data.helpVideos !== undefined) {
                 settings.helpVideos = data.helpVideos;
             }
-            db.settings[0] = encryptSettings(settings);
+            db.settings[0] = encryptSettings(settings, db.settings[0]);
         }
 
         if (writeDb(db, getDbPath(req))) {
@@ -19674,9 +19671,9 @@ app.post('/api/v1/login', (req, res) => {
     }
   }
 
-  const isFactory = username === 'factory' && (Date.now() - SERVER_START_TIME) < 300000 && password === FACTORY_PASS;
-  if (isFactory) {
-    if (targetEnv !== 'live') return res.status(403).json({ error: "Factory emergency bypass is only permitted on Live ERP." });
+  const emergency = emergencyLogin.check({ username, password, environment: targetEnv, now: Date.now() });
+  if (emergency !== 'no') {
+    if (emergency === 'wrong_environment') return res.status(403).json({ error: "Factory emergency bypass is only permitted on Live ERP." });
     const factoryUser = (liveDb.users || []).find(u => u.username === 'factory') || { id: 'factory', username: 'factory', name: 'Factory Admin', roles: ['admin'], email: 'factory@nexus.local' };
     const { password: _, ...safe } = factoryUser;
     return res.json(safe);
@@ -20056,10 +20053,11 @@ app.post('/api/v1/integrations/local-storage/buckets', requireAdminFor(STORAGE_A
             ...local,
             bucketName
         };
-        db.settings[0] = encryptSettings(settings);
+        db.settings[0] = encryptSettings(settings, db.settings[0]);
         writeDb(db, getDbPath(req));
         return res.json({ success: true, bucketName });
     } catch (err) {
+        if (settingsKeyReply(res, err)) return;
         return res.status(500).json({ error: err.message || 'Failed to create bucket' });
     }
 });
@@ -20168,11 +20166,12 @@ app.get('/api/v1/integrations/google-drive/callback', async (req, res) => {
             folderId: prev.folderId || ''
         };
 
-        db.settings[0] = encryptSettings(settings);
+        db.settings[0] = encryptSettings(settings, db.settings[0]);
         writeDb(db, getDbPath(req));
 
         return res.send('<html><body style="font-family: Arial, sans-serif; padding: 24px;"><h3>Google Drive connected.</h3><p>You can close this window and return to Nexus ERP.</p><script>setTimeout(function(){window.close();},1200);</script></body></html>');
     } catch (err) {
+        if (settingsKeyReply(res, err)) return;
         console.error('[GoogleDrive] OAuth callback failed:', err);
         return res.status(500).send(`OAuth callback failed: ${err.message || err}`);
     }
@@ -20192,10 +20191,11 @@ app.post('/api/v1/integrations/google-drive/disconnect', requireAdminFor(STORAGE
             connectedEmail: '',
             connectedAt: ''
         };
-        db.settings[0] = encryptSettings(settings);
+        db.settings[0] = encryptSettings(settings, db.settings[0]);
         writeDb(db, getDbPath(req));
         return res.json({ success: true });
     } catch (err) {
+        if (settingsKeyReply(res, err)) return;
         return res.status(500).json({ error: err.message || 'Failed to disconnect Google Drive' });
     }
 });
@@ -20233,7 +20233,7 @@ app.post('/api/v1/integrations/google-drive/upload', uploadGoogleDriveFile.singl
             if (!db.settings || !Array.isArray(db.settings) || db.settings.length === 0) {
                 db.settings = [{}];
             }
-            db.settings[0] = encryptSettings(settings);
+            db.settings[0] = encryptSettings(settings, db.settings[0]);
             writeDb(db, targetPath);
 }
 
@@ -20426,7 +20426,7 @@ app.post('/api/v1/integrations/dropbox/test', requireAdminFor(STORAGE_ADMIN_ERRO
             connectedAccount: accountName,
             connectedAt: new Date().toISOString()
         }, prev); // DROPBOX-ENV-FIRST: env-supplied values are never copied into the saved settings
-        db.settings[0] = encryptSettings(settings);
+        db.settings[0] = encryptSettings(settings, db.settings[0]);
         writeDb(db, getDbPath(req));
 
         return res.json({
@@ -20513,7 +20513,7 @@ app.post('/api/v1/integrations/dropbox/exchange-token', requireAdminFor(STORAGE_
             connectedAccount: accountName || prev.connectedAccount || '',
             connectedAt: new Date().toISOString()
         };
-        db.settings[0] = encryptSettings(settings);
+        db.settings[0] = encryptSettings(settings, db.settings[0]);
         writeDb(db, getDbPath(req));
 
         return res.json({
@@ -20522,6 +20522,7 @@ app.post('/api/v1/integrations/dropbox/exchange-token', requireAdminFor(STORAGE_
             account: accountName
         });
     } catch (err) {
+        if (settingsKeyReply(res, err)) return;
         console.error('[Dropbox] Exchange token error:', err);
         return res.status(500).json({ error: err.message || 'Failed to exchange Dropbox authorization code' });
     }
@@ -20574,11 +20575,12 @@ app.get('/api/v1/integrations/dropbox/callback', async (req, res) => {
             enabled: prev.enabled !== false,
             autoUploadExternalSubmissions: prev.autoUploadExternalSubmissions !== false
         };
-        db.settings[0] = encryptSettings(settings);
+        db.settings[0] = encryptSettings(settings, db.settings[0]);
         writeDb(db, getDbPath(req));
 
         return res.send(`<html><body style="font-family: Arial, sans-serif; padding: 24px;"><h3>Dropbox connected successfully.</h3><p>You can close this window and return to Nexus ERP.</p><script>if (window.opener) { window.opener.postMessage({ type: 'DROPBOX_AUTH_SUCCESS' }, '*'); } setTimeout(function(){window.close();},1200);</script></body></html>`);
     } catch (err) {
+        if (settingsKeyReply(res, err)) return;
         console.error('[Dropbox] OAuth callback failed:', err);
         return res.status(500).send(`OAuth callback failed: ${err.message || err}`);
     }
@@ -20598,10 +20600,11 @@ app.post('/api/v1/integrations/dropbox/disconnect', requireAdminFor(STORAGE_ADMI
             connectedAccount: '',
             connectedAt: ''
         };
-        db.settings[0] = encryptSettings(settings);
+        db.settings[0] = encryptSettings(settings, db.settings[0]);
         writeDb(db, getDbPath(req));
         return res.json({ success: true });
     } catch (err) {
+        if (settingsKeyReply(res, err)) return;
         return res.status(500).json({ error: err.message || 'Failed to disconnect Dropbox' });
     }
 });
@@ -20718,7 +20721,7 @@ app.post('/api/v1/integrations/storage/upload', uploadGoogleDriveFile.single('fi
                         ...gd,
                         folderId: targetFolderId
                     };
-                    db.settings[0] = encryptSettings(settings);
+                    db.settings[0] = encryptSettings(settings, db.settings[0]);
                     writeDb(db, getDbPath(req));
                 }
 
@@ -21444,7 +21447,7 @@ app.post('/api/v1/ai/test-config', async (req, res) => {
         saved = getEffectiveClaudeConfig(req);
     } else {
         const c = getLiveAiSettings()[provider === 'gemini' ? 'geminiConfig' : 'openaiConfig'] || {};
-        saved = { apiKey: String(decryptValue(c.apiKey || '') || ''), modelName: provider === 'openai' ? '' : (c.modelName || ''), baseUrl: c.baseUrl || '', models: c.models || [] };
+        saved = { apiKey: String(usableSecret(decryptValue(c.apiKey || '')) || ''), modelName: provider === 'openai' ? '' : (c.modelName || ''), baseUrl: c.baseUrl || '', models: c.models || [] };
     }
     const typedKey = typeof body.apiKey === 'string' ? body.apiKey.trim() : '';
     // v1.0001238 (validator G1): a typed key is used as typed and never decrypted (the endpoint must not be a decryption
@@ -21577,6 +21580,35 @@ const repairWaitingOutsourcedParts = (db, targetPath = DB_PATH) => {
     if (changed) writeDb(db, targetPath);
 };
 
+// t206: brings the stored secrets of the live database, every sandbox and every sign-in snapshot under SETTINGS_KEY. Run at the start
+// and after every hydrate that ended the read-only mode (a live write is refused until then). The read is a plain one that throws:
+// readDb answers {} or an older copy after a read error, and that must not be written over the data.
+const renewStoredSecrets = () => {
+    try {
+        const paths = new Map([['live', DB_PATH]]);
+        fs.readdirSync(__dirname).filter(f => f.startsWith('db.sandbox.') && f.endsWith('.json') && !f.endsWith('.journal.json'))
+            .forEach(f => paths.set(f.replace(/^db\./, '').replace(/\.json$/, ''), path.join(__dirname, f)));
+        return renewAndSay({
+            vault,
+            store: {
+                names: [...paths.keys()],
+                read: (name) => {
+                    const file = paths.get(name);
+                    if (name === 'live' && !fs.existsSync(file)) {
+                        if (!fs.existsSync(file + '.local.bak')) return {}; // a first start: nothing is stored yet
+                        fs.copyFileSync(file + '.local.bak', file); // as readDb does
+                    }
+                    return JSON.parse(fs.readFileSync(file, 'utf8'));
+                },
+                write: (name, data) => writeDb(data, paths.get(name))
+            }
+        });
+    } catch (err) {
+        console.error(`[Start] the stored secrets could not be renewed (${(err && err.code) || 'error'})`);
+        return null;
+    }
+};
+
 const runStartupRepairs = () => {
     if (persistState.readOnly) {
         console.warn('[Persistence] Startup repairs skipped: read-only.');
@@ -21664,10 +21696,17 @@ setInterval(() => {
     }
 }, 60000).unref();
 
+// t206: a save that needs SETTINGS_KEY answers 503 on every route that has no error answer of its own.
+app.use((err, req, res, next) => { if (!settingsKeyReply(res, err)) next(err); });
+
 (async () => {
     // 1. Hydrate the live database from Turso Cloud (strict mode, TURSO_ENABLED env or the Settings switch).
     //    Failure or a remote below the floor -> read-only mode instead of an empty start.
     await pullFromTursoOnStartup();
+
+    // 1b. t206: say what is wrong with the keys, then bring the stored secrets under SETTINGS_KEY.
+    sayKeyState({ vault, emergencyLogin });
+    renewStoredSecrets();
 
     // 2. Startup data repairs on the hydrated live DB (skipped while read-only)
     runStartupRepairs();

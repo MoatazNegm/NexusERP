@@ -1,0 +1,51 @@
+[
+  {
+    "step_number": "1",
+    "description": "[FB12700 section A] Live data, two sandboxes and a sign-in snapshot with secrets in the older format; SETTINGS_KEY and SETTINGS_KEY_OLD set: start; save settings with and without a typed password; start again; start after a run that stopped half-way; start with nothing stored. Private test copy only, made-up data and keys.",
+    "success_symptom": "All ten secrets of every store are under the new key, other data stays. A save keeps them, a typed password is stored under the new key. The second start changes nothing; the half-way run is finished.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "2",
+    "description": "[FB12701 section B] No SETTINGS_KEY (also a short one, and one equal to the former key): start; save another setting; type a new mail password, Claude key, Gemini key, Turso token; disconnect Dropbox and Google Drive; create the first record with a secret; start on a record of an older version. Private test copy only, made-up data and keys.",
+    "success_symptom": "The start says why the key is not usable. Other settings are saved and the stored secrets stay byte for byte. Each new secret answers 503 in English and Arabic and nothing is saved. The older record is read and brought to the new version.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "3",
+    "description": "[FB12702 section C] Restore old backups: JSON with sandboxes, full archive, backup with plain secrets, backup without some secrets, return to the sign-in state; the same without a key. Private test copy only, made-up data and keys.",
+    "success_symptom": "Every restored secret is under the new key, also those kept from the running record. Without a key encrypted values are taken as they are; plain ones are refused with 503 and nothing changes.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "4",
+    "description": "[FB12703 section D] Emergency sign-in: EMERGENCY_LOGIN_PASSWORD not set, short, the same as a key, then set. Try the right and wrong passwords, a sandbox, another user and a normal sign-in. Private test copy only, made-up data and keys.",
+    "success_symptom": "Closed (401) unless it is set and usable; the start says why when it is short or reused. Set: opens the live app only (sandbox 403), exact password only. The normal sign-in works.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "5",
+    "description": "[FB12704 section E] SETTINGS_KEY set but the former key forgotten; save settings; ask Claude; look at Dropbox; start again with the former key. Then a damaged live file beside an older copy. Private test copy only, made-up data and keys.",
+    "success_symptom": "The start names the fields and SETTINGS_KEY_OLD; the values stay byte for byte and count as not set outside. With the former key everything opens and is renewed. The damaged store is reported by name.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "6",
+    "description": "[FB12705 section F] Cloud store (a made-up Turso server) down at the start, later up. Private test copy only, made-up data and keys.",
+    "success_symptom": "Read-only first: the live renewal is reported as failed. When the store answers, live data and sandboxes are renewed here and in the cloud.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "7",
+    "description": "[FB12706 section G] Read server.js, server_backup.js, server_test.js and render.yaml. In every section look for keys, passwords and stored values in all replies and log lines. Private test copy only, made-up data and keys.",
+    "success_symptom": "No fixed key or password in the source; render.yaml names the three variables without a value. No log line or reply holds a key.",
+    "points": "1",
+    "record": "status"
+  }
+]

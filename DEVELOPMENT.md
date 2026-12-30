@@ -316,7 +316,7 @@ When asked to change a feature, land on the row below, not on the file. All line
 ### Login & Auth
 
 - **Module:** `components/Login.tsx` (300 ms debounced `/api/v1/auth/environments` lookup)
-- **Server login:** `server.js:6045` `POST /api/v1/login` (4 branches: factory backdoor, live, self, shared)
+- **Server login:** `server.js:6045` `POST /api/v1/login` (4 branches: emergency sign-in, live, self, shared)
 - **Sandbox discovery cache:** `server.js:44` `discoveryCache = new Map()` (30 s TTL, 60 s sweeper)
 - **Auth environments endpoint:** `server.js:5848`
 - **App shell (login/logout/sandbox banner/router):** `App.tsx:1-120` (entry) — rest of file is the view router; the persistent sandbox banner lives around `App.tsx:807-835`
@@ -1883,9 +1883,9 @@ Restore is **idempotent** for sensitive values: if an incoming value is already 
 
 ## Sensitive data encryption
 
-Six fields are AES-256-CBC encrypted at rest in `db.json` using a key derived from the factory server passphrase (`FACTORY_PASS`).
+Ten fields are AES-256-GCM encrypted at rest in `db.json` with a key derived from the server variable `SETTINGS_KEY` (`shared/settingsVault.js`; task t206). The source holds no key.
 
-**Encrypted fields (`SENSITIVE_PATHS` in `server.js:769`):**
+**Encrypted fields (`SENSITIVE_PATHS` in `shared/settingsFields.js`):**
 
 - `settings.geminiConfig.apiKey`
 - `settings.openaiConfig.apiKey`
@@ -1893,6 +1893,7 @@ Six fields are AES-256-CBC encrypted at rest in `db.json` using a key derived fr
 - `settings.googleDriveConfig.clientSecret`
 - `settings.googleDriveConfig.refreshToken`
 - `settings.localStorageConfig.secretKey`
+- `settings.claudeConfig.apiKey`, `settings.dropboxConfig.appSecret`, `settings.dropboxConfig.refreshToken`, `settings.tursoAuthToken`
 
 **Lifecycle:**
 
@@ -1902,7 +1903,7 @@ Six fields are AES-256-CBC encrypted at rest in `db.json` using a key derived fr
 - **On restore (`/api/v1/restore`):** server checks if incoming values are already encrypted (skips re-encryption) or encrypts plaintext values. Idempotent and safe.
 - **On full-backup (`/api/v1/full-backup`):** the entire archive is encrypted with the user's passcode using AES-256-GCM. On full-restore, the archive is decrypted and extracted as-is (settings remain encrypted on disk).
 
-**Critical rule:** **Never rotate `FACTORY_PASS` after go-live** — it will brick all existing encrypted values. Treat it as the root credential.
+**Keys (t206):** `SETTINGS_KEY` (16 characters or more) is the key in force; keep a copy of it, without it the stored secrets are lost. To change it: put the old text into `SETTINGS_KEY_OLD` (or `SETTINGS_KEY_OLD_2`, `_3`, ...) and the new one into `SETTINGS_KEY`, then start again: every store is encrypted again. Keep the former keys as long as old backups may be restored. Not set, short, or the same as a former key: the start says so, stored secrets stay as they are and a new secret is refused (503 `SETTINGS_KEY_MISSING`).
 
 ---
 
@@ -2008,7 +2009,7 @@ Once the middleware has run, every handler can call:
 
 `POST /api/v1/login` (server.js:6045) has four branches, in this order:
 
-1. **Factory backdoor** — only valid for the first 5 minutes after `SERVER_START_TIME`, only into Live, password checked against `FACTORY_PASS`.
+1. **Emergency sign-in** (user `factory`): only in the first 5 minutes after `SERVER_START_TIME`, only into Live, and only while the server variable `EMERGENCY_LOGIN_PASSWORD` is set (12 characters or more, not one of the settings keys); otherwise closed (`shared/emergencyLogin.js`).
 2. **Live** — verify against `db.json` users.
 3. **Self** — verify against `db.json` (user must exist in Live); if `db.sandbox.<me>.json` is missing, bootstrap it from `db.stub.json` + 4 default `userGroups` + the live user entry; return `{ sandbox: true, sandboxOwner: <sanitized>, sandboxLabel: "My Own Sandbox (<name>)" }`.
 4. **Shared** — verify against `db.sandbox.<owner>.json` users; return the matching user with `sandboxOwner = <owner>`.
@@ -2281,14 +2282,16 @@ export default app;
 |---|---|---|
 | `DB_PATH` | External storage path/key for `db.json` | `vercel-kv://nexus-prod-db` or `s3://bucket/db.json` |
 | `UPLOADS_PATH` | External storage for uploads | `s3://nexus-uploads` |
-| `FACTORY_PASS` | AES key seed (must match the key that encrypted existing values) | `<set once, never rotate>` |
+| `SETTINGS_KEY` | Key text of the stored secrets, 16 characters or more; keep a copy | `<random text>` |
+| `SETTINGS_KEY_OLD` (`_2`, `_3`, ...) | Former key texts, to open older values and backups | `<former text>` |
+| `EMERGENCY_LOGIN_PASSWORD` | Emergency sign-in; not set = closed | (empty) |
 | `NODE_ENV` | `production` | `production` |
 | `VITE_BACKEND_URL` | Empty (same origin) or your API subdomain | `''` or `https://api.example.com` |
 | `VERCEL` | Auto-set by Vercel to `'1'` — use to gate sandbox/code paths | (auto) |
 
 ### What does NOT work on Vercel without further work
 
-- The **factory backdoor login** (the 5-minute `FACTORY_PASS` window at boot) — Vercel functions don't share boot state across invocations, so each cold start re-arms it. Either disable via env flag or accept the risk.
+- The **emergency sign-in** (the first 5 minutes after a start): Vercel functions don't share boot state across invocations, so each cold start opens the window again. Leave `EMERGENCY_LOGIN_PASSWORD` unset there.
 - **Sandbox login snapshots** (`db.sandbox.*.login_snapshot.json`) — same reason. Needs per-customer external storage.
 - **Local `/uploads` static serving** — Vercel never serves those paths; your uploader must return signed URLs (e.g. S3 presigned, Vercel Blob signed).
 - **Multer `diskStorage`** — replace with `memoryStorage` + streaming uploader to your blob store.
@@ -2299,7 +2302,7 @@ export default app;
 2. **Disable sandboxes** in this build by gating sandbox routes on `!process.env.VERCEL`. Sandboxes can be re-enabled later once per-customer external KV is wired.
 3. Wire `DB_PATH` to **Vercel KV** (simplest), or to a single **Postgres** instance for heavier use.
 4. Wire `UPLOADS_PATH` to **Vercel Blob** (simplest), or to **S3**.
-5. **Set `FACTORY_PASS` once** before the first deploy — never rotate it.
+5. **Set `SETTINGS_KEY`** before the first deploy and keep a copy of it.
 6. Add the Vercel callback URL to Google Cloud OAuth for the new origin.
 7. Do a full `/api/v1/full-backup` from the local/Render instance first so you have a recovery point.
 
@@ -2313,7 +2316,7 @@ export default app;
 4. **Bump `APP_VERSION` in `constants.tsx` by +0.000001** before every rebuild (current: `1.0001219`). Displayed by `components/VersionFooter.tsx`.
 5. **Add a schema migration, never edit `db.json` by hand.** Bump `CURRENT_SCHEMA_VERSION` in `server.js` (currently `11`) and add a function in the `migrations` array. The server runs migrations on startup across live and all sandboxes (`migrateAllSandboxesOnStartup`) and after restore. Business data (orders, customers, etc.) is never touched.
 6. **Never call `fetch()` from a component.** Add a method to `services/dataService.ts` and call it.
-7. **Never store sensitive fields in plaintext** — `settings.geminiConfig.apiKey`, `settings.openaiConfig.apiKey`, `settings.emailConfig.password`, `settings.googleDriveConfig.clientSecret`, `settings.googleDriveConfig.refreshToken`, `settings.localStorageConfig.secretKey`, `settings.dropboxConfig.appSecret`, `settings.dropboxConfig.refreshToken`, `settings.tursoAuthToken` are AES-256-CBC encrypted at rest using a key derived from `FACTORY_PASS`. **Do not rotate `FACTORY_PASS` after go-live** — it will brick all existing encrypted values.
+7. **Never store sensitive fields in plaintext** — `settings.geminiConfig.apiKey`, `settings.openaiConfig.apiKey`, `settings.emailConfig.password`, `settings.googleDriveConfig.clientSecret`, `settings.googleDriveConfig.refreshToken`, `settings.localStorageConfig.secretKey`, `settings.dropboxConfig.appSecret`, `settings.dropboxConfig.refreshToken`, `settings.tursoAuthToken` are AES-256-GCM encrypted at rest with `SETTINGS_KEY` (t206). To change that key use `SETTINGS_KEY_OLD`.
 8. **Role changes are three-place:** (a) `types.ts` `UserRole` union, (b) `constants.tsx` `availableRoles` + `roleMappings` defaults, (c) `server.js` migration that adds the role to live `settings` and bumps `CURRENT_SCHEMA_VERSION`. The `settings` array in `db.json` is the runtime authority — the migration is what gets it there.
 9. **PO line-item qty is a fallback, not a mutation.** `processedOrderInternal` does not write `quantity` back; it is read-only enforced via `getItemEffectiveQty`.
 10. **`/api/v1/wipe` is disabled in sandbox mode.** Sandboxes use `/api/v1/sandbox/reset`. `/api/v1/sandbox/reset` is only valid in a sandbox.
@@ -2345,7 +2348,7 @@ export default app;
 - **Technical Review search and contract template delete (v1.0001290, R38 batch B10).** (1) Technical Review > Technical Workflow Registry: the first letter typed in *Search Registry* blanked the whole page for every role, on both tabs ("Cannot access 'isOrderBlanket' before initialization"; minified as 'St'): the search filter (`allReviewableOrders`, a `useMemo` that runs while rendering) called `isOrderBlanket`, a `const` declared further down in the component. `isOrderBlanket` is now a module-level function above the component; lists, tab counts and the blanket split without a search are unchanged. Board rows ERP-T66-S12-CRASH and ERP-T74-REGSEARCH were one fault. Sheets FB960-FB964. (2) Contract templates: the Order Management Delete button called `DELETE /api/v1/contracts/:id`, which was never registered (404 HTML "Cannot DELETE"; the old `deleteFromCollection` is not registered for any collection and was left as is). New route `app.delete('/api/v1/contracts/:id', deleteContractTemplate)`: only an UNLINKED template is deleted, i.e. no order of any status names it in `contractId` (a rejected blanket order and a non-blanket order naming it both link it) -> 400 with `error`, `errorAr` and `linkedOrders`; unknown id -> JSON 404 with `error`/`errorAr`; delete -> 200 `{ message: 'Deleted', id }`. Access is the same as the other contract writes (POST/PUT `/api/v1/contracts`): any identified user; no identity -> 401 before the route. If the sign-in work later narrows contract writes to roles, DELETE must take the same rule. Screen: `dataService.deleteContract` shows the server's reason; the Delete button is disabled whenever any order names the contract (it ignored rejected orders before and then refused on click). The Order Management screen has no Arabic messages, so the English reason is shown there. No other collection gains a delete. Sheets FB965-FB969. (3) Not changed: `POST /api/v1/integrations/storage/upload` answering 500 on order commit when every switched-on storage target is not connected (board rows ERP-UPLOAD-500, ERP-T68-UPLOAD500): reproduced twice, it is the written v1.0001243 rule ("When no target stored the file the answer is still HTTP 500"); a fresh data file has Google Drive and local storage switched on with auto-upload by default, so a sandbox without storage set up sees it on every commit; the order itself is stored and the screen shows the amber 'source file was NOT archived' warning. Test setup, no fix.
 - **Contract template Delete on the list: message, hint, dot IDs (v1.0001293, B10 validation gaps G1-G3).** Front end only (`components/OrderManagement.tsx`, `services/dataService.ts`); server route unchanged. (1) The result of a Delete on Order Management > Blanket Orders > Logged Contracts (success, refusal, failure) is shown on that list, above the table (`contractListMessage`, test id `contract-list-message`, with a close button); before, it went to the form message boxes that the list does not show, so a refusal or failure showed nothing. The message is cleared when a new Delete starts and whenever the list is no longer shown (another main tab, another Blanket Orders sub-tab, or a click on the main Blanket Orders button), so Logged Contracts never reopens with an old result, whichever way it is reached again (v1.0001296, check gap G4: up to v1.0001295 it stayed when the list was left through New Orders, Stock Orders or Logged Orders and reached again through the main Blanket Orders tab). After a refusal or failure the list is loaded again, so a contract linked after the list was loaded turns grey at once. Rejected orders stay out of the Contracts view (strict exclusion rule above): a refusal that the server bases on rejected orders counts them ("... because it has 1 linked order (1 rejected order).") instead of showing their `rej_` numbers; numbers of other orders are shown as the server gives them. (2) The disabled Delete hint names the real kinds of link: "linked blanket orders" (unchanged wording) for blanket orders that are not rejected, "N rejected order(s) naming it", "N non-blanket order(s) naming it", joined with ", plus " / " and ". (3) IDs "." and "..": a browser turns a path step "." or ".." (also written `%2E` / `%2E%2E`, by the URL standard) into "this folder" / "the folder above", so no encoding can send them from the screen. The screen therefore refuses them without a request: Delete says 'Contract ".." cannot be deleted from this screen: a web browser cannot send the ID "." or ".." to the server. An administrator can delete it with a direct API request.' and the New Contract form refuses to create them. Known limit: the server still accepts "." and ".." from a direct POST (server.js unchanged) and deletes them from a client that sends `%2E%2E` unchanged. Sheets FB995-FB1000; FB965 step 4 and FB967 step 5 updated.
 - **Schema migrations are a first-class pattern.** Any new role / new collection / new setting must be a migration, not a manual `db.json` edit. The system has been at it since v2; the convention is durable.
-- **Encryption uses `FACTORY_PASS`** as the key-derivation seed. The first 5 minutes after server boot, this passphrase also unlocks a "factory backdoor" login (server.js:6062, `/api/v1/login` branch 1). Treat `FACTORY_PASS` as the root credential.
+- **Encryption uses `SETTINGS_KEY`**, a variable of the server; the emergency sign-in uses `EMERGENCY_LOGIN_PASSWORD` (not set = closed). Neither has a default in the source; never add one.
 - **Universal multi-field search boxes** are an established UX pattern (Procurement, Finance, Order Management, Inventory). New list views should ship with one — search across PO ref, project, item description, supplier, status, etc.
 - **Two open sandbox items** (Amendment v3.5.1): static-serve HMAC signed URLs for `/uploads`, and centralizing the four default `userGroups` (currently duplicated in `db.stub.json`, `server.js:6098-6103`, and the spec doc). Don't expand the duplication while touching these.
 - **Windows-specific traps:** `db.json` may be OneDrive-locked (EPERM) — `writeDb` already has a `.tmp` rename with a direct-write fallback, so don't re-implement that. `vite.config.ts` `server.watch.ignored` already excludes sandbox files to keep HMR alive.
@@ -3456,3 +3459,14 @@ User request 2026-12-17: the inventory / stock keeper enters the parts he alread
 - **With t193:** `loadsAsBlanket` still chooses the tab an order opens under; it no longer decides the mark.
 - **Not changed:** an order that has a contract and no mark stays unmarked and keeps its receivable. Stored orders that an earlier save made blanket are not repaired.
 - **Tests:** sheet FB12600 (`scripts/fb12600/`, real screens).
+## No fixed key and no emergency password in the source (task t206, critical, security; APP_VERSION left to the release)
+
+- **Fault:** one fixed text in `server.js` (copies in `server_backup.js`, `server_test.js`) was the key of every stored secret and also the password of the emergency sign-in in the first 5 minutes after a start. The source and its history are public.
+- **Fix:** the text is out of all three files. `shared/settingsVault.js`: key from `SETTINGS_KEY`, values `ENC:v2:<key id>:<iv>:<tag>:<data>` (aes-256-gcm, scrypt); the older format is opened with the former keys only (`SETTINGS_KEY_OLD`, `_2`, ...). `shared/emergencyLogin.js`: `EMERGENCY_LOGIN_PASSWORD` only, not set = closed.
+- **Renewal (`renewStoredSecrets`):** at the start after the hydrate, and after every hydrate that ends the read-only mode: the live data, each `db.sandbox.*.json` and each sign-in snapshot are read plainly (a read error is a failure, never an older copy written over the data) and each is written once. A run that stopped is finished by the next; a second run changes nothing.
+- **Restores:** `/restore`, `/full-restore` and the return to the sign-in state bring every restored record under `SETTINGS_KEY`. A restore into the live data or a sandbox also encrypts the secrets it keeps from the running record (they were stored in plain text before) and those that a backup holds in plain text.
+- **Without a usable key:** the start says so once. Settings without a new secret can be saved, the stored values stay byte for byte; a new secret, also in a backup, is refused with 503 `SETTINGS_KEY_MISSING` (English and Arabic) and nothing is saved. A schema migration never stops a read for it.
+- **A stored value that no key opens** stays byte for byte; the start names the field and `SETTINGS_KEY_OLD`. For every use outside the server (mail, AI, Dropbox, Google Drive, MinIO, Turso) it counts as not set (`usableSecret`); the stored text is never sent as a password.
+- **Before the deploy (owner):** take a backup; set `SETTINGS_KEY` (new, random, with a copy kept) and `SETTINGS_KEY_OLD` (the text used so far). Going back to an older version afterwards: it cannot read the new format. The old text stays in the public history, so change the stored mail, AI and file-store secrets too.
+- **Test servers** that store a secret need a made-up `SETTINGS_KEY`, otherwise that save answers 503.
+- **Tests:** `test/settingsVault.test.js`, `test/settingsRenewal.test.js`, `test/settingsKeyStart.test.js`, `test/emergencyLogin.test.js`, sheet FB12700 (`scripts/fb12700/`).

@@ -42,6 +42,18 @@ services:
       # without this and without a saved password no mail goes out.
       - key: SMTP_PASSWORD
         sync: false
+      # t206: the key text of the stored secrets (mail, AI, file stores, Turso token): 16 characters or more. KEEP A COPY of it in a
+      # safe place: without it the stored secrets are lost. Not set: they stay as they are, a new one is refused (503).
+      - key: SETTINGS_KEY
+        sync: false
+      # Former key text(s), used only to open older values (at the start they are encrypted again under SETTINGS_KEY) and older
+      # backups; more than one: SETTINGS_KEY_OLD_2, _3, ... Never the same text as SETTINGS_KEY.
+      - key: SETTINGS_KEY_OLD
+        sync: false
+      # Emergency sign-in (user "factory", first 5 minutes after a start, live only): 12 characters or more, not one of the keys.
+      # Not set: closed.
+      - key: EMERGENCY_LOGIN_PASSWORD
+        sync: false
       # Dropbox (uploaded files only; the database itself lives in Turso / on the disk).
       # DROPBOX-ENV-FIRST: a non-empty value here WINS over the saved Settings values; the code holds no
       # Dropbox credential, so without these (and without saved values) strict mode is read-only.

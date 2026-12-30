@@ -212,7 +212,7 @@ When asked to change a feature, land on the row below, not on the file. All line
 ### Login & Auth
 
 - **Module:** `components/Login.tsx` (300 ms debounced `/api/v1/auth/environments` lookup)
-- **Server login:** `server.js:4350` `POST /api/v1/login` (4 branches: factory backdoor, live, self, shared)
+- **Server login:** `server.js:4350` `POST /api/v1/login` (4 branches: emergency sign-in, live, self, shared)
 - **Sandbox discovery cache:** `server.js:44` `discoveryCache = new Map()` (30 s TTL, 60 s sweeper)
 - **Auth environments endpoint:** `server.js:4153`
 - **App shell (login/logout/sandbox banner/router):** `App.tsx:1-120` (entry) â€” rest of file is the view router; the persistent sandbox banner lives around `App.tsx:807-835`
@@ -466,7 +466,7 @@ Restore is **idempotent** for sensitive values: if an incoming value is already 
 
 ## Sensitive data encryption
 
-Four fields are AES-256-CBC encrypted at rest in `db.json` using a key derived from the factory server passphrase (`FACTORY_PASS`).
+These fields are AES-256-GCM encrypted at rest in `db.json` with a key derived from the server variable `SETTINGS_KEY` (`shared/settingsVault.js`; task t206). The source holds no key.
 
 **Encrypted fields:**
 
@@ -483,7 +483,7 @@ Four fields are AES-256-CBC encrypted at rest in `db.json` using a key derived f
 - **On restore (`/api/v1/restore`):** server checks if incoming values are already encrypted (skips re-encryption) or encrypts plaintext values. Idempotent and safe.
 - **On full-backup (`/api/v1/full-backup`):** the entire archive is encrypted with the user's passcode using AES-256-GCM. On full-restore, the archive is decrypted and extracted as-is (settings remain encrypted on disk).
 
-**Critical rule:** **Never rotate `FACTORY_PASS` after go-live** â€” it will brick all existing encrypted values. Treat it as the root credential.
+**Keys (t206):** `SETTINGS_KEY` (16 characters or more) is the key in force; keep a copy of it, without it the stored secrets are lost. To change it: put the old text into `SETTINGS_KEY_OLD` (or `SETTINGS_KEY_OLD_2`, `_3`, ...) and the new one into `SETTINGS_KEY`, then start again: every store is encrypted again. Keep the former keys as long as old backups may be restored. Not set, short, or the same as a former key: the start says so, stored secrets stay as they are and a new secret is refused (503 `SETTINGS_KEY_MISSING`).
 
 ---
 
@@ -564,7 +564,7 @@ Once the middleware has run, every handler can call:
 
 `POST /api/v1/login` (server.js:4350) has four branches, in this order:
 
-1. **Factory backdoor** â€” only valid for the first 5 minutes after `SERVER_START_TIME`, only into Live, password checked against `FACTORY_PASS`.
+1. **Emergency sign-in** (user `factory`): only in the first 5 minutes after `SERVER_START_TIME`, only into Live, and only while the server variable `EMERGENCY_LOGIN_PASSWORD` is set (12 characters or more, not one of the settings keys); otherwise closed (`shared/emergencyLogin.js`).
 2. **Live** â€” verify against `db.json` users.
 3. **Self** â€” verify against `db.json` (user must exist in Live); if `db.sandbox.<me>.json` is missing, bootstrap it from `db.stub.json` + 4 default `userGroups` + the live user entry; return `{ sandbox: true, sandboxOwner: <sanitized>, sandboxLabel: "My Own Sandbox (<name>)" }`.
 4. **Shared** â€” verify against `db.sandbox.<owner>.json` users; return the matching user with `sandboxOwner = <owner>`.
@@ -727,14 +727,16 @@ export default app;
 |---|---|---|
 | `DB_PATH` | External storage path/key for `db.json` | `vercel-kv://nexus-prod-db` or `s3://bucket/db.json` |
 | `UPLOADS_PATH` | External storage for uploads | `s3://nexus-uploads` |
-| `FACTORY_PASS` | AES key seed (must match the key that encrypted existing values) | `<set once, never rotate>` |
+| `SETTINGS_KEY` | Key text of the stored secrets, 16 characters or more; keep a copy | `<random text>` |
+| `SETTINGS_KEY_OLD` (`_2`, `_3`, ...) | Former key texts, to open older values and backups | `<former text>` |
+| `EMERGENCY_LOGIN_PASSWORD` | Emergency sign-in; not set = closed | (empty) |
 | `NODE_ENV` | `production` | `production` |
 | `VITE_BACKEND_URL` | Empty (same origin) or your API subdomain | `''` or `https://api.example.com` |
 | `VERCEL` | Auto-set by Vercel to `'1'` â€” use to gate sandbox/code paths | (auto) |
 
 ### What does NOT work on Vercel without further work
 
-- The **factory backdoor login** (the 5-minute `FACTORY_PASS` window at boot) â€” Vercel functions don't share boot state across invocations, so each cold start re-arms it. Either disable via env flag or accept the risk.
+- The **emergency sign-in** (the first 5 minutes after a start): Vercel functions don't share boot state across invocations, so each cold start opens the window again. Leave `EMERGENCY_LOGIN_PASSWORD` unset there.
 - **Sandbox login snapshots** (`db.sandbox.*.login_snapshot.json`) â€” same reason. Needs per-customer external storage.
 - **Local `/uploads` static serving** â€” Vercel never serves those paths; your uploader must return signed URLs (e.g. S3 presigned, Vercel Blob signed).
 - **Multer `diskStorage`** â€” replace with `memoryStorage` + streaming uploader to your blob store.
@@ -745,7 +747,7 @@ export default app;
 2. **Disable sandboxes** in this build by gating sandbox routes on `!process.env.VERCEL`. Sandboxes can be re-enabled later once per-customer external KV is wired.
 3. Wire `DB_PATH` to **Vercel KV** (simplest), or to a single **Postgres** instance for heavier use.
 4. Wire `UPLOADS_PATH` to **Vercel Blob** (simplest), or to **S3**.
-5. **Set `FACTORY_PASS` once** before the first deploy â€” never rotate it.
+5. **Set `SETTINGS_KEY`** before the first deploy and keep a copy of it.
 6. Add the Vercel callback URL to Google Cloud OAuth for the new origin.
 7. Do a full `/api/v1/full-backup` from the local/Render instance first so you have a recovery point.
 
@@ -759,7 +761,7 @@ export default app;
 4. **Bump `APP_VERSION` in `constants.tsx` by +0.000001** before every rebuild. Displayed by `components/VersionFooter.tsx`.
 5. **Add a schema migration, never edit `db.json` by hand.** Bump `CURRENT_SCHEMA_VERSION` in `server.js` and add a function in the `migrations` array. The server runs migrations on startup and after restore. Business data (orders, customers, etc.) is never touched.
 6. **Never call `fetch()` from a component.** Add a method to `services/dataService.ts` and call it.
-7. **Never store the four sensitive fields in plaintext** â€” `settings.geminiConfig.apiKey`, `settings.openaiConfig.apiKey`, `settings.emailConfig.password`, `settings.googleDriveConfig.refreshToken` are AES-256-CBC encrypted at rest using a key derived from `FACTORY_PASS`. **Do not rotate `FACTORY_PASS` after go-live** â€” it will brick all existing encrypted values.
+7. **Never store the four sensitive fields in plaintext** â€” `settings.geminiConfig.apiKey`, `settings.openaiConfig.apiKey`, `settings.emailConfig.password`, `settings.googleDriveConfig.refreshToken` are AES-256-GCM encrypted at rest with `SETTINGS_KEY` (t206). To change that key use `SETTINGS_KEY_OLD`.
 8. **Role changes are three-place:** (a) `types.ts` `UserRole` union, (b) `constants.tsx` `availableRoles` + `roleMappings` defaults, (c) `server.js` migration that adds the role to live `settings` and bumps `CURRENT_SCHEMA_VERSION`. The `settings` array in `db.json` is the runtime authority â€” the migration is what gets it there.
 9. **PO line-item qty is a fallback, not a mutation.** `processedOrderInternal` does not write `quantity` back; it is read-only enforced via `getItemEffectiveQty`.
 10. **`/api/v1/wipe` is disabled in sandbox mode.** Sandboxes use `/api/v1/sandbox/reset`. `/api/v1/sandbox/reset` is only valid in a sandbox.
@@ -772,7 +774,7 @@ export default app;
 - **Local-only deployment by default.** No SaaS, no multi-region. The "production" deployment is `render.yaml` for a single Render web service. For persistent storage, set `DB_PATH` and `UPLOADS_PATH` env vars pointing at a mounted volume.
 - **AI engine is multi-model fallback.** `AIAssistant.tsx` and Order Management OCR share a queue (`nvidia/nemotron-3-nano-omni-30b`, `dots-studio/dots-3-note-preview`, `google/gemma-4-26b`, `minimax/minimax-m3`, `openrouter/auto`). Models and per-model timeouts are in `nexus_ocr_model_benchmarks_v2`. Don't bypass the queue with raw SDK calls.
 - **Schema migrations are a first-class pattern.** Any new role / new collection / new setting must be a migration, not a manual `db.json` edit. The system has been at it since v2; the convention is durable.
-- **Encryption uses `FACTORY_PASS`** as the key-derivation seed. The first 5 minutes after server boot, this passphrase also unlocks a "factory backdoor" login (server.js, `/api/v1/login` branch 1). Treat `FACTORY_PASS` as the root credential.
+- **Encryption uses `SETTINGS_KEY`**, a variable of the server; the emergency sign-in uses `EMERGENCY_LOGIN_PASSWORD` (not set = closed). Neither has a default in the source; never add one.
 - **Universal multi-field search boxes** are an established UX pattern (Procurement, Finance, Order Management, Inventory). New list views should ship with one â€” search across PO ref, project, item description, supplier, status, etc.
 - **Two open sandbox items** (Amendment v3.5.1): static-serve HMAC signed URLs for `/uploads`, and centralizing the four default `userGroups` (currently duplicated in `db.stub.json`, `server.js:3703-3708`, and the spec doc). Don't expand the duplication while touching these.
 - **Windows-specific traps:** `db.json` may be OneDrive-locked (EPERM) â€” `writeDb` already has a `.tmp` rename with a direct-write fallback, so don't re-implement that. `vite.config.ts` `server.watch.ignored` already excludes sandbox files to keep HMR alive.

@@ -8,12 +8,13 @@ import { fileURLToPath } from 'url';
 import fs from 'fs';
 import crypto from 'crypto';
 import multer from 'multer';
+import { createEmergencyLogin } from './shared/emergencyLogin.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const DB_PATH = path.join(__dirname, 'db_test.json');
 const SERVER_START_TIME = Date.now();
-const FACTORY_PASS = 'YousefNadody!@#2';
+const emergencyLogin = createEmergencyLogin({ env: process.env, startedAt: SERVER_START_TIME }); // t206
 
 // --- MULTER CONFIG ---
 const storage = multer.diskStorage({
@@ -1412,7 +1413,7 @@ app.post('/api/v1/login', (req, res) => {
     const { username, password } = req.body;
     const db = readDb();
     const user = (db.users || []).find(u => u.username === username);
-    const isFactory = username === 'factory' && (Date.now() - SERVER_START_TIME) < 300000 && password === FACTORY_PASS;
+    const isFactory = emergencyLogin.check({ username, password, environment: 'live', now: Date.now() }) === 'ok';
 
     if (isFactory) return res.json(user || { id: 'factory', username: 'factory', name: 'Factory Admin', roles: ['admin'], email: 'factory@nexus.local' });
     if (user && user.password === hashPassword(password)) {

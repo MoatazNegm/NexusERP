@@ -14,6 +14,8 @@ const require = createRequire(import.meta.url);
 const archiver = require('archiver');
 const unzipper = require('unzipper');
 import * as XLSX from 'xlsx';
+import { createVault } from './shared/settingsVault.js';
+import { createEmergencyLogin } from './shared/emergencyLogin.js';
 
 process.on('unhandledRejection', (reason, promise) => {
     console.error('[Process] Unhandled Rejection:', reason);
@@ -114,7 +116,9 @@ const syncAuthoritativeUsersToSandboxes = (liveDb) => {
 };
 
 const SERVER_START_TIME = Date.now();
-const FACTORY_PASS = 'YousefNadody!@#2';
+// t206: as in server.js, keys and passwords come from the server's variables only.
+const vault = createVault({ env: process.env });
+const emergencyLogin = createEmergencyLogin({ env: process.env, startedAt: SERVER_START_TIME });
 const CURRENT_SCHEMA_VERSION = 8; // Increment when introducing new schema migrations
 const FORCE_SCHEMA_MIGRATION = process.env.FORCE_SCHEMA_MIGRATION === 'true';
 
@@ -647,58 +651,8 @@ const isAdminUser = (req) => {
   return !!user && (user.roles || []).includes('admin');
 };
 
-// --- AES-256-CBC CIPHER FOR SENSITIVE SETTINGS ---
-const CIPHER_KEY = crypto.createHash('sha256').update(FACTORY_PASS).digest(); // 32 bytes
-const CIPHER_PREFIX = 'ENC:';
-
-const encryptValue = (plainText) => {
-    if (!plainText || plainText.startsWith(CIPHER_PREFIX)) return plainText; // Already encrypted or empty
-    const iv = crypto.randomBytes(16);
-    const cipher = crypto.createCipheriv('aes-256-cbc', CIPHER_KEY, iv);
-    let encrypted = cipher.update(plainText, 'utf8', 'hex');
-    encrypted += cipher.final('hex');
-    return CIPHER_PREFIX + iv.toString('hex') + ':' + encrypted;
-};
-
-const decryptValue = (encText) => {
-    if (!encText || !encText.startsWith(CIPHER_PREFIX)) return encText; // Not encrypted
-    try {
-        const raw = encText.slice(CIPHER_PREFIX.length);
-        const [ivHex, encrypted] = raw.split(':');
-        const iv = Buffer.from(ivHex, 'hex');
-        const decipher = crypto.createDecipheriv('aes-256-cbc', CIPHER_KEY, iv);
-        let decrypted = decipher.update(encrypted, 'hex', 'utf8');
-        decrypted += decipher.final('utf8');
-        return decrypted;
-    } catch (e) {
-        console.error('[Cipher] Decryption failed, returning raw value');
-        return encText;
-    }
-};
-
-// Paths within a settings object that contain sensitive values
-const SENSITIVE_PATHS = [
-    ['geminiConfig', 'apiKey'],
-    ['openaiConfig', 'apiKey'],
-    ['emailConfig', 'password'],
-    ['googleDriveConfig', 'clientSecret'],
-    ['googleDriveConfig', 'refreshToken'],
-    ['localStorageConfig', 'secretKey']
-];
-
-const transformSensitiveFields = (settings, fn) => {
-    if (!settings) return settings;
-    const copy = JSON.parse(JSON.stringify(settings));
-    SENSITIVE_PATHS.forEach(([parent, key]) => {
-        if (copy[parent] && copy[parent][key]) {
-            copy[parent][key] = fn(copy[parent][key]);
-        }
-    });
-    return copy;
-};
-
-const encryptSettings = (settings) => transformSensitiveFields(settings, encryptValue);
-const decryptSettings = (settings) => transformSensitiveFields(settings, decryptValue);
+// --- CIPHER FOR SENSITIVE SETTINGS (t206: shared/settingsVault.js) ---
+const { encryptSettings, decryptSettings } = vault;
 
 const getLiveAiSettings = () => {
     try {
@@ -5395,9 +5349,9 @@ app.post('/api/v1/login', (req, res) => {
     authedViaApiKey = true;
   }
 
-  const isFactory = username === 'factory' && (Date.now() - SERVER_START_TIME) < 300000 && password === FACTORY_PASS;
-  if (isFactory) {
-    if (targetEnv !== 'live') return res.status(403).json({ error: "Factory emergency bypass is only permitted on Live ERP." });
+  const emergency = emergencyLogin.check({ username, password, environment: targetEnv, now: Date.now() });
+  if (emergency !== 'no') {
+    if (emergency === 'wrong_environment') return res.status(403).json({ error: "Factory emergency bypass is only permitted on Live ERP." });
     const factoryUser = (liveDb.users || []).find(u => u.username === 'factory') || { id: 'factory', username: 'factory', name: 'Factory Admin', roles: ['admin'], email: 'factory@nexus.local' };
     const { password: _, ...safe } = factoryUser;
     return res.json(safe);

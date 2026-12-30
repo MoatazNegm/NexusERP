@@ -37,6 +37,7 @@ async function run(sec, title, { settings, variable }, body) {
   fs.writeFileSync(file, J({ settings, modules: [], userGroups: [], notifications: [], contracts: [], apiKeys: [], inventory: [], procurement: [], suppliers: [], customers: [], orders: [],
     users: ['adm1:admin', 'fin1:finance'].map((x, i) => ({ id: 'u' + i, username: x.split(':')[0], name: 'U', roles: [x.split(':')[1]], password: crypto.createHash('sha256').update(PASS).digest('hex'), liveAccess: true })) }));
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/TURSO|DROPBOX|RENDER|S3_|MINIO|AWS|API_KEY|TOKEN|SMTP|SEED/i.test(k)));
+  env.SETTINGS_KEY = 'made-up-settings-key-0001'; // t206: a typed password is stored only with a key
   if (variable !== undefined) env.SMTP_PASSWORD = variable;
   const srv = spawn(process.execPath, ['server.js'], { cwd: app, env: { ...env, PORT: String(port), DB_PATH: file, UPLOADS_PATH: path.join(dir, 'up'), TURSO_ENABLED: '0', STRICT_REMOTE: '0' } });
   let out = '', seen = ''; for (const s of [srv.stdout, srv.stderr]) s.on('data', (d) => { out += d; });
