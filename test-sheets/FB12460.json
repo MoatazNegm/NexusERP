@@ -1,0 +1,44 @@
+[
+  {
+    "step_number": "1",
+    "description": "[FB12460 section A] No saved settings, SMTP_PASSWORD not set: start the server; open Settings as admin and as a finance user; send a test mail with a blank password, then with a wrong typed one. Made-up passwords and a made-up mail server on a private test copy only.",
+    "success_symptom": "The start says once that no mail password is set. Settings shows no password as set; the finance user sees no mail details. The blank test mail is refused and says that no password is set; the wrong one is refused with 'wrong login' only.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "2",
+    "description": "[FB12461 section B] Start on damaged settings: a text, null, a record without a mail part, a mail part that is null. Made-up passwords and a made-up mail server on a private test copy only.",
+    "success_symptom": "The server starts and answers each time.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "3",
+    "description": "[FB12462 section C] SMTP_PASSWORD set, no saved password, default mail server: send a test mail; save the settings with a blank password (on a stored record and as the first record); change the mail server with a blank password; send a test mail to another server; let a finance user change the port; type a password. Made-up passwords and a made-up mail server on a private test copy only.",
+    "success_symptom": "The mail goes out with the variable. A blank save is taken and the record holds no password. Another server is refused until the password is typed and never gets the variable. The finance user gets 403. The typed password is stored encrypted and used from then on.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "4",
+    "description": "[FB12463 section D] A saved password and SMTP_PASSWORD both set; then a saved other mail server without a password and SMTP_PASSWORD set. Made-up passwords and a made-up mail server on a private test copy only.",
+    "success_symptom": "The saved password is used and a blank save keeps it. The variable is never sent to the other server; the start says that no mail password is set.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "5",
+    "description": "[FB12464 section E] SMTP_PASSWORD set: restore a backup that holds no settings, with no settings record here and with one. Made-up passwords and a made-up mail server on a private test copy only.",
+    "success_symptom": "Restored; no password in the stored record; mail still goes out with the variable.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "6",
+    "description": "[FB12465 section F] Read server.js, server_backup.js, server_test.js and the old archive 'nexus-erp-- (8).zip'. In every section look for the passwords in all replies, log lines and stored files. Made-up passwords and a made-up mail server on a private test copy only.",
+    "success_symptom": "The default mail settings hold no password anywhere. No reply or log line holds a password; the variable is in no stored file.",
+    "points": "1",
+    "record": "status"
+  }
+]

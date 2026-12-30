@@ -38,6 +38,10 @@ services:
         sync: false
       - key: TURSO_AUTH_TOKEN
         sync: false
+      # Mail password for the default mail server (used only while no password is saved in Settings). The code holds none:
+      # without this and without a saved password no mail goes out.
+      - key: SMTP_PASSWORD
+        sync: false
       # Dropbox (uploaded files only; the database itself lives in Turso / on the disk).
       # DROPBOX-ENV-FIRST: a non-empty value here WINS over the saved Settings values; the code holds no
       # Dropbox credential, so without these (and without saved values) strict mode is read-only.

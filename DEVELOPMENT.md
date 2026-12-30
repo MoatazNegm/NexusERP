@@ -642,6 +642,7 @@ Why: on Render the disk is ephemeral and `db.json` is gitignored, so every deplo
 | `TURSO_DATABASE_URL` | the `libsql://...` URL | `TURSO_URL` is read as a fallback. |
 | `TURSO_AUTH_TOKEN` | Turso token | Secret (`sync: false`). `TURSO_TOKEN` / `TURSO_TOKEN_FILE` also work. |
 | `DB_PATH`, `UPLOADS_PATH` | `/var/data/db.json`, `/var/data/uploads` | On the persistent disk from `render.yaml` (`disk:` block, mount `/var/data`, paid instance type). |
+| `SMTP_PASSWORD` | password of the default mail account | Secret (`sync: false`). Used only while no mail password is saved in Settings, and only for the default mail server. |
 | `DROPBOX_APP_KEY`, `DROPBOX_APP_SECRET`, `DROPBOX_REFRESH_TOKEN` | Dropbox app creds | Uploaded files only; the database JSON is never in Dropbox. |
 | optional: `TURSO_MIN_RECORDS` (1), `TURSO_SHRINK_MAX_PCT` (20), `TURSO_SHRINK_MIN_DROP` (3), `TURSO_SNAPSHOT_KEEP` (10), `TURSO_HYDRATE_RETRY_SEC` (60) | defaults in brackets | Guard tuning. |
 
@@ -3363,3 +3364,12 @@ User request 2026-12-17: the inventory / stock keeper enters the parts he alread
 - **Fix:** `partShares` (`shared/partShares.js`), called in `getComponentAllocatedPaidAmount` (`server.js`) around `supplierAllocViewAP(...).paidByPaymentOf`: a part with a PO number and no units is read as if it had 1 unit, on a copy. Stored data and the report itself are unchanged.
 - **Not changed:** `revert-po` still drops the PO of such a 0 unit part; while the deposit names no PO, the other part cannot be cancelled either (its own read still shows the deposit).
 - **Tests:** `test/partShares.test.js`, sheet FB12410 (`scripts/fb12410/`).
+
+## No mail password in the source (task t205; APP_VERSION left to the release)
+
+- **Fault:** the default mail settings in `server.js` held the real mail password, and a save or a restore without settings copied it into the stored record. The same text was in `server_backup.js`, `server_test.js` and `constants.tsx` inside the archive `nexus-erp-- (8).zip`.
+- **Fix:** `DEFAULT_MAIL` holds no password and the text is out of all four files. While no password is saved and the destination (server, port, account, security mode) is the default one, `SMTP_PASSWORD` is used (`withVariablePassword`). It is never stored: `relaySaveCheck` leaves it out, and code that writes settings into a record uses `settingsWithoutVariable`, not `resolveSettings`.
+- **Without any password:** the start warns once (`warnNoMailPassword`), and a mail refused for its login says that no password is set.
+- **Before the release:** the Git history still holds the old password, so it must be changed at the mail server. A record saved earlier can hold a copy of it, and a saved password wins over `SMTP_PASSWORD`: after the change, type the new one in Settings. Where none is saved, set `SMTP_PASSWORD` first or no mail goes out.
+- **Known, older:** `sendEmail` does not check the mail server's certificate (`rejectUnauthorized: false`).
+- **Tests:** sheet FB12460 (`scripts/fb12460/`).

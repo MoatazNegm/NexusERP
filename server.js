@@ -2601,7 +2601,8 @@ const relaySaveCheck = (req, oldItem, body) => {
     if (!body || typeof body !== 'object' || body.emailConfig === undefined) return { body };
     const inc = body.emailConfig;
     if (!inc || typeof inc !== 'object' || Array.isArray(inc)) return { status: 400, error: 'emailConfig must be an object.' };
-    const oldEff = relayObj(resolveSettings({ settings: oldItem ? [oldItem] : [] }).emailConfig);
+    const { settings: old, fromEnv } = settingsInForce({ settings: oldItem ? [oldItem] : [] });
+    const oldEff = relayObj(old.emailConfig);
     const txt = (k) => inc[k] !== undefined ? String(inc[k] === null ? '' : inc[k]).trim() : String(oldEff[k] || '').trim();
     const next = {
         smtpServer: txt('smtpServer'),
@@ -2614,9 +2615,10 @@ const relaySaveCheck = (req, oldItem, body) => {
     const sent = typeof inc.password === 'string' ? inc.password : '';
     const typed = sent !== '' && !isCipherText(sent) && !isMaskedSecret(sent);
     const remove = inc.passwordAction === 'remove';
-    const oldPlain = relayPlain(oldEff);
+    const oldPlain = fromEnv ? oldEff.password : relayPlain(oldEff);
     const destChanged = relayDest(next) !== relayDest(oldEff);
-    const pw = remove ? '' : (typed ? sent : oldPlain);
+    // The password of the variable is never copied into the record.
+    const pw = remove ? '' : (typed ? sent : (fromEnv ? '' : oldPlain));
     const oldNorm = { smtpServer: String(oldEff.smtpServer || '').trim(), smtpPort: Number(oldEff.smtpPort) || 0, username: String(oldEff.username || '').trim(), senderName: String(oldEff.senderName || '').trim(), senderEmail: String(oldEff.senderEmail || '').trim(), useSsl: oldEff.useSsl === true || oldEff.useSsl === 'true' };
     const changed = remove ? !!oldPlain : (typed && sent !== oldPlain) || RELAY_FIELDS.some(k => String(next[k]) !== String(oldNorm[k]));
     if (!isAdminUser(req)) {
@@ -2742,10 +2744,45 @@ const DEFAULT_DROPBOX_CONFIG = {
     connectedAt: ''
 };
 
-const resolveSettings = (db, isSandboxReq = false) => {
-    const rawDbSettings = (db.settings && Array.isArray(db.settings) && db.settings.length > 0)
-        ? db.settings[0]
-        : (db.settings || {});
+// The default mail settings. They hold no password (t205): it is stored in the settings, or comes from SMTP_PASSWORD.
+const DEFAULT_MAIL = Object.freeze({
+    smtpServer: 'mail.quickstor.net',
+    smtpPort: 465,
+    username: 'erpalerts@quickstor.net',
+    password: '',
+    senderName: 'Nexus System Alert',
+    senderEmail: 'erpalerts@quickstor.net',
+    useSsl: true
+});
+const isBlank = (v) => !String(v || '').trim();
+const NO_MAIL_PASSWORD_TEXT = 'no mail password is set: type it in the mail settings, or set SMTP_PASSWORD (default mail server only).';
+// The variable belongs to the default destination only, and never replaces a stored password.
+const withVariablePassword = (merged) => {
+    const ec = merged.emailConfig;
+    if (isBlank(relayObj(ec).password) && relayDest(ec) === relayDest(DEFAULT_MAIL)) {
+        const fromVariable = String(process.env.SMTP_PASSWORD || '').trim();
+        if (fromVariable) return { settings: { ...merged, emailConfig: { ...ec, password: fromVariable } }, fromEnv: true };
+    }
+    return { settings: merged, fromEnv: false };
+};
+// The settings in force, and whether their mail password comes from SMTP_PASSWORD. To write settings into a record use
+// settingsWithoutVariable: the password of the variable is never stored.
+const settingsInForce = (db, isSandboxReq = false) => withVariablePassword(settingsWithoutVariable(db, isSandboxReq));
+const resolveSettings = (db, isSandboxReq = false) => settingsInForce(db, isSandboxReq).settings;
+// Said once at the start. A damaged record never stops the start; the error is not written out.
+const warnNoMailPassword = (readStored) => {
+    try {
+        const ec = relayObj(resolveSettings(readStored()).emailConfig);
+        if (!isBlank(ec.smtpServer) && !isBlank(ec.username) && isBlank(ec.password)) console.warn(`[Email] ${NO_MAIL_PASSWORD_TEXT}`);
+    } catch { /* see above */ }
+};
+
+// The stored record over the defaults, as it may be written into a record.
+const settingsWithoutVariable = (db, isSandboxReq = false) => {
+    const stored = db ? db.settings : undefined;
+    const rawDbSettings = (stored && Array.isArray(stored) && stored.length > 0)
+        ? stored[0]
+        : (stored || {});
     const dbSettings = decryptSettings(rawDbSettings);
 
     const rawDropbox = dbSettings.dropboxConfig || {};
@@ -2784,15 +2821,7 @@ const resolveSettings = (db, isSandboxReq = false) => {
         localStorageConfig: {
             ...DEFAULT_LOCAL_STORAGE_CONFIG
         },
-        emailConfig: {
-            smtpServer: 'mail.quickstor.net',
-            smtpPort: 465,
-            username: 'erpalerts@quickstor.net',
-            password: 'YousefNadody123!',
-            senderName: 'Nexus System Alert',
-            senderEmail: 'erpalerts@quickstor.net',
-            useSsl: true
-        },
+        emailConfig: { ...DEFAULT_MAIL },
         availableRoles: ['admin', 'management', 'order_management', 'factory', 'procurement', 'finance', 'crm', 'inventory', 'Gov.EInvoice', 'planning', 'suppliers', 'shipment'],
         roleMappings: {
             dashboard: ['management'],
@@ -6637,8 +6666,10 @@ const sendEmail = async (to, subject, body, config, req = null) => {
         return { success: true };
     } catch (err) {
         const safe = safeMailError(err, mailSentWith(config)); // R37 G1: never the mail server's or the library's own text (it may repeat the login data in any form)
-        console.error('[Email]', safe.text);
-        return { success: false, error: safe.text, code: safe.code, smtpCode: safe.smtpCode };
+        const noLogin = isBlank(config.password) && (safe.code === 'EAUTH' || safe.code === 'ENOAUTH');
+        const error = noLogin ? `${safe.text} Also, ${NO_MAIL_PASSWORD_TEXT}` : safe.text;
+        console.error('[Email]', error);
+        return { success: false, error, code: safe.code, smtpCode: safe.smtpCode };
     }
 };
 
@@ -18877,7 +18908,7 @@ app.post('/api/v1/restore', requireAdminFor(RESTORE_ADMIN_ERROR), async (req, re
         const existingDb = readDb(getDbPath(req));
         const existingSettings = resolveSettings(existingDb);
         if (!cleanDb.settings || !Array.isArray(cleanDb.settings) || cleanDb.settings.length === 0) {
-            cleanDb.settings = [existingDb.settings?.[0] || resolveSettings(existingDb)];
+            cleanDb.settings = [existingDb.settings?.[0] || settingsWithoutVariable(existingDb)];
         } else {
             const restoredSettings = cleanDb.settings[0];
             keepStoredRelayPassword(restoredSettings, (existingDb.settings || [])[0]); // R37
@@ -19087,7 +19118,7 @@ app.post('/api/v1/full-restore', requireAdminFor(RESTORE_ADMIN_ERROR), restoreDi
             const existingDb = readDb(DB_PATH);
             const existingSettings = resolveSettings(existingDb);
             if (!db.settings || !Array.isArray(db.settings) || db.settings.length === 0) {
-                db.settings = [existingDb.settings?.[0] || resolveSettings(existingDb)];
+                db.settings = [existingDb.settings?.[0] || settingsWithoutVariable(existingDb)];
             } else {
                 const restoredSettings = db.settings[0];
                 keepStoredRelayPassword(restoredSettings, (existingDb.settings || [])[0]); // R37
@@ -21567,6 +21598,8 @@ setInterval(() => {
     console.log(`[Persistence] strict=${ph.strict.on ? 'on' : 'off'} (by ${ph.strict.by}) remoteLoaded=${ph.strict.remoteLoaded} dropbox: enabled=${ph.dropbox.enabled} configured=${ph.dropbox.configured}`);
     console.log(`[Persistence] v${ph.appVersion} schema ${ph.dbSchemaVersion}/${ph.currentSchemaVersion} source=${ph.dataSource} turso=${ph.turso.enabled ? 'on' : 'off'} (by ${ph.turso.enabledBy}) readOnly=${ph.readOnly}${ph.readOnly ? ` (${ph.readOnlyReason})` : ''} records: orders=${ph.counts?.orders ?? 0} users=${ph.counts?.users ?? 0} customers=${ph.counts?.customers ?? 0} suppliers=${ph.counts?.suppliers ?? 0} supplierPayments=${ph.counts?.supplierPayments ?? 0} total=${ph.counts?.total ?? 0}`);
     
+    warnNoMailPassword(() => readDb(DB_PATH));
+
     // 4. Start Express server
     app.listen(PORT, '0.0.0.0', () => {
         console.log(`[Backend] Running exclusively on http://localhost:${PORT}`);

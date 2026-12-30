@@ -145,7 +145,7 @@ const resolveSettings = (db) => {
             smtpServer: 'mail.quickstor.net',
             smtpPort: 465,
             username: 'erpalerts@quickstor.net',
-            password: 'YousefNadody123!',
+            password: '',
             senderName: 'Nexus System Alert',
             senderEmail: 'erpalerts@quickstor.net',
             useSsl: true
