@@ -10090,6 +10090,7 @@ const ordersFreedByMerge = (db, primary, secondaryIds) => {
 
 app.post('/api/v1/customers/merge', (req, res) => {
     try {
+        if (req.body === undefined && takeNoBody(req)) return res.status(400).json(NO_BODY);
         const { primaryId, secondaryIds } = req.body;
         console.log(`[Merge] Attempting to merge clusters into ${primaryId}. Secondaries:`, secondaryIds);
 
@@ -10702,6 +10703,7 @@ app.post('/api/v1/customers/:id/advance-payment', (req, res) => {
         const db = getDb(req);
         const user = req.headers['x-user'] || 'System';
         const { id } = req.params;
+        if (req.body === undefined && takeNoBody(req)) return res.status(400).json(NO_BODY);
         const { amount, memo, date, projectName, orderId: targetOrderId } = req.body;
         const numAmt = moneyAmountIn(amount); // v1.0001341 (ERP-PAY-ABC): was parseFloat ("12abc" read 12, "1,000" read 1)
         if (!numAmt || isNaN(numAmt) || numAmt <= 0) {
@@ -11311,6 +11313,7 @@ app.post('/api/v1/orders/:id/hold', (req, res) => {
     const order = (db.orders || []).find(o => o.id === req.params.id);
     if (!order) return res.status(404).json({ error: "Order not found" });
 
+    if (req.body === undefined && takeNoBody(req)) return res.status(400).json(NO_BODY);
     const isHold = req.body.isHold !== undefined ? Boolean(req.body.isHold) : !order.isHold;
     const holdReason = req.body.holdReason || (isHold ? 'Manual hold applied via API' : 'Hold released via API');
 
@@ -11335,6 +11338,7 @@ app.post('/api/v1/customers/:id/hold', (req, res) => {
     const customer = (db.customers || []).find(c => c.id === req.params.id);
     if (!customer) return res.status(404).json({ error: "Customer not found" });
 
+    if (req.body === undefined && takeNoBody(req)) return res.status(400).json(NO_BODY);
     const isHold = req.body.isHold !== undefined ? Boolean(req.body.isHold) : !customer.isHold;
     const holdReason = req.body.holdReason || (isHold ? 'Credit hold applied' : 'Hold released');
 
@@ -11363,6 +11367,7 @@ app.post('/api/v1/suppliers/:id/parts', (req, res) => {
         return res.status(400).json({ error: "Cannot add parts to Deleted Suppliers vault" });
     }
 
+    if (req.body === undefined && takeNoBody(req)) return res.status(400).json(NO_BODY);
     supplier.priceList = supplier.priceList || [];
     // CX02: a part number exists once per supplier.
     const pnNew = String(req.body.partNumber || '').trim().toLowerCase();
@@ -11468,6 +11473,7 @@ app.post('/api/v1/suppliers/:id/blacklist', (req, res) => {
     const supplier = (db.suppliers || []).find(s => s.id === req.params.id);
     if (!supplier) return res.status(404).json({ error: "Supplier not found" });
 
+    if (req.body === undefined && takeNoBody(req)) return res.status(400).json(NO_BODY);
     const isBlacklisted = req.body.isBlacklisted !== undefined ? Boolean(req.body.isBlacklisted) : !supplier.isBlacklisted;
     const blacklistReason = req.body.blacklistReason || (isBlacklisted ? 'Blacklisted via API' : 'Blacklist cleared via API');
 
@@ -11490,6 +11496,7 @@ app.post('/api/v1/inventory/adjust', (req, res) => {
     const db = getDb(req);
     { const iw = inventoryWriteRefusal(req, db); if (iw) return res.status(403).json(iw); } // ERP-INV-WRITE-NOROLEGATE
     const user = req.headers['x-user'] || 'System';
+    if (req.body === undefined && takeNoBody(req)) return res.status(400).json(NO_BODY);
     const { id, sku, delta, reason, supplierId } = req.body;
     const numDelta = Number(delta);
     if (!Number.isFinite(numDelta) || numDelta === 0) {
@@ -13913,6 +13920,7 @@ app.post('/api/v1/sandbox/:owner/members', (req, res) => {
   const guard = assertCanManageSandbox(req, targetOwner);
   if (guard.error) return res.status(guard.status).json({ error: guard.error });
 
+  if (req.body === undefined && takeNoBody(req)) return res.status(400).json(NO_BODY);
   const inviteeUsername = String(req.body.username || '').trim();
   if (!inviteeUsername) return res.status(400).json({ error: 'username is required.' });
 
@@ -13981,6 +13989,7 @@ app.patch('/api/v1/sandbox/:owner/members/:username', (req, res) => {
   const memberEntry = (sandboxDb.users || []).find(u => sanitizeUsername(u.username) === memberUsername);
   if (!memberEntry) return res.status(404).json({ error: `User "${memberUsername}" is not a member of sandbox "${targetOwner}".` });
 
+  if (req.body === undefined && takeNoBody(req)) return res.status(400).json(NO_BODY);
   if (req.body.sandboxAccess !== undefined) {
     memberEntry.sandboxAccess = !!req.body.sandboxAccess;
   }
@@ -14138,6 +14147,7 @@ const stillUnderReview = (o) => actionRefusal({ roles: [] }, 'send-rfp-batch', {
     && !(o.status === OrderStatus.NEGATIVE_MARGIN && leftReviewBeforeBlock(o));
 
 app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
+    const noBody = req.body === undefined && takeNoBody(req);
     const { action, payload } = req.body;
     if (action === 'record-payment' && payload && payload.fromWallet) {
         const gateP = customerMoneyGate(req, 'paying from the customer wallet', PAYMENT_MONEY_ROLES);
@@ -14147,6 +14157,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
     const index = db.orders.findIndex(it => it.id === req.params.id);
     if (index === -1) return res.status(404).json({ error: "Order not found" });
 
+    if (noBody) return res.status(400).json(NO_BODY);
     const user = req.headers['x-user'] || 'System';
     let order = db.orders[index];
     const accStBefore = accStJournalSnapshot(db, order && order.customerName); // R35 round 2 (G3)
@@ -18633,6 +18644,7 @@ app.get('/api/v1/full-backup', (req, res) => {
 });
 
 app.post('/api/v1/restore', requireAdminFor(RESTORE_ADMIN_ERROR), async (req, res) => {
+    if (req.body === undefined && takeNoBody(req)) return res.status(400).json(NO_BODY);
     const data = req.body;
     const required = ['customers', 'orders', 'inventory', 'suppliers', 'procurement', 'userGroups', 'users', 'settings', 'modules'];
     const missing = required.filter(col => !data[col]);
@@ -19254,6 +19266,7 @@ app.get('/api/v1/admin/sandboxes', (req, res) => {
 // Admin-only: Switch active sandbox to another user's sandbox
 app.post('/api/v1/admin/switch-sandbox', (req, res) => {
   const username = req.headers['x-user'];
+  if (req.body === undefined && takeNoBody(req)) return res.status(400).json(NO_BODY);
   const { targetOwner } = req.body;
   if (!username || !targetOwner) return res.status(400).json({ error: "Missing username or targetOwner" });
 
@@ -19478,6 +19491,7 @@ app.get('/api/v1/api-keys', (req, res) => {
 app.post('/api/v1/api-keys', (req, res) => {
     if (!isAdminUser(req)) return res.status(403).json({ error: 'Admin privileges are required to manage API keys.' });
     const liveDb = readDb(DB_PATH);
+    if (req.body === undefined && takeNoBody(req)) return res.status(400).json(NO_BODY);
     const name = String(req.body.name || '').trim();
     if (!name) return res.status(400).json({ error: 'Key name is required.' });
 
@@ -19523,6 +19537,7 @@ app.put('/api/v1/api-keys/:id', (req, res) => {
     const idx = list.findIndex(k => k.id === req.params.id);
     if (idx === -1) return res.status(404).json({ error: 'API key not found.' });
 
+    if (req.body === undefined && takeNoBody(req)) return res.status(400).json(NO_BODY);
     const updates = {};
     if (typeof req.body.name === 'string' && req.body.name.trim()) updates.name = req.body.name.trim();
     if (typeof req.body.enabled === 'boolean') updates.enabled = req.body.enabled;
@@ -20064,6 +20079,7 @@ app.post('/api/v1/integrations/dropbox/test', requireAdminFor(STORAGE_ADMIN_ERRO
         const settings = resolveSettings(db);
         const currentCfg = getDropboxConfig(settings);
         // v1.0001238 (P8): a client ENC: value is never used or stored as a secret.
+        if (req.body === undefined && takeNoBody(req)) return res.status(400).json(NO_BODY);
         if (isCipherText(req.body.appSecret) || isCipherText(req.body.refreshToken)) {
             return res.status(400).json({ error: 'Paste the plain Dropbox secret or token, not an encrypted (ENC:) value.' });
         }
@@ -20114,6 +20130,7 @@ app.post('/api/v1/integrations/dropbox/auth-url', requireAdminFor(STORAGE_ADMIN_
         const db = getDb(req);
         const settings = resolveSettings(db);
         const cfg = getDropboxConfig(settings);
+        if (req.body === undefined && takeNoBody(req)) return res.status(400).json(NO_BODY);
         const appKey = dropboxEnvValues().appKey || (req.body.appKey && req.body.appKey.trim()) || cfg.appKey; // DROPBOX-ENV-FIRST
         if (!appKey) {
             return res.status(400).json({ error: 'Dropbox App Key must be configured first.' });
@@ -20140,6 +20157,7 @@ app.post('/api/v1/integrations/dropbox/auth-url', requireAdminFor(STORAGE_ADMIN_
 
 app.post('/api/v1/integrations/dropbox/exchange-token', requireAdminFor(STORAGE_ADMIN_ERROR), async (req, res) => {
     try {
+        if (req.body === undefined && takeNoBody(req)) return res.status(400).json(NO_BODY);
         const { code, redirectUri } = req.body;
         if (!code) {
             return res.status(400).json({ error: 'Authorization code is required.' });
@@ -20608,6 +20626,7 @@ app.post('/api/v1/supplierPayments', (req, res) => {
         { const r = req.roles || []; const nr = noRoleRefusal(req, r); if (nr) return res.status(403).json({ error: nr }); if (r.length && !r.some(x => ['admin','management','finance'].includes(x))) return res.status(403).json({ error: 'refused: wrong role: payments are finance' }); } // ERP-LIVE-ROLES-EMPTY: roles filled for live sessions; no role = refused
         const db = getDb(req);
         const user = req.headers['x-user'] || 'System';
+        if (req.body === undefined && takeNoBody(req)) return res.status(400).json(NO_BODY);
         const { supplierId, memo, date, receiptFile, orderId, poNumber } = req.body;
         // v1.0001341 (ERP-PAY-ABC, stored data): the amount is read once (moneyAmountIn): "abc" passed the old test and stored amount null
         const amount = moneyAmountIn(req.body.amount);
