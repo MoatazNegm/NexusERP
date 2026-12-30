@@ -11637,7 +11637,7 @@ app.post('/api/v1/suppliers/:id/parts', (req, res) => {
     };
     supplier.priceList.push(part);
     supplier.logs = supplier.logs || [];
-    supplier.logs.push(createAuditLog(`Part added to price list: ${part.partNumber || part.description}`, undefined, user));
+    supplier.logs.push(createAuditLog(`Part added to price list: ${priceListPartName(part)}`, undefined, user));
 
     const idx = db.suppliers.findIndex(s => s.id === supplier.id);
     db.suppliers[idx] = supplier;
@@ -11661,7 +11661,7 @@ app.put('/api/v1/suppliers/:id/parts/:partId', (req, res) => {
 
     supplier.priceList[pIdx] = { ...supplier.priceList[pIdx], ...req.body };
     supplier.logs = supplier.logs || [];
-    supplier.logs.push(createAuditLog(`Part updated in price list: ${supplier.priceList[pIdx].partNumber}`, undefined, user));
+    supplier.logs.push(createAuditLog(`Part updated in price list: ${priceListPartName(supplier.priceList[pIdx])}`, undefined, user));
 
     const idx = db.suppliers.findIndex(s => s.id === supplier.id);
     db.suppliers[idx] = supplier;
@@ -11685,7 +11685,7 @@ app.delete('/api/v1/suppliers/:id/parts/:partId', (req, res) => {
 
     const [removedPart] = supplier.priceList.splice(pIdx, 1);
     supplier.logs = supplier.logs || [];
-    supplier.logs.push(createAuditLog(`Part removed from price list: ${removedPart.partNumber}`, undefined, user));
+    supplier.logs.push(createAuditLog(`Part removed from price list: ${priceListPartName(removedPart)}`, undefined, user));
 
     // Archive to Deleted Suppliers vault
     let vault = (db.suppliers || []).find(s => s.isDeletedSupplier || s.name.trim().toLowerCase() === 'deleted suppliers');
