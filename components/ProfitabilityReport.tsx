@@ -4,7 +4,7 @@ import { CustomerOrder, AppConfig, OrderStatus, Customer, Supplier, LedgerEntry,
 import { getItemEffectiveQty, getOrderCurrency, getOrderConversionRate, plainText } from '../utils';
 import { isMarginBreach } from '../shared/margin';
 import { marginBlanket } from '../shared/contractLink'; // t193
-import { orderFxRate, isBlanketRootOrder, blanketRootOf, isInternalStockOrder, isRealizedSale } from '../shared/orderMoney';
+import { orderFxRate, isBlanketRootOrder, blanketRootOf, isInternalStockOrder, soldOf, soldInBooks } from '../shared/orderMoney';
 import { countsAsReportCost, isUnboughtComponent } from '../shared/reportCost';
 // v1.0001334 round 3 (M3, money, ruling R31 2026-10-22: order cost is everything dedicated to the order): a supplier PO part whose unused
 // units production released to free stock (register-manufacturing with confirmRelease) keeps its whole PO lot as order cost: quantity +
@@ -92,10 +92,11 @@ export const ProfitabilityReport: React.FC<ProfitabilityReportProps> = ({ orders
   // Finance > Ledger 'Company Realized Profit', the Net VAT and /api/v1/reports/orders (shared/orderMoney.js isRealizedSale:
   // INVOICED, HUB_RELEASED, DELIVERED, WAITING_GOVE, FULFILLED, an invoice number set, or a call-off of a closed blanket contract).
   // Before, INVOICED and HUB_RELEASED orders were listed as open pipeline here.
-  const auditOpenOrders = useMemo(() => orders.filter(o => o.status !== OrderStatus.REJECTED && !isRealizedSale(o, orders as any[])), [orders]);
-  const auditFulfilledOrders = useMemo(() => orders.filter(o => o.status !== OrderStatus.REJECTED && isRealizedSale(o, orders as any[])), [orders]);
+  // t224: a PO invoiced in part is in both lists: the invoiced parts are realized, the rest is open.
+  const auditOpenOrders = useMemo(() => orders.filter(o => o.status !== OrderStatus.REJECTED && soldOf(o, orders as any[]).state !== 'all'), [orders]);
+  const auditFulfilledOrders = useMemo(() => orders.filter(o => o.status !== OrderStatus.REJECTED && soldOf(o, orders as any[]).state !== 'none'), [orders]);
 
-  const processAuditData = (orderList: CustomerOrder[]) => {
+  const processAuditData = (orderList: CustomerOrder[], half: 'open' | 'realized') => {
     return orderList.map(order => {
       let revenue = 0;
       let cost = 0;
@@ -105,8 +106,10 @@ export const ProfitabilityReport: React.FC<ProfitabilityReportProps> = ({ orders
       // margin alert keeps the planned cost of every part (plannedCost), as before.
       let plannedCost = 0;
       const counts = ownLinesCount(order);
-      order.items.forEach(item => {
+      const lineCosts: number[] = []; // t224
+      order.items.forEach((item, itAt) => {
         if (!counts) return;
+        const costBefore = cost;
         revenue += (getItemEffectiveQty(item) * item.pricePerUnit);
         item.components?.forEach(comp => {
           const componentTotal = comp.quantity * (comp.unitCost || 0);
@@ -114,6 +117,7 @@ export const ProfitabilityReport: React.FC<ProfitabilityReportProps> = ({ orders
           if (countsAsReportCost(comp)) cost += ((Number(comp.quantity) || 0) + poReleasedQty(comp, orders, order)) * (comp.unitCost || 0); // v1.0001334 round 3 (M3): + released PO units
           if ((comp.unitCost === 0 && comp.source === 'PROCUREMENT') || isUnboughtComponent(comp)) hasPendingCosts = true;
         });
+        lineCosts[itAt] = cost - costBefore;
       });
       // R34 round 7 (O-c): the 1% withholding the customer keeps is no revenue cut (ruling 2026-10-21 22:08: revenue = NET line
       // values; the withholding is a Tax-tab item), the same as Finance > Ledger, the billing list and /reports/orders.
@@ -123,8 +127,16 @@ export const ProfitabilityReport: React.FC<ProfitabilityReportProps> = ({ orders
       // margin is L.E. revenue - L.E. cost, the same figure as the Ledger tab and the billing list. `revenueOrderCurrency` keeps
       // the order-currency revenue for display.
       const rate = orderFxRate(order);
-      const revenueOrderCurrency = revenue;
+      let revenueOrderCurrency = revenue;
       revenue = revenue * rate;
+      const plannedRevenue = revenue; // the minimum margin looks at the whole PO
+      const sold = soldOf(order, orders as any[]);
+      if (counts && sold.state === 'part') {
+        const b = soldInBooks(order, sold, lineCosts);
+        revenueOrderCurrency = half === 'realized' ? sold.net : sold.rest.net;
+        revenue = half === 'realized' ? b.revenue : plannedRevenue - b.revenue;
+        cost = half === 'realized' ? b.cost : b.inProgress;
+      }
       const costInOrderCurrency = cost; // L.E. (name kept for the callers)
       const marginAmt = revenue - costInOrderCurrency;
       const marginPctOnSales = revenue > 0 ? (marginAmt / revenue) * 100 : 0;
@@ -132,14 +144,14 @@ export const ProfitabilityReport: React.FC<ProfitabilityReportProps> = ({ orders
       const isOrderBlanket = marginBlanket(order, { contracts, orders });
       // R34 round 8 (validator 7, observation): the customer's own minimum margin when set, else the company minimum (the server gate).
       const custMinA = customers.find(c => c.name === order.customerName)?.minimumMarginPct;
-      const plannedMarkupPct = plannedCost > 0 ? ((revenue - plannedCost) / plannedCost) * 100 : (revenue > 0 ? 100 : 0);
+      const plannedMarkupPct = plannedCost > 0 ? ((plannedRevenue - plannedCost) / plannedCost) * 100 : (plannedRevenue > 0 ? 100 : 0);
       const isBelowThreshold = !isOrderBlanket && isMarginBreach(plannedCost, plannedMarkupPct, (custMinA !== undefined && custMinA !== null) ? Number(custMinA) : config.settings.minimumMarginPct);
       return { id: order.id, internalOrderNumber: order.internalOrderNumber, customerName: order.customerName, status: order.status, revenue, revenueOrderCurrency, cost, costInOrderCurrency, conversionRate: rate, currency: getOrderCurrency(order), marginAmt, marginPctOnSales, markupPct, hasPendingCosts, isBelowThreshold, _originalOrder: order };
     });
   };
 
-  const activeAuditData = useMemo(() => processAuditData(auditOpenOrders), [auditOpenOrders, config.settings.minimumMarginPct, coveredBlanketRootIds, customers, contracts]);
-  const fulfilledAuditData = useMemo(() => processAuditData(auditFulfilledOrders), [auditFulfilledOrders, config.settings.minimumMarginPct, coveredBlanketRootIds, customers, contracts]);
+  const activeAuditData = useMemo(() => processAuditData(auditOpenOrders, 'open'), [auditOpenOrders, config.settings.minimumMarginPct, coveredBlanketRootIds, customers, contracts]);
+  const fulfilledAuditData = useMemo(() => processAuditData(auditFulfilledOrders, 'realized'), [auditFulfilledOrders, config.settings.minimumMarginPct, coveredBlanketRootIds, customers, contracts]);
 
   // Multi-currency amendment: totals split by currency. Margin totals are the
   // sum of the order-native margins (no cross-currency conversion).

@@ -258,8 +258,10 @@ Every state transition and operational mutation uses this endpoint:
 
 | Method | Endpoint | Description |
 |---|---|---|
-| \`POST\` | \`/api/v1/orders/:id/dispatch-action\` (\`action: 'issue-invoice'\`) | Issue formal customer invoice (\`{ invoiceNumber, invoiceDate, taxRate, notes }\`). |
-| \`POST\` | \`/api/v1/orders/:id/dispatch-action\` (\`action: 'cancel-invoice'\`) | Void customer invoice. |
+| \`POST\` | \`/api/v1/orders/:id/dispatch-action\` (\`action: 'issue-invoice'\`) | Issue an invoice for some units of the PO lines (\`{ lines: [{ lineId, qty }], amount, netDays or dueDate, seen, requestId, tz }\`, all optional: without \`lines\` everything still open, due in 30 days). Net, VAT and the 1% come from these units; \`amount\` is only compared (409 when different). Never more of a line than ordered. |
+| \`GET\` | \`/api/v1/orders/:id/invoices\` | Invoices of the order: PO value, invoiced, not invoiced yet, each line with ordered / invoiced / open units, each invoice with its parts, taxes and due date; \`seen\` goes back with issue-invoice. |
+| \`GET\` | \`/api/v1/orders/:id/payment-schedule\` | What is due when for one order; \`/api/v1/finance/payment-schedule?customer=NAME\` for all orders of a customer (finance, management, admin). |
+| \`POST\` | \`/api/v1/orders/:id/dispatch-action\` (\`action: 'void-invoice'\`) | Void an invoice before the goods leave (\`{ invoiceId, reason }\`); after that \`correct-invoice\` (\`{ invoiceId, reason, lines, netDays or dueDate }\`). A voided or corrected invoice is kept whole. |
 | \`POST\` | \`/api/v1/orders/:id/dispatch-action\` (\`action: 'record-payment'\`) | Record customer payment (\`{ amount, paymentMethod, referenceNumber, receiptNumber, bankAccount }\`). |
 | \`POST\` | \`/api/v1/orders/:id/dispatch-action\` (\`action: 'cancel-payment'\`) | Cancel previously recorded payment transaction (\`{ paymentId, reason }\`). |
 | \`POST\` | \`/api/v1/customers/:id/advance-payment\` | Record advance customer deposit into general project wallet (\`{ amount, referenceNumber, notes }\`). |

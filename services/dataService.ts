@@ -957,9 +957,19 @@ class DataService {
     return this.dispatchAction(orderId, 'receive-hub-partial', { receipts });
   }
 
-  async issueInvoice(id: string) {
-    return this.dispatchAction(id, 'issue-invoice');
+  // t224: one of several invoices of a PO; without `ask` the whole rest, due in 30 days
+  async issueInvoice(id: string, ask: { lines?: { lineId: string; qty: number }[]; amount?: number; netDays?: number; dueDate?: string; seen?: string; requestId?: string } = {}) {
+    return this.dispatchAction(id, 'issue-invoice', { ...ask, tz: new Date().getTimezoneOffset() });
   }
+  private async readT224(path: string, qs: Record<string, string> = {}): Promise<any> {
+    const q = new URLSearchParams({ ...qs, tz: String(new Date().getTimezoneOffset()) });
+    const res = await fetch(`${BACKEND_URL}/api/v1/${path}?${q.toString()}`, { headers: this.getAuthHeaders() });
+    if (!res.ok) { const err = await res.json().catch(() => ({})); throw Object.assign(new Error(err.error || res.statusText), err.errorAr ? { errorAr: err.errorAr } : {}); }
+    return res.json();
+  }
+  async getOrderInvoices(id: string) { return this.readT224(`orders/${encodeURIComponent(id)}/invoices`); }
+  async getOrderPaymentSchedule(id: string) { return this.readT224(`orders/${encodeURIComponent(id)}/payment-schedule`); }
+  async getCustomerPaymentSchedule(customer: string) { return this.readT224('finance/payment-schedule', { customer }); }
 
   async releaseForDelivery(id: string) {
     return this.dispatchAction(id, 'release-delivery');
@@ -1269,13 +1279,13 @@ class DataService {
     return this.dispatchAction(id, 'release-margin', { reason });
   }
 
-  async cancelInvoice(id: string, reason: string) {
-    return this.dispatchAction(id, 'void-invoice', { reason });
+  async cancelInvoice(id: string, reason: string, invoiceId?: string) {
+    return this.dispatchAction(id, 'void-invoice', { reason, ...(invoiceId ? { invoiceId } : {}), tz: new Date().getTimezoneOffset() });
   }
 
   // ERP-LATE-INVOICE-CORRECTION: credit note + corrected invoice for an invoice issued after the goods left the hub
-  async correctInvoice(id: string, reason: string) {
-    return this.dispatchAction(id, 'correct-invoice', { reason });
+  async correctInvoice(id: string, reason: string, ask: { invoiceId?: string; lines?: { lineId: string; qty: number }[]; amount?: number; netDays?: number; dueDate?: string } = {}) {
+    return this.dispatchAction(id, 'correct-invoice', { ...ask, reason, tz: new Date().getTimezoneOffset() });
   }
 
   // R36 round 2 (G5): the receipt and amount of the payment the Void window shows go with the index; the server refuses the void when
@@ -1315,6 +1325,7 @@ class DataService {
         if ((o.contractId || '').toLowerCase().includes(q)) return true;
         if ((o.blanketContractId || '').toLowerCase().includes(q)) return true;
         if ((o.invoiceNumber || '').toLowerCase().includes(q)) return true;
+        if ((o.invoices || []).some(i => i && String(i.number || '').toLowerCase().includes(q))) return true;
         if ((o.status || '').toLowerCase().includes(q)) return true;
         if ((o.status || '').toLowerCase().replace(/_/g, ' ').includes(q)) return true;
         if ((o.orderDate || '').toLowerCase().includes(q)) return true;

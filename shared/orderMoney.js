@@ -1,3 +1,7 @@
+import { orderFigures } from './invoiceParts.js';
+import { isServiceOnly } from './orderInvoices.js';
+import { soldPart, bookedFigures } from './realizedSale.js';
+import { statusForChecks } from './orderHoldRules.js';
 // Shared order money helpers (R34 round 5, validator 4 items 4, 6, 7). ONE implementation for the server (server.js), Cash / Bank
 // (shared/cashBank.js), AR / AP (shared/arap.js), stock value (shared/stockValue.js) and the Finance > Ledger tab.
 
@@ -133,14 +137,23 @@ export const callOffsOfBlanket = (root, orders = [], includeRejected = false) =>
         return Boolean(r && (r === root || r.id === root.id));
     });
 };
-const INVOICED_STATUSES = ['INVOICED', 'HUB_RELEASED', 'DELIVERED', 'WAITING_GOVE', 'FULFILLED'];
-// An order whose sale is realized for the ledger (output VAT, realized profit): invoiced (status or invoice number), or a call-off
-// of a closed blanket contract.
-export const isRealizedSale = (o, orders = []) => {
-    if (!o || o.status === 'REJECTED') return false;
-    if (INVOICED_STATUSES.includes(o.status) || Boolean(o.invoiceNumber)) return true;
-    const root = blanketRootOf(o, orders);
-    return Boolean(root && root.contractClosed);
+// t224: how much of an order's sale is realized for the ledger (output VAT, realized profit, 1% withholding kept). An invoice for some parts realizes these
+// parts; the whole order is realized when all of it is invoiced, once the goods have left, and for a call-off of a closed blanket contract. Orders without an
+// invoice list (invoiced before several invoices were possible) keep the old rule: invoiced = status or invoice number.
+// { state: 'none' | 'part' | 'all', net, vat, gross, wht (0 when the customer keeps nothing back), share: [0..1 per entry of order.items], rest }, order currency.
+export const soldOf = (o, orders = []) => {
+    const items = Array.isArray(o && o.items) ? o.items : [], root = o ? blanketRootOf(o, orders) : null;
+    const invoices = !o || isClosedBlanketRoot(o) || !Array.isArray(o.invoices) ? [] : o.invoices.filter(Boolean);
+    const lines = orderFigures(o).lines, share = items.map(() => 0);
+    const s = soldPart({ status: o && (invoices.length && o.status !== 'REJECTED' ? statusForChecks(o) : o.status), closed: Boolean(root && root.contractClosed), hasNumber: Boolean(o && o.invoiceNumber),
+        single: isInternalStockOrder(o) || isServiceOnly(o), lines, invoices });
+    lines.forEach((l, i) => { share[l.at] = s.share[i]; });
+    const kept = Boolean(o && o.appliesWithholdingTax && !o.blanketOrder);
+    return { ...s, wht: kept ? s.wht : 0, share, rest: { ...s.rest, wht: kept ? s.rest.wht : 0 } };
 };
+// The books of an order that is realized in part, in L.E. (lineCosts: the cost of each entry of order.items).
+export const soldInBooks = (o, sold, lineCosts, paid = 0, receivable = 0) => bookedFigures({ sold, rate: orderFxRate(o), lineCosts, paid, receivable });
+// An order whose sale is realized as a whole.
+export const isRealizedSale = (o, orders = []) => Boolean(o) && soldOf(o, orders).state === 'all';
 // Do the order's own lines count as a sale (revenue / output VAT)? Not for a closed blanket contract.
 export const ownLinesAreSales = (o) => !isClosedBlanketRoot(o);

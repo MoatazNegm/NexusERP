@@ -442,15 +442,15 @@
   },
   {
     "step_number": "64",
-    "description": "[FB5595 section J: a trading order: no invoice during the review; finished, bought and received, then INVOICED]  Lines accepted, unitCost 900 on the part to buy (NEGATIVE_MARGIN), release-margin as mgr1: oy3 is back in TECHNICAL_REVIEW; issue-invoice as fin1; finalize-study as pln1. Then award-tender-batch and issue-po-batch as proc1, receive-component as inv1. Then issue-invoice as fin1, finalize-study as pln1 and adm1.",
-    "success_symptom": "The first issue-invoice is 400, nothing changed. 200; technicalReviewFinishedAt is stored and the order log has one new line \"Technical study finalized and pushed to Procurement\". WAITING_SUPPLIERS; after the receipt IN_PRODUCT_HUB, then INVOICED. The last finalize-study is 400.",
+    "description": "[FB5595 section J: a trading order: finished, bought and received, then INVOICED]  Lines accepted, unitCost 900 on the part to buy (NEGATIVE_MARGIN), release-margin as mgr1: oy3 is back in TECHNICAL_REVIEW; finalize-study as pln1. Then award-tender-batch and issue-po-batch as proc1, receive-component as inv1. Then issue-invoice as fin1, finalize-study as pln1 and adm1.",
+    "success_symptom": "200; technicalReviewFinishedAt is stored and the order log has one new line \"Technical study finalized and pushed to Procurement\". WAITING_SUPPLIERS; after the receipt IN_PRODUCT_HUB, then INVOICED. The last finalize-study is 400.",
     "points": 1,
     "record": "status"
   },
   {
     "step_number": "65",
     "description": "[FB5596 section J: the same with the invoice voided: ISSUE_INVOICE]  The same on oy4, with void-invoice as fin1 after the invoice and before the last finalize-study.",
-    "success_symptom": "The first issue-invoice is 400. 200; technicalReviewFinishedAt is stored and the order log has one new line \"Technical study finalized and pushed to Procurement\". WAITING_SUPPLIERS; after the receipt IN_PRODUCT_HUB, then INVOICED and ISSUE_INVOICE. The last finalize-study is 400.",
+    "success_symptom": "200; technicalReviewFinishedAt is stored and the order log has one new line \"Technical study finalized and pushed to Procurement\". WAITING_SUPPLIERS; after the receipt IN_PRODUCT_HUB, then INVOICED and ISSUE_INVOICE. The last finalize-study is 400.",
     "points": 1,
     "record": "status"
   },

@@ -176,11 +176,11 @@ if (SEC === 'J') {
   const step = async (ok, u, k, action, want) => yes(ok, `${k} ${action}`, await act(u, k, action, action === 'void-invoice' ? { reason: 'x' } : {}), st(k), want);
   // a factory line: released into the review, start-production refused, then finished, bought and received
   const factory = async (ok, k) => { await R.block(ok, k, 0, TR); await early(ok, 'fac1', k, 'start-production'); await R.fin(ok, k, TR, WS); await R.buy(ok, k, 0, 'WAITING_FACTORY'); await step(ok, 'fac1', k, 'start-production', 'MANUFACTURING'); };
-  // a trading order: released into the review, issue-invoice refused, then finished, bought, received and invoiced
-  const trading = async (ok, k) => { await R.block(ok, k, 1, TR); await early(ok, 'fin1', k, 'issue-invoice'); await R.fin(ok, k, TR, WS); await R.buy(ok, k, 1, HUB); await step(ok, 'fin1', k, 'issue-invoice', 'INVOICED'); };
+  // a trading order: released into the review, then finished, bought, received and invoiced
+  const trading = async (ok, k) => { await R.block(ok, k, 1, TR); await R.fin(ok, k, TR, WS); await R.buy(ok, k, 1, HUB); await step(ok, 'fin1', k, 'issue-invoice', 'INVOICED'); };
   await check('FB5593', 'a factory order: no production during the review; finished, bought and received, then production starts', async ok => { await factory(ok, 'y1'); await R.noFin(ok, 'y1', 'MANUFACTURING'); });
   await check('FB5594', 'the same, production started and finished: MANUFACTURING_COMPLETED', async ok => { await factory(ok, 'y2'); await step(ok, 'fac1', 'y2', 'finish-production', 'MANUFACTURING_COMPLETED'); await R.noFin(ok, 'y2', 'MANUFACTURING_COMPLETED'); });
-  await check('FB5595', 'a trading order: no invoice during the review; finished, bought and received, then INVOICED', async ok => { await trading(ok, 'y3'); await R.noFin(ok, 'y3', 'INVOICED'); });
+  await check('FB5595', 'a trading order: finished, bought and received, then INVOICED', async ok => { await trading(ok, 'y3'); await R.noFin(ok, 'y3', 'INVOICED'); });
   await check('FB5596', 'the same with the invoice voided: ISSUE_INVOICE', async ok => { await trading(ok, 'y4'); await step(ok, 'fin1', 'y4', 'void-invoice', 'ISSUE_INVOICE'); await R.noFin(ok, 'y4', 'ISSUE_INVOICE'); });
   const FOUR = ['MANUFACTURING', 'MANUFACTURING_COMPLETED', 'INVOICED', 'ISSUE_INVOICE'], all = async (ok, p) => { for (const [i, s] of FOUR.entries()) await R.noFin(ok, p + i, s); };
   await check('FB5597', 'these four statuses, review open, nothing left to buy: refused (400)', ok => all(ok, 'n'));

@@ -6,6 +6,8 @@ import { poReleasedQty } from '../shared/allocHeld'; // v1.0001347 (ERP-1334-NON
 import { STATUS_CONFIG, getDynamicOrderStatusStyle } from '../constants';
 import { dataService } from '../services/dataService';
 import { jsPDF } from 'jspdf';
+import { PaymentScheduleButton } from './OrderInvoices'; // t224
+import { isInternalStockOrder } from '../shared/orderMoney';
 import { unreadableFigures, UnreadableNotice } from './UnreadableFigures';
 
 // Converts SVG data URL to PNG data URL for html2canvas compatibility
@@ -340,7 +342,8 @@ export const OrderDetailsModal: React.FC<OrderDetailsModalProps> = ({ order: ini
     pdf.save(`Order-${order.internalOrderNumber || order.id}.pdf`);
   };
 
-  const showInvoiceButton = [OrderStatus.INVOICED, OrderStatus.HUB_RELEASED, OrderStatus.DELIVERED].includes(order.status);
+  // t224: this template prints the whole PO, so not for a PO invoiced in parts (Finance > Orders > Invoices prints each part)
+  const showInvoiceButton = !(order.invoices?.length && (order.invoices.length > 1 || !order.invoiceNumber)) && [OrderStatus.INVOICED, OrderStatus.HUB_RELEASED, OrderStatus.DELIVERED].includes(order.status);
 
   return (
     <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-md z-50 flex items-center justify-center p-4">
@@ -509,6 +512,7 @@ export const OrderDetailsModal: React.FC<OrderDetailsModalProps> = ({ order: ini
             </div>
           </div>
           <div className="flex items-center gap-3">
+            {!isInternalStockOrder(order as any) && <PaymentScheduleButton orderId={order.id} name={`${order.internalOrderNumber || order.id} - ${order.customerName}`} testid="order-schedule" />}
             {isSuperUser && (
               <button 
                 onClick={() => setShowHardDeleteConfirm(!showHardDeleteConfirm)}

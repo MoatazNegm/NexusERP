@@ -4,6 +4,7 @@ import { CustomerOrder, OrderStatus, AppConfig, getItemEffectiveStatus } from '.
 import { getStatusLimitHours, getTechReviewStartTime, getOrderPoType, getPoTypeConfig, objList, orderView, plainText } from '../utils';
 import { STATUS_CONFIG, getDynamicOrderStatusStyle, getPartialStateMetrics } from '../constants';
 import { OrderDetailsModal } from './OrderDetailsModal';
+import { LanguageProvider } from '../contexts/LanguageContext';
 
 interface OrderReportProps {
   config: AppConfig;
@@ -332,11 +333,13 @@ export const OrderReport: React.FC<OrderReportProps> = ({ config, dashboardFilte
       </div>
 
       {selectedOrder && (
-        <OrderDetailsModal
-          order={selectedOrder}
-          onClose={() => setSelectedOrder(null)}
-          config={config}
-        />
+        <LanguageProvider pageId="dashboard">
+          <OrderDetailsModal
+            order={selectedOrder}
+            onClose={() => setSelectedOrder(null)}
+            config={config}
+          />
+        </LanguageProvider>
       )}
     </div>
   );
