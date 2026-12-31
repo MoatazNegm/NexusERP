@@ -1,0 +1,51 @@
+[
+  {
+    "step_number": "1",
+    "description": "[FB12800 section A] The stock part's PO is reverted or cancelled and the part is bought again (cheaper from the same supplier, from another supplier, at the same price, under the same PO number), with 0, 2 or 4 of the 4 taken units arrived. Raise the taken part from 4 to 6 by order save, line edit and Update Part. Private test copy only, made-up data.",
+    "success_symptom": "Refused (400) with a message in English and Arabic that says to add a new part for more units and to use Remove for fewer. Nothing changes: what each supplier is owed, the stock part and the warehouse stay the same.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "2",
+    "description": "[FB12801 section B] Neighbours: raise 4 to 6 after the PO was reverted and not bought again, and after the stock order was cancelled; raise 4 to 6 while the stock part is still on the same PO; after buying again, save the order with the same quantity, and lower the part to 3. Private test copy only, made-up data.",
+    "success_symptom": "The first two are refused (400), nothing changes. On the same PO the raise is accepted (200): the stock part falls to 14 and what is owed in all does not change. The same quantity is accepted (200), nothing changes. Lowering is refused (400), as before.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "3",
+    "description": "[FB12802 section C] The stock part is bought again (the four ways of section A) with 0, 2 or 4 of the 4 units arrived. Cancel the customer order. Private test copy only, made-up data.",
+    "success_symptom": "Accepted (200). The first purchase keeps only what arrived (456, 228 or 0 less), the new purchase owes the same as before the cancel, the stock part has 16 units, nothing is added to the warehouse. AP and supplier ledger agree.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "4",
+    "description": "[FB12803 section D] The same with the 456 paid before (cheaper from the same supplier, other supplier). Cancel the customer order. Private test copy only, made-up data.",
+    "success_symptom": "Accepted (200). As in section C, and the money for units that never arrived is free again (456, 228 or 0; same supplier and none arrived: 182.40 of it pays the new purchase, 273.60 is free). Paid money stays 456 in all.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "5",
+    "description": "[FB12804 section E] Unchanged cases: cancel the customer order while the stock part is on the same PO, after that PO was amended, and after the PO was reverted and not bought again, with 0, 2 or 4 arrived. Private test copy only, made-up data.",
+    "success_symptom": "Accepted (200). Units that never arrived go back to the stock part (20, 18 or 16). On the same or the amended PO what is owed does not change; on the reverted one only what arrived stays owed.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "6",
+    "description": "[FB12805 section F] A second customer order holds 5 units of the same stock part. The part is bought again, then the first order is cancelled with 0, 2 or 4 arrived. Private test copy only, made-up data.",
+    "success_symptom": "Accepted (200). Only the first order's 4 units leave: the stock part has 11, the second order keeps its 5, the new purchase owes the same as before.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "7",
+    "description": "[FB12806 section G] After buying again: cancel the customer order, send it back to Logged, cancel it again, with 0, 2 or 4 arrived. Private test copy only, made-up data.",
+    "success_symptom": "All accepted (200). What each supplier is owed and the stock part (16) stay the same after each step: no unit leaves twice.",
+    "points": "1",
+    "record": "status"
+  }
+]

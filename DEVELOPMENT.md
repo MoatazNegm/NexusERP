@@ -3315,7 +3315,7 @@ User request 2026-12-17: the inventory / stock keeper enters the parts he alread
 - **Which purchase:** `movedOn` in `shared/entryLeaving.js`, fed by `leavingPairOf` (`server.js`): another award is another purchase; else the PO group (`sendPoId`); else the PO number, where the number before an amendment counts as the same. Unknown is not another purchase.
 - **Leaving the order:** `entryLeavesOrder` keeps delivered (and released) units owed as a kept record on the stock order, money for undelivered units goes to the supplier's wallet, and `entryUnitsOffStockPart` takes the units off the size of the stock part once, because its new purchase never held them.
 - **Also:** `liveOwedStockPartOf` returns no live part for such an entry, so lowering it is refused (`sourceGoneRefusal`); an entry used up in production stays owed on a cancelled order.
-- **Not changed:** a stock part still on the same PO, reverted and not bought again, or on a cancelled stock order; an entry without an id (task t184). Cancelling the customer order still puts units that never arrived onto the new purchase (456 too much owed to the new supplier), as before: open, its own item.
+- **Not changed:** a stock part still on the same PO, reverted and not bought again, or on a cancelled stock order; an entry without an id (task t184). Cancelling the customer order put units that never arrived onto the new purchase: fixed in task t222 (below).
 - **Tests:** `test/entryLeaving.test.js`, sheet FB12070 (`scripts/fb12070/`).
 
 ## Money that names a part id but no PO (task t210 g1; APP_VERSION left to the release)
@@ -3504,3 +3504,10 @@ User request 2026-12-17: the inventory / stock keeper enters the parts he alread
 - **PO document:** `shared/poDocument.js` collects the parts and names whom the contract was issued to (`-` when the award named nobody).
 - **Changed on purpose:** a save that puts the supplier back on an issued contract is refused (400). FB9004 now expects that the supplier goes.
 - **Tests:** `test/outsourceOwed.test.js`, `test/outsourceOwedOrder.test.js`, `test/issuedPo.test.js`, `test/poDocument.test.js`, sheet FB12390 (`scripts/fb12390/`).
+
+## Units of a purchase bought again: no raise, and a cancel leaves the new purchase alone (task t222, critical, money; APP_VERSION left to the release)
+
+- **Raise:** a part taken in transit whose stock part was bought again (or whose purchase was withdrawn, or is gone) could be raised by order save, line edit and Update Part. The extra units came off the new purchase and counted at the old price and supplier. `sourceGoneRefusal` (`shared/deadStock.js`) now refuses it (400, English and Arabic): the quantity may not go above the stored quantity plus the units released earlier (`poReleasedQty`). More units need a new part.
+- **Cancel:** cancelling the customer order put the units that never arrived onto the new purchase (2280 owed instead of 1824). `unitsLeavingOnCancel` (`server.js`) reads, before `reject-order` changes the parts, which of them stay behind on an earlier purchase (`planLeaving`, task t186); `takeLeavingUnitsOff`, after the delivered units were held, takes the rest off the size of the stock part once and logs it on the stock order.
+- **Not changed:** a stock part still on the same or the amended purchase, one reverted and not bought again, a cancelled stock order, parts from received stock. A second cancel takes nothing twice.
+- **Tests:** `test/deadStockRaised.test.js`, sheet FB12800 (`scripts/fb12800/`).

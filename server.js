@@ -8312,6 +8312,35 @@ const entryUnitsOffStockPart = (db, t, e, units) => {
     if (was.dr === undefined) delete comp[DRAIN_F]; else comp[DRAIN_F] = was.dr;
     return mv;
 };
+// t222 (money): a cancelled order's units taken in transit whose stock part was bought again on another purchase meanwhile. They belong to the
+// first purchase, so none of them goes back to the stock part, delivered or not (before, those that never arrived came onto the new purchase).
+// Called before the cancel changes anything (it takes the PO number and status of parts that never arrived); takeLeavingUnitsOff gets the result.
+function unitsLeavingOnCancel(db, order) {
+    if (order?.status === OrderStatus.REJECTED) return []; // its units left at the first cancel
+    const lines = Array.isArray(order?.items) ? order.items.filter(compIsObj) : [];
+    const heldBefore = allocHeldEntryIds(order);
+    return lines.flatMap(partListOf).filter(isPartObject).flatMap((part) => {
+        // The hold goes by the id. It passes over a new part that has the id of a part held by a former cancel.
+        const idHeld = heldBefore.has(String(part.id));
+        if (idHeld && part.keptOnOrderCancel) return [];
+        const source = stockPartForAlloc(db?.orders, part);
+        if (!source || source.so === order) return []; // a part that names its own order has no stock order to leave
+        const units = planEntryLeaving(...leavingPairOf(db.orders, part, source, undefined, order)).takeOff;
+        return units > 0 ? [{ part, source, units, idHeld }] : [];
+    });
+}
+// Called after holdKeptAllocEntriesOnCancel: a kept part has its held (delivered) units off the stock part already.
+function takeLeavingUnitsOff(db, order, rows, user) {
+    for (const { part, source, units, idHeld } of rows) {
+        const left = Number((units - (part.keptOnOrderCancel && !idHeld ? unitsHeld(part) : 0)).toFixed(3));
+        if (!(left > 0)) continue;
+        const { before, after } = entryUnitsOffStockPart(db, source, part, left);
+        const { so } = source;
+        if (!Array.isArray(so.logs)) so.logs = [];
+        const name = part.description || part.id, ref = order.internalOrderNumber || order.customerReferenceNumber || order.id;
+        so.logs.push(createAuditLog(`${left} ${part.unit || 'pcs'} of "${name}" taken in transit by Order ${ref} are not returned to this Stock Order: that order was cancelled, and they were bought on an earlier purchase than the one this part is on now (stock order quantity ${before} -> ${after}).`, so.status, user || 'System'));
+    }
+}
 // t170 (money, stored stock): parts without an id (or that share one) take no more units than their stock part has free, as allocPartClientRefusal
 // decides for a part with its own id; all parts of one stock part are counted together. A part without an id gets its stock link back first.
 function stockTakenRefusal(db, order, nextItems) {
@@ -15467,6 +15496,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 const rjConsumedPo = new Set(consumedPoPartsOf(order, db.orders || []));
                 // t186 (money): an entry taken in transit and used up, whose stock part is not on its purchase any more, is kept like them
                 { const srcOf = entrySourceOf(db, order); (order.items || []).forEach(it => (compIsObj(it) ? partListOf(it) : []).forEach(c => { if (isInTransitEntry(c, db.orders) && c.source === 'CONSUMED' && entryOwedOn(order, c, false, db.orders) && srcOf(c) !== 'live') rjConsumedPo.add(c); })); }
+                const rjLeaving = unitsLeavingOnCancel(db, order); // t222 (money): before the parts change
                 const today = new Date().toISOString().split('T')[0];
                 const oldInternal = order.internalOrderNumber || '';
                 const oldCustRef = order.customerReferenceNumber || '';
@@ -15553,6 +15583,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     if (comp != null && rjConsumedPo.has(comp)) comp.keptOnOrderCancel = true; // v1.0001334 round 5 (C-NEW-4): also one stored without a supplier name
                 }));
                 holdKeptAllocEntriesOnCancel(order, db, user); // v1.0001341 round 2 (ERP-1341-F2): a kept delivered in-transit entry keeps its units off the stock part
+                takeLeavingUnitsOff(db, order, rjLeaving, user); // t222 (money)
                 reattachKeptSupplierAllocations(db, order, rjReleased);
                 // R23 (C17): money the customer paid on a cancelled order becomes credit in the customer GENERAL wallet.
                 // v1.0001220 (N1): only the money the PO still holds moves: the payments minus the surplus already moved to the general wallet

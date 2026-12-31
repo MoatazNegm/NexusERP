@@ -1,7 +1,8 @@
 import { isObj, isOnTheWayPart } from './deadStockBase.js';
 
 // Refuses a write that would lower (or turn into something else) a part whose units can no longer go back to the record
-// they were taken from: the amount owed to the supplier would silently disappear. Removing a part is refused by removedPartRefusal below only.
+// they were taken from: the amount owed to the supplier would silently disappear. Refuses also one that would raise it: the
+// purchase holds no more units than the part has, and those taken off it earlier. Removing a part is refused by removedPartRefusal below only.
 
 const NOT_OWED = new Set(['CANCELLED', 'NEW', 'PENDING_OFFER', 'RFP_SENT', 'AWARDED']);
 
@@ -47,12 +48,16 @@ const describeStored = (part, sourceOf, seenIds) => {
     const findable = s.id !== null && s.id !== UNREADABLE && !seenIds.has(s.id);
     seenIds.add(s.id);
     s.lowest = findable && Object.hasOwn(part, 'poReleasedQty') ? 0 : quantity;
+    const released = attempt(() => readQty(part.poReleasedQty), null);
+    // the sum of two decimals can be a hair off
+    s.highest = Number.isFinite(released) && released > 0 ? (quantity + released) * (1 + 1e-11) : quantity;
+    if (s.qty === null) s.highest = Infinity; // a stored quantity that is no number says nothing about the units
     return s;
 };
 
 // May the new part `n` stand for the stored part `s`?
 const keeps = (s, n) => !s.isProtected || (n.owed && n.source === s.source &&
-    (n.qty !== null ? n.qty >= s.lowest : n.oddQty !== undefined && n.oddQty === s.oddQty));
+    (n.qty !== null ? n.qty >= s.lowest && n.qty <= s.highest : n.oddQty !== undefined && n.oddQty === s.oddQty));
 
 const groupBy = (list, keyOf) => {
     const groups = new Map();
@@ -171,12 +176,14 @@ const refusal = (order, part) => {
     const record = firstName(order.internalOrderNumber, order.customerReferenceNumber, order.id);
     const name = firstName(part.description, part.id);
     return {
-        error: `Record ${record}, part "${name}": the source record this part was taken from can no longer take the units back, ` +
-            'so lowering or changing the part would take money off what the supplier is owed. Use Remove on the part instead ' +
+        error: `Record ${record}, part "${name}": the source record this part was taken from can no longer take units back or give more, ` +
+            'so lowering, raising or changing the part would make what the supplier is owed wrong. For more units, add a new part. ' +
+            'For fewer units, use Remove on the part instead ' +
             '(delivered units stay owed; money paid for units never delivered goes to the supplier\'s account), ' +
             'or cancel this whole record. Nothing was changed.',
-        errorAr: `السجل ${record}، البند "${name}": السجل المصدر الذي أُخذ منه هذا البند لم يعد يمكنه استرجاع الوحدات، ` +
-            'لذلك فإن تقليل كمية البند أو تغييره سيُنقص المبلغ المستحق للمورد. استخدم "حذف" على البند بدلاً من ذلك ' +
+        errorAr: `السجل ${record}، البند "${name}": السجل المصدر الذي أُخذ منه هذا البند لم يعد يمكنه استرجاع الوحدات أو إعطاء المزيد منها، ` +
+            'لذلك فإن تقليل كمية البند أو زيادتها أو تغييره سيجعل المبلغ المستحق للمورد غير صحيح. لإضافة وحدات أخرى، أضف بنداً جديداً. ' +
+            'ولتقليل الوحدات، استخدم "حذف" على البند بدلاً من ذلك ' +
             '(تبقى الوحدات المستلمة مستحقة، وتُضاف المبالغ المدفوعة عن وحدات لم تُستلم إلى حساب المورد)، ' +
             'أو ألغِ هذا السجل بالكامل. لم يتم تغيير أي شيء.',
     };
