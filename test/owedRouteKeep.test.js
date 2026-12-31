@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { owedRouteRefusal, keepsOwedParts } from '../shared/owedRouteKeep.js';
 import { heldByPo } from '../shared/owedRouteBase.js';
+import { markServiceCost } from '../shared/serviceCost.js';
 import { isUnprotectedOwed } from '../shared/unprotectedOwed.js';
 import { rollbackToLoggedPoRefusal } from '../shared/orderPermissions.js';
 
@@ -74,4 +75,14 @@ test('RUNNING_OUTSOURCING_CONTRACT with an amount owed holds the order, however 
         const o = order('OUTSOURCING', [part({ status: 'RUNNING_OUTSOURCING_CONTRACT', ...more })]);
         assert.equal(rollbackToLoggedPoRefusal(o, [o]), null);
     }
+});
+
+test('a share of a stock record that names no supplier: kept when its stock part names none either, else it goes back to that record', () => {
+    const stock = (more) => ({ id: 'stk', status: 'IN_HOUSE', items: [{ id: 'sl', components: [{ id: 'sp', source: 'PROCUREMENT', status: 'ORDERED', quantity: 2, unitCost: 50, ...more }, { id: 'other', supplierId: 's9' }] }] });
+    const share = (more) => order('TRADING', [part({ supplierId: undefined, supplierName: undefined, allocatedFromStockOrderId: 'stk', allocatedFromStockCompId: 'sp', ...more })]);
+    const ask = (o, s) => [keepsOwedParts(o, o.items[0], 'OUTSOURCING', [o, s]), markServiceCost(o, o.items[0], { ...structuredClone(o.items[0]), productionType: 'OUTSOURCING' }, [o, s]).length];
+    assert.deepEqual(ask(share(), stock({})), [true, 1]);
+    for (const named of [{ supplierId: 's1' }, { supplierName: 'Alpha' }, { poNumber: 'PO-S' }]) assert.deepEqual(ask(share(), stock(named)), [false, 0]);
+    assert.deepEqual(ask(share({ allocatedFromStockCompId: undefined }), stock({})), [false, 0], 'no stock part named: any purchase on that record counts');
+    assert.equal(ask(share({ supplierId: 's1' }), stock({}))[0], false, 'a share with a supplier, as before');
 });

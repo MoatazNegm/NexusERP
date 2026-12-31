@@ -130,6 +130,7 @@ import { newPartRefusal } from './shared/newPartOwed.js';
 import { capitaliseType, dropSupplierOnAddedParts, dropSupplierOnOutsourcing, linesWithId } from './shared/outsourceSupplier.js';
 import { planNoNewOutsourcingDebt } from './shared/outsourceOwed.js';
 import { giveUpSupplier, takeBackSupplier } from './shared/issuedPo.js';
+import { markServiceCost, serviceCostText } from './shared/serviceCost.js';
 import { itemsRefusal, typeRefusal } from './shared/lineInput.js'; // t143: the lines are a list, a line type is text
 import { planKeepNoStatus } from './shared/keepNoStatus.js';
 import { offerSupplierDrop } from './shared/offerSupplier.js';
@@ -6158,6 +6159,12 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
     else order.items.forEach((item, idx) => { // a new order (t143): every part is new, whatever status or PO number was sent
         const droppedSup = dropSupplierOnAddedParts(undefined, item, null, order);
         if (droppedSup) order.logs.push(createAuditLog(`[AUTO] Item ${idx + 1} is OUTSOURCING: supplier removed from ${droppedSup} part(s) not bought yet.`, order.status, user));
+    });
+    // t159 (money): a part with no status and no supplier on a line that becomes OUTSOURCING is a cost and no payable (user ruling 2026-12-14),
+    // on every way; the log says so. compKeepBase: a line edit passes the changed record as the old one.
+    if (compKeepBase) findStoredLines(order.items, compKeepBase.items).forEach((storedLine, idx) => {
+        const text = serviceCostText(markServiceCost(compKeepBase, storedLine, order.items[idx], db.orders));
+        if (text) order.logs.push(createAuditLog(`[AUTO] Item ${idx + 1} is OUTSOURCING: ${text}`, order.status, user));
     });
     numberLines(order);
     order.items.forEach((item, idx) => {

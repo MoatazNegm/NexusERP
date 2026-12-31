@@ -3453,6 +3453,14 @@ User request 2026-12-17: the inventory / stock keeper enters the parts he alread
 - **Not changed:** parts on which an amount is due, ordered parts and parts without a status keep supplier, number and amount. Stored records that are already wrong are not repaired.
 - **Changed on purpose:** two unit tests that said a `PENDING_OFFER` part with a PO number is bought.
 - **Tests:** `test/outsourceSupplierOrderNumber.test.js`, sheet FB12680 (`scripts/fb12680/`).
+### t159 g3: a part nobody was named for is a contract cost when its line becomes OUTSOURCING (critical, money)
+
+- **Fault:** a part with no status, no supplier and no PO number was owed to "Unknown". When its line became OUTSOURCING the amount left the payables on some ways and stayed on others (with "No RFP needed" switched off, or on an order rolled back to Logged), and no log line said so. The type action removed such a part when it was a share of a stock record.
+- **Fix:** `shared/serviceCost.js`, called by `processedOrderInternal`, which every way passes. The part is marked `isOutsourcingRequest`, so it is a cost and no supplier payable (user ruling 2026-12-14); one log line names the part and the amount. `keepsOwedParts` lets the type action keep such a share of a stock record, as the saves do.
+- **Exception (`stockPayee`, `shared/owedRouteBase.js`):** a share of a stock record whose stock part names a supplier or a PO number belongs to that purchase. It is not marked here, and the type action on a TRADING line gives it back to the stock record, which then owes the whole purchase, as before.
+- **Not changed:** parts with a status, a supplier or a PO number.
+- **Known, older:** with "No RFP needed" not set, a save marks every part without a supplier on an OUTSOURCING line, also a share of such a stock purchase; those units are then owed by neither record.
+- **Tests:** `test/serviceCost.test.js`, `test/owedRouteKeep.test.js`, sheet FB12840 (`scripts/fb12840/`).
 ### t200: an opened order keeps its blanket mark and its links (critical, money)
 
 - **Fault 1:** the order form put `contractId` into `blanketContractId` too, so saving an order that has only a contract was refused (`Blanket contract "..." not found.`).

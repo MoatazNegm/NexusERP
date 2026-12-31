@@ -1,6 +1,6 @@
 // Three actions set a part back to a state that owes nothing, or remove it. While money is owed to a supplier on that
 // part they are refused, so the amount cannot silently become 0. Reads only; never throws. See TASK.md.
-import { supplierOwed, fromStock, heldByPo } from './owedRouteBase.js';
+import { supplierOwed, fromStock, stockPayee, heldByPo } from './owedRouteBase.js';
 
 const TYPES = ['TRADING', 'MANUFACTURING', 'OUTSOURCING'];
 
@@ -12,6 +12,10 @@ const attempt = (read, fallback) => { try { return read(); } catch { return fall
 const owing = (order, part, orders) => attempt(() => supplierOwed(order, part, orders) > 0, false);
 // Only a proven share of a stock record counts as one.
 const shareOfStock = (order, part, orders) => attempt(() => fromStock(order, part, list(orders)), false);
+
+const namesNobody = (part) => ['supplierId', 'supplierName', 'poNumber'].every(f => String(part[f] ?? '').trim() === '');
+
+const isPlainCost = (order, part, orders) => namesNobody(part) && !attempt(() => stockPayee(order, part, list(orders)), true);
 
 const partName = (part) => attempt(() => String(part.description ?? '').trim(), '') || attempt(() => String(part.id), '?');
 
@@ -33,7 +37,9 @@ const owingNamed = (order, ids, orders) => records(order.items)
 // each amount on a part with no status, and no PO holds a part of it. If that cannot be read, the answer is no. Ask before the line changes.
 export const keepsOwedParts = (order, line, type, orders) => attempt(() => {
     if (type !== 'OUTSOURCING' || order.blanketOrder || (line.productionType || 'TRADING') !== 'TRADING') return false;
-    const due = records(line.components).filter(part => owing(order, part, orders) && !shareOfStock(order, part, orders));
+    // A share of a stock record stays too, as the saves leave it, when neither it nor its stock part names a supplier (its amount becomes a
+    // cost, shared/serviceCost.js). With a supplier on the stock part the share goes back to that record, which then owes the whole purchase.
+    const due = records(line.components).filter(part => owing(order, part, orders) && (isPlainCost(order, part, orders) || !shareOfStock(order, part, orders)));
     return due.length > 0 && due.every(part => [undefined, null, ''].includes(part.status)) &&
         !heldByPo(order, line, list(orders)).length;
 }, false);
