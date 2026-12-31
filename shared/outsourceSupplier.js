@@ -62,6 +62,26 @@ const entriesOf = (first, lines, extra) => [first, ...lines.filter((l) => l !== 
   listOf(l, 'components').flatMap((part, at) => (isPlainObject(part)
     ? [{ part, key: idKey(part), here: l === first, at, ...extra(part) }] : []))));
 
+const namesSupplier = (part) => isFilled(part.supplierId) || isFilled(part.supplierName);
+
+// Whether the stored part has a supplier that the sent part standing for it may take over: it names one, and a part
+// from the own store that becomes an acquired one does not bring it along.
+const hasCountingSupplier = (storedPart, part) => isPlainObject(storedPart) && namesSupplier(storedPart)
+  && (storedPart.source !== 'STOCK' || part.source === 'STOCK');
+
+// Deletes both keys, whatever they hold. Returns 1 when a supplier was named, else 0: blank keys are no supplier to tell of.
+const removeSupplierKeys = (part) => {
+  const named = namesSupplier(part);
+  delete part.supplierId;
+  delete part.supplierName;
+  return named ? 1 : 0;
+};
+
+// The rule for a part that stands for a stored one, used by both writes. The order number is not touched: poFieldsKeepStored
+// (shared/orderPermissions.js) has given the part the stored one already.
+const applyStoredRule = (storedPart, part) => (
+  hasCountingSupplier(storedPart, part) ? 0 : removeSupplierKeys(part));
+
 // Whether a sent part keeps its supplier, given the stored entry it stands for (if any).
 const keepsSupplier = (t, s, hereStored) => {
   if (s) {
@@ -99,8 +119,10 @@ export const dropSupplierOnOutsourcing = (storedLine, line, storedOrder = { item
   return changed;
 };
 
-// A part new on an OUTSOURCING line gives up its supplier and order number. A stored part of the same line stays as it is, and so
-// does a stored part of another line that is bought or on which an amount is due. A change of type is not handled here.
+// On an OUTSOURCING line, a sent part that stands for a stored part of the same line, or for one of another line that
+// is bought or on which an amount is due, keeps the supplier it is sent with only if that stored part has a supplier that
+// counts: so an old copy of the part, saved late, does not bring its supplier back. Any other sent part gives up its
+// supplier and order number unless it is from the own store. A change of type is not handled here.
 export const dropSupplierOnAddedParts = (storedLine, line, storedOrder, order, match = matchParts) => {
   if (!isPlainObject(line) || !Array.isArray(line.components) || line.productionType !== 'OUTSOURCING') return 0;
   if (storedLine !== undefined && storedLine?.productionType !== 'OUTSOURCING') return 0;
@@ -110,15 +132,22 @@ export const dropSupplierOnAddedParts = (storedLine, line, storedOrder, order, m
     { keep: isDue(storedOrder, part) || !isNotBought(part) }));
   const sent = entriesOf(line, listOf(order, 'items'), () => ({}));
   const pairs = match(stored, sent);
-  const kept = new Set();
+  const standsFor = new Map(); // sent part -> the stored part it stands for
   for (const t of sent) {
     const s = t.here ? pairs.get(t) : undefined;
-    if (s && (s.here || s.keep)) kept.add(t.part);
+    if (s && (s.here || s.keep)) standsFor.set(t.part, s.part);
   }
   let changed = 0;
   for (const part of line.components) {
-    if (!isPlainObject(part) || part.source === 'STOCK' || kept.has(part)) continue;
-    if (release(part)) changed += 1;
+    if (!isPlainObject(part)) continue;
+    if (standsFor.has(part)) changed += applyStoredRule(standsFor.get(part), part);
+    else if (part.source !== 'STOCK' && release(part)) changed += 1;
   }
   return changed;
+};
+
+// The same rule for one part that is updated in place: `storedPart` is the part as it was, `part` as it is now.
+export const dropSupplierOnUpdatedPart = (line, storedPart, part) => {
+  if (!isPlainObject(line) || line.productionType !== 'OUTSOURCING' || !isPlainObject(part)) return 0;
+  return applyStoredRule(storedPart, part);
 };

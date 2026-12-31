@@ -3444,8 +3444,15 @@ User request 2026-12-17: the inventory / stock keeper enters the parts he alread
 
 - **Fault:** a line added as OUTSOURCING, a new order with such a line, or a part added by line edit to a line already OUTSOURCING kept the supplier sent with it. The service started by itself and the amount was owed to the supplier. Outsourcing has no supplier (user's ruling 2026-12-14).
 - **Fix:** `dropSupplierOnAddedParts` (`shared/outsourceSupplier.js`) removes `supplierId` and `supplierName` from parts that are new on such a line, whatever status or PO number was sent. Called in `processedOrderInternal` for a new order, in `POST /orders/:id/items` and in `PUT /orders/:id/items/:itemId`, with the same log line as for a change of type.
-- **Not changed:** stored parts of the line, stock parts, and a part moved from another line that is bought or owed keep their supplier. The cost of the part stays. Stored records that are already wrong are not repaired.
+- **Not changed:** stored parts of the line that name a supplier (those without one: next section), stock parts, and a part moved from another line that is bought or owed keep their supplier. The cost of the part stays. Stored records that are already wrong are not repaired.
 - **Tests:** `test/outsourceAddedParts.test.js`, sheet FB12580 (`scripts/fb12580/`).
+
+### t143: a stored part of an OUTSOURCING line gets no supplier later (critical, money)
+
+- **Fault:** a part stored without a supplier on an OUTSOURCING line took the one sent with it by the line edit or by `update-component`, and the amount was owed at once. So an old copy of the line, saved after the line was switched to OUTSOURCING, brought the supplier and the debt back. A stock part changed to PROCUREMENT brought its supplier along.
+- **Fix:** on such a line a sent part names a supplier only when the stored part it stands for names one, and a stock part's supplier counts only while the part stays a stock part. `dropSupplierOnAddedParts` (line edit) and the new `dropSupplierOnUpdatedPart` (`update-component`), both in `shared/outsourceSupplier.js`, share that rule. The log line is written only when a supplier was really named. The order number stays as stored.
+- **Not changed:** a stored part that names a supplier (older data) keeps it or takes the one sent; stored records that are already wrong are not repaired; other line types. A line saved late from an old copy with its old type is switched back to that type, supplier included; nothing is owed before it is bought.
+- **Tests:** `test/outsourceLaterSupplier.test.js`, sheet FB12900 to FB12903 (`scripts/fb12900/`).
 
 ### t159: the question before a line becomes OUTSOURCING says when the parts stay (screen text, non-critical)
 

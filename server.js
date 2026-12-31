@@ -127,7 +127,7 @@ import { stageOnSave, stageBeforeBlock, isFinished } from './shared/stageKeep.js
 import { buyingClosed, boughtStatus, cleanNewPart, cleanNewItems, partChangeRefusal, convertRefusal, cleanNewOrder, keepSupplierlessMarks } from './shared/buyingGate.js';
 import { owedWithoutPoRefusal } from './shared/owedWithoutPo.js';
 import { newPartRefusal } from './shared/newPartOwed.js';
-import { capitaliseType, dropSupplierOnAddedParts, dropSupplierOnOutsourcing, linesWithId } from './shared/outsourceSupplier.js';
+import { capitaliseType, dropSupplierOnAddedParts, dropSupplierOnOutsourcing, dropSupplierOnUpdatedPart, linesWithId } from './shared/outsourceSupplier.js';
 import { planNoNewOutsourcingDebt } from './shared/outsourceOwed.js';
 import { giveUpSupplier, takeBackSupplier } from './shared/issuedPo.js';
 import { markServiceCost, serviceCostText } from './shared/serviceCost.js';
@@ -11551,7 +11551,7 @@ app.put('/api/v1/orders/:id/items/:itemId', (req, res) => {
     // Same rule as in processedOrderInternal, which cannot see the stored line here (this route passes the changed record as the old one).
     { const droppedSup = dropSupplierOnOutsourcing(oldItem, order.items[itemIdx], compKeepSnap, order);
       if (droppedSup) order.logs.push(createAuditLog(`[AUTO] Item ${itemIdx + 1} is OUTSOURCING: supplier removed from ${droppedSup} part(s) not bought yet (an order number left on them is released).`, order.status, user)); }
-    // t143: the same for a part added to a line that is OUTSOURCING already (its stored parts stay as they are).
+    // t143: the same on a line that is OUTSOURCING already, for a part added to it and for a stored part that names no supplier.
     { const droppedSup = dropSupplierOnAddedParts(compKeepSnap.items[itemIdx], order.items[itemIdx], compKeepSnap, order);
       if (droppedSup) order.logs.push(createAuditLog(`[AUTO] Item ${itemIdx + 1} is OUTSOURCING: supplier removed from ${droppedSup} part(s) not bought yet.`, order.status, user)); }
     ORDER_SAVE_KEEPS_ODD_QTY.add(order); // v1.0001319 (ERP-ITEMS-QTY-STORE1): a line's unchanged odd stored quantity stays as stored
@@ -16361,8 +16361,11 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 keepPartArrived(order, ucComp, payload.updates, db.orders);
                 // t132: only a put-back to pending drops the old supplier (never the No-RFP-needed box)
                 const ucDrop = offerSupplierDrop(ucComp, payload.updates);
+                const ucStored = { ...ucComp };
                 Object.assign(ucComp, payload.updates);
                 ucDrop.forEach(f => { delete ucComp[f]; });
+                // t143 (money): a stored part of an OUTSOURCING line that names no supplier gets none from an update
+                if (dropSupplierOnUpdatedPart(order.items[ucItemIdx], ucStored, ucComp)) order.logs.push(createAuditLog(`[AUTO] Item ${ucItemIdx + 1} is OUTSOURCING: supplier removed from 1 part(s) not bought yet.`, order.status, user));
                 if (ucComp.source === 'STOCK' && ['NEW', 'PENDING_OFFER', 'RUNNING_OUTSOURCING_CONTRACT'].includes(ucComp.status)) ucComp.status = 'RESERVED'; // R30: a part taken from stock is RESERVED
                 // X the order on the supplier path: WAITING_SUPPLIERS until the last item is delivered.
                 // R30 ruling 16:20: non-blanket orders and blanket trade/manufacturing orders are WAITING_SUPPLIERS until all items are received; only blanket outsourcing stays RUNNING_OUTSOURCING_CONTRACT.
