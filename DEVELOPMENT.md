@@ -3282,7 +3282,7 @@ User request 2026-12-17: the inventory / stock keeper enters the parts he alread
 
 ## Removing a part taken from a cancelled stock order (task t184; APP_VERSION left to the release)
 - **Rule (user, 2026-12-28):** after the stock order or its PO was cancelled or reverted, the taken part or its line may be removed. Units that never arrived are owed no more (money paid for them goes to the supplier's wallet); delivered units stay owed as a kept record on the stock order (`entryLeavesOrder`). A part with an active PO is still refused (`poPartsDropRefusal`).
-- **Older data:** a taken part without an id, or sharing its id with another part, leaves no kept record, so its delivered units were owed no more after the removal. `removalRefusal` (`server.js`, `removedPartRefusal` in `shared/deadStock.js`) refuses that on the line delete, line edit, order save, remove-component, set-production-type and rollback-to-logged, and names the way out (cancel the whole order, or roll it back when an id is shared).
+- **Older data (a part without an id is settled like any other since t197, see the end of this file):** a taken part without an id, or sharing its id with another part, leaves no kept record, so its delivered units were owed no more after the removal. `removalRefusal` (`server.js`, `removedPartRefusal` in `shared/deadStock.js`) refuses that on the line delete, line edit, order save, remove-component, set-production-type and rollback-to-logged, and names the way out (cancel the whole order, or roll it back when an id is shared).
 - **Known limit:** two taken parts that share one id, both delivered: every removal is refused after the cancel, the cancel and the rollback of the order too.
 - **Tests:** `test/takenPartRemoval.test.js`, sheet FB12050 (`scripts/fb12050/`).
 
@@ -3470,3 +3470,14 @@ User request 2026-12-17: the inventory / stock keeper enters the parts he alread
 - **Before the deploy (owner):** take a backup; set `SETTINGS_KEY` (new, random, with a copy kept) and `SETTINGS_KEY_OLD` (the text used so far). Going back to an older version afterwards: it cannot read the new format. The old text stays in the public history, so change the stored mail, AI and file-store secrets too.
 - **Test servers** that store a secret need a made-up `SETTINGS_KEY`, otherwise that save answers 503.
 - **Tests:** `test/settingsVault.test.js`, `test/settingsRenewal.test.js`, `test/settingsKeyStart.test.js`, `test/emergencyLogin.test.js`, sheet FB12700 (`scripts/fb12700/`).
+
+## A part in transit without an id leaves its order like one with an id (task t197, critical, money; APP_VERSION left to the release)
+
+- **Fault:** a part taken in transit from a stock order and stored without an id (older data) was skipped, or counted twice, when it left its order or when the order was cancelled. Made-up cases: 456 owed, 0 after a hard delete; stock order cancelled with its own PO kept, 2280 owed, 2736 after a cancel (3648 with three parts).
+- **Fix:** `shared/partIds.js`. Rollback to Logged, cancel and hard delete first give such parts an id (`givePartIds`), on the order and at the same places of the copy made before the action, so that every later step sees the same part. On a save, line edit or line delete `leavingParts` pairs the stored parts without an id with the sent ones (most pairs, then most alike); one that is left over gets an id and is settled by `entryLeavesOrder`.
+- **What stands for a stored part:** the same stock order, stock part, PO number and description; or a part in transit from the same stock part that was renamed, renumbered, moved or now has an id.
+- **Refusals:** `removalRefusal` and `orphanDeliveredEntryRefusal` are asked about copies with ids (`withPartIds`), so they answer as with an id. A hard delete of an order whose delivered part has no id is now refused when its stock order is gone; removing a delivered part without an id after the stock order was cancelled is now accepted, and its debt stays on the stock order.
+- **`givenPartIds`** on an order lists the ids given this way. Server-owned like `allocLeftEntries`: dropped on create, the stored value is kept on a save.
+- **Not changed:** parts with an id; some edits of a part without an id that are refused with an id (for example the source set to CONSUMED), and the other way round; payment rows that name no part.
+- **Known:** the pairing is cubic in the parts of an order, and only runs when the order has such parts (200 parts: 0.4 s, 500 parts: 3 s).
+- **Tests:** `test/partIds.test.js`, sheet FB12480 (`scripts/fb12480/`), FB12050 section E (12 cases changed from refused to accepted).

@@ -170,6 +170,7 @@ import { owedRouteRefusal, keepsOwedParts } from './shared/owedRouteKeep.js';
 import { noPoRevertRefusal } from './shared/noPoRevertKeep.js';
 import { deliveredUnits, settleReceipt, isLaterPart } from './shared/deliveredUnits.js';
 import { movedOn as entryMovedOn, planLeaving as planEntryLeaving } from './shared/entryLeaving.js'; // t186
+import { GIVEN_IDS_F, givePartIds, leavingParts, withPartIds } from './shared/partIds.js'; // t197
 import { supplierOwed } from './shared/owedRouteBase.js';
 import { noNumberPlan, markKeptPart, keptDeliveredPart, supplierPurseKey } from './shared/cancelKeep.js'; // t149
 import { isUnprotectedOwed, unprotectedOwedPartsOf, statusLabel } from './shared/unprotectedOwed.js'; // t196
@@ -8351,9 +8352,11 @@ function frozenStockPartOf(orders, e) {
 // t184 (money): asked before a write that leaves `order` with `nextItems`. After the stock order or its PO was cancelled or reverted a taken part
 // may be removed (user ruling 2026-12-28): units that never arrived are owed no more, delivered ones stay owed on the stock order
 // (entryLeavesOrder). Refused only where that record cannot be made and the debt for delivered units would be lost: older data, a taken part
-// without an id or sharing its id.
-function removalRefusal(db, order, nextItems) {
-    const orders = db.orders || [];
+// sharing its id.
+// t197: asked about copies in which parts in transit have ids, so that one without an id is answered like any other.
+function removalRefusal(db, storedOrder, sentItems) {
+    const { order, nextItems, orders } = withPartIds(storedOrder, sentItems, db.orders || []);
+    db = { ...db, orders };
     // another kind of part with the same id does not stand for the taken part
     const taken = (Array.isArray(nextItems) ? nextItems : []).map(it => (compIsObj(it) ? { ...it, components: partListOf(it).filter(c => isPartObject(c) && c.allocatedFromStockOrderId) } : it));
     const holds = (items, e) => (Array.isArray(items) ? items : []).some(it => compIsObj(it) && partListOf(it).some(c => isPartObject(c) && c !== e && compHasId(c) && String(c.id) === String(e.id)));
@@ -8622,8 +8625,8 @@ function paidDeliveredPoDeleteRefusal(order, db) {
         errorAr: `مرفوض: لا يمكن الحذف النهائي للطلب ${ref} لوجود مدفوعات للموردين مسجلة على أوامر الشراء المستلمة الخاصة به (${list}). الحذف النهائي سيمحو هذه المدفوعات. ${hintAr} لم يتم تغيير أي شيء.`,
     };
 }
-function orphanDeliveredEntryRefusal(order, db) {
-    const orders = Array.isArray(db && db.orders) ? db.orders : [];
+function orphanDeliveredEntryRefusal(storedOrder, db) {
+    const { order, orders } = withPartIds(storedOrder, [], Array.isArray(db && db.orders) ? db.orders : []); // t197: with or without an id
     const hit = [];
     const scan = (c, fromKept) => {
         if (!isInTransitEntry(c, orders) || !compHasId(c)) return;
@@ -8786,12 +8789,10 @@ function settleCapMovedStockMoney(db) {
 }
 // reconcileInventory hook: the in-transit entries the stored order had on its lines that the new order holds neither on its lines nor in
 // keptSupplierPos left it
+// t197: a part without an id is matched with the sent parts; one that left gets an id for the move (leavingParts)
 const settleLeavingEntries = (oldOrder, newOrder, db) => {
     if (!db || !isPartObject(oldOrder) || !isPartObject(newOrder) || !Array.isArray(oldOrder.items)) return;
-    const still = new Set();
-    (Array.isArray(newOrder.items) ? newOrder.items : []).forEach(it => (compIsObj(it) ? partListOf(it) : []).forEach(c => { if (compHasId(c)) still.add(String(c.id)); }));
-    (Array.isArray(newOrder.keptSupplierPos) ? newOrder.keptSupplierPos : []).forEach(c => { if (compHasId(c)) still.add(String(c.id)); });
-    oldOrder.items.forEach(it => (compIsObj(it) ? partListOf(it) : []).forEach(c => { if (isInTransitEntry(c, db.orders) && compHasId(c) && !still.has(String(c.id))) entryLeavesOrder(db, newOrder, c, 'System'); }));
+    leavingParts(oldOrder, newOrder, db.orders).forEach(c => entryLeavesOrder(db, newOrder, c, 'System'));
 };
 // The row of this payment that a returned amount is added to (undefined: a new row is added). Money of two POs stays on two rows.
 const findSameRow = (sp, row) => (sp.allocations || []).find(x => x.componentId === row.componentId && x.orderId === row.orderId && String(x.poNumber ?? '') === String(row.poNumber ?? ''));
@@ -8996,6 +8997,7 @@ const addToCollection = (col) => (req, res) => {
     if (col === 'orders') delete newItem[ALLOC_USED_KEPT_F]; // v1.0001336 (ERP-1336-C1): server-owned record of used allocated units
     if (col === 'orders') delete newItem[ALLOC_HELD_CANCEL_F]; // v1.0001341 round 2 (ERP-1341-F2): server-owned record of held kept entries
     if (col === 'orders') delete newItem[ALLOC_LEFT_F]; // v1.0001344 (F4): server-owned record of in-transit entries that left the order
+    if (col === 'orders') delete newItem[GIVEN_IDS_F]; // t197: server-owned
     if (col === 'orders' && Array.isArray(newItem.items)) exemptFlagsKeepStored([], newItem.items); // Round 1324 (ERP-IDLESS-PO-PART): server-owned exemption fields
     const poDroppedC = (col === 'orders' && Array.isArray(newItem.items)) ? poFieldsKeepStored([], newItem.items) : 0; // Round 1325 round 3 (money): a new part gets no client PO number / PO group
     const rcvOutC = []; // Round 1326 round 2 (validator 1326 M1, CR1): a new order's parts get no client receivedQty / receipt status (RECEIVED, STOCKED)
@@ -9466,6 +9468,7 @@ const updateInCollection = (col) => (req, res) => {
     if (col === 'orders') { if (oldItem[ALLOC_USED_KEPT_F] !== undefined) updated[ALLOC_USED_KEPT_F] = JSON.parse(JSON.stringify(oldItem[ALLOC_USED_KEPT_F])); else delete updated[ALLOC_USED_KEPT_F]; } // v1.0001336 (ERP-1336-C1)
     if (col === 'orders') { if (oldItem[ALLOC_HELD_CANCEL_F] !== undefined) updated[ALLOC_HELD_CANCEL_F] = JSON.parse(JSON.stringify(oldItem[ALLOC_HELD_CANCEL_F])); else delete updated[ALLOC_HELD_CANCEL_F]; } // v1.0001341 round 2 (ERP-1341-F2)
     if (col === 'orders') { if (oldItem[ALLOC_LEFT_F] !== undefined) updated[ALLOC_LEFT_F] = JSON.parse(JSON.stringify(oldItem[ALLOC_LEFT_F])); else delete updated[ALLOC_LEFT_F]; } // v1.0001344 (F4)
+    if (col === 'orders') { if (oldItem[GIVEN_IDS_F] !== undefined) updated[GIVEN_IDS_F] = JSON.parse(JSON.stringify(oldItem[GIVEN_IDS_F])); else delete updated[GIVEN_IDS_F]; } // t197: server-owned
     if (col === 'orders') ['takenSupplierLots', 'supplierLots'].forEach(k => { if (oldItem[k] !== undefined) updated[k] = JSON.parse(JSON.stringify(oldItem[k])); else delete updated[k]; }); // server-owned
     // The history of an order, a stock row, a customer or a supplier is written by the server only: start from a copy of the stored list, never from the body.
     if (col === 'orders' || col === 'inventory' || CONTACTS.includes(col)) updated.logs = copyHistory(oldItem.logs);
@@ -15064,6 +15067,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 // v1.0001343 (ERP-STOCKCANCEL-DELIVERED-ENTRY, money): an in-transit entry the rollback takes off the order (not a kept delivered PO,
                 // which moves to keptSupplierPos below) takes its money to the live stock part its units go back to, or stays owed as a kept
                 // delivered PO on its cancelled stock order (entryLeavesOrder), before the release below
+                givePartIds(order, db.orders || [], oldOrder); // t197: before step one, so that every step sees the same part
                 { const rbHeld0 = allocHeldEntryIds(order); (order.items || []).forEach(it => (compIsObj(it) ? partListOf(it) : []).forEach(c => { if (isInTransitEntry(c, db.orders) && !isKeptDeliveredPo(c) && !rbHeld0.has(String(c.id))) entryLeavesOrder(db, order, c, user); })); }
                 const rbReleased = releaseSupplierAllocationsOfOrder(db, order);
                 const rollbackOld = openHistory(JSON.parse(JSON.stringify(order)));
@@ -15361,6 +15365,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 // whose stock order no longer exists (it was hard deleted): this order is then the only record of that delivered debt
                 { const orphanR = orphanDeliveredEntryRefusal(order, db); if (orphanR) return res.status(400).json(orphanR); }
                 { const paidR = paidDeliveredPoDeleteRefusal(order, db); if (paidR) return res.status(400).json(paidR); } // ERP-1340-R2-NOTES N3
+                givePartIds(order, db.orders || [], oldOrder); // t197
                 // 1. Revert Inventory
                 // v1.0001345 (O1, stored stock): a part of this order that reserves a stock row (the reconcile rule, compReservedQty) gives
                 // that reservation back here as well. Before, only a taken-from-stock part (source STOCK) gave it back: an in-transit entry
@@ -15439,6 +15444,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 const rjReleased = releaseSupplierAllocationsOfOrder(db, order);
                 // CX16: a rejected order cannot be rejected again.
                 if (statusForChecks(order) === OrderStatus.REJECTED) throw new Error('Refused: order already rejected' + (orderHoldNote(order) && '.' + orderHoldNote(order)));
+                givePartIds(order, db.orders || [], oldOrder); // t197: before anything is kept or held under the part's id
                 // v1.0001334 round 5 (C-NEW-4, ERP-CNEW4-REJECT-CONSUMED, money): the consumed PO parts (bought on a supplier PO, used up by
                 // production, still owed: consumedPoPartsOf), taken BEFORE the cancel changes anything. Each keeps its PO number, supplier,
                 // status and figures and is marked kept (keptOnOrderCancel), like a consumed part already 'Manufactured'. Before: a part

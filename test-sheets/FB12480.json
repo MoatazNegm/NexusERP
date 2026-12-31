@@ -1,0 +1,65 @@
+[
+  {
+    "step_number": "1",
+    "description": "[FB12480 section A] An order holds 4 units taken from a stock order while still on their way (0, 2 or 4 delivered), stored without an id. The part leaves by order save, line edit, line delete, rollback to Logged, cancel or hard delete; the stock order is live, bought again on another PO, cancelled, cancelled with its own PO kept, without the part, or gone. Made-up data in a private test copy only; every case runs twice, once with part ids and once without, each on its own order and stock order.",
+    "success_symptom": "The same answer and figures as for the part with an id: units back on the live stock part, delivered units kept and owed on the cancelled stock order, refused when nothing could record the debt.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "2",
+    "description": "[FB12481 section B] Two or three equal parts without ids leave at once, or one after the other. Made-up data in a private test copy only; every case runs twice, once with part ids and once without, each on its own order and stock order.",
+    "success_symptom": "Every part counts: with a cancelled stock order each delivered part is kept there as a record of its own (three parts of 456.00: 1368.00 owed).",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "3",
+    "description": "[FB12482 section C] The client sends the list givenPartIds left out, empty, null, as a text or with made-up ids, on a normal order and after a rollback to Logged; a new order is sent with it. Made-up data in a private test copy only; every case runs twice, once with part ids and once without, each on its own order and stock order.",
+    "success_symptom": "The order keeps the list of the server (none after a save, the two ids after the rollback); the new order has none.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "4",
+    "description": "[FB12483 section D] The order is saved unchanged, with a new part, or with the two parts in the other order. Made-up data in a private test copy only; every case runs twice, once with part ids and once without, each on its own order and stock order.",
+    "success_symptom": "Nothing moves, both parts stay.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "5",
+    "description": "[FB12484 section E, F, G] An alike part from the shelf stays while the taken one is removed; a hard delete with the stock order gone; a payment row that names no part. Made-up data in a private test copy only; every case runs twice, once with part ids and once without, each on its own order and stock order.",
+    "success_symptom": "The removed part moves; the delete is refused with 400 twice; the payment ends as with an id.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "6",
+    "description": "[FB12485 section H] After the removal an old copy of the order is sent again. Made-up data in a private test copy only; every case runs twice, once with part ids and once without, each on its own order and stock order.",
+    "success_symptom": "The amount owed and the stock order stay as they were; the part comes back only as a new part that is not bought.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "7",
+    "description": "[FB12486 section I] The part is renamed, sent without its stock link, without or with another PO number, with another stock part named, as STOCK, or with quantity 3 (order save and line edit). Made-up data in a private test copy only; every case runs twice, once with part ids and once without, each on its own order and stock order.",
+    "success_symptom": "The amount owed and the stock order do not change (quantity 3: as with an id).",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "8",
+    "description": "[FB12487 section J] Production is started and one of two units is made from the taken part. Made-up data in a private test copy only; every case runs twice, once with part ids and once without, each on its own order and stock order.",
+    "success_symptom": "The same figures as with an id, nothing moves.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "9",
+    "description": "[FB12488 section K] Seven chains of cancel, rollback, order save and hard delete, with one and three parts, 4 and 2 of 4 delivered, for every state of the stock order. Made-up data in a private test copy only; every case runs twice, once with part ids and once without, each on its own order and stock order.",
+    "success_symptom": "The same figures as with an id after every step. Stock order cancelled with its own PO kept, all delivered: 2280.00 owed after every step (never 2736.00 or 3648.00).",
+    "points": "1",
+    "record": "status"
+  }
+]

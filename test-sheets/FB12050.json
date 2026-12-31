@@ -30,7 +30,7 @@
  {
   "step_number": "5",
   "description": "[FB12054 section E] Older data: the taken part has no id, or shares its id with another part of the order. The stock order is cancelled or its PO reverted; 4 units arrived, or none. Remove it every way; save the order unchanged; then follow the message: cancel the whole order (no id) or roll it back to Logged (shared id). Orders are made-up; every case has its own supplier, a stock order with a supplier PO of 10 units at 114 with tax, and a customer order that takes 4 of them (456). Read after each step: what the supplier ledger shows as owed, the money in the supplier's wallet, units in stock and reserved, the order's parts. Private test copy only.",
-  "success_symptom": "Units arrived: removing is refused (400) in English and Arabic, nothing changed, 456 stays owed (before: 200 and the debt was gone). Nothing arrived: accepted. Saving unchanged: accepted. Following the message: accepted, 456 stays owed and the 4 units are in stock.",
+  "success_symptom": "Units arrived, no id: accepted (200) and 456 stays owed on the stock order (since t197, FB12480; refused before). Units arrived, shared id: removing is refused (400) in English and Arabic, nothing changed, 456 stays owed (before: 200 and the debt was gone). Nothing arrived: accepted. Saving unchanged: accepted. Following the message: accepted, 456 stays owed and the 4 units are in stock.",
   "points": "1",
   "record": "status"
  }
