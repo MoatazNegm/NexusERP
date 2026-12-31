@@ -3324,7 +3324,9 @@ User request 2026-12-17: the inventory / stock keeper enters the parts he alread
 - **Fix:** `shared/unnamedMoney.js` `unnamedMoneyRefusal`, called by `refuseUnnamedMoney` (`server.js`) in `cancel-component-po`, `cancel-po-batch` and `amend-po-extension` before anything is written: 400 in English and Arabic, naming every part in doubt and the way out (`revert-po`).
 - **Not refused:** parts on the same PO, money that names a PO or another order, another supplier, a part with units received. `revert-po` (the way out) and cancelling the whole order are unchanged.
 - **Parts without a PO number:** each counts as a PO of its own. `revert-po` refuses such a part, so its text names another way out. When no part has a number, the only step left is to record the delivery.
-- **Tests:** `test/unnamedMoney.test.js`, sheet FB12300 (`scripts/fb12300/`).
+- **The way out in the text (task t210 g1-g1; text only):** every part is named with its PO number or "no PO number". `revert-po` is offered only on a part it is accepted on: `revertAccepted` mirrors the refusals of the `revert-po` case in `server.js`, so a new refusal there, or a lifted one (t189: a trading part bought for stock takes nothing off the hub), must be made in both. With no holder, or a holder that cannot be reverted, the text says so and leaves recording the delivery. Money for units already delivered stays on the holder, and the text says it.
+- **Not covered by the text:** old trading parts without the warehouse mark whose units left the hub, and trading or outsourcing lines on a stock order (read as not accepted where the server might accept).
+- **Tests:** `test/unnamedMoney.test.js`, `test/unnamedMoneyWayOut.test.js`, sheet FB12300 (`scripts/fb12300/`).
 
 ## A stock part added already cancelled holds nothing (task t213; APP_VERSION left to the release)
 
