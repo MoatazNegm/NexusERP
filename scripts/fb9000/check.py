@@ -33,7 +33,7 @@ try:
     step('FB9001','R2',RESET,200,NONE,0); step('FB9001','R2',TICK,200,NONE,0); step('FB9001','R2',{'unitCost':50},200,NONE,0)
     step('FB9002','R3',UNTICK,400,('s1','a_R3'),0); step('FB9002','R3',TICK,200,('s1','a_R3'),0)
     step('FB9003','R3',REVERT,400,('s1','a_R3'),0); step('FB9003','R3',RESET,400,('s1','a_R3'),0)
-    step('FB9004','R4',TICK,200,('s1','a_R4'),228)
+    step('FB9004','R4',TICK,200,('-','a_R4'),0)
     step('FB9005','R5',REVERT,200,NONE,0); step('FB9005','R5',TICK,200,NONE,0); step('FB9005','R5',{'unitCost':50},200,NONE,0)
     step('FB9006','R6',dict(REVERT,supplierId='s2',supplierName='Sup Two'),200,('s2','a_R6'),0)
     step('FB9007','R7',{'description':'Renamed'},200,('s1','a_R7'),0); step('FB9007','R8',REVERT,200,('s1','a_R8'),0)

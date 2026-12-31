@@ -128,6 +128,8 @@ import { buyingClosed, boughtStatus, cleanNewPart, cleanNewItems, partChangeRefu
 import { owedWithoutPoRefusal } from './shared/owedWithoutPo.js';
 import { newPartRefusal } from './shared/newPartOwed.js';
 import { capitaliseType, dropSupplierOnAddedParts, dropSupplierOnOutsourcing, linesWithId } from './shared/outsourceSupplier.js';
+import { planNoNewOutsourcingDebt } from './shared/outsourceOwed.js';
+import { giveUpSupplier, takeBackSupplier } from './shared/issuedPo.js';
 import { itemsRefusal, typeRefusal } from './shared/lineInput.js'; // t143: the lines are a list, a line type is text
 import { planKeepNoStatus } from './shared/keepNoStatus.js';
 import { offerSupplierDrop } from './shared/offerSupplier.js';
@@ -6142,6 +6144,8 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
     // 3. Process Items and Components
     dropLeftEntryEchoes(compKeepBase, order, db, user); // v1.0001343 round 2 (C3): a stale copy of an in-transit entry that left this order
     allocSourceSanitizeOrder(compKeepBase, order); // v1.0001319: the stock-allocation source link only as the server wrote it (whole order, once)
+    // t157 (money): no part of an OUTSOURCING line starts to owe a supplier in this write; one that owed before keeps what it owes
+    const settleOutsourcing = planNoNewOutsourcingDebt(compKeepBase, order);
     // t144 (money): a stored part with no status that owes money is not turned into NEW by this pass
     const restoreNoStatus = planKeepNoStatus(compKeepBase?.items, order.items, db.orders);
     // A line that becomes OUTSOURCING gives up the supplier of its parts that are not bought yet (never a supplier payable); a stored part that
@@ -6407,6 +6411,7 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
     });
 
     restoreNoStatus();
+    settleOutsourcing().forEach(({ at, components }) => order.logs.push(createAuditLog(`[AUTO] Item ${at + 1} is OUTSOURCING: supplier removed from ${components} part(s); an outsourcing cost is not owed to a supplier.`, order.status, user)));
 
     // 4. Force Status Evaluation
     if (!skipStatusEval && !order.rolledBackToLogged) {
@@ -10286,7 +10291,7 @@ app.get('/api/v1/procurement/history', (req, res) => {
                         price: comp.unitCost ?? comp.cost ?? 0,
                         quantity: comp.quantity || 1,
                         unit: comp.unit || 'Units',
-                        supplierName: supplier ? supplier.name : (comp.supplierName || 'Unassigned'),
+                        supplierName: supplier ? supplier.name : (comp.supplierName || comp.issuedToName || 'Unassigned'), // t157: whom an outsourcing contract was issued to
                         poNumber: comp.poNumber || '',
                         status: comp.status || 'PENDING',
                         orderStatus: order.status || ''
@@ -11837,6 +11842,7 @@ app.get('/api/v1/reports/orders', (req, res) => {
                     (c.partNumber && c.partNumber.toLowerCase().includes(q)) ||
                     (c.supplierPartNumber && c.supplierPartNumber.toLowerCase().includes(q)) ||
                     (c.supplierName && c.supplierName.toLowerCase().includes(q)) ||
+                    (typeof c.issuedToName === 'string' && c.issuedToName.toLowerCase().includes(q)) || // t157: whom an outsourcing contract was issued to
                     (c.description && c.description.toLowerCase().includes(q)) ||
                     (c.rfpId && c.rfpId.toLowerCase().includes(q)) ||
                     (c.awardId && c.awardId.toLowerCase().includes(q)) ||
@@ -14853,6 +14859,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
             transferReceivedItemsToFreeStock(order, db, `Supplier PO Cancellation: ${cancelReason}`, user, comp); // t176: this part, not every part with its id
 
             const oldPoNumber = comp.poNumber || 'N/A';
+            takeBackSupplier(comp); // t157: an issued outsourcing contract names whom it was issued to; the record ends with it
             const oldSupplier = comp.supplierName || comp.supplierId || 'N/A';
 
             comp.cancelledPoNumber = oldPoNumber;
@@ -15517,7 +15524,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                             // reservation is released once by reconcileInventory after the switch
                             comp.status = 'IN_STOCK'; // Or specific status indicating released
                             // v1.0001217: a supplier PO that was delivered keeps its PO number and supplier, so the supplier ledger keeps the delivered value.
-                            if (comp.source !== 'PROCUREMENT' || !(rjDelivered(comp) > 0)) { if (comp.poNumber) comp.releasedPoNumber = comp.poNumber; /* NC2b (ERP-APPBUGS): Part History keeps the PO number */ delete comp.poNumber; delete comp.supplierId; delete comp.supplierName; }
+                            if (comp.source !== 'PROCUREMENT' || !(rjDelivered(comp) > 0)) { if (comp.poNumber) comp.releasedPoNumber = comp.poNumber; /* NC2b (ERP-APPBUGS): Part History keeps the PO number */ takeBackSupplier(comp); /* t157: the record of the contract ends */ delete comp.poNumber; delete comp.supplierId; delete comp.supplierName; }
                             comp.receivedQty = 0;
                         }
                     });
@@ -16513,12 +16520,15 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                                 if (payload.contractNumber && payload.contractNumber.trim()) {
                                     comp.contractNumber = payload.contractNumber.trim();
                                 }
+                                // t157 (money): outsourcing has no supplier and is never owed to one; the PO keeps its number and says whom it was issued to (issuedToId, issuedToName)
+                                comp.poNumber = payload.poNumber;
+                                giveUpSupplier(comp);
                                 auditDetails.push(`[${comp.id}: contract=${comp.contractNumber || 'auto'}, startDate=${comp.contractStartDate || 'N/A'}]`);
                             } else {
                                 comp.status = 'ORDERED';
+                                comp.poNumber = payload.poNumber;
                             }
                             comp.sendPoId = sendPoId;
-                            comp.poNumber = payload.poNumber;
                             comp.procurementStartedAt = new Date().toISOString();
                             comp.statusUpdatedAt = new Date().toISOString();
                             updatedCount++;
@@ -16761,6 +16771,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 delete comp.cancellationReason;
                 delete comp.sendPoId;
                 delete comp.poNumber;
+                takeBackSupplier(comp); // t157: AWARDED again, to the supplier it was awarded to; nothing is owed
                 delete comp.contractStartDate;
                 delete comp.contractNumber;
                 order.logs.push(createAuditLog(`Reverted PO for component ${comp.description} (PO: ${oldPoNumber}) from ${oldStatus} back to AWARDED. Reason: ${revertReason}.`, 'REVERTED_TO_AWARD', user));
@@ -18688,6 +18699,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     supplierPartNumber: stockComp.supplierPartNumber,
                     componentNumber: stockComp.componentNumber || `CMP-${order.internalOrderNumber || 'ORD'}-${Date.now().toString().slice(-4)}`,
                     poNumber: stockComp.poNumber,
+                    ...(stockComp.issuedPoNumber !== undefined ? { issuedPoNumber: stockComp.issuedPoNumber, issuedToId: stockComp.issuedToId, issuedToName: stockComp.issuedToName } : {}), // t157 (money): units of an issued outsourcing contract are owed to no supplier here either
                     sendPoId: stockComp.sendPoId,
                     rfpId: stockComp.rfpId,
                     awardId: stockComp.awardId,

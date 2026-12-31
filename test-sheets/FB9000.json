@@ -30,7 +30,7 @@
  {
   "step_number": "5",
   "description": "[FB9004 old pending record] Part already PENDING_OFFER that still carries s1: Tick.",
-  "success_symptom": "200; the box never drops the supplier: s1 stays and 228 becomes owed (as before).",
+  "success_symptom": "200; outsourcing has no supplier (t157): s1 is removed and nothing becomes owed.",
   "points": "1",
   "record": "status, supplier, owed"
  },

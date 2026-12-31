@@ -379,6 +379,9 @@ export interface ManufacturingComponent {
   rfpId?: string;
   awardId?: string;
   sendPoId?: string;
+  issuedPoNumber?: string; // t157: same as poNumber = the PO names no supplier and is owed to none (outsourcing)
+  issuedToId?: string;
+  issuedToName?: string;
   status?: CompStatus;
   statusUpdatedAt?: string;
   procurementStartedAt?: string;

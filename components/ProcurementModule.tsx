@@ -11,6 +11,7 @@ import { getDynamicOrderStatusStyle } from '../constants';
 import { canRollbackToLogged, ROLLBACK_TO_LOGGED_DENIED, rollbackToLoggedStateRefusal } from '../shared/orderPermissions';
 import { poDocTotals, taxPctOrDefault } from '../shared/arap';
 import { canOfferStock, resolutionStatusKey } from '../shared/stockChoice';
+import { poDocumentOf } from '../shared/poDocument';
 import { marginBlanket, reopenIsBlanket } from '../shared/contractLink'; // t193
 import { createNoRfpToggles } from '../utils/noRfpToggles';
 
@@ -1684,12 +1685,6 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
   const handleDownloadPO = async (order: CustomerOrder, comp: ManufacturingComponent) => {
     if (isPoPdfGenerating) return;
 
-    const supplier = suppliers.find(s => s.id === comp.supplierId);
-    if (!supplier) {
-      alert("Supplier data missing. Cannot generate PO.");
-      return;
-    }
-
     try {
       // Fetch fresh data to ensure contractStartDate and other fields are up-to-date
       const freshOrders = await dataService.getOrders();
@@ -1700,39 +1695,19 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
         return;
       }
 
-      // Find all components in this order sharing the same PO number from THIS supplier
-      const items: { item: CustomerOrderItem, comp: ManufacturingComponent }[] = [];
-      freshOrder.items.forEach(i => {
-        (i.components || []).forEach(c => {
-          if (c.supplierId === comp.supplierId && ((c.poNumber && comp.poNumber && c.poNumber === comp.poNumber) || (Boolean(c.poNumber) && Boolean(comp.awardId) && c.awardId === comp.awardId && ['ORDERED', 'WAITING_CONTRACT_START', 'RUNNING_CONTRACT', 'RECEIVED', 'STOCKED', 'RESERVED'].includes(c.status || '')))) {
-            items.push({ item: i, comp: c });
-          }
-        });
-      });
-
-      if (items.length === 0) {
-        alert("No components found for this PO number.");
+      // t157: an issued outsourcing contract has no supplier; whom it was issued to stands in fields of its own
+      const doc = poDocumentOf(freshOrder, comp, suppliers);
+      if (doc.refusal || !doc.entries) {
+        alert(doc.refusal === 'NO_SUPPLIER' ? "Supplier data missing. Cannot generate PO." : "No components found for this PO number.");
         return;
       }
 
       setPoDownloadModal({
         order: freshOrder,
         clickedComp: comp,
-        entries: (() => {
-          const allEntries: Array<{ item: CustomerOrderItem; comp: ManufacturingComponent; supplier: Supplier }> = [];
-          freshOrder.items.forEach(i => {
-            (i.components || []).forEach(c => {
-              if (c.poNumber && ['ORDERED', 'WAITING_CONTRACT_START', 'RUNNING_CONTRACT', 'RECEIVED', 'STOCKED', 'RESERVED', 'PARTIALLY_RECEIVED', 'DEPLETED'].includes(c.status || '')) {
-                const sup = suppliers.find(s => s.id === c.supplierId) || ({ id: c.supplierId || 'unknown', name: plainText(c.supplierName) || 'Supplier' } as Supplier);
-                allEntries.push({ item: i, comp: c, supplier: sup });
-              }
-            });
-          });
-          return allEntries.length > 0 ? allEntries : items.map(x => ({ ...x, supplier }));
-        })()
+        entries: doc.entries.map(({ line, part, supplier }) => ({ item: line as CustomerOrderItem, comp: part as ManufacturingComponent, supplier: supplier as Supplier }))
       });
-      const defaultIds = freshOrder.items.flatMap(i => (i.components || [])).filter(c => Boolean(c.poNumber)).map(c => c.id!).filter(Boolean);
-      setPoDownloadSelectedIds(defaultIds.length > 0 ? defaultIds : items.map(x => x.comp.id!).filter(Boolean));
+      setPoDownloadSelectedIds(doc.ids || []);
       setPoDownloadMode('SUPPLIER_GROUP');
     } catch (e: any) {
       alert("Failed to fetch order data: " + (e.message || "Unknown error"));

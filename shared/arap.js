@@ -7,6 +7,7 @@
 //      minus the supplier payments allocated to it, plus the supplier-level AP openings. A cancelled (REJECTED) order counts only the supplier POs
 //      its cancel kept because the supplier delivered on them (v1.0001218).
 
+import { isPoWithoutSupplier } from './issuedPo.js';
 import { isInternalStockOrder, orderFxRate, orderPaymentsLE, blanketRootOf, isClosedBlanketRoot, callOffsOfBlanket, sameCustomerName } from './orderMoney.js';
 import { keptDeliveredPart } from './cancelKeep.js'; // t149
 import { shareById } from './shareById.js'; // t178
@@ -232,7 +233,8 @@ export const isSupplierPoPartAP = (comp) => Boolean(comp) && (comp.source === 'P
 // v1.0001341 (ERP-ALLOC-G1, money): a supplier PO row of its own. An entry an allocation took from RECEIVED stock (shared/allocHeld.js
 // isTakenFromStockEntry, also after production used it up and its source turned CONSUMED with the stock part's PO number) is not: its
 // units stay in the stock part's PO (heldAwayQty below). isSupplierPoPartAP itself is unchanged (the order-change rules read it).
-export const isOwnSupplierPoRowAP = (comp, orders, own) => isSupplierPoPartAP(comp) && !isTakenFromStockEntry(comp, orders, own) && !isOutsourcingNoSupplierPartAP(comp);
+export const isOwnSupplierPoRowAP = (comp, orders, own) => isSupplierPoPartAP(comp) && !isTakenFromStockEntry(comp, orders, own) && !isOutsourcingNoSupplierPartAP(comp)
+    && !isPoWithoutSupplier(comp); // t157 (money): a PO issued on an outsourcing part names no supplier and is owed to none
 // v1.0001342 (ERP-AP-CARD-UNKNOWN, money display; user ruling 2026-12-14 'outsourcing parts have no supplier'): an outsourcing part is
 // paid against its contract cost sheet (the people procurement hires directly), never to a supplier. Such a part = a non-stock part with NO
 // supplier (no supplier id, no supplier name) and NO supplier PO number that carries an outsourcing mark: No RFP needed, status
@@ -240,8 +242,8 @@ export const isOwnSupplierPoRowAP = (comp, orders, own) => isSupplierPoPartAP(co
 // one). One test on the part alone, so every view reads it the same way. Up to v1.0001341 it was counted as payable to a supplier named
 // 'Unknown' by /api/v1/ap, the Finance payables card and the supplier ledger 'All suppliers', while the finance position, the supplier
 // statement and the per-supplier ledger never counted it. Its cost stays a cost ('Costs without a supplier payable', WIP, Profitability).
-// Not covered (still counted, shown as before): a part with a supplier or a supplier PO number (an outsourcing line bought from an agency
-// through an RFP is a real supplier debt), a part whose supplier record was deleted (supplier id kept: a real debt, shown under its stored
+// Not covered (still counted, shown as before): a part with a supplier or a supplier PO number (an older debt on an outsourcing line stays; since
+// t157 no new one arises, see shared/outsourceOwed.js and shared/issuedPo.js), a part whose supplier record was deleted (supplier id kept: a real debt, shown under its stored
 // supplier name), and a part on an issued PO with no supplier and no outsourcing mark (a data fault, still shown as 'Unknown' to be seen).
 const txtAP = (v) => (typeof v === 'string' ? v.trim() : (typeof v === 'number' && Number.isFinite(v) ? String(v) : ''));
 export const isOutsourcingNoSupplierPartAP = (comp) => Boolean(comp) && typeof comp === 'object' && comp.source !== 'STOCK' &&

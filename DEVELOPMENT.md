@@ -3481,3 +3481,16 @@ User request 2026-12-17: the inventory / stock keeper enters the parts he alread
 - **Not changed:** parts with an id; some edits of a part without an id that are refused with an id (for example the source set to CONSUMED), and the other way round; payment rows that name no part.
 - **Known:** the pairing is cubic in the parts of an order, and only runs when the order has such parts (200 parts: 0.4 s, 500 parts: 3 s).
 - **Tests:** `test/partIds.test.js`, sheet FB12480 (`scripts/fb12480/`), FB12050 section E (12 cases changed from refused to accepted).
+
+## An outsourcing part never makes a supplier owed (task t157, critical, money; APP_VERSION left to the release)
+
+- **Rule (user, 2026-12-14):** outsourcing has no supplier. No write makes a part of an OUTSOURCING line start to owe one. A debt that stood there before stays.
+- **Fault:** a supplier part became owed when an OUTSOURCING line was added, when a line's id and type changed together in an order save, when a part was added to a line that was OUTSOURCING already, and when a PO was issued on an awarded part. t143 and t159 closed the first and part of the others; this closes the rest.
+- **Fix, saves:** `planNoNewOutsourcingDebt` (`shared/outsourceOwed.js`), called in `processedOrderInternal`, notes what each part owes before the pass and afterwards takes the supplier from the parts that started to owe. Stored and sent parts are paired by id, then by the fewest differences. A part with a stock link is left alone. It runs after the t143/t159 rules in `shared/outsourceSupplier.js`, which stay.
+- **Fix, PO issue:** `issue-po-batch` calls `giveUpSupplier` (`shared/issuedPo.js`) on an outsourcing part. The PO number **stays in `poNumber`**, so every guard, search and message reads it as before. The part loses its supplier and gets `issuedPoNumber` (the same number), `issuedToId` and `issuedToName`. Only the server writes these three (`EXEMPT_FLAG_FIELDS`).
+- **Money:** `isPoWithoutSupplier` in `isOwnSupplierPoRowAP` (`shared/arap.js`): such a part is owed to nobody. The mark counts only while it equals `poNumber` and the part names no supplier.
+- **Allocation:** `allocate-stock-component` builds the part field by field and takes the three fields along. Code that builds a part this way must do the same, otherwise the units are owed to a supplier without a name.
+- **Cancel, revert:** `takeBackSupplier` ends the record. "Revert to Award" gives the supplier back; nothing is owed.
+- **PO document:** `shared/poDocument.js` collects the parts and names whom the contract was issued to (`-` when the award named nobody).
+- **Changed on purpose:** a save that puts the supplier back on an issued contract is refused (400). FB9004 now expects that the supplier goes.
+- **Tests:** `test/outsourceOwed.test.js`, `test/outsourceOwedOrder.test.js`, `test/issuedPo.test.js`, `test/poDocument.test.js`, sheet FB12390 (`scripts/fb12390/`).

@@ -340,7 +340,8 @@ export const idlessIssuedPoPairs = (storedOrder, newItems, orders) => {
 // to the supplier; written only by register-manufacturing with confirmRelease) is server-owned the same way: a client write keeps the
 // stored value, a new part or a copy gets none, add-component / update-component / the line edit drop a sent one.
 // t175: the list and the rule are in callerMarks.js; the marks of a cancel / PO revert are server-owned like keptNoPo
-export const EXEMPT_FLAG_FIELDS = [...new Set([...OWNED_FIELDS, 'splitFromExtensionPo', 'poReleasedQty'])];
+export const EXEMPT_FLAG_FIELDS = [...new Set([...OWNED_FIELDS, 'splitFromExtensionPo', 'poReleasedQty',
+    'issuedPoNumber', 'issuedToId', 'issuedToName'])]; // t157 (money): the record of a PO that names no supplier (shared/issuedPo.js)
 export const dropOwnedPartFields = (values, stored = null) => { dropOwned(values, stored); EXEMPT_FLAG_FIELDS.forEach(f => { delete values[f]; }); };
 const ownPF = (o, f) => Object.prototype.hasOwnProperty.call(o, f);
 // t171: when several stored lines hold one line id, step (2) looks inside all the lines of that id together.
