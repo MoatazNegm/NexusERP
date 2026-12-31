@@ -6062,6 +6062,32 @@ const findStoredLines = (items, storedItems) => {
   return found;
 };
 
+// t158: the number of a line (orderNumber) is never the caller's: stock rows are found by it. A line that stands for a stored line keeps the
+// stored number, also when it was sent back without its id but with that number; any other line is new and loses what was sent, so that
+// numberLines gives it one. Each stored line stands for one sent line, the first in the list. `storedItems` is only read.
+const keepOwnLineNumbers = (order, storedItems) => {
+  if (!isLineObject(order) || !Array.isArray(order.items)) return;
+  const free = new Set(Array.isArray(storedItems) ? storedItems.filter(isLineObject) : []);
+  // Matching reads the sent numbers, so it comes before any change.
+  const found = findStoredLines(order.items, storedItems);
+  const setNumber = (line, stored) => {
+    if (!stored || stored.orderNumber === undefined) delete line.orderNumber;
+    else line.orderNumber = stored.orderNumber;
+  };
+  const unmatched = [];
+  order.items.forEach((line, i) => {
+    if (!isLineObject(line)) return;
+    if (!found[i]) unmatched.push(line);
+    else setNumber(line, free.delete(found[i]) ? found[i] : undefined);
+  });
+  for (const line of unmatched) {
+    const text = line.id === undefined || line.id === null || line.id === '' ? lineText(line.orderNumber) : '';
+    const stored = text === '' ? undefined : [...free].find((s) => lineText(s.orderNumber) === text);
+    if (stored) free.delete(stored);
+    setNumber(line, stored);
+  }
+};
+
 // t211: the awarded parts on the line of the running line edit; the one-part limit of a TRADING line never removes them
 const LINE_EDIT_KEEPS = new WeakSet();
 const awardedPartRefusal = (part) => {
@@ -6166,6 +6192,9 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
         const text = serviceCostText(markServiceCost(compKeepBase, storedLine, order.items[idx], db.orders));
         if (text) order.logs.push(createAuditLog(`[AUTO] Item ${idx + 1} is OUTSOURCING: ${text}`, order.status, user));
     });
+    // t158: without a copy of the stored order nothing is known about the sent numbers: they stay. Not storedLines above: on the line routes
+    // oldOrder is the changed order itself.
+    if (isNew || compKeepBase) keepOwnLineNumbers(order, isNew ? [] : compKeepBase.items);
     numberLines(order);
     order.items.forEach((item, idx) => {
         if (!item.id) item.id = `item_${Date.now()}_${idx}_${Math.random().toString(36).substr(2, 5)}`;
