@@ -3350,9 +3350,16 @@ User request 2026-12-17: the inventory / stock keeper enters the parts he alread
 - **Fault:** parts that share an id, or have none, were judged together: one bought part protected the supplier of an open one, which then became owed. An owed part without a status, edited in more than two fields in the same save, lost its supplier instead.
 - **Fix:** `shared/matchParts.js` says which one stored part each sent part stands for (one to one; same PO number first, then same status, then the fewest differing fields). `dropSupplierOnOutsourcing` (`shared/outsourceSupplier.js`) decides each part by that stored part: owed or bought keeps the supplier, anything else gives it up. `server.js` is unchanged.
 - **Changed on purpose:** a bought stored part no longer protects a part that does not stand for it.
-- **Known:** a line edit that adds an open copy under the id of an owed part without a status and changes that part's description and quantity still loses the owed amount, in a later pass (`shared/keepNoStatus.js`), as before.
 - **Tests:** `test/matchParts.test.js`, `test/outsourceSupplier*.test.js`, `test/switchEdited.test.js`, sheet FB11431 (`scripts/fb11431/`).
 - **Speed (t143 g1 g2):** `matchParts` compares the parts as numbers and sorts the pairs by counting; it gives the same pairs as before. Switching 10 lines of 100 parts without ids: the matching takes about 0.7 s instead of 2.3 s, the whole first save 3.7 s instead of 7.3 s (same host). Still slow there: `pairSentToStored` (`shared/orderPermissions.js`), about 2.7 s. Guard: `test/matchParts.speed.test.js`.
+
+## An owed part without a status is not lost to a look-alike (task t143 g1 g1; APP_VERSION left to the release)
+
+- **Fault (money):** a line edit sends an open copy (`PENDING_OFFER`) beside a stored part that has no status and is owed, and changes that part in two fields or more. `shared/keepNoStatus.js` paired the stored part with the copy (one field differs); the edited part became NEW and the supplier was owed 114 less, answer 200. With and without a change to OUTSOURCING. This closes the lost amount that was a known point of the section above.
+- **Fix:** a second look per group in `matchGroup`. An owed part that got no sent part, or one with a status of `NOT_OWED_STATUSES`, is paired again with the sent parts without a status that stand for no stored part without a status, by the same rules as before.
+- **Not changed:** the call in `server.js`, parts whose sent part has no status or another status (for example ORDERED), and all results where nothing is left behind.
+- **Whole order save:** with such a copy it is refused (400, `would drop, lower or move money owed`) and stores nothing, as before; the line edit is the way.
+- **Tests:** `test/keepNoStatusSecondLook.test.js`, sheet FB12880 (`scripts/fb12880/`).
 
 ## The receipt mark of a part without an id (task t212; APP_VERSION left to the release)
 

@@ -1,0 +1,65 @@
+[
+  {
+    "step_number": "1",
+    "description": "[FB12880 section A] The look-alike is sent first; the text of 'nut' becomes 'nut new' and its quantity 3. Every order has one MANUFACTURING line with two parts from supplier s1 that share one id: 'nut' (2 x 50 with 14 % tax, stored without a status and without a PO, so it is owed: 114) and 'washer' (RFP sent), when not said otherwise. 'Look-alike' = an open copy of 'nut' (PENDING_OFFER) sent beside it in the same save. Each case is saved in four ways, each on its own order: the line edit and the whole order save, with the line type kept and with the type changed to OUTSOURCING. Read after each: the answer, the parts, what the supplier is owed. Private test copy only.",
+    "success_symptom": "Line edit: accepted (200); 'nut new' keeps its supplier and stays owed, the supplier is owed 57 more (114 to 171); the look-alike and 'washer' are not owed. Its status stays empty; on a line changed to OUTSOURCING it is a running contract. Whole order save: refused (400), nothing stored, the supplier is owed the same (an older guard, unchanged).",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "2",
+    "description": "[FB12881 section B] As section A, but the parts have no ids, stored and sent. Every order has one MANUFACTURING line with two parts from supplier s1 that share one id: 'nut' (2 x 50 with 14 % tax, stored without a status and without a PO, so it is owed: 114) and 'washer' (RFP sent), when not said otherwise. 'Look-alike' = an open copy of 'nut' (PENDING_OFFER) sent beside it in the same save. Each case is saved in four ways, each on its own order: the line edit and the whole order save, with the line type kept and with the type changed to OUTSOURCING. Read after each: the answer, the parts, what the supplier is owed. Private test copy only.",
+    "success_symptom": "Line edit: accepted (200); 'nut new' keeps its supplier and stays owed, the supplier is owed 57 more (114 to 171); the look-alike and 'washer' are not owed. Its status stays empty; on a line changed to OUTSOURCING it is a running contract. Whole order save: refused (400), nothing stored, the supplier is owed the same (an older guard, unchanged).",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "3",
+    "description": "[FB12882 section C] Three edits: the look-alike sent last (quantity 3); text, quantity 3 and unit cost 60 changed; quantity lowered to 1. Every order has one MANUFACTURING line with two parts from supplier s1 that share one id: 'nut' (2 x 50 with 14 % tax, stored without a status and without a PO, so it is owed: 114) and 'washer' (RFP sent), when not said otherwise. 'Look-alike' = an open copy of 'nut' (PENDING_OFFER) sent beside it in the same save. Each case is saved in four ways, each on its own order: the line edit and the whole order save, with the line type kept and with the type changed to OUTSOURCING. Read after each: the answer, the parts, what the supplier is owed. Private test copy only.",
+    "success_symptom": "Line edit: accepted (200); 'nut new' keeps its supplier and stays owed, the supplier is owed 57 more, 91.20 more and 57 less; the look-alike and 'washer' are not owed. Its status stays empty; on a line changed to OUTSOURCING it is a running contract. Whole order save: refused (400), nothing stored, the supplier is owed the same (an older guard, unchanged).",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "4",
+    "description": "[FB12883 section D] Two owed parts, 'nut' and 'bolt' (2 x 20), each with a look-alike, both edited (quantity 3), sent in another order. Every order has one MANUFACTURING line with two parts from supplier s1 that share one id: 'nut' (2 x 50 with 14 % tax, stored without a status and without a PO, so it is owed: 114) and 'washer' (RFP sent), when not said otherwise. 'Look-alike' = an open copy of 'nut' (PENDING_OFFER) sent beside it in the same save. Each case is saved in four ways, each on its own order: the line edit and the whole order save, with the line type kept and with the type changed to OUTSOURCING. Read after each: the answer, the parts, what the supplier is owed. Private test copy only.",
+    "success_symptom": "Line edit: accepted (200); 'nut new' and 'bolt new' keep their supplier and stay owed, the supplier is owed 79.80 more; the look-alike and 'washer' are not owed. Their status stays empty; on a line changed to OUTSOURCING they are a running contract. Whole order save: refused (400), nothing stored, the supplier is owed the same (an older guard, unchanged).",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "5",
+    "description": "[FB12884 section E] As section A, with the stored status of 'nut' an empty text, and null. Every order has one MANUFACTURING line with two parts from supplier s1 that share one id: 'nut' (2 x 50 with 14 % tax, stored without a status and without a PO, so it is owed: 114) and 'washer' (RFP sent), when not said otherwise. 'Look-alike' = an open copy of 'nut' (PENDING_OFFER) sent beside it in the same save. Each case is saved in four ways, each on its own order: the line edit and the whole order save, with the line type kept and with the type changed to OUTSOURCING. Read after each: the answer, the parts, what the supplier is owed. Private test copy only.",
+    "success_symptom": "Line edit: accepted (200); 'nut new' keeps its supplier and stays owed, the supplier is owed 57 more (114 to 171); the look-alike and 'washer' are not owed. Its status stays empty; on a line changed to OUTSOURCING it is a running contract. Whole order save: refused (400), nothing stored, the supplier is owed the same (an older guard, unchanged).",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "6",
+    "description": "[FB12885 section F] As section A, with 'washer' bought (ORDERED, own PO). Every order has one MANUFACTURING line with two parts from supplier s1 that share one id: 'nut' (2 x 50 with 14 % tax, stored without a status and without a PO, so it is owed: 114) and 'washer' (RFP sent), when not said otherwise. 'Look-alike' = an open copy of 'nut' (PENDING_OFFER) sent beside it in the same save. Each case is saved in four ways, each on its own order: the line edit and the whole order save, with the line type kept and with the type changed to OUTSOURCING. Read after each: the answer, the parts, what the supplier is owed. Private test copy only.",
+    "success_symptom": "Line edit: accepted (200); 'nut new' keeps its supplier and stays owed, the supplier is owed 57 more (114 to 171); the look-alike is not owed, 'washer' keeps its PO amount. Its status stays empty; on a line changed to OUTSOURCING it is a running contract. Whole order save: refused (400), nothing stored, the supplier is owed the same (an older guard, unchanged).",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "7",
+    "description": "[FB12886 section G] Neighbours: all parts sent as stored; a look-alike added while 'nut' stays as stored; a new part without a status (9 x 70) added after the unchanged 'nut'. Every order has one MANUFACTURING line with two parts from supplier s1 that share one id: 'nut' (2 x 50 with 14 % tax, stored without a status and without a PO, so it is owed: 114) and 'washer' (RFP sent), when not said otherwise. 'Look-alike' = an open copy of 'nut' (PENDING_OFFER) sent beside it in the same save. Each case is saved in four ways, each on its own order: the line edit and the whole order save, with the line type kept and with the type changed to OUTSOURCING. Read after each: the answer, the parts, what the supplier is owed. Private test copy only.",
+    "success_symptom": "'nut' stays owed and the supplier is owed the same in all of them; nothing else starts to be owed. All accepted, except the whole order save with a look-alike in front: refused, nothing stored.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "8",
+    "description": "[FB12887 section H] As section A, then the order is saved once more as stored. Every order has one MANUFACTURING line with two parts from supplier s1 that share one id: 'nut' (2 x 50 with 14 % tax, stored without a status and without a PO, so it is owed: 114) and 'washer' (RFP sent), when not said otherwise. 'Look-alike' = an open copy of 'nut' (PENDING_OFFER) sent beside it in the same save. Each case is saved in four ways, each on its own order: the line edit and the whole order save, with the line type kept and with the type changed to OUTSOURCING. Read after each: the answer, the parts, what the supplier is owed. Private test copy only.",
+    "success_symptom": "As section A; the second save is accepted and changes nothing.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "9",
+    "description": "[FB12888 section I] As section A on an order held for its margin (line price 60 a unit). Every order has one MANUFACTURING line with two parts from supplier s1 that share one id: 'nut' (2 x 50 with 14 % tax, stored without a status and without a PO, so it is owed: 114) and 'washer' (RFP sent), when not said otherwise. 'Look-alike' = an open copy of 'nut' (PENDING_OFFER) sent beside it in the same save. Each case is saved in four ways, each on its own order: the line edit and the whole order save, with the line type kept and with the type changed to OUTSOURCING. Read after each: the answer, the parts, what the supplier is owed. Private test copy only.",
+    "success_symptom": "Line edit: accepted (200); 'nut new' keeps its supplier and stays owed, the supplier is owed 57 more (114 to 171); the look-alike and 'washer' are not owed. Its status stays empty also on a line changed to OUTSOURCING. Whole order save: refused (400), nothing stored, the supplier is owed the same (an older guard, unchanged).",
+    "points": "1",
+    "record": "status"
+  }
+]

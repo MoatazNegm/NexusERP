@@ -116,17 +116,35 @@ const matchChanged = (stored, sent, match) => {
     });
 };
 
+const hasStatus = ({ part }) => part.status != null && part.status !== '';
+const carriesNothing = ({ part }) => {
+    try {
+        return NOT_OWED_STATUSES.includes(String(part.status).toUpperCase());
+    } catch {
+        return false;
+    }
+};
+
 // Stored part -> the sent part that stands for it, for one group.
 const matchGroup = ({ stored, sent }, pairs) => {
     stored.forEach(describe);
     sent.forEach(describe);
+    const partner = new Map();
     const match = (t, s) => {
         t.taken = true;
         s.taken = true;
+        partner.set(t, s).set(s, t);
         pairs.push([t, s]);
     };
     matchEqual(stored, sent, match);
     matchChanged(stored.filter((t) => !t.taken), sent.filter((s) => !s.taken), match);
+
+    // Second look: an amount must not stay behind while a sent part without a status stands for nothing without a status.
+    const left = stored.filter((t) => t.due && (!partner.has(t) || carriesNothing(partner.get(t))));
+    if (!left.length) return;
+    const open = sent.filter((s) => !hasStatus(s) && (!partner.has(s) || hasStatus(partner.get(s))));
+    for (const entry of [...left, ...open]) entry.taken = false;
+    matchChanged(left, open, match);
 };
 
 // True when this stored part has no status and carries an amount, so it may be put back.
@@ -165,7 +183,7 @@ export const planKeepNoStatus = (storedLines, nextLines, orders) => {
         });
     }
     return () => keep.forEach(({ after, had, status }) => skipOdd(() => {
-        if (!NOT_OWED_STATUSES.includes(String(after.status).toUpperCase())) return;
+        if (!carriesNothing({ part: after })) return;
         if (had) after.status = status;
         else delete after.status;
     }));
