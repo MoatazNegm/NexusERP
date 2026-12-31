@@ -1,4 +1,4 @@
-// FB12660-FB12665 (t183): node live.mjs <app tree with its npm packages> [port] [section letter]: a bought part in a later state (IN_STOCK,
+// FB12660-FB12665 (t183), FB12760-FB12762 (t217, sections G to I): node live.mjs <app tree with its npm packages> [port] [section letter]: a bought part in a later state (IN_STOCK,
 // CONSUMED, DELIVERED ...) with no stored count is delivered, and no chain of steps loses what is owed on it. On the app's own server.js
 // with small made-up data (cloud stores and mail off). Every case has its own order, supplier and stock row. Exit code 1 when a case fails.
 import { spawn } from 'node:child_process'; import crypto from 'node:crypto'; import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'; import { pathToFileURL } from 'node:url';
@@ -26,11 +26,20 @@ for (const status of ['IN_STOCK', 'CONSUMED', 'DELIVERED']) {
   add(`E: ${status}, 114 of 228 paid: amended, then hard delete`, { part: { status }, paid: 114, steps: [['amend', 200], ['hd', 400]], end: { status, got: 0 } });
 }
 add('F: RECEIVED without a count, amended on a trading line: Manufactured with a count of 4, as before', { type: 'TRADING', part: { status: 'RECEIVED' }, steps: [['amend', 200], ['rej', 200]], after1: { status: 'Manufactured', got: 4 } });
-add('F: Manufactured with neither PO number nor send id: not delivered, as before', { part: { status: 'Manufactured', poNumber: undefined }, steps: [['rej', 200]], last: 0 });
 add('F: ORDERED: Cancel PO works, nothing is owed', { part: { status: 'ORDERED' }, steps: [['cc', 200]], last: 0, end: { status: 'PENDING_OFFER', got: 0 } });
 add('F: RECEIVED without a count, amended: RESERVED, as before', { part: { status: 'RECEIVED' }, steps: [['amend', 200], ['rej', 200]], after1: { status: 'RESERVED', got: 0 } });
 add('F: IN_STOCK with 1 of 4 counted, amended to 1, as before', { part: { status: 'IN_STOCK', receivedQty: 1 }, steps: [['amend', 200], ['rej', 200]], owed: 57, after1: { status: 'RESERVED', got: 1 } });
 add('F: IN_STOCK with 4 units passed on to free stock, order cancelled', { part: { status: 'IN_STOCK', releasedToStockQty: 4 }, steps: [['cc', 400], ['rej', 200]] });
+// FB12760 (t217): the same parts with only a supplier, or without any mark; a service part without a supplier stays a cost
+const NONE = { poNumber: undefined, supplierId: undefined, supplierName: undefined };
+for (const status of ['RECEIVED', 'STOCKED', 'RESERVED', ...LATER, 'Manufactured', ' in \t-stock ']) for (const [name, more] of [['supplier only', { poNumber: undefined }], ['no number, no supplier', NONE], ['PO number, no supplier', { ...NONE, poNumber: 'PO-N' }]]) {
+  const part = { status, ...more }, s = JSON.stringify(status), free = ['RECEIVED', 'STOCKED', 'RESERVED'].includes(status) ? 4 : 0; // the delivered marks hand their units to free stock at the cancel, as before
+  add(`G: ${s}, ${name}: the order is cancelled, then hard delete`, { part, steps: [['cc', 400], ['hd', 400], ['rej', 200], ['hd', 400]], free });
+  add(`H: ${s}, ${name}: amended, then the same`, { part, steps: [['amend', 200], ['hd', 400], ['rej', 200], ['hd', 400]] });
+}
+for (const [name, more] of [['a contract number', { contractNumber: 'C-1' }], ['no RFP needed', { noRfpNeeded: true }], ['an outsourcing request', { isOutsourcingRequest: true }]])
+  for (const status of ['IN_STOCK', 'MANUFACTURED', 'DELIVERED']) add(`I: a service part with ${name}, ${status}, no supplier: Cancel PO and order cancel work, nothing is owed`, { type: 'OUTSOURCING', owed: 0, part: { status, ...NONE, ...more }, steps: [['cc', 200], ['rej', 200]] });
+add('I: ORDERED without a supplier: the order cancel drops it, as before', { part: { status: 'ORDERED', ...NONE }, steps: [['rej', 200], ['hd', 200]], last: 'order gone', after1: { status: 'PENDING_OFFER', got: 0 }, dropped: true });
 
 const run = cases.filter(c => c.n.startsWith(only)), inventory = [], orders = [], suppliers = [], supplierPayments = [];
 const piece = (c, k, m) => ({ id: `${k}${c.id}`, componentNumber: `PN-${k}${c.id}`, description: `piece ${k}${c.id}`, quantity: 4, unit: 'pcs', unitCost: 50, taxPercent: 14, source: 'PROCUREMENT', supplierId: `s${c.id}`, supplierName: `Supplier ${c.id}`, poNumber: `PO-${k}${c.id}`, ...(c.part.poNumber === undefined && 'poNumber' in c.part ? {} : { sendPoId: `g${c.id}` }), statusUpdatedAt: T, ...m });
@@ -62,19 +71,21 @@ try {
   const DO = { amend: ['amend-po-extension', {}], cc: ['cancel-component-po', {}], ccx: ['cancel-component-po', { isExtension: true }], cb: ['cancel-po-batch', {}], hd: ['hard-delete-order', {}], rej: ['reject-order', {}] };
   const fit = (c, want) => { const p = stored(`O${c.id}`)?.items[0].components.find(x => x.id === `p${c.id}`); if (!p) return ' part gone'; const got = Number(p.receivedQty) || 0, used = Number(p.consumedQty) || 0;
     return p.status === want.status && got === want.got && (want.used === undefined || used === want.used) ? '' : ` part is ${J(p.status)} count ${got} used ${used}`; };
+  const freeUnits = (c) => read().inventory.filter(x => J(x).includes(`PN-p${c.id}"`)).reduce((t, x) => t + (Number(x.quantityInStock) || 0) - (Number(x.quantityReserved) || 0), 0);
   for (const c of run) {
     let bad = '';
     for (const [k, [name, code]] of c.steps.entries()) {
       const [action, more] = name.startsWith('uc:') ? ['update-component', { updates: { status: name.slice(3) } }] : DO[name];
       const ids = action === 'cancel-po-batch' ? { sendPoId: `g${c.id}` } : /reject|hard/.test(action) ? {} : { itemId: `l${c.id}`, compId: `p${c.id}`, componentId: `p${c.id}` };
       const r = await act(`O${c.id}`, action, { ...ids, ...more }); await new Promise(z => setTimeout(z, 40));
-      const left = stored(`O${c.id}`) ? owed(c) : 'order gone', want = k === c.steps.length - 1 && c.last !== undefined ? c.last : c.owed;
+      const left = stored(`O${c.id}`) ? owed(c) : 'order gone', want = k === c.steps.length - 1 && c.last !== undefined ? c.last : (c.dropped ? 0 : c.owed);
       if (r.code !== code) bad += ` step ${name}: ${r.code}, expected ${code} ${r.text.slice(0, 160)}`;
       if (left !== want) bad += ` after ${name}: owed ${left}, expected ${want}`;
       if (k === 0 && c.after1) bad += fit(c, c.after1);
       if (bad) break;
     }
     if (!bad && c.end) bad += fit(c, c.end);
+    if (!bad && c.free !== undefined) { const n = freeUnits(c); if (n !== c.free) bad += ` free stock ${n}, expected ${c.free}`; }
     if (bad) { wrong += 1; console.log(`FAIL ${c.n}:${bad}`); }
   }
   console.log(`${run.length - wrong} of ${run.length} cases passed`);

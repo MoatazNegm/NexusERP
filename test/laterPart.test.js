@@ -9,7 +9,14 @@ const record = (p) => ({ id: 'r1', status: 'OPEN', items: [{ id: 'l1', productio
 
 test('a later part counts its quantity', () => {
     for (const status of ['received', 'In Stock', 'in-manufacturing', 'Manufactured', 'CONSUMED', 'DEPLETED', 'DELIVERED']) assert.equal(deliveredUnits(part(status)), 2);
-    assert.equal(deliveredUnits(part('MANUFACTURED', { poNumber: ' ' })), 0);
+    // t217: also with only a supplier or without any mark; a service part without a supplier is a cost
+    for (const more of [{ poNumber: ' ' }, { poNumber: '', supplierId: '' }]) assert.equal(deliveredUnits(part(' in \t-stock ', more)) + deliveredUnits(part('MANUFACTURED', more)), 4);
+    for (const more of [{ noRfpNeeded: true }, { isOutsourcingRequest: true }, { contractNumber: 'C-1' }]) {
+        assert.equal(deliveredUnits(part('MANUFACTURED', { poNumber: '', supplierId: '', ...more })), 0);
+        assert.equal(deliveredUnits(part('MANUFACTURED', { poNumber: '', ...more })), 2);
+    }
+    assert.equal(deliveredUnits(part('MANUFACTURED', { poNumber: '', supplierId: '', contractNumber: { toString: 1, valueOf: 1 } })), 0);
+    assert.equal(deliveredUnits(part('MANUFACTURED', { taxPercent: { toString: 1, valueOf: 1 } })), 2);
     assert.equal(deliveredUnits(part('ORDERED')), 0);
 });
 
