@@ -186,8 +186,8 @@ const editLine = async (oid, iid, f, u = 'adm1') => { const l = JSON.parse(JSON.
   const r = await req('POST', '/api/v1/orders', newOrder('ORD-K7', [tl('k7', 'K7 trading line', { approvedForDispatchQty: 2, dispatchedQty: 2, shippedQty: 1, deliveredQty: 1, hubReceivedQty: 0 })]), 'sales1');
   const o = await created(r); const l = o && o.items[0]; const lg = o && o.logs.filter(x => /Server-owned line counts/.test(String(x.message || ''))).map(x => String(x.message));
   let shared = null; try { const m = await import(process.env.APP_DIR + '/shared/orderPermissions.js'); shared = [m.LINE_PROGRESS_COUNTS && m.LINE_PROGRESS_COUNTS.join(','), m.NEW_LINE_SERVER_COUNTS === m.LINE_PROGRESS_COUNTS]; } catch (e) { shared = String(e).slice(0, 80); }
-  check('FB3826', 'K7 sales1 creates ORD-K7 with a line carrying approved 2 / dispatched 2 / shipped 1 / delivered 1 / hub 0: 201, no count stored, one order log line "Server-owned line counts ... made / hub / dispatch / delivery count on 1 new line"; shared LINE_PROGRESS_COUNTS = the six counts and is the new-line list',
-    r.s === 201 && cnt(l).every(zeroish) && lg && lg.length === 1 && lg[0].includes('made / hub / dispatch / delivery count on 1 new line') && same(shared, [COUNTS.join(','), true]),
+  check('FB3826', 'K7 sales1 creates ORD-K7 with a line carrying approved 2 / dispatched 2 / shipped 1 / delivered 1 / hub 0: 201, no count stored, one order log line "Server-owned line counts ... made / hub / dispatch / delivery count on 1 new line"; shared LINE_PROGRESS_COUNTS = the six counts and the release mark hubReceiptsSettled (t148), and is the new-line list',
+    r.s === 201 && cnt(l).every(zeroish) && lg && lg.length === 1 && lg[0].includes('made / hub / dispatch / delivery count on 1 new line') && same(shared, [[...COUNTS, 'hubReceiptsSettled'].join(','), true]),
     { r: brief(r), cnt: cnt(l), lg, shared });
 }
 // K8: odd client values on a stored line (text, list, object, true, negative) through the line edit: stored counts unchanged, no 500

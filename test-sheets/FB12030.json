@@ -1,0 +1,58 @@
+[
+  {
+    "step_number": "1",
+    "description": "[FB12030 section A] One part whose units are only at the Product Hub (never booked into the warehouse): the order is cancelled, rolled back to Logged, or its PO is reverted; the part has its own number, or the number of its line, or a stock row of its number exists already; also half units. Private test copy only, made-up data.",
+    "success_symptom": "The stock grows by exactly the units received (5, or 2.5), never by twice as many, and the hub count is 0 afterwards.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "2",
+    "description": "[FB12031 section B] A line with two such parts (3 and 2): the PO of one is reverted, then the other, or the order is cancelled or rolled back; also a cancel and then a reopen. Private test copy only, made-up data.",
+    "success_symptom": "The revert of one part moves only its own units and leaves the units of the other at the hub (3 moved, 2 left). In all exactly 5 units come into stock, and the reopen adds nothing.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "3",
+    "description": "[FB12032 section C] A part received beside a part that has not arrived: the PO of the part that has not arrived is cancelled or reverted. Also a part received through the warehouse beside a part that is only at the hub: one of the two is reverted, then the order is cancelled. Private test copy only, made-up data.",
+    "success_symptom": "Cancelling the part that has not arrived adds no stock and the 3 received units stay at the hub for the customer. Units received through the warehouse are on their stock row already and are not added again; reverting one part leaves the hub units of the other.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "4",
+    "description": "[FB12033 section D] A line that needs 4 of each of two parts, released at once and one part after the other; own stock beside a partly received part; more received (7) than the line quantity (5); 2 of 5 units delivered before the revert. Private test copy only, made-up data.",
+    "success_symptom": "Stock grows by the units of every part once: 8; 4 and then 8; 2; 7. With 2 units delivered, reverting the part of 3 adds 3 and leaves 2 at the hub. After the first part of the 4 + 4 line left, the hub count is 0.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "5",
+    "description": "[FB12034 section E] Older data: a part marked 'Manufactured' with no receipt (alone, beside a received part, beside a warehouse part, with its units at the hub); a part used up by production; an older receipt still on its own stock row, alone and beside a hub-only part. Private test copy only, made-up data.",
+    "success_symptom": "A mark without a receipt adds no units of its own (0, 3 and 0); hub units it stands for are added once (3). The used-up part and the receipt that is on its row already add nothing.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "6",
+    "description": "[FB12035 section F] Orders an earlier version released already: the hub count is 0 while a receipt is still on a part (the other part was reverted, or the PO of an unarrived part was cancelled), or a part was released and still reads RECEIVED. Also a line whose first part is not bought and stands with the line's own quantity (5, or 6 of three parts) beside received parts, with the note of the earlier release on the stock row; and a line of 4 that needs 4 and 2, first part not bought, never released. The order is cancelled, one is also reopened. Private test copy only, made-up data.",
+    "success_symptom": "No stock is added: these units came into stock with the earlier release. Only for the line that was never released the 2 received units are added.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "7",
+    "description": "[FB12036 section G] Neighbours: a line made here (manufacturing), a line received only through the warehouse with the real receive action, a trading line without parts. Each order is cancelled. Private test copy only, made-up data.",
+    "success_symptom": "As before: 5 units added for the line made here, none more than the 5 received through the warehouse, 3 for the line without parts.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "8",
+    "description": "[FB12037 section H] A bundle line that needs all its parts for each unit (4 + 4, 4 + 8 + 4, one part received through the warehouse, partly received, 2 of 4 delivered, beside a part bought for free stock): the PO of one part is reverted; then a dispatch clearance, a save of the whole order, the revert of the next part, or the cancel. Private test copy only, made-up data.",
+    "success_symptom": "The released part's units come into stock once. The hub count falls to the complete units the remaining parts make (0 when a needed part is gone; never below the 2 delivered), the clearance for dispatch is refused and no older clearance stays above the hub count. The later revert or cancel brings in the units of the parts that stayed (8 in all for 4 + 4, 16 for 4 + 8 + 4), also after the save and when a stock row of their number exists.",
+    "points": "1",
+    "record": "status"
+  }
+]

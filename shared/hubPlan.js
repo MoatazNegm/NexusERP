@@ -2,6 +2,7 @@
 // count: hub count (units handed over stay in it). kind: 'bay' = units counted at the hub and on no stock row; 'row' = at the hub and on a stock
 // row; 'own' = own stock; 'restock' = bought for stock, never counted at the hub; 'none' = used up. offCount (releasedOffHubQty on the part):
 // how many of its released units the hub count no longer holds. planRelease answers null for a line that the older code path handles.
+// Since t148 server.js plans the release with releaseHub.js and calls only unitsLeavingCount and arrivedStatus of this file.
 
 // Every number that goes out: 3 decimals, never below 0, no -0.
 const num = (value) => Math.max(0, Math.round(value * 1000) / 1000) || 0;

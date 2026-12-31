@@ -700,7 +700,7 @@ export const reallyDroppedCount = (recs, finalItems) => {
 //   - a new order's lines, and every sent line of an order save that stands for no stored line (a new line, a copy of a stored line id),
 //     get none of them; a sent line that stands for a stored line WITHOUT an id keeps the stored counts (newLinesServerCounts below).
 // Mutates newItems; returns how many lines lost a sent non-zero count.
-export const LINE_PROGRESS_COUNTS = ['manufacturedQty', 'hubReceivedQty', 'approvedForDispatchQty', 'dispatchedQty', 'shippedQty', 'deliveredQty'];
+export const LINE_PROGRESS_COUNTS = ['manufacturedQty', 'hubReceivedQty', 'approvedForDispatchQty', 'dispatchedQty', 'shippedQty', 'deliveredQty', 'hubReceiptsSettled']; // the last one: t148, set by a release
 export const NEW_LINE_SERVER_COUNTS = LINE_PROGRESS_COUNTS;
 export const newLinesServerCounts = (storedItems, newItems) => {
     if (!Array.isArray(newItems)) return 0;

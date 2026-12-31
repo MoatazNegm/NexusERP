@@ -212,7 +212,7 @@ When asked to change a feature, land on the row below, not on the file. All line
 - **Item Stock Card Modal (`ItemStockCardModal`):** Comprehensive drill-down modal showing an item's complete transaction history, stock movements, batch numbers, bin locations, reservations, allocations, and valuation metrics.
 - **Unique SKU rule:** enforced in `InventoryModule.tsx` (case-insensitive, whitespace-trimmed)
 - **Warehouse Stock Receipt for Stock Orders:** Components received from internal stock orders are recorded into general warehouse stock (action `RECEIVE`, logging to `invItem.logs`), auto-fulfilling when all components are delivered. External customer trading products route to Product Hub (`item.hubReceivedQty`).
-- **Automatic Stock Release (`transferReceivedItemsToFreeStock`, `server.js:3509`):** When orders are rolled back to logged, rejected, or POs cancelled/reverted, all received components and Product Hub trading items are safely transferred to General Component Stock in `db.inventory` with `RELEASED_TO_STOCK` logs.
+- **Automatic Stock Release (`transferReceivedItemsToFreeStock`, `server.js:3509`):** When orders are rolled back to logged, rejected, or POs cancelled/reverted, all received components and Product Hub trading items are safely transferred to General Component Stock in `db.inventory` with `RELEASED_TO_STOCK` logs. On a trading line of a customer order, units that are only at the Product Hub are booked once (`shared/releaseHub.js`, `shared/bayHeld.js`, `shared/releasePlan.js`, `shared/lineShape.js`, t148). Releasing one part leaves the hub units of the others where they are; a bundle line (`bundleNeeds`) keeps only the complete units the remaining parts make, and `hubReceiptsSettled` on the line (server-owned) says that the receipts still on its parts are not in stock yet.
 - **Server:** generic `GET/POST/PUT/DELETE /api/v1/inventory` (registered in `COLLECTIONS` at `server.js:3227`)
 
 ### Suppliers & Part History
@@ -3423,11 +3423,11 @@ User request 2026-12-17: the inventory / stock keeper enters the parts he alread
 ## Units released from a trading line with a part bought for stock are booked once (task t189)
 
 - **Fault 1 (stock):** on a trading line with units at the Product Hub and a part bought for stock, a revert or cancel took the stock part for hub units. The hub units were added to stock and stayed in `hubReceivedQty` too.
-- **Fix 1:** `planRelease` (`shared/hubPlan.js`) says what leaves the hub count and what each part still adds to a stock row. It acts only on a line with a direct part (hub units, no stock row) beside a part bought for stock or beside released units already off the hub; any other line runs the earlier code (null).
+- **Fix 1:** since t148 `shared/releaseHub.js` plans every release of a trading line, these lines too: a part bought for stock is passed as `none`, and released units of a warehouse part that are off the hub count (`releasedOffHubQty`) are not passed. `planRelease` of `shared/hubPlan.js`, the first form of this fix, is no longer called by the server; `unitsLeavingCount` and `arrivedStatus` are.
 - **New part field `releasedOffHubQty`:** how many of `releasedToStockQty` the hub count no longer holds. Payables, ledger and delivered units never read it. `keepCounts` (`shared/statusKeep.js`) puts it back when a save leaves it out.
 - **Fault 2 (stock):** after the rest of a PO was cancelled (extension), a fully received warehouse part became `Manufactured` and lost its reservation: at the hub and free to sell. `arrivedStatus` now gives `RESERVED`, also at the automatic move to the hub.
 - **Not changed:** the automatic move still drops the reservation of a warehouse part whose PO was not amended (sheets FB3815, FB3844 pin it). Stored records that are already wrong are not repaired.
-- **Overlap:** t148 changes the same function `transferReceivedItemsToFreeStock`. When it is merged, a part bought for stock (`isFreeStock`) must never count as a hub or row part there.
+- **Overlap:** t148 changed the same function `transferReceivedItemsToFreeStock`; both sheets, FB12030 and FB12560, must pass after a change there.
 - **Tests:** `test/hubPlan.test.js`, sheet FB12560 (`scripts/fb12560/`).
 
 ### t143: a part new on an OUTSOURCING line names no supplier (critical, money)
