@@ -3497,6 +3497,13 @@ User request 2026-12-17: the inventory / stock keeper enters the parts he alread
 - **Fix:** the first condition of `switchQuestion` takes those three as TRADING.
 - **Tests:** `test/switchQuestion.test.js`, sheet FB13180 (`scripts/fb13180/`).
 
+### t159 g4: a line type switch that will be refused is announced, and the refusal is shown
+
+- **Fault:** on Technical Review the question promised "will remove" also when the server refuses the switch (a part is ordered, or money is owed on it), and the refusal itself was lost: the button seemed to do nothing.
+- **Fix:** `switchQuestion` says that the switch is expected to be refused (same rules as the server: `heldByPo`, `owedRouteRefusal`); the user can still try, since the screen can be old. The three buttons use `switchLine` (`shared/switchLine.js`): ask, send, show the changed order or the server's message.
+- **Not foreseen by the question:** refusals only the server knows (role, order status, older stock shares); their message is shown. The automatic switch to Trading of a line without parts is unchanged.
+- **Tests:** `test/switchLine.test.js`, `test/switchQuestion.test.js`, sheet FB13200 (`scripts/fb13200/`).
+
 ### t200: an opened order keeps its blanket mark and its links (critical, money)
 
 - **Fault 1:** the order form put `contractId` into `blanketContractId` too, so saving an order that has only a contract was refused (`Blanket contract "..." not found.`).

@@ -1,0 +1,37 @@
+[
+  {
+    "step_number": "1",
+    "description": "[FB13200 section A] Press Outsourcing on a line whose part is ordered, received or used up, or has an oddly written status, alone or beside another part. One order per case with one TRADING line and the parts named, in Technical Review; each question is answered once with No and once with Yes. Private test copy only, made-up data.",
+    "success_symptom": "The question says that the switch is expected to be refused. Yes: the server's refusal is shown as a message once; type and parts stay. No: nothing is sent.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "2",
+    "description": "[FB13201 section B] Press Manufacturing on the same lines, and on lines whose part has no status but is owed. One order per case with one TRADING line and the parts named, in Technical Review; each question is answered once with No and once with Yes. Private test copy only, made-up data.",
+    "success_symptom": "As in FB13200: announced as expected to be refused, the refusal is shown, nothing changes.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "3",
+    "description": "[FB13202 section C] Press Outsourcing on a line whose part has no status but is owed (also 1 delivered, two parts, beside a free part). One order per case with one TRADING line and the parts named, in Technical Review; each question is answered once with No and once with Yes. Private test copy only, made-up data.",
+    "success_symptom": "The question says the parts are kept because money is still owed; Yes: the line is Outsourcing and every part is there.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "4",
+    "description": "[FB13203 section D] Press Outsourcing and Manufacturing on a line whose part is free, only offered or chosen, cancelled, or costs 0. One order per case with one TRADING line and the parts named, in Technical Review; each question is answered once with No and once with Yes. Private test copy only, made-up data.",
+    "success_symptom": "The question says \"will remove\"; Yes: the parts are replaced and no message comes.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "5",
+    "description": "[FB13204 section E] A blanket order, a Manufacturing line to Outsourcing, and a Manufacturing line with an ordered or owed part back to Trading. One order per case with one TRADING line and the parts named, in Technical Review; each question is answered once with No and once with Yes. Private test copy only, made-up data.",
+    "success_symptom": "No question. The first two switch; the last two are refused, the refusal is shown and nothing changes.",
+    "points": "1",
+    "record": "status"
+  }
+]

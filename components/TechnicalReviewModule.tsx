@@ -10,7 +10,7 @@ import { stockDupFree } from '../shared/orderPermissions';
 import { isInternalStockOrder, orderFxRate } from '../shared/orderMoney';
 import { canRollbackToLogged, ROLLBACK_TO_LOGGED_DENIED, rollbackToLoggedStateRefusal } from '../shared/orderPermissions';
 import { canOfferStock } from '../shared/stockChoice';
-import { switchQuestion } from '../shared/switchQuestion';
+import { switchLine } from '../shared/switchLine';
 import { PartHistory } from './PartHistory';
 
 interface AlterLineItemsViewProps {
@@ -389,6 +389,14 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
         setSelectedItem(updated.items[0]);
       }
     }
+  };
+
+  // t159: what the three line type buttons use (shared/switchLine.js); a refusal of the server is shown
+  const typeSwitchScreen = {
+    ask: (text: string) => confirm(text),
+    send: (orderId: string, itemId: string, type: 'MANUFACTURING' | 'TRADING' | 'OUTSOURCING') => dataService.setProductionType(orderId, itemId, type),
+    show: (o: CustomerOrder) => updateOrderInState(o),
+    tell: (text: string) => alert(text)
   };
 
   // R38 B5 (d) (2026-10-19 ruling, erp-rules: LOGGED -> TECHNICAL_REVIEW on the technical user's touch): opening a LOGGED order in
@@ -1511,27 +1519,19 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
                                 <h4 className="text-[10px] font-black text-slate-400 uppercase tracking-[0.2em]">Workflow Mode</h4>
                                 <div className="flex flex-wrap bg-slate-100 p-1 rounded-xl">
                                   <button
-                                    onClick={() => dataService.setProductionType(selectedOrder.id, selectedItem.id, 'TRADING').then(o => updateOrderInState(o))}
+                                    onClick={() => switchLine(selectedOrder, selectedItem, 'TRADING', orders, typeSwitchScreen)}
                                     className={`px-4 py-2 rounded-lg text-[10px] font-black uppercase transition-all ${selectedItem.productionType === 'TRADING' ? 'bg-white text-blue-600 shadow-sm' : 'text-slate-400 hover:text-slate-600'}`}
                                   >
                                     <i className="fa-solid fa-cart-shopping mr-2"></i> Trading
                                   </button>
                                   <button
-                                    onClick={() => {
-                                      const question = switchQuestion(selectedOrder, selectedItem, 'OUTSOURCING', orders);
-                                      if (question && !confirm(question)) return;
-                                      dataService.setProductionType(selectedOrder.id, selectedItem.id, 'OUTSOURCING').then(o => updateOrderInState(o));
-                                    }}
+                                    onClick={() => switchLine(selectedOrder, selectedItem, 'OUTSOURCING', orders, typeSwitchScreen)}
                                     className={`px-4 py-2 rounded-lg text-[10px] font-black uppercase transition-all ${selectedItem.productionType === 'OUTSOURCING' ? 'bg-white text-violet-600 shadow-sm' : 'text-slate-400 hover:text-slate-600'}`}
                                   >
                                     <i className="fa-solid fa-handshake mr-2"></i> Outsourcing
                                   </button>
                                   <button
-                                    onClick={() => {
-                                      const question = switchQuestion(selectedOrder, selectedItem, 'MANUFACTURING', orders);
-                                      if (question && !confirm(question)) return;
-                                      dataService.setProductionType(selectedOrder.id, selectedItem.id, 'MANUFACTURING').then(o => updateOrderInState(o));
-                                    }}
+                                    onClick={() => switchLine(selectedOrder, selectedItem, 'MANUFACTURING', orders, typeSwitchScreen)}
                                     className={`px-4 py-2 rounded-lg text-[10px] font-black uppercase transition-all ${selectedItem.productionType === 'MANUFACTURING' ? 'bg-white text-indigo-600 shadow-sm' : 'text-slate-400 hover:text-slate-600'}`}
                                   >
                                     <i className="fa-solid fa-gears mr-2"></i> Manufacturing
