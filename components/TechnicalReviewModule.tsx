@@ -53,8 +53,8 @@ const AlterLineItemsView: React.FC<AlterLineItemsViewProps> = ({ orders, onRefre
     <div className="space-y-6">
       <div className="bg-white p-6 rounded-[2rem] shadow-sm border border-slate-200 flex flex-col md:flex-row justify-between items-center gap-6">
         <div>
-          <h2 className="text-2xl font-black text-slate-800 uppercase tracking-tight">Line Items to be Altered</h2>
-          <p className="text-xs font-bold text-slate-400 uppercase tracking-widest mt-1">Adjust order quantities lower (cannot exceed original or go below delivered)</p>
+          <h2 className="text-2xl font-bold text-slate-800">Line Items to be Altered</h2>
+          <p className="text-xs font-bold text-slate-400 mt-1">Adjust order quantities lower (cannot exceed original or go below delivered)</p>
         </div>
         <div className="relative w-full md:w-96">
           <i className="fa-solid fa-magnifying-glass absolute left-4 top-1/2 -translate-y-1/2 text-slate-400"></i>
@@ -112,7 +112,7 @@ const AlterOrderCard: React.FC<{ order: CustomerOrder; savingId: string | null; 
           <div className="text-sm font-black text-slate-800">{order.internalOrderNumber}</div>
           <div className="text-xs font-bold text-slate-500">{order.customerName}</div>
         </div>
-        <span className="px-3 py-1 rounded-lg text-[10px] font-black uppercase bg-blue-100 text-blue-700">{order.status}</span>
+        <span className="px-3 py-1 rounded-lg text-[12px] font-bold bg-blue-100 text-blue-700">{sentenceCase(String(order.status || ''))}</span>
       </div>
       <div className="divide-y divide-slate-100">
         {objList<CustomerOrderItem>(order.items).map(item => {
@@ -154,7 +154,7 @@ const AlterOrderCard: React.FC<{ order: CustomerOrder; savingId: string | null; 
                 <button
                   onClick={() => onSave(order.id, item.id, draftQtyNum, draft.reason)}
                   disabled={pending || !canSave}
-                  className={`px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${pending || !canSave ? 'bg-slate-100 text-slate-300 cursor-not-allowed' : 'bg-blue-600 text-white hover:bg-blue-700 shadow-lg'
+                  className={`px-4 py-2 rounded-xl text-[12px] font-bold transition-all ${pending || !canSave ? 'bg-slate-100 text-slate-300 cursor-not-allowed' : 'bg-blue-600 text-white hover:bg-blue-700 shadow-lg'
                     }`}
                 >
                   {pending ? <i className="fa-solid fa-spinner fa-spin"></i> : <i className="fa-solid fa-check mr-1"></i>}
@@ -172,6 +172,8 @@ const AlterOrderCard: React.FC<{ order: CustomerOrder; savingId: string | null; 
 // ERP-NULL-PART (odd-parts gap G6, screen side): a line's stored parts read for this screen's costs and part table. A value that is
 // not a list (object, text, number, true) reads as an empty list and a null or plain-value entry is skipped (utils objList), so such
 // stored data no longer blanks the page; a missing value stays missing (shown as before). Nothing is written back.
+// Status codes such as TECHNICAL_REVIEW shown as "Technical review" (no all-capitals).
+const sentenceCase = (code: string) => { const t = code.replace(/_/g, ' ').toLowerCase(); return t.charAt(0).toUpperCase() + t.slice(1); };
 const partsView = (v: unknown): any[] | undefined => (v === undefined || v === null ? undefined : objList<any>(v));
 // R38 B10 (ERP-T66-S12-CRASH, ERP-T74-REGSEARCH): declared at module level. It used to be a const inside the component,
 // declared AFTER the search filter (allReviewableOrders) that calls it while rendering, so the first letter typed in
@@ -180,11 +182,23 @@ const isOrderBlanket = (o: CustomerOrder) => {
   return Boolean(o.blanketOrder || o.contractId || o.blanketContractId);
 };
 
+// Technical Review tabs open from the side bar dropdown (the tab bar in the page was removed); same names as the old tab bar.
+export type TechReviewTab = 'review' | 'history' | 'alter_items';
+export const TECH_REVIEW_TABS: TechReviewTab[] = ['review', 'history', 'alter_items'];
+export const TECH_REVIEW_TAB_LABELS: Record<'en' | 'ar', Record<TechReviewTab, string>> = {
+  en: { review: 'Trade/Manufacture', history: 'Part History', alter_items: 'Line Items to be Altered' },
+  ar: { review: 'تجارة/تصنيع', history: 'سجل الأجزاء', alter_items: 'بنود تحتاج تعديل' },
+};
+// The count beside the first tab in the side menu: orders waiting for technical review (all of them, not only the ones a search shows).
+export const techReviewTabCounts = (orders: CustomerOrder[]) => ({ review: orders.filter(o => [OrderStatus.LOGGED, OrderStatus.TECHNICAL_REVIEW, OrderStatus.NEGATIVE_MARGIN].includes(o.status)).length });
+
 interface TechnicalReviewModuleProps {
   config: AppConfig;
   refreshKey?: number;
   contracts?: any[] | null; // null = not loaded
   currentUser: User;
+  requestedTab?: { tab: TechReviewTab; n: number };
+  onTabChange?: (tab: TechReviewTab) => void;
 }
 
 const getCompLimit = (status: CompStatus, settings: any) => {
@@ -259,7 +273,7 @@ const ThresholdDisplay: React.FC<{ order: CustomerOrder, config: AppConfig }> = 
   const timeStr = hrs > 0 ? `${hrs}h ${mins}m` : `${mins}m`;
 
   return (
-    <div className={`text-[10px] font-black uppercase flex items-center gap-1.5 ${isOver ? 'text-rose-500 animate-pulse' : 'text-emerald-500'}`}>
+    <div className={`text-[12px] font-bold flex items-center gap-1.5 ${isOver ? 'text-rose-500 animate-pulse' : 'text-emerald-500'}`}>
       <i className={`fa-solid ${isOver ? 'fa-clock-rotate-left' : 'fa-stopwatch'}`}></i>
       {!isStillInReview
         ? (isOver ? `Completed over S.O.P limit by ${timeStr}` : `Completed in S.O.P limit (${timeStr} remaining)`)
@@ -269,7 +283,7 @@ const ThresholdDisplay: React.FC<{ order: CustomerOrder, config: AppConfig }> = 
   );
 };
 
-export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ config, refreshKey, currentUser, contracts }) => {
+export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ config, refreshKey, currentUser, contracts, requestedTab, onTabChange }) => {
   const [orders, setOrders] = useState<CustomerOrder[]>([]);
   const [inventory, setInventory] = useState<InventoryItem[]>([]);
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
@@ -330,7 +344,9 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
   // History state
   const [compHistory, setCompHistory] = useState<any[] | null>(null);
   const [isHistoryLoading, setIsHistoryLoading] = useState(false);
-  const [activeTab, setActiveTab] = useState<'review' | 'history' | 'alter_items'>('review');
+  const [activeTab, setActiveTab] = useState<TechReviewTab>(requestedTab?.tab || 'review');
+  useEffect(() => { if (requestedTab) setActiveTab(requestedTab.tab); }, [requestedTab?.tab, requestedTab?.n]);
+  useEffect(() => { onTabChange?.(activeTab); }, [activeTab]);
   const [manufactureSubTab, setManufactureSubTab] = useState<'blanket' | 'non_blanket'>('blanket');
 
   useEffect(() => {
@@ -1134,28 +1150,6 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
 
   return (
     <div className="space-y-6">
-      {/* Tab Bar */}
-      <div className="flex flex-wrap gap-1 bg-white p-1.5 rounded-2xl shadow-sm border border-slate-200 w-fit max-w-full">
-        <button
-          onClick={() => setActiveTab('review')}
-          className={`px-6 py-3 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${activeTab === 'review' ? 'bg-slate-900 text-white shadow-lg' : 'text-slate-400 hover:bg-slate-50'}`}
-        >
-          <i className="fa-solid fa-microscope mr-2"></i> Trade/Manufacture
-        </button>
-        <button
-          onClick={() => setActiveTab('history')}
-          className={`px-6 py-3 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${activeTab === 'history' ? 'bg-slate-900 text-white shadow-lg' : 'text-slate-400 hover:bg-slate-50'}`}
-        >
-          <i className="fa-solid fa-clock-rotate-left mr-2"></i> Part History
-        </button>
-        <button
-          onClick={() => setActiveTab('alter_items')}
-          className={`px-6 py-3 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${activeTab === 'alter_items' ? 'bg-slate-900 text-white shadow-lg' : 'text-slate-400 hover:bg-slate-50'}`}
-        >
-          <i className="fa-solid fa-pen-ruler mr-2"></i> Line Items to be Altered
-        </button>
-      </div>
-
       {activeTab === 'history' ? (
         <PartHistory orders={orders.filter(o => o.status !== OrderStatus.REJECTED)} suppliers={suppliers} />
       ) : activeTab === 'alter_items' ? (
@@ -1165,25 +1159,25 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
           <div className="bg-white p-6 rounded-[2rem] shadow-sm border border-slate-200 flex flex-col md:flex-row justify-between items-center gap-6">
             <div>
               <div className="flex flex-wrap items-center gap-4 mb-2">
-                <h2 className="text-2xl font-black text-slate-800 uppercase tracking-tight">Technical Workflow Registry</h2>
+                <h2 className="text-2xl font-bold text-slate-800">Technical Workflow Registry</h2>
                 <div className="flex gap-1 bg-slate-100 p-1 rounded-xl">
                   <button
                     onClick={() => setManufactureSubTab('blanket')}
-                    className={`px-4 py-2 rounded-lg text-[10px] font-black uppercase transition-all flex items-center gap-2 ${manufactureSubTab === 'blanket' ? 'bg-violet-600 text-white shadow-md' : 'text-slate-500 hover:text-slate-900'
+                    className={`px-4 py-2 rounded-lg text-[12px] font-bold transition-all flex items-center gap-2 ${manufactureSubTab === 'blanket' ? 'bg-violet-600 text-white shadow-md' : 'text-slate-500 hover:text-slate-900'
                       }`}
                   >
                     <i className="fa-solid fa-scroll"></i> Blanket ({blanketOrdersCount})
                   </button>
                   <button
                     onClick={() => setManufactureSubTab('non_blanket')}
-                    className={`px-4 py-2 rounded-lg text-[10px] font-black uppercase transition-all flex items-center gap-2 ${manufactureSubTab === 'non_blanket' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-500 hover:text-slate-900'
+                    className={`px-4 py-2 rounded-lg text-[12px] font-bold transition-all flex items-center gap-2 ${manufactureSubTab === 'non_blanket' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-500 hover:text-slate-900'
                       }`}
                   >
                     <i className="fa-solid fa-boxes-stacked"></i> Non Blanket ({nonBlanketOrdersCount})
                   </button>
                 </div>
               </div>
-              <p className="text-xs font-bold text-slate-400 uppercase tracking-widest mt-1">
+              <p className="text-xs font-bold text-slate-400 mt-1">
                 {manufactureSubTab === 'blanket' ? 'Blanket Orders' : 'Non Blanket Orders'} • {queueOrders.length} Records Pending Engineering Study
               </p>
             </div>
@@ -1201,25 +1195,25 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
 
           <div className="bg-white rounded-[2rem] shadow-sm border border-slate-200 overflow-x-auto">
             <table className="w-full text-left">
-              <thead className="bg-slate-50 border-b border-slate-100 text-[10px] font-black uppercase text-slate-400 tracking-widest">
+              <thead className="bg-slate-50 border-b border-slate-100 text-[12px] font-bold text-slate-500">
                 <tr>
-                  <th className="px-8 py-5 cursor-pointer group hover:text-blue-600 transition-colors" onClick={() => requestSort('id')}>
+                  <th className="px-6 py-4 cursor-pointer group hover:text-blue-600 transition-colors" onClick={() => requestSort('id')}>
                     PO Identifier <SortIcon column="id" />
                   </th>
-                  <th className="px-8 py-5 cursor-pointer group hover:text-blue-600 transition-colors" onClick={() => requestSort('orderDate')}>
+                  <th className="px-6 py-4 cursor-pointer group hover:text-blue-600 transition-colors" onClick={() => requestSort('orderDate')}>
                     PO Received <SortIcon column="orderDate" />
                   </th>
-                  <th className="px-8 py-5 cursor-pointer group hover:text-blue-600 transition-colors" onClick={() => requestSort('customer')}>
+                  <th className="px-6 py-4 cursor-pointer group hover:text-blue-600 transition-colors" onClick={() => requestSort('customer')}>
                     Customer Entity <SortIcon column="customer" />
                   </th>
-                  <th className="px-8 py-5">
+                  <th className="px-6 py-4">
                     Project Name
                   </th>
-                  <th className="px-8 py-5 cursor-pointer group hover:text-blue-600 transition-colors" onClick={() => requestSort('lineCount')}>
+                  <th className="px-6 py-4 cursor-pointer group hover:text-blue-600 transition-colors" onClick={() => requestSort('lineCount')}>
                     Line Count <SortIcon column="lineCount" />
                   </th>
-                  <th className="px-8 py-5">SLA Threshold</th>
-                  <th className="px-8 py-5 text-right">BoM Status</th>
+                  <th className="px-6 py-4">SLA Threshold</th>
+                  <th className="px-6 py-4 text-right">BoM Status</th>
                 </tr>
               </thead>
 
@@ -1241,78 +1235,78 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
                           : 'hover:bg-blue-50/40 cursor-pointer'
                       }`}
                     >
-                      <td className="px-8 py-6">
+                      <td className="px-6 py-4">
                         <div className="flex items-center gap-2">
-                          <span className="font-mono text-xs font-black text-blue-600 uppercase">{o.internalOrderNumber}</span>
+                          <span className="font-mono text-sm font-bold text-blue-600">{o.internalOrderNumber}</span>
                           {(() => {
                             const poType = isOrderBlanket(o) ? 'Blanket' : getOrderPoType(o);
                             const cfg = getPoTypeConfig(poType);
                             return (
-                              <span className={`text-[9px] font-black ${cfg.badgeClass} px-1.5 py-0.5 rounded border uppercase tracking-wider`}>
+                              <span className={`text-[11px] font-bold ${cfg.badgeClass} px-1.5 py-0.5 rounded border`}>
                                 <i className={`fa-solid ${cfg.icon} text-[8px] mr-1`}></i>{cfg.shortLabel}
                               </span>
                             );
                           })()}
                         </div>
-                        <div className="text-[10px] text-slate-400 font-bold uppercase mt-1">Ref: {o.customerReferenceNumber || 'N/A'}</div>
+                        <div className="text-[12px] text-slate-400 font-bold mt-1">Ref: {o.customerReferenceNumber || 'N/A'}</div>
                         {isRolledBack && (
                           <div className="mt-1.5 flex items-center gap-1">
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[9px] font-black uppercase tracking-wider bg-amber-100 text-amber-800 border border-amber-300 shadow-sm" title="Rolled back to Logged registry. Cannot be edited until the Order Management team updates it.">
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold bg-amber-100 text-amber-800 border border-amber-300 shadow-sm" title="Rolled back to Logged registry. Cannot be edited until the Order Management team updates it.">
                               <i className="fa-solid fa-lock text-[8px] text-amber-600"></i> Rolled Back — Pending Logging Update
                             </span>
                           </div>
                         )}
                       </td>
-                      <td className="px-8 py-6">
-                        <div className="text-xs font-black text-slate-700">{o.orderDate ? new Date(o.orderDate).toLocaleDateString() : 'N/A'}</div>
-                        <div className="text-[9px] text-slate-400 font-bold uppercase mt-1">FIFO Rank</div>
+                      <td className="px-6 py-4">
+                        <div className="text-sm font-bold text-slate-700">{o.orderDate ? new Date(o.orderDate).toLocaleDateString() : 'N/A'}</div>
+                        <div className="text-[11px] text-slate-400 font-bold mt-1">FIFO Rank</div>
                       </td>
 
-                      <td className="px-8 py-6">
-                        <div className="font-black text-slate-800 text-sm tracking-tight">{o.customerName}</div>
+                      <td className="px-6 py-4">
+                        <div className="font-bold text-slate-800 text-sm">{o.customerName}</div>
                         {o.status === OrderStatus.WAITING_SUPPLIERS && (() => {
                           const itemsInFactoryCount = objList<any>(o.items).filter(i => {
                             const eff = getItemEffectiveStatus(i);
                             return ['WAITING_FACTORY', 'MANUFACTURING', 'MANUFACTURED'].includes(eff);
                           }).length;
                           return itemsInFactoryCount > 0 ? (
-                            <div className="text-[9px] font-bold text-orange-600 mt-1 uppercase" title={`${itemsInFactoryCount} of ${objList(o.items).length} line items have all components ready for the factory.`}>
+                            <div className="text-[11px] font-bold text-orange-600 mt-1" title={`${itemsInFactoryCount} of ${objList(o.items).length} line items have all components ready for the factory.`}>
                               <i className="fa-solid fa-bolt mr-1"></i> {itemsInFactoryCount}/{objList(o.items).length} Items Factory-Ready
                             </div>
                           ) : null;
                         })()}
                       </td>
-                      <td className="px-8 py-6">
+                      <td className="px-6 py-4">
                         {o.projectName ? (
-                          <div className="text-xs font-black text-violet-600 flex items-center gap-1.5">
+                          <div className="text-sm font-bold text-violet-600 flex items-center gap-1.5">
                             <i className="fa-solid fa-diagram-project text-[10px]"></i>
                             {o.projectName}
                           </div>
                         ) : (
-                          <span className="text-[10px] text-slate-300 italic">—</span>
+                          <span className="text-[12px] text-slate-300 italic">—</span>
                         )}
                       </td>
-                      <td className="px-8 py-6">
-                        <div className="text-xs font-black text-slate-600">{objList(o.items).length} Positions</div>
+                      <td className="px-6 py-4">
+                        <div className="text-sm font-bold text-slate-600">{objList(o.items).length} Positions</div>
                       </td>
-                      <td className="px-8 py-6">
+                      <td className="px-6 py-4">
                         <ThresholdDisplay order={o} config={config} />
                       </td>
-                      <td className="px-8 py-6">
+                      <td className="px-6 py-4">
                         <div className="flex items-center gap-4 justify-end">
                           {isRolledBack ? (
-                            <span className="px-2.5 py-1 bg-amber-50 text-amber-700 text-[9px] font-black uppercase rounded-lg border border-amber-200 flex items-center gap-1.5">
+                            <span className="px-2.5 py-1 bg-amber-50 text-amber-700 text-[11px] font-bold rounded-lg border border-amber-200 flex items-center gap-1.5">
                               <i className="fa-solid fa-clock-rotate-left text-[8px]"></i> Pending Logging
                             </span>
                           ) : (
                             <>
                               {o.status === OrderStatus.NEGATIVE_MARGIN && !marginBlanket(o, { contracts, orders }) && (
-                                <span className="px-2 py-0.5 bg-rose-600 text-white text-[8px] font-black uppercase rounded animate-pulse">Margin Breach</span>
+                                <span className="px-2 py-0.5 bg-rose-600 text-white text-[11px] font-bold rounded animate-pulse">Margin Breach</span>
                               )}
                               <div className="flex-1 max-w-[100px] h-2 bg-slate-100 rounded-full overflow-hidden">
                                 <div className={`h-full transition-all duration-700 ${progress === 100 ? 'bg-emerald-500' : 'bg-blue-500'}`} style={{ width: `${progress}%` }}></div>
                               </div>
-                              <span className="text-[10px] font-black text-slate-400">{acceptedCount}/{objList(o.items).length}</span>
+                              <span className="text-[12px] font-bold text-slate-500">{acceptedCount}/{objList(o.items).length}</span>
                             </>
                           )}
                         </div>
@@ -1325,7 +1319,7 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
             {queueOrders.length === 0 && (
               <div className="p-20 text-center flex flex-col items-center gap-4 text-slate-300">
                 <i className="fa-solid fa-clipboard-check text-6xl opacity-10"></i>
-                <p className="font-black text-xs uppercase tracking-[0.3em]">Engineering Queue Clear</p>
+                <p className="font-bold text-xs">Engineering Queue Clear</p>
               </div>
             )}
           </div>
@@ -1341,16 +1335,16 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
                       <i className="fa-solid fa-microscope"></i>
                     </div>
                     <div>
-                      <div className="text-[9px] font-black uppercase tracking-[0.3em] text-blue-400 mb-0.5 leading-none">Active Engineering Study</div>
+                      <div className="text-[11px] font-bold text-blue-400 mb-0.5 leading-none">Active Engineering Study</div>
                       <h3 className="text-xl font-black tracking-tight leading-tight">{selectedOrder.customerName}</h3>
-                      <div className="text-[9px] font-bold text-slate-400 mt-0.5 uppercase flex flex-wrap items-center gap-2">
+                      <div className="text-[11px] font-bold text-slate-400 mt-0.5 flex flex-wrap items-center gap-2">
                         <span className="bg-slate-800 px-2 py-0.5 rounded leading-none">ID: {selectedOrder.internalOrderNumber}</span>
                         <span className="bg-slate-800 px-2 py-0.5 rounded leading-none">PO: {selectedOrder.customerReferenceNumber}</span>
                         {(() => {
                           const poType = isOrderBlanket(selectedOrder) ? 'Blanket' : getOrderPoType(selectedOrder);
                           const cfg = getPoTypeConfig(poType);
                           return (
-                            <span className={`px-2 py-0.5 rounded leading-none ${cfg.badgeClass} border text-[9px] font-black uppercase flex items-center gap-1`}>
+                            <span className={`px-2 py-0.5 rounded leading-none ${cfg.badgeClass} border text-[11px] font-bold flex items-center gap-1`}>
                               <i className={`fa-solid ${cfg.icon} text-[8px]`}></i> {cfg.shortLabel}
                             </span>
                           );
@@ -1375,7 +1369,7 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
                       <button
                         data-testid="tr-rollback-btn"
                         onClick={handleInitiateRollback}
-                        className="px-4 py-2 bg-rose-600 text-white font-black text-[10px] uppercase rounded-xl hover:bg-rose-700 transition-all flex items-center gap-2"
+                        className="px-4 py-2 bg-rose-600 text-white font-bold text-[12px] rounded-xl hover:bg-rose-700 transition-all flex items-center gap-2"
                       >
                         <i className="fa-solid fa-rotate-left"></i> Rollback to Logged Registry
                       </button>
@@ -1396,11 +1390,11 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
                         <i className="fa-solid fa-lock"></i>
                       </div>
                       <div>
-                        <div className="text-[10px] font-black uppercase tracking-widest text-amber-100">Order Locked After Rollback</div>
+                        <div className="text-[12px] font-bold text-amber-100">Order Locked After Rollback</div>
                         <div className="text-xs font-bold">This PO was rolled back to Logged. It cannot be edited until the Order Management (Logging) team updates it.</div>
                       </div>
                     </div>
-                    <span className="px-3 py-1 bg-amber-600 rounded-lg text-[9px] font-black uppercase tracking-wider text-amber-100 border border-amber-400 shrink-0">
+                    <span className="px-3 py-1 bg-amber-600 rounded-lg text-[11px] font-bold text-amber-100 border border-amber-400 shrink-0">
                       Read Only Mode
                     </span>
                   </div>
@@ -1409,7 +1403,7 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
                 <div className="flex-1 flex flex-col md:flex-row overflow-y-auto md:overflow-hidden min-w-0">
                   <div className="w-full md:w-80 shrink-0 max-h-60 md:max-h-none bg-slate-50 border-b md:border-b-0 md:border-r border-slate-100 flex flex-col overflow-hidden">
                     <div className="p-6 border-b border-slate-200">
-                      <h4 className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Order Positions</h4>
+                      <h4 className="text-[12px] font-bold text-slate-400">Order Positions</h4>
                     </div>
                     <div className="flex-1 overflow-y-auto p-4 space-y-2 custom-scrollbar">
                       {objList<any>(selectedOrder.items).map(item => {
@@ -1425,16 +1419,16 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
                             className={`w-full text-left p-5 rounded-2xl border transition-all flex flex-col gap-1 relative overflow-hidden group ${selectedItem?.id === item.id ? 'bg-indigo-600 border-indigo-700 shadow-xl' : 'bg-white border-slate-100 hover:border-slate-300'}`}
                           >
                             <div className="flex justify-between items-center mb-1">
-                              <span className={`text-[8px] font-mono font-black uppercase ${selectedItem?.id === item.id ? 'text-indigo-200' : 'text-blue-500'}`}>{plainText(item.orderNumber)}</span>
+                              <span className={`text-[11px] font-mono font-bold ${selectedItem?.id === item.id ? 'text-indigo-200' : 'text-blue-500'}`}>{plainText(item.orderNumber)}</span>
                               {item.isAccepted && <i className={`fa-solid fa-circle-check text-[10px] ${selectedItem?.id === item.id ? 'text-white' : 'text-emerald-500'}`}></i>}
                             </div>
                             <div className={`text-sm font-black tracking-tight leading-tight ${selectedItem?.id === item.id ? 'text-white' : 'text-slate-800'}`}>{plainText(item.description)}</div>
                             {isItemNegative && (
-                              <div data-testid="tr-item-breach" className="mt-1 text-[8px] font-black text-rose-500 uppercase bg-rose-50 px-1.5 py-0.5 rounded border border-rose-100">Profitability Integrity Breach</div>
+                              <div data-testid="tr-item-breach" className="mt-1 text-[11px] font-bold text-rose-500 bg-rose-50 px-1.5 py-0.5 rounded border border-rose-100">Profitability Integrity Breach</div>
                             )}
-                            <div className={`text-[9px] font-bold mt-2 flex justify-between ${selectedItem?.id === item.id ? 'text-indigo-200' : 'text-slate-400'}`}>
+                            <div className={`text-[11px] font-bold mt-2 flex justify-between ${selectedItem?.id === item.id ? 'text-indigo-200' : 'text-slate-400'}`}>
                               <span>{getItemEffectiveQty(item)} {plainText(item.unit)}</span>
-                              <span className="uppercase">{item.isAccepted ? 'Ready' : 'In Study'}</span>
+                              <span className="">{item.isAccepted ? 'Ready' : 'In Study'}</span>
                             </div>
                           </button>
                         );
@@ -1447,7 +1441,7 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
                       <div className="max-w-4xl mx-auto space-y-8 animate-in fade-in slide-in-from-right-4 duration-500">
                         <div className="flex justify-between items-end border-b-2 border-slate-100 pb-6">
                           <div>
-                            <h4 className="text-[10px] font-black text-slate-400 uppercase tracking-[0.2em] mb-1">Studying Line Item</h4>
+                            <h4 className="text-[12px] font-bold text-slate-400 mb-1">Studying Line Item</h4>
                             <h2 className="text-3xl font-black text-slate-800 tracking-tight">{plainText(selectedItem.description)}</h2>
                             {selectedOrder.googleDriveFileId && (
                               <div className="mt-5 rounded-[2rem] border border-slate-200 overflow-hidden bg-white shadow-sm">
@@ -1457,26 +1451,26 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
                                   className="w-full px-4 py-3 bg-slate-50 border-b border-slate-100 flex items-center justify-between hover:bg-slate-100 transition-colors"
                                 >
                                   <div>
-                                    <div className="text-[10px] font-black uppercase tracking-[0.2em] text-slate-400">Attached PO Preview</div>
-                                    <div className="text-[9px] font-bold text-slate-500 uppercase tracking-widest">
+                                    <div className="text-[12px] font-bold text-slate-400">Attached PO Preview</div>
+                                    <div className="text-[11px] font-bold text-slate-500">
                                       {selectedOrder.googleDriveFileName || 'Google Drive attachment'}
                                     </div>
                                   </div>
-                                  <span className="px-3 py-1.5 rounded-xl bg-slate-900 text-white text-[10px] font-black uppercase tracking-widest">
+                                  <span className="px-3 py-1.5 rounded-xl bg-slate-900 text-white text-[12px] font-bold">
                                     {isPoPreviewExpanded ? 'Collapse' : 'Expand'}
                                   </span>
                                 </button>
                                 {isPoPreviewExpanded && (
                                   <div className="p-3 space-y-3">
                                     <div className="flex items-center justify-between gap-3">
-                                      <span className="text-[10px] font-black uppercase tracking-widest text-slate-400">
+                                      <span className="text-[12px] font-bold text-slate-400">
                                         Preview loads inside the app
                                       </span>
                                       <a
                                         href={`https://drive.google.com/file/d/${selectedOrder.googleDriveFileId}/view`}
                                         target="_blank"
                                         rel="noreferrer"
-                                        className="px-3 py-1.5 rounded-xl bg-slate-900 text-white text-[10px] font-black uppercase tracking-widest hover:bg-slate-700 transition-colors"
+                                        className="px-3 py-1.5 rounded-xl bg-slate-900 text-white text-[12px] font-bold hover:bg-slate-700 transition-colors"
                                       >
                                         Open Full View
                                       </a>
@@ -1492,7 +1486,7 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
                             )}
                           </div>
                           <div className="text-right">
-                            <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1">Accumulated BoM Cost</p>
+                            <p className="text-[12px] font-bold text-slate-400 mb-1">Accumulated BoM Cost</p>
                             <div className="text-4xl font-black text-slate-900" data-testid="tr-bom-cost">
                               {partsView(selectedItem.components)?.reduce((s, c) => s + (c.quantity * c.unitCost), 0).toLocaleString()} <span className="text-sm font-bold opacity-30">L.E.</span>
                             </div>
@@ -1505,7 +1499,7 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
                               <i className="fa-solid fa-lock"></i>
                             </div>
                             <div>
-                              <h4 className="text-sm font-black text-amber-950 uppercase tracking-wide">Technical Study Locked</h4>
+                              <h4 className="text-sm font-bold text-amber-950">Technical Study Locked</h4>
                               <p className="text-xs text-amber-700 font-medium mt-1">
                                 This order was rolled back to Logged registry. It cannot be edited until the Order Management (Logging) team updates it.
                               </p>
@@ -1516,29 +1510,29 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
                           <div className="bg-white p-4 md:p-8 rounded-[2.5rem] border border-slate-200 shadow-xl space-y-6">
                             <div className="flex flex-wrap gap-3 justify-between items-center border-b border-slate-100 pb-4">
                               <div className="flex flex-wrap items-center gap-3 md:gap-6 min-w-0">
-                                <h4 className="text-[10px] font-black text-slate-400 uppercase tracking-[0.2em]">Workflow Mode</h4>
+                                <h4 className="text-[12px] font-bold text-slate-400">Workflow Mode</h4>
                                 <div className="flex flex-wrap bg-slate-100 p-1 rounded-xl">
                                   <button
                                     onClick={() => switchLine(selectedOrder, selectedItem, 'TRADING', orders, typeSwitchScreen)}
-                                    className={`px-4 py-2 rounded-lg text-[10px] font-black uppercase transition-all ${selectedItem.productionType === 'TRADING' ? 'bg-white text-blue-600 shadow-sm' : 'text-slate-400 hover:text-slate-600'}`}
+                                    className={`px-4 py-2 rounded-lg text-[12px] font-bold transition-all ${selectedItem.productionType === 'TRADING' ? 'bg-white text-blue-600 shadow-sm' : 'text-slate-400 hover:text-slate-600'}`}
                                   >
                                     <i className="fa-solid fa-cart-shopping mr-2"></i> Trading
                                   </button>
                                   <button
                                     onClick={() => switchLine(selectedOrder, selectedItem, 'OUTSOURCING', orders, typeSwitchScreen)}
-                                    className={`px-4 py-2 rounded-lg text-[10px] font-black uppercase transition-all ${selectedItem.productionType === 'OUTSOURCING' ? 'bg-white text-violet-600 shadow-sm' : 'text-slate-400 hover:text-slate-600'}`}
+                                    className={`px-4 py-2 rounded-lg text-[12px] font-bold transition-all ${selectedItem.productionType === 'OUTSOURCING' ? 'bg-white text-violet-600 shadow-sm' : 'text-slate-400 hover:text-slate-600'}`}
                                   >
                                     <i className="fa-solid fa-handshake mr-2"></i> Outsourcing
                                   </button>
                                   <button
                                     onClick={() => switchLine(selectedOrder, selectedItem, 'MANUFACTURING', orders, typeSwitchScreen)}
-                                    className={`px-4 py-2 rounded-lg text-[10px] font-black uppercase transition-all ${selectedItem.productionType === 'MANUFACTURING' ? 'bg-white text-indigo-600 shadow-sm' : 'text-slate-400 hover:text-slate-600'}`}
+                                    className={`px-4 py-2 rounded-lg text-[12px] font-bold transition-all ${selectedItem.productionType === 'MANUFACTURING' ? 'bg-white text-indigo-600 shadow-sm' : 'text-slate-400 hover:text-slate-600'}`}
                                   >
                                     <i className="fa-solid fa-gears mr-2"></i> Manufacturing
                                   </button>
                                 </div>
                               </div>
-                              <div className="text-[10px] font-bold text-blue-600 uppercase tracking-tight">
+                              <div className="text-[12px] font-bold text-blue-600">
                                 <i className="fa-solid fa-brain-circuit mr-1"></i> {selectedOrder.blanketOrder ? (selectedItem.productionType === 'TRADING' ? 'Blanket Trade Sourcing Active' : selectedItem.productionType === 'OUTSOURCING' ? 'Blanket Outsourcing Active' : 'Blanket Manufacturing Active') : (selectedItem.productionType === 'TRADING' ? 'Trading Mirror Active' : 'Sourcing Engine Active')}
                               </div>
 
@@ -1547,20 +1541,20 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
                             {(selectedItem.productionType === 'MANUFACTURING' || selectedItem.productionType === 'OUTSOURCING' || (selectedOrder.blanketOrder && selectedItem.productionType === 'TRADING')) && (
 
                               <div className="flex justify-between items-center border-b border-slate-100 pb-4">
-                                <h4 className="text-[10px] font-black text-slate-400 uppercase tracking-[0.2em]">Add Components / Services</h4>
+                                <h4 className="text-[12px] font-bold text-slate-400">Add Components / Services</h4>
                               </div>
                             )}                            {selectedItem.productionType === 'OUTSOURCING' ? (
                               <div className="space-y-4 w-full">
                                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                                   <div className="w-full space-y-1.5">
-                                    <label className="text-[9px] font-black text-violet-600 uppercase ml-1">Contract ID</label>
+                                    <label className="text-[11px] font-bold text-violet-600 ml-1">Contract ID</label>
                                     <div className="p-4 border-2 border-violet-100 rounded-2xl text-sm font-mono font-black text-violet-900 bg-violet-50/50 flex items-center gap-2">
                                       <i className="fa-solid fa-file-contract text-violet-400"></i>
                                       <span>{selectedOrder?.contractId || selectedOrder?.blanketContractId || selectedOrder?.customerReferenceNumber || 'N/A'}</span>
                                     </div>
                                   </div>
                                   <div className="w-full space-y-1.5">
-                                    <label className="text-[9px] font-black text-violet-600 uppercase ml-1">PO Number</label>
+                                    <label className="text-[11px] font-bold text-violet-600 ml-1">PO Number</label>
                                     <div className="p-4 border-2 border-violet-100 rounded-2xl text-sm font-mono font-black text-violet-900 bg-violet-50/50 flex items-center gap-2">
                                       <i className="fa-solid fa-hashtag text-violet-400"></i>
                                       <span>{selectedOrder?.customerReferenceNumber || selectedOrder?.internalOrderNumber || 'N/A'}</span>
@@ -1569,7 +1563,7 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
                                 </div>
                                 <div className="flex flex-wrap items-center justify-between gap-3 p-4 bg-violet-50/50 border border-violet-100 rounded-2xl">
                                   <div>
-                                    <div className="text-[10px] font-black text-violet-900 uppercase tracking-wider flex items-center gap-2">
+                                    <div className="text-[12px] font-bold text-violet-900 flex items-center gap-2">
                                       <i className="fa-solid fa-file-excel text-violet-600"></i> Outsourcing Cost Sheet
                                     </div>
                                     <div className="text-xs text-violet-600 font-medium mt-0.5">
@@ -1587,12 +1581,12 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
                                         download={selectedItem.costSheetFileName || 'cost-sheet'}
                                         target="_blank"
                                         rel="noreferrer"
-                                        className="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-[10px] font-black uppercase tracking-wider transition-all shadow-sm flex items-center gap-2"
+                                        className="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-[12px] font-bold transition-all shadow-sm flex items-center gap-2"
                                       >
                                         <i className="fa-solid fa-download"></i> View / Download
                                       </a>
                                     )}
-                                    <label className="px-4 py-2.5 bg-violet-600 hover:bg-violet-700 text-white rounded-xl text-[10px] font-black uppercase tracking-wider transition-all shadow-sm cursor-pointer flex items-center gap-2">
+                                    <label className="px-4 py-2.5 bg-violet-600 hover:bg-violet-700 text-white rounded-xl text-[12px] font-bold transition-all shadow-sm cursor-pointer flex items-center gap-2">
                                       <i className="fa-solid fa-cloud-arrow-up"></i>
                                       {selectedItem.costSheetFile ? 'Replace Cost Sheet' : 'Upload Cost Sheet'}
                                       <input
@@ -1640,7 +1634,7 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
                             ) : (
                               <div className="flex flex-col md:flex-row gap-4 w-full">
                                 <div className="w-full md:w-24 space-y-1.5">
-                                  <label className="text-[9px] font-black text-slate-400 uppercase ml-1">Quantity</label>
+                                  <label className="text-[11px] font-bold text-slate-400 ml-1">Quantity</label>
                                   <input
                                     type="number"
                                     className="w-full p-4 border-2 border-slate-100 rounded-2xl text-sm font-black outline-none focus:border-blue-500 transition-all text-center"
@@ -1649,7 +1643,7 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
                                   />
                                 </div>
                                 <div className="flex-1 space-y-1.5">
-                                  <label className="text-[9px] font-black uppercase ml-1 text-slate-400">Search Sourcing Catalogs (Stock or Market)</label>
+                                  <label className="text-[11px] font-bold ml-1 text-slate-400">Search Sourcing Catalogs (Stock or Market)</label>
                                   <div className="flex gap-2 relative">
                                     <input
                                       type="text"
@@ -1683,7 +1677,7 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
                                               <button key={`inv-${i.id}`} onMouseDown={() => handleAddComponent(i)} className={`w-full text-left p-5 hover:bg-blue-50 flex justify-between items-center group transition-colors ${isOut ? 'opacity-50' : ''}`}>
                                                 <div>
                                                   <div className="font-black text-slate-800 group-hover:text-blue-600 text-xs">{i.description}</div>
-                                                  <div className="text-[10px] font-bold text-slate-400 mt-1 uppercase flex gap-4">
+                                                  <div className="text-[12px] font-bold text-slate-400 mt-1 flex gap-4">
                                                     <span className="font-mono font-bold text-blue-700">SKU: {i.sku}</span>
                                                     <span className={`font-black ${isOut ? 'text-rose-500' : isLow ? 'text-amber-500' : 'text-emerald-600'}`}>
                                                       Available: {available} {plainText(i.unit)}
@@ -1694,10 +1688,10 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
                                                   </div>
                                                 </div>
                                                 <div className="flex flex-col items-end gap-1">
-                                                  <span className={`text-[8px] font-black uppercase px-2 py-0.5 rounded-full ${isOut ? 'bg-rose-100 text-rose-600' : 'bg-blue-100 text-blue-700'}`}>
+                                                  <span className={`text-[11px] font-bold px-2 py-0.5 rounded-full ${isOut ? 'bg-rose-100 text-rose-600' : 'bg-blue-100 text-blue-700'}`}>
                                                     {isOut ? 'Out of Stock' : 'In-Stock Catalog'}
                                                   </span>
-                                                  <div className="text-[9px] font-black text-slate-800">L.E. {i.lastCost?.toLocaleString()}</div>
+                                                  <div className="text-[11px] font-bold text-slate-800">L.E. {i.lastCost?.toLocaleString()}</div>
                                                 </div>
                                               </button>
                                             );
@@ -1709,17 +1703,17 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
                                               <button key={`supp-${part.id || `${supplier.id}-${part.partNumber}`}`} onMouseDown={() => handleAddSupplierPart(supplier, part)} className="w-full text-left p-5 hover:bg-amber-50 flex justify-between items-center group transition-colors">
                                                 <div>
                                                   <div className="font-black text-slate-800 group-hover:text-amber-700 text-xs">{part.description}</div>
-                                                  <div className="text-[10px] font-bold text-slate-400 mt-1 uppercase flex gap-4 flex-wrap">
+                                                  <div className="text-[12px] font-bold text-slate-400 mt-1 flex gap-4 flex-wrap">
                                                     <span className="text-amber-800 font-mono font-bold">Part / SKU: {part.partNumber}</span>
                                                     <span>Vendor: {supplier.name}</span>
                                                     <span className="text-amber-600 font-black">L.E. {part.price?.toLocaleString()}</span>
                                                   </div>
                                                 </div>
                                                 <div className="flex flex-col items-end gap-1">
-                                                  <span className="text-[8px] font-black uppercase px-2 py-0.5 bg-amber-100 text-amber-700 rounded-full">Procurement Market</span>
+                                                  <span className="text-[11px] font-bold px-2 py-0.5 bg-amber-100 text-amber-700 rounded-full">Procurement Market</span>
                                                   <button
                                                     onMouseDown={(e) => { e.stopPropagation(); openHistory(part.description, part.partNumber); }}
-                                                    className="text-[9px] font-black text-blue-600 hover:underline"
+                                                    className="text-[11px] font-bold text-blue-600 hover:underline"
                                                   >
                                                     View History
                                                   </button>
@@ -1775,12 +1769,12 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
                                                 <div>
                                                   <div className="font-black text-slate-800 group-hover:text-emerald-700 text-xs flex items-center gap-2">
                                                     <span>{plainText(comp.description)}</span>
-                                                    <span className="text-[9px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300 flex items-center gap-1">
+                                                    <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300 flex items-center gap-1">
                                                       <i className="fa-solid fa-boxes-stacked text-[8px]"></i>
                                                       Stock Order: {stockOrd.customerReferenceNumber || stockOrd.internalOrderNumber}
                                                     </span>
                                                   </div>
-                                                  <div className="text-[10px] font-bold text-slate-400 mt-1 uppercase flex gap-3 flex-wrap items-center">
+                                                  <div className="text-[12px] font-bold text-slate-400 mt-1 flex gap-3 flex-wrap items-center">
                                                     <span className="text-emerald-800 font-mono font-bold">Part / SKU: {partNumber}</span>
                                                     <span className="font-black text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
                                                       Available: {availableQty} {plainText(comp.unit) || 'pcs'}
@@ -1807,11 +1801,11 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
                                                   </div>
                                                 </div>
                                                 <div className="flex flex-col items-end gap-1 shrink-0 ml-3">
-                                                  <span className={`text-[8px] font-black uppercase px-2.5 py-1 rounded-full flex items-center gap-1.5 shadow-sm ${statusBadge}`}>
+                                                  <span className={`text-[11px] font-bold px-2.5 py-1 rounded-full flex items-center gap-1.5 shadow-sm ${statusBadge}`}>
                                                     <i className={statusIcon}></i>
                                                     {statusLabel}
                                                   </span>
-                                                  <div className="text-[9px] font-black text-slate-800">
+                                                  <div className="text-[11px] font-bold text-slate-800">
                                                     L.E. {(comp.unitCost || 0).toLocaleString()}
                                                   </div>
                                                 </div>
@@ -1828,7 +1822,7 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
                                         >
                                           <div>
                                             <div className="font-black text-xs">Request custom component: "{compSearch || 'Custom Part'}"</div>
-                                            <div className="text-[10px] font-bold text-slate-400 mt-1 uppercase">Initialize new sourcing workflow</div>
+                                            <div className="text-[12px] font-bold text-slate-400 mt-1">Initialize new sourcing workflow</div>
                                           </div>
                                           <i className="fa-solid fa-plus-circle text-blue-400 text-xl"></i>
                                         </button>
@@ -1844,7 +1838,7 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
                                 <div className="flex flex-col md:flex-row gap-4 items-end">
                                   <div className="w-full md:w-32 space-y-1.5 px-1">
                                     <div className="flex justify-between items-center ml-1">
-                                      <label className="text-[9px] font-black text-violet-400 uppercase">
+                                      <label className="text-[11px] font-bold text-violet-400">
                                         Duration {!compDurationVal && <span className="text-rose-500">*</span>}
                                       </label>
                                       <div className="flex bg-violet-50 p-0.5 rounded-lg border border-violet-100 scale-90 origin-right shrink-0">
@@ -1856,7 +1850,7 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
                                             }
                                             setCompDurationUnit('Months');
                                           }}
-                                          className={`px-1.5 py-0.5 rounded-md text-[8px] font-black uppercase transition-all ${compDurationUnit === 'Months' ? 'bg-white text-violet-600 shadow-sm border border-violet-100' : 'text-slate-400 hover:text-slate-600'}`}
+                                          className={`px-1.5 py-0.5 rounded-md text-[11px] font-bold transition-all ${compDurationUnit === 'Months' ? 'bg-white text-violet-600 shadow-sm border border-violet-100' : 'text-slate-400 hover:text-slate-600'}`}
                                         >
                                           Mo
                                         </button>
@@ -1868,7 +1862,7 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
                                             }
                                             setCompDurationUnit('Years');
                                           }}
-                                          className={`px-1.5 py-0.5 rounded-md text-[8px] font-black uppercase transition-all ${compDurationUnit === 'Years' ? 'bg-white text-violet-600 shadow-sm border border-violet-100' : 'text-slate-400 hover:text-slate-600'}`}
+                                          className={`px-1.5 py-0.5 rounded-md text-[11px] font-bold transition-all ${compDurationUnit === 'Years' ? 'bg-white text-violet-600 shadow-sm border border-violet-100' : 'text-slate-400 hover:text-slate-600'}`}
                                         >
                                           Yr
                                         </button>
@@ -1891,7 +1885,7 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
                                     />
                                   </div>
                                   <div className="w-full md:w-80 space-y-1.5 px-1">
-                                    <label className="text-[9px] font-black text-violet-400 uppercase ml-1">
+                                    <label className="text-[11px] font-bold text-violet-400 ml-1">
                                       Scope of Work Summary {!compScope.trim() && <span className="text-rose-500">*</span>}
                                     </label>
                                     <textarea
@@ -1905,7 +1899,7 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
                                     <button
                                       onClick={handleAddCustomProcurement}
                                       disabled={!(selectedItem?.costSheetFile || selectedItem?.costSheetText) && (!compDurationVal || !compScope.trim())}
-                                      className="px-6 h-[58px] bg-violet-600 hover:bg-violet-700 text-white rounded-xl text-[10px] font-black uppercase tracking-widest shadow-md shadow-violet-100 transition-all active:scale-95 flex items-center justify-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed"
+                                      className="px-6 h-[58px] bg-violet-600 hover:bg-violet-700 text-white rounded-xl text-[12px] font-bold shadow-md shadow-violet-100 transition-all active:scale-95 flex items-center justify-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed"
                                       title="Add to BoM — upload a cost sheet, or fill Duration and Scope of Work"
                                     >
                                       <i className="fa-solid fa-plus text-xs"></i>
@@ -1923,11 +1917,11 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
                                     <i className="fa-solid fa-repeat animate-spin-slow"></i>
                                   </div>
                                   <div>
-                                    <div className="text-[10px] font-black text-blue-900 uppercase">Trading Mode Active</div>
+                                    <div className="text-[12px] font-bold text-blue-900">Trading Mode Active</div>
                                     <div className="text-xs text-blue-600 font-medium italic">Component is automatically mirrored from the line item descriptor.</div>
                                   </div>
                                 </div>
-                                <div className="text-[10px] font-black text-blue-400 uppercase tracking-widest bg-white px-3 py-1 rounded-lg border border-blue-50">Locked for Trading</div>
+                                <div className="text-[12px] font-bold text-blue-400 bg-white px-3 py-1 rounded-lg border border-blue-50">Locked for Trading</div>
                               </div>
                             )}
 
@@ -1938,11 +1932,11 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
                                     <i className="fa-solid fa-cart-shopping"></i>
                                   </div>
                                   <div>
-                                    <div className="text-[10px] font-black text-teal-900 uppercase">Blanket Order Trade Mode Active</div>
+                                    <div className="text-[12px] font-bold text-teal-900">Blanket Order Trade Mode Active</div>
                                     <div className="text-xs text-teal-600 font-medium">Add trade components with any quantity required for this blanket order. These components will proceed through standard trade procurement.</div>
                                   </div>
                                 </div>
-                                <div className="text-[10px] font-black text-teal-700 uppercase tracking-widest bg-white px-3 py-1 rounded-lg border border-teal-100 shadow-sm">Blanket Trade Active</div>
+                                <div className="text-[12px] font-bold text-teal-700 bg-white px-3 py-1 rounded-lg border border-teal-100 shadow-sm">Blanket Trade Active</div>
                               </div>
                             )}
 
@@ -1950,12 +1944,12 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
                         )}
 
                         <div className="bg-white rounded-[2.5rem] border border-slate-200 shadow-sm overflow-x-auto">
-                          <div className="p-6 bg-slate-900 text-slate-400 text-[10px] font-black uppercase tracking-widest flex flex-wrap gap-2 justify-between items-center">
+                          <div className="p-6 bg-slate-900 text-slate-400 text-[12px] font-bold flex flex-wrap gap-2 justify-between items-center">
                             <span>Bill of Materials (BoM) Study</span>
                             {selectedItem.isAccepted && <span className="text-emerald-400 flex items-center gap-2"><i className="fa-solid fa-lock"></i> Accepted Configuration</span>}
                           </div>
                           <table className="w-full text-left text-sm">
-                            <thead className="bg-slate-50 border-b border-slate-100 text-[9px] font-black uppercase text-slate-400 tracking-widest">
+                            <thead className="bg-slate-50 border-b border-slate-100 text-[11px] font-bold text-slate-400">
                               <tr>
                                 <th className="px-6 py-4">Component Descriptor</th>
                                 <th className="px-6 py-4">Source</th>
@@ -1973,25 +1967,25 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
                                       {selectedItem.productionType === 'OUTSOURCING' && plainText(c.scopeOfWork) ? plainText(c.scopeOfWork) : plainText(c.description)}
                                     </div>
                                     <div className="flex flex-col gap-0.5 mt-1">
-                                      <div className="font-mono text-[9px] text-blue-500">
+                                      <div className="font-mono text-[11px] text-blue-500">
                                         {selectedItem.productionType === 'OUTSOURCING' ? (plainText(c.contractNumber) || plainText(c.componentNumber)) : plainText(c.componentNumber)}
                                       </div>
                                       {selectedItem.productionType === 'OUTSOURCING' && (c.contractDuration || c.contractStartDate) && (
                                         <div className="flex flex-col gap-1 mt-1">
                                           {c.contractStartDate && (
-                                            <div className="text-[8px] font-black text-purple-600 uppercase bg-purple-50 px-2 py-0.5 rounded-lg w-fit border border-purple-200">
+                                            <div className="text-[11px] font-bold text-purple-600 bg-purple-50 px-2 py-0.5 rounded-lg w-fit border border-purple-200">
                                               <i className="fa-solid fa-calendar-check mr-1"></i>Start: {new Date(c.contractStartDate).toLocaleDateString()}
                                             </div>
                                           )}
                                           {c.contractDuration && (
-                                            <div className="text-[8px] font-black text-violet-600 uppercase bg-violet-50 px-2 py-0.5 rounded-lg w-fit border border-violet-200">
+                                            <div className="text-[11px] font-bold text-violet-600 bg-violet-50 px-2 py-0.5 rounded-lg w-fit border border-violet-200">
                                               <i className="fa-solid fa-hourglass-end mr-1"></i>Duration: {plainText(c.contractDuration)}
                                             </div>
                                           )}
                                           {c.contractStartDate && c.contractDuration && (() => {
                                             const endDate = calculateContractEndDate(c.contractStartDate, c.contractDuration);
                                             return endDate ? (
-                                              <div className="text-[8px] font-black text-emerald-600 uppercase bg-emerald-100 px-2 py-0.5 rounded-lg w-fit border border-emerald-300 shadow-sm">
+                                              <div className="text-[11px] font-bold text-emerald-600 bg-emerald-100 px-2 py-0.5 rounded-lg w-fit border border-emerald-300 shadow-sm">
                                                 <i className="fa-solid fa-flag-checkered mr-1"></i>End: {endDate.toLocaleDateString()} ✓
                                               </div>
                                             ) : null;
@@ -1999,13 +1993,13 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
                                         </div>
                                       )}
                                       {selectedItem.productionType !== 'OUTSOURCING' && c.supplierPartNumber && c.supplierPartNumber !== c.componentNumber && (
-                                        <div className="font-mono text-[9px] text-amber-600 font-bold uppercase tracking-widest">MFR P/N: {plainText(c.supplierPartNumber)}</div>
+                                        <div className="font-mono text-[11px] text-amber-600 font-bold">MFR P/N: {plainText(c.supplierPartNumber)}</div>
                                       )}
                                     </div>
 
                                   </td>
                                   <td className="px-6 py-4">
-                                    <span className={`px-2 py-0.5 rounded text-[8px] font-black uppercase border ${c.source === 'STOCK' ? 'bg-blue-50 text-blue-600 border-blue-100' : 'bg-amber-50 text-amber-600 border-amber-100'}`}>{plainText(c.source)}</span>
+                                    <span className={`px-2 py-0.5 rounded text-[11px] font-bold border ${c.source === 'STOCK' ? 'bg-blue-50 text-blue-600 border-blue-100' : 'bg-amber-50 text-amber-600 border-amber-100'}`}>{sentenceCase(plainText(c.source))}</span>
                                   </td>
                                   <td className="px-6 py-4 text-center font-bold text-slate-700">{plainText(c.quantity)} <span className="text-[10px] text-slate-400 font-normal">{plainText(c.unit)}</span></td>
                                   <td className="px-6 py-4 text-right font-black text-slate-500">{numOf(c.unitCost).toLocaleString()}</td>
@@ -2035,7 +2029,7 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
                                   <td colSpan={6} className="px-6 py-16 text-center">
                                     <div className="flex flex-col items-center gap-3 text-slate-300">
                                       <i className="fa-solid fa-layer-group text-3xl opacity-20"></i>
-                                      <p className="font-black text-[9px] uppercase tracking-[0.2em]">BoM is currently empty</p>
+                                      <p className="font-bold text-[11px]">BoM is currently empty</p>
                                     </div>
                                   </td>
                                 </tr>
@@ -2048,13 +2042,13 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
                           <div className="flex justify-between items-center w-full">
                             <div className="flex gap-6">
                               <div className="text-center">
-                                <div className="text-[8px] font-black text-slate-400 uppercase tracking-widest mb-1">BoM Weight</div>
+                                <div className="text-[11px] font-bold text-slate-400 mb-1">BoM Weight</div>
                                 <div className="text-lg font-black text-slate-800">{(Array.isArray(selectedItem.components) ? selectedItem.components.length : 0) || 0} Items</div>
                               </div>
                               <div className="w-px h-10 bg-slate-200"></div>
                               <div className="text-center">
-                                <div className="text-[8px] font-black text-slate-400 uppercase tracking-widest mb-1">Position Status</div>
-                                <div className={`text-[10px] font-black uppercase px-3 py-1 rounded-full mt-1 ${selectedItem.isAccepted ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'}`}>
+                                <div className="text-[11px] font-bold text-slate-400 mb-1">Position Status</div>
+                                <div className={`text-[12px] font-bold px-3 py-1 rounded-full mt-1 ${selectedItem.isAccepted ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'}`}>
                                   {selectedItem.isAccepted ? 'Line Ready' : 'In Study'}
                                 </div>
                               </div>
@@ -2063,13 +2057,13 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
                             {selectedOrder.rolledBackToLogged ? (
                               <div className="px-8 py-4 bg-amber-50 border border-amber-200 rounded-2xl flex items-center gap-3 text-amber-800">
                                 <i className="fa-solid fa-lock text-amber-600"></i>
-                                <span className="text-[10px] font-black uppercase tracking-wider">Cannot be edited until logging team updates it</span>
+                                <span className="text-[12px] font-bold">Cannot be edited until logging team updates it</span>
                               </div>
                             ) : (
                               <button
                                 disabled={isProcessing}
                                 onClick={() => handleToggleAcceptance(selectedItem)}
-                                className={`px-12 py-5 rounded-3xl font-black uppercase text-[10px] tracking-[0.2em] transition-all shadow-xl active:scale-95 flex items-center gap-3 ${selectedItem.isAccepted ? 'bg-rose-50 text-rose-600 border-2 border-rose-200' : 'bg-emerald-600 text-white hover:bg-emerald-700'}`}
+                                className={`px-12 py-5 rounded-3xl font-bold text-[12px] transition-all shadow-xl active:scale-95 flex items-center gap-3 ${selectedItem.isAccepted ? 'bg-rose-50 text-rose-600 border-2 border-rose-200' : 'bg-emerald-600 text-white hover:bg-emerald-700'}`}
                               >
                                 {isProcessing ? <i className="fa-solid fa-spinner fa-spin"></i> : <i className={`fa-solid ${selectedItem.isAccepted ? 'fa-rotate-left' : 'fa-check'}`}></i>}
                                 {selectedItem.isAccepted ? 'Revoke Approval' : 'Approve Position'}
@@ -2095,7 +2089,7 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
                               <button
                                 disabled={isProcessing || orderFinancials.isViolated}
                                 onClick={handleFinalizeReview}
-                                className={`px-12 py-5 rounded-[2rem] font-black uppercase text-xs tracking-[0.2em] transition-all shadow-xl active:scale-95 flex items-center gap-3 ${orderFinancials.isViolated ? 'bg-rose-900/40 text-rose-200 cursor-not-allowed border border-rose-400/30' : 'bg-white text-blue-600 hover:bg-blue-50'}`}
+                                className={`px-12 py-5 rounded-[2rem] font-bold text-xs transition-all shadow-xl active:scale-95 flex items-center gap-3 ${orderFinancials.isViolated ? 'bg-rose-900/40 text-rose-200 cursor-not-allowed border border-rose-400/30' : 'bg-white text-blue-600 hover:bg-blue-50'}`}
                               >
                                 {isProcessing ? <i className="fa-solid fa-spinner fa-spin"></i> : (orderFinancials.isViolated ? <i className="fa-solid fa-lock"></i> : <i className="fa-solid fa-paper-plane"></i>)}
                                 {orderFinancials.isViolated ? 'Blocked: Profitability Breach' : 'Finalize Review & Route PO'}
@@ -2108,8 +2102,8 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
                     ) : (
                       <div className="h-full flex flex-col items-center justify-center p-20 text-slate-300">
                         <i className="fa-solid fa-arrow-left text-4xl mb-4 animate-bounce-x"></i>
-                        <h4 className="font-black text-sm uppercase tracking-[0.3em]">Select Line Position</h4>
-                        <p className="text-[10px] font-bold text-slate-400 mt-1 uppercase tracking-widest">Awaiting Engineering context selection</p>
+                        <h4 className="font-bold text-sm">Select Line Position</h4>
+                        <p className="text-[12px] font-bold text-slate-400 mt-1">Awaiting Engineering context selection</p>
                       </div>
                     )}
                   </div>
@@ -2127,8 +2121,8 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
                     <i className="fa-solid fa-triangle-exclamation"></i>
                   </div>
                   <div>
-                    <h3 className="text-xl font-black text-slate-800 uppercase tracking-tight">Outstanding Supplier POs Detected</h3>
-                    <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mt-1">
+                    <h3 className="text-xl font-bold text-slate-800">Outstanding Supplier POs Detected</h3>
+                    <p className="text-[12px] font-bold text-slate-400 mt-1">
                       {orderedComponents.length} Component{orderedComponents.length > 1 ? 's' : ''} — Resolve before rollback
                     </p>
                   </div>
@@ -2144,18 +2138,18 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
                       <div className="flex justify-between items-start mb-3">
                         <div>
                           <div className="font-black text-slate-800 text-sm">{plainText(rec.compDesc)}</div>
-                          <div className="text-[10px] font-bold text-slate-400 uppercase mt-0.5 flex gap-3">
+                          <div className="text-[12px] font-bold text-slate-400 mt-0.5 flex gap-3">
                             <span>Ref: {plainText(rec.componentNumber) || 'N/A'}</span>
                             <span>Supplier: {rec.supplierName}</span>
                             <span>Qty: {plainText(rec.quantity)}</span>
                           </div>
-                          <div className="text-[9px] font-bold text-amber-600 uppercase bg-amber-50 px-2 py-0.5 rounded mt-1.5 w-fit border border-amber-100">Awaiting Delivery</div>
+                          <div className="text-[11px] font-bold text-amber-600 bg-amber-50 px-2 py-0.5 rounded mt-1.5 w-fit border border-amber-100">Awaiting Delivery</div>
                         </div>
                       </div>
                       <div className={rec.canStock ? 'grid grid-cols-2 gap-2' : 'grid grid-cols-1 gap-2'}>
                         <button
                           onClick={() => setComponentResolutions(prev => ({ ...prev, [rec.compId]: 'CANCEL_PO' }))}
-                          className={`px-4 py-3 rounded-xl font-black text-[10px] uppercase tracking-widest border-2 transition-all flex items-center justify-center gap-2 ${componentResolutions[rec.compId] === 'CANCEL_PO'
+                          className={`px-4 py-3 rounded-xl font-bold text-[12px] border-2 transition-all flex items-center justify-center gap-2 ${componentResolutions[rec.compId] === 'CANCEL_PO'
                             ? 'bg-rose-600 text-white border-rose-600 shadow-lg'
                             : 'bg-white text-rose-600 border-rose-200 hover:border-rose-400'
                             }`}
@@ -2165,7 +2159,7 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
                         {rec.canStock && (
                           <button
                             onClick={() => setComponentResolutions(prev => ({ ...prev, [rec.compId]: 'RECEIVE_TO_STOCK' }))}
-                            className={`px-4 py-3 rounded-xl font-black text-[10px] uppercase tracking-widest border-2 transition-all flex items-center justify-center gap-2 ${componentResolutions[rec.compId] === 'RECEIVE_TO_STOCK'
+                            className={`px-4 py-3 rounded-xl font-bold text-[12px] border-2 transition-all flex items-center justify-center gap-2 ${componentResolutions[rec.compId] === 'RECEIVE_TO_STOCK'
                               ? 'bg-emerald-600 text-white border-emerald-600 shadow-lg'
                               : 'bg-white text-emerald-600 border-emerald-200 hover:border-emerald-400'
                               }`}
@@ -2181,14 +2175,14 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
                 <div className="mt-8 flex gap-3">
                   <button
                     onClick={() => { setOrderedComponents(null); setComponentResolutions({}); }}
-                    className="flex-1 py-4 bg-slate-100 text-slate-500 font-black rounded-2xl uppercase text-[10px] tracking-widest hover:bg-slate-200"
+                    className="flex-1 py-4 bg-slate-100 text-slate-500 font-bold rounded-2xl text-[12px] hover:bg-slate-200"
                   >
                     Abort
                   </button>
                   <button
                     disabled={isProcessing}
                     onClick={handleConfirmResolutions}
-                    className="flex-[2] py-4 bg-amber-500 text-white font-black rounded-2xl uppercase text-[10px] tracking-widest shadow-xl shadow-amber-200 hover:bg-amber-600 transition-all flex items-center justify-center gap-2"
+                    className="flex-[2] py-4 bg-amber-500 text-white font-bold rounded-2xl text-[12px] shadow-xl shadow-amber-200 hover:bg-amber-600 transition-all flex items-center justify-center gap-2"
                   >
                     {isProcessing ? <i className="fa-solid fa-spinner fa-spin"></i> : <i className="fa-solid fa-arrow-right"></i>}
                     Confirm Resolutions & Continue
@@ -2205,14 +2199,14 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
                 <div className="flex items-center gap-6 mb-8">
                   <div className="w-16 h-16 rounded-3xl bg-rose-50 text-rose-600 flex items-center justify-center text-3xl shadow-inner"><i className="fa-solid fa-rotate-left"></i></div>
                   <div>
-                    <h3 className="text-xl font-black text-slate-800 uppercase tracking-tight">PO Workflow Rollback</h3>
-                    <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Reverting to logged state</p>
+                    <h3 className="text-xl font-bold text-slate-800">PO Workflow Rollback</h3>
+                    <p className="text-[12px] font-bold text-slate-400">Reverting to logged state</p>
                   </div>
                 </div>
                 <div className="space-y-4">
                   <p className="text-sm text-slate-500 font-medium leading-relaxed">This will pull the order out of Engineering Review and move it back to the Logged Registry. This action is tracked in the permanent audit logs.</p>
                   <div className="space-y-1.5">
-                    <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest ml-1">Reason for Rollback</label>
+                    <label className="text-[12px] font-bold text-slate-500 ml-1">Reason for Rollback</label>
                     <textarea
                       className="w-full p-4 border rounded-2xl bg-slate-50 font-bold text-sm outline-none focus:ring-4 focus:ring-rose-50 h-32"
                       placeholder="e.g. Fundamental entry error, Customer requested scope change..."
@@ -2221,11 +2215,11 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
                   </div>
                 </div>
                 <div className="mt-8 flex gap-3">
-                  <button onClick={() => setRollbackReason(null)} className="flex-1 py-4 bg-slate-100 text-slate-500 font-black rounded-2xl uppercase text-[10px] tracking-widest hover:bg-slate-200">Abort</button>
+                  <button onClick={() => setRollbackReason(null)} className="flex-1 py-4 bg-slate-100 text-slate-500 font-bold rounded-2xl text-[12px] hover:bg-slate-200">Abort</button>
                   <button
                     disabled={!rollbackReason.trim() || isProcessing}
                     onClick={handleRollback}
-                    className="flex-[2] py-4 bg-rose-600 text-white font-black rounded-2xl uppercase text-[10px] tracking-widest shadow-xl shadow-rose-200 hover:bg-rose-700 transition-all flex items-center justify-center gap-2"
+                    className="flex-[2] py-4 bg-rose-600 text-white font-bold rounded-2xl text-[12px] shadow-xl shadow-rose-200 hover:bg-rose-700 transition-all flex items-center justify-center gap-2"
                   >
                     {isProcessing ? <i className="fa-solid fa-spinner fa-spin"></i> : <i className="fa-solid fa-check"></i>}
                     Confirm Rollback
@@ -2240,11 +2234,11 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
               <div className="bg-white rounded-[2.5rem] shadow-2xl w-full max-w-4xl p-8 md:p-10 animate-in zoom-in-95 duration-300 max-h-[90vh] flex flex-col">
                 <div className="flex justify-between items-center mb-6">
                   <div>
-                    <h3 className="text-xl font-black text-slate-800 uppercase tracking-tight flex items-center gap-2">
+                    <h3 className="text-xl font-bold text-slate-800 flex items-center gap-2">
                       <i className="fa-solid fa-clock-rotate-left text-blue-600"></i>
                       <span>Component Order & Sourcing History</span>
                     </h3>
-                    <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mt-1">Found {compHistory.length} historical order instances</p>
+                    <p className="text-[12px] font-bold text-slate-400 mt-1">Found {compHistory.length} historical order instances</p>
                   </div>
                   <button onClick={() => setCompHistory(null)} className="w-10 h-10 rounded-full bg-slate-100 flex items-center justify-center text-slate-400 hover:bg-rose-50 hover:text-rose-500 transition-all">
                     <i className="fa-solid fa-xmark"></i>
@@ -2253,7 +2247,7 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
 
                 <div className="overflow-y-auto flex-1 border border-slate-100 rounded-3xl">
                   <table className="w-full text-left text-xs">
-                    <thead className="bg-slate-50 text-[10px] font-black uppercase text-slate-400 tracking-widest border-b border-slate-100 sticky top-0">
+                    <thead className="bg-slate-50 text-[12px] font-bold text-slate-400 border-b border-slate-100 sticky top-0">
                       <tr>
                         <th className="px-6 py-4">Order / Customer</th>
                         <th className="px-6 py-4">Component Details</th>
@@ -2269,23 +2263,23 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
                           <td className="px-6 py-4">
                             <div className="font-bold text-slate-800">{h.orderNumber || 'Historical Order'}</div>
                             <div className="text-[10px] text-slate-500 font-medium">{h.customerName}</div>
-                            <div className="text-[9px] text-slate-400 mt-0.5">{new Date(h.date).toLocaleDateString()}</div>
+                            <div className="text-[11px] text-slate-400 mt-0.5">{new Date(h.date).toLocaleDateString()}</div>
                           </td>
                           <td className="px-6 py-4">
                             <div className="font-bold text-slate-800">{plainText(h.description)}</div>
                             {plainText(h.componentNumber) && <div className="text-[10px] font-mono text-blue-600 font-bold">PN: {plainText(h.componentNumber)}</div>}
-                            {plainText(h.productName) && <div className="text-[9px] text-slate-400 italic">Item: {plainText(h.productName)}</div>}
+                            {plainText(h.productName) && <div className="text-[11px] text-slate-400 italic">Item: {plainText(h.productName)}</div>}
                           </td>
                           <td className="px-6 py-4">
                             <div className="font-bold text-slate-700">{plainText(h.supplierName)}</div>
-                            {plainText(h.poNumber) && <div className="text-[9px] text-slate-400">PO: {plainText(h.poNumber)}</div>}
+                            {plainText(h.poNumber) && <div className="text-[11px] text-slate-400">PO: {plainText(h.poNumber)}</div>}
                           </td>
-                          <td className="px-6 py-4 text-right font-bold text-slate-700">{plainText(h.quantity)} <span className="text-[9px] text-slate-400 font-normal">{plainText(h.unit) || ''}</span></td>
+                          <td className="px-6 py-4 text-right font-bold text-slate-700">{plainText(h.quantity)} <span className="text-[11px] text-slate-400 font-normal">{plainText(h.unit) || ''}</span></td>
                           <td className="px-6 py-4 text-right">
-                            <div className="font-black text-slate-900">{h.price == null ? undefined : numOf(h.price).toLocaleString()} <span className="text-[9px] text-slate-400 font-normal">L.E.</span></div>
+                            <div className="font-bold text-slate-900">{h.price == null ? undefined : numOf(h.price).toLocaleString()} <span className="text-[11px] text-slate-400 font-normal">L.E.</span></div>
                           </td>
                           <td className="px-6 py-4 text-center">
-                            <span className="px-2 py-0.5 rounded-full text-[8px] font-black uppercase bg-slate-100 text-slate-700 border border-slate-200">
+                            <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-slate-100 text-slate-700 border border-slate-200">
                               {h.status || 'LOGGED'}
                             </span>
                           </td>
@@ -2293,7 +2287,7 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
                       ))}
                       {compHistory.length === 0 && (
                         <tr>
-                          <td colSpan={6} className="px-6 py-12 text-center text-[10px] font-black uppercase text-slate-300 italic tracking-[0.2em]">
+                          <td colSpan={6} className="px-6 py-12 text-center text-[12px] font-bold text-slate-300 italic">
                             No historical records found for this component
                           </td>
                         </tr>
@@ -2302,7 +2296,7 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
                   </table>
                 </div>
                 <div className="mt-6 flex justify-end">
-                  <button onClick={() => setCompHistory(null)} className="px-8 py-3 bg-slate-900 text-white rounded-xl text-[10px] font-black uppercase shadow-lg shadow-slate-200 hover:bg-black transition-colors">Close History</button>
+                  <button onClick={() => setCompHistory(null)} className="px-8 py-3 bg-slate-900 text-white rounded-xl text-[12px] font-bold shadow-lg shadow-slate-200 hover:bg-black transition-colors">Close History</button>
                 </div>
               </div>
             </div>
@@ -2320,7 +2314,7 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
                 <div className="p-8 border-b-2 border-slate-50 flex justify-between items-center bg-slate-50/50">
                   <div>
                     <h3 className="text-xl font-black text-slate-900 tracking-tight">Edit BoM Component</h3>
-                    <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mt-1">Component Ref: {plainText(editingComp.componentNumber)}</p>
+                    <p className="text-[12px] font-bold text-slate-400 mt-1">Component Ref: {plainText(editingComp.componentNumber)}</p>
                   </div>
                   <button onClick={() => setEditingComp(null)} className="w-10 h-10 rounded-2xl bg-white shadow-sm flex items-center justify-center text-slate-400 hover:text-rose-500 transition-all active:scale-90">
                     <i className="fa-solid fa-xmark"></i>
@@ -2330,7 +2324,7 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
                 <div className="p-8 space-y-6">
                   <div className="flex gap-4">
                     <div className="w-32 space-y-2">
-                      <label className="text-[10px] font-black text-slate-400 uppercase ml-1">Quantity</label>
+                      <label className="text-[12px] font-bold text-slate-400 ml-1">Quantity</label>
                       <input
                         type="number"
                         className="w-full p-4 border-2 border-slate-100 rounded-2xl text-sm font-black outline-none focus:border-blue-500 transition-all text-center"
@@ -2339,7 +2333,7 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
                       />
                     </div>
                     <div className="flex-1 space-y-2">
-                      <label className="text-[10px] font-black text-slate-400 uppercase ml-1">Description</label>
+                      <label className="text-[12px] font-bold text-slate-400 ml-1">Description</label>
                       <input
                         type="text"
                         className="w-full p-4 border-2 border-slate-100 rounded-2xl text-sm font-bold outline-none focus:border-blue-500 transition-all"
@@ -2351,7 +2345,7 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
 
                   {selectedItem?.productionType !== 'OUTSOURCING' && (
                     <div className="space-y-2 animate-in slide-in-from-top-4 duration-500">
-                      <label className="text-[10px] font-black text-slate-400 uppercase ml-1">Manufacturer ID / Part Number</label>
+                      <label className="text-[12px] font-bold text-slate-400 ml-1">Manufacturer ID / Part Number</label>
                       <input
                         type="text"
                         className="w-full p-4 border-2 border-slate-100 rounded-2xl text-sm font-mono outline-none focus:border-blue-500 transition-all bg-slate-50/30"
@@ -2366,7 +2360,7 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
                     <div className="space-y-6 animate-in slide-in-from-top-4 duration-500">
                       <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                         <div className="space-y-2">
-                          <label className="text-[9px] font-black text-violet-400 uppercase ml-1">Service / Contract ID</label>
+                          <label className="text-[11px] font-bold text-violet-400 ml-1">Service / Contract ID</label>
                           <input
                             type="text"
                             className="w-full p-4 border-2 border-violet-50 rounded-2xl text-sm font-black outline-none focus:border-violet-500 transition-all bg-violet-50/20"
@@ -2374,10 +2368,10 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
                             onChange={e => setEditContractNumber(e.target.value)}
                             placeholder="Contract number or service reference"
                           />
-                          <div className="text-[8px] text-slate-500 uppercase tracking-[0.2em]">Auto-generated if left blank</div>
+                          <div className="text-[11px] text-slate-500">Auto-generated if left blank</div>
                         </div>
                         <div className="space-y-2">
-                          <label className="text-[9px] font-black text-violet-400 uppercase ml-1">Contract Start Date</label>
+                          <label className="text-[11px] font-bold text-violet-400 ml-1">Contract Start Date</label>
                           <input
                             type="date"
                             className="w-full p-4 border-2 border-violet-50 rounded-2xl text-sm font-black outline-none focus:border-violet-500 transition-all bg-violet-50/20"
@@ -2389,7 +2383,7 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
                       <div className="flex flex-col md:flex-row gap-4">
                         <div className="w-full md:w-32 space-y-1.5">
                           <div className="flex justify-between items-center ml-1">
-                            <label className="text-[9px] font-black text-violet-400 uppercase">Duration</label>
+                            <label className="text-[11px] font-bold text-violet-400">Duration</label>
                             <div className="flex bg-violet-50 p-0.5 rounded-lg border border-violet-100 scale-90 origin-right shrink-0">
                               <button
                                 onClick={() => {
@@ -2398,7 +2392,7 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
                                   }
                                   setEditDurationUnit('Months');
                                 }}
-                                className={`px-1.5 py-0.5 rounded-md text-[8px] font-black uppercase transition-all ${editDurationUnit === 'Months' ? 'bg-white text-violet-600 shadow-sm border border-violet-100' : 'text-slate-400 hover:text-slate-600'}`}
+                                className={`px-1.5 py-0.5 rounded-md text-[11px] font-bold transition-all ${editDurationUnit === 'Months' ? 'bg-white text-violet-600 shadow-sm border border-violet-100' : 'text-slate-400 hover:text-slate-600'}`}
                               >
                                 Mo
                               </button>
@@ -2409,7 +2403,7 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
                                   }
                                   setEditDurationUnit('Years');
                                 }}
-                                className={`px-1.5 py-0.5 rounded-md text-[8px] font-black uppercase transition-all ${editDurationUnit === 'Years' ? 'bg-white text-violet-600 shadow-sm border border-violet-100' : 'text-slate-400 hover:text-slate-600'}`}
+                                className={`px-1.5 py-0.5 rounded-md text-[11px] font-bold transition-all ${editDurationUnit === 'Years' ? 'bg-white text-violet-600 shadow-sm border border-violet-100' : 'text-slate-400 hover:text-slate-600'}`}
                               >
                                 Yr
                               </button>
@@ -2425,14 +2419,14 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
                           {editContractStartDate && editDurationVal && (() => {
                             const endDate = calculateContractEndDate(editContractStartDate, `${editDurationVal} ${editDurationUnit}`);
                             return endDate ? (
-                              <div className="text-[8px] font-black text-emerald-600 uppercase bg-emerald-100 px-2 py-2 rounded-lg border border-emerald-300 text-center mt-2">
+                              <div className="text-[11px] font-bold text-emerald-600 bg-emerald-100 px-2 py-2 rounded-lg border border-emerald-300 text-center mt-2">
                                 <i className="fa-solid fa-flag-checkered mr-1"></i>End: {endDate.toLocaleDateString()} ✓
                               </div>
                             ) : null;
                           })()}
                         </div>
                         <div className="flex-1 space-y-1.5">
-                          <label className="text-[9px] font-black text-violet-400 uppercase ml-1">Scope of Work Summary</label>
+                          <label className="text-[11px] font-bold text-violet-400 ml-1">Scope of Work Summary</label>
                           <textarea
                             placeholder="Detailed scope..."
                             className="w-full p-4 border-2 border-violet-50 rounded-2xl text-sm font-bold outline-none focus:border-violet-500 transition-all bg-violet-50/20 resize-none h-[58px]"
@@ -2446,11 +2440,11 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
                 </div>
 
                 <div className="p-8 bg-slate-50 border-t-2 border-slate-100 flex justify-end gap-4">
-                  <button onClick={() => setEditingComp(null)} className="px-8 py-4 font-black uppercase text-[10px] tracking-widest text-slate-400 hover:text-slate-600 transition-colors">Cancel</button>
+                  <button onClick={() => setEditingComp(null)} className="px-8 py-4 font-bold text-[12px] text-slate-400 hover:text-slate-600 transition-colors">Cancel</button>
                   <button
                     onClick={handleUpdateComponent}
                     disabled={isProcessing}
-                    className="px-12 py-4 bg-blue-600 text-white rounded-[1.5rem] font-black uppercase text-[10px] tracking-[0.2em] shadow-xl shadow-blue-200 hover:bg-blue-700 active:scale-95 transition-all flex items-center gap-2"
+                    className="px-12 py-4 bg-blue-600 text-white rounded-[1.5rem] font-bold text-[12px] shadow-xl shadow-blue-200 hover:bg-blue-700 active:scale-95 transition-all flex items-center gap-2"
                   >
                     {isProcessing ? <i className="fa-solid fa-spinner fa-spin"></i> : <i className="fa-solid fa-cloud-arrow-up"></i>}
                     Update Component

@@ -3,7 +3,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { INITIAL_CONFIG, STATUS_CONFIG } from './constants';
 import { OrderManagement } from './components/OrderManagement';
 import { ProcurementModule } from './components/ProcurementModule';
-import { TechnicalReviewModule } from './components/TechnicalReviewModule';
+import { TechnicalReviewModule, TechReviewTab, TECH_REVIEW_TABS, TECH_REVIEW_TAB_LABELS, techReviewTabCounts } from './components/TechnicalReviewModule';
 import { InventoryModule } from './components/InventoryModule';
 import { SupplierModule, SupplierMainTab, SUPPLIER_TAB_LABELS } from './components/SupplierModule';
 import { ShipmentModule, ShipmentTab, SHIPMENT_TABS, SHIPMENT_TAB_LABELS, shipmentTabCounts } from './components/ShipmentModule';
@@ -344,6 +344,7 @@ const App: React.FC = () => {
   const subMenus: Partial<Record<View, SubMenu>> = {
     // Order Management
     // Technical Review
+    technicalReview: { tabs: TECH_REVIEW_TABS, label: t => TECH_REVIEW_TAB_LABELS[menuLanguage][t as TechReviewTab], badges: techReviewTabCounts(orders), badgeCalm: { review: true } },
     // Finance Operations
     // Procurement
     // Inventory & Hub
@@ -815,7 +816,7 @@ const App: React.FC = () => {
           </div>
         );
       case 'orders': return <OrderManagement config={config} refreshKey={refreshKey} currentUser={currentUser} />;
-      case 'technicalReview': return <TechnicalReviewModule config={config} contracts={contracts} refreshKey={refreshKey} currentUser={currentUser} />;
+      case 'technicalReview': return <TechnicalReviewModule config={config} contracts={contracts} refreshKey={refreshKey} currentUser={currentUser} {...tabProps<TechReviewTab>('technicalReview')} />;
       case 'financeDashboard': return <FinanceDashboard refreshKey={refreshKey} onSliceClick={(f) => { setFinanceDashboardFilter(f); setActiveView('finance'); }} />;
       case 'finance': return <FinanceModule config={config} refreshKey={refreshKey} currentUser={currentUser} dashboardFilter={financeDashboardFilter} onClearDashboardFilter={() => setFinanceDashboardFilter(null)} />;
       case 'sourcing': return <SourcingModule config={config} refreshKey={refreshKey} currentUser={currentUser} />;
