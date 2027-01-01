@@ -610,16 +610,16 @@ export const TaxClearancesView: React.FC<TaxClearancesViewProps> = ({
         </div>
       </div>
 
-      {/* 4 Executive KPI Cards */}
+      {/* 4 Executive KPI Cards: white; the bottom line of each card is always shown */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         {/* Card 1: Output VAT Billed */}
-        <div className="bg-gradient-to-br from-blue-50/70 to-indigo-50/40 rounded-3xl p-5 border border-blue-200 shadow-xs relative overflow-hidden">
+        <div className="group/card bg-white rounded-2xl p-5 border border-slate-200 hover:border-slate-300 hover:shadow-sm transition-all relative overflow-hidden">
           <div className="flex items-center justify-between mb-2">
-            <span className="text-[10px] font-black uppercase tracking-wider text-blue-900 flex items-center gap-1.5">
+            <span className="text-[12px] font-semibold text-slate-600 flex items-center gap-1.5">
               <i className="fa-solid fa-file-invoice text-blue-600"></i>
               {language === 'ar' ? 'ضريبة المخرجات (المبيعات)' : 'Output VAT (Billed)'}
             </span>
-            <span className="px-2 py-0.5 rounded-md text-[9px] font-black uppercase bg-blue-100 text-blue-800">
+            <span className="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-blue-50 text-blue-700">
               14% VAT
             </span>
           </div>
@@ -627,20 +627,20 @@ export const TaxClearancesView: React.FC<TaxClearancesViewProps> = ({
             {summaryMetrics.totalOutputTax.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}{' '}
             <span className="text-xs font-bold">{language === 'ar' ? 'ج.م' : 'L.E.'}</span>
           </div>
-          <div className="text-[11px] text-blue-700/80 font-medium mt-1 flex items-center justify-between">
+          <div className="text-[11px] text-slate-500 font-medium mt-1 flex items-center justify-between">
             <span>{language === 'ar' ? `محسوبة على ${summaryMetrics.ordersCount} طلب` : `On ${summaryMetrics.ordersCount} customer POs`}</span>
-            <span className="text-[9px] text-blue-600 font-bold">{language === 'ar' ? 'إجمالي المحصل' : 'Total Output'}</span>
+            <span className="text-[10px] text-slate-500 font-semibold">{language === 'ar' ? 'إجمالي المحصل' : 'Total Output'}</span>
           </div>
         </div>
 
         {/* Card 2: Input VAT Deductible */}
-        <div className="bg-gradient-to-br from-emerald-50/70 to-teal-50/40 rounded-3xl p-5 border border-emerald-200 shadow-xs relative overflow-hidden">
+        <div className="group/card bg-white rounded-2xl p-5 border border-slate-200 hover:border-slate-300 hover:shadow-sm transition-all relative overflow-hidden">
           <div className="flex items-center justify-between mb-2">
-            <span className="text-[10px] font-black uppercase tracking-wider text-emerald-900 flex items-center gap-1.5">
+            <span className="text-[12px] font-semibold text-slate-600 flex items-center gap-1.5">
               <i className="fa-solid fa-truck-ramp-box text-emerald-600"></i>
               {language === 'ar' ? 'ضريبة المدخلات (الموردين)' : 'Input VAT (Deductible)'}
             </span>
-            <span className="px-2 py-0.5 rounded-md text-[9px] font-black uppercase bg-emerald-100 text-emerald-800">
+            <span className="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-emerald-50 text-emerald-700">
               {language === 'ar' ? 'خصم ضريبي' : 'Tax Credit'}
             </span>
           </div>
@@ -648,20 +648,20 @@ export const TaxClearancesView: React.FC<TaxClearancesViewProps> = ({
             -{summaryMetrics.totalInputTax.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}{' '}
             <span className="text-xs font-bold">{language === 'ar' ? 'ج.م' : 'L.E.'}</span>
           </div>
-          <div className="text-[11px] text-emerald-700/80 font-medium mt-1 flex items-center justify-between">
+          <div className="text-[11px] text-slate-500 font-medium mt-1 flex items-center justify-between">
             <span>{language === 'ar' ? 'ضريبة مدفوعة لمشتريات الموردين' : 'Paid on supplier parts'}</span>
-            <span className="text-[9px] text-emerald-600 font-bold">{language === 'ar' ? 'تخصم بالكامل' : '100% Offset'}</span>
+            <span className="text-[10px] text-slate-500 font-semibold">{language === 'ar' ? 'تخصم بالكامل' : '100% Offset'}</span>
           </div>
         </div>
 
         {/* Card 3: Government Tax Settlements Paid */}
-        <div className="bg-gradient-to-br from-purple-50/70 to-fuchsia-50/40 rounded-3xl p-5 border border-purple-200 shadow-xs relative overflow-hidden">
+        <div className="group/card bg-white rounded-2xl p-5 border border-slate-200 hover:border-slate-300 hover:shadow-sm transition-all relative overflow-hidden">
           <div className="flex items-center justify-between mb-2">
-            <span className="text-[10px] font-black uppercase tracking-wider text-purple-900 flex items-center gap-1.5">
+            <span className="text-[12px] font-semibold text-slate-600 flex items-center gap-1.5">
               <i className="fa-solid fa-landmark text-purple-600"></i>
               {language === 'ar' ? 'المسدد لمصلحة الضرائب' : 'Gov Tax Settlements'}
             </span>
-            <span className="px-2 py-0.5 rounded-md text-[9px] font-black uppercase bg-purple-100 text-purple-800">
+            <span className="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-purple-50 text-purple-700">
               {language === 'ar' ? 'مسجل بالدفتر' : 'In Ledger'}
             </span>
           </div>
@@ -669,35 +669,29 @@ export const TaxClearancesView: React.FC<TaxClearancesViewProps> = ({
             {summaryMetrics.totalGovPaymentsPeriod.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}{' '}
             <span className="text-xs font-bold">{language === 'ar' ? 'ج.م' : 'L.E.'}</span>
           </div>
-          <div className="text-[11px] text-purple-700/80 font-medium mt-1 flex items-center justify-between">
+          <div className="text-[11px] text-slate-500 font-medium mt-1 flex items-center justify-between">
             <span>
               {language === 'ar'
                 ? `${govTaxPayments.length} سدادات فعلية`
                 : `${govTaxPayments.length} bank payments`}
             </span>
-            <span className="text-[9px] text-purple-600 font-bold">
+            <span className="text-[10px] text-slate-500 font-semibold">
               {language === 'ar' ? 'تسوية FIFO' : 'FIFO Applied'}
             </span>
           </div>
         </div>
 
         {/* Card 4: Net Tax Liability Due to Authority */}
-        <div className={`rounded-3xl p-5 border shadow-xs relative overflow-hidden ${
-          summaryMetrics.netTaxPosition > 0
-            ? 'bg-gradient-to-br from-amber-50/80 to-rose-50/40 border-amber-300'
-            : 'bg-gradient-to-br from-teal-50/80 to-emerald-50/40 border-teal-300'
-        }`}>
+        <div className="group/card bg-white rounded-2xl p-5 border border-slate-200 hover:border-slate-300 hover:shadow-sm transition-all relative overflow-hidden">
           <div className="flex items-center justify-between mb-2">
-            <span className={`text-[10px] font-black uppercase tracking-wider flex items-center gap-1.5 ${
-              summaryMetrics.netTaxPosition > 0 ? 'text-amber-950' : 'text-teal-950'
-            }`}>
-              <i className="fa-solid fa-coins"></i>
+            <span className="text-[12px] font-semibold text-slate-600 flex items-center gap-1.5">
+              <i className={`fa-solid fa-coins ${summaryMetrics.netTaxPosition > 0 ? 'text-amber-600' : 'text-teal-600'}`}></i>
               {language === 'ar' ? 'صافي الموقف الضريبي المستحق' : 'Net Tax Due to Authority'}
             </span>
-            <span className={`px-2 py-0.5 rounded-md text-[9px] font-black uppercase ${
+            <span className={`px-2 py-0.5 rounded-md text-[10px] font-semibold ${
               summaryMetrics.netTaxPosition > 0
-                ? 'bg-amber-200 text-amber-900'
-                : 'bg-teal-200 text-teal-900'
+                ? 'bg-amber-100 text-amber-800'
+                : 'bg-teal-100 text-teal-800'
             }`}>
               {summaryMetrics.netTaxPosition > 0
                 ? (language === 'ar' ? 'واجب السداد' : 'Payable')
@@ -711,11 +705,9 @@ export const TaxClearancesView: React.FC<TaxClearancesViewProps> = ({
             {summaryMetrics.netTaxPosition.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}{' '}
             <span className="text-xs font-bold">{language === 'ar' ? 'ج.م' : 'L.E.'}</span>
           </div>
-          <div className={`text-[11px] font-medium mt-1 flex items-center justify-between ${
-            summaryMetrics.netTaxPosition > 0 ? 'text-amber-800' : 'text-teal-800'
-          }`}>
+          <div className="text-[11px] text-slate-500 font-medium mt-1 flex items-center justify-between">
             <span>{language === 'ar' ? 'المتبقي للسداد: المخرجات - المدخلات - السدادات' : 'Out - In - Gov Settlements'}</span>
-            <span className="font-bold text-[9px] font-mono">
+            <span className="font-semibold text-[10px] font-mono">
               {summaryMetrics.unsettledCount} {language === 'ar' ? 'طلب معلق' : 'due POs'}
             </span>
           </div>
@@ -804,8 +796,9 @@ export const TaxClearancesView: React.FC<TaxClearancesViewProps> = ({
                 type="text"
                 value={search}
                 onChange={e => setSearch(e.target.value)}
+                data-testid="tax-search"
                 placeholder={language === 'ar' ? 'بحث برقم الطلب، العميل، أمر الشراء، الفاتورة، أو المشروع...' : 'Search Order #, PO, Customer, Invoice, Project...'}
-                className="w-full px-4 py-2.5 pl-10 bg-slate-50 border border-slate-200 rounded-2xl text-xs font-bold text-slate-800 placeholder-slate-400 outline-none focus:border-indigo-500 shadow-2xs transition-all"
+                className="peer w-full px-4 py-2.5 pl-10 bg-slate-50 border border-slate-200 rounded-2xl text-xs font-bold text-slate-800 placeholder-slate-400 outline-none focus:border-indigo-500 shadow-2xs transition-all"
               />
               <div className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none">
                 <i className="fa-solid fa-magnifying-glass text-xs"></i>
@@ -819,6 +812,12 @@ export const TaxClearancesView: React.FC<TaxClearancesViewProps> = ({
                   <i className="fa-solid fa-times-circle text-xs"></i>
                 </button>
               )}
+              {/* What the box searches, under it while typing (as on Finance > Orders) */}
+              <div data-testid="tax-search-hint" className="hidden peer-focus:block absolute start-0 top-full mt-1.5 z-30 w-full px-3 py-2 bg-white border border-slate-200 rounded-xl shadow-sm text-[11px] font-medium text-slate-500 leading-snug" dir={language === 'ar' ? 'rtl' : 'ltr'}>
+                {language === 'ar'
+                  ? 'يبحث في رقم الطلب، أمر شراء العميل، العميل، رقم الفاتورة والمشروع، ضمن الفترة والحالة المختارة بجانبه.'
+                  : 'Searches the order number, customer PO, customer, invoice number and project, within the period and status picked next to it.'}
+              </div>
             </div>
           </div>
 
@@ -849,7 +848,7 @@ export const TaxClearancesView: React.FC<TaxClearancesViewProps> = ({
           {/* Master Tax Clearances Table */}
           <div className="overflow-x-auto rounded-2xl border border-slate-200 shadow-2xs">
             <table className="w-full text-start text-xs">
-              <thead className="bg-slate-900 text-slate-400 text-[10px] font-black uppercase tracking-wider">
+              <thead className="bg-slate-900 text-slate-400 text-[12px] font-semibold">
                 <tr>
                   <th className="px-4 py-3 text-start cursor-pointer select-none text-white" onClick={() => handleSort('internalOrderNumber')}>
                     {language === 'ar' ? 'تفاصيل الطلب والعميل' : 'Order Context & Customer'} {sortKey === 'internalOrderNumber' ? (sortDir === 'asc' ? '▲' : '▼') : '⇅'}
@@ -1375,7 +1374,7 @@ export const TaxClearancesView: React.FC<TaxClearancesViewProps> = ({
           {/* Simulation Detailed Table */}
           <div className="overflow-x-auto rounded-2xl border border-slate-200">
             <table className="w-full text-start text-xs">
-              <thead className="bg-slate-900 text-slate-400 text-[10px] font-black uppercase tracking-wider">
+              <thead className="bg-slate-900 text-slate-400 text-[12px] font-semibold">
                 <tr>
                   <SortTh sorter={tcSort} table="taxSim" col="order" className="px-4 py-3 text-start text-white">{language === 'ar' ? 'الطلب والعميل' : 'Order Context'}</SortTh>
                   <SortTh sorter={tcSort} table="taxSim" col="date" className="px-3 py-3 text-start text-white">{language === 'ar' ? 'التاريخ' : 'Date'}</SortTh>
@@ -1486,7 +1485,7 @@ export const TaxClearancesView: React.FC<TaxClearancesViewProps> = ({
           {/* Ledger Table */}
           <div className="overflow-x-auto rounded-2xl border border-slate-200">
             <table className="w-full text-start text-xs">
-              <thead className="bg-slate-900 text-slate-400 text-[10px] font-black uppercase tracking-wider">
+              <thead className="bg-slate-900 text-slate-400 text-[12px] font-semibold">
                 <tr>
                   <SortTh sorter={tcSort} table="taxLedger" col="date" className="px-4 py-3 text-start text-white">{language === 'ar' ? 'التاريخ ورقم القيد' : 'Date / Entry ID'}</SortTh>
                   <SortTh sorter={tcSort} table="taxLedger" col="receipt" className="px-3 py-3 text-start text-white">{language === 'ar' ? 'رقم الإيصال / الإقرار' : 'Receipt / Ref #'}</SortTh>
