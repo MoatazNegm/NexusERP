@@ -4,6 +4,7 @@ import { dataService } from '../services/dataService';
 import { CustomerOrder, User, UserGroup, LogEntry, Customer, Supplier, InventoryItem } from '../types';
 import { VersionFooter } from './VersionFooter';
 import { plainText, objList } from '../utils';
+const sentenceCase = (code: string) => { const w = String(code || '').replace(/_/g, ' ').toLowerCase(); return w.charAt(0).toUpperCase() + w.slice(1); };
 
 interface FlattenedLog extends LogEntry {
    sourceType: 'ORDER' | 'ITEM' | 'COMPONENT' | 'CUSTOMER' | 'SUPPLIER' | 'INVENTORY' | 'USER' | 'SETTING';
@@ -237,7 +238,7 @@ export const SystemLogs: React.FC<{ refreshKey?: number }> = ({ refreshKey }) =>
    if (loading) return (
       <div className="flex flex-col items-center justify-center p-20 text-slate-400">
          <i className="fa-solid fa-circle-notch fa-spin text-3xl mb-4 text-blue-600"></i>
-         <p className="font-black uppercase tracking-[0.2em] text-xs">Aggregating Global Audit Data...</p>
+         <p className="font-bold text-xs">Aggregating Global Audit Data...</p>
       </div>
    );
 
@@ -246,14 +247,14 @@ export const SystemLogs: React.FC<{ refreshKey?: number }> = ({ refreshKey }) =>
          <div className="bg-white p-8 rounded-[2.5rem] border border-slate-200 shadow-sm space-y-8">
             <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-6">
                <div>
-                  <h2 className="text-2xl font-black text-slate-800 uppercase tracking-tight">System Audit Ledger</h2>
-                  <p className="text-xs font-bold text-slate-400 uppercase tracking-widest mt-1 italic">Tracing Lifecycle from PO Arrival to Component Fulfillment</p>
+                  <h2 className="text-2xl font-bold text-slate-800">System Audit Ledger</h2>
+                  <p className="text-xs font-bold text-slate-400 mt-1 italic">Tracing Lifecycle from PO Arrival to Component Fulfillment</p>
                </div>
                <div className="flex gap-2">
-                  <span className="text-[10px] font-black text-blue-600 bg-blue-50 px-3 py-1.5 rounded-full border border-blue-100 uppercase flex items-center gap-2">
-                     <i className="fa-solid fa-database text-[8px]"></i> {filteredLogs.length} Records Indexed
+                  <span className="text-[12px] font-bold text-blue-600 bg-blue-50 px-3 py-1.5 rounded-full border border-blue-100 flex items-center gap-2">
+                     <i className="fa-solid fa-database text-[10px]"></i> {filteredLogs.length} Records Indexed
                   </span>
-                  <button onClick={() => { setSearch(''); setDateFilter('all'); setSelectedUser('all'); setSelectedGroup('all'); setSelectedPo('all'); setSourceFilter('all'); }} className="text-[10px] font-black text-slate-400 hover:text-rose-500 uppercase px-3 py-1.5 border border-slate-100 rounded-full transition-colors">Reset</button>
+                  <button onClick={() => { setSearch(''); setDateFilter('all'); setSelectedUser('all'); setSelectedGroup('all'); setSelectedPo('all'); setSourceFilter('all'); }} className="text-[12px] font-bold text-slate-400 hover:text-rose-500 px-3 py-1.5 border border-slate-100 rounded-full transition-colors">Reset</button>
                </div>
             </div>
 
@@ -268,7 +269,7 @@ export const SystemLogs: React.FC<{ refreshKey?: number }> = ({ refreshKey }) =>
                   <i className="fa-solid fa-magnifying-glass absolute left-4 top-1/2 -translate-y-1/2 text-slate-300"></i>
                </div>
                <select
-                  className="p-4 border-2 border-slate-100 rounded-2xl bg-white outline-none focus:border-blue-500 font-black text-[10px] uppercase tracking-wider"
+                  className="p-4 border-2 border-slate-100 rounded-2xl bg-white outline-none focus:border-blue-500 font-bold text-[12px]"
                   value={sourceFilter} onChange={e => setSourceFilter(e.target.value as any)}
                >
                   <option value="all">All Entity Levels</option>
@@ -281,21 +282,21 @@ export const SystemLogs: React.FC<{ refreshKey?: number }> = ({ refreshKey }) =>
                   <option value="USER">Identity (Users)</option>
                </select>
                <select
-                  className="p-4 border-2 border-slate-100 rounded-2xl bg-white outline-none focus:border-blue-500 font-black text-[10px] uppercase tracking-wider"
+                  className="p-4 border-2 border-slate-100 rounded-2xl bg-white outline-none focus:border-blue-500 font-bold text-[12px]"
                   value={selectedUser} onChange={e => setSelectedUser(e.target.value)}
                >
                   <option value="all">All Identities</option>
                   {users.map(u => <option key={u.id} value={u.username}>{u.name} (@{u.username})</option>)}
                </select>
                <select
-                  className="p-4 border-2 border-slate-100 rounded-2xl bg-white outline-none focus:border-blue-500 font-black text-[10px] uppercase tracking-wider"
+                  className="p-4 border-2 border-slate-100 rounded-2xl bg-white outline-none focus:border-blue-500 font-bold text-[12px]"
                   value={selectedGroup} onChange={e => setSelectedGroup(e.target.value)}
                >
                   <option value="all">All Groups</option>
                   {groups.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}
                </select>
                <select
-                  className="p-4 border-2 border-slate-100 rounded-2xl bg-white outline-none focus:border-blue-500 font-black text-[10px] uppercase tracking-wider"
+                  className="p-4 border-2 border-slate-100 rounded-2xl bg-white outline-none focus:border-blue-500 font-bold text-[12px]"
                   value={selectedPo} onChange={e => setSelectedPo(e.target.value)}
                >
                   <option value="all">All Active POs</option>
@@ -305,7 +306,7 @@ export const SystemLogs: React.FC<{ refreshKey?: number }> = ({ refreshKey }) =>
 
             <div className="bg-slate-900 rounded-[2rem] overflow-hidden shadow-2xl">
                <table className="w-full text-left">
-                  <thead className="bg-white/5 text-[9px] font-black uppercase text-slate-400 tracking-[0.2em] border-b border-white/5">
+                  <thead className="bg-white/5 text-[11px] font-bold text-slate-400 border-b border-white/5">
                      <tr>
                         <th className="px-8 py-6 text-white">Timestamp & Identity</th>
                         <th className="px-8 py-6 text-white">Contextual Drill-down</th>
@@ -317,53 +318,53 @@ export const SystemLogs: React.FC<{ refreshKey?: number }> = ({ refreshKey }) =>
                      {filteredLogs.map((log, idx) => (
                         <tr key={idx} className="hover:bg-white/[0.02] transition-colors group">
                            <td className="px-8 py-6">
-                              <div className="text-[10px] font-mono font-black text-blue-400">{new Date(log.timestamp).toLocaleString()}</div>
+                              <div className="text-[11px] font-mono font-black text-blue-400">{new Date(log.timestamp).toLocaleString()}</div>
                               <div className="flex items-center gap-3 mt-2">
-                                 <div className="w-6 h-6 rounded-lg bg-blue-600/20 flex items-center justify-center text-[9px] font-black text-blue-400 border border-blue-600/30 uppercase">
+                                 <div className="w-6 h-6 rounded-lg bg-blue-600/20 flex items-center justify-center text-[11px] font-bold text-blue-400 border border-blue-600/30">
                                     {log.user?.slice(0, 2) || 'SY'}
                                  </div>
                                  <div className="flex flex-col">
-                                    <span className="text-xs font-black text-slate-200 uppercase tracking-tighter">{log.userFullName}</span>
-                                    <span className="text-[9px] font-bold text-slate-500 uppercase tracking-widest leading-none mt-1">@{log.user || 'system'}</span>
+                                    <span className="text-xs font-bold text-slate-200">{log.userFullName}</span>
+                                    <span className="text-[11px] font-bold text-slate-500 leading-none mt-1">@{log.user || 'system'}</span>
                                  </div>
                               </div>
                               <div className="flex gap-1.5 mt-2.5">
                                  {log.userGroups.map(g => (
-                                    <span key={g} className="text-[7px] font-black text-slate-400 uppercase px-1.5 py-0.5 bg-white/5 rounded-md border border-white/5">{g}</span>
+                                    <span key={g} className="text-[11px] font-bold text-slate-400 px-1.5 py-0.5 bg-white/5 rounded-md border border-white/5">{g}</span>
                                  ))}
                               </div>
                            </td>
                            <td className="px-8 py-6">
-                              <div className="font-mono text-[10px] font-black text-blue-500 group-hover:text-blue-400 transition-colors uppercase flex items-center gap-2">
-                                 <i className="fa-solid fa-hashtag text-[8px]"></i> {log.poRef}
+                              <div className="font-mono text-[12px] font-bold text-blue-500 group-hover:text-blue-400 transition-colors flex items-center gap-2">
+                                 <i className="fa-solid fa-hashtag text-[10px]"></i> {log.poRef}
                               </div>
-                              <div className="text-[9px] text-slate-400 font-black uppercase mt-1 truncate max-w-[200px]">{log.customerName}</div>
+                              <div className="text-[11px] text-slate-400 font-bold mt-1 truncate max-w-[200px]">{log.customerName}</div>
 
                               {log.itemRef && (
                                  <div className="mt-3 p-2 bg-white/5 rounded-lg border border-white/5 space-y-1 group-hover:border-blue-500/30 transition-colors">
-                                    <div className="text-[8px] font-black text-slate-500 uppercase flex items-center gap-1.5">
+                                    <div className="text-[11px] font-bold text-slate-500 flex items-center gap-1.5">
                                        <i className="fa-solid fa-list-check opacity-40"></i> Line Item
                                     </div>
-                                    <div className="text-[10px] font-black text-slate-300 leading-tight">{log.itemRef}</div>
-                                    <div className="text-[8px] font-mono font-bold text-blue-400/70">{log.itemId}</div>
+                                    <div className="text-[11px] font-black text-slate-300 leading-tight">{log.itemRef}</div>
+                                    <div className="text-[11px] font-mono font-bold text-blue-400/70">{log.itemId}</div>
                                  </div>
                               )}
 
                               {log.compRef && (
                                  <div className="mt-2 p-2 bg-amber-600/5 rounded-lg border border-amber-600/10 space-y-1">
-                                    <div className="text-[8px] font-black text-amber-500 uppercase flex items-center gap-1.5">
+                                    <div className="text-[11px] font-bold text-amber-500 flex items-center gap-1.5">
                                        <i className="fa-solid fa-puzzle-piece opacity-40"></i> Component Detail
                                     </div>
-                                    <div className="text-[10px] font-black text-amber-200/80 leading-tight">{log.compRef}</div>
+                                    <div className="text-[11px] font-black text-amber-200/80 leading-tight">{log.compRef}</div>
                                  </div>
                               )}
 
                               {log.entityName && !log.itemRef && !log.compRef && (
                                  <div className="mt-3 p-2 bg-blue-600/5 rounded-lg border border-blue-600/10 space-y-1">
-                                    <div className="text-[8px] font-black text-blue-500 uppercase flex items-center gap-1.5">
+                                    <div className="text-[11px] font-bold text-blue-500 flex items-center gap-1.5">
                                        <i className="fa-solid fa-cube opacity-40"></i> Linked Entity
                                     </div>
-                                    <div className="text-[10px] font-black text-blue-200/80 leading-tight">{log.entityName}</div>
+                                    <div className="text-[11px] font-black text-blue-200/80 leading-tight">{log.entityName}</div>
                                  </div>
                               )}
                            </td>
@@ -373,20 +374,20 @@ export const SystemLogs: React.FC<{ refreshKey?: number }> = ({ refreshKey }) =>
                                  {log.status && (
                                     <div className="mt-3 flex items-center gap-2">
                                        <div className="w-1.5 h-1.5 rounded-full bg-blue-500 shadow-[0_0_8px_rgba(59,130,246,0.5)]"></div>
-                                       <span className="px-2 py-0.5 rounded text-[8px] font-black uppercase bg-blue-500/10 text-blue-400 border border-blue-500/20">
-                                          Transition: {log.status}
+                                       <span className="px-2 py-0.5 rounded text-[11px] font-bold bg-blue-500/10 text-blue-400 border border-blue-500/20">
+                                          Transition: {sentenceCase(log.status)}
                                        </span>
                                     </div>
                                  )}
                                  {log.nextStep && (
-                                    <div className="mt-2 text-[9px] font-bold text-slate-500 italic flex items-center gap-2">
-                                       <i className="fa-solid fa-arrow-right text-[8px]"></i> Next: {log.nextStep}
+                                    <div className="mt-2 text-[11px] font-bold text-slate-500 italic flex items-center gap-2">
+                                       <i className="fa-solid fa-arrow-right text-[10px]"></i> Next: {log.nextStep}
                                     </div>
                                  )}
                               </div>
                            </td>
                            <td className="px-8 py-6 text-right">
-                              <span className={`text-[8px] font-black uppercase px-2 py-1 rounded-md border ${log.sourceType === 'ORDER' ? 'bg-blue-600/10 text-blue-400 border-blue-600/20' :
+                              <span className={`text-[11px] font-bold px-2 py-1 rounded-md border ${log.sourceType === 'ORDER' ? 'bg-blue-600/10 text-blue-400 border-blue-600/20' :
                                     log.sourceType === 'ITEM' ? 'bg-indigo-600/10 text-indigo-400 border-indigo-600/20' :
                                        log.sourceType === 'COMPONENT' ? 'bg-amber-600/10 text-amber-400 border-amber-600/20' :
                                           log.sourceType === 'CUSTOMER' ? 'bg-emerald-600/10 text-emerald-400 border-emerald-600/20' :
@@ -394,7 +395,7 @@ export const SystemLogs: React.FC<{ refreshKey?: number }> = ({ refreshKey }) =>
                                                 log.sourceType === 'INVENTORY' ? 'bg-purple-600/10 text-purple-400 border-purple-600/20' :
                                                    'bg-slate-600/10 text-slate-400 border-slate-600/20'
                                  }`}>
-                                 {log.sourceType}
+                                 {sentenceCase(log.sourceType)}
                               </span>
                            </td>
                         </tr>
@@ -404,7 +405,7 @@ export const SystemLogs: React.FC<{ refreshKey?: number }> = ({ refreshKey }) =>
                            <td colSpan={4} className="px-8 py-32 text-center">
                               <div className="flex flex-col items-center gap-4 text-slate-700">
                                  <i className="fa-solid fa-magnifying-glass-chart text-6xl opacity-20"></i>
-                                 <p className="font-black text-xs uppercase tracking-[0.4em]">No matching telemetry records</p>
+                                 <p className="font-bold text-xs">No matching telemetry records</p>
                               </div>
                            </td>
                         </tr>
