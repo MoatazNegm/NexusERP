@@ -730,7 +730,7 @@ export const TaxClearancesView: React.FC<TaxClearancesViewProps> = ({
                   className="w-full pl-9 pr-4 py-2.5 bg-slate-50 border border-slate-200 rounded-2xl text-xs font-black uppercase text-slate-700 outline-none focus:border-indigo-500 shadow-2xs appearance-none transition-all cursor-pointer"
                 >
                   <option value="this_year">{`${language === 'ar' ? 'هذا العام' : 'This Year'} (${new Date().getFullYear()})`}</option>
-                  <option value="last_year">{language === 'ar' ? 'العام السابق (2025)' : 'Last Year (2025)'}</option>
+                  <option value="last_year">{`${language === 'ar' ? 'العام السابق' : 'Last Year'} (${new Date().getFullYear() - 1})`}</option>
                   <option value="all_time">{language === 'ar' ? 'كل الفترات (تاريخي)' : 'All Time (Historical)'}</option>
                 </select>
                 <div className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none">
