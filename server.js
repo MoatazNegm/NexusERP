@@ -7123,6 +7123,8 @@ const runThresholdAudit = async () => {
         // A5a (t224). An order with invoices: each invoice past its due date and not paid in full, whatever the order status
         const dueA5 = dueInputs.get(order.id);
         if (dueA5) for (const r of orderSchedule(dueA5, accStDay(new Date().toISOString(), 0)).rows.filter(x => x.state === 'overdue')) {
+            // the invoice of an order from before: its alert had another name; one that was sent already is not sent again
+            if (String(r.id).startsWith('old-') && notifications.some(n => n.journalKey === `payment_sla_${order.id}`)) continue;
             await sendAlertForOrder(order, `payment_due_${order.id}_${r.id}`, 'payment_sla', 'defaultPaymentSlaDays',
                 `[NEXUS] Payment Overdue: ${order.internalOrderNumber}`,
                 `Invoice ${r.number} of order ${order.internalOrderNumber} was due on ${r.dueDate} (${r.days} days ago); ${r.outstanding.toFixed(2)} L.E. is outstanding.`);

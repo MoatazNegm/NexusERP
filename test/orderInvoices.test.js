@@ -175,3 +175,11 @@ test('valueRefusal: an order invoiced in parts does not become an outsourcing or
     const all = order(); good(issueInvoice(all, {}, ctx())); assert.equal(valueRefusal(all, out(all)), null, 'one for everything');
     const t = two(); good(issueInvoice(t, u(3), ctx())); assert.equal(valueRefusal(t, { ...t, items: [t.items[0], out(t).items[1]] }), null, 'one line of two'); stop(valueRefusal(t, out(t)));
 });
+test('an invoice from before is due after the payment days of its order, 30 when it has none; stored the same way', () => {
+    const due = (extra) => { const i = invoicesOf(order({ status: 'INVOICED', invoiceNumber: 'INV-261201-777', ...extra }))[0]; return [i.netDays, i.dueDate]; };
+    assert.deepEqual([due({ paymentSlaDays: 60 }), due({ paymentSlaDays: '45' }), due({ paymentSlaDays: 7 })], [[60, '2027-01-30'], [45, '2027-01-15'], [7, '2026-12-08']]);
+    for (const none of [undefined, null, 0, '', -5, 1.5, 99999, 'soon', {}]) assert.deepEqual(due({ paymentSlaDays: none }), [30, '2026-12-31'], String(none));
+    const o = order({ status: 'INVOICED', invoiceNumber: 'INV-261201-777', paymentSlaDays: 60 }), more = structuredClone(o); more.items.push({ ...more.items[0], id: 'new' }); keepOldInvoice(o, more);
+    assert.deepEqual([more.invoices[0].id, more.invoices[0].netDays, more.invoices[0].dueDate], ['old-INV-261201-777', 60, '2027-01-30']);
+    assert.equal(good(issueInvoice(order({ paymentSlaDays: 60 }), {}, ctx())).invoice.netDays, 30); // a new invoice: as before
+});

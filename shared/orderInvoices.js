@@ -123,6 +123,9 @@ const oldIssueDate = (order, number, dayOf) => {
     return toDay(order.orderDate, dayOf) || toDay(order.dataEntryTimestamp, dayOf) || '';
 };
 
+// the payment days of an invoice from before: those stored on its order, 30 when it has none
+const oldNetDays = (order) => { const n = num(order.paymentSlaDays); return Number.isInteger(n) && n > 0 && n <= MAX_NET_DAYS ? n : DEFAULT_NET_DAYS; };
+
 // the one invoice of an order from before, which has it only in the header
 const oldInvoice = (order, dayOf) => {
     const number = headerNumber(order);
@@ -168,7 +171,7 @@ const oldInvoice = (order, dayOf) => {
     const lost = Object.entries(carried).filter(([k, v]) => given(order[k]) && (typeof v === 'number' ? num(order[k]) : order[k]) !== v);
     return {
         id: `old-${number}`, number, amount, net, vat, wht, parts, rate, netLE, vatLE, grossLE,
-        issueDate, netDays: DEFAULT_NET_DAYS, dueDate: addDays(issueDate, DEFAULT_NET_DAYS) || '',
+        issueDate, netDays: oldNetDays(order), dueDate: addDays(issueDate, oldNetDays(order)) || '',
         ...(lost.length ? { storedHeader: Object.fromEntries(lost.map(([k]) => [k, copy(order[k])])) } : {}),
     };
 };
