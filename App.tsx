@@ -6,7 +6,7 @@ import { ProcurementModule } from './components/ProcurementModule';
 import { TechnicalReviewModule } from './components/TechnicalReviewModule';
 import { InventoryModule } from './components/InventoryModule';
 import { SupplierModule } from './components/SupplierModule';
-import { ShipmentModule } from './components/ShipmentModule';
+import { ShipmentModule, ShipmentTab, SHIPMENT_TABS, SHIPMENT_TAB_LABELS, shipmentTabCounts } from './components/ShipmentModule';
 import { ModuleGate } from './components/ModuleGate';
 import { DashboardCard } from './components/DashboardCard';
 import { DashboardFinanceCards, AccountStatusView } from './components/FinanceBalances';
@@ -348,6 +348,7 @@ const App: React.FC = () => {
     // Procurement
     // Inventory & Hub
     // Shipment
+    shipment: { tabs: SHIPMENT_TABS, label: t => SHIPMENT_TAB_LABELS[menuLanguage][t as ShipmentTab], badges: shipmentTabCounts(orders) },
     // Suppliers
     // Settings
   };
@@ -819,7 +820,7 @@ const App: React.FC = () => {
       case 'procurement': return <ProcurementModule config={config} contracts={contracts} refreshKey={refreshKey} currentUser={currentUser} />;
       case 'factory': return <FactoryModule config={config} refreshKey={refreshKey} currentUser={currentUser} />;
       case 'inventory': return <InventoryModule config={config} refreshKey={refreshKey} currentUser={currentUser} userRoles={effectiveRoles} />;
-      case 'shipment': return <ShipmentModule config={config} refreshKey={refreshKey} currentUser={currentUser} />;
+      case 'shipment': return <ShipmentModule config={config} refreshKey={refreshKey} currentUser={currentUser} {...tabProps<ShipmentTab>('shipment')} />;
       case 'suppliers': return <SupplierModule currentUser={currentUser} userRoles={effectiveRoles} refreshKey={refreshKey} config={config} />;
       case 'crm': return <CRMModule refreshKey={refreshKey} currentUser={currentUser} />;
       case 'reporting': return <ProfitabilityReport orders={orders} contracts={contracts} config={config} printedBy={currentUser?.username} />;

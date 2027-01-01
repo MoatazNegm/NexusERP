@@ -3,6 +3,7 @@ import { dataService } from '../services/dataService';
 import { CustomerOrder, OrderStatus, AppConfig, User, CustomerOrderItem } from '../types';
 import { getItemEffectiveQty, getOrderPoType, getPoTypeConfig, safeHtml2Canvas, plainText, objList, lowerText } from '../utils';
 import jsPDF from 'jspdf';
+import { TabCounts } from './TabCounts';
 
 // Converts SVG data URL to PNG data URL for html2canvas compatibility
 const rasterizeLogo = (logoDataUrl: string): Promise<string> => {
@@ -34,10 +35,20 @@ const rasterizeLogo = (logoDataUrl: string): Promise<string> => {
   });
 };
 
+// Shipment tabs open from the side bar dropdown (same names as the old tab bar).
+export type ShipmentTab = 'pending' | 'transit' | 'history';
+export const SHIPMENT_TABS: ShipmentTab[] = ['pending', 'transit', 'history'];
+export const SHIPMENT_TAB_LABELS: Record<'en' | 'ar', Record<ShipmentTab, string>> = {
+    en: { pending: 'Pending Transit', transit: 'In Transit', history: 'Delivery History' },
+    ar: { pending: 'بانتظار الشحن', transit: 'قيد الشحن', history: 'سجل التسليم' },
+};
+
 interface ShipmentModuleProps {
     config: AppConfig;
     refreshKey?: number;
     currentUser: User;
+    requestedTab?: { tab: ShipmentTab; n: number };
+    onTabChange?: (tab: ShipmentTab) => void;
 }
 
 const DeliveryThresholdMarker: React.FC<{ order: CustomerOrder, config: AppConfig }> = ({ order, config }) => {
@@ -63,17 +74,25 @@ const DeliveryThresholdMarker: React.FC<{ order: CustomerOrder, config: AppConfi
     const timeStr = hrs > 0 ? `${hrs}h ${mins}m` : `${mins}m`;
 
     return (
-        <div className={`text-[10px] font-black uppercase flex items-center gap-1.5 mt-1 ${isOver ? 'text-rose-500 animate-pulse' : 'text-emerald-500'}`}>
+        <div className={`text-[12px] font-bold flex items-center gap-1.5 mt-1 ${isOver ? 'text-rose-500 animate-pulse' : 'text-emerald-500'}`}>
             <i className={`fa-solid ${isOver ? 'fa-clock-rotate-left' : 'fa-truck-fast'}`}></i>
             {isOver ? `Delivery SLA Overdue by ${timeStr}` : `Delivery window: ${timeStr} left`}
         </div>
     );
 };
 
-type ShipmentTab = 'pending' | 'transit' | 'history';
 
-export const ShipmentModule: React.FC<ShipmentModuleProps> = ({ config, refreshKey, currentUser }) => {
-    const [activeTab, setActiveTab] = useState<ShipmentTab>('pending');
+const isOnItsWay = (o: CustomerOrder) => ![OrderStatus.REJECTED, OrderStatus.IN_HOLD].includes(o.status as OrderStatus);
+// Orders with dispatched units not shipped yet, and orders with shipped units not delivered yet.
+export const pendingTransitOrdersOf = (orders: CustomerOrder[]) => orders.filter(o => isOnItsWay(o) && objList<CustomerOrderItem>(o.items).some(i => (i.dispatchedQty || 0) > (i.shippedQty || 0)));
+export const inTransitOrdersOf = (orders: CustomerOrder[]) => orders.filter(o => isOnItsWay(o) && objList<CustomerOrderItem>(o.items).some(i => (i.shippedQty || 0) > (i.deliveredQty || 0)));
+// The counts beside the tabs in the side menu, also while this screen is closed.
+export const shipmentTabCounts = (orders: CustomerOrder[]) => ({ pending: pendingTransitOrdersOf(orders).length, transit: inTransitOrdersOf(orders).length });
+
+export const ShipmentModule: React.FC<ShipmentModuleProps> = ({ config, refreshKey, currentUser, requestedTab, onTabChange }) => {
+    const [activeTab, setActiveTab] = useState<ShipmentTab>(requestedTab?.tab || 'pending');
+    useEffect(() => { if (requestedTab) setActiveTab(requestedTab.tab); }, [requestedTab?.tab, requestedTab?.n]);
+    useEffect(() => { onTabChange?.(activeTab); }, [activeTab]);
     const [existingOrders, setExistingOrders] = useState<CustomerOrder[]>([]);
     const [processingId, setProcessingId] = useState<string | null>(null);
     const [historySearch, setHistorySearch] = useState('');
@@ -101,19 +120,8 @@ export const ShipmentModule: React.FC<ShipmentModuleProps> = ({ config, refreshK
         setExistingOrders(o);
     };
 
-    const pendingTransitOrders = useMemo(() => {
-        return existingOrders.filter(o => {
-            if ([OrderStatus.REJECTED, OrderStatus.IN_HOLD].includes(o.status as OrderStatus)) return false;
-            return objList<CustomerOrderItem>(o.items).some(i => (i.dispatchedQty || 0) > (i.shippedQty || 0));
-        });
-    }, [existingOrders]);
-
-    const inTransitOrders = useMemo(() => {
-        return existingOrders.filter(o => {
-            if ([OrderStatus.REJECTED, OrderStatus.IN_HOLD].includes(o.status as OrderStatus)) return false;
-            return objList<CustomerOrderItem>(o.items).some(i => (i.shippedQty || 0) > (i.deliveredQty || 0));
-        });
-    }, [existingOrders]);
+    const pendingTransitOrders = useMemo(() => pendingTransitOrdersOf(existingOrders), [existingOrders]);
+    const inTransitOrders = useMemo(() => inTransitOrdersOf(existingOrders), [existingOrders]);
 
     const deliveryHistory = useMemo(() => {
         const flat: { order: CustomerOrder; delivery: NonNullable<CustomerOrder['deliveries']>[0]; item: CustomerOrderItem; qty: number }[] = [];
@@ -223,30 +231,9 @@ export const ShipmentModule: React.FC<ShipmentModuleProps> = ({ config, refreshK
 
     return (
         <div className="max-w-[1200px] mx-auto pb-12 space-y-6">
-            <div className="flex flex-wrap gap-1 p-1 bg-slate-100 rounded-2xl w-fit">
-                <button
-                    onClick={() => setActiveTab('pending')}
-                    className={`px-8 py-3 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${activeTab === 'pending' ? 'bg-white text-emerald-600 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}
-                >
-                    {pendingTransitOrders.length > 0 && <span className="mr-2 px-1.5 py-0.5 bg-emerald-500 text-white rounded-full">{pendingTransitOrders.length}</span>}
-                    Pending Transit
-                </button>
-                <button
-                    onClick={() => setActiveTab('transit')}
-                    className={`px-8 py-3 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${activeTab === 'transit' ? 'bg-white text-sky-600 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}
-                >
-                    {inTransitOrders.length > 0 && <span className="mr-2 px-1.5 py-0.5 bg-sky-500 text-white rounded-full">{inTransitOrders.length}</span>}
-                    In Transit
-                </button>
-                <button
-                    onClick={() => setActiveTab('history')}
-                    className={`px-8 py-3 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${activeTab === 'history' ? 'bg-white text-slate-800 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}
-                >
-                    <i className="fa-solid fa-clock-rotate-left mr-2"></i>
-                    Delivery History
-                </button>
-            </div>
-
+            {/* The Shipment tabs are picked in the side menu (App.tsx); their counts stay here. */}
+            <TabCounts testid="shipment-tab-counts" counts={[{ tab: 'pending', count: pendingTransitOrders.length }, { tab: 'transit', count: inTransitOrders.length }]
+                .filter(c => c.count > 0).map(c => ({ ...c, label: SHIPMENT_TAB_LABELS.en[c.tab as ShipmentTab] }))} />
             <div className="animate-in fade-in slide-in-from-bottom-4 duration-500 space-y-6">
                 <div className="bg-white rounded-3xl border border-slate-200 shadow-sm overflow-hidden">
                     <div className="p-6 bg-slate-50 border-b flex justify-between items-center">
@@ -256,10 +243,10 @@ export const ShipmentModule: React.FC<ShipmentModuleProps> = ({ config, refreshK
                             </div>
                             <div className="flex-1 flex justify-between items-center">
                                 <div>
-                                    <h2 className="text-xl font-black text-slate-800 uppercase tracking-tight">
+                                    <h2 className="text-xl font-bold text-slate-800">
                                         {activeTab === 'pending' ? 'Cargo Preparation' : activeTab === 'transit' ? 'Last Mile Delivery' : 'Fulfillment Archive'}
                                     </h2>
-                                    <p className="text-[10px] font-black text-slate-400 uppercase tracking-[0.2em]">
+                                    <p className="text-[12px] font-bold text-slate-400">
                                         {activeTab === 'pending' ? 'Load dispatched items onto transport vehicles' : activeTab === 'transit' ? 'Confirm fulfillment and upload POD for items in transit' : 'View all completed deliveries and signed documents'}
                                     </p>
                                 </div>
@@ -271,7 +258,7 @@ export const ShipmentModule: React.FC<ShipmentModuleProps> = ({ config, refreshK
                                             placeholder="Search History (Order/Type/Customer)..."
                                             value={historySearch}
                                             onChange={e => setHistorySearch(e.target.value)}
-                                            className="pl-10 pr-4 py-2.5 bg-white border border-slate-200 rounded-xl text-[10px] font-bold uppercase tracking-wider focus:ring-4 focus:ring-slate-50 outline-none w-72 transition-all"
+                                            className="pl-10 pr-4 py-2.5 bg-white border border-slate-200 rounded-xl text-[12px] font-bold focus:ring-4 focus:ring-slate-50 outline-none w-72 transition-all"
                                         />
                                     </div>
                                 )}
@@ -281,7 +268,7 @@ export const ShipmentModule: React.FC<ShipmentModuleProps> = ({ config, refreshK
 
                     <div className="overflow-x-auto">
                         <table className="w-full text-left">
-                            <thead className="bg-slate-50/50 border-b border-slate-100 text-[10px] font-black uppercase text-slate-400 tracking-widest">
+                            <thead className="bg-slate-50/50 border-b border-slate-100 text-[12px] font-bold text-slate-400">
                                 {activeTab === 'history' ? (
                                     <tr>
                                         <th className="px-8 py-5">Delivery Date</th>
@@ -306,16 +293,16 @@ export const ShipmentModule: React.FC<ShipmentModuleProps> = ({ config, refreshK
                                         <tr key={`${h.delivery.id}-${h.item.id}-${idx}`} className="hover:bg-slate-50 transition-all">
                                             <td className="px-8 py-6">
                                                 <div className="font-black text-slate-700 text-xs">{new Date(h.delivery.date).toLocaleDateString()}</div>
-                                                <div className="text-[9px] font-bold text-slate-400 uppercase mt-1">{new Date(h.delivery.date).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</div>
+                                                <div className="text-[11px] font-bold text-slate-400 mt-1">{new Date(h.delivery.date).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</div>
                                             </td>
                                             <td className="px-8 py-6">
                                                 <div className="flex items-center gap-1.5 flex-wrap mb-1">
-                                                    <span className="font-mono text-[10px] font-black text-blue-600 uppercase">{h.order.internalOrderNumber}</span>
+                                                    <span className="font-mono text-[12px] font-bold text-blue-600">{h.order.internalOrderNumber}</span>
                                                     {(() => {
                                                         const poType = getOrderPoType(h.order, h.item);
                                                         const cfg = getPoTypeConfig(poType);
                                                         return (
-                                                            <span className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[8px] font-black border uppercase tracking-wider ${cfg.badgeClass}`} title={cfg.tooltip}>
+                                                            <span className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] font-bold border ${cfg.badgeClass}`} title={cfg.tooltip}>
                                                                 <i className={`fa-solid ${cfg.icon} text-[7px]`}></i>
                                                                 {cfg.shortLabel}
                                                             </span>
@@ -336,12 +323,12 @@ export const ShipmentModule: React.FC<ShipmentModuleProps> = ({ config, refreshK
                                                         href={plainText(h.delivery.podFilePath).startsWith('http') || plainText(h.delivery.podFilePath).startsWith('/') ? plainText(h.delivery.podFilePath) : `/${plainText(h.delivery.podFilePath)}`}
                                                         target="_blank"
                                                         rel="noopener noreferrer"
-                                                        className="inline-flex items-center gap-2 px-4 py-2 bg-emerald-50 text-emerald-600 border border-emerald-100 rounded-xl font-black text-[9px] uppercase hover:bg-emerald-100 transition-all"
+                                                        className="inline-flex items-center gap-2 px-4 py-2 bg-emerald-50 text-emerald-600 border border-emerald-100 rounded-xl font-bold text-[11px] hover:bg-emerald-100 transition-all"
                                                     >
                                                         <i className="fa-solid fa-file-contract"></i> View Signed POD
                                                     </a>
                                                 ) : (
-                                                    <span className="text-[9px] font-bold text-slate-300 uppercase italic">No File Uploaded</span>
+                                                    <span className="text-[11px] font-bold text-slate-300 italic">No File Uploaded</span>
                                                 )}
                                             </td>
                                         </tr>
@@ -349,14 +336,14 @@ export const ShipmentModule: React.FC<ShipmentModuleProps> = ({ config, refreshK
                                 ) : (
                                     displayOrders.map(order => (
                                         <tr key={order.id} className="hover:bg-sky-50/40 transition-all group">
-                                            <td className="px-8 py-6 font-mono text-xs font-black text-sky-600 uppercase">
+                                            <td className="px-8 py-6 font-mono text-xs font-bold text-sky-600">
                                                 <div className="flex items-center gap-1.5 flex-wrap">
                                                     <span>{order.internalOrderNumber}</span>
                                                     {(() => {
                                                         const poType = getOrderPoType(order);
                                                         const cfg = getPoTypeConfig(poType);
                                                         return (
-                                                            <span className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[8px] font-black border uppercase tracking-wider ${cfg.badgeClass}`} title={cfg.tooltip}>
+                                                            <span className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] font-bold border ${cfg.badgeClass}`} title={cfg.tooltip}>
                                                                 <i className={`fa-solid ${cfg.icon} text-[7px]`}></i>
                                                                 {cfg.shortLabel}
                                                             </span>
@@ -364,8 +351,8 @@ export const ShipmentModule: React.FC<ShipmentModuleProps> = ({ config, refreshK
                                                     })()}
                                                 </div>
                                                 <div className="flex flex-col gap-0.5 mt-1.5">
-                                                    <div className="text-[9px] text-slate-500 font-black uppercase">PO: {order.customerReferenceNumber || 'UNMATCHED'}</div>
-                                                    <div className="text-[9px] text-slate-400 font-bold uppercase">Inv: {order.invoiceNumber || 'NOT ISSUED'}</div>
+                                                    <div className="text-[11px] text-slate-500 font-bold">PO: {order.customerReferenceNumber || 'Unmatched'}</div>
+                                                    <div className="text-[11px] text-slate-400 font-bold">Inv: {order.invoiceNumber || 'Not issued'}</div>
                                                 </div>
                                             </td>
                                             <td className="px-8 py-6">
@@ -374,7 +361,7 @@ export const ShipmentModule: React.FC<ShipmentModuleProps> = ({ config, refreshK
 
                                                 {/* Inline Item Display for Shipment Context */}
                                                 <div className="flex flex-col gap-1 border-t border-slate-100 pt-2 mt-2">
-                                                    <div className="text-[8px] font-black uppercase text-slate-400 tracking-widest mb-1">
+                                                    <div className="text-[11px] font-bold text-slate-400 mb-1">
                                                         {activeTab === 'pending' ? 'Items Ready for Dispatch' : 'Items In Transit'}
                                                     </div>
                                                     {objList<CustomerOrderItem>(order.items).map((item, i) => {
@@ -388,7 +375,7 @@ export const ShipmentModule: React.FC<ShipmentModuleProps> = ({ config, refreshK
                                                                 <span className="text-[10px] font-bold text-slate-700 truncate max-w-[150px]" title={plainText(item.description)}>
                                                                     {plainText(item.description)}
                                                                 </span>
-                                                                <span className="text-[9px] font-black text-slate-900 bg-white px-2 py-0.5 rounded shadow-sm border border-slate-200">
+                                                                <span className="text-[11px] font-bold text-slate-900 bg-white px-2 py-0.5 rounded shadow-sm border border-slate-200">
                                                                     {relevantQty} {plainText(item.unit)}
                                                                 </span>
                                                             </div>
@@ -399,8 +386,8 @@ export const ShipmentModule: React.FC<ShipmentModuleProps> = ({ config, refreshK
                                             <td className="px-8 py-6 whitespace-nowrap">
                                                 {activeTab === 'pending' ? (
                                                     <div className="flex flex-col gap-1">
-                                                        <span className="px-2 py-1 bg-emerald-50 text-emerald-600 rounded-lg text-[10px] font-black uppercase border border-emerald-100 w-fit">Dispatched</span>
-                                                        <span className="text-[9px] text-slate-400 font-bold uppercase">Awaiting Transit</span>
+                                                        <span className="px-2 py-1 bg-emerald-50 text-emerald-600 rounded-lg text-[12px] font-bold border border-emerald-100 w-fit">Dispatched</span>
+                                                        <span className="text-[11px] text-slate-400 font-bold">Awaiting Transit</span>
                                                     </div>
                                                 ) : (
                                                     <DeliveryThresholdMarker order={order} config={config} />
@@ -416,7 +403,7 @@ export const ShipmentModule: React.FC<ShipmentModuleProps> = ({ config, refreshK
                                                             <div className="flex gap-2">
                                                                 <button
                                                                     onClick={() => setPrintingOrder(order)}
-                                                                    className="px-4 py-2 bg-slate-100 text-slate-600 font-bold text-[10px] uppercase rounded-lg hover:bg-slate-200 transition-all flex items-center gap-2"
+                                                                    className="px-4 py-2 bg-slate-100 text-slate-600 font-bold text-[12px] rounded-lg hover:bg-slate-200 transition-all flex items-center gap-2"
                                                                 >
                                                                     <i className="fa-solid fa-download"></i> Delivery Note
                                                                 </button>
@@ -435,7 +422,7 @@ export const ShipmentModule: React.FC<ShipmentModuleProps> = ({ config, refreshK
                                                                             setProcessingId(null);
                                                                         }
                                                                     }}
-                                                                    className="px-6 py-2 bg-emerald-600 text-white font-black text-[10px] uppercase rounded-xl hover:bg-emerald-700 transition-all shadow-lg shadow-emerald-100 flex items-center gap-2"
+                                                                    className="px-6 py-2 bg-emerald-600 text-white font-bold text-[12px] rounded-xl hover:bg-emerald-700 transition-all shadow-lg shadow-emerald-100 flex items-center gap-2"
                                                                 >
                                                                     {processingId === order.id ? <i className="fa-solid fa-spinner fa-spin"></i> : <i className="fa-solid fa-truck-arrow-right"></i>}
                                                                     Start Transit
@@ -446,14 +433,14 @@ export const ShipmentModule: React.FC<ShipmentModuleProps> = ({ config, refreshK
                                                         <>
                                                             <button
                                                                 onClick={() => setPrintingOrder(order)}
-                                                                className="px-4 py-2 bg-slate-100 text-slate-600 font-bold text-[10px] uppercase rounded-lg hover:bg-slate-200 transition-all flex items-center gap-2"
+                                                                className="px-4 py-2 bg-slate-100 text-slate-600 font-bold text-[12px] rounded-lg hover:bg-slate-200 transition-all flex items-center gap-2"
                                                             >
                                                                 <i className="fa-solid fa-download"></i> Delivery Note
                                                             </button>
                                                             <button
                                                                 disabled={processingId === order.id}
                                                                 onClick={() => { setConfirmingDeliveryId(order.id); setTimeout(() => podUploadRef.current?.click(), 100); }}
-                                                                className="px-6 py-2.5 bg-sky-600 text-white font-black text-[10px] uppercase rounded-xl hover:bg-sky-700 transition-all shadow-lg shadow-sky-100 flex items-center gap-2"
+                                                                className="px-6 py-2.5 bg-sky-600 text-white font-bold text-[12px] rounded-xl hover:bg-sky-700 transition-all shadow-lg shadow-sky-100 flex items-center gap-2"
                                                             >
                                                                 {processingId === order.id ? <i className="fa-solid fa-spinner fa-spin"></i> : <i className="fa-solid fa-hand-holding-hand"></i>}
                                                                 Confirm Delivered
@@ -470,7 +457,7 @@ export const ShipmentModule: React.FC<ShipmentModuleProps> = ({ config, refreshK
                                         <td colSpan={5} className="px-8 py-20 text-center text-slate-300">
                                             <div className="flex flex-col items-center gap-3">
                                                 <i className={`fa-solid ${activeTab === 'pending' ? 'fa-boxes-packing' : activeTab === 'transit' ? 'fa-truck-fast' : 'fa-clock-rotate-left'} text-5xl opacity-10`}></i>
-                                                <p className="font-black text-xs uppercase tracking-[0.2em]">No records found in this stage</p>
+                                                <p className="font-bold text-xs">No records found in this stage</p>
                                             </div>
                                         </td>
                                     </tr>
@@ -484,7 +471,7 @@ export const ShipmentModule: React.FC<ShipmentModuleProps> = ({ config, refreshK
                     <div className={`p-6 rounded-2xl border flex gap-4 animate-in slide-in-from-top-4 ${activeTab === 'pending' ? 'bg-emerald-50 border-emerald-100' : 'bg-amber-50 border-amber-100'}`}>
                         <i className={`fa-solid fa-circle-info mt-0.5 ${activeTab === 'pending' ? 'text-emerald-500' : 'text-amber-500'}`}></i>
                         <div className="space-y-1">
-                            <h4 className={`text-[10px] font-black uppercase ${activeTab === 'pending' ? 'text-emerald-900' : 'text-amber-900'}`}>
+                            <h4 className={`text-[12px] font-bold ${activeTab === 'pending' ? 'text-emerald-900' : 'text-amber-900'}`}>
                                 {activeTab === 'pending' ? 'Dispatch Clearance' : 'Operational Protocol'}
                             </h4>
                             <p className={`text-xs font-medium ${activeTab === 'pending' ? 'text-emerald-800' : 'text-amber-800'}`}>
