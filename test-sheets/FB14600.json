@@ -65,7 +65,7 @@
  {
   "step_number": "10",
   "description": "[FB14609 5,000 orders] 5,000 orders, 5,000 supplier POs, payments and supplier invoices. Open the dashboard. Made-up data on one private server, never the live database. Runner: scripts/fb14600/run.sh.",
-  "success_symptom": "Answered within 3 seconds (before the cure: more than 5). Customers 1,250 orders in each slice: 1,425,000, 1,425,000, 1,250,000 and 1,425,000. Suppliers: 2,500 POs overdue and 2,500 not due, 1,300,000 each.",
+  "success_symptom": "Answered within 3 seconds (before the cure: about 4). Customers 1,250 orders in each slice: 1,425,000, 1,425,000, 1,250,000 and 1,425,000. Suppliers: 2,500 POs overdue and 2,500 not due, 1,300,000 each.",
   "points": "1",
   "record": "status"
  },
