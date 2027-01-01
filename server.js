@@ -189,6 +189,10 @@ import { removeRefusal } from './shared/removeKeep.js'; // t177
 import { owedPartsRefusal } from './shared/owedKeep.js';
 import { harmfulFirstParts } from './shared/unmarkedMirror.js'; // t199
 import { partStatusRefusal, partsStatusRefusal, keepPartArrived, keepPartsArrived } from './shared/statusKeep.js'; // t198
+import { isDeadLink } from './shared/deadLink.js';
+import { boughtLate, finishPart } from './shared/finishUse.js'; // t209
+import { freeToTake, takenStatus, keepAtClose, neverOrdered } from './shared/usedUnits.js'; // t209
+import { pieceUsed, pieceGone, leavesWithSource, unitsWithdrawn } from './shared/takenPieces.js'; // t209
 import { isUsedUp, markUsedUp } from './shared/usedUp.js'; // t165
 import { unitsLeavingCount, arrivedStatus } from './shared/hubPlan.js'; // t189
 import { movedBefore } from './shared/lineShape.js'; // t148
@@ -6017,6 +6021,8 @@ const DRAIN_F = 'statusBeforeDepleted';
 // its originalQuantity as its own base (an allocation named it by part id) or has set that base itself (received quantity, or
 // its stored quantity). Server-written only (kept against request bodies like statusBeforeDepleted).
 const OWN_BASE_F = 'stockBaseOwn';
+const OFF_STOCK_PO_F = 'offStockPo'; // t209: this entry's units left the PO of its cancelled stock order; server-written only
+const USED_OWN_F = 'usedOwnQty'; // t209 (shared/finishUse.js): units a stock part held when its order was finished; server-written only
 const RECEIVED_ST = ['STOCKED', 'RECEIVED', 'IN_STOCK'];
 // The quantity of a stock part that was received in full (status STOCKED / RECEIVED / IN_STOCK, or DEPLETED after such a
 // status or with no kept status) with a stored received quantity; null otherwise (not received, partly received, no figure).
@@ -6093,7 +6099,7 @@ const drainStatusSanitize = (snapshot, order, item) => {
         if (k !== null) seen.add(k);
         if (drainFresh.has(c)) { drainFresh.delete(c); return; } // set or removed by the server in this request
         const st = firstOfId ? stored.get(k) : undefined;
-        [DRAIN_F, OWN_BASE_F].forEach(f => { // ERP-ALLOC-PART F2: the own-base marker is server-written as well
+        [DRAIN_F, OWN_BASE_F, USED_OWN_F, OFF_STOCK_PO_F].forEach(f => { // ERP-ALLOC-PART F2: the own-base marker is server-written as well
             if (compIsObj(st) && Object.prototype.hasOwnProperty.call(st, f)) { if (c !== st) c[f] = st[f]; }
             else if (Object.prototype.hasOwnProperty.call(c, f)) delete c[f];
         });
@@ -6796,12 +6802,20 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
                     }
                     // v1.0001334 (ERP-MFG-COMPLETE-UNBOUGHT-PARTS): a part never bought (no issued supplier PO) or CANCELLED keeps its status
                     // (no AP, no supplier ledger, no input VAT, no report cost); the stock auto-consume below is unchanged
+                    // t209: units other orders took are not used here
+                    const finishing = !(compKeepBase && compKeepBase.status === OrderStatus.MANUFACTURING_COMPLETED);
+                    const own = keepsStatusAtCompletion(comp) || !isStockOrder(order) ? null : finishPart(comp, finishing);
+                    if (!own && !isStockOrder(order) && boughtLate(comp, finishing)) { comp[USED_OWN_F] = 0; drainFresh.add(comp); } // round 3: its PO came after the finish
+                    if (own) { if (own.used === undefined) delete comp[USED_OWN_F]; else comp[USED_OWN_F] = own.used; drainFresh.add(comp); }
                     if (keepsStatusAtCompletion(comp)) leftUnmanufactured.push(comp);
+                    else if (own && own.status !== 'Manufactured') { /* nothing of it was used */ }
                     else if (comp.status !== 'Manufactured') {
                         settleReceipt(comp, 'Manufactured', db.orders); // the units a mark-only receipt stands for stay on record
                         comp.status = 'Manufactured';
                         comp.statusUpdatedAt = new Date().toISOString();
                     }
+
+                    if (own && own.status !== 'Manufactured') return; // t209: units that come later were not used here either
 
                     // AUTO-CONSUME any remaining STOCK components that missed the start trigger or were added later
                     // (a cancelled part takes nothing from the warehouse, whatever its source)
@@ -8491,6 +8505,10 @@ const entryDeliveredQty = (c) => {
     if (!(d > 0) && ['RECEIVED', 'STOCKED', 'RESERVED', 'IN_STOCK', 'CONSUMED', 'DEPLETED', 'MANUFACTURED'].includes(String(c.status || '').toUpperCase())) d = q;
     return Math.min(q, Number(d.toFixed(3)));
 };
+// t209: this order's own production used the entry although nobody counted it as received (its line was finished)
+const entryUsedHere = (holder, e) => pieceUsed(e, (Array.isArray(holder && holder.items) ? holder.items : []).some(it => compIsObj(it) && it.status === 'Manufactured' && partListOf(it).includes(e)));
+// t209: a cancel gave the units of an entry it did not keep back (or withdrew them): that entry holds nothing any more
+const entryGivenBack = (holder, e) => pieceGone(e, holder.status === OrderStatus.REJECTED || holder.status === 'REJECTED');
 // returns (part released from `order`) -> [{ comp, holder, capLeft }] (cached per part, caps shared by every payment)
 function linkedPoTargetsOf(db, order, capIdx) {
     const cache = new Map();
@@ -8658,7 +8676,7 @@ function removalRefusal(db, storedOrder, sentItems) {
 // server-owned record (ALLOC_HELD_CANCEL_F, frozen: true) so the same units are never taken twice and the admin hard delete gives
 // nothing back for them (the delivered units stay owed once: on the order that kept them, or on the kept record of the stock order)
 function takeEntryOffFrozenPart(db, holder, e, qty, user) {
-    if (!db || !holder || !isInTransitEntry(e, db.orders) || !compHasId(e) || !(qty > 0)) return 0;
+    if (!db || !holder || !isInTransitEntry(e, db.orders) || !compHasId(e) || !(qty > 0) || e[OFF_STOCK_PO_F]) return 0;
     if (NOT_OWED_PO_ST.includes(String(e.status || '').toUpperCase()) || allocHeldEntryIds(holder).has(String(e.id))) return 0;
     const fz = frozenStockPartOf(db.orders || [], e);
     if (!fz || !entryOwedOn(fz.so, fz.comp, fz.fromKept, db.orders)) return 0;
@@ -8673,6 +8691,22 @@ function takeEntryOffFrozenPart(db, holder, e, qty, user) {
     if (!Array.isArray(fz.so.logs)) fz.so.logs = [];
     fz.so.logs.push(createAuditLog(`${take} ${e.unit || 'pcs'} of "${e.description || e.id}" allocated in transit to Order ${ref} no longer count on this stock order's kept supplier PO ${fz.comp.poNumber || ''}: that order ${holder.status === OrderStatus.REJECTED || holder.status === 'REJECTED' ? 'was cancelled' : 'no longer holds them'} (delivered units stay owed once, where they were delivered).`, fz.so.status, user || 'System'));
     return take;
+}
+// t209: units of an in-transit entry that never arrived and that its order gives back while the stock order is cancelled and keeps the part:
+// they leave the kept PO (before, the part went on counting them as its own: 342 owed for 2 arrived units of 3)
+// t209 round 3: the units live orders took from this stock part before it was ordered (an entry without a PO of its own)
+const unboughtEntriesOf = (orders, so, comp) => (orders || []).filter(o => o && o !== so && o.status !== 'REJECTED').flatMap(o => (Array.isArray(o.items) ? o.items : []).flatMap(it => (it ? partListOf(it) : []))
+    .filter(c => entryFromStockPart(c, so, comp, orders)).map(entry => ({ holder: o, entry, units: leavesWithSource(entry, unitsHeld(entry), isOwnPoRowEntry(entry, orders, o), entryDeliveredQty(entry)) })).filter(x => x.units > 0));
+function withdrawFromFrozenPart(db, holder, e, qty, user) {
+    if (!(qty > 0) || e[OFF_STOCK_PO_F]) return;
+    const fz = frozenStockPartOf(db.orders || [], e);
+    if (!fz || !entryOwedOn(fz.so, fz.comp, fz.fromKept, db.orders)) return;
+    const p = fz.comp, take = Number(Math.min(qty, Number(p.allocatedQty) || 0).toFixed(3));
+    if (!(take > 0)) return;
+    p.allocatedQty = Number((p.allocatedQty - take).toFixed(3));
+    if (Number(p.originalQuantity) > 0) p.originalQuantity = Math.max(0, Number((p.originalQuantity - take).toFixed(3))); // a later return adds nothing
+    if (!Array.isArray(fz.so.logs)) fz.so.logs = [];
+    fz.so.logs.push(createAuditLog(`${take} ${e.unit || 'pcs'} of "${e.description || e.id}" on the way for Order ${holder.internalOrderNumber || holder.id} never arrived and are given back: they no longer count on this stock order's kept supplier PO ${p.poNumber || ''}.`, fz.so.status, user || 'System'));
 }
 // the kept delivered PO record an entry leaves on its stock order (once per entry): the stock order is cancelled, or its part is no
 // longer counted (round 2, C1: AWARDED after revert-po)
@@ -8862,8 +8896,10 @@ const NOT_BOUGHT = ['CANCELLED', 'NEW', 'PENDING_OFFER', 'RFP_SENT', 'AWARDED'];
 // bought from a supplier and already used by production, whether or not it was counted as received
 const isUsedDebt = (c) => {
     const status = String(plain(c.status, '') || '').toUpperCase();
-    return isOwnSupplierPoRowAP(c) && !c.allocatedFromStockOrderId && (USED.includes(status) || (c.source === 'CONSUMED' && !NOT_BOUGHT.includes(status)));
+    return isOwnSupplierPoRowAP(c) && !c.allocatedFromStockOrderId && !neverOrdered(c) && (USED.includes(status) || (c.source === 'CONSUMED' && !NOT_BOUGHT.includes(status)));
 };
+// t209: for the used-debt and from-store readings a stock link that points to nothing counts like no link (holder = the order holding the part)
+const withoutDeadLink = (c, orders, holder) => isDeadLink(c, orders, holder) ? { ...c, allocatedFromStockOrderId: undefined } : c;
 // t183: the count of a part whose status alone proves it arrived
 const provenQty = (c, order, orders) => (!Number(plain(c.receivedQty, 0)) && isLaterPart(c, orders, order) ? deliveredUnits(c, orders, order) : 0);
 const removeViewPart = (c, live, orders, order) => !isPartObject(c) ? null : {
@@ -8875,7 +8911,7 @@ const removeViewPart = (c, live, orders, order) => !isPartObject(c) ? null : {
 function paidDeliveredPoDeleteRefusal(order, db) {
     if (!order) return null;
     const live = order.status !== OrderStatus.REJECTED;
-    const view = (c) => removeViewPart(c, live, db && db.orders, order);
+    const view = (c) => removeViewPart(withoutDeadLink(c, db && db.orders, order), live, db && db.orders, order);
     const found = removeRefusal({
         id: order.id,
         lines: (Array.isArray(order.items) ? order.items : []).map(it => ({ parts: it ? partListOf(it).map(view) : [] })),
@@ -8945,10 +8981,12 @@ function entryLeavesOrder(db, holder, e, user, opts = {}) {
     if (!db || !holder || !isInTransitEntry(e, db.orders) || !compHasId(e)) return;
     const leftBefore = (Array.isArray(holder[ALLOC_LEFT_F]) ? holder[ALLOC_LEFT_F] : []).some(r => r && String(r.entryId) === String(e.id)); // t186
     noteLeftEntry(holder, e); // v1.0001344 (F4)
+    const givenBack = entryGivenBack(holder, e); // t209
     const mine = [];
     (db.supplierPayments || []).forEach(sp => (sp && Array.isArray(sp.allocations) ? sp.allocations : []).forEach(a => { if (a && a.componentId === e.id && (!a.orderId || a.orderId === holder.id)) mine.push({ sp, a }); }));
     const t = liveOwedStockPartOf(db.orders || [], e);
     if (t && t.so.id !== holder.id && compHasId(t.comp)) {
+        if (givenBack) return;
         mine.forEach(({ a }) => { a._capMoved = Math.round(((Number(a._capMoved) || 0) + (Number(a.amount) || 0)) * 100) / 100; a.movedFromComponentId = e.id; a.movedFromOrderId = a.orderId === undefined ? null : a.orderId; a.componentId = t.comp.id; a.orderId = t.so.id; a.orderNumber = t.so.internalOrderNumber || t.so.id; a.itemDescription = t.comp.description || a.itemDescription; });
         deliveredUnitsBackReceived(t, holder, e, opts, user); // v1.0001344 (F1)
         return;
@@ -8967,7 +9005,9 @@ function entryLeavesOrder(db, holder, e, user, opts = {}) {
         if (!Array.isArray(apartT.so.logs)) apartT.so.logs = [];
         apartT.so.logs.push(createAuditLog(`${leavePlan.takeOff} ${e.unit || 'pcs'} of "${e.description || e.id}" (supplier PO ${e.poNumber || ''}) left Order ${holder.internalOrderNumber || holder.customerReferenceNumber || holder.id}; this stock part is on another PO now (${apartT.comp.poNumber || ''}), so they are not added to it (stock order quantity ${mv.before} -> ${mv.after}).`, apartT.so.status, user || 'System'));
     }
-    takeEntryOffFrozenPart(db, holder, e, d, user);
+    if (givenBack) return; // t209: before, a hard delete recorded these units as delivered once more (342 -> 684)
+    const came = takeEntryOffFrozenPart(db, holder, e, d, user);
+    if (!(d > 0) || came > 0) withdrawFromFrozenPart(db, holder, e, entryOwedOn(holder, e, false, db.orders) ? unitsWithdrawn(unitsHeld(e) - d, e) : 0, user); // t209
     const rec = (so && so.id !== holder.id && d > 0) ? keepEntryOnStockOrder(so, holder, e, Number(d.toFixed(3)), user) : null;
     let cap = rec ? Math.max(0, Math.round((supplierPoGrossValue(rec, so, apOwnRowIndexAP(db.orders || []), db.orders) - keptAllocatedSoFar(db, so, rec.id)) * 100) / 100) : 0;
     const dateOf = (sp) => { const x = Date.parse(sp && sp.date); return Number.isFinite(x) ? x : 0; };
@@ -15850,6 +15890,20 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 // t186 (money): an entry taken in transit and used up, whose stock part is not on its purchase any more, is kept like them
                 { const srcOf = entrySourceOf(db, order); (order.items || []).forEach(it => (compIsObj(it) ? partListOf(it) : []).forEach(c => { if (isInTransitEntry(c, db.orders) && c.source === 'CONSUMED' && entryOwedOn(order, c, false, db.orders) && srcOf(c) !== 'live') rjConsumedPo.add(c); })); }
                 const rjLeaving = unitsLeavingOnCancel(db, order); // t222 (money): before the parts change
+                // t209 (money): every part the hard delete reads as used-up debt (isUsedDebt), also one never counted as received, taken before the
+                // cancel changes anything: it keeps its PO number and supplier and is marked kept below. Before: a used-up PROCUREMENT part with
+                // nothing received was not marked, so the cancel dropped what is owed (one without a PO number or supplier lost those too).
+                // Only units this order owes itself count (shared/usedUnits.js keepAtClose): units other orders took and gave back unused are withdrawn.
+                const rjAllocated = ownRowAllocIndex(db.orders);
+                const rjUsed = new Map();
+                const rjTaken = new Map(order.items.flatMap(it => (it ? partListOf(it) : [])).filter(c => isInTransitEntry(c, db.orders) && !isKeptDeliveredPo(c) && entryOwedOn(order, c, false, db.orders)).map(c => [c, unitsHeld(c)]));
+                order.items.flatMap(it => (it ? partListOf(it) : [])).forEach(c => {
+                    if (!isPartObject(c)) return;
+                    if (!isUsedDebt(withoutDeadLink(c, db.orders, order)) && !(isInTransitEntry(c, db.orders) && entryUsedHere(order, c))) return;
+                    const q = Math.max(0, Number(c.quantity) || 0), away = apPoQtyAP(rjAllocated, order, c, db.orders) - q;
+                    const own = c.allocatedFromStockOrderId ? (q + away > 0 ? q : null) : keepAtClose(c, away, unboughtEntriesOf(db.orders, order, c).reduce((t, x) => t + x.units, 0));
+                    if (own !== null) rjUsed.set(c, own);
+                });
                 const today = new Date().toISOString().split('T')[0];
                 const oldInternal = order.internalOrderNumber || '';
                 const oldCustRef = order.customerReferenceNumber || '';
@@ -15914,7 +15968,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                             // reservation is released once by reconcileInventory after the switch
                             comp.status = 'IN_STOCK'; // Or specific status indicating released
                             // v1.0001217: a supplier PO that was delivered keeps its PO number and supplier, so the supplier ledger keeps the delivered value.
-                            if (comp.source !== 'PROCUREMENT' || !(rjDelivered(comp) > 0)) { if (comp.poNumber) comp.releasedPoNumber = comp.poNumber; /* NC2b (ERP-APPBUGS): Part History keeps the PO number */ takeBackSupplier(comp); /* t157: the record of the contract ends */ delete comp.poNumber; delete comp.supplierId; delete comp.supplierName; }
+                            if (!rjUsed.has(comp) && (comp.source !== 'PROCUREMENT' || !(rjDelivered(comp) > 0))) { if (comp.poNumber) comp.releasedPoNumber = comp.poNumber; /* NC2b (ERP-APPBUGS): Part History keeps the PO number */ takeBackSupplier(comp); /* t157: the record of the contract ends */ delete comp.poNumber; delete comp.supplierId; delete comp.supplierName; }
                             comp.receivedQty = 0;
                         }
                     });
@@ -15934,9 +15988,17 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                         && !['CANCELLED', 'NEW', 'PENDING_OFFER', 'RFP_SENT', 'AWARDED'].includes(typeof comp.status === 'string' ? comp.status : String(comp.status || '').toUpperCase()) // t190: exact spelling, as the payables
                         && (rjDelivered(comp) > 0 || comp.source === 'CONSUMED')) comp.keptOnOrderCancel = true;
                     if (comp != null && rjConsumedPo.has(comp)) comp.keptOnOrderCancel = true; // v1.0001334 round 5 (C-NEW-4): also one stored without a supplier name
+                    if (comp != null && rjUsed.has(comp)) { // t209
+                        comp.keptOnOrderCancel = true; if (!comp.poNumber) comp.keptNoPo = true;
+                        if (rjUsed.get(comp) < (Number(comp.quantity) || 0)) { const cut = (Number(comp.quantity) || 0) - rjUsed.get(comp); comp.originalPoQuantity = Number(comp.quantity); comp.quantity = rjUsed.get(comp); if (Number(comp.originalQuantity) > 0) comp.originalQuantity = Math.max(0, Number((Number(comp.originalQuantity) - cut).toFixed(3))); }
+                    }
                 }));
                 holdKeptAllocEntriesOnCancel(order, db, user); // v1.0001341 round 2 (ERP-1341-F2): a kept delivered in-transit entry keeps its units off the stock part
                 takeLeavingUnitsOff(db, order, rjLeaving, user); // t222 (money)
+                // t209: units an entry gives back to a cancelled stock order that keeps the part leave that kept PO
+                // t209 round 3: units taken before the part was ordered have no PO of their own: with the stock order's PO cancelled nobody owes them
+                order.items.forEach(it => (it ? partListOf(it) : []).forEach(c => { if (isPartObject(c) && !c.allocatedFromStockOrderId && isKeptDeliveredPo(c)) unboughtEntriesOf(db.orders, order, c).forEach(x => { withdrawFromFrozenPart(db, x.holder, x.entry, x.units, user); x.entry[OFF_STOCK_PO_F] = true; drainFresh.add(x.entry); }); }));
+                rjTaken.forEach((q, c) => withdrawFromFrozenPart(db, order, c, unitsWithdrawn(q, c), user));
                 reattachKeptSupplierAllocations(db, order, rjReleased);
                 // R23 (C17): money the customer paid on a cancelled order becomes credit in the customer GENERAL wallet.
                 // v1.0001220 (N1): only the money the PO still holds moves: the payments minus the surplus already moved to the general wallet
@@ -18950,7 +19012,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 // the status its stored figures give (olderDrainStatus) before it is classified, so returned received stock is
                 // allocated as received stock (RESERVED, source STOCK, inventory reserved); every other part is classified as before
                 if (stockComp.status === 'DEPLETED') drainRestore(stockComp, true, stockOrder);
-                const stockStatusBefore = stockComp.status; // C16: classify the source before a drain turns it DEPLETED
+                const stockStatusBefore = takenStatus(stockComp); // t209; C16: classify the source before a drain turns it DEPLETED
                 // v1.0001345 (O3, stored stock): an allocation IN TRANSIT (the part is not received stock) takes only the units the supplier
                 // has still to deliver on the stock part's own PO: its quantity less what the stock order already received on it. Those
                 // received units are already in the warehouse (free stock); taking them again in transit let the supplier deliver them a
@@ -18971,6 +19033,16 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                         throw nt;
                     }
                     if (rcvOnPart > 0) allocateQty = Math.min(allocateQty, inTransitLeft);
+                }
+                // t209: units the stock order itself used up (finished with nothing received) cannot be taken
+                {
+                    const freeT = Math.min(stockQty, freeToTake(stockComp));
+                    if (!(freeT > 0)) {
+                        const nu = new Error(`Refused: nothing left to allocate on "${stockComp.description || stockComp.id}": the stock order's own production used all ${stockQty} ${stockComp.unit || 'pcs'} it holds. Nothing was changed.`);
+                        nu.errorAr = `مرفوض: لا يوجد ما يمكن تخصيصه من "${stockComp.description || stockComp.id}": استهلك إنتاج أمر المخزون نفسه كل الكمية (${stockQty}). لم يتم تغيير أي شيء.`;
+                        throw nu;
+                    }
+                    allocateQty = Math.min(allocateQty, freeT);
                 }
                 // Round 1325: with copies the part keeps the reconcile's figures (its own base less everything allocated of the id)
                 const dupBase = allocDup ? stockPartBaseOf(foundStockItem, stockComp) : null;
@@ -19034,7 +19106,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     unit: stockComp.unit || 'pcs',
                     unitCost: Number(stockComp.unitCost) || 0,
                     taxPercent: stockComp.taxPercent !== undefined ? stockComp.taxPercent : 14,
-                    source: isStockSource ? 'STOCK' : (stockComp.source || 'PROCUREMENT'),
+                    source: isStockSource ? 'STOCK' : (stockComp.source === 'CONSUMED' && stockStatusBefore !== stockComp.status && stockStatusBefore === 'ORDERED' ? 'PROCUREMENT' : (stockComp.source || 'PROCUREMENT')), // t209: units still to come of a used part
                     status: isStockSource ? 'RESERVED' : (stockStatusBefore || 'PENDING_OFFER'),
                     supplierId: stockComp.supplierId,
                     supplierName: stockComp.supplierName,

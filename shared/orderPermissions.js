@@ -1,4 +1,5 @@
 import { keepReleasedNumber } from './releasedNumber.js';
+import { freeToTake } from './usedUnits.js'; // t209
 import { OWNED_FIELDS, applyOwned, dropOwned } from './callerMarks.js';
 // Shared order permission rule used by both client and server (v1.0001227, supervisor ruling 2026-11-11).
 // Rolling an order back to LOGGED (Rollback to Logged; reopen of a cancelled order) is allowed only for the roles that
@@ -1088,7 +1089,7 @@ export const allocPartClientRefusal = (storedOrder, newItems, orders) => {
     const over = [...raise.values()].filter(r => {
         // Round 1325 (ERP-STOCK-DUPPART-ALLOC): a stock order holding the id more than once is one stock part (stockDupFree)
         const dup = (r.sc && r.so && canonStatus(r.so.status) !== 'REJECTED') ? stockDupFree(r.so, r.sc.id, orders) : null;
-        const free = (r.sc && r.so && canonStatus(r.so.status) !== 'REJECTED') ? (dup ? dup.free : Math.max(0, Number(r.sc.quantity) || 0)) : 0;
+        const free = (r.sc && r.so && canonStatus(r.so.status) !== 'REJECTED') ? Math.max(0, Math.min(dup ? dup.free : Infinity, freeToTake(r.sc))) : 0; // t209: not the units the stock order used itself
         r.free = free;
         return r.extra > free;
     });

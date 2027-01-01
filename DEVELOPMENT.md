@@ -3401,6 +3401,7 @@ User request 2026-12-17: the inventory / stock keeper enters the parts he alread
 - **Fix:** `keptRaiseRefusal` (`shared/raiseKeep.js`) also refuses when a stored part with `allocatedFromStockOrderId` and a usable id is no longer sent under that id: 400 in English and Arabic, naming the order and up to 3 parts and pointing to Remove. Parts sharing an id need as many sent; ids count as text, on any line. This is asked before the rules on raised worth and owed money.
 - **Not changed:** Remove on the part (`remove-component`), Return to Logged, deleting a line, orders that are not cancelled, parts without a usable id, parts not taken from stock. `owedPartsRefusal` still comes first when part of the units is unused.
 - **Tests:** `test/raiseKeep.test.js`, sheet FB12440 (`scripts/fb12440/`).
+
 ## No PO on a part that names no supplier (task t195; APP_VERSION left to the release)
 
 - **Fault:** `issue-po-batch` issued a PO on an awarded part without a supplier on a line that is not OUTSOURCING (for example after an outsourcing award, PO, revert, and the line changed to MANUFACTURING). Its value became payable to 'Unknown'.
@@ -3408,6 +3409,7 @@ User request 2026-12-17: the inventory / stock keeper enters the parts he alread
 - **Names a supplier:** an id that is in the supplier list (compared as text), or a kept supplier name (deleted supplier, old data).
 - **Not changed:** OUTSOURCING lines (no supplier, user ruling 2026-12-14), and parts already ORDERED without a supplier in stored data.
 - **Tests:** `test/poSupplier.test.js`, sheet FB12520 (`scripts/fb12520/`).
+
 ## Only a contract that exists takes an order out of the margin rule (task t193, money; APP_VERSION left to the release)
 
 - **Fault:** any text in `contractId` or `blanketContractId` counted as a contract. An order under its minimum margin with free text there was not held and its PO went through. A rollback to Logged made such an order a blanket order, and the order form ticked "blanket" for it.
@@ -3421,6 +3423,7 @@ User request 2026-12-17: the inventory / stock keeper enters the parts he alread
 - **Not changed:** lists, tabs, filters and type labels still show an order with any reference as Blanket; money, project and supplier-path reads of the two fields.
 - **t204:** the refusals of `shared/contractGuards.js` now take effect; sections C to E of sheet FB12350 run.
 - **Tests:** `test/contractLink.test.js`, sheet FB12500 (`scripts/fb12500/`). `scripts/fb9900` used a contract id without a contract as its blanket order; it now uses the flag.
+
 ## A line switched to OUTSOURCING never loses what is owed on a part with no status (task t159)
 
 - **Fault 1:** a part with a supplier and no status counts as bought (ruling 2026-12-25). Order save, line save, a blanket order and the action from MANUFACTURING switch its line to OUTSOURCING and keep supplier and amount; the action `set-production-type` from TRADING on a normal order refused it.
@@ -3430,6 +3433,7 @@ User request 2026-12-17: the inventory / stock keeper enters the parts he alread
 - **Not changed:** TRADING to MANUFACTURING, any type to TRADING, an owed part with a status and a part held by a PO stay refused. A line with nothing owed is cleared as before. `send-rfp-batch` and `award-tender-batch` still refuse such a part.
 - **Known, as the saves do:** a NEW part that still has a PO number, beside a kept part, starts to owe on the OUTSOURCING line.
 - **Tests:** `test/owedRouteKeep.test.js`, sheet FB12020 (`scripts/fb12020/`).
+
 ## Units released from a trading line with a part bought for stock are booked once (task t189)
 
 - **Fault 1 (stock):** on a trading line with units at the Product Hub and a part bought for stock, a revert or cancel took the stock part for hub units. The hub units were added to stock and stayed in `hubReceivedQty` too.
@@ -3512,6 +3516,7 @@ User request 2026-12-17: the inventory / stock keeper enters the parts he alread
 - **With t193:** `loadsAsBlanket` still chooses the tab an order opens under; it no longer decides the mark.
 - **Not changed:** an order that has a contract and no mark stays unmarked and keeps its receivable. Stored orders that an earlier save made blanket are not repaired.
 - **Tests:** sheet FB12600 (`scripts/fb12600/`, real screens).
+
 ## No fixed key and no emergency password in the source (task t206, critical, security; APP_VERSION left to the release)
 
 - **Fault:** one fixed text in `server.js` (copies in `server_backup.js`, `server_test.js`) was the key of every stored secret and also the password of the emergency sign-in in the first 5 minutes after a start. The source and its history are public.
@@ -3554,6 +3559,19 @@ User request 2026-12-17: the inventory / stock keeper enters the parts he alread
 - **Cancel:** cancelling the customer order put the units that never arrived onto the new purchase (2280 owed instead of 1824). `unitsLeavingOnCancel` (`server.js`) reads, before `reject-order` changes the parts, which of them stay behind on an earlier purchase (`planLeaving`, task t186); `takeLeavingUnitsOff`, after the delivered units were held, takes the rest off the size of the stock part once and logs it on the stock order.
 - **Not changed:** a stock part still on the same or the amended purchase, one reverted and not bought again, a cancelled stock order, parts from received stock. A second cancel takes nothing twice.
 - **Tests:** `test/deadStockRaised.test.js`, sheet FB12800 (`scripts/fb12800/`).
+
+## Units an order used up, and units lent to other orders before they arrive (task t209; APP_VERSION left to the release)
+- **Rule:** a unit that arrived or was used up stays owed to its supplier, once, whatever is cancelled or deleted afterwards and in whatever order. A unit that neither arrived nor was used is owed by nobody once the orders that held it are cancelled.
+- **Used parts:** a cancel (`reject-order`) keeps a part that production used up (`isUsedDebt`, `server.js`) as a kept PO (PO number, supplier, `keptOnOrderCancel`, without a number `keptNoPo`), also when nothing was counted as received. A taken part that its own order used up is kept the same way.
+- **Lent units:** the status `Manufactured` cannot say how many units were used here. A stock part that had units lent out when its order was finished keeps the number it held in `usedOwnQty` (written by the server only, dropped from request bodies). A cancel keeps only those units. If all units were lent out, the status stays and the number is 0. Older data without the number: a part emptied by others before the finish (`statusBeforeDepleted`) counts as not used.
+- **Taking:** units the stock order's own production used cannot be allocated (400, English and Arabic; `freeToTake`, also in `allocPartClientRefusal`). Units given back unused can.
+- **Giving back:** units that never arrived and are given back to a cancelled stock order that keeps the part leave its kept PO (`withdrawFromFrozenPart`).
+- **Dead link:** for the hard-delete check and the cancel a stock link that points to nothing (`shared/deadLink.js`) counts like no link (`withoutDeadLink`).
+- **Taken before the PO:** units an order took while the stock part was only awarded have no PO of their own; they count on the stock part's PO once it is issued. A cancel of the stock order takes them off (`leavesWithSource`); the taken part is marked `offStockPo` (server-written) so that they are not taken off twice. A part emptied by others before it was ordered (DEPLETED after AWARDED) is no used part (`neverOrdered`).
+- **PO after the finish:** a part put on a PO only after its order was finished counts as not used (`boughtLate`; `usedOwnQty` 0) until something arrives.
+- **Where:** the decisions are in `shared/finishUse.js` (what a finish records), `shared/usedUnits.js` (what is used, free, kept) and `shared/takenPieces.js` (units of other orders), counts in `shared/unitCount.js`; the wiring in `server.js` (search t209).
+- **Known limits:** once something arrived on a used stock part, its whole quantity stays owed at the cancel. Units taken from a cancelled stock order after a rollback gave them back are accepted and owed. The stock suggestions in Technical Review can still offer units that are then refused. A PROCUREMENT part with a link to nothing is no dead link for `shared/deadLink.js`.
+- **Tests:** `test/finishUse.test.js`, `test/usedUnits.test.js`, `test/takenPieces.test.js`, sheet FB12090 (`scripts/fb12090/`, lending: sections F and G).
 
 ## A data file that cannot be read is never overwritten (task t158; APP_VERSION left to the release)
 
