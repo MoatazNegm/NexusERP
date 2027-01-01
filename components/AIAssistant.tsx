@@ -513,25 +513,25 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({ orders, config, curren
               </div>
               <div>
                 <div className="flex items-center gap-2">
-                  <h3 className="font-black uppercase tracking-widest text-sm">Strategic AI Assistant</h3>
+                  <h3 className="font-bold text-sm">Strategic AI Assistant</h3>
                   {isSandbox ? (
-                    <span className="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 text-[8px] font-black uppercase border border-amber-500/30">
+                    <span className="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 text-[11px] font-bold border border-amber-500/30">
                       🧪 Sandbox
                     </span>
                   ) : (
-                    <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 text-[8px] font-black uppercase border border-emerald-500/30">
+                    <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 text-[11px] font-bold border border-emerald-500/30">
                       ⚡ Live
                     </span>
                   )}
                 </div>
-                <p className="text-[9px] text-slate-400 font-bold uppercase truncate max-w-[280px]">
+                <p className="text-[11px] text-slate-400 font-bold truncate max-w-[280px]">
                   {environmentName} • {activeUserName}
                 </p>
               </div>
             </div>
             <div className="flex items-center gap-2">
               {activeModelName && (
-                <span className="px-2 py-1 rounded-lg bg-blue-950 text-blue-300 border border-blue-800 text-[8px] font-mono font-bold uppercase animate-pulse">
+                <span className="px-2 py-1 rounded-lg bg-blue-950 text-blue-300 border border-blue-800 text-[11px] font-mono font-bold animate-pulse">
                   <i className="fa-solid fa-microchip mr-1"></i> {activeModelName}
                 </span>
               )}
@@ -587,10 +587,10 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({ orders, config, curren
               </button>
             </div>
             <div className="mt-4 flex gap-2 overflow-x-auto pb-1 no-scrollbar">
-              <button onClick={() => setInput('Draw a flowchart diagram for the 8-stage order lifecycle in NexusERP.')} className="whitespace-nowrap px-3 py-1.5 bg-slate-50 border rounded-lg text-[10px] font-bold text-slate-600 hover:bg-blue-50 hover:text-blue-600 hover:border-blue-200 transition-all uppercase tracking-tight">Flowchart</button>
-              <button onClick={() => setInput('Show a table breakdown of all orders in this environment by status and financial value.')} className="whitespace-nowrap px-3 py-1.5 bg-slate-50 border rounded-lg text-[10px] font-bold text-slate-600 hover:bg-blue-50 hover:text-blue-600 hover:border-blue-200 transition-all uppercase tracking-tight">Order Status Table</button>
-              <button onClick={() => setInput('Identify any orders with delayed parts, negative margins, or bottlenecks in this sandbox.')} className="whitespace-nowrap px-3 py-1.5 bg-slate-50 border rounded-lg text-[10px] font-bold text-slate-600 hover:bg-blue-50 hover:text-blue-600 hover:border-blue-200 transition-all uppercase tracking-tight">Bottleneck Check</button>
-              <button onClick={() => setInput('Show a pie chart of top customers by revenue.')} className="whitespace-nowrap px-3 py-1.5 bg-slate-50 border rounded-lg text-[10px] font-bold text-slate-600 hover:bg-blue-50 hover:text-blue-600 hover:border-blue-200 transition-all uppercase tracking-tight">Customer Pie Chart</button>
+              <button onClick={() => setInput('Draw a flowchart diagram for the 8-stage order lifecycle in NexusERP.')} className="whitespace-nowrap px-3 py-1.5 bg-slate-50 border rounded-lg text-[12px] font-bold text-slate-600 hover:bg-blue-50 hover:text-blue-600 hover:border-blue-200 transition-all">Flowchart</button>
+              <button onClick={() => setInput('Show a table breakdown of all orders in this environment by status and financial value.')} className="whitespace-nowrap px-3 py-1.5 bg-slate-50 border rounded-lg text-[12px] font-bold text-slate-600 hover:bg-blue-50 hover:text-blue-600 hover:border-blue-200 transition-all">Order Status Table</button>
+              <button onClick={() => setInput('Identify any orders with delayed parts, negative margins, or bottlenecks in this sandbox.')} className="whitespace-nowrap px-3 py-1.5 bg-slate-50 border rounded-lg text-[12px] font-bold text-slate-600 hover:bg-blue-50 hover:text-blue-600 hover:border-blue-200 transition-all">Bottleneck Check</button>
+              <button onClick={() => setInput('Show a pie chart of top customers by revenue.')} className="whitespace-nowrap px-3 py-1.5 bg-slate-50 border rounded-lg text-[12px] font-bold text-slate-600 hover:bg-blue-50 hover:text-blue-600 hover:border-blue-200 transition-all">Customer Pie Chart</button>
             </div>
           </div>
         </div>
