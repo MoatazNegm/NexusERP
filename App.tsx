@@ -19,7 +19,7 @@ import { unreadableFigures, UnreadableNotice } from './components/UnreadableFigu
 import { GovEInvoiceModule } from './components/GovEInvoiceModule';
 import { FactoryModule } from './components/FactoryModule';
 import { CRMModule } from './components/CRMModule';
-import { DataMaintenance } from './components/DataMaintenance';
+import { DataMaintenance, SettingsTab, SETTINGS_TABS, settingsTabLabel } from './components/DataMaintenance';
 import { ProfitabilityReport } from './components/ProfitabilityReport';
 import { AIAssistant } from './components/AIAssistant';
 import { OrderReport } from './components/OrderReport';
@@ -352,6 +352,7 @@ const App: React.FC = () => {
     // Suppliers
     suppliers: { tabs: effectiveRoles.includes('admin') ? ['active', 'deleted'] : ['active'], label: t => SUPPLIER_TAB_LABELS[menuLanguage][t as SupplierMainTab], badges: badgesOf('suppliers'), badgeCalm: { active: true, deleted: true } }, // Deleted Parts: admins only
     // Settings
+    settings: { tabs: SETTINGS_TABS, label: t => settingsTabLabel(t as SettingsTab) },
   };
 
   // View Access Enforcement: Redirect if activeView is not in navItems (missing permission)
@@ -830,7 +831,7 @@ const App: React.FC = () => {
       case 'govEInvoice': return <GovEInvoiceModule refreshKey={refreshKey} currentUser={currentUser} />;
       case 'minimums': return <MinimumsModule currentUser={currentUser} refreshKey={refreshKey} />;
       case 'help': return <HelpModule config={config} currentUser={currentUser} />;
-      case 'settings': return <DataMaintenance config={config} onConfigUpdate={setConfig} onRefresh={() => setRefreshKey(p => p + 1)} currentUser={currentUser} isAdmin={hasRole('admin')} />;
+      case 'settings': return <DataMaintenance config={config} onConfigUpdate={setConfig} onRefresh={() => setRefreshKey(p => p + 1)} currentUser={currentUser} isAdmin={hasRole('admin')} {...tabProps<SettingsTab>('settings')} />;
       default: return null;
     }
   };
