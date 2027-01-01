@@ -3476,6 +3476,14 @@ User request 2026-12-17: the inventory / stock keeper enters the parts he alread
 - **Not changed:** parts with a status, a supplier or a PO number.
 - **Known, older:** with "No RFP needed" not set, a save marks every part without a supplier on an OUTSOURCING line, also a share of such a stock purchase; those units are then owed by neither record.
 - **Tests:** `test/serviceCost.test.js`, `test/owedRouteKeep.test.js`, sheet FB12840 (`scripts/fb12840/`).
+
+### t159 g5: the roll-back dialog lists every part that blocks the roll-back
+
+- **Fault:** the roll-back to Logged is refused while money is owed on a part, but the dialogs of Procurement and Technical Review listed parts by status only. An owed part that reads `RUNNING_OUTSOURCING_CONTRACT` or has no status was not listed, and an awarded part beside it was cancelled first, for nothing.
+- **Fix:** `partsToSettle` (`shared/partsToSettle.js`) gives both dialogs the parts in their statuses and every part `isUnprotectedOwed` names: delivered ones first (the server refuses their cancel before anything else is cancelled), then the owed ones, then the rest.
+- **Not changed:** the server, the statuses each screen asks for, a rejected order (by status only).
+- **Tests:** `test/partsToSettle.test.js`, sheet FB13140 (`scripts/fb13140/`).
+
 ### t200: an opened order keeps its blanket mark and its links (critical, money)
 
 - **Fault 1:** the order form put `contractId` into `blanketContractId` too, so saving an order that has only a contract was refused (`Blanket contract "..." not found.`).

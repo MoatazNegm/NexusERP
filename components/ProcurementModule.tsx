@@ -1,5 +1,6 @@
 
 import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react';
+import { partsToSettle } from '../shared/partsToSettle';
 import { dataService } from '../services/dataService';
 import { CustomerOrder, CustomerOrderItem, ManufacturingComponent, Supplier, OrderStatus, AppConfig, CompStatus, User, getItemEffectiveStatus, CostSheetRecord } from '../types';
 import * as XLSX from 'xlsx';
@@ -2407,23 +2408,19 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
     { const stRef = rollbackToLoggedStateRefusal(order, allOrders); if (stRef) { alert(stRef); return; } }
     const IN_TRANSIT_STATUSES = ['ORDERED', 'AWARDED', 'RECEIVED', 'STOCKED', 'RESERVED'];
     const found: InTransitCompRecord[] = [];
-    order.items.forEach(item => {
-      (item.components || []).forEach(comp => {
-        if (IN_TRANSIT_STATUSES.includes(comp.status || '')) {
-          const supplier = suppliers.find(s => s.id === comp.supplierId);
-          found.push({
-            itemId: item.id,
-            itemDesc: item.description,
-            compId: comp.id!,
-            compDesc: comp.description,
-            componentNumber: comp.componentNumber,
-            supplierName: supplier?.name || t('procurement.component.unknown'),
-            quantity: comp.quantity,
-            status: comp.status || '',
-            poNumber: comp.poNumber,
-            canStock: canOfferStock(comp, order, allOrders)
-          });
-        }
+    partsToSettle(order, allOrders, IN_TRANSIT_STATUSES).forEach(({ item, part: comp }) => {
+      const supplier = suppliers.find(s => s.id === comp.supplierId);
+      found.push({
+        itemId: item.id,
+        itemDesc: item.description,
+        compId: comp.id!,
+        compDesc: comp.description,
+        componentNumber: comp.componentNumber,
+        supplierName: supplier?.name || t('procurement.component.unknown'),
+        quantity: comp.quantity,
+        status: comp.status || '',
+        poNumber: comp.poNumber,
+        canStock: canOfferStock(comp, order, allOrders)
       });
     });
 

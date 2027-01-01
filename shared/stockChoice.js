@@ -25,7 +25,7 @@ export const canOfferStock = (part, order, orders) => {
 };
 
 const STATUS_KEYS = new Map([
-  ['ORDERED', 'poIssued'], ['WAITING_CONTRACT_START', 'awaitingContractStart'], ['RUNNING_CONTRACT', 'runningContract'],
+  ['ORDERED', 'poIssued'], ['WAITING_CONTRACT_START', 'awaitingContractStart'], ['RUNNING_CONTRACT', 'runningContract'], ['RUNNING_OUTSOURCING_CONTRACT', 'runningContract'],
   ['AWARDED', 'awardedPendingPO'], ['RESERVED', 'reserved'], ['RECEIVED', 'received'], ['STOCKED', 'stocked'],
 ]);
 

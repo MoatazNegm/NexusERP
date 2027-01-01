@@ -1,0 +1,37 @@
+[
+  {
+    "step_number": "1",
+    "description": "[FB13140 section A] An order holds an owed supplier part that reads as a running outsourcing contract (with or without a PO number) or has no status. Press Roll back to Logged and accept what the dialog proposes. Each case is done on the Procurement screen and on Technical Review, for an order in Waiting for Suppliers and one in Technical Review; a part is 2 pieces at 50 plus 14% tax from supplier Alpha (114 owed). Private test copy only, made-up data.",
+    "success_symptom": "The dialog lists the part; after the cancel the order is Logged and nothing is owed.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "2",
+    "description": "[FB13141 section B] Such a part stands beside an awarded part, or beside a new part with no supplier. Press Roll back to Logged and accept what the dialog proposes. Each case is done on the Procurement screen and on Technical Review, for an order in Waiting for Suppliers and one in Technical Review; a part is 2 pieces at 50 plus 14% tax from supplier Alpha (114 owed). Private test copy only, made-up data.",
+    "success_symptom": "The owed part is listed first, the awarded one after it, the new one not at all; the order ends Logged and nothing is owed.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "3",
+    "description": "[FB13142 section C] An awarded part, a running part and a running part with 1 unit delivered are on one order. Press Roll back to Logged and accept what the dialog proposes. Each case is done on the Procurement screen and on Technical Review, for an order in Waiting for Suppliers and one in Technical Review; a part is 2 pieces at 50 plus 14% tax from supplier Alpha (114 owed). Private test copy only, made-up data.",
+    "success_symptom": "The delivered part is listed first. The roll-back is refused with a message, no part is cancelled and the owed amount stays.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "4",
+    "description": "[FB13143 section D] The part owes nothing: a running part with no supplier, a running part at cost 0, a new part with a supplier, or a line without parts. Press Roll back to Logged. Each case is done on the Procurement screen and on Technical Review, for an order in Waiting for Suppliers and one in Technical Review; a part is 2 pieces at 50 plus 14% tax from supplier Alpha (114 owed). Private test copy only, made-up data.",
+    "success_symptom": "No part is listed; the order is Logged and nothing is owed.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "5",
+    "description": "[FB13144 section E] As before: one awarded part, one ordered part with a PO number, one consumed running part with a PO number. Press Roll back to Logged and accept what the dialog proposes. Each case is done on the Procurement screen and on Technical Review, for an order in Waiting for Suppliers and one in Technical Review; a part is 2 pieces at 50 plus 14% tax from supplier Alpha (114 owed). Private test copy only, made-up data.",
+    "success_symptom": "The part is listed once; the order is Logged and nothing is owed.",
+    "points": "1",
+    "record": "status"
+  }
+]

@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useEffect } from 'react';
+import { partsToSettle } from '../shared/partsToSettle';
 import { dataService } from '../services/dataService';
 import { CustomerOrder, CustomerOrderItem, InventoryItem, ManufacturingComponent, OrderStatus, Supplier, SupplierPart, AppConfig, CompStatus, User, getItemEffectiveStatus } from '../types';
 import { getItemEffectiveQty, getOrderCurrency, getOrderConversionRate, calculateCatalogMatchScore, getTechReviewStartTime, getOrderPoType, getPoTypeConfig, plainText, objList, lowerText, numOf } from '../utils';
@@ -1008,23 +1009,19 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
     // v1.0001233: state guard (already LOGGED, FULFILLED, closed blanket contract or its call-off): the server refuses the same way.
     { const stRef = rollbackToLoggedStateRefusal(selectedOrder, orders); if (stRef) { alert(stRef); return; } }
     const found: OrderedCompRecord[] = [];
-    selectedOrder.items.forEach(item => {
-      objList<ManufacturingComponent>(item.components).forEach(comp => {
-        if (comp.status === 'ORDERED' || comp.status === 'AWARDED') {
-          const supplier = suppliers.find(s => s.id === comp.supplierId);
-          found.push({
-            itemId: item.id,
-            itemDesc: item.description,
-            compId: comp.id,
-            compDesc: comp.description,
-            componentNumber: comp.componentNumber,
-            supplierName: supplier?.name || 'Unknown Supplier',
-            quantity: comp.quantity,
-            status: comp.status,
-            poNumber: comp.poNumber,
-            canStock: canOfferStock(comp, selectedOrder, orders)
-          });
-        }
+    partsToSettle(selectedOrder, orders, ['ORDERED', 'AWARDED']).forEach(({ item, part: comp }) => {
+      const supplier = suppliers.find(s => s.id === comp.supplierId);
+      found.push({
+        itemId: item.id,
+        itemDesc: item.description,
+        compId: comp.id,
+        compDesc: comp.description,
+        componentNumber: comp.componentNumber,
+        supplierName: supplier?.name || 'Unknown Supplier',
+        quantity: comp.quantity,
+        status: comp.status,
+        poNumber: comp.poNumber,
+        canStock: canOfferStock(comp, selectedOrder, orders)
       });
     });
 
