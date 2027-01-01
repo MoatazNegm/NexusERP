@@ -505,12 +505,13 @@ class DataService {
     receiptFile?: string,
     orderId?: string,
     poNumber?: string,
-    moneyAccount?: string
+    moneyAccount?: string,
+    invoices?: { id: string; amount?: number }[] // t260: the supplier invoices it covers
   ) {
     const res = await fetch(`${BACKEND_URL}/api/v1/supplierPayments`, {
       method: 'POST',
       headers: this.getHeaders(),
-      body: JSON.stringify({ supplierId, amount, memo, date, receiptFile, orderId, poNumber, ...(moneyAccount ? { moneyAccount } : {}) })
+      body: JSON.stringify({ supplierId, amount, memo, date, receiptFile, orderId, poNumber, ...(moneyAccount ? { moneyAccount } : {}), ...(invoices?.length ? { invoices } : {}) })
     });
     if (!res.ok) { const err = await res.json(); throw new Error(err.error || 'Payment failed'); }
     return res.json();
@@ -969,6 +970,13 @@ class DataService {
   }
   async getOrderInvoices(id: string) { return this.readT224(`orders/${encodeURIComponent(id)}/invoices`); }
   async getOrderPaymentSchedule(id: string) { return this.readT224(`orders/${encodeURIComponent(id)}/payment-schedule`); }
+  // t260: what suppliers invoice to us, per supplier PO
+  async getSupplierInvoices(supplierId: string, poNumber: string) { return this.readT224('supplier-invoices', { supplierId, poNumber }); }
+  async getOpenSupplierInvoices(supplierId: string, poNumber?: string) { return this.readT224('supplier-invoices/open', { supplierId, ...(poNumber ? { poNumber } : {}) }); }
+  async getSupplierPaymentSchedule(supplierId: string, poNumber?: string) { return poNumber ? this.readT224('supplier-invoices/payment-schedule', { supplierId, poNumber }) : this.readT224('finance/supplier-payment-schedule', { supplierId }); }
+  async recordSupplierInvoice(supplierId: string, poNumber: string, ask: any) { return this.moneyMovePost('/api/v1/supplier-invoices', { ...ask, supplierId, poNumber, tz: new Date().getTimezoneOffset() }); }
+  async cancelSupplierInvoice(id: string, reason: string) { return this.moneyMovePost(`/api/v1/supplier-invoices/${encodeURIComponent(id)}/cancel`, { reason }); }
+  async coverSupplierInvoices(paymentId: string, invoices: { id: string; amount?: number }[]) { return this.moneyMovePost(`/api/v1/supplierPayments/${encodeURIComponent(paymentId)}/invoices`, { invoices }); }
   async getCustomerPaymentSchedule(customer: string) { return this.readT224('finance/payment-schedule', { customer }); }
 
   async releaseForDelivery(id: string) {

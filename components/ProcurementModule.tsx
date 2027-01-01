@@ -4,6 +4,7 @@ import { partsToSettle } from '../shared/partsToSettle';
 import { dataService } from '../services/dataService';
 import { CustomerOrder, CustomerOrderItem, ManufacturingComponent, Supplier, OrderStatus, AppConfig, CompStatus, User, getItemEffectiveStatus, CostSheetRecord } from '../types';
 import * as XLSX from 'xlsx';
+import { SupplierScheduleButton } from './SupplierInvoices'; // t260
 import { PartHistory } from './PartHistory';
 import { useLanguage, LanguageProvider } from '../contexts/LanguageContext';
 import { LanguageToggle } from './LanguageToggle';
@@ -3844,6 +3845,9 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                                     <span className="text-[9px] font-black text-blue-700 uppercase border border-blue-200 bg-blue-50 px-2 py-0.5 rounded font-mono ml-1" title="Issued Supplier PO Number">
                                       <i className="fa-solid fa-file-invoice mr-1"></i>{plainText(c.poNumber)}
                                     </span>
+                                  )}
+                                  {plainText(c.poNumber) && c.supplierId && !['NEW', 'PENDING_OFFER', 'RFP_SENT', 'AWARDED', 'CANCELLED'].includes(c.status || '') && ( // t260
+                                    <SupplierScheduleButton supplierId={c.supplierId} poNumber={plainText(c.poNumber)} name={`${plainText(c.poNumber)} - ${plainText(c.supplierName)}`} testid={`proc-schedule-${c.id}`} />
                                   )}
                                   {plainText(c.rfpId) && ['RFP_SENT', 'AWARDED'].includes(c.status || '') && (
                                     <span className="text-[9px] font-black text-blue-600 uppercase border border-blue-200 bg-blue-50 px-2 rounded ml-1" title="RFP Batch Group">

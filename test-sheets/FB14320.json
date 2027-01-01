@@ -1,0 +1,240 @@
+[
+  {
+    "step_number": "1",
+    "description": "[FB14320] Opening changes nothing: Open the schedule of ten suppliers, the invoices and the schedule of a PO, the open invoices. Private test copy only, made-up data.",
+    "success_symptom": "Nothing stored changes; every schedule's outstanding equals what is owed to that supplier in the payables.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "2",
+    "description": "[FB14321] Two partial invoices, one payment: PO of 3 parts on two orders (1,323.99). Record an invoice for 4 + 2 units (issued 40 days ago), one for 3 units (net 15 days), pay 500 and choose both. Private test copy only, made-up data.",
+    "success_symptom": "476.00 (net 420, VAT 56) due 10 days ago, 113.99 due in 15 days; recording moves no account. The payment covers 476.00 and 24.00; the schedule says paid, partly paid with 89.99 open, 734.00 not invoiced, 823.99 outstanding.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "3",
+    "description": "[FB14322] Advance, its invoice later: Pay 300 on a PO of 1,140 without an invoice, record two invoices of 228, tie 200 of the payment to the later one, ask 101 more; pay 500 on no PO and choose both invoices. Private test copy only, made-up data.",
+    "success_symptom": "First 300 on what is not invoiced, then 228 and 72, then 100 and 200; the 101 are refused (409); the 500 is shown as an advance first, then both invoices are paid and 244 waits with the supplier.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "4",
+    "description": "[FB14323] Stock purchase: A stock PO of 20 units of which an order took 6 on the way; record everything, pay. Private test copy only, made-up data.",
+    "success_symptom": "One line of 20 units, 570.00, due after the 60 days stored with the supplier; paid, nothing owed.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "5",
+    "description": "[FB14324] Wrong entries: The same number again with other case and spaces, no number, more units than are left, an issue date in 3 days, a wrong file path, an unknown PO and supplier; cancel without a reason, cancel, cancel again, use the number again. Private test copy only, made-up data.",
+    "success_symptom": "All refused (400, 404, 409; English and Arabic); the cancelled invoice is kept and its number and units are free again.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "6",
+    "description": "[FB14325] A paid invoice is cancelled: Pay 1,140 with 400 on an invoice, cancel the invoice, record a new one. Private test copy only, made-up data.",
+    "success_symptom": "The payment and where it went stay the same, only the tie ends; nothing is owed; the new invoice is paid at once.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "7",
+    "description": "[FB14326] Two people at once, double click: 50 requests at the same moment for a PO of 40 units; the same request again; a request from an older window. Private test copy only, made-up data.",
+    "success_symptom": "40 are recorded, 456.00 in all; the repeated request answers the first invoice; the older window is refused (409).",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "8",
+    "description": "[FB14327] Older parts without an id: Invoice 5 of 8 units of a part without an id, then 4 more; change the order's reference. Private test copy only, made-up data.",
+    "success_symptom": "The 4 are refused, the order is saved, 5 units stay invoiced.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "9",
+    "description": "[FB14328] One payment over two POs: Two invoices on two POs (342.00): ask more than the payment has, more than an invoice, an unknown invoice; then pay 400 for both; pay once more on a paid one. Private test copy only, made-up data.",
+    "success_symptom": "The wrong ones are refused and nothing changes; both paid, 58.00 waits with the supplier; the last one is refused.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "10",
+    "description": "[FB14329] The PO keeps what is invoiced: A PO invoiced in full: fewer units, remove the part, cancel the order, roll it back; then cancel the invoice and the order. Private test copy only, made-up data.",
+    "success_symptom": "The first four are refused (400) and the order stays as it is; after the invoice is cancelled the order can be cancelled.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "11",
+    "description": "[FB14330] Money that left the PO: 100 paid on a PO and tied to invoice A; another order of the PO is cancelled, so 50 leaves; the free 50 is chosen for invoice B; later 50 more is paid on A. Private test copy only, made-up data.",
+    "success_symptom": "A 100, B 0; then A 50, B 0; then A 50, B 50; then A 100, B 50. The payment stays 100 and the older tie keeps what it said before.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "12",
+    "description": "[FB14331] Who may: Record as sales and as procurement, supplier schedule as sales, PO schedule as procurement, cancel as management. Private test copy only, made-up data.",
+    "success_symptom": "The first three are refused (403), the other two work.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "13",
+    "description": "[FB14332] Backup: Take a backup, then read all schedules. Private test copy only, made-up data.",
+    "success_symptom": "It holds every invoice, cancelled ones too; every schedule equals what is owed.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "14",
+    "description": "[FB14333] Screen, English, 1500 px: two invoices with part quantities: Finance, supplier POs: open the invoices of a PO of two parts (14% and 5%), leave the number empty, then record 4 of 10 units with a document and then the rest. Private test copy only, made-up data.",
+    "success_symptom": "The window proposes the supplier's 45 days; the message about the number moves no field; 5,629.64 and 8,549.45, together the PO's 14,179.09.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "15",
+    "description": "[FB14334] Screen, English, 1500 px: one payment over both invoices: Record a payment on that PO, tick both invoices, save, open the payment schedule. Private test copy only, made-up data.",
+    "success_symptom": "Nothing lies over the tick boxes or Cancel; rest 0.00; both paid, nothing open.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "16",
+    "description": "[FB14335] Screen, English, 1500 px: an invoice added inside the payment: Type 500 on a PO of 1,140, add an invoice for 2 units from there, tick it, type 999999, then 500, save. Private test copy only, made-up data.",
+    "success_symptom": "The typed amount stays; the error is shown; the schedule has 70.00 open on the invoice.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "17",
+    "description": "[FB14336] Screen, English, 1500 px: an advance, then its invoice: Pay 200 on a PO of 570 without an invoice, open the schedule; record an invoice for 3 units; open it again. Private test copy only, made-up data.",
+    "success_symptom": "First 200.00 paid and 370.00 open without a due date; then 142.00 open on the invoice.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "18",
+    "description": "[FB14337] Screen, English, 1500 px: the schedule of the supplier: Account Status: payment schedule of the supplier, with the paid ones too. Private test copy only, made-up data.",
+    "success_symptom": "All POs of the supplier together.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "19",
+    "description": "[FB14338] Screen, Arabic, 1500 px: two invoices with part quantities: Finance, supplier POs: open the invoices of a PO of two parts (14% and 5%), leave the number empty, then record 4 of 10 units with a document and then the rest. Private test copy only, made-up data.",
+    "success_symptom": "The window proposes the supplier's 45 days; the message about the number moves no field; 5,629.64 and 8,549.45, together the PO's 14,179.09. No English text left in the windows.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "20",
+    "description": "[FB14339] Screen, Arabic, 1500 px: one payment over both invoices: Record a payment on that PO, tick both invoices, save, open the payment schedule. Private test copy only, made-up data.",
+    "success_symptom": "Nothing lies over the tick boxes or Cancel; rest 0.00; both paid, nothing open. No English text left in the windows.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "21",
+    "description": "[FB14340] Screen, Arabic, 1500 px: an invoice added inside the payment: Type 500 on a PO of 1,140, add an invoice for 2 units from there, tick it, type 999999, then 500, save. Private test copy only, made-up data.",
+    "success_symptom": "The typed amount stays; the error is shown; the schedule has 70.00 open on the invoice. No English text left in the windows.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "22",
+    "description": "[FB14341] Screen, Arabic, 1500 px: an advance, then its invoice: Pay 200 on a PO of 570 without an invoice, open the schedule; record an invoice for 3 units; open it again. Private test copy only, made-up data.",
+    "success_symptom": "First 200.00 paid and 370.00 open without a due date; then 142.00 open on the invoice. No English text left in the windows.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "23",
+    "description": "[FB14342] Screen, Arabic, 1500 px: the schedule of the supplier: Account Status: payment schedule of the supplier, with the paid ones too. Private test copy only, made-up data.",
+    "success_symptom": "All POs of the supplier together. No English text left in the windows.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "24",
+    "description": "[FB14343] Screen, English, 360 px: two invoices with part quantities: Finance, supplier POs: open the invoices of a PO of two parts (14% and 5%), leave the number empty, then record 4 of 10 units with a document and then the rest. Private test copy only, made-up data.",
+    "success_symptom": "The window proposes the supplier's 45 days; the message about the number moves no field; 5,629.64 and 8,549.45, together the PO's 14,179.09. No sideways scroll, nothing to tap under 44 px.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "25",
+    "description": "[FB14344] Screen, English, 360 px: one payment over both invoices: Record a payment on that PO, tick both invoices, save, open the payment schedule. Private test copy only, made-up data.",
+    "success_symptom": "Nothing lies over the tick boxes or Cancel; rest 0.00; both paid, nothing open. No sideways scroll, nothing to tap under 44 px.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "26",
+    "description": "[FB14345] Screen, English, 360 px: an invoice added inside the payment: Type 500 on a PO of 1,140, add an invoice for 2 units from there, tick it, type 999999, then 500, save. Private test copy only, made-up data.",
+    "success_symptom": "The typed amount stays; the error is shown; the schedule has 70.00 open on the invoice. No sideways scroll, nothing to tap under 44 px.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "27",
+    "description": "[FB14346] Screen, English, 360 px: an advance, then its invoice: Pay 200 on a PO of 570 without an invoice, open the schedule; record an invoice for 3 units; open it again. Private test copy only, made-up data.",
+    "success_symptom": "First 200.00 paid and 370.00 open without a due date; then 142.00 open on the invoice. No sideways scroll, nothing to tap under 44 px.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "28",
+    "description": "[FB14347] Screen, English, 360 px: the schedule of the supplier: Account Status: payment schedule of the supplier, with the paid ones too. Private test copy only, made-up data.",
+    "success_symptom": "All POs of the supplier together. No sideways scroll, nothing to tap under 44 px.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "29",
+    "description": "[FB14348] Screen, Arabic, 360 px: two invoices with part quantities: Finance, supplier POs: open the invoices of a PO of two parts (14% and 5%), leave the number empty, then record 4 of 10 units with a document and then the rest. Private test copy only, made-up data.",
+    "success_symptom": "The window proposes the supplier's 45 days; the message about the number moves no field; 5,629.64 and 8,549.45, together the PO's 14,179.09. No sideways scroll, nothing to tap under 44 px. No English text left in the windows.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "30",
+    "description": "[FB14349] Screen, Arabic, 360 px: one payment over both invoices: Record a payment on that PO, tick both invoices, save, open the payment schedule. Private test copy only, made-up data.",
+    "success_symptom": "Nothing lies over the tick boxes or Cancel; rest 0.00; both paid, nothing open. No sideways scroll, nothing to tap under 44 px. No English text left in the windows.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "31",
+    "description": "[FB14350] Screen, Arabic, 360 px: an invoice added inside the payment: Type 500 on a PO of 1,140, add an invoice for 2 units from there, tick it, type 999999, then 500, save. Private test copy only, made-up data.",
+    "success_symptom": "The typed amount stays; the error is shown; the schedule has 70.00 open on the invoice. No sideways scroll, nothing to tap under 44 px. No English text left in the windows.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "32",
+    "description": "[FB14351] Screen, Arabic, 360 px: an advance, then its invoice: Pay 200 on a PO of 570 without an invoice, open the schedule; record an invoice for 3 units; open it again. Private test copy only, made-up data.",
+    "success_symptom": "First 200.00 paid and 370.00 open without a due date; then 142.00 open on the invoice. No sideways scroll, nothing to tap under 44 px. No English text left in the windows.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "33",
+    "description": "[FB14352] Screen, Arabic, 360 px: the schedule of the supplier: Account Status: payment schedule of the supplier, with the paid ones too. Private test copy only, made-up data.",
+    "success_symptom": "All POs of the supplier together. No sideways scroll, nothing to tap under 44 px. No English text left in the windows.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "34",
+    "description": "[FB14353] Screen: errors: The browser's log over all passes. Private test copy only, made-up data.",
+    "success_symptom": "No script error and no alert.",
+    "points": "1",
+    "record": "status"
+  }
+]

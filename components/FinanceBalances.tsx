@@ -8,6 +8,7 @@ import { useTableSort, SortTh, asDate } from './useTableSort';
 import { printReport, exportReportExcel, ReportMeta, ReportTable, fileStamp } from '../utils/reportExport';
 import { MoneyAccountSelect } from './TreasuryBankView'; // R36 B3
 import { PaymentScheduleButton } from './OrderInvoices'; // t224
+import { SupplierScheduleButton } from './SupplierInvoices'; // t260
 import { plainText } from '../utils'; // blank page gap fix: a stored description shows as text only
 
 // R34 (user order 2026-11-08): Finance "Initial Balances" tab, Finance "Balances & Stock Value" report and the
@@ -629,6 +630,8 @@ interface StatusMove { date: string; day: string; amount: number; entered: numbe
 export const statusTotalRows = <T extends { key: string }>(rows: T[]): T[] =>
   rows.some(a => a.key === 'BANK') ? rows.filter(a => !String(a.key).startsWith('MONEY:')) : rows;
 
+// t260: the account keys of a supplier are '<kind>:<supplier id>'
+const supplierIdOf = (a: { key: string }) => /^[A-Z_]+:(.+)$/.exec(a.key)?.[1] || '';
 interface StatusAccount { key: string; group: Account['group']; walletType?: string; label: string; labelAr: string; customerName?: string; supplierName?: string; orderNumber?: string; customerReference?: string; projectName?: string; currentBalance: number; openingBalance: number; entered: number; paid: number; net: number; closingBalance: number; movementCount: number; undated: number; needsReview?: ReviewMark[]; movements: StatusMove[] }
 
 const pad2 = (n: number) => String(n).padStart(2, '0');
@@ -926,6 +929,7 @@ export const AccountStatusView: React.FC<{ refreshKey?: number; companyName?: st
                         <td className="px-6 py-5"><div className="font-black text-slate-800 text-sm break-words">{name(a)}</div>
                           {refLine(a, `as-ref-${a.key}`)}
                           {a.group === 'customer' && a.customerName && <div className="mt-2"><PaymentScheduleButton customer={a.customerName} name={a.customerName} testid={`as-schedule-${a.key}`} /></div>}
+                          {a.group === 'supplier' && supplierIdOf(a) && <div className="mt-2"><SupplierScheduleButton supplierId={supplierIdOf(a)} name={a.supplierName || name(a)} testid={`as-schedule-${a.key}`} /></div>}
                           <div className="text-[9px] font-bold text-slate-400 uppercase mt-0.5">{a.movementCount} {movesWord(a.movementCount)}</div>
                           {Math.abs(a.undated) > 0.004 && <div className="text-[9px] font-bold text-amber-600 mt-0.5" data-testid={`as-undated-${a.key}`}>{undatedNote(a.undated)}</div>}
                           {a.needsReview && a.needsReview.length > 0 && <div className="text-[9px] font-black text-rose-600 mt-0.5 break-words" data-testid={`as-review-${a.key}`}>{reviewNote(a)}</div>}</td>
@@ -966,6 +970,7 @@ export const AccountStatusView: React.FC<{ refreshKey?: number; companyName?: st
                   </div>
                 ))}
                 {a.group === 'customer' && a.customerName && <PaymentScheduleButton customer={a.customerName} name={a.customerName} testid={`as-card-schedule-${a.key}`} />}
+                {a.group === 'supplier' && supplierIdOf(a) && <SupplierScheduleButton supplierId={supplierIdOf(a)} name={a.supplierName || name(a)} testid={`as-card-schedule-${a.key}`} />}
                 <button onClick={() => setOpen(open === a.key ? null : a.key)} data-testid={`as-card-toggle-${a.key}`}
                   className="w-full py-3 min-h-[44px] bg-slate-100 text-slate-600 rounded-2xl text-[10px] font-black uppercase tracking-widest hover:bg-slate-200 transition-all flex items-center justify-center gap-2">
                   <i className={`fa-solid fa-chevron-${open === a.key ? 'up' : 'down'}`}></i> {a.movementCount} {movesWord(a.movementCount)}

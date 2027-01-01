@@ -11,7 +11,7 @@ export interface Schedule {
   totals: { invoiced: number; received: number; overdue: number; notYetDue: number; notInvoiced: number; outstanding: number };
 }
 export type Lang = 'en' | 'ar';
-export interface PaymentScheduleDialogProps { mode: 'order' | 'customer'; name: string; lang: Lang; load: () => Promise<Schedule>; onClose: () => void }
+export interface PaymentScheduleDialogProps { mode: 'order' | 'customer' | 'purchase' | 'supplier'; name: string; lang: Lang; load: () => Promise<Schedule>; onClose: () => void }
 
 const WORDS = {
   en: {
@@ -32,7 +32,17 @@ const WORDS = {
   },
 };
 
-const dayCount = (n: number, lang: Lang): string => {
+// The words that differ for what we pay to suppliers ('purchase' is one PO, 'supplier' all POs of a supplier).
+const PO_WORDS = {
+  en: { received: 'Paid', order: 'PO', noInvoice: 'No supplier invoice was recorded yet.', allPaid: 'All recorded invoices are paid.' },
+  ar: { title: 'جدول السداد', received: 'المسدد', order: 'أمر الشراء', noInvoice: 'لم تُسجل أي فاتورة من المورد بعد.', allPaid: 'كل الفواتير المسجلة مدفوعة.' },
+};
+const PO_OVERPAID = {
+  purchase: { en: 'Paid above the PO value', ar: 'مسدد فوق قيمة أمر الشراء' },
+  supplier: { en: 'Paid in advance, not on a PO yet', ar: 'مدفوع مقدماً ولم يُخصص لأمر شراء' },
+};
+
+const dayCount =(n: number, lang: Lang): string => {
   if (lang === 'en') return n === 1 ? '1 day' : `${n} days`;
   if (n === 1) return 'يوم واحد';
   if (n === 2) return 'يومين';
@@ -70,7 +80,8 @@ interface Entry {
 const FOCUSABLE = 'button:not([disabled]), input:not([disabled]), [href], [tabindex]:not([tabindex="-1"])';
 
 export const PaymentScheduleDialog: React.FC<PaymentScheduleDialogProps> = ({ mode, name, lang, load, onClose }) => {
-  const w = WORDS[lang];
+  const toSupplier = mode === 'purchase' || mode === 'supplier';
+  const w = toSupplier ? { ...WORDS[lang], ...PO_WORDS[lang], overpaid: PO_OVERPAID[mode][lang] } : WORDS[lang];
   const titleId = useId();
   const [state, setState] = useState<Load>({ phase: 'loading' });
   const [showPaid, setShowPaid] = useState(false);
@@ -144,9 +155,10 @@ export const PaymentScheduleDialog: React.FC<PaymentScheduleDialogProps> = ({ mo
     }
 
     const { rows, notInvoiced, totals, overpaid } = state.data;
-    if (rows.length === 0 && notInvoiced.length === 0) return <p data-testid="ps-empty">{w.empty}</p>;
+    const over = overpaid > 0 ? <p data-testid="ps-overpaid">{w.overpaid}: {amountWithCurrency(overpaid)}</p> : null;
+    if (rows.length === 0 && notInvoiced.length === 0) return <><p data-testid="ps-empty">{w.empty}</p>{toSupplier ? over : null}</>;
 
-    const customer = mode === 'customer';
+    const customer = mode === 'customer' || mode === 'supplier';
     const paidCount = customer ? rows.filter(r => r.state === 'paid').length : 0;
     const shown = customer && !showPaid ? rows.filter(r => r.state !== 'paid') : rows;
     const order = (r: ScheduleRow | NotInvoicedRow) => (
@@ -198,7 +210,7 @@ export const PaymentScheduleDialog: React.FC<PaymentScheduleDialogProps> = ({ mo
             </div>
           ))}
         </div>
-        {overpaid > 0 ? <p data-testid="ps-overpaid">{w.overpaid}: {amountWithCurrency(overpaid)}</p> : null}
+        {over}
         {paidCount > 0 ? (
           <label className="flex min-h-11 cursor-pointer items-center gap-2">
             <input type="checkbox" data-testid="ps-show-paid" className="size-5 shrink-0" checked={showPaid} onChange={e => setShowPaid(e.target.checked)} />

@@ -7,6 +7,8 @@ import { STATUS_CONFIG, getDynamicOrderStatusStyle } from '../constants';
 import { dataService } from '../services/dataService';
 import { jsPDF } from 'jspdf';
 import { PaymentScheduleButton } from './OrderInvoices'; // t224
+import { SupplierScheduleButton, SupplierInvoicesButton } from './SupplierInvoices'; // t260
+import { supplierPurchases } from '../shared/supplierPos';
 import { isInternalStockOrder } from '../shared/orderMoney';
 import { unreadableFigures, UnreadableNotice } from './UnreadableFigures';
 
@@ -513,6 +515,11 @@ export const OrderDetailsModal: React.FC<OrderDetailsModalProps> = ({ order: ini
           </div>
           <div className="flex items-center gap-3">
             {!isInternalStockOrder(order as any) && <PaymentScheduleButton orderId={order.id} name={`${order.internalOrderNumber || order.id} - ${order.customerName}`} testid="order-schedule" />}
+            {supplierPurchases([order]).filter(p => p.poNumber).map(p => ( // t260: each supplier PO of this order
+              <span key={p.key} className="inline-flex flex-wrap items-center gap-2 text-[10px] font-black text-slate-600"><bdi dir="ltr">{p.poNumber}</bdi>
+                <SupplierInvoicesButton supplierId={p.supplierId} poNumber={p.poNumber} name={`${p.poNumber} - ${p.supplierName}`} testid={`order-supplier-invoices-${p.poNumber}`} />
+                <SupplierScheduleButton supplierId={p.supplierId} poNumber={p.poNumber} name={`${p.poNumber} - ${p.supplierName}`} testid={`order-supplier-schedule-${p.poNumber}`} /></span>
+            ))}
             {isSuperUser && (
               <button 
                 onClick={() => setShowHardDeleteConfirm(!showHardDeleteConfirm)}

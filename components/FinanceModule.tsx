@@ -27,6 +27,8 @@ import { InitialBalancesView, FinancialPositionView, AccountStatusView } from '.
 import { TreasuryBankView, MoneyAccountSelect, moneyAccountMissingText, useMoneyAccounts } from './TreasuryBankView'; // R36 B3, R39
 import { paymentLinks, ledgerRowMoneyAccount, shownCashSides, moneyAccountLabel, findMoneyAccount, UNASSIGNED_MONEY_ACCOUNT } from '../shared/moneyAccounts'; // R39
 import { OrderInvoices, PaymentScheduleButton } from './OrderInvoices'; // t224
+import { SupplierInvoicesButton, SupplierScheduleButton, SupplierPaymentInvoices, SupplierPaymentCover, PaymentLines } from './SupplierInvoices'; // t260
+import { inputVatOf } from '../shared/inputVat'; // t260
 import { StatementModal } from './FinanceStatement';
 import { AccountMoveModal, AccountMovePicker } from './AccountMoveForm'; // R46
 import { cnpOfEntry, partyLabel, CNP_UNALLOCATED, dimContext, tagsOfEvent, cnpRowOfEvent } from '../shared/cnp'; // R47 WP3: CnP columns, filter and Edit CnP on the Ledger
@@ -939,7 +941,7 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
           const cNet = costQtyOf(c, orders, o) * numOf(c.unitCost);
           netCost += cNet;
           const cTax = compTaxPctAP(c, 0);
-          orderInputTax += cNet * (cTax / 100);
+          orderInputTax += inputVatOf(cNet, cTax);
         });
         lineCosts[itAt] = netCost - costBefore;
       });
@@ -2359,6 +2361,8 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
   const [supplierLedger, setSupplierLedger] = useState<any>(null);
   const [spAmount, setSpAmount] = useState('');
   const [spMemo, setSpMemo] = useState('');
+  const [spInvoices, setSpInvoices] = useState<PaymentLines>(undefined); // t260: the supplier invoices the payment covers (undefined: none chosen, null: not right yet)
+  const [spPoInvoices, setSpPoInvoices] = useState<PaymentLines>(undefined);
   const [spDate, setSpDate] = useState(new Date().toISOString().split('T')[0]);
   const [spMoneyAccount, setSpMoneyAccount] = useState(''); // R36 B3: paid from this cash box / bank (quick supplier payment)
   const [spPoMoneyAccount, setSpPoMoneyAccount] = useState(''); // R36 B3: the same for the supplier PO payment window
@@ -2530,16 +2534,18 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
     }
   };
 
+  const chosenInvoicesWrong = language === 'ar' ? 'راجع المبالغ المحددة للفواتير.' : 'Check the amounts of the chosen invoices.';
   const handleRecordPayment = async () => {
     const singleId = selectedSupplierIds.length === 1 ? selectedSupplierIds[0] : null;
     if (!singleId || singleId === 'all' || !spAmount) return;
     const amount = parseFloat(spAmount);
     if (isNaN(amount) || amount <= 0) { setSpError('Enter a valid amount'); return; }
+    if (spInvoices === null) { setSpError(chosenInvoicesWrong); return; }
     if (!spMoneyAccount) { setSpError(moneyAccountMissingText(language === 'ar')); return; }
     setSpLoading(true);
     setSpError(null);
     try {
-      await dataService.recordSupplierPayment(singleId, amount, spMemo, spDate, undefined, undefined, undefined, spMoneyAccount);
+      await dataService.recordSupplierPayment(singleId, amount, spMemo, spDate, undefined, undefined, undefined, spMoneyAccount, spInvoices || undefined);
       setSpAmount('');
       setSpMoneyAccount('');
       setSpMemo(generatePaymentRef());
@@ -2571,6 +2577,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
   };
 
   const openSupplierPoPaymentModal = (po: any) => {
+    setSpPoInvoices(undefined);
     const defaultAmount = po.balanceDue > 0 ? po.balanceDue.toString() : '';
     setSupplierPoPaymentModal({
       po,
@@ -2629,6 +2636,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
       return;
     }
 
+    if (spPoInvoices === null) { setSupplierPoPaymentModal(prev => prev ? { ...prev, error: chosenInvoicesWrong } : null); return; }
     if (!spPoMoneyAccount) { setSupplierPoPaymentModal(prev => prev ? { ...prev, error: moneyAccountMissingText(language === 'ar') } : null); return; }
     setSupplierPoPaymentModal(prev => prev ? { ...prev, loading: true, error: null } : null);
     try {
@@ -2640,7 +2648,8 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
         receiptFile || undefined,
         po.orderId,
         po.poNumber !== 'N/A' ? po.poNumber : undefined,
-        spPoMoneyAccount
+        spPoMoneyAccount,
+        spPoInvoices || undefined
       );
       setSpPoMoneyAccount('');
 
@@ -2711,7 +2720,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
         const cCostNet = costQtyOf(c, orders, order) * numOf(c.unitCost);
         cost += cCostNet;
         const cTaxRate = compTaxPctAP(c, 0);
-        const cTax = cCostNet * (cTaxRate / 100);
+        const cTax = inputVatOf(cCostNet, cTaxRate);
         inputTax += cTax;
         // ERP-CARD-SUPPAP-OUTSRC: cost, input VAT, WIP / COGS and profit keep the part as before; only the payable side moves. Up to
         // v1.0001347 every part's gross went into grossSourcedCost, so an outsourcing part with no supplier showed on the order card as
@@ -2966,7 +2975,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
         }
         const net = (numOf(c.quantity) + heldAwayQty(allocOwnRows, o, c, orders)) * numOf(c.unitCost); // NaN leftovers: an unreadable figure counts as 0; ERP-ALLOC-DUPBLOCK: + units allocated away
         const taxRate = compTaxPctAP(c, 0); // odd-tax fix: a missing percent = 14 (was 0 here, 14 in the PO table and the server AP); null 0 as before
-        const tax = net * (taxRate / 100);
+        const tax = inputVatOf(net, taxRate);
         const gross = net + tax;
         const recQty = numOf(c.receivedQty);
         const delNet = recQty * numOf(c.unitCost);
@@ -6482,6 +6491,12 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
 
                               {/* Actions */}
                               <td className="px-6 py-4 text-end">
+                                {po.poNumber !== 'N/A' && po.supplierId !== 'unknown' && ( // t260
+                                  <div className="mb-2 flex flex-wrap justify-end gap-2">
+                                    <SupplierInvoicesButton supplierId={po.supplierId} poNumber={po.poNumber} name={`${po.poNumber} - ${po.supplierName}`} testid={`spo-invoices-${po.id}`} onChanged={fetchData} />
+                                    <SupplierScheduleButton supplierId={po.supplierId} poNumber={po.poNumber} name={`${po.poNumber} - ${po.supplierName}`} testid={`spo-schedule-${po.id}`} />
+                                  </div>
+                                )}
                                 {po.isKept ? (
                                   <span data-testid="supplier-po-kept-readonly" className="text-[9px] font-bold text-slate-500 inline-block max-w-[160px] text-end">
                                     {po.isKeptRevert ? (language === 'ar' ? 'عرض فقط: الجزء المستلم أُبقي بعد إرجاع أمر الشراء؛ مدفوعاته ومستحقاته في دفتر المورد' : 'Read-only: delivered part kept on PO revert; its payments and payable follow the supplier ledger') : (language === 'ar' ? 'عرض فقط: أُبقي بعد إلغاء الطلب؛ مدفوعاته ومستحقاته في دفتر المورد' : 'Read-only: kept on order cancel; its payments and payable follow the supplier ledger')}
@@ -7010,6 +7025,9 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                           </button>
                         </div>
                       </div>
+                      {selectedSupplierIds.length === 1 && selectedSupplierIds[0] !== 'all' && (
+                        <SupplierPaymentInvoices key={`${selectedSupplierIds[0]}-${supplierLedger.totalPaid}`} supplierId={selectedSupplierIds[0]} amount={parseFloat(spAmount) || 0} disabled={spLoading} onLines={setSpInvoices} />
+                      )}
                     </div>
                   )}
 
@@ -7207,6 +7225,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                     if (!po) return;
                     try { await dataService.allocateSupplierPayment(sp.id, { poNumber: po }); fetchData(); } catch (e: any) { alert(e.message); }
                   }}>{language === 'ar' ? 'تخصيص' : 'Allocate'}</button>
+                  <SupplierPaymentCover payment={sp} onDone={fetchData} />
                 </div>
               ))}
             </div>
@@ -7214,7 +7233,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
 
           {/* PAYMENT POPUP MODAL (WITH FILE UPLOAD, OVERPAYMENT DETECTION & DOUBLE CONFIRMATION) */}
           {supplierPoPaymentModal && (
-            <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-200">
+            <div className="fixed inset-0 z-[70] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-200">
               <div className="bg-white rounded-[2rem] border border-slate-200 shadow-2xl w-full max-w-xl overflow-hidden flex flex-col max-h-[92vh]">
                 {/* Modal Header */}
                 <div className="px-7 py-5 bg-gradient-to-r from-slate-900 to-indigo-950 text-white flex items-center justify-between">
@@ -7364,6 +7383,11 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                       </span>
                     </div>
                   </div>
+
+                  {supplierPoPaymentModal.po.poNumber !== 'N/A' && supplierPoPaymentModal.po.supplierId !== 'unknown' && (
+                    <SupplierPaymentInvoices key={supplierPoPaymentModal.po.id} supplierId={supplierPoPaymentModal.po.supplierId} poNumber={supplierPoPaymentModal.po.poNumber}
+                      amount={parseFloat(supplierPoPaymentModal.amount) || 0} disabled={supplierPoPaymentModal.loading} onLines={setSpPoInvoices} />
+                  )}
 
                   {/* OVERPAYMENT WARNING & MANDATORY DOUBLE CONFIRMATION */}
                   {(() => {

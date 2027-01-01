@@ -3,12 +3,12 @@ import React, { useEffect, useId, useRef, useState } from 'react';
 // The invoices of one order in a window. See TASK.md; CONTRACT.md has the data and the test ids.
 export type Lang = 'en' | 'ar';
 export interface PanelPart { lineId: string; name: string; unit: string; qty: number; net: number; vat: number }
-export interface PanelInvoice { id: string; number: string; amount: number; net: number; vat: number; wht: number; issueDate: string; dueDate: string; netDays: number; parts: PanelPart[] }
+export interface PanelInvoice { id: string; number: string; file?: string; amount: number; net: number; vat: number; wht: number; issueDate: string; dueDate: string; netDays: number; parts: PanelPart[] }
 export interface PanelLine { lineId: string; name: string; unit: string; ordered: number; invoiced: number; open: number }
 export interface PanelInfo { currency: string; value: number; invoiced: number; open: number; withholding: boolean; seen: string; lines: PanelLine[]; invoices: PanelInvoice[] }
 export interface Chosen { lineId: string; qty: number }
 export type Quote = { ok: true; net: number; vat: number; wht: number; amount: number; toPay: number } | { ok: false; error: string; errorAr: string };
-export interface IssueAsk { lines: Chosen[]; amount: number; netDays: number; dueDate: string; seen: string; requestId: string }
+export interface IssueAsk { lines: Chosen[]; amount: number; netDays: number; dueDate: string; seen: string; requestId: string; number?: string; issueDate?: string; file?: string }
 export interface CorrectAsk { reason: string; lines?: Chosen[]; amount?: number; netDays: number; dueDate: string }
 export interface InvoicePanelProps {
   name: string; lang: Lang; info: PanelInfo; today: string;
@@ -21,6 +21,7 @@ export interface InvoicePanelProps {
   onPrint: (id: string) => void;
   onReload: () => void;
   onClose: () => void;
+  supplier?: { termDays: number; upload: (file: File) => Promise<string> };
 }
 
 const EN = {
@@ -53,33 +54,61 @@ const AR: typeof EN = {
   wasVoided: n => <>أُلغيت الفاتورة {n}.</>,
 };
 
+// The second side: what a supplier sent us for one of our POs. Only the words that differ, and the new ones.
+const SUPPLIER_EN = {
+  title: 'Supplier invoices', newInvoice: 'Record an invoice', issued: 'Recorded invoices', issue: 'Record invoice', download: 'Open the document',
+  void: 'Cancel', voidGo: 'Cancel the invoice', cancel: 'Back', none: 'No supplier invoice was recorded yet.',
+  adjust: 'All quantities are invoiced, but the PO is worth more than its invoices. Cancel the invoices and record them again.',
+  pastDate: 'The due date may not be before the issue date.',
+  wasIssued: (n: React.ReactNode) => <>Invoice {n} recorded.</>,
+  wasVoided: (n: React.ReactNode) => <>Invoice {n} cancelled. Payments on it stay on the PO.</>,
+  supplierNumber: "Supplier's invoice number", document: 'Document (optional)',
+  needNumber: "Enter the supplier's invoice number.", needIssueDate: 'Enter a date up to today.',
+};
+
+const SUPPLIER_AR: typeof SUPPLIER_EN = {
+  title: 'فواتير المورد', newInvoice: 'تسجيل فاتورة', issued: 'الفواتير المسجلة', issue: 'تسجيل الفاتورة', download: 'فتح المستند',
+  void: 'إلغاء الفاتورة', voidGo: 'تأكيد إلغاء الفاتورة', cancel: 'رجوع', none: 'لم تُسجل أي فاتورة من المورد بعد.',
+  adjust: 'تمت فوترة كل الكميات، لكن قيمة أمر الشراء أكبر من فواتيره. ألغِ الفواتير وسجلها من جديد.',
+  pastDate: 'لا يمكن أن يكون تاريخ الاستحقاق قبل تاريخ الإصدار.',
+  wasIssued: n => <>سُجلت الفاتورة {n}.</>,
+  wasVoided: n => <>أُلغيت الفاتورة {n}. تبقى المدفوعات على أمر الشراء.</>,
+  supplierNumber: 'رقم فاتورة المورد', document: 'المستند (اختياري)',
+  needNumber: 'أدخل رقم فاتورة المورد.', needIssueDate: 'أدخل تاريخًا حتى اليوم.',
+};
+
 type Typed = Record<string, string> | null;
 type Terms = { days: string } | { date: string };
 interface Row { line: PanelLine; max: number; value: string }
 interface Task { kind: 'void' | 'correct'; id: string; reason: string; typed: Typed; terms: Terms | null }
 type Note = { kind: 'issued' | 'voided'; number: string };
 type Failure = { en: string; ar: string };
+const failed = (e: any): Failure => { const en = String(e?.message ?? e); return { en, ar: e?.errorAr || en }; };
 
 const DAY = 86400000;
-const time = (d: string) => { const [y, m, day] = d.split('-').map(Number); return Date.UTC(y, m - 1, day); };
+// setUTCFullYear, not Date.UTC: a year below 100 (a date still being typed) is not one of the 1900s.
+const time = (d: string) => { const [y, m, day] = d.split('-').map(Number); return new Date(0).setUTCFullYear(y, m - 1, day); };
+const isDate = (d: string) => /^\d{4}-\d{2}-\d{2}$/.test(d);
 const addDays = (d: string, n: number) => new Date(time(d) + n * DAY).toISOString().slice(0, 10);
 const round = (n: number) => Math.round(n * 1e6) / 1e6;
 const count = (n: number) => n.toLocaleString('en-US', { maximumFractionDigits: 6 });
 const Ltr = ({ children }: { children: React.ReactNode }) => <bdi dir="ltr">{children}</bdi>;
 
-// Days and due date: the one that was typed last decides the other.
-function readTerms(terms: Terms, today: string) {
+// Days and due date, counted from `from`: the one that was typed last decides the other.
+// `from` is today, or a supplier's issue date, which is '' while none is entered.
+function readTerms(terms: Terms, from: string) {
   let days: string, date: string;
   if ('days' in terms) {
     days = terms.days;
     const ok = /^\d+$/.test(days.trim()) && Number(days) <= 3650;
-    date = ok ? addDays(today, Number(days)) : '';
+    date = ok && from ? addDays(from, Number(days)) : '';
   } else {
     date = terms.date;
-    days = /^\d{4}-\d{2}-\d{2}$/.test(date) && date >= today ? String((time(date) - time(today)) / DAY) : '';
+    days = from && isDate(date) && date >= from ? String((time(date) - time(from)) / DAY) : '';
   }
-  const past = date !== '' && date < today;
-  const badDays = !past && !(/^\d+$/.test(days.trim()) && Number(days) <= 3650);
+  const past = date !== '' && date < from;
+  const waiting = !from && 'date' in terms;
+  const badDays = !past && !waiting && !(/^\d+$/.test(days.trim()) && Number(days) <= 3650);
   return { days, date, past, badDays, ok: !past && !badDays && date !== '' };
 }
 
@@ -103,14 +132,17 @@ function readRows(rows: Row[]) {
 
 const BUTTON = 'min-h-11 min-w-11 rounded-lg border border-slate-300 bg-white px-4 py-2 font-medium text-slate-800 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50';
 const PRIMARY = 'min-h-11 min-w-11 rounded-lg bg-blue-700 px-4 py-2 font-semibold text-white hover:bg-blue-800 disabled:cursor-not-allowed disabled:opacity-50';
-const FIELD = 'block min-h-11 w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2 text-start text-slate-900 aria-invalid:border-red-600 disabled:bg-slate-100 read-only:bg-slate-100';
+const BOX = 'block min-h-11 w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2 text-start text-slate-900 aria-invalid:border-red-600 disabled:bg-slate-100';
+// A file field counts as read-only in CSS, so it takes the box without that shade.
+const FIELD = `${BOX} read-only:bg-slate-100`;
 const ERROR = 'mt-1 text-sm text-red-700';
 const WRAP = 'min-w-0 [overflow-wrap:anywhere]';
 
 export const InvoicePanel: React.FC<InvoicePanelProps> = (p) => {
   const { info, today } = p;
   const ar = p.lang === 'ar';
-  const t = ar ? AR : EN;
+  const s = ar ? SUPPLIER_AR : SUPPLIER_EN;
+  const t: typeof EN = p.supplier ? { ...(ar ? AR : EN), ...s } : ar ? AR : EN;
   const uid = useId();
   const dialog = useRef<HTMLDivElement>(null);
   const opener = useRef<HTMLElement | null>(null);
@@ -125,6 +157,12 @@ export const InvoicePanel: React.FC<InvoicePanelProps> = (p) => {
   const [typed, setTyped] = useState<Typed>(null);
   const [terms, setTerms] = useState<Terms | null>(null);
   const [task, setTask] = useState<Task | null>(null);
+  // Only with `supplier`: its number, its issue date (null: today) and its uploaded document.
+  const [number, setNumber] = useState('');
+  const [numberLeft, setNumberLeft] = useState(false);
+  const [issued, setIssued] = useState<string | null>(null);
+  const [doc, setDoc] = useState<{ name: string; path: string } | null>(null);
+  const fileField = useRef<HTMLInputElement>(null);
 
   const found = task ? info.invoices.find(i => i.id === task.id) : undefined;
   const active = task && found && (task.kind === 'void' ? p.canVoid : p.canCorrect) ? task : null;
@@ -165,13 +203,32 @@ export const InvoicePanel: React.FC<InvoicePanelProps> = (p) => {
     setBusy(true); setNote(null); setFailure(null);
     try {
       done(await call());
-    } catch (e: any) {
-      const en = String(e?.message ?? e);
-      setFailure({ en, ar: e?.errorAr || en });
+    } catch (e) {
+      setFailure(failed(e));
     } finally {
       sending.current = false;
       setBusy(false);
       latest.current.onReload();
+    }
+  };
+
+  // A chosen document is sent at once; meanwhile everything is off, as while sending.
+  const upload = async (field: HTMLInputElement) => {
+    if (sending.current || !p.supplier) return;
+    const file = field.files?.[0];
+    setDoc(null);
+    if (!file) return;
+    sending.current = true;
+    setBusy(true); setNote(null); setFailure(null);
+    try {
+      const path = await p.supplier.upload(file);
+      setDoc({ name: file.name, path });
+    } catch (e) {
+      field.value = '';
+      setFailure(failed(e));
+    } finally {
+      sending.current = false;
+      setBusy(false);
     }
   };
 
@@ -186,9 +243,11 @@ export const InvoicePanel: React.FC<InvoicePanelProps> = (p) => {
   const editor = (o: {
     prefix: string; rows: Row[] | null; readOnly: boolean; replacedId?: string; terms: Terms;
     setValue: (lineId: string, value: string) => void; fill: (() => void) | null; clear: () => void; setTerms: (t: Terms) => void;
+    from?: string; extra?: React.ReactNode;
   }) => {
+    const from = o.from ?? today;
     const read = o.rows ? readRows(o.rows) : null;
-    const term = readTerms(o.terms, today);
+    const term = readTerms(o.terms, from);
     const some = !read || read.lines.length > 0;
     const ready = !!read && read.valid && some && term.ok;
     const quote = ready ? p.quote(read!.lines, o.replacedId) : null;
@@ -231,6 +290,7 @@ export const InvoicePanel: React.FC<InvoicePanelProps> = (p) => {
           {info.withholding && figure(`${o.prefix}pay`, t.pay, quote.toPay, true)}
         </dl>}
       </>}
+      {o.extra}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <div className="min-w-0">
           <label htmlFor={id('days')} className="block text-sm text-slate-600">{t.days}</label>
@@ -241,7 +301,7 @@ export const InvoicePanel: React.FC<InvoicePanelProps> = (p) => {
         </div>
         <div className="min-w-0">
           <label htmlFor={id('date')} className="block text-sm text-slate-600">{t.dueDate}</label>
-          <input id={id('date')} data-testid={`${o.prefix}date`} type="date" dir="ltr" min={today} className={FIELD} value={term.date} disabled={busy}
+          <input id={id('date')} data-testid={`${o.prefix}date`} type="date" dir="ltr" min={from || undefined} className={FIELD} value={term.date} disabled={busy}
             aria-invalid={term.past ? true : undefined} aria-describedby={term.past ? id('date-error') : undefined}
             onChange={e => o.setTerms({ date: e.target.value })} />
           {term.past && <p id={id('date-error')} data-testid={`${o.prefix}date-error`} className={ERROR}>{t.pastDate}</p>}
@@ -259,31 +319,64 @@ export const InvoicePanel: React.FC<InvoicePanelProps> = (p) => {
       return { line, max, value: max <= 0 ? '0' : kept ?? String(max) };
     });
     const all = () => store(rows, r => r.value);
+    const supplier = p.supplier;
+    const issueDate = issued ?? today;
+    const badIssueDate = !isDate(issueDate) || issueDate > today;
+    const supplierNumber = number.trim();
+    const noNumber = numberLeft && !supplierNumber;
+    const numberId = `${uid}number`, issueId = `${uid}issue-date`, fileId = `${uid}file`;
+    const extra = supplier && <>
+      <div className="min-w-0">
+        <label htmlFor={numberId} className="block text-sm text-slate-600">{s.supplierNumber}</label>
+        <input id={numberId} data-testid="ip-number" type="text" dir="ltr" maxLength={60} className={FIELD} value={number} disabled={busy}
+          aria-invalid={noNumber ? true : undefined} aria-describedby={noNumber ? `${numberId}-error` : undefined}
+          onChange={e => setNumber(e.target.value.slice(0, 60))} onBlur={e => { if (!e.target.value.trim()) setNumberLeft(true); }} />
+        {/* its room is always there: the message comes when the field is left, and the fields below must not move under the click */}
+        <div className="flow-root min-h-6">{noNumber && <p id={`${numberId}-error`} data-testid="ip-number-error" className={ERROR}>{s.needNumber}</p>}</div>
+      </div>
+      <div className="min-w-0">
+        <label htmlFor={issueId} className="block text-sm text-slate-600">{t.issueDate}</label>
+        <input id={issueId} data-testid="ip-issue-date" type="date" dir="ltr" max={today} className={FIELD} value={issueDate} disabled={busy}
+          aria-invalid={badIssueDate ? true : undefined} aria-describedby={badIssueDate ? `${issueId}-error` : undefined}
+          onChange={e => setIssued(e.target.value)} />
+        {badIssueDate && <p id={`${issueId}-error`} data-testid="ip-issue-date-error" className={ERROR}>{s.needIssueDate}</p>}
+      </div>
+      <div className="min-w-0">
+        <label htmlFor={fileId} className="block text-sm text-slate-600">{s.document}</label>
+        <input id={fileId} ref={fileField} data-testid="ip-file" type="file" className={BOX} disabled={busy} onChange={e => upload(e.target)} />
+        {doc && <p data-testid="ip-file-name" className={`${WRAP} mt-1 text-sm text-slate-700`}><bdi>{doc.name}</bdi></p>}
+      </div>
+    </>;
     const form = editor({
-      prefix: 'ip-', rows, readOnly: p.single, terms: terms ?? { days: '30' }, setTerms,
+      prefix: 'ip-', rows, readOnly: p.single, terms: terms ?? { days: String(supplier ? supplier.termDays : 30) }, setTerms,
+      from: supplier ? (isDate(issueDate) ? issueDate : '') : today, extra,
       setValue: (lineId, value) => setTyped({ ...all(), [lineId]: value }),
       fill: p.single ? null : () => setTyped(null),
       clear: () => setTyped(store(rows, () => '')),
     });
+    const ok = form.ok && (!supplier || (!!supplierNumber && !badIssueDate));
     const issue = (e: React.FormEvent) => {
       e.preventDefault();
-      if (!form.ok || sending.current) return;
-      const key = JSON.stringify([form.lines, form.dueDate]);
+      if (!ok || sending.current) return;
+      const more = supplier ? { number: supplierNumber, issueDate, ...(doc ? { file: doc.path } : {}) } : null;
+      const key = JSON.stringify(more ? [form.lines, form.dueDate, more] : [form.lines, form.dueDate]);
       let requestId = requestIds.current.get(key);
       if (requestId === undefined) requestIds.current.set(key, requestId = p.newId());
-      const ask: IssueAsk = { lines: form.lines, amount: form.amount, netDays: form.netDays, dueDate: form.dueDate, seen: info.seen, requestId };
+      const ask: IssueAsk = { lines: form.lines, amount: form.amount, netDays: form.netDays, dueDate: form.dueDate, seen: info.seen, requestId, ...more };
       send(() => p.onIssue(ask), answer => {
         requestIds.current.clear();
         setTyped(null); setTerms(null);
+        setNumber(''); setNumberLeft(false); setIssued(null); setDoc(null);
+        if (fileField.current) fileField.current.value = '';
         setNote({ kind: 'issued', number: answer.number });
       });
     };
     return (
-      <form data-testid="ip-new" noValidate onSubmit={issue} className="space-y-3">
+      <form data-testid="ip-new" noValidate hidden={!!active} onSubmit={issue} className="space-y-3">
         <h3 className="text-lg font-semibold">{t.newInvoice}</h3>
         {p.single && <p data-testid="ip-single" className="text-slate-700">{t.single}</p>}
         {form.node}
-        <button type="submit" data-testid="ip-issue" className={`${PRIMARY} w-full`} disabled={busy || !form.ok}>{t.issue}</button>
+        <button type="submit" data-testid="ip-issue" className={`${PRIMARY} w-full`} disabled={busy || !ok}>{t.issue}</button>
       </form>
     );
   };
@@ -348,7 +441,8 @@ export const InvoicePanel: React.FC<InvoicePanelProps> = (p) => {
   const openQty = info.lines.some(l => l.open > 0);
   const adjust = !openQty && info.open > 0;
   const full = !adjust && (!openQty || (info.invoices.length > 0 && info.open <= 0));
-  const showNew = p.canIssue && openQty && info.open > 0 && !(p.single && info.invoices.length > 0) && !active;
+  // With `supplier` the form stays, hidden, behind a small form: a file field that was taken away comes back empty.
+  const showNew = p.canIssue && openQty && info.open > 0 && !(p.single && info.invoices.length > 0) && (!active || !!p.supplier);
 
   return (
     <div className="fixed inset-0 z-[110] flex items-center justify-center bg-slate-900/50 p-2 sm:p-4">
@@ -409,7 +503,7 @@ export const InvoicePanel: React.FC<InvoicePanelProps> = (p) => {
                       {info.withholding && figure(`ip-of-${i.id}-pay`, t.pay, i.amount - i.wht, true)}
                     </dl>
                     <div className="mt-2 flex flex-wrap gap-2">
-                      <button type="button" data-testid={`ip-print-${i.id}`} className={BUTTON} disabled={busy} onClick={() => p.onPrint(i.id)}>{t.download}</button>
+                      {(!p.supplier || i.file) && <button type="button" data-testid={`ip-print-${i.id}`} className={BUTTON} disabled={busy} onClick={() => p.onPrint(i.id)}>{t.download}</button>}
                       {p.canVoid && <button type="button" data-testid={`ip-void-${i.id}`} className={BUTTON} disabled={busy} onClick={e => openTask('void', i.id, e.currentTarget)}>{t.void}</button>}
                       {p.canCorrect && <button type="button" data-testid={`ip-correct-${i.id}`} className={BUTTON} disabled={busy} onClick={e => openTask('correct', i.id, e.currentTarget)}>{t.correct}</button>}
                     </div>

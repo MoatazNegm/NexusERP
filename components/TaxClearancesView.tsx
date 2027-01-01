@@ -5,6 +5,7 @@ import { compTaxPctAP } from '../shared/arap'; // Tax Clearances NaN fix: the sa
 import { soldOf, orderVatOwedLE } from '../shared/orderMoney'; // t224
 import { invoicesOf } from '../shared/orderInvoices';
 import { taxDay } from '../shared/taxYear';
+import { inputVatOf } from '../shared/inputVat'; // t260
 import { countsAsReportCost } from '../shared/reportCost'; // ERP-LEDGER-VAT-UNBOUGHT (v1.0001332): input VAT only from bought parts
 import { CustomerOrder, Customer, Supplier, LedgerEntry, OrderStatus } from '../types';
 import { dataService } from '../services/dataService';
@@ -188,7 +189,7 @@ export const TaxClearancesView: React.FC<TaxClearancesViewProps> = ({
           // input VAT, the same test as Finance > Ledger and the server Net VAT (shared/reportCost.js); STOCK and bought parts count.
           if (!countsAsReportCost(c)) return;
           const cTaxRate = compTaxPctAP(c, 0);
-          inputTax += cNet * (cTaxRate / 100);
+          inputTax += inputVatOf(cNet, cTaxRate);
         });
       });
 

@@ -127,6 +127,8 @@ import { contractClaim } from './shared/invoiceMoney.js'; // t224
 import { invoiceState, invoicesOf, isServiceOnly, issueInvoice, voidInvoice, correctInvoice, valueRefusal, keepOldInvoice, dueOf } from './shared/orderInvoices.js'; // t224: several invoices per PO
 import { oldLineId, giveOldLineIds, withOldLineIds } from './shared/oldLineIds.js'; // t224: older lines stored without an id
 import { orderSchedule, customerSchedule } from './shared/paymentSchedule.js'; // t224: what is due when
+import { registerSupplierInvoiceRoutes } from './shared/supplierInvoiceRoutes.js'; // t260: supplier invoices per supplier PO
+import { inputVatOf } from './shared/inputVat.js'; // t260: the one place that books input VAT
 import { statusForChecks, orderHoldNote, keepStatusBeforeHold } from './shared/orderHoldRules.js'; // t99b: a hold does not open what the status before it keeps shut
 import { saveRefusal, createRefusal, actionRefusal, sheetMayMove, keepOwnFields, reviewEnded, leftReviewBeforeBlock, canonStage, checkOpen, records, waitingOutsourcedParts } from './shared/orderStatusRules.js';
 import { stageOnSave, stageBeforeBlock, isFinished } from './shared/stageKeep.js';
@@ -1427,7 +1429,7 @@ const TURSO_MIN_RECORDS = envInt('TURSO_MIN_RECORDS', 1);
 const TURSO_SHRINK_MAX_PCT = envInt('TURSO_SHRINK_MAX_PCT', 20);
 const TURSO_SHRINK_MIN_DROP = envInt('TURSO_SHRINK_MIN_DROP', 3);
 const TURSO_HYDRATE_RETRY_SEC = envInt('TURSO_HYDRATE_RETRY_SEC', 60);
-const GUARDED_COLLECTIONS = ['orders', 'users', 'customers', 'suppliers', 'supplierPayments'];
+const GUARDED_COLLECTIONS = ['orders', 'users', 'customers', 'suppliers', 'supplierPayments', 'supplierInvoices'];
 const COUNTED_COLLECTIONS = [...GUARDED_COLLECTIONS, 'inventory', 'contracts', 'ledger'];
 const SERVER_APP_VERSION = (() => {
     try {
@@ -2126,6 +2128,7 @@ const writeDb = (data, customPath = null, opts = {}) => {
   if (data && Array.isArray(data.inventory)) data.inventory.forEach(r => syncLots(r)); // supplier lots follow the stock figures
   const targetPath = customPath || DB_PATH;
   if (cnpTx && cnpTx.path === targetPath) { cnpTx.db = data; return true; } // R47: kept in the open CnP transaction
+  if (!opts.force) keepSupplierInvoices(data, targetPath); // t260: throws the refusal
   if (!dbReadGuard.mayWrite(targetPath, opts.force || opts.replace)) {
     console.error(`[DB] Write refused on ${targetPath}: its last read failed.`);
     return false;
@@ -2180,7 +2183,18 @@ const writeDb = (data, customPath = null, opts = {}) => {
   }
 };
 
-const getDb = (req) => readDb(getDbPath(req));
+const askedBy = new WeakMap(); // t260: the request a copy of the data was read for
+const getDb = (req) => { const db = readDb(getDbPath(req)); if (db && typeof db === 'object') askedBy.set(db, req); return db; };
+// t260: no request takes parts off a supplier PO, or prices them anew, that a recorded supplier invoice holds. One place for every route that changes an
+// order: it runs before anything is written. The refusal answers the request, also on a route that turns every error into a 500. Background jobs are not stopped.
+const keepSupplierInvoices = (data, targetPath) => {
+  const req = data && askedBy.get(data);
+  const refused = req ? supplierInvoices.changeRefusal(data, () => readDb(targetPath)) : null;
+  if (!refused) return;
+  const res = req.res, body = { error: refused.error, errorAr: refused.errorAr };
+  if (res && !res.headersSent) { const json = res.json.bind(res); res.json = () => { res.status(refused.status); return json(body); }; }
+  throw Object.assign(new Error(refused.error), { errorAr: refused.errorAr, httpStatus: refused.status, supplierInvoice: true });
+};
 // R47 A1/A2: runs fn (synchronous) inside one in-memory copy of the request's database; fn returns { ok, ... }. ok -> one real
 // write of the copy (all parts); not ok, an error or a refused write -> nothing is written.
 const cnpTransaction = (req, fn) => {
@@ -7461,6 +7475,7 @@ app.use(async (req, res, next) => {
             if (!stubDb.notifications) stubDb.notifications = [];
             if (!stubDb.contracts) stubDb.contracts = [];
             if (!stubDb.supplierPayments) stubDb.supplierPayments = [];
+            if (!stubDb.supplierInvoices) stubDb.supplierInvoices = [];
             if (!stubDb.suppliers) stubDb.suppliers = [];
             if (!stubDb.procurement) stubDb.procurement = [];
             stubDb.userGroups = stubDb.userGroups || [
@@ -10924,6 +10939,10 @@ app.get('/api/v1/finance/payment-schedule', (req, res) => {
     res.json(customerSchedule(scheduleInputs(getDb(req), tzMin, r => String(r.customerName || '').trim() === name), today));
 });
 
+// t260: the same for what suppliers invoice to us (shared/supplierInvoiceRoutes.js)
+const supplierInvoices = registerSupplierInvoiceRoutes(app, { getDb, writeDb, getDbPath, clock: invoiceClock, noRoleRefusal: (req, r) => noRoleRefusal(req, r), finRolesOf: (req) => finRolesOf(req), newId: () => crypto.randomUUID(),
+    poComponentEntries: (...a) => poComponentEntries(...a), allocateToEntries: (...a) => allocateToEntries(...a), recordMove: (...a) => spRecordMove(...a) });
+
 app.get('/api/v1/orders/:id/wallet', (req, res) => {
     const db = getDb(req);
     const orders = db.orders || [];
@@ -13021,7 +13040,7 @@ const finVatBase = (db) => {
             // ERP-LEDGER-VAT-UNBOUGHT (v1.0001332, user ruling 6): a part that is not bought (NEW / PENDING_OFFER / RFP_SENT / AWARDED supplier
             // part, no issued supplier PO) or CANCELLED gives no input VAT, the same test as Profitability, the AP figures and the Finance
             // order cards (shared/reportCost.js countsAsReportCost); STOCK and bought parts count as before. Up to v1.0001330 every part did.
-            if (salesLines) partListOf(it).forEach(c => { if (!c || !countsAsReportCost(c)) return; oIn +=(figAP(c.quantity) * figAP(c.unitCost)) * (compTaxPctAP(c, 0) / 100); });
+            if (salesLines) partListOf(it).forEach(c => { if (!c || !countsAsReportCost(c)) return; oIn += inputVatOf(figAP(c.quantity) * figAP(c.unitCost), compTaxPctAP(c, 0)); });
         });
         // R34 round 4 (validator 3, D3): the output VAT of a foreign-currency order is converted at the order rate (prices are in the
         // order currency); procurement costs and their input VAT are already in L.E. (ruling R22 C23), they are not converted.
@@ -14794,7 +14813,7 @@ app.post('/api/v1/wipe', async (req, res) => {
   // v1.0001240 (F3): the live wipe empties orders, customers, inventory, notifications, contracts and supplier payments; admin only.
   if (!isAdminUser(req)) return res.status(403).json({ error: 'Admin privileges are required to wipe the live data.' });
   const db = getDb(req);
-  db.orders = []; db.customers = []; db.inventory = []; db.notifications = []; db.contracts = []; db.supplierPayments = [];
+  db.orders = []; db.customers = []; db.inventory = []; db.notifications = []; db.contracts = []; db.supplierPayments = []; db.supplierInvoices = [];
   // Explicit wipe: forced past the shrink guard (the previous Turso copy is kept for ever as kept.live.<timestamp>.<id>, t226).
   if (writeDb(db, getDbPath(req), { force: true })) {
     const push = await awaitPush(DB_PATH);
@@ -14810,7 +14829,7 @@ app.post('/api/v1/sandbox/reset', async (req, res) => {
   const currentDb = getDb(req);
   const resetDb = {
     settings: currentDb.settings || [], modules: currentDb.modules || [], userGroups: currentDb.userGroups || [], users: currentDb.users || [],
-    orders: [], customers: [], inventory: [], notifications: [], contracts: [], supplierPayments: [],
+    orders: [], customers: [], inventory: [], notifications: [], contracts: [], supplierPayments: [], supplierInvoices: [],
     ...(Array.isArray(currentDb.cnpAccounts) ? { cnpAccounts: currentDb.cnpAccounts } : {}) // R47: CnP accounts are configuration
   };
   writeDb(resetDb, getDbPath(req));
@@ -20330,7 +20349,7 @@ app.post('/api/v1/login', (req, res) => {
         openaiConfig: storedOpenAiCopy(liveAi.openaiConfig),
         dbSchemaVersion: CURRENT_SCHEMA_VERSION
       }];
-      stubDb.modules = []; stubDb.orders = []; stubDb.customers = []; stubDb.inventory = []; stubDb.notifications = []; stubDb.contracts = []; stubDb.supplierPayments = [];
+      stubDb.modules = []; stubDb.orders = []; stubDb.customers = []; stubDb.inventory = []; stubDb.notifications = []; stubDb.contracts = []; stubDb.supplierPayments = []; stubDb.supplierInvoices = [];
       stubDb.userGroups = [
         { id: 'ug_sales', name: 'Sales Department', roles: ['sales'], permissions: { canViewFinancials: false, canApproveTechReview: false, canReleaseHub: false, canManageUsers: false } },
         { id: 'ug_proc', name: 'Procurement Team', roles: ['procurement'], permissions: { canViewFinancials: true, canApproveTechReview: false, canReleaseHub: false, canManageUsers: false } },
@@ -21569,7 +21588,7 @@ app.post('/api/v1/supplierPayments', (req, res) => {
         const db = getDb(req);
         const user = req.headers['x-user'] || 'System';
         if (req.body === undefined && takeNoBody(req)) return res.status(400).json(NO_BODY);
-        const { supplierId, memo, date, receiptFile, orderId, poNumber } = req.body;
+        const { supplierId, memo, date, receiptFile, orderId, poNumber: askedPo } = req.body;
         // v1.0001341 (ERP-PAY-ABC, stored data): the amount is read once (moneyAmountIn): "abc" passed the old test and stored amount null
         const amount = moneyAmountIn(req.body.amount);
         if (!supplierId || !Number.isFinite(amount) || !(amount > 0)) {
@@ -21579,9 +21598,13 @@ app.post('/api/v1/supplierPayments', (req, res) => {
         const supplier = (db.suppliers || []).find(s => s.id === supplierId);
         if (!supplier) return res.status(404).json({ error: "Supplier not found" });
         const maSp = maPick(db, req.body && req.body.moneyAccount); if (maSp && maSp.error) return res.status(400).json(maSp.body); // R36 B3
+        // t260: the recorded supplier invoices this payment covers, when the user chose some
+        const plan = supplierInvoices.plan(db, supplierId, amount, req.body);
+        if (plan && !plan.ok) return res.status(plan.status).json({ error: plan.error, errorAr: plan.errorAr });
+        const poNumber = askedPo || (plan && !orderId ? plan.poNumber : undefined); // invoices of one PO name that PO
         // Allocation = the PO / order the finance user named when paying; nothing named = unallocated advance (supplier general wallet)
         let allocations = [], unallocatedAdvance = Number(amount);
-        if (orderId || poNumber) {
+        if (!plan && (orderId || poNumber)) {
             const r = allocateToEntries(db, supplierId, poComponentEntries(db, supplierId, { orderId, poNumber }), Number(amount));
             allocations = r.allocations; unallocatedAdvance = r.rest;
         }
@@ -21608,6 +21631,14 @@ app.post('/api/v1/supplierPayments', (req, res) => {
         if (!db.supplierPayments) db.supplierPayments = [];
         if (maSp) paymentRecord.moneyAccount = maSp.id; // R36 B3: paid from this cash box / bank
         db.supplierPayments.push(paymentRecord);
+        if (plan) { // t260: the invoices first, then the PO / order as named, then as the excess of any payment that named one
+            supplierInvoices.cover(db, paymentRecord, plan, user);
+            if ((orderId || poNumber) && paymentRecord.unallocatedAdvance > 0.004) {
+                const r = allocateToEntries(db, supplierId, poComponentEntries(db, supplierId, { orderId, poNumber }), paymentRecord.unallocatedAdvance);
+                paymentRecord.allocations = paymentRecord.allocations.concat(r.allocations); paymentRecord.unallocatedAdvance = r.rest > 0.004 ? r.rest : 0;
+            }
+            paymentRecord.autoCover = paymentRecord.unallocatedAdvance > 0 ? true : undefined;
+        }
         if (paymentRecord.autoCover) autoCoverFromExcess(db, supplierId, undefined);
 
         // Reflect into db.ledger for financial general ledger & cash flow tracking
@@ -22321,7 +22352,7 @@ setInterval(() => {
 }, 60000).unref();
 
 // t206: a save that needs SETTINGS_KEY answers 503 on every route that has no error answer of its own.
-app.use((err, req, res, next) => { if (!settingsKeyReply(res, err)) next(err); });
+app.use((err, req, res, next) => { if (err && err.supplierInvoice && !res.headersSent) return res.status(err.httpStatus).json({}); if (!settingsKeyReply(res, err)) next(err); }); // t260: the refusal text is set in keepSupplierInvoices
 
 (async () => {
     // 1. Hydrate the live database from Turso Cloud (strict mode, TURSO_ENABLED env or the Settings switch).

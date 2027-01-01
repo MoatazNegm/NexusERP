@@ -3643,6 +3643,21 @@ User request 2026-12-17: the inventory / stock keeper enters the parts he alread
 - **Known:** a customer form opened before the restore and saved after it still overwrites that one customer (only orders carry a revision). A route that reads the data, waits for something else and then saves can still overwrite what was loaded meanwhile, as before.
 - **Tests:** `test/copySync*.test.js`, sheet FB12820 (`scripts/fb12820/`).
 
+## Supplier invoices per supplier PO, payments on them, payment schedule (task t260; APP_VERSION left to the release)
+
+- **What**: finance records the invoices a supplier sends for a supplier PO, several per PO, each for some units, with the supplier's number, issue date, due date and a document. A payment can name the invoices it covers. The schedule shows what is due when, per PO and per supplier.
+- **A supplier PO** (`shared/supplierPos.js`) = all bought parts with the same supplier and PO number, over all lines and orders, stock purchases too. Same parts, quantities, taxes and paid money as the payables (`shared/arap.js`), value with tax, no withholding.
+- **Stored**: `db.supplierInvoices[]`; `supplierPayment.invoiceLinks[]` (`{ invoiceId, poNumber, amount, at, user, freedAt?, freedBy? }`). Nothing is deleted: a cancelled invoice keeps `cancelled { at, user, reason }`, its links get `freedAt`, the payment stays on the PO. Older data has neither field and nothing is written on opening.
+- **Rules**: `shared/supplierInvoices.js` uses the order invoices (`shared/orderInvoices.js`) for quantities, taxes, rounding and dates. `shared/supplierCover.js` + `own` in `shared/paymentSchedule.js`: money tied to an invoice stays with it, the rest covers the earliest due date first.
+- **Routes**: `shared/supplierInvoiceRoutes.js`; `POST /supplierPayments` takes `invoices: [{ id, amount? }]`; what the invoices do not take goes on the named PO and then waits with the supplier, as the excess of any payment.
+- **Changed POs**: `keepSupplierInvoices` in `writeDb` refuses, for every route, a save that takes invoiced units off a PO or prices them anew (finance cancels the supplier invoice first). Background jobs, restore and wipe are not stopped.
+- **No figure moves**: recording or cancelling changes no payable, wallet, cost, profit or VAT. Input VAT is booked with the PO (user, 2027-01-01) in one function, `shared/inputVat.js`, which the VAT position, the Finance ledger, the order cards and the tax page read.
+- **A line of a PO is known by the id of its part**, not by its name: a receipt or a rename is no change of the PO; fewer units or another price are. Parts without an id are told apart by name, price and tax.
+- **Money that left the PO**: when a payment is tied to another invoice, its older ties on that PO that hold less than they say are first cut to what they hold (`amount`, with `was`, `cutAt`, `cutBy`; `freedAt` when nothing is left), so the money stays with the invoice it was chosen for last (`shortTies`).
+- **Screens** (`components/SupplierInvoices.tsx`, windows `InvoicePanel`, `PaymentInvoices`, `PaymentScheduleDialog`): Finance > supplier POs (Supplier invoices, Payment schedule, invoices inside the payment), the order window, Procurement, Account Status (schedule of the supplier). The payment window lies over the side bar.
+- **Known:** the payables round per part, an invoice per PO: with prices of more than two decimals the two can differ by some cents, also for a payment without an invoice.
+- **Tests:** `test/supplierInvoices|supplierCover|supplierPosNames|supplierTieGap|supplierInvoiceNoParts.test.js`, sheet FB14320 (`scripts/fb14320/run.sh`, `ui.sh`; server part `scripts/t260/live.mjs <tree> <port>`).
+
 ## Follow-ups of several invoices per PO (task t224; APP_VERSION left to the release)
 - A line added with POST /api/v1/orders/:id/items keeps its tax percent (none sent: 14; not 0 to 100: refused). POST /api/v1/orders drops all invoice fields of the request (shared/newOrderInput.js).
 - VAT owed is the sum of the invoices (L.E. figures of each invoice); once the goods have left also the VAT of what is not invoiced. Orders from before, without an invoice list, count as before (orderVatOwedLE in shared/orderMoney.js, shared/invoiceMoney.js).
