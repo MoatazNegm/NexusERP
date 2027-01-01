@@ -15,6 +15,7 @@ import { poReleasedQty } from '../shared/allocHeld';
 import { STATUS_CONFIG, getDynamicOrderStatusStyle } from '../constants';
 import { dataService } from '../services/dataService';
 import { exportReportExcel, ReportMeta, ReportTable, fileStamp, Cell } from '../utils/reportExport';
+const sentenceCase = (code: string) => { const w = String(code || '').replace(/_/g, ' ').toLowerCase(); return w.charAt(0).toUpperCase() + w.slice(1); };
 
 interface ProfitabilityReportProps {
   orders: CustomerOrder[];
@@ -340,26 +341,26 @@ export const ProfitabilityReport: React.FC<ProfitabilityReportProps> = ({ orders
       {/* Top Nav & Print */}
       <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-6 no-print">
         <div className="flex flex-wrap max-w-full bg-white p-1 rounded-2xl border border-slate-200 shadow-sm">{/* R34 round 5: tabs wrap on phones (no page h-scroll) */}
-          <button onClick={() => setActiveTab('audit')} className={`px-6 py-2.5 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${activeTab === 'audit' ? 'bg-slate-900 text-white shadow-lg' : 'text-slate-400 hover:text-slate-600'}`}>
+          <button onClick={() => setActiveTab('audit')} className={`px-6 py-2.5 rounded-xl text-[12px] font-bold transition-all ${activeTab === 'audit' ? 'bg-slate-900 text-white shadow-lg' : 'text-slate-400 hover:text-slate-600'}`}>
             <i className="fa-solid fa-list-check mr-2"></i> Financial Audit
           </button>
-          <button onClick={() => setActiveTab('analysis')} className={`px-6 py-2.5 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${activeTab === 'analysis' ? 'bg-blue-600 text-white shadow-lg' : 'text-slate-400 hover:text-slate-600'}`}>
+          <button onClick={() => setActiveTab('analysis')} className={`px-6 py-2.5 rounded-xl text-[12px] font-bold transition-all ${activeTab === 'analysis' ? 'bg-blue-600 text-white shadow-lg' : 'text-slate-400 hover:text-slate-600'}`}>
             <i className="fa-solid fa-chart-pie mr-2"></i> Customer Performance
           </button>
-          <button onClick={() => setActiveTab('supplier')} className={`px-6 py-2.5 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${activeTab === 'supplier' ? 'bg-amber-500 text-white shadow-lg' : 'text-slate-400 hover:text-slate-600'}`}>
+          <button onClick={() => setActiveTab('supplier')} className={`px-6 py-2.5 rounded-xl text-[12px] font-bold transition-all ${activeTab === 'supplier' ? 'bg-amber-500 text-white shadow-lg' : 'text-slate-400 hover:text-slate-600'}`}>
             <i className="fa-solid fa-truck-field mr-2"></i> Supplier Performance
           </button>
         </div>
         <div className="flex flex-wrap items-center gap-3">
         <button
           onClick={excelReport} data-testid="prof-excel" disabled={activeTab === 'supplier' && (!supplierLedger || spLoading)}
-          className="px-6 py-3 bg-emerald-600 text-white rounded-2xl text-[10px] font-black uppercase tracking-widest hover:bg-emerald-700 transition-all shadow-sm flex items-center gap-2 disabled:opacity-40"
+          className="px-6 py-3 bg-emerald-600 text-white rounded-2xl text-[12px] font-bold hover:bg-emerald-700 transition-all shadow-sm flex items-center gap-2 disabled:opacity-40"
         >
           <i className="fa-solid fa-file-excel"></i> Excel
         </button>
         <button
           onClick={() => togglePrint(!isPrintPreview)}
-          className="px-6 py-3 bg-white border border-slate-200 text-slate-900 rounded-2xl text-[10px] font-black uppercase tracking-widest hover:bg-slate-50 transition-all shadow-sm flex items-center gap-2"
+          className="px-6 py-3 bg-white border border-slate-200 text-slate-900 rounded-2xl text-[12px] font-bold hover:bg-slate-50 transition-all shadow-sm flex items-center gap-2"
         >
           <i className="fa-solid fa-file-pdf"></i> {isPrintPreview ? 'Exit Preview' : 'Export Report'}
         </button>
@@ -371,7 +372,7 @@ export const ProfitabilityReport: React.FC<ProfitabilityReportProps> = ({ orders
           <div className="no-print space-y-4 font-bold">
             <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
               <div className="bg-white p-6 rounded-3xl border border-slate-200 shadow-sm">
-                <div className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1">Portfolio Gross Value ({DEFAULT_CURRENCY})</div>
+                <div className="text-[12px] font-bold text-slate-400 mb-1">Portfolio Gross Value ({DEFAULT_CURRENCY})</div>
                 <div className="text-2xl font-black text-slate-800" data-testid="prof-portfolio-le">{(auditActiveTotals.revenueLE + auditFulfilledTotals.revenueLE).toLocaleString()} <span className="text-xs font-bold opacity-30">{DEFAULT_CURRENCY}</span></div>
                 {Object.entries(auditActiveTotals.revenueByCurrency || {})
                   .concat(Object.entries(auditFulfilledTotals.revenueByCurrency || {}))
@@ -384,26 +385,26 @@ export const ProfitabilityReport: React.FC<ProfitabilityReportProps> = ({ orders
                   )
                     .filter(([cur]) => cur !== DEFAULT_CURRENCY)
                     .map(([cur, val]) => (
-                      <div key={cur} className="flex justify-between text-[10px] font-bold text-slate-500 mt-1 border-t border-slate-100 pt-1">
-                        <span className="uppercase">{cur}</span>
+                      <div key={cur} className="flex justify-between text-[11px] font-bold text-slate-500 mt-1 border-t border-slate-100 pt-1">
+                        <span className="">{cur}</span>
                         <span>{val.toLocaleString()} {cur}</span>
                       </div>
                     ))}
               </div>
               <div className="bg-white p-6 rounded-3xl border border-slate-200 shadow-sm">
-                <div className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1">Total Margin ({DEFAULT_CURRENCY})</div>
+                <div className="text-[12px] font-bold text-slate-400 mb-1">Total Margin ({DEFAULT_CURRENCY})</div>
                 <div className="text-2xl font-black text-emerald-600" data-testid="prof-margin-le">{(auditActiveTotals.margin + auditFulfilledTotals.margin).toLocaleString(undefined, { minimumFractionDigits: 2 })} <span className="text-xs font-bold opacity-30 text-slate-400">{DEFAULT_CURRENCY}</span></div>
               </div>
               <div className="bg-white p-6 rounded-3xl border border-slate-200 shadow-sm">
-                <div className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1">Global Audit Yield ({DEFAULT_CURRENCY} basis)</div>
+                <div className="text-[12px] font-bold text-slate-400 mb-1">Global Audit Yield ({DEFAULT_CURRENCY} basis)</div>
                 <div className="text-2xl font-black text-blue-600">{(auditActiveTotals.revenueLE + auditFulfilledTotals.revenueLE) > 0 ? (((auditActiveTotals.margin + auditFulfilledTotals.margin) / (auditActiveTotals.revenueLE + auditFulfilledTotals.revenueLE)) * 100).toFixed(2) : '0.0'}%</div>
               </div>
             </div>
           </div>
 
           <div className={`${isPrintPreview ? 'block' : 'print-only'} mb-8 text-center border-b-2 border-slate-900 pb-6`}>
-            <h1 className="text-3xl font-black uppercase tracking-tighter">Nexus ERP Financial Audit</h1>
-            <p className="text-sm font-bold text-slate-600 mt-1 uppercase tracking-[0.3em]">Comprehensive Profitability Analysis</p>
+            <h1 className="text-3xl font-bold">Nexus ERP Financial Audit</h1>
+            <p className="text-sm font-bold text-slate-600 mt-1">Comprehensive Profitability Analysis</p>
           </div>
 
           <div className="space-y-12">
@@ -413,11 +414,11 @@ export const ProfitabilityReport: React.FC<ProfitabilityReportProps> = ({ orders
                   <div className={`w-8 h-8 rounded-lg bg-${sec.theme}-600 text-white flex items-center justify-center text-xs shadow-lg shadow-${sec.theme}-100`}>
                     <i className={`fa-solid ${sec.icon}`}></i>
                   </div>
-                  <h4 className="text-sm font-black text-slate-800 uppercase tracking-tight">{sec.label}</h4>
+                  <h4 className="text-sm font-bold text-slate-800">{sec.label}</h4>
                 </div>
                 <div className="bg-white rounded-3xl border border-slate-200 shadow-sm overflow-hidden print-card">
                   <table className="w-full text-left text-sm border-collapse">
-                    <thead className={`bg-${sec.theme}-50 text-[9px] font-black uppercase text-${sec.theme}-600 tracking-widest border-b`}>
+                    <thead className={`bg-${sec.theme}-50 text-[11px] font-bold text-${sec.theme}-600 border-b`}>
                       <tr>
                         <th className="px-4 py-4">PO Identifier</th>
                         <th className="px-4 py-4">Customer</th>
@@ -435,22 +436,22 @@ export const ProfitabilityReport: React.FC<ProfitabilityReportProps> = ({ orders
                           <td className="px-4 py-4 font-mono font-black text-blue-600 text-xs">
                             {d.internalOrderNumber}
                             {d.hasPendingCosts && (
-                              <div className="text-[8px] font-black text-amber-600 uppercase mt-1 flex items-center gap-1">
+                              <div className="text-[11px] font-bold text-amber-600 mt-1 flex items-center gap-1">
                                 <i className="fa-solid fa-clock"></i> Pending
                               </div>
                             )}
                           </td>
                           <td className="px-4 py-4 font-bold text-slate-800 text-xs truncate max-w-[150px]">
                             {d.customerName}
-                            <div className="text-[9px] font-black text-slate-400 uppercase mt-0.5">{d.currency}{d.conversionRate !== 1 ? ` · conv ${d.conversionRate}` : ''}</div>
+                            <div className="text-[11px] font-bold text-slate-400 mt-0.5">{d.currency}{d.conversionRate !== 1 ? ` · conv ${d.conversionRate}` : ''}</div>
                           </td>
-                          <td className="px-4 py-4 text-right font-black text-slate-700 text-xs" data-testid={`prof-rev-${d.id}`}>{d.revenue.toLocaleString()} {DEFAULT_CURRENCY}{d.currency !== DEFAULT_CURRENCY && <div className="text-[9px] font-bold text-slate-400">{d.revenueOrderCurrency.toLocaleString()} {d.currency}</div>}</td>
+                          <td className="px-4 py-4 text-right font-bold text-slate-700 text-xs" data-testid={`prof-rev-${d.id}`}>{d.revenue.toLocaleString()} {DEFAULT_CURRENCY}{d.currency !== DEFAULT_CURRENCY && <div className="text-[11px] font-bold text-slate-400">{d.revenueOrderCurrency.toLocaleString()} {d.currency}</div>}</td>
                           <td className="px-4 py-4 text-right font-bold text-slate-500 text-xs" data-testid={`prof-cost-${d.id}`}>{d.cost.toLocaleString()} {DEFAULT_CURRENCY}</td>
                           <td className={`px-4 py-4 text-right font-black text-xs ${d.marginAmt < 0 ? 'text-rose-600' : 'text-emerald-700'}`} data-testid={`prof-margin-${d.id}`}>{d.marginAmt.toLocaleString()} {DEFAULT_CURRENCY}</td>
                           <td className="px-4 py-4 text-center font-bold text-slate-600 text-xs">{d.marginPctOnSales.toFixed(1)}%</td>
-                          <td className="px-4 py-4 text-center"><div data-testid={`prof-markup-${d.id}`} data-breach={d.isBelowThreshold ? 'yes' : 'no'} className={`inline-flex px-2 py-0.5 rounded text-[10px] font-black ${d.isBelowThreshold ? 'bg-rose-600 text-white' : 'bg-emerald-100 text-emerald-800'}`}>{d.markupPct.toFixed(1)}%</div></td>
+                          <td className="px-4 py-4 text-center"><div data-testid={`prof-markup-${d.id}`} data-breach={d.isBelowThreshold ? 'yes' : 'no'} className={`inline-flex px-2 py-0.5 rounded text-[11px] font-black ${d.isBelowThreshold ? 'bg-rose-600 text-white' : 'bg-emerald-100 text-emerald-800'}`}>{d.markupPct.toFixed(1)}%</div></td>
                           <td className="px-4 py-4 text-right no-print">
-                            <span className={`text-[8px] font-black uppercase px-2 py-0.5 rounded border bg-${getDynamicOrderStatusStyle(d._originalOrder, config).color}-50 text-${getDynamicOrderStatusStyle(d._originalOrder, config).color}-600 border-${getDynamicOrderStatusStyle(d._originalOrder, config).color}-100`}>
+                            <span className={`text-[11px] font-bold px-2 py-0.5 rounded border bg-${getDynamicOrderStatusStyle(d._originalOrder, config).color}-50 text-${getDynamicOrderStatusStyle(d._originalOrder, config).color}-600 border-${getDynamicOrderStatusStyle(d._originalOrder, config).color}-100`}>
                               {getDynamicOrderStatusStyle(d._originalOrder, config).label}
                             </span>
                           </td>
@@ -459,11 +460,11 @@ export const ProfitabilityReport: React.FC<ProfitabilityReportProps> = ({ orders
                     </tbody>
                     <tfoot className={`bg-slate-900 text-white border-t-2 border-slate-900`}>
                       <tr className="font-black text-xs">
-                        <td colSpan={2} className="px-4 py-6 text-right uppercase tracking-[0.2em] text-slate-400">Section Totals ({DEFAULT_CURRENCY})</td>
+                        <td colSpan={2} className="px-4 py-6 text-right text-slate-400">Section Totals ({DEFAULT_CURRENCY})</td>
                         <td className="px-4 py-6 text-right">{(sec.totals.revenueLE || 0).toLocaleString()}</td>
                         <td className="px-4 py-6 text-right">{(sec.totals.costInOrderCurrency || 0).toLocaleString()}</td>
                         <td className="px-4 py-6 text-right text-blue-400">{sec.totals.margin.toLocaleString(undefined, { minimumFractionDigits: 2 })}</td>
-                        <td colSpan={3} className="px-4 py-6 text-right text-[10px] text-slate-400 uppercase tracking-widest">
+                        <td colSpan={3} className="px-4 py-6 text-right text-[12px] text-slate-400">
                           {Object.entries(sec.totals.revenueByCurrency || {})
                             .filter(([cur]) => cur !== DEFAULT_CURRENCY)
                             .map(([cur, val]) => `${cur}: ${val.toLocaleString()}`)
@@ -484,14 +485,14 @@ export const ProfitabilityReport: React.FC<ProfitabilityReportProps> = ({ orders
           {/* Controls Bar */}
           <div className="bg-white p-6 rounded-[2rem] border border-slate-200 shadow-sm flex flex-wrap gap-4 items-center no-print">
             <div className="relative group w-full md:w-64">
-              <select className="w-full pl-10 pr-4 py-3 bg-slate-50 border-2 border-slate-50 rounded-2xl text-[10px] font-black uppercase appearance-none focus:bg-white focus:border-blue-500 transition-all outline-none text-slate-700" value={selectedCustomerId} onChange={e => setSelectedCustomerId(e.target.value)}>
+              <select className="w-full pl-10 pr-4 py-3 bg-slate-50 border-2 border-slate-50 rounded-2xl text-[12px] font-bold appearance-none focus:bg-white focus:border-blue-500 transition-all outline-none text-slate-700" value={selectedCustomerId} onChange={e => setSelectedCustomerId(e.target.value)}>
                 <option value="all">Global Portfolio</option>
                 {[...customers].sort((a, b) => a.name.localeCompare(b.name)).map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
               </select>
               <div className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400"><i className="fa-solid fa-building text-xs"></i></div>
             </div>
             <div className="relative group w-full md:w-48">
-              <select className="w-full pl-10 pr-4 py-3 bg-slate-50 border-2 border-slate-50 rounded-2xl text-[10px] font-black uppercase appearance-none focus:bg-white focus:border-blue-500 transition-all outline-none text-slate-700" value={selectedPeriod} onChange={e => setSelectedPeriod(e.target.value as Period)}>
+              <select className="w-full pl-10 pr-4 py-3 bg-slate-50 border-2 border-slate-50 rounded-2xl text-[12px] font-bold appearance-none focus:bg-white focus:border-blue-500 transition-all outline-none text-slate-700" value={selectedPeriod} onChange={e => setSelectedPeriod(e.target.value as Period)}>
                 <option value="this_year">This Year</option>
                 <option value="last_year">Last Year</option>
                 <option value="last_12_months">Rolling 12M</option>
@@ -503,39 +504,39 @@ export const ProfitabilityReport: React.FC<ProfitabilityReportProps> = ({ orders
 
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
             <div className="bg-white p-6 rounded-[2rem] border border-slate-200 shadow-sm">
-              <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1">Total Revenue (Excl Tax) — {DEFAULT_CURRENCY}</p>
-              <div className="text-2xl font-black text-slate-800" data-testid="ca-total-revenue">{(analysisTotals.revenueLE || 0).toLocaleString()} <span className="text-[10px] opacity-30">{DEFAULT_CURRENCY}</span></div>
+              <p className="text-[12px] font-bold text-slate-400 mb-1">Total Revenue (Excl Tax) — {DEFAULT_CURRENCY}</p>
+              <div className="text-2xl font-black text-slate-800" data-testid="ca-total-revenue">{(analysisTotals.revenueLE || 0).toLocaleString()} <span className="text-[11px] opacity-30">{DEFAULT_CURRENCY}</span></div>
               {Object.entries(analysisTotals.revenueByCurrency || {})
                 .filter(([cur]) => cur !== DEFAULT_CURRENCY)
                 .map(([cur, val]) => (
-                  <div key={cur} className="flex justify-between text-[10px] font-bold text-slate-500 mt-1 border-t border-slate-100 pt-1">
-                    <span className="uppercase">{cur}</span>
+                  <div key={cur} className="flex justify-between text-[11px] font-bold text-slate-500 mt-1 border-t border-slate-100 pt-1">
+                    <span className="">{cur}</span>
                     <span>{val.toLocaleString()} {cur}</span>
                   </div>
                 ))}
             </div>
             <div className="bg-white p-6 rounded-[2rem] border border-slate-200 shadow-sm">
-              <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1">Total Cost ({DEFAULT_CURRENCY})</p>
-              <div className="text-2xl font-black text-slate-800" data-testid="ca-total-cost">{(analysisTotals.costInOrderCurrency || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })} <span className="text-[10px] opacity-30">{DEFAULT_CURRENCY}</span></div>
+              <p className="text-[12px] font-bold text-slate-400 mb-1">Total Cost ({DEFAULT_CURRENCY})</p>
+              <div className="text-2xl font-black text-slate-800" data-testid="ca-total-cost">{(analysisTotals.costInOrderCurrency || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })} <span className="text-[11px] opacity-30">{DEFAULT_CURRENCY}</span></div>
             </div>
             <div className={`p-6 rounded-[2rem] shadow-2xl text-white ${analysisTotals.profit >= 0 ? 'bg-slate-900' : 'bg-rose-900'} transition-all`}>
-              <p className="text-[10px] font-black opacity-40 uppercase tracking-widest mb-1">Net Portfolio Profit ({DEFAULT_CURRENCY})</p>
-              <div className="text-2xl font-black" data-testid="ca-total-profit">{analysisTotals.profit.toLocaleString(undefined, { minimumFractionDigits: 2 })} <span className="text-[10px] opacity-30">{DEFAULT_CURRENCY}</span></div>
+              <p className="text-[12px] font-bold opacity-40 mb-1">Net Portfolio Profit ({DEFAULT_CURRENCY})</p>
+              <div className="text-2xl font-black" data-testid="ca-total-profit">{analysisTotals.profit.toLocaleString(undefined, { minimumFractionDigits: 2 })} <span className="text-[11px] opacity-30">{DEFAULT_CURRENCY}</span></div>
             </div>
             <div className="bg-indigo-600 p-6 rounded-[2rem] shadow-2xl text-white relative overflow-hidden group">
               <div className="absolute -right-4 -bottom-4 opacity-10 rotate-12 group-hover:rotate-0 transition-transform">
                 <i className="fa-solid fa-award text-8xl"></i>
               </div>
-              <p className="text-[10px] font-black text-indigo-200 uppercase tracking-widest mb-1">Company Profit Weight</p>
+              <p className="text-[12px] font-bold text-indigo-200 mb-1">Company Profit Weight</p>
               <div className="text-4xl font-black">{contributionWeight.toFixed(1)}%</div>
             </div>
             <div className="bg-emerald-600 p-6 rounded-[2rem] shadow-2xl text-white relative overflow-hidden group">
               <div className="absolute -right-4 -bottom-4 opacity-10 -rotate-12 group-hover:rotate-0 transition-transform">
                 <i className="fa-solid fa-scale-balanced text-8xl"></i>
               </div>
-              <p className="text-[10px] font-black text-emerald-200 uppercase tracking-widest mb-1">Current Relevant ROI</p>
+              <p className="text-[12px] font-bold text-emerald-200 mb-1">Current Relevant ROI</p>
               <div className="text-4xl font-black">{relevantRoiPct.toFixed(1)}%</div>
-              <p className="text-[7px] font-bold text-emerald-100/60 mt-2 uppercase leading-tight">
+              <p className="text-[11px] font-bold text-emerald-100/60 mt-2 leading-tight">
                 Formula: (Total Revenue - Total Expenses) / Total Expenses<br/>
                 *Total Expenses = Direct Costs + Weighted Overhead
               </p>
@@ -544,9 +545,9 @@ export const ProfitabilityReport: React.FC<ProfitabilityReportProps> = ({ orders
               <div className="absolute -right-4 -bottom-4 opacity-10 rotate-45 group-hover:rotate-0 transition-transform">
                 <i className="fa-solid fa-percent text-8xl"></i>
               </div>
-              <p className="text-[10px] font-black text-emerald-200 uppercase tracking-widest mb-1">Weighted P/L (%)</p>
+              <p className="text-[12px] font-bold text-emerald-200 mb-1">Weighted P/L (%)</p>
               <div className="text-4xl font-black">{weightedPlPct.toFixed(1)}%</div>
-              <p className="text-[7px] font-bold text-emerald-100/60 mt-2 uppercase leading-tight">
+              <p className="text-[11px] font-bold text-emerald-100/60 mt-2 leading-tight">
                 Formula: (Total Revenue - Total Expenses) / Total Revenue<br/>
                 *Total Expenses = Direct Costs + Weighted Overhead
               </p>
@@ -555,12 +556,12 @@ export const ProfitabilityReport: React.FC<ProfitabilityReportProps> = ({ orders
 
           <div className="bg-white rounded-[2.5rem] border border-slate-200 shadow-sm overflow-hidden pb-4 transition-all">
             <div className="p-8 border-b border-slate-100 flex justify-between items-center">
-              <h3 className="text-sm font-black text-slate-800 uppercase tracking-tight">Period Transactions Ledger</h3>
-              <div className="text-[10px] font-black text-slate-700 bg-slate-50 px-4 py-2 rounded-full border border-slate-100 uppercase tracking-tight"> {analysisOrdersFiltered.length} Records </div>
+              <h3 className="text-sm font-bold text-slate-800">Period Transactions Ledger</h3>
+              <div className="text-[12px] font-bold text-slate-700 bg-slate-50 px-4 py-2 rounded-full border border-slate-100"> {analysisOrdersFiltered.length} Records </div>
             </div>
             <div className="overflow-x-auto">
               <table className="w-full text-left text-sm whitespace-nowrap">
-                <thead className="bg-slate-50 text-[9px] font-black uppercase text-slate-400 tracking-widest border-b">
+                <thead className="bg-slate-50 text-[11px] font-bold text-slate-400 border-b">
                   <tr><th className="px-8 py-5">PO Identifier</th><th className="px-8 py-5 text-right">Revenue (Excl Tax)</th><th className="px-8 py-5 text-right">Cost (Excl Tax)</th><th className="px-8 py-5 text-right">Net Profit</th><th className="px-8 py-5 text-center">Margin %</th><th className="px-8 py-5 text-right">Status</th></tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -570,16 +571,16 @@ export const ProfitabilityReport: React.FC<ProfitabilityReportProps> = ({ orders
                       <tr key={o.id} className="hover:bg-slate-50 transition-colors">
                         <td className="px-8 py-5 whitespace-nowrap">
                           <div className="font-mono font-black text-blue-600 text-xs">{o.internalOrderNumber}</div>
-                          <div className="text-[8px] font-bold text-slate-400 mt-1 uppercase italic flex items-center gap-1">
+                          <div className="text-[11px] font-bold text-slate-400 mt-1 italic flex items-center gap-1">
                             <span>{o.customerName}</span>
                             <span className="px-1 rounded bg-slate-900 text-white">{m.currency}</span>
                           </div>
                         </td>
-                        <td className="px-8 py-5 text-right font-black text-slate-700 text-xs" data-testid={`ca-rev-${o.id}`}>{m.revenueExclTax.toLocaleString()} {DEFAULT_CURRENCY}{m.currency !== DEFAULT_CURRENCY && <div className="text-[9px] font-bold text-slate-400">{m.revenueOrderCurrency.toLocaleString()} {m.currency}</div>}</td>
+                        <td className="px-8 py-5 text-right font-bold text-slate-700 text-xs" data-testid={`ca-rev-${o.id}`}>{m.revenueExclTax.toLocaleString()} {DEFAULT_CURRENCY}{m.currency !== DEFAULT_CURRENCY && <div className="text-[11px] font-bold text-slate-400">{m.revenueOrderCurrency.toLocaleString()} {m.currency}</div>}</td>
                         <td className="px-8 py-5 text-right font-bold text-slate-500 text-xs" data-testid={`ca-cost-${o.id}`}>{m.totalCostNet.toLocaleString()} {DEFAULT_CURRENCY}</td>
                         <td data-testid={`ca-profit-${o.id}`} className={`px-8 py-5 text-right font-black text-xs ${m.netProfit >= 0 ? 'text-emerald-600' : 'text-rose-600'}`}>{m.netProfit.toLocaleString(undefined, { minimumFractionDigits: 2 })} {DEFAULT_CURRENCY}</td>
-                        <td className="px-8 py-5 text-center"><div className="inline-flex px-3 py-1 rounded bg-slate-100 text-[10px] font-black text-slate-700">{(m.revenueExclTax > 0 ? (m.netProfit / m.revenueExclTax) * 100 : 0).toFixed(1)}%</div></td>
-                        <td className="px-8 py-5 text-right"><span className={`text-[8px] font-black uppercase px-2 py-0.5 rounded border bg-${getDynamicOrderStatusStyle(o, config).color}-50 text-${getDynamicOrderStatusStyle(o, config).color}-600 border-${getDynamicOrderStatusStyle(o, config).color}-100`}>{getDynamicOrderStatusStyle(o, config).label}</span></td>
+                        <td className="px-8 py-5 text-center"><div className="inline-flex px-3 py-1 rounded bg-slate-100 text-[11px] font-black text-slate-700">{(m.revenueExclTax > 0 ? (m.netProfit / m.revenueExclTax) * 100 : 0).toFixed(1)}%</div></td>
+                        <td className="px-8 py-5 text-right"><span className={`text-[11px] font-bold px-2 py-0.5 rounded border bg-${getDynamicOrderStatusStyle(o, config).color}-50 text-${getDynamicOrderStatusStyle(o, config).color}-600 border-${getDynamicOrderStatusStyle(o, config).color}-100`}>{getDynamicOrderStatusStyle(o, config).label}</span></td>
                       </tr>
                     );
                   })}
@@ -593,8 +594,8 @@ export const ProfitabilityReport: React.FC<ProfitabilityReportProps> = ({ orders
       {activeTab === 'supplier' && (
         <div className="space-y-8 animate-in slide-in-from-bottom-4 duration-500">
           <div className={`${isPrintPreview ? 'block' : 'print-only'} mb-8 text-center border-b-2 border-slate-900 pb-6`}>
-            <h1 className="text-3xl font-black uppercase tracking-tighter">Supplier Performance Report</h1>
-            <p className="text-sm font-bold text-slate-600 mt-1 uppercase tracking-[0.3em]">
+            <h1 className="text-3xl font-bold">Supplier Performance Report</h1>
+            <p className="text-sm font-bold text-slate-600 mt-1">
               {selectedSupplierIds.includes('all') 
                 ? 'ALL SUPPLIERS' 
                 : (() => {
@@ -608,20 +609,20 @@ export const ProfitabilityReport: React.FC<ProfitabilityReportProps> = ({ orders
             <div className="relative w-full md:w-96">
               <button 
                 onClick={() => setShowSupplierDropdown(!showSupplierDropdown)}
-                className="w-full pl-10 pr-4 py-3 bg-slate-50 border-2 border-slate-50 rounded-2xl text-[10px] font-black uppercase text-left focus:bg-white focus:border-blue-500 transition-all outline-none text-slate-700 flex justify-between items-center"
+                className="w-full pl-10 pr-4 py-3 bg-slate-50 border-2 border-slate-50 rounded-2xl text-[12px] font-bold text-left focus:bg-white focus:border-blue-500 transition-all outline-none text-slate-700 flex justify-between items-center"
               >
                 <span>
                   {selectedSupplierIds.includes('all') 
-                    ? 'ALL SUPPLIERS' 
+                    ? 'All suppliers' 
                     : selectedSupplierIds.length === 0 
-                      ? '-- CHOOSE SUPPLIERS --' 
+                      ? 'Choose suppliers' 
                       : (() => {
                           const names = suppliers.filter(s => selectedSupplierIds.includes(s.id)).map(s => s.name);
                           if (names.length <= 2) return names.join(', ');
                           return `${names.slice(0, 2).join(', ')} + ${names.length - 2} more`;
                         })()}
                 </span>
-                <i className={`fa-solid fa-chevron-${showSupplierDropdown ? 'up' : 'down'} text-[8px]`}></i>
+                <i className={`fa-solid fa-chevron-${showSupplierDropdown ? 'up' : 'down'} text-[10px]`}></i>
               </button>
               <div className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none pb-0.5">
                 <i className="fa-solid fa-truck-ramp-box text-xs"></i>
@@ -641,7 +642,7 @@ export const ProfitabilityReport: React.FC<ProfitabilityReportProps> = ({ orders
                         setShowSupplierDropdown(false);
                       }}
                     />
-                    <span className="text-[10px] font-black uppercase text-slate-700 group-hover:text-blue-600">ALL SUPPLIERS</span>
+                    <span className="text-[12px] font-bold text-slate-700 group-hover:text-blue-600">All suppliers</span>
                   </label>
                   <div className="h-px bg-slate-100 my-2"></div>
                   {[...suppliers].sort((a, b) => a.name.localeCompare(b.name)).map(s => (
@@ -662,7 +663,7 @@ export const ProfitabilityReport: React.FC<ProfitabilityReportProps> = ({ orders
                           loadSupplierLedger(next);
                         }}
                       />
-                      <span className="text-[10px] font-black uppercase text-slate-700 group-hover:text-blue-600">{s.name}</span>
+                      <span className="text-[12px] font-bold text-slate-700 group-hover:text-blue-600">{s.name}</span>
                     </label>
                   ))}
                 </div>
@@ -671,7 +672,7 @@ export const ProfitabilityReport: React.FC<ProfitabilityReportProps> = ({ orders
             {selectedSupplierIds.length > 0 && !selectedSupplierIds.includes('all') && (
               <button 
                 onClick={() => { setSelectedSupplierIds(['all']); loadSupplierLedger(['all']); }}
-                className="text-[8px] font-black uppercase text-blue-600 hover:text-blue-700 underline underline-offset-4"
+                className="text-[11px] font-bold text-blue-600 hover:text-blue-700 underline underline-offset-4"
               >
                 Reset to All
               </button>
@@ -705,10 +706,10 @@ export const ProfitabilityReport: React.FC<ProfitabilityReportProps> = ({ orders
                 ].map((card, i) => (
                   <div key={i} className={`p-6 rounded-[2rem] shadow-sm border border-${card.color}-100 bg-${card.color}-50 flex flex-col justify-between`}>
                     <div>
-                      <p className={`text-[9px] font-black uppercase tracking-widest text-${card.color}-500 mb-1`}><i className={`fa-solid ${card.icon} mr-1`}></i> {card.label}</p>
-                      <div className={`text-xl font-black text-${card.color}-700`}>{(card.value || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} <span className="text-[10px] opacity-50">L.E.</span></div>
+                      <p className={`text-[11px] font-bold text-${card.color}-500 mb-1`}><i className={`fa-solid ${card.icon} mr-1`}></i> {card.label}</p>
+                      <div className={`text-xl font-black text-${card.color}-700`}>{(card.value || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} <span className="text-[11px] opacity-50">L.E.</span></div>
                     </div>
-                    {card.hint && <p className={`text-[8px] font-bold text-${card.color}-400 mt-2 italic lowercase`}>{card.hint}</p>}
+                    {card.hint && <p className={`text-[11px] font-bold text-${card.color}-400 mt-2 italic lowercase`}>{card.hint}</p>}
                   </div>
                 ))}
               </div>
@@ -717,12 +718,12 @@ export const ProfitabilityReport: React.FC<ProfitabilityReportProps> = ({ orders
               {supplierLedger.payments && supplierLedger.payments.length > 0 && (
                 <div className="bg-white rounded-[2.5rem] border border-slate-200 shadow-sm overflow-hidden pb-4">
                   <div className="p-8 border-b border-slate-100 flex justify-between items-center">
-                    <h3 className="text-sm font-black text-slate-800 uppercase tracking-tight"><i className="fa-solid fa-clock-rotate-left text-violet-500 mr-2"></i> Payment History</h3>
-                    <div className="text-[10px] font-black text-slate-700 bg-slate-50 px-4 py-2 rounded-full border border-slate-100 uppercase tracking-tight">{supplierLedger.payments.length} Payments</div>
+                    <h3 className="text-sm font-bold text-slate-800"><i className="fa-solid fa-clock-rotate-left text-violet-500 mr-2"></i> Payment History</h3>
+                    <div className="text-[12px] font-bold text-slate-700 bg-slate-50 px-4 py-2 rounded-full border border-slate-100">{supplierLedger.payments.length} Payments</div>
                   </div>
                   <div className="overflow-x-auto">
                     <table className="w-full text-left text-sm whitespace-nowrap">
-                      <thead className="bg-slate-50 text-[9px] font-black uppercase text-slate-400 tracking-widest border-b">
+                      <thead className="bg-slate-50 text-[11px] font-bold text-slate-400 border-b">
                         <tr><th className="px-8 py-4">Date</th><th className="px-8 py-4 text-right">Amount</th><th className="px-8 py-4">Memo</th><th className="px-8 py-4">Recorded By</th><th className="px-8 py-4 w-10"></th></tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100">
@@ -738,9 +739,9 @@ export const ProfitabilityReport: React.FC<ProfitabilityReportProps> = ({ orders
                             {expandedPaymentId === p.id && p.allocations && p.allocations.length > 0 && (
                               <tr className="bg-slate-50/50">
                                 <td colSpan={5} className="px-8 py-4 border-t border-slate-100">
-                                  <div className="text-[10px] font-black uppercase tracking-widest text-blue-500 mb-2">FIFO Allocation Breakdown</div>
+                                  <div className="text-[12px] font-bold text-blue-500 mb-2">FIFO Allocation Breakdown</div>
                                   <table className="w-full text-left">
-                                    <thead><tr><th className="px-3 py-2 text-[9px] font-black uppercase text-slate-400">Order#</th><th className="px-3 py-2 text-[9px] font-black uppercase text-slate-400">Item</th><th className="px-3 py-2 text-[9px] font-black uppercase text-slate-400 text-right">Allocated</th></tr></thead>
+                                    <thead><tr><th className="px-3 py-2 text-[11px] font-bold text-slate-400">Order#</th><th className="px-3 py-2 text-[11px] font-bold text-slate-400">Item</th><th className="px-3 py-2 text-[11px] font-bold text-slate-400 text-right">Allocated</th></tr></thead>
                                     <tbody>
                                       {p.allocations.map((a: any, ai: number) => (
                                         <tr key={ai} className="border-t border-slate-200/50">
@@ -766,12 +767,12 @@ export const ProfitabilityReport: React.FC<ProfitabilityReportProps> = ({ orders
               {supplierLedger.components && supplierLedger.components.length > 0 && (
                 <div className="bg-white rounded-[2.5rem] border border-slate-200 shadow-sm overflow-hidden pb-4">
                   <div className="p-8 border-b border-slate-100 flex justify-between items-center">
-                    <h3 className="text-sm font-black text-slate-800 uppercase tracking-tight"><i className="fa-solid fa-boxes-stacked text-amber-500 mr-2"></i> Component Orders (FIFO)</h3>
-                    <div className="text-[10px] font-black text-slate-700 bg-slate-50 px-4 py-2 rounded-full border border-slate-100 uppercase tracking-tight">{supplierLedger.components.length} Items</div>
+                    <h3 className="text-sm font-bold text-slate-800"><i className="fa-solid fa-boxes-stacked text-amber-500 mr-2"></i> Component Orders (FIFO)</h3>
+                    <div className="text-[12px] font-bold text-slate-700 bg-slate-50 px-4 py-2 rounded-full border border-slate-100">{supplierLedger.components.length} Items</div>
                   </div>
                   <div className="overflow-x-auto">
                     <table className="w-full text-left text-sm whitespace-nowrap">
-                      <thead className="bg-slate-50 text-[9px] font-black uppercase text-slate-400 tracking-widest border-b">
+                      <thead className="bg-slate-50 text-[11px] font-bold text-slate-400 border-b">
                         <tr><th className="px-4 py-4">Order#</th><th className="px-4 py-4">PO#</th><th className="px-4 py-4">Items Desc.</th><th className="px-4 py-4 text-right">Qty</th><th className="px-4 py-4 text-right">Price</th><th className="px-4 py-4 text-right">Total Price</th><th className="px-4 py-4 text-right">Received Qty</th><th className="px-4 py-4 text-right">Received Val</th><th className="px-4 py-4 text-right">Paid/Allocated</th><th className="px-4 py-4 text-right">Status</th></tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100 text-xs">
@@ -786,7 +787,7 @@ export const ProfitabilityReport: React.FC<ProfitabilityReportProps> = ({ orders
                             <td className="px-4 py-4 font-bold text-emerald-600 text-right">{plainText(c.receivedQty) || 0}</td>
                             <td className="px-4 py-4 font-black text-emerald-700 text-right">{(c.deliveredValue || 0).toLocaleString()}</td>
                             <td className="px-4 py-4 font-black text-violet-600 text-right cursor-help" title={`Unallocated Balance: ${Math.max(0, c.totalCost - (c.allocatedPayments || 0)).toLocaleString()}`}>{(c.allocatedPayments || 0).toLocaleString()}</td>
-                            <td className="px-4 py-4 text-right"><span className={`text-[8px] font-black uppercase tracking-widest px-2 py-0.5 rounded border ${c.status === 'CONSUMED' || c.status === 'Manufactured' || c.status === 'RECEIVED' ? 'bg-emerald-50 text-emerald-600 border-emerald-100' : 'bg-amber-50 text-amber-600 border-amber-100'}`}>{plainText(c.status)}</span></td>
+                            <td className="px-4 py-4 text-right"><span className={`text-[11px] font-bold px-2 py-0.5 rounded border ${c.status === 'CONSUMED' || c.status === 'Manufactured' || c.status === 'RECEIVED' ? 'bg-emerald-50 text-emerald-600 border-emerald-100' : 'bg-amber-50 text-amber-600 border-amber-100'}`}>{sentenceCase(plainText(c.status))}</span></td>
                           </tr>
                         ))}
                       </tbody>
