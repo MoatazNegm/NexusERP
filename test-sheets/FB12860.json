@@ -1,0 +1,37 @@
+[
+  {
+    "step_number": "1",
+    "description": "[FB12860 section A] Revert to award is asked for one part with its PO number: the first, the second, the third of three; the 114 was paid on the first, on the second, on both; the number has blanks around it or is stored as a number; the money names no PO; the other part has no PO yet. Every order has one line with two parts that carry one id, each on its own PO of 114 (PO-1, PO-2) with one supplier, when not said otherwise. Read after each step: the answer, the PO numbers of all parts, the payment and the supplier wallet, what the supplier is owed, the stock. Private test copy only.",
+    "success_symptom": "Accepted. Only the part asked for loses its PO and goes back to AWARDED, 114 less is owed, and only the money paid on it goes to the supplier general wallet. The other part keeps its PO and its money.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "2",
+    "description": "[FB12861 section B] It is not clear which part is meant: two parts and no PO number given; a PO number no part has; the same request sent twice; both parts on one PO; a PO number that is a list, an object or true. Also: the part asked for has no PO number, or is AWARDED. Every order has one line with two parts that carry one id, each on its own PO of 114 (PO-1, PO-2) with one supplier, when not said otherwise. Read after each step: the answer, the PO numbers of all parts, the payment and the supplier wallet, what the supplier is owed, the stock. Private test copy only.",
+    "success_symptom": "All refused (400), nothing changed. The English and Arabic texts name the part and the PO numbers of the parts with this id. The last two: refused by the older rules for that part.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "3",
+    "description": "[FB12862 section C] Requests that were clear before: one part without or with its PO number; one part with another PO number; one id on two lines; an unknown id; two parts with different ids and no PO number. Every order has one line with two parts that carry one id, each on its own PO of 114 (PO-1, PO-2) with one supplier, when not said otherwise. Read after each step: the answer, the PO numbers of all parts, the payment and the supplier wallet, what the supplier is owed, the stock. Private test copy only.",
+    "success_symptom": "As before; only one part with another PO number is now refused, nothing changed.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "4",
+    "description": "[FB12863 section D] Units were received on the second part (also on a trading line with 4 units at the Product Hub, 2 of each part), or on the first only; a service line. Every order has one line with two parts that carry one id, each on its own PO of 114 (PO-1, PO-2) with one supplier, when not said otherwise. Read after each step: the answer, the PO numbers of all parts, the payment and the supplier wallet, what the supplier is owed, the stock. Private test copy only.",
+    "success_symptom": "The delivered units of the part asked for stay owed on its PO and go to free stock once (hub 4 to 2); the other part keeps its units, status, PO and money.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "5",
+    "description": "[FB12864 section E] The Revert PO window of Procurement is confirmed on one of the two parts. Every order has one line with two parts that carry one id, each on its own PO of 114 (PO-1, PO-2) with one supplier, when not said otherwise. Read after each step: the answer, the PO numbers of all parts, the payment and the supplier wallet, what the supplier is owed, the stock. Private test copy only.",
+    "success_symptom": "The request holds the PO number of the part that was clicked.",
+    "points": "1",
+    "record": "status"
+  }
+]

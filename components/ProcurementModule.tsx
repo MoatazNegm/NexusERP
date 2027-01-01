@@ -2035,6 +2035,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
         await dataService.dispatchAction(order.id, 'revert-po', {
           itemId: item.id,
           componentId: comp.id,
+          poNumber: comp.poNumber ?? '', // t210 g1: two parts of one line can carry the same id
           reason: resetReason.trim()
         });
       } else if (type === 'REVERT_TO_PENDING') {

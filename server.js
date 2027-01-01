@@ -175,6 +175,7 @@ import { sourceGoneRefusal, removedPartRefusal } from './shared/deadStock.js';
 import { poSupplierRefusal } from './shared/poSupplier.js';
 import { owedRouteRefusal, keepsOwedParts } from './shared/owedRouteKeep.js';
 import { noPoRevertRefusal } from './shared/noPoRevertKeep.js';
+import { pickPart } from './shared/pickPart.js'; // t210 g1
 import { deliveredUnits, settleReceipt, isLaterPart } from './shared/deliveredUnits.js';
 import { movedOn as entryMovedOn, planLeaving as planEntryLeaving } from './shared/entryLeaving.js'; // t186
 import { GIVEN_IDS_F, givePartIds, leavingParts, withPartIds } from './shared/partIds.js'; // t197
@@ -17044,8 +17045,11 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 if (!payload.componentId) throw new Error("componentId required");
                 const itemIdx = order.items.findIndex(i => i.id === payload.itemId);
                 if (itemIdx === -1) throw new Error("Item not found");
-                const comp = order.items[itemIdx].components?.find(c => c != null && c.id === payload.componentId);
-                if (!comp) throw new Error("Component not found");
+                // t210 g1 (money): two parts of one line can carry the same id; payload.poNumber says which one is meant (shared/pickPart.js)
+                const rvPick = pickPart(order.items[itemIdx].components, payload.componentId, payload.poNumber, 'Revert PO to award (revert-po)');
+                if (!rvPick) throw new Error("Component not found");
+                if (rvPick.error) { const e = new Error(rvPick.error); e.errorAr = rvPick.errorAr; throw e; }
+                const comp = rvPick.part;
                 // v1.0001320 round 2 (ERP-ALLOC-PART-REAWARD): never on a real stock-allocation part (its PO is the stock order's)
                 { const r = allocPartActionRefusal(order, [comp], 'Revert PO to award (revert-po)', db.orders || []); if (r) { const e = new Error(r.error); e.errorAr = r.errorAr; throw e; } }
                 // v1.0001334 round 4 (ERP-CNEW2-CONSUMED-PO-EDIT, money): a part bought on a supplier PO and consumed by production
