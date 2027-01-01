@@ -1,4 +1,4 @@
-// FB12980 (t224) checks over the API of a private server, identity gate ON. Env: BASE, DBFILE, SECTION (A, B, C, D, F). Made-up users and data only (seed.mjs).
+// FB12980 (t224) checks over the API of a private server, identity gate ON. Env: BASE, DBFILE, SECTION (A, B, C, D, F, G). Made-up users and data only (seed.mjs).
 // Prints one 'PASS FBnnnn title' or 'FAIL FBnnnn title: why' line per check; detail lines start with '  '.
 import fs from 'node:fs';
 const BASE = process.env.BASE, DBF = process.env.DBFILE, SEC = process.env.SECTION || 'A';
@@ -120,4 +120,53 @@ if (SEC === 'F') {
   });
   await check('FB13030', 'goods already out: the whole PO counts once, invoiced in parts or not', async ok => { const v = await vat(), r = await report(); await issue('sent', units('sent', 5)); eq(ok, [await vat(), (await report()).totalRevenue], [v, r.totalRevenue], 'after a part'); await issue('sent'); eq(ok, [await vat(), (await report()).totalRevenue], [v, r.totalRevenue], 'after the rest'); });
   await check('FB13031', 'a PO on hold keeps what is invoiced; a cancelled PO counts nothing', async ok => { const v = await vat(); await issue('pay', units('pay', 5)); eq(ok, Math.round((await vat() - v) * 100) / 100, 70, 'part'); await act('fin1', 'pay', 'toggle-hold', { hold: true, reason: 'made up' }); eq(ok, Math.round((await vat() - v) * 100) / 100, 70, 'on hold'); });
+}
+if (SEC === 'G') {
+  // older orders whose lines were stored without an id, and a type changed after a part invoice
+  const parts = (k) => (O(k).invoices || []).map(i => i.parts.map(p => [p.lineId, p.qty])), ids = (k) => O(k).items.map(i => i.id), L = (k, n = 1) => `item_o${k}_line${n}`;
+  const good = (ok, r, what) => ok(r.s === 200 || r.s === 201, `${what}: http ${r.s} ${r.j?.error}`);
+  const any = (n) => ({ lines: [{ lineId: '#1', qty: n }] });
+  await check('FB13032', 'an older invoiced order whose line has no id: every usual step works as before, also the void', async ok => {
+    const add = { description: 'later line', quantity: 1, unit: 'pcs', pricePerUnit: 100, productionType: 'TRADING' };
+    const steps = { bopay: k => pay(k, 100), bohold: k => act('fin1', k, 'toggle-hold', { hold: true, reason: 'made up' }), bofull: k => put('adm1', k, { ...O(k) }), bofield: k => put('adm1', k, { customerReferenceNumber: 'REF-new' }),
+      boadd: k => call('adm1', 'POST', U(k) + '/items', add), boback: k => act('adm1', k, 'rollback-to-logged', {}), borej: k => act('adm1', k, 'reject-order', { reason: 'made up' }) };
+    for (const [k, f] of Object.entries(steps)) { const n = O(k).invoiceNumber; good(ok, await f(k), k); good(ok, await put('adm1', k, { notes: 'again' }), k + ' second save'); eq(ok, ids(k)[0], L(k), k + ' id'); eq(ok, String(O(k).invoiceNumber).split(', ')[0], n, k + ' number'); }
+    eq(ok, [parts('boadd'), (await info('boadd')).lines.map(l => l.open)], [[[[L('boadd'), 10]]], [0, 1]], 'old invoice keeps its line'); const r = await issue('boadd'); good(ok, r, 'the added line'); eq(ok, sums('boadd'), [1140, 100], 'both invoices');
+    good(ok, await act('fin1', 'bovoid', 'void-invoice', { invoiceId: (await info('bovoid')).invoices[0].id, reason: 'made up' }), 'void'); eq(ok, [O('bovoid').voidedInvoices.length, (await info('bovoid')).lines[0].open], [1, 10], 'voided, all open');
+  });
+  await check('FB13033', 'a line without an id is invoiced once: full, then again', async ok => {
+    good(ok, await issue('bfull', any(10)), 'first'); eq(ok, [parts('bfull'), ids('bfull')], [[[[L('bfull'), 10]]], [L('bfull')]], 'the invoice names the stored line'); await refused(ok, 'second', 400, () => issue('bfull')); await refused(ok, 'one unit', 400, () => issue('bfull', { lines: [{ lineId: L('bfull'), qty: 1 }] }));
+    const r = await Promise.all(['fin1', 'adm1', 'fin1', 'adm1'].map((u, i) => issue('btwo', { ...any(6), requestId: 'g' + i }, u))); eq(ok, r.filter(x => x.s === 200).length, 1, 'two users at once'); eq(ok, sums('btwo'), [684], 'one of 6 units');
+  });
+  await check('FB13034', 'parts on a line without an id: money, void, correct and the rest', async ok => {
+    good(ok, await issue('bpart', any(4)), '4 units'); good(ok, await pay('bpart', 100), 'money'); good(ok, await issue('bpart', { lines: [{ lineId: L('bpart'), qty: 1 }] }), '1 unit'); await refused(ok, '6 of 5', 400, () => issue('bpart', { lines: [{ lineId: L('bpart'), qty: 6 }] }));
+    good(ok, await act('fin1', 'bpart', 'void-invoice', { invoiceId: O('bpart').invoices[0].id, reason: 'made up' }), 'void'); good(ok, await issue('bpart'), 'rest'); eq(ok, sums('bpart'), [114, 1026], 'the PO');
+    good(ok, await issue('bfix', any(6)), 'delivered, 6 units'); good(ok, await act('fin1', 'bfix', 'correct-invoice', { invoiceId: O('bfix').invoices[0].id, reason: 'made up', lines: [{ lineId: L('bfix'), qty: 5 }] }), 'correct'); eq(ok, [sums('bfix').slice(-1), (await info('bfix')).lines[0].open], [[570], 5], 'corrected');
+    good(ok, await issue('bship', any(4)), 'sent out, 4 units'); const d = O('bship'); delete d.items[0].id; d.invoices[0].parts[0].lineId = '#1'; const all = db(); all.orders[all.orders.findIndex(x => x.id === 'obship')] = d; fs.writeFileSync(DBF, JSON.stringify(all)); // as it would be stored without an id
+    good(ok, await act('shp1', 'bship', 'confirm-delivery', { items: [{ qty: 10 }], podFilePath: 'uploads/pod/pod-1700000000000-5500.pdf' }), 'delivery'); eq(ok, [ids('bship'), parts('bship'), O('bship').deliveries?.[0]?.items?.[0]?.itemId, (await info('bship')).lines[0].open], [[L('bship')], [[[L('bship'), 4]]], L('bship'), 6], 'delivered');
+  });
+  await check('FB13035', 'a screen opened before the line had its id saves later: the id and the invoiced units stay', async ok => {
+    const { recordRev, invoices, ...old } = (await call('adm1', 'GET', U('bold'))).j; ok(!old.items[0].id, 'the line had an id already'); good(ok, await issue('bold', any(4)), '4 units'); const id = ids('bold'), inv = O('bold').invoices;
+    for (let i = 0; i < 2; i++) good(ok, await put('adm1', 'bold', { ...old, customerReferenceNumber: 'REF-late' + i }), 'older copy saved'); eq(ok, [ids('bold'), id, O('bold').invoices], [[L('bold')], [L('bold')], inv], 'line and invoice');
+    const less = { items: old.items.map(i => ({ ...i, quantity: 3 })) }; await refused(ok, 'older copy, below the invoiced units', 400, () => put('adm1', 'bold', less), /widget bold/); eq(ok, (await info('bold')).lines[0].open, 6, 'open');
+    good(ok, await put('adm1', 'bold', { items: [...O('bold').items, { description: 'new line', quantity: 1, unit: 'pcs', pricePerUnit: 100, taxPercent: 14, productionType: 'TRADING' }] }), 'a new line without an id'); ok(ids('bold').length === 2 && ids('bold')[0] === L('bold') && ids('bold')[1] && !ids('bold')[1].startsWith('item_obold_line'), `ids ${ids('bold')}`);
+  });
+  await check('FB13036', 'two equal lines without an id behind a first line: the invoice stays with its line when the first one is taken off', async ok => {
+    good(ok, await issue('bpair', { lines: [{ lineId: '#3', qty: 7 }] }), 'third line'); eq(ok, [ids('bpair'), parts('bpair')], [['i0bpair', L('bpair', 2), L('bpair', 3)], [[[L('bpair', 3), 7]]]], 'names'); good(ok, await call('adm1', 'DELETE', U('bpair') + '/items/i0bpair'), 'first line off');
+    eq(ok, (await info('bpair')).lines.map(l => [l.lineId, l.open]), [[L('bpair', 2), 10], [L('bpair', 3), 3]], 'open'); await refused(ok, 'the invoiced line off', 400, () => call('adm1', 'DELETE', U('bpair') + '/items/' + L('bpair', 3))); good(ok, await call('adm1', 'DELETE', U('bpair') + '/items/' + L('bpair', 2)), 'the other line off');
+  });
+  await check('FB13037', 'reading stores nothing; the same stored order gets the same id from every save', async ok => {
+    const raw = fs.readFileSync(DBF, 'utf8'), rows = []; const had = JSON.parse(raw); const o = had.orders.find(x => x.id === 'obfull'); delete o.items[0].id; delete o.invoices; delete o.invoiceNumber; const text = JSON.stringify(had, null, 2);
+    fs.writeFileSync(DBF, text); await info('bfull'); await call('adm1', 'GET', U('bfull')); ok(fs.readFileSync(DBF, 'utf8') === text, 'a read changed the stored data');
+    for (const f of [() => put('adm1', 'bfull', { notes: 'a' }), () => issue('bfull', any(2)), () => put('mgr1', 'bfull', { ...O('bfull') })]) { fs.writeFileSync(DBF, text); good(ok, await f(), 'save'); rows.push(ids('bfull')[0]); } eq(ok, rows, [L('bfull'), L('bfull'), L('bfull')], 'ids'); fs.writeFileSync(DBF, raw);
+  });
+  await check('FB13038', 'a part invoice, then the type OUTSOURCING: refused until the invoice is voided; the figures stay', async ok => {
+    good(ok, await issue('typart', units('typart', 3)), '3 units'); const type = (k, u = 'pln1', i = 'i' + k) => act(u, k, 'set-production-type', { itemId: i, type: 'OUTSOURCING' }), v = await vat(), rev = (await report()).totalRevenue;
+    await refused(ok, 'type', 400, () => type('typart'), /one invoice/); await refused(ok, 'type by a save', 400, () => put('adm1', 'typart', { items: O('typart').items.map(i => ({ ...i, productionType: 'OUTSOURCING' })) }), /one invoice/); eq(ok, [await vat(), (await report()).totalRevenue], [v, rev], 'VAT owed, sale');
+    good(ok, await issue('typart', units('typart', 2)), '2 more'); for (const i of [...O('typart').invoices]) good(ok, await act('fin1', 'typart', 'void-invoice', { invoiceId: i.id, reason: 'made up' }), 'void'); good(ok, await type('typart'), 'type after the void'); eq(ok, O('typart').items[0].productionType, 'OUTSOURCING', 'type');
+  });
+  await check('FB13039', 'type OUTSOURCING where nothing can go wrong: one invoice for everything, or one line of two', async ok => {
+    const type = (k, i = 'i' + k) => act('pln1', k, 'set-production-type', { itemId: i, type: 'OUTSOURCING' }); good(ok, await issue('tyall'), 'all in one'); const v = await vat(); good(ok, await type('tyall'), 'type'); eq(ok, await vat(), v, 'VAT owed');
+    good(ok, await issue('tymix', units('tymix', 3)), '3 of the first line'); good(ok, await type('tymix', 'i2tymix'), 'second line'); await refused(ok, 'both lines', 400, () => type('tymix'), /one invoice/); good(ok, await issue('tymix'), 'the rest'); eq(ok, sums('tymix'), [342, 1938], 'the PO');
+  });
 }

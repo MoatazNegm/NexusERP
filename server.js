@@ -122,6 +122,7 @@ import { registerCnpRoutes } from './shared/cnpRoutes.js'; // R47: CnP (Cost & P
 import { cnpOfEntry, cnpAccountList, normalizeCnpLines, cnpAutoOfRow, cnpAutoOfSupplierRecord, cnpAutoCopyOf, cnpValueAccountList, lockedKindsOf, kindOfValueId, DIMENSION_LABELS, correctedPartiesOf } from './shared/cnp.js'; // R47: reverse / correct carry the CnP; R48: automatic analysis tags
 import { poDueLE } from './shared/accountMoves.js'; // R47 A2: what a PO still owes (party entry order fill)
 import { invoiceState, invoicesOf, isServiceOnly, issueInvoice, voidInvoice, correctInvoice, valueRefusal, keepOldInvoice, dueOf } from './shared/orderInvoices.js'; // t224: several invoices per PO
+import { oldLineId, giveOldLineIds, withOldLineIds } from './shared/oldLineIds.js'; // t224: older lines stored without an id
 import { orderSchedule, customerSchedule } from './shared/paymentSchedule.js'; // t224: what is due when
 import { statusForChecks, orderHoldNote, keepStatusBeforeHold } from './shared/orderHoldRules.js'; // t99b: a hold does not open what the status before it keeps shut
 import { saveRefusal, createRefusal, actionRefusal, sheetMayMove, keepOwnFields, reviewEnded, leftReviewBeforeBlock, canonStage, checkOpen, records, waitingOutsourcedParts } from './shared/orderStatusRules.js';
@@ -6353,6 +6354,7 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
     // t158: without a copy of the stored order nothing is known about the sent numbers: they stay. Not storedLines above: on the line routes
     // oldOrder is the changed order itself.
     if (isNew || compKeepBase) keepOwnLineNumbers(order, isNew ? [] : compKeepBase.items);
+    if (compKeepBase) giveOldLineIds(compKeepBase, order, findStoredLines); // t224; after the numbers were matched (by the stored ids), before the lines are numbered
     numberLines(order);
     order.items.forEach((item, idx) => {
         if (!item.id) item.id = `item_${Date.now()}_${idx}_${Math.random().toString(36).substr(2, 5)}`;
@@ -10471,7 +10473,8 @@ const invoiceCtx = (req, db, order, user, tz) => {
 };
 // A changed order may be stored: no invoiced part is taken off or priced anew (null), else the refusal. The one invoice of an order from before the list
 // existed is written into the list with the lines it was issued for, so what is added later can be invoiced.
-const invoiceGuard = (before, after) => {
+const invoiceGuard = (stored, after) => {
+    const before = withOldLineIds(stored);
     const refused = valueRefusal(before, after, { status: statusForChecks(before) });
     if (!refused && !isStockOrder(before)) keepOldInvoice(before, after);
     return refused;
@@ -18714,9 +18717,9 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     if (typeof dItem.qty === 'string') dItem.qty = Number(dItem.qty);
                     const oItem = order.items.find(i => i.id === dItem.itemId);
                     if (oItem && dItem.qty > 0) {
-                        // ERP-1345-DELIVERY-HISTORY: an older line without an id gets its id now (the same form the order save gives it) and the
+                        // ERP-1345-DELIVERY-HISTORY: an older line without an id gets its id now (the same one the order save gives it) and the
                         // delivery record names that id, so Delivery History still finds the line after the save.
-                        if (!oItem.id) oItem.id = `item_${Date.now()}_${order.items.indexOf(oItem)}_${Math.random().toString(36).substr(2, 5)}`;
+                        if (!oItem.id) oItem.id = oldLineId(order, oItem);
                         deliveredRecItems.push({ ...dItem, itemId: oItem.id });
                         const delivered = Number(oItem.deliveredQty) || 0;
                         const shipped = Number(oItem.shippedQty) || 0;

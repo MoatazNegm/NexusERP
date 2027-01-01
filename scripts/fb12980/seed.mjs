@@ -31,6 +31,15 @@ const orders = [
 ];
 { const m = orders.find(o => o.id === 'omix'); m.items[0].components[0].quantity = 3; m.items.push({ ...m.items[0], id: 'i2mix', description: 'service kit mix', quantity: 10, pricePerUnit: 100, taxPercent: 0, components: [part('p2mix', 'PENDING_OFFER', { quantity: 10 })] }); }
 Object.assign(orders.find(o => o.id === 'oearly').items[0].components[0], { status: 'ORDERED', poNumber: 'PO-E', supplierId: 's1', supplierName: 'Sup Y' });
+// older orders: lines stored without an id ('b...'), one of them invoiced before there was a list; then orders for a changed type ('ty...')
+const noId = (k, status, lines = 1, extra = {}) => { const o = many(k, status, { customerName: 'Gamma Trading', ...extra }), l = { ...o.items[0], components: [] }; delete l.id; o.items = Array.from({ length: lines }, () => ({ ...l })); return o; };
+['pay', 'hold', 'full', 'field', 'add', 'back', 'void', 'rej'].forEach((k, i) => orders.push(noId('bo' + k, 'INVOICED', 1, { invoiceNumber: 'INV-261201-40' + i, invoiceCurrency: 'L.E.', invoiceRate: 1, invoiceNetLE: 1000, invoiceVatLE: 140, invoiceGrossLE: 1140,
+  logs: [{ timestamp: '2026-12-01T10:00:00.000Z', message: 'Official Tax Invoice Generated: INV-261201-40' + i, status: 'INVOICED', user: 'fin1' }] })));
+orders.push(noId('bfull', 'WAITING_SUPPLIERS'), noId('bpart', 'WAITING_SUPPLIERS'), noId('bfix', 'DELIVERED'), noId('bship', 'HUB_RELEASED'), noId('bold', 'WAITING_SUPPLIERS'), noId('btwo', 'WAITING_SUPPLIERS'), noId('bpair', 'WAITING_SUPPLIERS', 2));
+orders.find(x => x.id === 'obship').items[0].shippedQty = 10;
+{ const o = orders.find(x => x.id === 'obpair'); o.items.unshift({ ...o.items[0], id: 'i0bpair', description: 'first line bpair' }); }
+for (const k of ['typart', 'tyall', 'tymix']) orders.push(many(k, 'LOGGED', { customerName: 'Gamma Trading' }));
+{ const o = orders.find(x => x.id === 'otymix'); o.items.push({ ...o.items[0], id: 'i2tymix', description: 'second line tymix', components: [] }); }
 const db = {
   settings: [settings], users, userGroups, modules: [{ id: 'system_modules', orderManagement: true, procurement: true, crm: true, inventory: true, technicalReview: true, suppliers: true, shipping: true, reception: true, finance: true, factory: true, govEInvoice: true }], notifications: [], contracts: [], apiKeys: [], inventory: [], supplierPayments: [], ledger: [],
   moneyAccounts: [{ id: 'ma_cash', name: 'Main Cash', kind: 'cash', active: true }, { id: 'ma_bank', name: 'Bank A', kind: 'bank', active: true }],

@@ -132,7 +132,7 @@ check('FB4205', 'roles and the direct route: sales1 is refused (403) on preview 
   { s403: [s403p.s, s403b.s], n: [fA.led.length, f9.led.length], dirBad: [dirBad.s, dirBad.j], dir: [dir.s, dir.j && dir.j.error], lDir, mg: [mg.s, mg.j && mg.j.error], sg: [fB.a['SUP_GEN:supa'], fC.a['SUP_GEN:supa']] });
 
 // FB4206 (A7): the books agree (Account Status, position, records, operations log, Treasury, CnP order view)
-const asr = await get('/api/v1/finance/account-status?from=2026-12-01&to=2026-12-31');
+const asr = await get('/api/v1/finance/account-status?from=2026-12-01&to=' + new Date(Date.now() + 86400000).toISOString().slice(0, 10));
 const asA = ((asr.j && asr.j.accounts) || []).reduce((m, x) => { m[x.key] = x; return m; }, {});
 const dim = await get('/api/v1/finance/cnp/positions?kind=ORDER');
 const dRows = (dim.j && dim.j.rows) || [];

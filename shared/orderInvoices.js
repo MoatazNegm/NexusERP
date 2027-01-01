@@ -536,6 +536,12 @@ export const valueRefusal = (before, after, options) => guarded(() => {
     const fix = 'Void or correct the invoice first.', fixAr = 'ألغِ الفاتورة أو صححها أولاً.';
     const no = (en, ar) => stop(400, `${en} ${fix}`, `${ar} ${fixAr}`);
 
+    // a service-only order has one invoice, for everything: other invoices stand in the way of that change
+    if (isServiceOnly(after) && !(invoices.length === 1 && allInvoiced(before, invoices))) {
+        stop(400, 'an outsourcing order has one invoice for everything, this order is invoiced in parts. Finance must void the invoices first.',
+            'أمر التشغيل الخارجي له فاتورة واحدة بكامل القيمة وهذا الأمر مفوتر على أجزاء. يجب أن تلغي المالية الفواتير أولاً.');
+    }
+
     if (currencyOf(before) !== currencyOf(after)) {
         no(`the currency cannot change from ${currencyOf(before)} to ${currencyOf(after)}, the order is invoiced.`,
             `لا يمكن تغيير العملة من ${currencyOf(before)} إلى ${currencyOf(after)} لأن الأمر مفوتر.`);

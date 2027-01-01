@@ -167,3 +167,11 @@ test('Z1 random orders: never more than ordered, a full order ties to the cent',
         }
     }
 });
+
+test('valueRefusal: an order invoiced in parts does not become an outsourcing order, one invoice for everything or none does not stop it', () => {
+    const out = (o) => ({ ...o, items: o.items.map((l) => ({ ...l, productionType: 'OUTSOURCING' })) }), stop = (r) => { assert.equal(r.status, 400); assert.match(r.error, /^Refused: an outsourcing order has one invoice for everything.*Nothing was changed\.$/); assert.match(r.errorAr, /^مرفوض: /); };
+    const o = order(); assert.equal(valueRefusal(o, out(o)), null, 'no invoice');
+    const part = order(); good(issueInvoice(part, u(3), ctx())); stop(valueRefusal(part, out(part))); good(issueInvoice(part, u(7), ctx())); stop(valueRefusal(part, out(part)));
+    const all = order(); good(issueInvoice(all, {}, ctx())); assert.equal(valueRefusal(all, out(all)), null, 'one for everything');
+    const t = two(); good(issueInvoice(t, u(3), ctx())); assert.equal(valueRefusal(t, { ...t, items: [t.items[0], out(t).items[1]] }), null, 'one line of two'); stop(valueRefusal(t, out(t)));
+});

@@ -194,5 +194,61 @@
     "success_symptom": "No sideways scroll in the windows, cards instead of the table, right to left.",
     "points": "1",
     "record": "status"
+  },
+  {
+    "step_number": "29",
+    "description": "[FB13032 section G] Older invoiced POs whose line was stored without an id: on one each take 100.00, hold, save the whole order, save one field, add a line, go back to Logged, cancel; save each once more; invoice the added line; void the invoice of another one. Private test copy only, made-up data.",
+    "success_symptom": "Every step is accepted; the line gets one id and keeps it; the old invoice keeps its number and its 10 units; the added line (1 x 100.00, no tax) gives 100.00; after the void 10 units are open.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "30",
+    "description": "[FB13033 section G] PO of 10 units, line without an id: invoice 10, then the rest, then 1 unit; on another one 6 units four times at once by two users. Private test copy only, made-up data.",
+    "success_symptom": "One invoice of 1,140.00, the others refused; of the four one is stored.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "31",
+    "description": "[FB13034 section G] PO of 10 units, line without an id: invoice 4, take 100.00, invoice 1, ask 6, void the 4, invoice the rest. On a delivered one: invoice 6, correct it to 5. On one that is out for delivery: invoice 4, confirm the delivery. Private test copy only, made-up data.",
+    "success_symptom": "6 is refused; 114.00 and 1,026.00 add up to the PO; the corrected invoice is 570.00 and 5 units are open; the delivery and the invoice name the same line, 6 units are open.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "32",
+    "description": "[FB13035 section G] Open a PO whose line has no id, invoice 4 units from elsewhere, save the older copy twice, then with 3 units; then add a new line without an id. Private test copy only, made-up data.",
+    "success_symptom": "The saves are accepted, line and invoice stay as they were; 3 units are refused, 6 stay open; the new line gets its own id.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "33",
+    "description": "[FB13036 section G] PO with a first line and two equal lines without an id: invoice 7 units of the third, take the first line off, then the third, then the second. Private test copy only, made-up data.",
+    "success_symptom": "The invoice stays with the third line (3 open, 10 open on the second); the third cannot be taken off, the second can.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "34",
+    "description": "[FB13037 section G] Read a PO whose line has no id; then save the same stored data by an order save, an invoice and a full save. Private test copy only, made-up data.",
+    "success_symptom": "Reading stores nothing; the three saves give the line the same id.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "35",
+    "description": "[FB13038 section G] Logged PO, 3 of 10 units invoiced: set the type to OUTSOURCING in the technical review and by an order save; invoice 2 more; void both and set the type again. Private test copy only, made-up data.",
+    "success_symptom": "Refused with the way out (finance voids first), VAT owed and sale unchanged; after the voids the type is stored.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "36",
+    "description": "[FB13039 section G] PO invoiced in full by one invoice: set the type to OUTSOURCING. PO of two lines with 3 units of the first invoiced: set the second line, then the first; invoice the rest. Private test copy only, made-up data.",
+    "success_symptom": "Accepted, VAT owed unchanged; second line accepted, first refused; the rest is 1,938.00.",
+    "points": "1",
+    "record": "status"
   }
 ]
