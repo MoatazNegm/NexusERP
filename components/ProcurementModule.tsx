@@ -693,11 +693,19 @@ const getRemainingDaysInMonth = (dateString: string): number => {
 
 type ReplacementRequestMode = 'REPLACE' | 'ADD_RESOURCE' | 'POSTPONE';
 
+// The Procurement tabs, opened from the side bar (Procurement dropdown) since the top tab bar was removed.
+export type ProcurementTab = 'purchases' | 'outsourcing' | 'history';
+export const PROCUREMENT_TABS: ProcurementTab[] = ['purchases', 'outsourcing', 'history'];
+// Translation key of each tab's label (the Trade/Manufacture tab is 'purchases' in code).
+export const PROCUREMENT_TAB_LABEL_KEYS: Record<ProcurementTab, string> = { purchases: 'sourcing', outsourcing: 'outsourcing', history: 'history' };
+
 interface ProcurementModuleProps {
   config: AppConfig;
   refreshKey?: number;
   currentUser: User;
   contracts?: any[] | null; // null = not loaded
+  requestedTab?: { tab: ProcurementTab; n: number };
+  onTabChange?: (tab: ProcurementTab) => void;
 }
 
 const getCompLimit = (status: CompStatus, settings: any) => {
@@ -738,7 +746,7 @@ const CompThreshold: React.FC<{ component: ManufacturingComponent, config: AppCo
   const timeStr = hrs > 0 ? `${hrs}h ${mins}m` : `${mins}m`;
 
   return (
-    <div className={`text-[9px] font-black uppercase flex items-center gap-1.5 mt-2 ${isOver ? 'text-rose-500 animate-pulse' : 'text-slate-400'}`}>
+    <div className={`text-[11px] font-semibold flex items-center gap-1.5 mt-2 ${isOver ? 'text-rose-500 animate-pulse' : 'text-slate-400'}`}>
       <i className={`fa-solid ${isOver ? 'fa-triangle-exclamation' : 'fa-clock'}`}></i>
       {isOver ? `Over Sourcing SLA by ${timeStr}` : `SLA: ${timeStr} left`}
     </div>
@@ -761,14 +769,21 @@ export const formatSupplierName = (s?: Supplier): string => {
   return res || 'Unknown Supplier';
 };
 
-const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refreshKey, currentUser, contracts }) => {
+const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refreshKey, currentUser, contracts, requestedTab, onTabChange }) => {
   const { t, language } = useLanguage();
   const isAr = language === 'ar';
   const [orders, setOrders] = useState<CustomerOrder[]>([]);
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
-  const [activeTab, setActiveTab] = useState<'purchases' | 'outsourcing' | 'history'>('purchases');
+  const [activeTab, setActiveTab] = useState<ProcurementTab>(requestedTab?.tab || 'purchases');
+  useEffect(() => { if (requestedTab) setActiveTab(requestedTab.tab); }, [requestedTab?.tab, requestedTab?.n]);
+  useEffect(() => { onTabChange?.(activeTab); }, [activeTab]);
   const [searchTerm, setSearchTerm] = useState('');
   const [expandedOrderIds, setExpandedOrderIds] = useState<Set<string>>(new Set());
+  // Trade/Manufacture and Outsourcing view switch: 1 compact row per order -> 2 the full order card (as before; the default, so nothing is hidden) -> 3 the card with its components.
+  // rowsLevelByTab applies to every order of that tab, also ones that load later; fullRowIds holds per-order exceptions keyed `${tab}:${group id}`
+  // (true = full card opened from its compact row, false = folded back to the compact row).
+  const [rowsLevelByTab, setRowsLevelByTab] = useState<Record<'purchases' | 'outsourcing', 1 | 2 | 3>>({ purchases: 2, outsourcing: 2 });
+  const [fullRowIds, setFullRowIds] = useState<Record<string, boolean>>({});
 
   const toggleOrderExpand = (orderId: string) => {
     setExpandedOrderIds(prev => {
@@ -2491,29 +2506,9 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
   return (
     // ERP-T70-S10: the screen reads right-to-left in Arabic (as Inventory & Hub does); English stays left-to-right
     <div className="space-y-6" dir={isAr ? 'rtl' : 'ltr'}>
-      {/* Tab Bar */}
+      {/* Language switch. The Trade/Manufacture / Outsourcing / History tabs now open from the side bar (Procurement dropdown). */}
       <div className="flex items-center gap-3">
         <LanguageToggle />
-        <div className="flex gap-1 bg-white p-1.5 rounded-2xl shadow-sm border border-slate-200 w-fit">
-          <button
-            onClick={() => setActiveTab('purchases')}
-            className={`px-6 py-3 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${activeTab === 'purchases' ? 'bg-slate-900 text-white shadow-lg' : 'text-slate-400 hover:bg-slate-50'}`}
-          >
-            <i className="fa-solid fa-truck-field mr-2"></i> {t('procurement.tabs.sourcing') || 'Trade/Manufacture'}
-          </button>
-          <button
-            onClick={() => setActiveTab('outsourcing')}
-            className={`px-6 py-3 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${activeTab === 'outsourcing' ? 'bg-slate-900 text-white shadow-lg' : 'text-slate-400 hover:bg-slate-50'}`}
-          >
-            <i className="fa-solid fa-handshake-angle mr-2"></i> {t('procurement.tabs.outsourcing') || 'Outsourcing'}
-          </button>
-          <button
-            onClick={() => setActiveTab('history')}
-            className={`px-6 py-3 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${activeTab === 'history' ? 'bg-slate-900 text-white shadow-lg' : 'text-slate-400 hover:bg-slate-50'}`}
-          >
-            <i className="fa-solid fa-clock-rotate-left mr-2"></i> {t('procurement.tabs.history') || 'History'}
-          </button>
-        </div>
       </div>
 
       {activeTab === 'history' ? (
@@ -2935,7 +2930,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
 
           </div>
 
-          <div className="bg-white p-8 rounded-[2.5rem] border border-slate-200 shadow-sm">
+          <div className="bg-white p-4 sm:p-8 rounded-[2.5rem] border border-slate-200 shadow-sm">
             {/* Hidden Cost Sheet Upload Input for Order Headers */}
             <input
               type="file"
@@ -2946,10 +2941,10 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
             />
             <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-6 mb-10">
               <div>
-                <h2 className="text-3xl font-black text-slate-800 uppercase tracking-tight flex items-center gap-4">
+                <h2 className="text-3xl font-black text-slate-800 tracking-tight flex items-center gap-4">
                   {activeTab === 'outsourcing' ? t('procurement.outsourcingTitle') : t('procurement.title')}
                 </h2>
-                <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mt-1">
+                <p className="text-[13px] font-semibold text-slate-500 mt-1">
                   {activeTab === 'outsourcing'
                     ? `${t('procurement.subtitle.operationalServices')} • ${filteredOutsourcingGroups.length}${searchTerm ? ` of ${outsourcingGroups.length}` : ''} ${t('procurement.subtitle.ordersPending')}`
                     : `${t('procurement.subtitle.supplyChain')} • ${filteredPurchaseGroups.length}${searchTerm ? ` of ${purchaseGroups.length}` : ''} ${t('procurement.subtitle.ordersPending')}`}
@@ -2958,7 +2953,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
 
               <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 w-full lg:w-auto">
                 {/* Search Box */}
-                <div className="relative min-w-[260px] sm:min-w-[320px]">
+                <div className="relative w-full sm:w-auto sm:min-w-[320px]">
                   <i className="fa-solid fa-magnifying-glass absolute left-4 top-1/2 -translate-y-1/2 text-slate-400 text-xs pointer-events-none"></i>
                   <input
                     type="text"
@@ -2979,32 +2974,47 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                 </div>
 
                 {/* Sorting & Expand All Bar */}
-                <div className="flex items-center gap-2 bg-slate-50 p-1.5 rounded-2xl border border-slate-100 self-end sm:self-auto flex-wrap">
+                <div className="flex items-center gap-2 bg-slate-50 p-1.5 rounded-2xl border border-slate-100 self-stretch sm:self-auto flex-wrap">
                   {(() => {
                     const currentGroups = activeTab === 'outsourcing' ? filteredOutsourcingGroups : filteredPurchaseGroups;
-                    const allCurrentExpanded = currentGroups.length > 0 && currentGroups.every(g => expandedOrderIds.has(g.id) || expandedOrderIds.has(g.order.id));
+                    const isGroupExpanded = (g: { id: string; order: { id: string } }) => expandedOrderIds.has(g.id) || expandedOrderIds.has(g.order.id);
+                    const allCurrentExpanded = currentGroups.length > 0 && currentGroups.every(isGroupExpanded);
 
-                    const toggleAllExpanded = () => {
-                      if (allCurrentExpanded) {
-                        setExpandedOrderIds(new Set());
-                      } else {
-                        setExpandedOrderIds(new Set(currentGroups.map(g => g.id)));
-                      }
+                    // Trade/Manufacture and Outsourcing: the Compact / Full rows / Expand All switch (as on Finance > Orders), one level per tab.
+                    const tabKey: 'purchases' | 'outsourcing' = activeTab === 'outsourcing' ? 'outsourcing' : 'purchases';
+                    const rowsLevel = rowsLevelByTab[tabKey];
+                    const setLevel = (lv: 1 | 2 | 3) => {
+                      setRowsLevelByTab(prev => ({ ...prev, [tabKey]: lv }));
+                      setFullRowIds(prev => Object.fromEntries(Object.entries(prev).filter(([k]) => !k.startsWith(`${tabKey}:`))));
+                      setExpandedOrderIds(lv === 3 ? new Set(currentGroups.map(g => g.id)) : new Set());
                     };
-
+                    const hasRowExceptions = Object.keys(fullRowIds).some(k => k.startsWith(`${tabKey}:`));
+                    const shownLevel = hasRowExceptions ? 0 : (rowsLevel === 3 ? (allCurrentExpanded ? 3 : 0) : (currentGroups.some(isGroupExpanded) ? 0 : rowsLevel));
+                    const options: { lv: 1 | 2 | 3; icon: string; label: string; title: string }[] = [
+                      { lv: 1, icon: 'fa-bars', label: isAr ? 'مختصر' : 'Compact', title: isAr ? 'عرض كل الطلبات كسطور مختصرة' : 'Show every order as a compact row' },
+                      { lv: 2, icon: 'fa-list', label: isAr ? 'السطور كاملة' : 'Full rows', title: isAr ? 'عرض الكارت الكامل لكل طلب بدون المكونات' : 'Show every order as its full card, without the components' },
+                      { lv: 3, icon: 'fa-expand', label: isAr ? 'توسيع الكل' : 'Expand All', title: isAr ? 'فتح كل الطلبات بمكوناتها' : 'Open every order with its components' },
+                    ];
                     return (
-                      <button
-                        onClick={toggleAllExpanded}
-                        className="px-3 py-1.5 bg-white hover:bg-slate-100 text-slate-700 rounded-xl border border-slate-200 text-[9px] font-black uppercase tracking-wider transition-all flex items-center gap-1.5 shadow-sm mr-1"
-                        title={allCurrentExpanded ? "Collapse All Orders" : "Expand All Orders"}
-                      >
-                        <i className={`fa-solid ${allCurrentExpanded ? 'fa-angles-up' : 'fa-angles-down'} text-blue-600`}></i>
-                        <span>{allCurrentExpanded ? 'Collapse All' : 'Expand All'}</span>
-                      </button>
+                      <div className="inline-flex max-w-full p-1 bg-white border border-slate-200 rounded-xl shadow-sm mr-1 flex-wrap" role="group" data-testid="proc-rows-level">
+                        {options.map(op => (
+                          <button
+                            key={op.lv}
+                            type="button"
+                            data-testid={`proc-rows-level-${op.lv}`}
+                            onClick={() => setLevel(op.lv)}
+                            title={op.title}
+                            className={`px-3 py-1.5 rounded-lg text-[12px] font-semibold flex items-center gap-1.5 whitespace-nowrap transition-all ${shownLevel === op.lv ? 'bg-blue-600 text-white shadow-sm' : 'text-slate-500 hover:text-blue-600'}`}
+                          >
+                            <i className={`fa-solid ${op.icon} text-[11px]`}></i>
+                            <span>{op.label}</span>
+                          </button>
+                        ))}
+                      </div>
                     );
                   })()}
-                  <span className="text-[9px] font-black uppercase text-slate-400 px-3 tracking-widest whitespace-nowrap">{t('procurement.sort.prioritySort')}:</span>
-                  <div className="flex gap-1">
+                  <span className="text-[11px] font-bold text-slate-400 px-3 whitespace-nowrap">{t('procurement.sort.prioritySort')}:</span>
+                  <div className="flex gap-1 flex-wrap">
                     {[
                       { key: 'orderDate', label: t('procurement.sort.poReceived') },
                       { key: 'customer', label: t('procurement.sort.entity') },
@@ -3014,7 +3024,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                       <button
                         key={btn.key}
                         onClick={() => requestSort(btn.key)}
-                        className={`px-4 py-2 rounded-xl text-[9px] font-black uppercase tracking-widest transition-all flex items-center gap-1 ${sortConfig.key === btn.key ? 'bg-white text-blue-600 shadow-md ring-1 ring-blue-50' : 'text-slate-400 hover:text-slate-600'}`}
+                        className={`px-4 py-2 rounded-xl text-[11px] font-bold transition-all flex items-center gap-1 ${sortConfig.key === btn.key ? 'bg-white text-blue-600 shadow-md ring-1 ring-blue-50' : 'text-slate-400 hover:text-slate-600'}`}
                       >
                         {btn.label}
                         <SortIcon column={btn.key} />
@@ -3111,6 +3121,73 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                   return { resourceCount: count, realCost: cost, invoiceTotal: inv, sheetProjectName, projectMissing };
                 })();
 
+                // Trade/Manufacture and Outsourcing levels: 1 the compact row -> click -> 2 the full card (as before, the default) -> click its header -> 3 its components.
+                const rowsTabKey: 'purchases' | 'outsourcing' = activeTab === 'outsourcing' ? 'outsourcing' : 'purchases';
+                const fullRowKey = `${rowsTabKey}:${group.id}`;
+                const showFullCard = isExpanded || (fullRowIds[fullRowKey] ?? rowsLevelByTab[rowsTabKey] >= 2);
+                const canShowRollback = canRollbackToLogged(currentUser?.roles) && !rollbackToLoggedStateRefusal(o, allOrders);
+                const onRollbackClick = (e: React.MouseEvent) => {
+                  e.stopPropagation();
+                  if (anyOrdered) {
+                    alert('Cannot rollback: There are active Purchase Orders on this order. Cancel all POs first using the Cancel PO button on each component.');
+                    return;
+                  }
+                  handleInitiateRollback(o);
+                };
+                if (!showFullCard) {
+                  const statusStyle = getDynamicOrderStatusStyle(o, config);
+                  return (
+                    <div
+                      key={group.id}
+                      data-testid={`proc-compact-row-${group.id}`}
+                      onClick={() => setFullRowIds(prev => ({ ...prev, [fullRowKey]: true }))}
+                      className="px-5 py-3 bg-white rounded-2xl border border-slate-200 shadow-sm flex flex-wrap items-center gap-x-5 gap-y-1.5 cursor-pointer select-none hover:bg-blue-50/60 hover:border-blue-200 transition-all"
+                      title={isAr ? 'انقر لعرض الكارت الكامل' : 'Click to show the full card'}
+                    >
+                      <span className="font-mono text-[12px] font-bold text-blue-600 whitespace-nowrap">
+                        {isProjectConsolidated ? `${isAr ? 'مشروع' : 'Project'}: ${group.projectName}` : o.internalOrderNumber}
+                      </span>
+                      {!isProjectConsolidated && o.customerReferenceNumber && (
+                        <span className="text-[12px] font-semibold text-slate-500 whitespace-nowrap">PO: <span className="text-slate-800">{o.customerReferenceNumber}</span></span>
+                      )}
+                      {isProjectConsolidated && (
+                        <>
+                          <span className="text-[12px] font-semibold text-slate-500 whitespace-nowrap">
+                            {isAr ? 'آخر أمر شراء' : 'Latest PO'}: <span className="text-slate-800">{latestOrder.customerReferenceNumber || 'N/A'}</span>
+                          </span>
+                          <span className="text-[12px] font-semibold text-slate-500 whitespace-nowrap">
+                            {groupOrders.length} {isAr ? 'طلبات' : (groupOrders.length === 1 ? 'order' : 'orders')}
+                          </span>
+                        </>
+                      )}
+                      <span className="text-[13px] font-semibold text-slate-800 min-w-0 truncate max-w-full sm:max-w-[22rem]">{o.customerName}</span>
+                      <span className={`px-2 py-0.5 rounded-md text-[10px] font-bold border whitespace-nowrap bg-${statusStyle.color}-50 text-${statusStyle.color}-600 border-${statusStyle.color}-200`}>
+                        <i className={`fa-solid ${statusStyle.icon} text-[9px] me-1`}></i>{statusStyle.label}
+                      </span>
+                      <span className="text-[12px] font-semibold text-slate-500 whitespace-nowrap">{comps.length} {t('procurement.component.components')}</span>
+                      <span className="ms-auto flex items-center gap-3" onClick={(e) => e.stopPropagation()}>
+                        {canShowRollback && (
+                          <button
+                            data-testid="proc-rollback-btn"
+                            onClick={onRollbackClick}
+                            className={`w-8 h-8 rounded-lg flex items-center justify-center text-xs transition-all ${anyOrdered ? 'bg-slate-100 text-slate-400 cursor-not-allowed' : 'bg-white border border-orange-200 text-orange-500 hover:bg-orange-50'}`}
+                            title={anyOrdered ? t('procurement.actions.rollbackLocked') : t('procurement.actions.rollbackOrder')}
+                            aria-label={anyOrdered ? t('procurement.actions.rollbackLocked') : t('procurement.actions.rollbackOrder')}
+                          >
+                            <i className="fa-solid fa-file-export fa-flip-horizontal"></i>
+                          </button>
+                        )}
+                        <span
+                          className="text-[12px] font-semibold text-blue-600 whitespace-nowrap cursor-pointer"
+                          onClick={() => setFullRowIds(prev => ({ ...prev, [fullRowKey]: true }))}
+                        >
+                          {isAr ? 'التفاصيل' : 'Details'} <i className="fa-solid fa-chevron-down text-[9px]"></i>
+                        </span>
+                      </span>
+                    </div>
+                  );
+                }
+
                 return (
                   <div key={group.id} className="bg-gradient-to-b from-slate-50 to-white rounded-[2rem] border border-slate-200 overflow-hidden transition-all shadow-sm">
                     {/* Order Header */}
@@ -3118,27 +3195,40 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                       onClick={() => toggleOrderExpand(group.id)}
                       className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 p-6 bg-slate-100/80 border-b border-slate-200 cursor-pointer hover:bg-slate-200/60 transition-all select-none group"
                     >
-                      <div className="flex items-center gap-4">
+                      <div className="flex flex-wrap sm:flex-nowrap items-center gap-4 min-w-0">
+                        <button
+                          type="button"
+                          data-testid={`proc-compact-back-${group.id}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setFullRowIds(prev => ({ ...prev, [fullRowKey]: false }));
+                            setExpandedOrderIds(prev => { const next = new Set(prev); next.delete(group.id); next.delete(o.id); return next; });
+                          }}
+                          className="w-8 h-8 rounded-xl bg-white hover:bg-slate-200 text-slate-500 flex items-center justify-center text-xs shrink-0 transition-all border border-slate-200"
+                          title={isAr ? 'عرض مختصر' : 'Show less'}
+                        >
+                          <i className="fa-solid fa-chevron-up"></i>
+                        </button>
                         <div className={`w-12 h-12 rounded-2xl flex items-center justify-center text-lg transition-all shadow-sm ${
                           isExpanded ? 'bg-blue-600 text-white shadow-blue-200' : 'bg-white text-blue-600 group-hover:bg-blue-50'
                         }`}>
                           <i className={`fa-solid ${isExpanded ? 'fa-folder-open' : 'fa-folder'} text-base`}></i>
                         </div>
-                        <div>
-                          <div className="font-mono text-[11px] font-black text-blue-600 tracking-widest flex items-center flex-nowrap gap-2 whitespace-nowrap">
+                        <div className="min-w-0">
+                          <div className="text-[11px] font-bold text-blue-600 flex items-center flex-wrap gap-2">
                             {isProjectConsolidated ? (
                               <>
                                 <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-violet-100 text-violet-800 border border-violet-300 font-sans text-xs font-black shadow-xs whitespace-nowrap shrink-0">
                                   <i className="fa-solid fa-diagram-project text-violet-600"></i>
                                   Project: <strong>{group.projectName}</strong>
                                 </span>
-                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-teal-50 text-teal-700 border border-teal-200 text-[9px] font-black uppercase tracking-tight shadow-xs whitespace-nowrap shrink-0" title="Consolidated Blanket Project Orders">
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-teal-50 text-teal-700 border border-teal-200 text-[11px] font-bold shadow-xs whitespace-nowrap shrink-0" title="Consolidated Blanket Project Orders">
                                   <i className="fa-solid fa-layer-group text-[8px]"></i> Blanket Project ({groupOrders.length} {groupOrders.length === 1 ? 'Order' : 'Orders'})
                                 </span>
                               </>
                             ) : (
                               <>
-                                <span className="whitespace-nowrap shrink-0">{o.internalOrderNumber}</span>
+                                <span className="font-mono whitespace-nowrap shrink-0">{o.internalOrderNumber}</span>
                                 {o.customerReferenceNumber && (
                                   <span className="text-[10px] font-bold text-slate-600 bg-slate-200/80 px-2 py-0.5 rounded-lg border border-slate-300 font-mono tracking-normal whitespace-nowrap shrink-0" title="Customer PO Reference">
                                     PO: <span className="text-slate-900 font-black">{o.customerReferenceNumber}</span>
@@ -3150,11 +3240,11 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                                   return (
                                     <>
                                       {supplierPos.map(po => (
-                                        <span key={po} className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-blue-50 text-blue-700 border border-blue-200 font-mono text-[9px] font-black uppercase tracking-tight shadow-xs whitespace-nowrap shrink-0" title="Issued Supplier PO Number">
+                                        <span key={po} className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-blue-50 text-blue-700 border border-blue-200 font-mono text-[11px] font-bold shadow-xs whitespace-nowrap shrink-0" title="Issued Supplier PO Number">
                                           <i className="fa-solid fa-file-invoice text-[8px]"></i> {po}
                                         </span>
                                       ))}
-                                      <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-${statusStyle.color}-50 text-${statusStyle.color}-600 border border-${statusStyle.color}-200 text-[9px] font-black uppercase tracking-tight shadow-xs whitespace-nowrap shrink-0`} title={`Order Workflow Status: ${statusStyle.label}`}>
+                                      <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-${statusStyle.color}-50 text-${statusStyle.color}-600 border border-${statusStyle.color}-200 text-[11px] font-bold shadow-xs whitespace-nowrap shrink-0`} title={`Order Workflow Status: ${statusStyle.label}`}>
                                         <i className={`fa-solid ${statusStyle.icon} text-[8px]`}></i> {statusStyle.label}
                                       </span>
                                     </>
@@ -3164,7 +3254,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                                   const poType = isOrderBlanketType(o) ? 'Blanket' : getOrderPoType(o);
                                   const cfg = getPoTypeConfig(poType);
                                   return (
-                                    <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md ${cfg.badgeClass} border text-[9px] font-black uppercase tracking-tight shadow-xs whitespace-nowrap shrink-0`} title={cfg.label}>
+                                    <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md ${cfg.badgeClass} border text-[11px] font-bold shadow-xs whitespace-nowrap shrink-0`} title={cfg.label}>
                                       <i className={`fa-solid ${cfg.icon} text-[8px]`}></i> {cfg.shortLabel}
                                     </span>
                                   );
@@ -3172,11 +3262,11 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                                 {(() => {
                                   const pName = getOrderProjName(o);
                                   return pName ? (
-                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-violet-50 text-violet-700 border border-violet-200 text-[9px] font-black uppercase tracking-tight shadow-xs whitespace-nowrap shrink-0" title={`Project Name: ${pName}`}>
+                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-violet-50 text-violet-700 border border-violet-200 text-[11px] font-bold shadow-xs whitespace-nowrap shrink-0" title={`Project Name: ${pName}`}>
                                       <i className="fa-solid fa-diagram-project text-violet-500"></i> Project: <strong className="text-violet-700">{pName}</strong>
                                     </span>
                                   ) : (
-                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 text-slate-500 border border-slate-200 text-[9px] font-bold uppercase tracking-tight whitespace-nowrap shrink-0" title="Non-Project Order">
+                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 text-slate-500 border border-slate-200 text-[11px] font-bold whitespace-nowrap shrink-0" title="Non-Project Order">
                                       <i className="fa-solid fa-folder-minus text-slate-400"></i> Non-Project
                                     </span>
                                   );
@@ -3184,7 +3274,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                               </>
                             )}
                             {itemsInFactoryCount > 0 && (
-                              <span className="px-2 py-0.5 rounded-full bg-orange-100 text-orange-700 font-sans text-[9px] uppercase tracking-normal border border-orange-200 whitespace-nowrap shrink-0" title={`${itemsInFactoryCount} of ${totalItems} line items are already in or ready for the factory.`}>
+                              <span className="px-2 py-0.5 rounded-full bg-orange-100 text-orange-700 font-sans text-[11px] border border-orange-200 whitespace-nowrap shrink-0" title={`${itemsInFactoryCount} of ${totalItems} line items are already in or ready for the factory.`}>
                                 <i className="fa-solid fa-bolt mr-1"></i>
                                 {itemsInFactoryCount}/{totalItems} {t('procurement.component.factoryReady')}
                               </span>
@@ -3192,10 +3282,10 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                           </div>
                           <div className="font-black text-slate-800 text-sm mt-1 flex items-center gap-2 flex-wrap">
                             <span>{o.customerName}</span>
-                            <span className="text-[9px] text-slate-500 font-bold uppercase inline-flex items-center gap-1.5 bg-slate-50 px-2 py-0.5 rounded-md border border-slate-200 whitespace-nowrap shrink-0">
+                            <span className="text-[11px] text-slate-500 font-bold inline-flex flex-wrap items-center gap-1.5 bg-slate-50 px-2 py-0.5 rounded-md border border-slate-200">
                               <span className="whitespace-nowrap">{comps.length} {t('procurement.component.components')}</span>
                               <span className="text-slate-300">•</span>
-                              <span className="text-blue-600 font-black flex items-center gap-1 hover:text-blue-700 whitespace-nowrap">
+                              <span className="text-blue-600 font-bold flex items-center gap-1 hover:text-blue-700">
                                 {isExpanded ? 'Click to collapse' : 'Expand to show components'}
                                 <i className={`fa-solid ${isExpanded ? 'fa-chevron-up' : 'fa-chevron-down'} text-[8px]`}></i>
                               </span>
@@ -3205,8 +3295,8 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                           {/* Quick info of latest order & dropdown link to show project orders history subcard */}
                           {isProjectConsolidated && (
                             <div className="mt-2.5 flex items-center gap-2.5 flex-wrap" onClick={(e) => e.stopPropagation()}>
-                              <div className="inline-flex items-center gap-2 bg-white/90 border border-slate-200 px-3 py-1 rounded-xl text-[10px] shadow-2xs font-mono">
-                                <span className="text-[8px] font-black uppercase text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded tracking-wider font-sans">
+                              <div className="inline-flex flex-wrap items-center gap-2 bg-white/90 border border-slate-200 px-3 py-1 rounded-xl text-[10px] shadow-2xs font-mono">
+                                <span className="text-[11px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded font-sans">
                                   ★ Latest PO
                                 </span>
                                 <span className="font-black text-slate-900" title="Customer PO Number">
@@ -3227,7 +3317,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                               <button
                                 type="button"
                                 onClick={(e) => toggleProjectHistory(group.id, e)}
-                                className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-xl text-[10px] font-black uppercase tracking-wider transition-all cursor-pointer shadow-xs ${
+                                className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-xl text-[12px] font-bold transition-all cursor-pointer shadow-xs ${
                                   isHistoryExpanded
                                     ? 'bg-blue-600 text-white ring-2 ring-blue-200'
                                     : 'bg-white border border-blue-200 text-blue-700 hover:bg-blue-50'
@@ -3244,18 +3334,11 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                       </div>
                       <div className="flex items-center gap-3 flex-wrap" onClick={(e) => e.stopPropagation()}>
                         {/* Rollback button - blocked if any component has PO; v1.0001227: shown only to the roles that may cancel the order; v1.0001233: hidden where the state guard refuses (call-off / contract closed) */}
-                        {canRollbackToLogged(currentUser?.roles) && !rollbackToLoggedStateRefusal(o, allOrders) && (
+                        {canShowRollback && (
                         <button
                           data-testid="proc-rollback-btn"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            if (anyOrdered) {
-                              alert('Cannot rollback: There are active Purchase Orders on this order. Cancel all POs first using the Cancel PO button on each component.');
-                              return;
-                            }
-                            handleInitiateRollback(o);
-                          }}
-                          className={`px-4 py-2 rounded-xl text-[9px] font-black uppercase flex items-center gap-2 transition-all ${anyOrdered ? 'bg-slate-200 text-slate-400 cursor-not-allowed' : 'bg-white border border-orange-200 text-orange-500 hover:bg-orange-50'
+                          onClick={onRollbackClick}
+                          className={`px-4 py-2 rounded-xl text-[11px] font-bold flex items-center gap-2 transition-all ${anyOrdered ? 'bg-slate-200 text-slate-400 cursor-not-allowed' : 'bg-white border border-orange-200 text-orange-500 hover:bg-orange-50'
                             }`}
                           title={anyOrdered ? t('procurement.actions.rollbackLocked') : t('procurement.actions.rollbackOrder')}
                         >
@@ -3271,7 +3354,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                             <div className="flex items-center gap-2 bg-slate-50 border border-slate-200 px-3 py-1.5 rounded-xl text-slate-700">
                               <i className="fa-solid fa-calendar-day text-purple-600 text-xs"></i>
                               <div className="flex flex-col">
-                                <span className="text-[8px] font-black uppercase tracking-wider text-slate-400 leading-none">
+                                <span className="text-[11px] font-bold text-slate-400 leading-none">
                                   {t('procurement.outsourcingCard.poIssueDate') || 'PO Date'}
                                 </span>
                                 <span className="text-[11px] font-black mt-0.5">
@@ -3293,7 +3376,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                             >
                               <i className="fa-solid fa-users text-emerald-600 text-xs"></i>
                               <div className="flex flex-col">
-                                <span className="text-[8px] font-black uppercase tracking-wider text-emerald-700 leading-none">
+                                <span className="text-[11px] font-bold text-emerald-700 leading-none">
                                   {t('procurement.outsourcingCard.workingResources') || 'Working Resources'}
                                 </span>
                                 <span className="text-[11px] font-black mt-0.5">
@@ -3315,7 +3398,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                             >
                               <i className="fa-solid fa-coins text-blue-600 text-xs"></i>
                               <div className="flex flex-col">
-                                <span className="text-[8px] font-black uppercase tracking-wider text-blue-700 leading-none">
+                                <span className="text-[11px] font-bold text-blue-700 leading-none">
                                   {t('procurement.outsourcingCard.realCostToCompany') || 'Real Cost'}
                                 </span>
                                 <span className="text-[11px] font-black mt-0.5">
@@ -3325,11 +3408,11 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                             </div>
 
                             {/* Upload Updated Sheet + Erase Wrong Data Checkbox */}
-                            <div className="flex items-center gap-2 bg-white border border-slate-200 p-1 rounded-xl shadow-xs">
+                            <div className="flex flex-wrap items-center gap-2 bg-white border border-slate-200 p-1 rounded-xl shadow-xs">
                               <button
                                 disabled={isUploadClosed(o)}
                                 onClick={(e) => triggerHeaderCostSheetUpload(o, e)}
-                                className="px-3 py-1.5 bg-purple-600 hover:bg-purple-700 text-white rounded-lg text-[10px] font-black uppercase flex items-center gap-1.5 shadow-sm transition-all cursor-pointer whitespace-nowrap disabled:bg-slate-300 disabled:text-slate-500 disabled:shadow-none disabled:cursor-not-allowed"
+                                className="px-3 py-1.5 bg-purple-600 hover:bg-purple-700 text-white rounded-lg text-[12px] font-bold flex items-center gap-1.5 shadow-sm transition-all cursor-pointer disabled:bg-slate-300 disabled:text-slate-500 disabled:shadow-none disabled:cursor-not-allowed"
                                 title="Upload updated Excel cost sheet"
                               >
                                 <i className="fa-solid fa-cloud-arrow-up"></i>
@@ -3359,7 +3442,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                             </div>
 
                             {/* View & Download Sheet */}
-                            <div className="flex items-center gap-1.5">
+                            <div className="flex flex-wrap items-center gap-1.5">
                               {targetItem?.costSheetFile && (
                                 <button
                                   onClick={(e) => {
@@ -3371,7 +3454,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                                     link.click();
                                     document.body.removeChild(link);
                                   }}
-                                  className="px-3 py-1.5 rounded-lg text-[9px] font-black uppercase bg-emerald-50 border border-emerald-200 text-emerald-700 hover:bg-emerald-100 transition-all flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                                  className="px-3 py-1.5 rounded-lg text-[11px] font-bold bg-emerald-50 border border-emerald-200 text-emerald-700 hover:bg-emerald-100 transition-all flex items-center gap-1 cursor-pointer whitespace-nowrap"
                                   title="Download current Excel cost sheet"
                                 >
                                   <i className="fa-solid fa-file-excel text-emerald-600"></i>
@@ -3384,7 +3467,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                                   e.stopPropagation();
                                   openCostSheetModal(o);
                                 }}
-                                className="px-3 py-1.5 rounded-lg text-[9px] font-black uppercase bg-violet-50 border border-violet-200 text-violet-700 hover:bg-violet-100 transition-all flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                                className="px-3 py-1.5 rounded-lg text-[11px] font-bold bg-violet-50 border border-violet-200 text-violet-700 hover:bg-violet-100 transition-all flex items-center gap-1 cursor-pointer whitespace-nowrap"
                                 title="Open interactive spreadsheet viewer"
                               >
                                 <i className="fa-solid fa-table-cells text-violet-600"></i>
@@ -3395,7 +3478,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                             {/* No RFP Needed Checkbox */}
                             <label
                               onClick={(e) => e.stopPropagation()}
-                              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[9px] font-black uppercase cursor-pointer select-none transition-all bg-amber-50 border-amber-300 text-amber-900 shadow-xs"
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-bold cursor-pointer select-none transition-all bg-amber-50 border-amber-300 text-amber-900 shadow-xs"
                               title="No RFP needed for outsourcing contract"
                             >
                               <input
@@ -3431,12 +3514,12 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
 
                               return (
                                 <div className="flex flex-col gap-1.5 bg-slate-50 px-2.5 py-2 rounded-xl border border-slate-200">
-                                  <div className="flex items-center justify-between gap-2">
-                                    <span className="font-black text-[8px] text-slate-500 flex items-center gap-1.5 uppercase tracking-wider">
+                                  <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <span className="font-bold text-[11px] text-slate-500 flex items-center gap-1.5">
                                       <i className="fa-solid fa-clock-rotate-left text-slate-400"></i>
                                       {t('procurement.outsourcingCard.sheetHistory') || 'Cost Sheet History'} ({curMonthLabel})
                                     </span>
-                                    <span className="text-[7px] font-bold text-slate-400 uppercase tracking-widest">
+                                    <span className="text-[10px] font-bold text-slate-400">
                                       Current Month Only
                                     </span>
                                   </div>
@@ -3447,7 +3530,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                                         return (
                                           <div key={rec.id || rIdx} className="flex flex-col items-center gap-0.5">
                                             {isLatestInMonth && (
-                                              <span className="text-[7px] font-black uppercase tracking-wider text-emerald-600 leading-none px-1">
+                                              <span className="text-[10px] font-bold text-emerald-600 leading-none px-1">
                                                 ★ Latest
                                               </span>
                                             )}
@@ -3487,7 +3570,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                                                     alert((isAr && err.errorAr) || err.message || 'Failed to delete cost sheet record');
                                                   }
                                                 }}
-                                                className={`px-1.5 py-0.5 rounded text-[7px] font-black uppercase tracking-wider transition-all flex items-center gap-0.5 ${
+                                                className={`px-1.5 py-0.5 rounded text-[10px] font-bold transition-all flex items-center gap-0.5 ${
                                                   isOnlyOverallSheet
                                                     ? 'bg-slate-100 text-slate-300 border border-slate-200 cursor-not-allowed'
                                                     : 'bg-rose-50 border border-rose-300 text-rose-600 hover:bg-rose-100 hover:text-rose-700 cursor-pointer'
@@ -3520,7 +3603,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                                   const firstPoComp = comps.find(x => Boolean(x.comp.poNumber))?.comp;
                                   if (firstPoComp) handleDownloadPO(o, firstPoComp);
                                 }}
-                                className="px-4 py-2 rounded-xl text-[9px] font-black uppercase bg-white border border-blue-600 text-blue-600 hover:bg-blue-50 shadow-xs flex items-center gap-2 transition-all"
+                                className="px-4 py-2 rounded-xl text-[11px] font-bold bg-white border border-blue-600 text-blue-600 hover:bg-blue-50 shadow-xs flex items-center gap-2 transition-all"
                                 title="Download Supplier Purchase Order (Grouped by Supplier or Per Item)"
                               >
                                 <i className="fa-solid fa-file-pdf"></i> {t('procurement.po.downloadPO') || 'Download PO'}
@@ -3545,7 +3628,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                                     setActiveAction({ type: 'PO', order: o, item: sameSupplier[0].item, comp: sameSupplier[0].comp });
                                   }
                                 }}
-                                className={`px-5 py-2.5 rounded-xl text-[10px] font-black uppercase shadow-lg flex items-center gap-2 transition-all ${poBlockedByMargin(o) || !allOrderProcurementAwarded ? 'bg-slate-200 text-slate-400 cursor-not-allowed' : 'bg-emerald-600 text-white hover:bg-emerald-700 shadow-emerald-100'
+                                className={`px-5 py-2.5 rounded-xl text-[12px] font-bold shadow-lg flex items-center gap-2 transition-all ${poBlockedByMargin(o) || !allOrderProcurementAwarded ? 'bg-slate-200 text-slate-400 cursor-not-allowed' : 'bg-emerald-600 text-white hover:bg-emerald-700 shadow-emerald-100'
                                   }`}
                               >
                                 <i className="fa-solid fa-file-invoice"></i> {t('procurement.po.issuePOAll')}
@@ -3571,7 +3654,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                                         openCostSheetModal(o);
                                       }
                                     }}
-                                    className="px-4 py-2.5 rounded-xl text-[10px] font-black uppercase bg-emerald-600 text-white hover:bg-emerald-700 shadow-md shadow-emerald-100 transition-all flex items-center gap-2 whitespace-nowrap"
+                                    className="px-4 py-2.5 rounded-xl text-[12px] font-bold bg-emerald-600 text-white hover:bg-emerald-700 shadow-md shadow-emerald-100 transition-all flex items-center gap-2 whitespace-nowrap"
                                     title="Download attached Excel cost sheet"
                                   >
                                     <i className="fa-solid fa-file-excel"></i> Download Cost Sheet
@@ -3581,7 +3664,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                                 <button
                                   disabled={isUploadClosed(o)}
                                   onClick={(e) => triggerHeaderCostSheetUpload(o, e)}
-                                  className="px-4 py-2.5 rounded-xl text-[10px] font-black uppercase bg-blue-600 text-white hover:bg-blue-700 shadow-md shadow-blue-100 transition-all flex items-center gap-2 whitespace-nowrap disabled:bg-slate-300 disabled:text-slate-500 disabled:shadow-none disabled:cursor-not-allowed"
+                                  className="px-4 py-2.5 rounded-xl text-[12px] font-bold bg-blue-600 text-white hover:bg-blue-700 shadow-md shadow-blue-100 transition-all flex items-center gap-2 whitespace-nowrap disabled:bg-slate-300 disabled:text-slate-500 disabled:shadow-none disabled:cursor-not-allowed"
                                   title="Upload cost sheet"
                                 >
                                   <i className="fa-solid fa-file-arrow-up"></i> Upload
@@ -3592,7 +3675,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                                     e.stopPropagation();
                                     openCostSheetModal(o);
                                   }}
-                                  className="px-5 py-2.5 rounded-xl text-[10px] font-black uppercase bg-violet-600 text-white hover:bg-violet-700 shadow-md shadow-violet-100 transition-all flex items-center gap-2 whitespace-nowrap"
+                                  className="px-5 py-2.5 rounded-xl text-[12px] font-bold bg-violet-600 text-white hover:bg-violet-700 shadow-md shadow-violet-100 transition-all flex items-center gap-2 whitespace-nowrap"
                                   title="Open interactive cost sheet viewer/editor"
                                 >
                                   <i className="fa-solid fa-file-lines"></i> Cost Sheet
@@ -3600,7 +3683,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
 
                                 <label
                                   onClick={(e) => e.stopPropagation()}
-                                  className={`inline-flex items-center gap-2 px-3 py-2 rounded-xl border text-[9px] font-black uppercase cursor-pointer select-none transition-all ${
+                                  className={`inline-flex items-center gap-2 px-3 py-2 rounded-xl border text-[11px] font-bold cursor-pointer select-none transition-all ${
                                     isOrderNoRfpBoxTicked(o)
                                       ? 'bg-amber-50 border-amber-300 text-amber-900 shadow-sm'
                                       : 'bg-slate-50 border-slate-200 text-slate-500 hover:border-slate-300'
@@ -3621,13 +3704,13 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                             )}
 
                             {anyOrderProcurementNotReady && (
-                              <div className="flex items-center gap-1.5 text-[8px] font-black text-rose-600 uppercase bg-rose-50 px-3 py-1.5 rounded-lg">
+                              <div className="flex items-center gap-1.5 text-[11px] font-bold text-rose-600 bg-rose-50 px-3 py-1.5 rounded-lg">
                                 <i className="fa-solid fa-circle-exclamation"></i>
                                 {t('procurement.actions.notAllReady')}
                               </div>
                             )}
                             {!readyForPo && !allOrderedOrHigher && !anyOrderProcurementNotReady && (
-                              <div className="flex items-center gap-1.5 text-[8px] font-black text-amber-600 uppercase bg-amber-50 px-3 py-1.5 rounded-lg">
+                              <div className="flex items-center gap-1.5 text-[11px] font-bold text-amber-600 bg-amber-50 px-3 py-1.5 rounded-lg">
                                 <i className="fa-solid fa-hourglass-half"></i>
                                 {t('procurement.actions.allMustBeAwarded')}
                               </div>
@@ -3669,7 +3752,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                           <div className="flex items-center justify-between mb-3 flex-wrap gap-2">
                             <div className="flex items-center gap-2">
                               <i className="fa-solid fa-layer-group text-blue-600 text-xs"></i>
-                              <span className="text-[11px] font-black uppercase text-slate-800 tracking-wider">
+                              <span className="text-[11px] font-bold text-slate-800">
                                 Project Orders History — {group.projectName} ({groupOrders.length} {groupOrders.length === 1 ? 'Order' : 'Orders'})
                               </span>
                             </div>
@@ -3679,7 +3762,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                           </div>
 
                           <div className="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-xs">
-                            <div className="grid grid-cols-12 gap-3 px-4 py-2.5 bg-slate-100/80 border-b border-slate-200 text-[9px] font-black uppercase text-slate-600 tracking-wider">
+                            <div className="grid grid-cols-12 gap-3 px-4 py-2.5 bg-slate-100/80 border-b border-slate-200 text-[11px] font-bold text-slate-600">
                               <div className="col-span-3">Customer PO Number</div>
                               <div className="col-span-2">Internal Order #</div>
                               <div className="col-span-2">Received Date</div>
@@ -3712,7 +3795,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                                         {ord.customerReferenceNumber || '—'}
                                       </span>
                                       {isOrdLatest && (
-                                        <span className="text-[8px] font-black uppercase tracking-wider bg-emerald-100 text-emerald-800 border border-emerald-300 px-1.5 py-0.5 rounded leading-none">
+                                        <span className="text-[11px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300 px-1.5 py-0.5 rounded leading-none">
                                           ★ Latest
                                         </span>
                                       )}
@@ -3824,25 +3907,25 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                                   dynamicStatus === 'GRACE_PERIOD' ? 'fa-hourglass-end' : 'fa-diagram-project'
                                 }`}></i>
                               </div>
-                              <div>
+                              <div className="min-w-0 break-words">
                                 <div className="flex items-center gap-2 flex-wrap">
-                                  <span className="text-[10px] font-black text-blue-600 font-mono tracking-widest uppercase">{plainText(c.componentNumber)}</span>
+                                  <span className="text-[12px] font-bold text-blue-600 font-mono">{plainText(c.componentNumber)}</span>
                                   {isProjectConsolidated && groupOrders.length > 1 && (
                                     <span className="text-[9px] font-black text-slate-700 bg-slate-200/80 px-2 py-0.5 rounded border border-slate-300 font-mono" title="Customer PO Reference">
                                       PO: {effectiveOrder.customerReferenceNumber || effectiveOrder.internalOrderNumber}
                                     </span>
                                   )}
-                                  {c.supplierPartNumber && <span className="text-[10px] font-black text-amber-600 font-mono tracking-widest uppercase border border-amber-200 bg-amber-50 px-1 rounded">MFR P/N: {plainText(c.supplierPartNumber)}</span>}
+                                  {c.supplierPartNumber && <span className="text-[12px] font-bold text-amber-600 font-mono border border-amber-200 bg-amber-50 px-1 rounded">MFR P/N: {plainText(c.supplierPartNumber)}</span>}
                                   {dynamicStatus !== 'RUNNING_OUTSOURCING_CONTRACT' && (
-                                    <span className={`px-2 py-0.5 text-[8px] font-black rounded uppercase ${
+                                    <span className={`px-2 py-0.5 text-[11px] font-bold rounded ${
                                       dynamicStatus === 'ORDERED' || dynamicStatus === 'RUNNING_CONTRACT' ? 'bg-emerald-600 text-white' :
                                       dynamicStatus === 'WAITING_CONTRACT_START' ? 'bg-purple-600 text-white' :
                                       dynamicStatus === 'AWARDED' ? 'bg-amber-600 text-white' :
                                       dynamicStatus === 'GRACE_PERIOD' ? 'bg-rose-600 text-white' : 'bg-slate-900 text-white'
-                                    }`}>{dynamicStatus.replace(/_/g, ' ')}</span>
+                                    }`}>{(() => { const w = dynamicStatus.replace(/_/g, ' ').toLowerCase(); return w.charAt(0).toUpperCase() + w.slice(1); })()}</span>
                                   )}
                                   {plainText(c.poNumber) && (
-                                    <span className="text-[9px] font-black text-blue-700 uppercase border border-blue-200 bg-blue-50 px-2 py-0.5 rounded font-mono ml-1" title="Issued Supplier PO Number">
+                                    <span className="text-[11px] font-bold text-blue-700 border border-blue-200 bg-blue-50 px-2 py-0.5 rounded font-mono ml-1" title="Issued Supplier PO Number">
                                       <i className="fa-solid fa-file-invoice mr-1"></i>{plainText(c.poNumber)}
                                     </span>
                                   )}
@@ -3850,30 +3933,30 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                                     <SupplierScheduleButton supplierId={c.supplierId} poNumber={plainText(c.poNumber)} name={`${plainText(c.poNumber)} - ${plainText(c.supplierName)}`} testid={`proc-schedule-${c.id}`} />
                                   )}
                                   {plainText(c.rfpId) && ['RFP_SENT', 'AWARDED'].includes(c.status || '') && (
-                                    <span className="text-[9px] font-black text-blue-600 uppercase border border-blue-200 bg-blue-50 px-2 rounded ml-1" title="RFP Batch Group">
+                                    <span className="text-[11px] font-bold text-blue-600 border border-blue-200 bg-blue-50 px-2 rounded ml-1" title="RFP Batch Group">
                                       BATCH: {plainText(c.rfpId).substring(0, 6)}
                                     </span>
                                   )}
                                   {c.cancellationReason && c.status === 'PENDING_OFFER' && (
-                                    <span className="text-[9px] font-black text-rose-700 uppercase border border-rose-200 bg-rose-50 px-2 py-0.5 rounded ml-1" title={`PO Cancelled: ${c.cancellationReason}`}>
+                                    <span className="text-[11px] font-bold text-rose-700 border border-rose-200 bg-rose-50 px-2 py-0.5 rounded ml-1" title={`PO Cancelled: ${c.cancellationReason}`}>
                                       <i className="fa-solid fa-ban mr-1"></i>
                                       PO CANCELLED {c.cancelledPoNumber ? `(${c.cancelledPoNumber})` : ''}
                                     </span>
                                   )}
                                   {c.isExtension && (
-                                    <span className="text-[9px] font-black text-purple-700 uppercase border border-purple-200 bg-purple-50 px-2 py-0.5 rounded ml-1" title={`Order Extension (Original PO Qty: ${c.originalPoQuantity || 'N/A'}). ${c.extensionReason || ''}`}>
+                                    <span className="text-[11px] font-bold text-purple-700 border border-purple-200 bg-purple-50 px-2 py-0.5 rounded ml-1" title={`Order Extension (Original PO Qty: ${c.originalPoQuantity || 'N/A'}). ${c.extensionReason || ''}`}>
                                       <i className="fa-solid fa-code-branch mr-1"></i>
                                       PO EXTENDED {c.originalPoQuantity ? `(ORIG: ${c.originalPoQuantity})` : ''}
                                     </span>
                                   )}
                                   {c.splitFromExtensionPo && (
-                                    <span className="text-[9px] font-black text-indigo-700 uppercase border border-indigo-200 bg-indigo-50 px-2 py-0.5 rounded ml-1" title={`Split from extended PO ${plainText(c.splitFromExtensionPo)} remainder to reprocure. ${c.splitReason || ''}`}>
+                                    <span className="text-[11px] font-bold text-indigo-700 border border-indigo-200 bg-indigo-50 px-2 py-0.5 rounded ml-1" title={`Split from extended PO ${plainText(c.splitFromExtensionPo)} remainder to reprocure. ${c.splitReason || ''}`}>
                                       <i className="fa-solid fa-arrows-split-up-and-left mr-1"></i>
                                       REMAINDER FROM {plainText(c.splitFromExtensionPo)}
                                     </span>
                                   )}
                                   {c.revertReason && c.status === 'AWARDED' && (
-                                    <span className="text-[9px] font-black text-amber-700 uppercase border border-amber-200 bg-amber-50 px-2 py-0.5 rounded ml-1" title={`Reverted from PO: ${c.revertReason}`}>
+                                    <span className="text-[11px] font-bold text-amber-700 border border-amber-200 bg-amber-50 px-2 py-0.5 rounded ml-1" title={`Reverted from PO: ${c.revertReason}`}>
                                       <i className="fa-solid fa-rotate-left mr-1"></i>
                                       REVERTED FROM PO {c.revertedPoNumber ? `(${c.revertedPoNumber})` : ''}
                                     </span>
@@ -3881,7 +3964,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                                   {activeTab === 'outsourcing' && (c.status === 'PENDING_OFFER' || c.status === 'RUNNING_OUTSOURCING_CONTRACT' || isCompNoRfp(effectiveOrder, i, c)) && (
                                     <label
                                       onClick={(e) => e.stopPropagation()}
-                                      className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md border text-[8px] font-black uppercase cursor-pointer transition-all ${
+                                      className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md border text-[11px] font-bold cursor-pointer transition-all ${
                                         isCompNoRfp(effectiveOrder, i, c)
                                           ? 'bg-amber-50 border-amber-200 text-amber-800'
                                           : 'bg-slate-50 border-slate-200 text-slate-400 hover:border-slate-300'
@@ -3898,10 +3981,10 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                                     </label>
                                   )}
                                 </div>
-                                <div className="font-black text-slate-800 text-base tracking-tight">
+                                <div className="font-black text-slate-800 text-base tracking-tight break-words">
                                   {plainText(c.description)}
                                   {c.contractStartDate && (
-                                    <span className="ml-3 text-[9px] font-black text-purple-600 uppercase tracking-wide">
+                                    <span className="ml-3 text-[11px] font-bold text-purple-600">
                                       <i className="fa-solid fa-calendar-check mr-1"></i>{t('procurement.component.start')}: {new Date(c.contractStartDate).toLocaleDateString()}
                                       {c.contractStartDate && c.contractDuration && (() => {
                                         const endDate = calculateContractEndDate(c.contractStartDate, c.contractDuration);
@@ -3919,7 +4002,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                                     </span>
                                   )}
                                 </div>
-                                <div className="text-[9px] text-slate-400 font-bold uppercase mt-1 flex flex-wrap gap-x-2 gap-y-1">
+                                <div className="text-[11px] text-slate-400 font-bold mt-1 flex flex-wrap gap-x-2 gap-y-1">
                                   <span>{t('procurement.component.item')}: {plainText(i.orderNumber)}</span>
                                   <span>•</span>
                                   <span>{t('procurement.component.orderedQty')}: {plainText(c.quantity)} {plainText(c.unit)}</span>
@@ -3965,12 +4048,12 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                             </div>
                             {isContractExpired ? (
                               <div className="flex flex-col items-end gap-2 mt-4 pt-4 border-t border-slate-100 w-full">
-                                <div className="text-[10px] font-black text-rose-600 bg-rose-50 px-3 py-1.5 rounded-lg border border-rose-200 uppercase tracking-widest">
+                                <div className="text-[12px] font-bold text-rose-600 bg-rose-50 px-3 py-1.5 rounded-lg border border-rose-200">
                                   <i className="fa-solid fa-triangle-exclamation mr-1.5"></i>{t('procurement.component.contractExpired')}
                                 </div>
                                 <button
                                   onClick={() => setActiveAction({ type: 'REVIVE_CONTRACT', order: o, item: i, comp: c })}
-                                  className="px-5 py-2.5 bg-emerald-600 text-white rounded-lg text-[10px] font-black uppercase shadow-lg hover:bg-emerald-700 transition-all flex items-center gap-2 mt-2"
+                                  className="px-5 py-2.5 bg-emerald-600 text-white rounded-lg text-[12px] font-bold shadow-lg hover:bg-emerald-700 transition-all flex items-center gap-2 mt-2"
                                 >
                                   <i className="fa-solid fa-heart-pulse"></i> {t('procurement.actions.reviveContract')}
                                 </button>
@@ -4026,7 +4109,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                                          const sameRfpIds = c.rfpId ? comps.filter(x => x.comp.rfpId === c.rfpId).map(x => x.comp.id!) : [c.id!];
                                          setRfpCompSelection(sameRfpIds);
                                        }}
-                                         className="px-4 py-2 rounded-lg text-[9px] font-black uppercase shadow-sm transition-all bg-slate-900 text-white hover:bg-black"
+                                         className="px-4 py-2 rounded-lg text-[11px] font-bold shadow-sm transition-all bg-slate-900 text-white hover:bg-black"
                                        >{t('procurement.rfp.sendRfp')}</button>
                                      </div>
                                    )}
@@ -4047,7 +4130,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                                             link.click();
                                             document.body.removeChild(link);
                                           }}
-                                          className="px-3 py-1.5 bg-emerald-50 border border-emerald-200 text-emerald-700 hover:bg-emerald-100 rounded-lg text-[9px] font-black uppercase shadow-xs transition-all flex items-center gap-1.5 cursor-pointer"
+                                          className="px-3 py-1.5 bg-emerald-50 border border-emerald-200 text-emerald-700 hover:bg-emerald-100 rounded-lg text-[11px] font-bold shadow-xs transition-all flex items-center gap-1.5 cursor-pointer"
                                           title="Download attached Excel cost sheet"
                                         >
                                           <i className="fa-solid fa-file-excel text-emerald-600"></i>
@@ -4059,7 +4142,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                                           e.stopPropagation();
                                           openCostSheetModal(o);
                                         }}
-                                        className="px-3 py-1.5 bg-violet-50 border border-violet-200 text-violet-700 hover:bg-violet-100 rounded-lg text-[9px] font-black uppercase shadow-xs transition-all flex items-center gap-1.5 cursor-pointer"
+                                        className="px-3 py-1.5 bg-violet-50 border border-violet-200 text-violet-700 hover:bg-violet-100 rounded-lg text-[11px] font-bold shadow-xs transition-all flex items-center gap-1.5 cursor-pointer"
                                         title="Open spreadsheet viewer"
                                       >
                                         <i className="fa-solid fa-table-cells text-violet-600"></i>
@@ -4071,7 +4154,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                                     <div className="flex items-center gap-3">
                                       <button
                                         onClick={() => handleDownloadExistingRfp(o, c, comps)}
-                                        className="px-3 py-1.5 bg-white border border-slate-900 text-slate-900 rounded-lg text-[9px] font-black uppercase shadow-sm hover:bg-slate-50 transition-all flex items-center gap-1.5"
+                                        className="px-3 py-1.5 bg-white border border-slate-900 text-slate-900 rounded-lg text-[11px] font-bold shadow-sm hover:bg-slate-50 transition-all flex items-center gap-1.5"
                                       >
                                         <i className="fa-solid fa-file-pdf"></i> {t('procurement.rfp.downloadRfp')}
                                       </button>
@@ -4086,7 +4169,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                                         setAwardCosts(Object.fromEntries(displayComps.map(x => [x.comp.id!, (x.comp.unitCost || 0).toString()])));
                                         setAwardTaxPercent(String(taxPctOrDefault(c.taxPercent))); // ERP-PODOC-VAT0: a part stored at 0 percent is offered 0
                                       }}
-                                        className="px-4 py-2 bg-amber-600 text-white rounded-lg text-[9px] font-black uppercase shadow-sm hover:bg-amber-700 transition-all"
+                                        className="px-4 py-2 bg-amber-600 text-white rounded-lg text-[11px] font-bold shadow-sm hover:bg-amber-700 transition-all"
                                       >{t('procurement.rfp.awardTender')}</button>
                                     </div>
                                   )}
@@ -4094,7 +4177,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                                     <div className="flex flex-col items-end gap-1.5">
                                       <div className="flex items-center gap-2">
                                         {!allOrderProcurementAwarded && (
-                                          <span className="text-[8px] font-black text-slate-400 uppercase mr-2">{t('procurement.actions.allMustBeAwarded')}</span>
+                                          <span className="text-[11px] font-bold text-slate-400 mr-2">{t('procurement.actions.allMustBeAwarded')}</span>
                                         )}
 
                                         {allOrderProcurementAwarded && (
@@ -4117,7 +4200,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                                               setContractStartDate(contractInfo.contractStartDate);
                                               setActiveAction({ type: 'PO', order: o, item: i, comp: c });
                                             }}
-                                            className={`px-4 py-2 rounded-lg text-[9px] font-black uppercase shadow-sm transition-all ${poBlockedByMargin(o) || !allOrderProcurementAwarded ? 'bg-slate-200 text-slate-400 cursor-not-allowed grayscale' : 'bg-blue-600 text-white hover:bg-blue-700'}`}
+                                            className={`px-4 py-2 rounded-lg text-[11px] font-bold shadow-sm transition-all ${poBlockedByMargin(o) || !allOrderProcurementAwarded ? 'bg-slate-200 text-slate-400 cursor-not-allowed grayscale' : 'bg-blue-600 text-white hover:bg-blue-700'}`}
                                           >
                                             Issue PO
                                           </button>
@@ -4128,14 +4211,14 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                                             setActiveAction({ type: 'REVERT_TO_PENDING', order: o, item: i, comp: c });
                                           }}
                                           disabled={isActionLoading != null}
-                                          className="px-3 py-2 rounded-lg text-[9px] font-black uppercase shadow-sm transition-all bg-orange-500 text-white hover:bg-orange-600 disabled:bg-slate-300 disabled:text-slate-500 disabled:cursor-not-allowed"
+                                          className="px-3 py-2 rounded-lg text-[11px] font-bold shadow-sm transition-all bg-orange-500 text-white hover:bg-orange-600 disabled:bg-slate-300 disabled:text-slate-500 disabled:cursor-not-allowed"
                                           title="Reset this award and return to PENDING_OFFER status"
                                         >
                                           Reset Award
                                         </button>
                                       </div>
                                       {poBlockedByMargin(o) && (
-                                        <div className="flex items-center gap-1.5 text-[8px] font-black text-rose-500 uppercase animate-pulse">
+                                        <div className="flex items-center gap-1.5 text-[11px] font-bold text-rose-500 animate-pulse">
                                           <i className="fa-solid fa-triangle-exclamation"></i>
                                           {t('procurement.actions.financialBreach')}
                                         </div>
@@ -4147,7 +4230,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                                       {c.poNumber && (
                                         <button
                                           onClick={() => handleDownloadPO(o, c)}
-                                          className="px-3 py-1.5 bg-white border border-blue-600 text-blue-600 rounded-lg text-[9px] font-black uppercase shadow-sm hover:bg-blue-50 transition-all flex items-center gap-1.5"
+                                          className="px-3 py-1.5 bg-white border border-blue-600 text-blue-600 rounded-lg text-[11px] font-bold shadow-sm hover:bg-blue-50 transition-all flex items-center gap-1.5"
                                         >
                                           <i className="fa-solid fa-file-pdf"></i> {t('procurement.po.downloadPO')}
                                         </button>
@@ -4166,7 +4249,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                                           setActiveAction({ type: 'CANCEL_PO_BATCH', order: o, item: i, comp: c });
                                         }}
                                         disabled={isActionLoading != null}
-                                        className="px-3 py-1.5 bg-rose-600 text-white rounded-lg text-[9px] font-black uppercase shadow-sm hover:bg-rose-700 transition-all flex items-center gap-1.5"
+                                        className="px-3 py-1.5 bg-rose-600 text-white rounded-lg text-[11px] font-bold shadow-sm hover:bg-rose-700 transition-all flex items-center gap-1.5"
                                       >
                                         <i className="fa-solid fa-ban"></i> {t('procurement.actions.cancelOrder')}
                                       </button>
@@ -4176,23 +4259,23 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                                           setActiveAction({ type: 'REVERT_PO', order: o, item: i, comp: c });
                                         }}
                                         disabled={isActionLoading != null}
-                                        className="px-3 py-1.5 bg-amber-500 text-white rounded-lg text-[9px] font-black uppercase shadow-sm hover:bg-amber-600 transition-all flex items-center gap-1.5"
+                                        className="px-3 py-1.5 bg-amber-500 text-white rounded-lg text-[11px] font-bold shadow-sm hover:bg-amber-600 transition-all flex items-center gap-1.5"
                                         title="Revert this PO back to AWARDED status"
                                       >
                                         <i className="fa-solid fa-rotate-left"></i> {t('procurement.actions.revertToAward')}
                                       </button>
                                       {c.status === 'ORDERED' && (
-                                        <span className="text-[10px] font-black text-emerald-600 uppercase tracking-[0.15em] px-2 animate-pulse">
+                                        <span className="text-[12px] font-bold text-emerald-600 tracking-[0.15em] px-2 animate-pulse">
                                           <i className="fa-solid fa-truck-fast mr-1"></i>{t('procurement.component.inTransit')}
                                         </span>
                                       )}
                                       {['RECEIVED', 'STOCKED'].includes(c.status) && (
-                                        <span className="text-[10px] font-black text-emerald-700 uppercase tracking-[0.15em] px-2.5 py-1 bg-emerald-50 border border-emerald-200 rounded-lg">
+                                        <span className="text-[12px] font-bold text-emerald-700 tracking-[0.15em] px-2.5 py-1 bg-emerald-50 border border-emerald-200 rounded-lg">
                                           <i className="fa-solid fa-check-double mr-1"></i>{t('procurement.component.received', 'Received')}
                                         </span>
                                       )}
                                       {c.status === 'RESERVED' && (
-                                        <span className="text-[10px] font-black text-purple-700 uppercase tracking-[0.15em] px-2.5 py-1 bg-purple-50 border border-purple-200 rounded-lg">
+                                        <span className="text-[12px] font-bold text-purple-700 tracking-[0.15em] px-2.5 py-1 bg-purple-50 border border-purple-200 rounded-lg">
                                           <i className="fa-solid fa-boxes-stacked mr-1"></i>{t('procurement.component.reserved', 'Reserved')}
                                         </span>
                                       )}
@@ -4202,7 +4285,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                                     <div className="flex flex-wrap items-center gap-2">
                                       <button
                                         onClick={() => handleDownloadPO(o, c)}
-                                        className="px-3 py-1.5 bg-white border border-purple-600 text-purple-600 rounded-lg text-[9px] font-black uppercase shadow-sm hover:bg-purple-50 transition-all flex items-center gap-1.5"
+                                        className="px-3 py-1.5 bg-white border border-purple-600 text-purple-600 rounded-lg text-[11px] font-bold shadow-sm hover:bg-purple-50 transition-all flex items-center gap-1.5"
                                       >
                                         <i className="fa-solid fa-file-pdf"></i> Download PO
                                       </button>
@@ -4219,7 +4302,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                                           setActiveAction({ type: 'CANCEL_PO_BATCH', order: o, item: i, comp: c });
                                         }}
                                         disabled={isActionLoading != null}
-                                        className="px-3 py-1.5 bg-rose-600 text-white rounded-lg text-[9px] font-black uppercase shadow-sm hover:bg-rose-700 transition-all flex items-center gap-1.5"
+                                        className="px-3 py-1.5 bg-rose-600 text-white rounded-lg text-[11px] font-bold shadow-sm hover:bg-rose-700 transition-all flex items-center gap-1.5"
                                       >
                                         <i className="fa-solid fa-ban"></i> Cancel Order
                                       </button>
@@ -4229,7 +4312,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                                           setActiveAction({ type: 'REVERT_PO', order: o, item: i, comp: c });
                                         }}
                                         disabled={isActionLoading != null}
-                                        className="px-3 py-1.5 bg-amber-500 text-white rounded-lg text-[9px] font-black uppercase shadow-sm hover:bg-amber-600 transition-all flex items-center gap-1.5"
+                                        className="px-3 py-1.5 bg-amber-500 text-white rounded-lg text-[11px] font-bold shadow-sm hover:bg-amber-600 transition-all flex items-center gap-1.5"
                                         title="Revert this PO back to AWARDED status"
                                       >
                                         <i className="fa-solid fa-rotate-left"></i> Revert to Award
@@ -4252,7 +4335,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                                           setReplacementDateError('');
                                           setReplacementOptionError('');
                                         }}
-                                        className="px-3 py-1.5 bg-violet-100 border border-violet-100 text-violet-700 rounded-lg text-[9px] font-black uppercase shadow-sm hover:bg-violet-200 hover:border-violet-200 transition-all flex items-center gap-1.5"
+                                        className="px-3 py-1.5 bg-violet-100 border border-violet-100 text-violet-700 rounded-lg text-[11px] font-bold shadow-sm hover:bg-violet-200 hover:border-violet-200 transition-all flex items-center gap-1.5"
                                         title="Request Resource Replacement"
                                       >
                                         <i className="fa-solid fa-users-arrows"></i> {t('procurement.actions.resourceReplacement')}
@@ -4271,7 +4354,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                 );
               })}
               {((activeTab === 'outsourcing' ? filteredOutsourcingGroups : filteredPurchaseGroups).length === 0) && (
-                <div className="p-24 text-center text-slate-300 italic uppercase text-xs font-black tracking-widest flex flex-col items-center gap-4">
+                <div className="p-24 text-center text-slate-300 italic text-xs font-bold flex flex-col items-center gap-4">
                   <i className={`fa-solid ${searchTerm ? 'fa-magnifying-glass' : (activeTab === 'outsourcing' ? 'fa-handshake-angle' : 'fa-clipboard-check')} text-5xl opacity-10`}></i>
                   {searchTerm ? (
                     <>
@@ -4310,14 +4393,14 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                           }`}></i>
                       </div>
                       <div>
-                        <h3 className="text-lg font-black text-slate-800 uppercase tracking-tight">
+                        <h3 className="text-lg font-bold text-slate-800">
                           {activeAction.type === 'RFP' ? 'Issue Request for Proposals' :
                             activeAction.type === 'AWARD' ? 'Commercial Award Selection' :
                               activeAction.type === 'RESET' ? 'Reset Sourcing Cycle' :
                                 activeAction.type === 'ORDER_ROLLBACK' ? 'Order Workflow Rollback' :
                                   activeAction.type === 'REVIVE_CONTRACT' ? 'Revive Expired Contract' : 'Confirm Purchase Order'}
                         </h3>
-                        <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">
+                        <p className="text-[12px] font-bold text-slate-400">
                           {activeAction.type === 'ORDER_ROLLBACK' ? `${t('procurement.rollback.revertingToLogged')}: ${activeAction.order.internalOrderNumber}` : `${t('procurement.rfp.component')}: ${plainText(activeAction.comp?.description)}`}
                         </p>
                       </div>
@@ -4337,8 +4420,8 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                         <div className="space-y-3">
                           <div className="flex justify-between items-end mb-2">
                             <div>
-                              <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest ml-1">{t('procurement.rfp.componentsInRfp')}</label>
-                              <p className="text-[9px] text-slate-400 font-bold uppercase ml-1 -mt-1">{t('procurement.rfp.componentsInRfpHint')}</p>
+                              <label className="text-[12px] font-bold text-slate-500 ml-1">{t('procurement.rfp.componentsInRfp')}</label>
+                              <p className="text-[11px] text-slate-400 font-bold ml-1 -mt-1">{t('procurement.rfp.componentsInRfpHint')}</p>
                             </div>
                           </div>
                           <div className="border border-slate-100 rounded-2xl p-2 max-h-48 overflow-y-auto custom-scrollbar space-y-1">
@@ -4368,8 +4451,8 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                                   </div>
                                   <div className="flex-1">
                                     <div className={`text-xs font-black ${rfpCompSelection.includes(comp.id || '') ? 'text-white' : 'text-slate-800'}`}>{plainText(comp.description)}</div>
-                                    <div className={`text-[9px] font-bold uppercase tracking-widest ${rfpCompSelection.includes(comp.id || '') ? 'text-blue-100' : 'text-slate-400'}`}>
-                                      Qty: {plainText(comp.quantity)} {plainText(comp.unit)} | {plainText(comp.status).replace('_', ' ')}
+                                    <div className={`text-[11px] font-bold ${rfpCompSelection.includes(comp.id || '') ? 'text-blue-100' : 'text-slate-400'}`}>
+                                      Qty: {plainText(comp.quantity)} {plainText(comp.unit)} | {(() => { const w = plainText(comp.status).replace(/_/g, ' ').toLowerCase(); return w.charAt(0).toUpperCase() + w.slice(1); })()}
                                     </div>
                                   </div>
                                 </label>
@@ -4381,25 +4464,25 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                           <button
                             onClick={handleDownloadRfp}
                             disabled={isDownloadingRfp || rfpCompSelection.length === 0}
-                            className="w-full py-3 bg-blue-50 text-blue-700 border border-blue-200 rounded-2xl font-black text-[10px] uppercase shadow-sm hover:bg-blue-600 hover:text-white hover:border-blue-600 transition-all flex items-center justify-center gap-2 group"
+                            className="w-full py-3 bg-blue-50 text-blue-700 border border-blue-200 rounded-2xl font-bold text-[12px] shadow-sm hover:bg-blue-600 hover:text-white hover:border-blue-600 transition-all flex items-center justify-center gap-2 group"
                           >
                             {isDownloadingRfp ? <i className="fa-solid fa-circle-notch fa-spin"></i> : <i className="fa-solid fa-file-pdf text-rose-500 group-hover:text-white"></i>}
                             {isDownloadingRfp ? t('procurement.rfp.generatingRfpDoc') : t('procurement.rfp.downloadVendorRfp')}
                           </button>
-                          {rfpCompSelection.length === 0 && <p className="text-center text-[9px] text-rose-500 font-bold uppercase mt-1">{t('procurement.rfp.selectAtLeastOne')}</p>}
+                          {rfpCompSelection.length === 0 && <p className="text-center text-[11px] text-rose-500 font-bold mt-1">{t('procurement.rfp.selectAtLeastOne')}</p>}
                         </div>
 
                         <div className="space-y-2 pt-3 border-t border-slate-100">
                           <div className="flex items-center justify-between">
                             <div>
-                              <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest ml-1">{t('procurement.rfp.selectTargetSuppliers')}</label>
+                              <label className="text-[12px] font-bold text-slate-500 ml-1">{t('procurement.rfp.selectTargetSuppliers')}</label>
                               <span className="text-[10px] font-bold text-blue-600 ml-2">({rfpSelection.length} {isAr ? 'محدد' : 'selected'})</span>
                             </div>
                             <div className="flex items-center gap-2">
                               <button
                                 type="button"
                                 onClick={() => setRfpSelection(suppliers.map(s => s.id!).filter(Boolean))}
-                                className="text-[9px] font-bold text-blue-600 hover:text-blue-800 uppercase tracking-wider"
+                                className="text-[11px] font-bold text-blue-600 hover:text-blue-800"
                               >
                                 {isAr ? 'تحديد الكل' : 'Select All'}
                               </button>
@@ -4407,7 +4490,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                               <button
                                 type="button"
                                 onClick={() => setRfpSelection([])}
-                                className="text-[9px] font-bold text-slate-400 hover:text-slate-600 uppercase tracking-wider"
+                                className="text-[11px] font-bold text-slate-400 hover:text-slate-600"
                               >
                                 {isAr ? 'إلغاء التحديد' : 'Clear'}
                               </button>
@@ -4467,21 +4550,21 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                       <>
                         <div className="p-5 bg-slate-50 rounded-2xl border border-slate-100 flex justify-between items-center mb-4">
                           <div>
-                            <div className="text-[10px] font-black text-slate-400 uppercase tracking-widest">{t('procurement.award.totalQuantity')}</div>
+                            <div className="text-[12px] font-bold text-slate-400">{t('procurement.award.totalQuantity')}</div>
                             <div className="text-xl font-black text-slate-800">
                               {selectedCompIds.length > 0 ? multiComps.filter(m => selectedCompIds.includes(m.comp.id!)).reduce((sum, m) => sum + numOf(m.comp.quantity), 0) : plainText(activeAction.comp.quantity)}
                               <span className="text-xs font-bold text-slate-400 ml-1">{plainText(activeAction.comp.unit)}</span>
                             </div>
                           </div>
                           <div className="text-right">
-                            <div className="text-[10px] font-black text-slate-400 uppercase tracking-widest">{t('procurement.award.sourcingCode')}</div>
+                            <div className="text-[12px] font-bold text-slate-400">{t('procurement.award.sourcingCode')}</div>
                             <div className="font-mono text-xs font-bold text-blue-600">{plainText(activeAction.comp.componentNumber)}</div>
                           </div>
                         </div>
 
                         {multiComps.length > 0 && (
                           <div className="space-y-3 mb-4">
-                            <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest ml-1">{t('procurement.award.matchingComponents')}</label>
+                            <label className="text-[12px] font-bold text-slate-500 ml-1">{t('procurement.award.matchingComponents')}</label>
                             <div className="grid grid-cols-1 gap-2 max-h-60 overflow-y-auto p-1 custom-scrollbar">
                               {multiComps.map(({ comp: mc, item: mi }) => {
                                 const isSelected = selectedCompIds.includes(mc.id!);
@@ -4492,7 +4575,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                                   >
                                     <div className="flex items-center justify-between mb-2">
                                       <div className="flex flex-col cursor-pointer flex-1" onClick={() => setSelectedCompIds(prev => prev.includes(mc.id!) ? prev.filter(x => x !== mc.id) : [...prev, mc.id!])}>
-                                        <span className="text-[10px] font-black uppercase text-slate-700">{plainText(mc.description)}</span>
+                                        <span className="text-[12px] font-bold text-slate-700">{plainText(mc.description)}</span>
                                         <span className="text-[9px] font-bold text-slate-400">Qty: {plainText(mc.quantity)} • Item: {plainText(mi.orderNumber)}</span>
                                       </div>
                                       <button onClick={() => setSelectedCompIds(prev => prev.includes(mc.id!) ? prev.filter(x => x !== mc.id) : [...prev, mc.id!])} className="p-2">
@@ -4501,7 +4584,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                                     </div>
                                     {isSelected && (
                                       <div className="mt-2 pt-2 border-t border-amber-200/50 flex items-center justify-between animate-in slide-in-from-top-2">
-                                        <span className="text-[10px] font-black text-amber-700 uppercase tracking-widest">{t('procurement.award.pricePerUnit')} {plainText(mc.unit) || t('procurement.component.item')}</span>
+                                        <span className="text-[12px] font-bold text-amber-700">{t('procurement.award.pricePerUnit')} {plainText(mc.unit) || t('procurement.component.item')}</span>
                                         <div className="flex items-center gap-2">
                                           <input
                                             type="number" step="any" min="0" placeholder="0.00"
@@ -4523,10 +4606,10 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                         <div className="space-y-4">
                           <div className="space-y-2">
                             <div className="flex items-center justify-between">
-                              <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest ml-1">
+                              <label className="text-[12px] font-bold text-slate-500 ml-1">
                                 {t('procurement.award.awardVendor')}
                               </label>
-                              <span className={`text-[9px] font-black px-2.5 py-0.5 rounded-full uppercase tracking-wider ${
+                              <span className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full ${
                                 isFilteredByRfp
                                   ? 'bg-blue-50 text-blue-700 border border-blue-200'
                                   : 'bg-slate-100 text-slate-600 border border-slate-200'
@@ -4613,7 +4696,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
 
                           <div className="grid grid-cols-1 gap-4">
                             <div className="space-y-1.5">
-                              <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest ml-1">{t('procurement.award.globalTaxPercent')}</label>
+                              <label className="text-[12px] font-bold text-slate-500 ml-1">{t('procurement.award.globalTaxPercent')}</label>
                               <input
                                 type="number" step="any"
                                 className="w-full p-4 bg-slate-50 border-2 border-slate-100 rounded-2xl font-black text-xl outline-none focus:bg-white focus:border-blue-500 transition-all"
@@ -4624,16 +4707,16 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
 
                           <div className="p-6 bg-slate-900 rounded-[2rem] text-white space-y-4 mt-6">
                             <div className="flex justify-between items-center opacity-60">
-                              <span className="text-[10px] font-black uppercase tracking-widest">{t('procurement.award.totalExclTax')}</span>
+                              <span className="text-[12px] font-bold">{t('procurement.award.totalExclTax')}</span>
                               <span className="font-bold">{awardCalculations.totalExclTax.toLocaleString()} L.E.</span>
                             </div>
                             <div className="flex justify-between items-center text-amber-400">
-                              <span className="text-[10px] font-black uppercase tracking-widest">{t('procurement.award.taxAmount')} ({awardTaxPercent}%)</span>
+                              <span className="text-[12px] font-bold">{t('procurement.award.taxAmount')} ({awardTaxPercent}%)</span>
                               <span className="font-bold">{awardCalculations.taxAmount.toLocaleString()} L.E.</span>
                             </div>
                             <div className="h-px bg-white/10 my-2"></div>
                             <div className="flex justify-between items-center">
-                              <span className="text-xs font-black uppercase tracking-[0.2em] text-blue-400">{t('procurement.award.totalInclTax')}</span>
+                              <span className="text-xs font-bold text-blue-400">{t('procurement.award.totalInclTax')}</span>
                               <span className="text-2xl font-black">{awardCalculations.totalInclTax.toLocaleString()} <span className="text-xs opacity-40">L.E.</span></span>
                             </div>
                           </div>
@@ -4645,19 +4728,19 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                       <div className="space-y-6">
                         <div className="p-5 bg-blue-50 rounded-2xl border border-blue-100 flex justify-between items-center">
                           <div>
-                            <div className="text-[10px] font-black text-blue-400 uppercase tracking-widest">{t('procurement.po.targetSupplier')}</div>
-                            <div className="text-lg font-black text-blue-900 uppercase tracking-tight">
+                            <div className="text-[12px] font-bold text-blue-400">{t('procurement.po.targetSupplier')}</div>
+                            <div className="text-lg font-bold text-blue-900">
                               {formatSupplierName(suppliers.find(s => s.id === (multiComps[0]?.comp.supplierId || activeAction.comp?.supplierId))) || 'Unknown Supplier'}
                             </div>
                           </div>
                           <div className="text-right">
-                            <div className="text-[10px] font-black text-blue-400 uppercase tracking-widest">{t('procurement.po.orderRef')}</div>
+                            <div className="text-[12px] font-bold text-blue-400">{t('procurement.po.orderRef')}</div>
                             <div className="font-mono text-xs font-bold text-blue-600">{activeAction.order.internalOrderNumber}</div>
                           </div>
                         </div>
 
                         <div className="space-y-3">
-                          <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest ml-1">{t('procurement.po.includeInPO')}</label>
+                          <label className="text-[12px] font-bold text-slate-500 ml-1">{t('procurement.po.includeInPO')}</label>
                           <div className="grid grid-cols-1 gap-2 max-h-60 overflow-y-auto p-1 custom-scrollbar">
                             {multiComps.map(({ item: mi, comp: mc }) => (
                               <button
@@ -4666,8 +4749,8 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                                 className={`p-4 rounded-2xl border text-left transition-all flex items-center justify-between ${selectedCompIds.includes(mc.id!) ? 'bg-blue-600 text-white border-blue-700 shadow-lg' : 'bg-slate-50 text-slate-700 border-slate-100 hover:border-blue-200'}`}
                               >
                                 <div className="flex flex-col">
-                                  <span className="text-[10px] font-black uppercase tracking-tight opacity-70">{plainText(mc.componentNumber)}</span>
-                                  <span className="text-xs font-black uppercase tracking-tight">{plainText(mc.description)}</span>
+                                  <span className="text-[12px] font-bold opacity-70">{plainText(mc.componentNumber)}</span>
+                                  <span className="text-xs font-bold">{plainText(mc.description)}</span>
                                   <span className="text-[9px] font-bold opacity-60">Qty: {plainText(mc.quantity)} • Item: {plainText(mi.orderNumber)}</span>
                                 </div>
                                 {selectedCompIds.includes(mc.id!) && <i className="fa-solid fa-circle-check"></i>}
@@ -4677,24 +4760,24 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                         </div>
 
                         <div className="space-y-2">
-                          <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest ml-1">{t('procurement.po.systemPOId')}</label>
+                          <label className="text-[12px] font-bold text-slate-500 ml-1">{t('procurement.po.systemPOId')}</label>
                           <input
-                            className="w-full p-4 bg-slate-50 border-2 border-slate-100 rounded-2xl font-black text-2xl text-blue-600 outline-none focus:bg-white focus:border-blue-500 transition-all uppercase tracking-widest"
+                            className="w-full p-4 bg-slate-50 border-2 border-slate-100 rounded-2xl font-bold text-2xl text-blue-600 outline-none focus:bg-white focus:border-blue-500 transition-all"
                             value={poNumberInput} onChange={e => setPoNumberInput(e.target.value)}
                           />
                         </div>
 
                         {multiComps.some(({ item: mi, comp: mc }) => selectedCompIds.includes(mc.id!) && mi.productionType === 'OUTSOURCING') && (
                           <div className="space-y-3 p-4 bg-purple-50 rounded-2xl border border-purple-100">
-                            <label className="text-[10px] font-black text-purple-600 uppercase tracking-widest ml-1">{t('procurement.po.contractServiceNumber')}</label>
+                            <label className="text-[12px] font-bold text-purple-600 ml-1">{t('procurement.po.contractServiceNumber')}</label>
                             <input
-                              className="w-full p-4 bg-slate-100 border-2 border-purple-200 rounded-2xl font-black text-purple-600 outline-none cursor-not-allowed transition-all uppercase tracking-widest"
+                              className="w-full p-4 bg-slate-100 border-2 border-purple-200 rounded-2xl font-bold text-purple-600 outline-none cursor-not-allowed transition-all"
                               placeholder={t('procurement.po.contractNumberReadOnly')}
                               value={contractNumber}
                               readOnly
                             />
-                            <div className="text-[9px] text-purple-500 uppercase tracking-[0.2em] mt-1">{t('procurement.po.contractNumberHint')}</div>
-                            <label className="text-[10px] font-black text-purple-600 uppercase tracking-widest ml-1 mt-4">{t('procurement.po.contractStartDate')}</label>
+                            <div className="text-[11px] text-purple-500 mt-1">{t('procurement.po.contractNumberHint')}</div>
+                            <label className="text-[12px] font-bold text-purple-600 ml-1 mt-4">{t('procurement.po.contractStartDate')}</label>
                             <input
                               type="date"
                               min={!allowPastContractStart ? today : undefined}
@@ -4703,11 +4786,11 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                               onChange={e => setContractStartDate(e.target.value)}
                             />
                             {isContractStartDateInvalid && (
-                              <div className="text-[10px] text-red-600 font-bold uppercase tracking-widest mt-2">
+                              <div className="text-[12px] text-red-600 font-bold mt-2">
                                 {t('procurement.po.pastDatesProhibited')}
                               </div>
                             )}
-                            <label className="flex items-center gap-2 text-[10px] font-black uppercase tracking-widest text-purple-600">
+                            <label className="flex items-center gap-2 text-[12px] font-bold text-purple-600">
                               <input
                                 type="checkbox"
                                 checked={allowPastContractStart}
@@ -4728,11 +4811,11 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                           <div className="space-y-6">
                             <div className="p-6 bg-purple-50 rounded-3xl border border-purple-200 flex justify-between items-center shadow-xs">
                               <div>
-                                <div className="text-[10px] font-black text-purple-600 uppercase tracking-widest flex items-center gap-1.5">
+                                <div className="text-[12px] font-bold text-purple-600 flex items-center gap-1.5">
                                   <i className="fa-solid fa-code-branch text-purple-600"></i>
                                   {t('procurement.cancelPO.extensionTitle')}
                                 </div>
-                                <div className="text-xl font-black text-purple-950 uppercase tracking-tight mt-0.5">
+                                <div className="text-xl font-bold text-purple-950 mt-0.5">
                                   {plainText(activeAction.comp?.poNumber) || 'N/A'}
                                 </div>
                                 <div className="text-[11px] font-bold text-purple-700 mt-1 max-w-md">
@@ -4740,7 +4823,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                                 </div>
                               </div>
                               <div className="text-right flex flex-col items-end gap-1.5">
-                                <span className={`px-2.5 py-1 text-[9px] font-black rounded-lg uppercase tracking-wider ${
+                                <span className={`px-2.5 py-1 text-[11px] font-bold rounded-lg ${
                                   poExtensionData.subcase === 'SUBCASE_2_1'
                                     ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
                                     : poExtensionData.subcase === 'SUBCASE_2_2'
@@ -4783,7 +4866,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                                 }`}></i>
                               </div>
                               <div className="flex-1">
-                                <div className="text-[10px] font-black uppercase tracking-wider mb-0.5">
+                                <div className="text-[12px] font-bold mb-0.5">
                                   {poExtensionData.subcase === 'SUBCASE_2_1'
                                     ? t('procurement.cancelPO.subcase21Badge')
                                     : poExtensionData.subcase === 'SUBCASE_2_2'
@@ -4803,19 +4886,19 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                             {/* KPI Metrics Summary */}
                             <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
                               <div className="p-3 bg-slate-50 border border-slate-200 rounded-2xl">
-                                <div className="text-[9px] font-black text-slate-400 uppercase tracking-widest">{t('procurement.cancelPO.orderedQty')}</div>
+                                <div className="text-[11px] font-bold text-slate-400">{t('procurement.cancelPO.orderedQty')}</div>
                                 <div className="text-base font-black text-slate-800 mt-0.5">{poExtensionData.totalOrderedQty}</div>
                               </div>
                               <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-2xl">
-                                <div className="text-[9px] font-black text-emerald-600 uppercase tracking-widest">{t('procurement.cancelPO.receivedQty')}</div>
+                                <div className="text-[11px] font-bold text-emerald-600">{t('procurement.cancelPO.receivedQty')}</div>
                                 <div className="text-base font-black text-emerald-800 mt-0.5">{poExtensionData.totalReceivedQty}</div>
                               </div>
                               <div className="p-3 bg-purple-50 border border-purple-200 rounded-2xl">
-                                <div className="text-[9px] font-black text-purple-600 uppercase tracking-widest">{t('procurement.cancelPO.newPoQty')}</div>
+                                <div className="text-[11px] font-bold text-purple-600">{t('procurement.cancelPO.newPoQty')}</div>
                                 <div className="text-base font-black text-purple-900 mt-0.5">{poExtensionData.totalNewPoQty}</div>
                               </div>
                               <div className="p-3 bg-blue-50 border border-blue-200 rounded-2xl">
-                                <div className="text-[9px] font-black text-blue-600 uppercase tracking-widest">{t('procurement.cancelPO.reprocureQty')}</div>
+                                <div className="text-[11px] font-bold text-blue-600">{t('procurement.cancelPO.reprocureQty')}</div>
                                 <div className="text-base font-black text-blue-900 mt-0.5">{poExtensionData.totalLeftoverQty}</div>
                               </div>
                             </div>
@@ -4825,7 +4908,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                               <div className="p-3.5 bg-indigo-50 border border-indigo-200 rounded-2xl flex items-center justify-between text-indigo-900">
                                 <div className="flex items-center gap-2">
                                   <i className="fa-solid fa-boxes-packing text-indigo-600"></i>
-                                  <span className="text-[11px] font-black uppercase tracking-tight">
+                                  <span className="text-[11px] font-bold">
                                     {t('procurement.cancelPO.awaitingReceiptQty')}: {poExtensionData.totalAwaitingReceipt} units already paid for
                                   </span>
                                 </div>
@@ -4837,11 +4920,11 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
 
                             {/* Detailed Items Breakdown Table */}
                             <div className="space-y-2">
-                              <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest ml-1">{t('procurement.cancelPO.affectedComponents')}</label>
+                              <label className="text-[12px] font-bold text-slate-500 ml-1">{t('procurement.cancelPO.affectedComponents')}</label>
                               <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-2xs max-h-48 custom-scrollbar">
                                 <table className="w-full text-left border-collapse">
                                   <thead>
-                                    <tr className="bg-slate-50 border-b border-slate-200 text-[9px] font-black text-slate-500 uppercase tracking-wider">
+                                    <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold text-slate-500">
                                       <th className="p-2.5">Component</th>
                                       <th className="p-2.5 text-center">{t('procurement.cancelPO.orderedQty')}</th>
                                       <th className="p-2.5 text-center">{t('procurement.cancelPO.receivedQty')}</th>
@@ -4854,7 +4937,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                                     {poExtensionData.itemsBreakdown.map(item => (
                                       <tr key={item.comp.id} className="hover:bg-slate-50/50">
                                         <td className="p-2.5">
-                                          <div className="font-black text-slate-900 uppercase text-[10px]">{plainText(item.comp.componentNumber)}</div>
+                                          <div className="font-bold text-slate-900 text-[12px]">{plainText(item.comp.componentNumber)}</div>
                                           <div className="text-slate-500 text-[10px] truncate max-w-[200px]">{plainText(item.comp.description)}</div>
                                         </td>
                                         <td className="p-2.5 text-center font-mono">{item.ordQty} {plainText(item.comp.unit)}</td>
@@ -4879,7 +4962,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                             {/* Mandatory Reason for Order Extension */}
                             <div className="p-6 bg-purple-50 rounded-3xl border border-purple-100 space-y-3">
                               <div className="space-y-1.5">
-                                <label className="text-[9px] font-black text-purple-700 uppercase">
+                                <label className="text-[11px] font-bold text-purple-700">
                                   {t('procurement.cancelPO.reasonForExtension', 'Reason for Order Extension / Amendment')}
                                 </label>
                                 <textarea
@@ -4897,13 +4980,13 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                           <div className="space-y-6">
                             <div className="p-6 bg-rose-50 rounded-3xl border border-rose-100 flex justify-between items-center">
                               <div>
-                                <div className="text-[10px] font-black text-rose-400 uppercase tracking-widest">{t('procurement.cancelPO.title')}</div>
-                                <div className="text-xl font-black text-rose-900 uppercase tracking-tight">
+                                <div className="text-[12px] font-bold text-rose-400">{t('procurement.cancelPO.title')}</div>
+                                <div className="text-xl font-bold text-rose-900">
                                   {plainText(activeAction.comp?.poNumber) || 'N/A'}
                                 </div>
                               </div>
                               <div className="text-right">
-                                <div className="text-[10px] font-black text-rose-400 uppercase tracking-widest">{t('procurement.cancelPO.affectedComponents')}</div>
+                                <div className="text-[12px] font-bold text-rose-400">{t('procurement.cancelPO.affectedComponents')}</div>
                                 <div className="text-lg font-black text-rose-600">{selectedCompIds.length}</div>
                               </div>
                             </div>
@@ -4913,7 +4996,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                                 <i className="fa-solid fa-check"></i>
                               </div>
                               <div>
-                                <div className="text-[10px] font-black text-emerald-800 uppercase tracking-widest mb-1">
+                                <div className="text-[12px] font-bold text-emerald-800 mb-1">
                                   Direct Cancellation Permitted
                                 </div>
                                 <p className="text-[11px] font-bold text-emerald-900 leading-relaxed">
@@ -4923,7 +5006,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                             </div>
 
                             <div className="space-y-3">
-                              <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest ml-1">{t('procurement.cancelPO.affectedComponents')}</label>
+                              <label className="text-[12px] font-bold text-slate-500 ml-1">{t('procurement.cancelPO.affectedComponents')}</label>
                               <div className="grid grid-cols-1 gap-2 max-h-40 overflow-y-auto p-1 custom-scrollbar">
                                 {(multiComps.length > 0 ? multiComps : (activeAction.comp ? [{ comp: activeAction.comp }] : [])).map(({ comp: mc }) => (
                                   <div key={mc.id} className="p-3 bg-white border border-rose-100 rounded-xl flex items-center gap-3">
@@ -4931,8 +5014,8 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                                       <i className="fa-solid fa-ban"></i>
                                     </div>
                                     <div className="flex flex-col">
-                                      <span className="text-[10px] font-black uppercase tracking-tight text-slate-400">{plainText(mc.componentNumber)}</span>
-                                      <span className="text-[11px] font-black uppercase tracking-tight text-slate-700">{plainText(mc.description)}</span>
+                                      <span className="text-[12px] font-bold text-slate-400">{plainText(mc.componentNumber)}</span>
+                                      <span className="text-[11px] font-bold text-slate-700">{plainText(mc.description)}</span>
                                     </div>
                                   </div>
                                 ))}
@@ -4940,11 +5023,11 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                             </div>
 
                             <div className="p-6 bg-rose-50 rounded-3xl border border-rose-100 space-y-4">
-                              <p className="text-[11px] text-rose-800 font-black leading-relaxed uppercase">
+                              <p className="text-[11px] text-rose-800 font-bold leading-relaxed">
                                 {t('procurement.cancelPO.strategicRollback')}
                               </p>
                               <div className="space-y-1.5">
-                                <label className="text-[9px] font-black text-rose-400 uppercase">{t('procurement.cancelPO.reasonForCancellation')}</label>
+                                <label className="text-[11px] font-bold text-rose-400">{t('procurement.cancelPO.reasonForCancellation')}</label>
                                 <textarea
                                   className="w-full p-4 bg-white border border-rose-200 rounded-2xl text-sm font-bold outline-none focus:ring-4 focus:ring-rose-100 placeholder:text-slate-300"
                                   placeholder="e.g. Supplier stock issue, project change, incorrect price..."
@@ -4963,13 +5046,13 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                       <div className="space-y-6">
                         <div className="p-6 bg-amber-50 rounded-3xl border border-amber-100 flex justify-between items-center">
                           <div>
-                            <div className="text-[10px] font-black text-amber-400 uppercase tracking-widest">{t('procurement.revertPO.title')}</div>
-                            <div className="text-xl font-black text-amber-900 uppercase tracking-tight">
+                            <div className="text-[12px] font-bold text-amber-400">{t('procurement.revertPO.title')}</div>
+                            <div className="text-xl font-bold text-amber-900">
                               {plainText(activeAction.comp?.description)}
                             </div>
                           </div>
                           <div className="text-right">
-                            <div className="text-[10px] font-black text-amber-400 uppercase tracking-widest">{t('procurement.po.poNumber')}</div>
+                            <div className="text-[12px] font-bold text-amber-400">{t('procurement.revertPO.poNumber')}</div>
                             <div className="text-lg font-black text-amber-600">{plainText(activeAction.comp?.poNumber) || 'N/A'}</div>
                           </div>
                         </div>
@@ -4981,7 +5064,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                               <i className="fa-solid fa-warehouse"></i>
                             </div>
                             <div>
-                              <div className="text-[10px] font-black text-emerald-800 uppercase tracking-widest mb-1">
+                              <div className="text-[12px] font-bold text-emerald-800 mb-1">
                                 {t('procurement.component.received', 'Received')} Stock Transfer
                               </div>
                               <p className="text-[11px] font-bold text-emerald-900 leading-relaxed">
@@ -4992,7 +5075,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                         )}
 
                         <div className="p-6 bg-amber-50 rounded-3xl border border-amber-100 space-y-4">
-                          <p className="text-[11px] text-amber-800 font-black leading-relaxed uppercase">
+                          <p className="text-[11px] text-amber-800 font-bold leading-relaxed">
                             {t('procurement.revertPO.warningRevert')}
                           </p>
                           <p className="text-[10px] text-amber-700 font-bold leading-relaxed">
@@ -5000,7 +5083,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                             {t('procurement.revertPO.noteRevert')}
                           </p>
                           <div className="space-y-1.5 pt-2">
-                            <label className="text-[9px] font-black text-amber-700 uppercase flex items-center justify-between">
+                            <label className="text-[11px] font-bold text-amber-700 flex items-center justify-between">
                               <span>{t('procurement.revertPO.reasonForRevert')}</span>
                               <span className="text-[8px] text-amber-500 font-normal">{t('procurement.revertPO.mandatoryReason')}</span>
                             </label>
@@ -5020,19 +5103,19 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                       <div className="space-y-6">
                         <div className="p-6 bg-orange-50 rounded-3xl border border-orange-100 flex justify-between items-center">
                           <div>
-                            <div className="text-[10px] font-black text-orange-400 uppercase tracking-widest">{t('procurement.revertToPending.title')}</div>
-                            <div className="text-xl font-black text-orange-900 uppercase tracking-tight">
+                            <div className="text-[12px] font-bold text-orange-400">{t('procurement.revertToPending.title')}</div>
+                            <div className="text-xl font-bold text-orange-900">
                               {plainText(activeAction.comp?.description)}
                             </div>
                           </div>
                           <div className="text-right">
-                            <div className="text-[10px] font-black text-orange-400 uppercase tracking-widest">{t('procurement.revertToPending.componentId')}</div>
+                            <div className="text-[12px] font-bold text-orange-400">{t('procurement.revertToPending.componentId')}</div>
                             <div className="font-mono text-sm font-black text-orange-600">{activeAction.comp?.id}</div>
                           </div>
                         </div>
 
                         <div className="p-6 bg-orange-50 rounded-3xl border border-orange-100 space-y-4">
-                          <p className="text-[11px] text-orange-800 font-black leading-relaxed uppercase">
+                          <p className="text-[11px] text-orange-800 font-bold leading-relaxed">
                             {t('procurement.revertToPending.warningPending')}
                           </p>
                           <p className="text-[10px] text-orange-700 font-bold leading-relaxed bg-white border border-orange-200 rounded-2xl p-3">
@@ -5047,13 +5130,13 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                       <div className="space-y-6">
                         <div className="p-6 bg-emerald-50 rounded-3xl border border-emerald-100 flex justify-between items-center">
                           <div>
-                            <div className="text-[10px] font-black text-emerald-500 uppercase tracking-widest">{t('procurement.revive.title')}</div>
-                            <div className="text-xl font-black text-emerald-900 uppercase tracking-tight">
+                            <div className="text-[12px] font-bold text-emerald-500">{t('procurement.revive.title')}</div>
+                            <div className="text-xl font-bold text-emerald-900">
                               {plainText(activeAction.comp?.contractNumber) || plainText(activeAction.comp?.componentNumber)}
                             </div>
                           </div>
                           <div className="text-right">
-                            <div className="text-[10px] font-black text-emerald-500 uppercase tracking-widest">{t('procurement.revive.oldEndDate')}</div>
+                            <div className="text-[12px] font-bold text-emerald-500">{t('procurement.revive.oldEndDate')}</div>
                             <div className="text-lg font-black text-emerald-600">
                               {activeAction.comp?.contractStartDate && activeAction.comp?.contractDuration
                                 ? calculateContractEndDate(activeAction.comp.contractStartDate, activeAction.comp.contractDuration)?.toLocaleDateString()
@@ -5063,7 +5146,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                         </div>
 
                         <div className="p-6 bg-amber-50 border border-amber-200 rounded-3xl space-y-2">
-                          <p className="text-[10px] text-amber-700 font-bold uppercase tracking-wide">
+                          <p className="text-[12px] text-amber-700 font-bold">
                             <i className="fa-solid fa-circle-info mr-1.5 text-amber-500"></i>
                             {t('procurement.revive.extensionHint')}
                           </p>
@@ -5074,7 +5157,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
 
                         <div className="space-y-4 pt-2">
                           <div className="space-y-1.5">
-                            <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest ml-1">{t('procurement.revive.reasonForReviving')}</label>
+                            <label className="text-[12px] font-bold text-slate-500 ml-1">{t('procurement.revive.reasonForReviving')}</label>
                             <textarea
                               className="w-full p-4 bg-slate-50 border-2 border-slate-100 rounded-2xl text-sm font-bold outline-none focus:bg-white focus:border-emerald-500 transition-all placeholder:text-slate-300"
                               placeholder="Why is this contract being extended for free?"
@@ -5087,13 +5170,13 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                             <div className="flex bg-slate-100 p-1 rounded-2xl mb-4">
                               <button
                                 onClick={() => setReviveMode('EXTENSION')}
-                                className={`flex-1 py-3 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all flex items-center justify-center gap-2 ${reviveMode === 'EXTENSION' ? 'bg-white text-emerald-600 shadow-sm' : 'text-slate-400 hover:text-slate-600'}`}
+                                className={`flex-1 py-3 rounded-xl text-[12px] font-bold transition-all flex items-center justify-center gap-2 ${reviveMode === 'EXTENSION' ? 'bg-white text-emerald-600 shadow-sm' : 'text-slate-400 hover:text-slate-600'}`}
                               >
                                 <i className="fa-solid fa-plus-circle"></i> {t('procurement.revive.addExtension')}
                               </button>
                               <button
                                 onClick={() => setReviveMode('END_DATE')}
-                                className={`flex-1 py-3 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all flex items-center justify-center gap-2 ${reviveMode === 'END_DATE' ? 'bg-white text-emerald-600 shadow-sm' : 'text-slate-400 hover:text-slate-600'}`}
+                                className={`flex-1 py-3 rounded-xl text-[12px] font-bold transition-all flex items-center justify-center gap-2 ${reviveMode === 'END_DATE' ? 'bg-white text-emerald-600 shadow-sm' : 'text-slate-400 hover:text-slate-600'}`}
                               >
                                 <i className="fa-solid fa-calendar-day"></i> {t('procurement.revive.pickEndDate')}
                               </button>
@@ -5101,7 +5184,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
 
                             {reviveMode === 'EXTENSION' ? (
                               <div className="space-y-1.5 flex flex-col">
-                                <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest ml-1">{t('procurement.revive.extensionDuration')}</label>
+                                <label className="text-[12px] font-bold text-slate-500 ml-1">{t('procurement.revive.extensionDuration')}</label>
                                 <input
                                   type="number"
                                   className="w-full p-4 bg-slate-50 border-2 border-slate-100 rounded-2xl text-lg font-black text-emerald-600 outline-none focus:bg-white focus:border-emerald-500 transition-all"
@@ -5115,7 +5198,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                               </div>
                             ) : (
                               <div className="space-y-1.5 flex flex-col">
-                                <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest ml-1">{t('procurement.revive.newContractEndDate')}</label>
+                                <label className="text-[12px] font-bold text-slate-500 ml-1">{t('procurement.revive.newContractEndDate')}</label>
                                 <input
                                   type="date"
                                   className="w-full p-4 bg-slate-50 border-2 border-slate-100 rounded-2xl text-lg font-black text-emerald-600 outline-none focus:bg-white focus:border-emerald-500 transition-all font-mono"
@@ -5123,7 +5206,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                                   onChange={e => setReviveEndDate(e.target.value)}
                                   min={calculateContractEndDate(activeAction.comp?.contractStartDate || '', activeAction.comp?.contractDuration || '')?.toISOString().split('T')[0]}
                                 />
-                                <p className="text-[9px] text-slate-400 font-bold mt-1 ml-1 leading-relaxed uppercase tracking-tight">
+                                <p className="text-[11px] text-slate-400 font-bold mt-1 ml-1 leading-relaxed">
                                   Select a date further than {calculateContractEndDate(activeAction.comp?.contractStartDate || '', activeAction.comp?.contractDuration || '')?.toLocaleDateString()}. Duration will be auto-calculated.
                                 </p>
                               </div>
@@ -5139,7 +5222,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                           {t('procurement.reset.warningReset')}
                         </p>
                         <div className="space-y-1.5">
-                          <label className="text-[9px] font-black text-rose-400 uppercase">{t('procurement.reset.mandatoryReason')}</label>
+                          <label className="text-[11px] font-bold text-rose-400">{t('procurement.reset.mandatoryReason')}</label>
                           <textarea
                             className="w-full p-4 bg-white border border-rose-200 rounded-2xl text-sm font-bold outline-none focus:ring-4 focus:ring-rose-100"
                             placeholder="e.g. Supplier failed to deliver, pricing expired, correction required..."
@@ -5153,10 +5236,10 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                       <div className="space-y-4">
                         <div className="p-5 bg-slate-50 rounded-3xl border border-slate-200 space-y-3">
                           <div className="flex items-center justify-between">
-                            <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest">
+                            <label className="text-[12px] font-bold text-slate-500">
                               {t('procurement.rollback.targetClassification') || 'Target Order Classification in Logged Registry'}
                             </label>
-                            <span className={`text-[9px] font-black uppercase px-2 py-0.5 rounded-md border ${rollbackIsBlanket ? 'bg-teal-50 text-teal-700 border-teal-200' : 'bg-blue-50 text-blue-700 border-blue-200'}`}>
+                            <span className={`text-[11px] font-bold px-2 py-0.5 rounded-md border ${rollbackIsBlanket ? 'bg-teal-50 text-teal-700 border-teal-200' : 'bg-blue-50 text-blue-700 border-blue-200'}`}>
                               {rollbackIsBlanket ? t('procurement.rollback.blanketOrder') : t('procurement.rollback.standardOrder')}
                             </span>
                           </div>
@@ -5171,7 +5254,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                               }`}
                             >
                               <div className="flex items-center justify-between">
-                                <span className="text-xs font-black uppercase tracking-wider flex items-center gap-1.5">
+                                <span className="text-xs font-bold flex items-center gap-1.5">
                                   <i className="fa-solid fa-box text-blue-600"></i> {t('procurement.rollback.standardOrder')}
                                 </span>
                                 {!rollbackIsBlanket && <i className="fa-solid fa-circle-check text-blue-600 text-xs"></i>}
@@ -5191,7 +5274,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                               }`}
                             >
                               <div className="flex items-center justify-between">
-                                <span className="text-xs font-black uppercase tracking-wider flex items-center gap-1.5">
+                                <span className="text-xs font-bold flex items-center gap-1.5">
                                   <i className="fa-solid fa-layer-group text-teal-600"></i> {t('procurement.rollback.blanketOrder')}
                                 </span>
                                 {rollbackIsBlanket && <i className="fa-solid fa-circle-check text-teal-600 text-xs"></i>}
@@ -5208,7 +5291,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                             {t('procurement.rollback.warningRollback')}
                           </p>
                           <div className="space-y-1.5">
-                            <label className="text-[9px] font-black text-rose-400 uppercase">{t('procurement.reset.mandatoryReason')}</label>
+                            <label className="text-[11px] font-bold text-rose-400">{t('procurement.reset.mandatoryReason')}</label>
                             <textarea
                               className="w-full p-4 bg-white border border-rose-200 rounded-2xl text-sm font-bold outline-none focus:ring-4 focus:ring-rose-100"
                               placeholder="e.g. Order specifications changed, pricing expired, correction required..."
@@ -5222,11 +5305,11 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
 
                   {/* Pinned Footer */}
                   <div className="flex-shrink-0 p-5 pt-3 border-t border-slate-100 bg-slate-50/70 flex gap-3">
-                    <button onClick={closeModal} className="flex-1 py-3.5 bg-white border border-slate-200 text-slate-600 font-black rounded-xl uppercase text-[10px] tracking-widest hover:bg-slate-100 transition-all shadow-xs">{t('procurement.abort')}</button>
+                    <button onClick={closeModal} className="flex-1 py-3.5 bg-white border border-slate-200 text-slate-600 font-bold rounded-xl text-[12px] hover:bg-slate-100 transition-all shadow-xs">{t('procurement.abort')}</button>
                     <button
                       disabled={isCommitProcurementDisabled}
                       onClick={handleExecuteAction}
-                      className={`flex-[2] py-3.5 rounded-xl font-black text-[10px] uppercase shadow-md transition-all flex items-center justify-center gap-2 ${
+                      className={`flex-[2] py-3.5 rounded-xl font-bold text-[12px] shadow-md transition-all flex items-center justify-center gap-2 ${
                         isCommitProcurementDisabled
                           ? 'bg-slate-300 text-slate-500 cursor-not-allowed shadow-none'
                           : activeAction?.type === 'CANCEL_PO_BATCH' && poExtensionData?.hasReceivedOrPaid
@@ -5261,12 +5344,12 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
             <div id="cost-sheet-fullscreen-modal" className="fixed inset-0 bg-slate-900/90 backdrop-blur-md z-[200] flex flex-col overflow-hidden">
               <div className="flex items-center justify-between gap-4 px-6 py-4 border-b border-slate-700 bg-slate-950 text-white">
                 <div>
-                  <div className="text-xs uppercase tracking-[0.3em] text-slate-400">Cost Sheet</div>
+                  <div className="text-xs text-slate-400">Cost Sheet</div>
                   <div className="text-xl font-black">Order {costSheetModalOrder.internalOrderNumber}</div>
                 </div>
                 <div className="flex items-center gap-3 flex-wrap">
                   {costSheetWorkbook && (
-                    <div className="text-[11px] uppercase tracking-widest text-slate-300">Sheet: {costSheetSheetName || 'Sheet1'}</div>
+                    <div className="text-[11px] text-slate-300">Sheet: {costSheetSheetName || 'Sheet1'}</div>
                   )}
                   <button
                     onClick={toggleCostSheetFullscreen}
@@ -5288,7 +5371,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                   <div className="flex flex-col gap-4 h-full overflow-hidden rounded-3xl bg-white shadow-xl">
                     <div className="flex items-center justify-between gap-4 border-b border-slate-200 px-5 py-4">
                       <div>
-                        <div className="text-[10px] font-black uppercase tracking-widest text-slate-500">Selected Outsourcing Item</div>
+                        <div className="text-[12px] font-bold text-slate-500">Selected Outsourcing Item</div>
                         <div className="text-sm font-black text-slate-800 mt-1">
                           {plainText(getCurrentCostSheetItem(costSheetModalOrder, costSheetModalSelectedItemId)?.description) || 'No item selected'}
                         </div>
@@ -5417,7 +5500,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                     <div className="flex flex-col md:flex-row items-center justify-between gap-4 border-t border-slate-200 px-5 py-4 bg-slate-50">
                       <button
                         onClick={() => setCostSheetModalOrder(null)}
-                        className="w-full md:w-auto px-6 py-4 text-[10px] font-black uppercase rounded-3xl border border-slate-300 text-slate-700 hover:bg-slate-100 transition-all"
+                        className="w-full md:w-auto px-6 py-4 text-[12px] font-bold rounded-3xl border border-slate-300 text-slate-700 hover:bg-slate-100 transition-all"
                       >
                         Cancel
                       </button>
@@ -5425,7 +5508,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                         {costSheetModalSelectedItemId && (
                           <>
                             <label
-                              className={`w-full md:w-auto px-6 py-4 text-[10px] font-black uppercase rounded-3xl transition-all shadow-lg flex items-center justify-center gap-2 ${isCostSheetUploading || isUploadClosed(costSheetModalOrder) ? 'bg-slate-300 text-slate-500 cursor-not-allowed' : 'bg-sky-600 text-white cursor-pointer hover:bg-sky-700 shadow-sky-100'}`}
+                              className={`w-full md:w-auto px-6 py-4 text-[12px] font-bold rounded-3xl transition-all shadow-lg flex items-center justify-center gap-2 ${isCostSheetUploading || isUploadClosed(costSheetModalOrder) ? 'bg-slate-300 text-slate-500 cursor-not-allowed' : 'bg-sky-600 text-white cursor-pointer hover:bg-sky-700 shadow-sky-100'}`}
                               title={getCurrentCostSheetItem(costSheetModalOrder, costSheetModalSelectedItemId)?.costSheetFile ? 'Replace the attached cost sheet with the selected file' : 'Upload a new cost sheet for this item'}
                             >
                               <i className={`fa-solid ${isCostSheetUploading ? 'fa-spinner fa-spin' : 'fa-cloud-arrow-up'}`}></i>
@@ -5463,7 +5546,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                             setIsCostSheetSaving(false);
                           }
                         }}
-                        className="w-full md:w-auto px-6 py-4 text-[10px] font-black uppercase rounded-3xl bg-violet-600 text-white hover:bg-violet-700 transition-all shadow-lg disabled:bg-slate-300 disabled:text-slate-500 disabled:cursor-not-allowed"
+                        className="w-full md:w-auto px-6 py-4 text-[12px] font-bold rounded-3xl bg-violet-600 text-white hover:bg-violet-700 transition-all shadow-lg disabled:bg-slate-300 disabled:text-slate-500 disabled:cursor-not-allowed"
                       >
                         {isCostSheetSaving ? <i className="fa-solid fa-spinner fa-spin mr-2"></i> : <i className="fa-solid fa-save mr-2"></i>}Save Sheet
                       </button>
@@ -5484,8 +5567,8 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                     <i className="fa-solid fa-users-arrows"></i>
                   </div>
                   <div>
-                    <h3 className="text-xl font-black text-slate-800 uppercase tracking-tight">{t('procurement.replacement.title')}</h3>
-                    <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mt-1">
+                    <h3 className="text-xl font-bold text-slate-800">{t('procurement.replacement.title')}</h3>
+                    <p className="text-[12px] font-bold text-slate-400 mt-1">
                       {plainText(replacementModalInfo.comp.description)}
                     </p>
                   </div>
@@ -5493,16 +5576,16 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
 
                 {/* Contract Information Section */}
                 <div className="bg-slate-50 rounded-2xl p-6 mb-6 border border-slate-100">
-                  <h4 className="text-[11px] font-black text-slate-600 uppercase tracking-widest mb-4">{t('procurement.replacement.contractInfo')}</h4>
+                  <h4 className="text-[11px] font-bold text-slate-600 mb-4">{t('procurement.replacement.contractInfo')}</h4>
                   <div className="grid grid-cols-2 gap-4 mb-4">
                     <div>
-                      <label className="text-[9px] font-bold text-slate-400 uppercase">{t("procurement.rfp.contractId") || "Contract ID"}</label>
+                      <label className="text-[11px] font-bold text-slate-400">{t("procurement.rfp.contractId") || "Contract ID"}</label>
                       <p className="text-sm font-black text-blue-600 mt-1">
                         {plainText(replacementModalInfo.comp.contractNumber) || plainText(replacementModalInfo.comp.componentNumber) || 'N/A'}
                       </p>
                     </div>
                     <div>
-                      <label className="text-[9px] font-bold text-slate-400 uppercase">{t("procurement.rfp.duration") || "Duration"}</label>
+                      <label className="text-[11px] font-bold text-slate-400">{t("procurement.rfp.duration") || "Duration"}</label>
                       <p className="text-sm font-black text-slate-800 mt-1">
                         {plainText(replacementModalInfo.comp.contractDuration) || t('procurement.replacement.notSet')}
                       </p>
@@ -5510,7 +5593,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                   </div>
                   <div className="grid grid-cols-2 gap-4">
                     <div>
-                      <label className="text-[9px] font-bold text-slate-400 uppercase">Contract Start Date</label>
+                      <label className="text-[11px] font-bold text-slate-400">Contract Start Date</label>
                       <p className="text-sm font-black text-slate-800 mt-1">
                         {replacementModalInfo.comp.contractStartDate
                           ? new Date(replacementModalInfo.comp.contractStartDate).toLocaleDateString('en-US')
@@ -5539,7 +5622,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                           setReplacementRequestMode(tab.value as ReplacementRequestMode);
                           setReplacementOptionError('');
                         }}
-                        className={`px-4 py-3 rounded-3xl text-[10px] font-black uppercase tracking-wider transition-all ${replacementRequestMode === tab.value ? 'bg-violet-600 text-white shadow-lg' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}
+                        className={`px-4 py-3 rounded-3xl text-[12px] font-bold transition-all ${replacementRequestMode === tab.value ? 'bg-violet-600 text-white shadow-lg' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}
                       >
                         {tab.label}
                       </button>
@@ -5553,7 +5636,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                   )}
 
                   <div>
-                    <label className="block text-[10px] font-black text-slate-400 uppercase tracking-widest mb-2">
+                    <label className="block text-[12px] font-bold text-slate-400 mb-2">
                       {replacementRequestMode === 'ADD_RESOURCE'
                         ? 'New Resource Start Date'
                         : replacementRequestMode === 'POSTPONE'
@@ -5584,7 +5667,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                           setReplacementDateError('');
                         }
                       }}
-                      className={`w-full border-2 rounded-2xl p-4 text-sm font-black text-slate-700 outline-none transition-all uppercase ${replacementDateError ? 'bg-rose-50 border-rose-300 focus:border-rose-500' : 'bg-slate-50 border-slate-100 focus:border-violet-500 focus:bg-violet-50/30'}`}
+                      className={`w-full border-2 rounded-2xl p-4 text-sm font-bold text-slate-700 outline-none transition-all ${replacementDateError ? 'bg-rose-50 border-rose-300 focus:border-rose-500' : 'bg-slate-50 border-slate-100 focus:border-violet-500 focus:bg-violet-50/30'}`}
                     />
                     {replacementDateError && (
                       <p className="text-rose-600 text-[10px] font-bold mt-2 flex items-center gap-1">
@@ -5594,7 +5677,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                   </div>
 
                   <div>
-                    <label className="block text-[10px] font-black text-slate-400 uppercase tracking-widest mb-2">
+                    <label className="block text-[12px] font-bold text-slate-400 mb-2">
                       {replacementRequestMode === 'ADD_RESOURCE'
                         ? 'Detailed Reason for Resources Addition'
                         : replacementRequestMode === 'POSTPONE'
@@ -5612,7 +5695,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                   {replacementRequestMode === 'REPLACE' && (
                     <div className="grid grid-cols-2 gap-4">
                       <div>
-                        <label className="block text-[10px] font-black text-slate-400 uppercase tracking-widest mb-2">Monthly Committed Payment</label>
+                        <label className="block text-[12px] font-bold text-slate-400 mb-2">Monthly Committed Payment</label>
                         <input
                           type="number"
                           step="0.01"
@@ -5623,7 +5706,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                         <p className="text-[9px] text-slate-500 mt-2">Auto calculated as total contract cost ÷ contract duration.</p>
                       </div>
                       <div>
-                        <label className="block text-[10px] font-black text-slate-400 uppercase tracking-widest mb-2">New Monthly Rate</label>
+                        <label className="block text-[12px] font-bold text-slate-400 mb-2">New Monthly Rate</label>
                         <input
                           type="number"
                           step="0.01"
@@ -5640,7 +5723,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                     <div className="space-y-4">
                       <div className="grid grid-cols-2 gap-4">
                         <div>
-                          <label className="block text-[10px] font-black text-slate-400 uppercase tracking-widest mb-2">Quantity to Add</label>
+                          <label className="block text-[12px] font-bold text-slate-400 mb-2">Quantity to Add</label>
                           <input
                             type="number"
                             min="1"
@@ -5651,7 +5734,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                           />
                         </div>
                         <div>
-                          <label className="block text-[10px] font-black text-slate-400 uppercase tracking-widest mb-2">Payment</label>
+                          <label className="block text-[12px] font-bold text-slate-400 mb-2">Payment</label>
                           <input
                             type="number"
                             step="0.01"
@@ -5667,7 +5750,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
 
                   {replacementRequestMode === 'POSTPONE' && (
                     <div>
-                      <label className="block text-[10px] font-black text-slate-400 uppercase tracking-widest mb-2">Payment</label>
+                      <label className="block text-[12px] font-bold text-slate-400 mb-2">Payment</label>
                       <input
                         type="number"
                         step="0.01"
@@ -5703,7 +5786,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                 <div className="flex gap-3 justify-end mt-10">
                   <button
                     onClick={() => { setReplacementModalInfo(null); setReplacementReason(''); setReplacementStartDate(''); setUpdateAllContractDates(false); setReplacementDateError(''); }}
-                    className="px-6 py-3.5 bg-slate-100 text-slate-500 rounded-2xl text-[11px] font-black uppercase tracking-wider hover:bg-slate-200 transition-colors"
+                    className="px-6 py-3.5 bg-slate-100 text-slate-500 rounded-2xl text-[11px] font-bold hover:bg-slate-200 transition-colors"
                     disabled={isReplacementPdfGenerating}
                   >
                     Cancel
@@ -5711,7 +5794,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                   <button
                     onClick={handleReplacementSubmit}
                     disabled={!replacementReason.trim() || !replacementStartDate.trim() || isReplacementPdfGenerating || !!replacementDateError}
-                    className="px-8 py-3.5 bg-violet-600 text-white rounded-2xl text-[11px] font-black uppercase tracking-wider hover:bg-violet-700 hover:shadow-lg hover:shadow-violet-600/30 transition-all active:scale-95 disabled:opacity-50 disabled:active:scale-100 flex items-center justify-center min-w-[200px]"
+                    className="px-8 py-3.5 bg-violet-600 text-white rounded-2xl text-[11px] font-bold hover:bg-violet-700 hover:shadow-lg hover:shadow-violet-600/30 transition-all active:scale-95 disabled:opacity-50 disabled:active:scale-100 flex items-center justify-center min-w-[200px]"
                   >
                     {isReplacementPdfGenerating ? <i className="fa-solid fa-spinner fa-spin"></i> : <><i className="fa-solid fa-file-pdf mr-2"></i> Submit & Extract PDF</>}
                   </button>
@@ -5731,8 +5814,8 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                         <i className="fa-solid fa-triangle-exclamation"></i>
                       </div>
                       <div>
-                        <h3 className="text-lg font-black text-slate-800 uppercase tracking-tight">{t('procurement.resolution.title')}</h3>
-                        <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mt-0.5">
+                        <h3 className="text-lg font-bold text-slate-800">{t('procurement.resolution.title')}</h3>
+                        <p className="text-[12px] font-bold text-slate-400 mt-0.5">
                           {pendingResolutions.length} Component{pendingResolutions.length > 1 ? 's' : ''} in transit — Resolve before rollback
                         </p>
                       </div>
@@ -5757,12 +5840,12 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                         <div className="flex justify-between items-start mb-3">
                           <div>
                             <div className="font-black text-slate-800 text-sm">{plainText(rec.compDesc)}</div>
-                            <div className="text-[10px] font-bold text-slate-400 uppercase mt-0.5 flex gap-3">
+                            <div className="text-[12px] font-bold text-slate-400 mt-0.5 flex gap-3">
                               <span>Ref: {plainText(rec.componentNumber) || 'N/A'}</span>
                               <span>Supplier: {plainText(rec.supplierName)}</span>
                               <span>Qty: {plainText(rec.quantity)}</span>
                             </div>
-                            <div className={`text-[9px] font-bold uppercase px-2 py-0.5 rounded mt-1.5 w-fit border ${rec.status === 'ORDERED' ? 'text-emerald-600 bg-emerald-50 border-emerald-100' : rec.status === 'WAITING_CONTRACT_START' ? 'text-purple-600 bg-purple-50 border-purple-100' : 'text-amber-600 bg-amber-50 border-amber-100'
+                            <div className={`text-[11px] font-bold px-2 py-0.5 rounded mt-1.5 w-fit border ${rec.status === 'ORDERED' ? 'text-emerald-600 bg-emerald-50 border-emerald-100' : rec.status === 'WAITING_CONTRACT_START' ? 'text-purple-600 bg-purple-50 border-purple-100' : 'text-amber-600 bg-amber-50 border-amber-100'
                               }`}>
                               {t(resolutionStatusKey(rec.status))}
                             </div>
@@ -5771,7 +5854,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                         <div className={rec.canStock ? 'grid grid-cols-2 gap-2' : 'grid grid-cols-1 gap-2'}>
                           <button
                             onClick={() => setResolutionChoices(prev => ({ ...prev, [rec.compId]: 'CANCEL_PO' }))}
-                            className={`px-4 py-3 rounded-xl font-black text-[10px] uppercase tracking-widest border-2 transition-all flex items-center justify-center gap-2 ${resolutionChoices[rec.compId] === 'CANCEL_PO'
+                            className={`px-4 py-3 rounded-xl font-bold text-[12px] border-2 transition-all flex items-center justify-center gap-2 ${resolutionChoices[rec.compId] === 'CANCEL_PO'
                               ? 'bg-rose-600 text-white border-rose-600 shadow-lg'
                               : 'bg-white text-rose-600 border-rose-200 hover:border-rose-400'
                               }`}
@@ -5781,7 +5864,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                           {rec.canStock && (
                             <button
                               onClick={() => setResolutionChoices(prev => ({ ...prev, [rec.compId]: 'RECEIVE_TO_STOCK' }))}
-                              className={`px-4 py-3 rounded-xl font-black text-[10px] uppercase tracking-widest border-2 transition-all flex items-center justify-center gap-2 ${resolutionChoices[rec.compId] === 'RECEIVE_TO_STOCK'
+                              className={`px-4 py-3 rounded-xl font-bold text-[12px] border-2 transition-all flex items-center justify-center gap-2 ${resolutionChoices[rec.compId] === 'RECEIVE_TO_STOCK'
                                 ? 'bg-emerald-600 text-white border-emerald-600 shadow-lg'
                                 : 'bg-white text-emerald-600 border-emerald-200 hover:border-emerald-400'
                                 }`}
@@ -5798,13 +5881,13 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                   <div className="flex-shrink-0 p-5 pt-3 border-t border-slate-100 bg-slate-50/70 flex gap-3">
                     <button
                       onClick={closeModal}
-                      className="flex-1 py-3.5 bg-white border border-slate-200 text-slate-600 font-black rounded-xl uppercase text-[10px] tracking-widest hover:bg-slate-100 transition-all shadow-xs"
+                      className="flex-1 py-3.5 bg-white border border-slate-200 text-slate-600 font-bold rounded-xl text-[12px] hover:bg-slate-100 transition-all shadow-xs"
                     >
                       {t('procurement.abort')}
                     </button>
                     <button
                       onClick={handleConfirmResolutions}
-                      className="flex-[2] py-3.5 bg-amber-500 text-white font-black rounded-xl uppercase text-[10px] tracking-widest shadow-md hover:bg-amber-600 transition-all flex items-center justify-center gap-2"
+                      className="flex-[2] py-3.5 bg-amber-500 text-white font-bold rounded-xl text-[12px] shadow-md hover:bg-amber-600 transition-all flex items-center justify-center gap-2"
                     >
                       <i className="fa-solid fa-arrow-right"></i>
                       Confirm Resolutions & Continue
@@ -5878,7 +5961,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
 
                   {/* Mode Selector Tabs */}
                   <div className="px-6 pt-4 pb-2 bg-slate-50/60 border-b border-slate-100">
-                    <div className="text-[10px] font-black uppercase tracking-widest text-slate-400 mb-2">
+                    <div className="text-[12px] font-bold text-slate-400 mb-2">
                       {isAr ? 'اختر طريقة تحميل أمر الشراء:' : 'Choose how you want to download the Purchase Order:'}
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -5902,7 +5985,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                         <div>
                           <div className="text-xs font-black text-slate-900 flex items-center gap-1.5">
                             <span>{isAr ? 'مجمع لكل مورد (أمر شراء موحد)' : 'Grouped by Supplier'}</span>
-                            <span className="text-[8px] font-black uppercase px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-700">
+                            <span className="text-[11px] font-bold px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-700">
                               {isAr ? 'موصى به' : 'Recommended'}
                             </span>
                           </div>
@@ -5994,7 +6077,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                                       supplier: grp.supplier
                                     }]);
                                   }}
-                                  className="px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-[10px] font-black uppercase tracking-wider shadow-md shadow-blue-100 flex items-center gap-2 transition-all cursor-pointer"
+                                  className="px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-[12px] font-bold shadow-md shadow-blue-100 flex items-center gap-2 transition-all cursor-pointer"
                                 >
                                   <i className="fa-solid fa-file-arrow-down"></i>
                                   <span>
@@ -6031,7 +6114,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                                           <div className="text-xs font-black text-slate-800 truncate flex items-center gap-2">
                                             <span>{idx + 1}. {plainText(comp.description)}</span>
                                             {comp.id === clickedId && (
-                                              <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[8px] font-black uppercase shrink-0">
+                                              <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[11px] font-bold shrink-0">
                                                 Clicked
                                               </span>
                                             )}
@@ -6059,7 +6142,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                     ) : (
                       <div className="space-y-3">
                         <div className="flex items-center justify-between px-1">
-                          <span className="text-[10px] font-black uppercase tracking-wider text-slate-400">
+                          <span className="text-[12px] font-bold text-slate-400">
                             {isAr ? 'اختر صنفاً لتحميله منفرداً أو حدد عدة أصناف لتحميل كل منها في ملف مستقل:' : 'Download any single item directly or select multiple items to download separate PDFs:'}
                           </span>
                           <div className="flex items-center gap-2">
@@ -6113,7 +6196,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                                   <div className="text-xs font-black text-slate-900 flex items-center gap-2 flex-wrap">
                                     <span>#{idx + 1} — {plainText(comp.description)}</span>
                                     {comp.id === clickedId && (
-                                      <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[9px] font-black uppercase">
+                                      <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[11px] font-bold">
                                         Clicked Item
                                       </span>
                                     )}
@@ -6138,7 +6221,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                                     fileNameSuffix: `Item-${idx + 1}`
                                   }]);
                                 }}
-                                className="px-3.5 py-2 rounded-xl bg-white border border-indigo-600 text-indigo-600 hover:bg-indigo-600 hover:text-white text-[10px] font-black uppercase tracking-wider transition-all flex items-center gap-1.5 shrink-0 cursor-pointer self-end sm:self-center"
+                                className="px-3.5 py-2 rounded-xl bg-white border border-indigo-600 text-indigo-600 hover:bg-indigo-600 hover:text-white text-[12px] font-bold transition-all flex items-center gap-1.5 shrink-0 cursor-pointer self-end sm:self-center"
                               >
                                 <i className="fa-solid fa-file-pdf"></i>
                                 <span>{isAr ? 'تحميل هذا الصنف فقط' : 'Download This Item PDF'}</span>
@@ -6155,7 +6238,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                     <button
                       type="button"
                       onClick={() => setPoDownloadModal(null)}
-                      className="px-5 py-2.5 rounded-xl bg-white border border-slate-200 text-slate-600 hover:bg-slate-100 text-[10px] font-black uppercase tracking-widest transition-all cursor-pointer"
+                      className="px-5 py-2.5 rounded-xl bg-white border border-slate-200 text-slate-600 hover:bg-slate-100 text-[12px] font-bold transition-all cursor-pointer"
                     >
                       {t('common.cancel') || 'Cancel'}
                     </button>
@@ -6177,7 +6260,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                             .filter(j => j.items.length > 0);
                           triggerPrintJobs(jobs);
                         }}
-                        className="px-6 py-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-[10px] font-black uppercase tracking-widest shadow-lg shadow-blue-100 flex items-center gap-2 transition-all cursor-pointer"
+                        className="px-6 py-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-[12px] font-bold shadow-lg shadow-blue-100 flex items-center gap-2 transition-all cursor-pointer"
                       >
                         <i className="fa-solid fa-layer-group"></i>
                         <span>
@@ -6200,7 +6283,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                           }));
                           triggerPrintJobs(jobs);
                         }}
-                        className={`px-6 py-3 rounded-xl text-[10px] font-black uppercase tracking-widest flex items-center gap-2 transition-all ${
+                        className={`px-6 py-3 rounded-xl text-[12px] font-bold flex items-center gap-2 transition-all ${
                           poDownloadSelectedIds.length === 0
                             ? 'bg-slate-200 text-slate-400 cursor-not-allowed'
                             : 'bg-indigo-600 hover:bg-indigo-700 text-white shadow-lg shadow-indigo-100 cursor-pointer'

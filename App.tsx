@@ -2,7 +2,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { INITIAL_CONFIG, STATUS_CONFIG } from './constants';
 import { OrderManagement, ManagementTab, ORDER_TABS, ORDER_TAB_LABELS, loggedOrdersCount } from './components/OrderManagement';
-import { ProcurementModule } from './components/ProcurementModule';
+import { ProcurementModule, ProcurementTab, PROCUREMENT_TABS, PROCUREMENT_TAB_LABEL_KEYS } from './components/ProcurementModule';
 import { TechnicalReviewModule, TechReviewTab, TECH_REVIEW_TABS, TECH_REVIEW_TAB_LABELS, techReviewTabCounts } from './components/TechnicalReviewModule';
 import { InventoryModule } from './components/InventoryModule';
 import { SupplierModule, SupplierMainTab, SUPPLIER_TAB_LABELS } from './components/SupplierModule';
@@ -349,6 +349,7 @@ const App: React.FC = () => {
     technicalReview: { tabs: TECH_REVIEW_TABS, label: t => TECH_REVIEW_TAB_LABELS[menuLanguage][t as TechReviewTab], badges: techReviewTabCounts(orders), badgeCalm: { review: true } },
     // Finance Operations
     // Procurement
+    procurement: { tabs: PROCUREMENT_TABS, label: t => tabText('procurement', PROCUREMENT_TAB_LABEL_KEYS[t as ProcurementTab]) || t },
     // Inventory & Hub
     // Shipment
     shipment: { tabs: SHIPMENT_TABS, label: t => SHIPMENT_TAB_LABELS[menuLanguage][t as ShipmentTab], badges: shipmentTabCounts(orders) },
@@ -822,7 +823,7 @@ const App: React.FC = () => {
       case 'financeDashboard': return <FinanceDashboard refreshKey={refreshKey} onSliceClick={(f) => { setFinanceDashboardFilter(f); setActiveView('finance'); }} />;
       case 'finance': return <FinanceModule config={config} refreshKey={refreshKey} currentUser={currentUser} dashboardFilter={financeDashboardFilter} onClearDashboardFilter={() => setFinanceDashboardFilter(null)} />;
       case 'sourcing': return <SourcingModule config={config} refreshKey={refreshKey} currentUser={currentUser} />;
-      case 'procurement': return <ProcurementModule config={config} contracts={contracts} refreshKey={refreshKey} currentUser={currentUser} />;
+      case 'procurement': return <ProcurementModule config={config} contracts={contracts} refreshKey={refreshKey} currentUser={currentUser} {...tabProps<ProcurementTab>('procurement')} />;
       case 'factory': return <FactoryModule config={config} refreshKey={refreshKey} currentUser={currentUser} />;
       case 'inventory': return <InventoryModule config={config} refreshKey={refreshKey} currentUser={currentUser} userRoles={effectiveRoles} />;
       case 'shipment': return <ShipmentModule config={config} refreshKey={refreshKey} currentUser={currentUser} {...tabProps<ShipmentTab>('shipment')} />;
