@@ -57,3 +57,5 @@ scripts/cnp-harness/bundle-wpd.js
 scripts/cnp-harness/app.css
 scripts/cnp-harness/downloads/
 scripts/cnp-harness/__pycache__/
+
+db.sandbox.*.sync*

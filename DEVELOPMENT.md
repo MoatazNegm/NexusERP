@@ -3567,3 +3567,14 @@ User request 2026-12-17: the inventory / stock keeper enters the parts he alread
 - **An unreadable file that is gone** (moved or deleted) protects nothing any more: `mayWrite` sees that the path is empty and allows the save, so a sandbox gets its new file at once. A stamp that cannot be taken (no right, disk error) still refuses.
 - **A sandbox request without a sandbox file never works on the live data:** the sandbox middleware answers 503 in English and Arabic when the file could not be made (full disk, no right to write), 403 when the user may not have it made. Only the paths in `SANDBOX_FREE_PATHS` stay open. Before, `getDbPath` fell back to the live file, and the request read and changed it.
 - **Tests:** `test/readGuard.test.js`, sheet FB12310 (`scripts/fb12310/`, sections I to K for a sandbox without a file).
+
+## A sandbox is one copy for all servers: a restore is not undone (task t223, critical, data loss; APP_VERSION left to the release)
+
+- **Not to be released before task t225 is in** (the store keeps every copy it replaces). Known until then: a restore that reached the store but whose answer was lost is sent again and can replace a save that another server confirmed in between.
+- **Fault:** a server loaded the cloud row `sandbox.<owner>` only when it had no file, and every save overwrote the row. After a restore on one server the others went on showing the old data, the screen swung between both, and their next save put the old data back.
+- **Fix:** `shared/copySync.js`, wired in `server.js` (`sandboxSync`). Before a request that uses a sandbox (also sign-in, members, switch-sandbox) the server compares its file with the row (`freshSandbox`) and loads the row when it changed. A normal save is accepted only on the version it is based on; a restore (`force`) always wins.
+- **Version:** the row's `revision` and `updated_at`; no new column, address, key or setting. The note `db.sandbox.<owner>.sync` beside the file holds the version and what is unsent; it survives a restart and is not committed.
+- **Answers:** a change in a sandbox answers after its save reached the cloud (at most 5 seconds). Somebody else saved in between: 409 in English and Arabic, the new data is loaded. Cloud not reachable: on the many-server host (`VERCEL`) 503; one server with its own disk goes on and sends later.
+- **Not changed:** the live data, and a sandbox while the cloud store is switched off.
+- **Known:** a customer form opened before the restore and saved after it still overwrites that one customer (only orders carry a revision). A route that reads the data, waits for something else and then saves can still overwrite what was loaded meanwhile, as before.
+- **Tests:** `test/copySync*.test.js`, sheet FB12820 (`scripts/fb12820/`).

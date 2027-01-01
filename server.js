@@ -225,6 +225,7 @@ import { isInternalStockOrder, isInternalStockMoneyOrder, isRenamedStockOrder, o
 import { receiveLot, supplierRef, syncLots, takeLots, lotQuantity, supplierRefusal } from './shared/supplierStock.js'; // t100: stock per supplier (lots of a stock record)
 import { takeForPart, takeForDelivery, giveBack, removeReceived, reversePart, receivedSupplier, receiveFromLine } from './shared/supplierMoves.js'; // t100: the supplier of the units an order part takes and gives back
 import { takeStockForLine, shortageText } from './shared/deliveryStock.js'; // t115: units delivered that were not on the stock row
+import { createCopySync } from './shared/copySync.js'; // t223: one sandbox copy for all servers
 import { dropClientLots, keepStoredLots } from './shared/ownedLots.js'; // t100: supplierLots / takenSupplierLots are server owned
 import { S3Client, ListBucketsCommand, CreateBucketCommand, PutObjectCommand } from '@aws-sdk/client-s3';
 
@@ -1681,9 +1682,110 @@ const runPushQueue = async (targetId, q) => {
     }
 };
 
+// t223 (critical): a sandbox lives in the cloud row `sandbox.<owner>`; the file here is this server's copy of it. Before, a server loaded
+// the row only when it had no file and every save overwrote the row, so after a restore on one server another one went on showing (and
+// then saving) the old data. shared/copySync.js holds the rules. Used while the live database is kept in the cloud (its own switch and
+// address, unchanged); without it a sandbox stays local as before.
+const sandboxOwnerOf = (dbPath) => {
+    const m = /^db\.sandbox\.([a-z0-9_]+)\.json$/.exec(path.basename(dbPath)); // not the login snapshot or the journal
+    return m ? m[1] : null;
+};
+let sandboxCloudKept = null;
+const sandboxCloud = () => {
+    let at = 0;
+    try { at = fs.statSync(DB_PATH).mtimeMs; } catch {}
+    if (!sandboxCloudKept || sandboxCloudKept.at !== at) {
+        let live = null;
+        try { live = JSON.parse(fs.readFileSync(DB_PATH, 'utf8')); } catch {}
+        const cfg = tursoConfigFromDb(live);
+        sandboxCloudKept = { at, cfg: cfg.enabled && cfg.url && cfg.token ? cfg : null };
+    }
+    return sandboxCloudKept.cfg;
+};
+const sandboxNotePath = (owner) => getSandboxDbPath(owner).replace(/\.json$/, '.sync');
+const sandboxRow = async (sql, args) => {
+    const cfg = sandboxCloud();
+    if (!cfg) throw new Error('the cloud store is switched off');
+    const client = tursoClientFor(cfg);
+    await ensureTursoSchema(client, cfg);
+    const row = (await client.execute({ sql, args })).rows[0];
+    return row ? { version: `${Number(row.revision || 0)}|${row.updated_at || ''}`, at: Date.parse(String(row.updated_at || '').replace(' ', 'T') + 'Z') || 0, text: row.json_data == null ? null : String(row.json_data) } : null;
+};
+const SB_ROW_NEXT = 'json_data=excluded.json_data, revision=COALESCE(nexus_state.revision,0)+1, updated_at=CURRENT_TIMESTAMP';
+const sandboxSync = createCopySync({
+    log: (m) => console.warn(`[Turso] Sandbox ${m}`),
+    store: {
+        head: (owner) => sandboxRow('SELECT revision, updated_at FROM nexus_state WHERE id = ?', ['sandbox.' + owner]),
+        get: (owner) => sandboxRow('SELECT revision, updated_at, json_data FROM nexus_state WHERE id = ?', ['sandbox.' + owner]),
+        put: async (owner, text, expected, whole) => {
+            const id = 'sandbox.' + owner, body = JSON.stringify(JSON.parse(text)), back = ' RETURNING revision, updated_at';
+            let r;
+            if (whole) r = await sandboxRow(`INSERT INTO nexus_state (id, json_data, revision) VALUES (?, ?, 1) ON CONFLICT(id) DO UPDATE SET ${SB_ROW_NEXT}${back}`, [id, body]);
+            else if (expected === null) r = await sandboxRow(`INSERT INTO nexus_state (id, json_data, revision) VALUES (?, ?, 1) ON CONFLICT(id) DO NOTHING${back}`, [id, body]);
+            else {
+                const cut = expected.indexOf('|');
+                r = await sandboxRow(`UPDATE nexus_state SET json_data = ?, revision = COALESCE(revision,0)+1, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND COALESCE(revision,0) = ? AND COALESCE(updated_at,'') = ?${back}`, [body, id, Number(expected.slice(0, cut)), expected.slice(cut + 1)]);
+            }
+            return r ? { ok: true, version: r.version } : { ok: false, conflict: true };
+        },
+    },
+    files: {
+        read: (owner) => { try { const f = getSandboxDbPath(owner); return { text: fs.readFileSync(f, 'utf8'), at: fs.statSync(f).mtimeMs }; } catch { return null; } },
+        write: (owner, text) => {
+            const f = getSandboxDbPath(owner);
+            fs.writeFileSync(f + '.tmp', text, 'utf8');
+            fs.renameSync(f + '.tmp', f);
+            try { fs.copyFileSync(f, f + '.local.bak'); } catch {}
+        },
+        note: (owner) => { try { return JSON.parse(fs.readFileSync(sandboxNotePath(owner), 'utf8')); } catch { return null; } },
+        setNote: (owner, n) => { const f = sandboxNotePath(owner); fs.writeFileSync(f + '.tmp', JSON.stringify(n), 'utf8'); fs.renameSync(f + '.tmp', f); },
+    },
+});
+const SANDBOX_WAIT_MS = 5000; // a cloud that does not answer must not hold a request longer
+const withinWait = (p) => new Promise((resolve) => {
+    const t = setTimeout(() => resolve({ ok: false, reason: 'unreachable', error: 'no answer in time' }), SANDBOX_WAIT_MS);
+    p.then((r) => { clearTimeout(t); resolve(r); }, (e) => { clearTimeout(t); resolve({ ok: false, reason: 'unreachable', error: e.message }); });
+});
+// Several servers (Vercel): a copy that cannot be compared with the cloud may be an old one, so it is not shown. One server with its own
+// disk holds the newest copy itself and goes on without the cloud; what is unsent is sent later.
+const MANY_SERVERS = !!process.env.VERCEL;
+const freshSandbox = async (owner) => {
+    if (!sandboxCloud()) return true;
+    const r = await withinWait(sandboxSync.fresh(owner));
+    if (!r.ok) console.error(`[Turso] Sandbox ${owner} not compared with the cloud: ${r.reason}${r.error ? ' ' + scrubText(r.error) : ''}`);
+    return r.ok || r.reason === 'unreadable' || !MANY_SERVERS;
+};
+const SANDBOX_NOT_READY = { error: 'The sandbox data cannot be read from the cloud store now. Please try again in a moment.', errorAr: 'لا يمكن قراءة بيانات البيئة التجريبية من التخزين السحابي الآن. حاول مرة أخرى بعد لحظات.' };
+const SANDBOX_CHANGED = { error: 'Not saved: this sandbox was changed or restored from another window at the same moment. The new data is loaded; please check it and try again.', errorAr: 'لم يتم الحفظ: تم تغيير هذه البيئة التجريبية أو استعادتها من نافذة أخرى في نفس اللحظة. تم تحميل البيانات الجديدة؛ راجعها ثم حاول مرة أخرى.' };
+const SANDBOX_NOT_SENT = { error: 'Not saved in the cloud store: it does not answer now. Please try again in a moment.', errorAr: 'لم يتم الحفظ في التخزين السحابي: لا يستجيب الآن. حاول مرة أخرى بعد لحظات.' };
+// A change request answers only when its save has reached the cloud, so "saved" / "restored" is true for every server.
+const answerAfterSandboxSave = (req, res, dbPath) => {
+    if (req.sandboxAnswerWaits || ['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return;
+    req.sandboxAnswerWaits = true;
+    const before = lastPushPromise.get(dbPath), json = res.json.bind(res);
+    res.json = (body) => {
+        const p = lastPushPromise.get(dbPath);
+        if (!p || p === before || !sandboxCloud()) return json(body);
+        withinWait(p).then((r) => {
+            if (res.statusCode < 400 && r && r.ok === false) {
+                if (r.reason === 'conflict') { res.status(409); body = SANDBOX_CHANGED; }
+                else if (MANY_SERVERS) { res.status(503); body = SANDBOX_NOT_SENT; }
+            }
+            json(body);
+        });
+        return res;
+    };
+};
+
 // Schedules a push of `data` for `dbPath`; resolves with { ok, ... } (ok:null = Turso off / skipped).
 const schedulePush = (data, dbPath, opts = {}) => {
     const isLive = dbPath === DB_PATH;
+    const sbOwner = isLive ? null : sandboxOwnerOf(dbPath);
+    if (sbOwner && sandboxCloud()) { // t223
+        const saved = sandboxSync.changed(sbOwner, { whole: !!opts.force });
+        lastPushPromise.set(dbPath, saved);
+        return saved;
+    }
     const cfg = tursoConfigFromDb(data);
     if (isLive) persistState.turso = { enabled: !!cfg.enabled, by: cfg.by, configured: !!(cfg.url && cfg.token) };
     if (!cfg.enabled || !cfg.url || !cfg.token) return Promise.resolve({ ok: null, skipped: 'turso-off' });
@@ -1731,6 +1833,13 @@ const schedulePush = (data, dbPath, opts = {}) => {
 const awaitPush = (dbPath = DB_PATH) => lastPushPromise.get(dbPath) || Promise.resolve({ ok: null, skipped: 'nothing scheduled' });
 
 const syncSandboxesWithTurso = async (client) => {
+    const localNow = fs.readdirSync(__dirname).map(sandboxOwnerOf).filter(Boolean);
+    const rowIds = (await client.execute(`SELECT id FROM nexus_state WHERE id LIKE 'sandbox.%'`)).rows.map(r => String(r.id).slice('sandbox.'.length));
+    const owners = new Set([...localNow, ...rowIds.filter(o => sandboxOwnerOf(`db.sandbox.${o}.json`))]);
+    for (const owner of owners) { // t223: also a copy that is already here is compared with its row
+        const r = await sandboxSync.fresh(owner);
+        if (!r.ok) console.error(`[Turso] Sandbox ${owner} not compared with the cloud: ${r.reason}`);
+    }
     const allRes = await client.execute(`SELECT id, json_data FROM nexus_state WHERE id LIKE 'sandbox.%'`);
     const cloudSbIds = new Set();
     for (const row of allRes.rows) {
@@ -1760,6 +1869,12 @@ const syncSandboxesWithTurso = async (client) => {
         }
     }
 };
+
+// t223: one server with its own disk sends later what the cloud did not take at the time (on Vercel the answer already said so).
+if (!MANY_SERVERS) setInterval(() => {
+    if (!sandboxCloud()) return;
+    try { fs.readdirSync(__dirname).map(sandboxOwnerOf).filter(o => o && sandboxSync.unsent(o)).forEach(o => { sandboxSync.fresh(o); }); } catch {}
+}, Math.max(5, TURSO_HYDRATE_RETRY_SEC) * 1000).unref();
 
 // Boot (and retry) hydrate of the live DB. Decides the data source and the read-only flag.
 const hydrateLiveFromTurso = async (why = 'boot') => {
@@ -7164,7 +7279,7 @@ const SANDBOX_FREE_PATHS = /^\/api\/(health|v1\/(login|logout|auth\/.*|admin\/(s
 //     own roles + 'admin' through a live group). Before it was `[]`, so the
 //     "roles known" gates let every signed-in live user through. Admin checks
 //     still use `isAdminUser(req)`; a request without identity keeps `[]`.
-app.use((req, res, next) => {
+app.use(async (req, res, next) => {
     let apiKeyHeader = String(req.headers['x-api-key'] || '').trim();
     if (!apiKeyHeader && req.headers['authorization']) {
         const authHdr = String(req.headers['authorization']).trim();
@@ -7212,6 +7327,8 @@ app.use((req, res, next) => {
         const sanitizedOwner = sanitizeUsername(sandboxOwner);
         const sanitizedUser = sanitizeUsername(username);
         const sandboxPath = getSandboxDbPath(sanitizedOwner);
+        if (!(await freshSandbox(sanitizedOwner))) return res.status(503).json(SANDBOX_NOT_READY); // t223
+        answerAfterSandboxSave(req, res, sandboxPath);
         const isOwner = sanitizedUser === sanitizedOwner;
         const liveDb = readDb(DB_PATH);
         const liveUser = (liveDb.users || []).find(
@@ -7336,6 +7453,23 @@ app.use((req, res, next) => {
         messageAr: 'لم يتم الحفظ: تعذرت قراءة البيانات المخزنة، لذلك تُرفض كل التغييرات حتى يتم إصلاح ملف البيانات أو استعادته من نسخة احتياطية.'
     });
 });
+
+// t223: routes that name a sandbox in the path or the body work on a compared copy too.
+const freshNamedSandbox = (nameOf) => async (req, res, next) => {
+    const name = nameOf(req);
+    if (typeof name !== 'string' || !name.trim() || name === 'live') return next();
+    const owner = sanitizeUsername(name);
+    if (!(await freshSandbox(owner))) return res.status(503).json(SANDBOX_NOT_READY);
+    answerAfterSandboxSave(req, res, getSandboxDbPath(owner));
+    next();
+};
+app.use('/api/v1/sandbox/:owner/members', freshNamedSandbox(req => req.params.owner));
+app.use('/api/v1/admin/switch-sandbox', freshNamedSandbox(req => (req.body || {}).targetOwner));
+app.use('/api/v1/login', freshNamedSandbox((req) => {
+    const { username, environment, apiKey } = req.body || {};
+    if (apiKey) { const k = findApiKeyBySecret(String(apiKey).trim(), { touch: false }); return !k ? null : environment && environment !== 'self' && environment !== 'live' ? environment : k.username; }
+    return environment === 'self' ? String(username || '').trim() : environment;
+}));
 
 // ERP-LIVE-ROLES-EMPTY (v1.0001328): every role refusal answers in English and Arabic. A 4xx answer whose English error is a known role
 // refusal (shared/roleRefusalAr.js) and that carries no errorAr gets it added; every other answer is sent unchanged.
@@ -19238,7 +19372,7 @@ app.post('/api/v1/restore', requireAdminFor(RESTORE_ADMIN_ERROR), async (req, re
 
     // Live restore is an explicit admin action: forced past the shrink guard and read-only mode
     // (the previous Turso copy is kept as a live.<timestamp> snapshot).
-    if (writeDb(cleanDb, getDbPath(req), { force: !isSandbox(req), replace: true })) {
+    if (writeDb(cleanDb, getDbPath(req), { force: true })) { // t223: in a sandbox too, the restored data wins over any other save
         // If restoring in Live and sandboxes are in the JSON payload, restore each sandbox too
         if (!isSandbox(req) && (_sandboxes || sandboxes)) {
             const sMap = _sandboxes || sandboxes;
@@ -19247,7 +19381,7 @@ app.post('/api/v1/restore', requireAdminFor(RESTORE_ADMIN_ERROR), async (req, re
                     const targetPath = getSandboxDbPath(owner);
                     try { if (sDb && Array.isArray(sDb.settings) && sDb.settings[0] && fs.existsSync(targetPath)) keepStoredRelayPassword(sDb.settings[0], (JSON.parse(fs.readFileSync(targetPath, 'utf8')).settings || [])[0]); } catch {} // R37
                     applySchemaMigrations(sDb, targetPath);
-                    writeDb(sDb, targetPath, { replace: true });
+                    writeDb(sDb, targetPath, { force: true });
                 } catch (e) {
                     console.error(`[Restore] Error restoring sandbox for ${owner}:`, e);
                 }
@@ -19357,7 +19491,7 @@ app.post('/api/v1/full-restore', requireAdminFor(RESTORE_ADMIN_ERROR), restoreDi
 
         applySchemaMigrations(db, getDbPath(req));
         if (!db.contracts) db.contracts = [];
-        writeDb(db, getDbPath(req), { replace: true });
+        writeDb(db, getDbPath(req), { force: true });
       }
       const extractedUploads = path.join(tempDir, 'uploads');
       if (fs.existsSync(extractedUploads)) {
@@ -19425,7 +19559,7 @@ app.post('/api/v1/full-restore', requireAdminFor(RESTORE_ADMIN_ERROR), restoreDi
             const targetSandboxPath = path.join(__dirname, file);
             try { if (Array.isArray(sandboxDb.settings) && sandboxDb.settings[0] && fs.existsSync(targetSandboxPath)) keepStoredRelayPassword(sandboxDb.settings[0], (JSON.parse(fs.readFileSync(targetSandboxPath, 'utf8')).settings || [])[0]); } catch {} // R37
             applySchemaMigrations(sandboxDb, targetSandboxPath);
-            writeDb(sandboxDb, targetSandboxPath, { replace: true });
+            writeDb(sandboxDb, targetSandboxPath, { force: true });
           } catch (sbErr) {
             console.error(`[Full Restore] Failed to restore sandbox file ${file}:`, sbErr);
           }
