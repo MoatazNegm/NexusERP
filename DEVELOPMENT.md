@@ -3583,6 +3583,15 @@ User request 2026-12-17: the inventory / stock keeper enters the parts he alread
 - **Known limits:** once something arrived on a used stock part, its whole quantity stays owed at the cancel. Units taken from a cancelled stock order after a rollback gave them back are accepted and owed. The stock suggestions in Technical Review can still offer units that are then refused. A PROCUREMENT part with a link to nothing is no dead link for `shared/deadLink.js`.
 - **Tests:** `test/finishUse.test.js`, `test/usedUnits.test.js`, `test/takenPieces.test.js`, sheet FB12090 (`scripts/fb12090/`, lending: sections F and G).
 
+## Units in transit are not owed again when the order that held them lets them go (task t228, critical, money; APP_VERSION left to the release)
+
+- **Fault:** a cancelled stock order keeps its delivered part as a kept PO, with `allocatedQty` for the units other orders took. While such an order holds them they are owed there. When it was cancelled, rolled back, deleted or lost the part, units that never arrived counted on the kept part again: 228 owed instead of 57. t209 closed the plain flow; left were a rollback while a second order holds units, and Revert PO after the stock order was reopened.
+- **Fix:** `takeUnitsOffKeptParts` (`server.js`), before each `settleStockParts` of an order write, takes off `allocatedQty` of the kept part what `unitsToTakeOff` (`shared/keptStockUnits.js`) says: units the order counted before and counts no more, less the arrived ones nobody recorded. One log line on the stock order.
+- **With t209:** `withdrawFromFrozenPart` takes such units off in the same write. What it took is noted in `offKeptNow` (never stored), so nothing is taken twice; a rollback, which passes there twice, takes them once.
+- **Rollback to Logged:** a kept part of a cancelled stock order gets no units back (`keptSourceOf`).
+- **Not changed:** nothing stored is rewritten: orders cancelled this way before the fix keep the too high figure.
+- **Tests:** `test/keptStockUnits.test.js`, sheet FB13120 (`scripts/fb13120/`).
+
 ## A data file that cannot be read is never overwritten (task t158; APP_VERSION left to the release)
 
 - **Fault:** when `readDb` could not read a data file (an empty entry in `orders`, an order's lines stored as an object, text or number, a broken file) it handed out the older `.local.bak` copy, and the next save of anything wrote that copy over the newer file with answer 201: everything added since was gone.

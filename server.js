@@ -176,6 +176,7 @@ import { poSupplierRefusal } from './shared/poSupplier.js';
 import { owedRouteRefusal, keepsOwedParts } from './shared/owedRouteKeep.js';
 import { noPoRevertRefusal } from './shared/noPoRevertKeep.js';
 import { deliveredUnits, settleReceipt, isLaterPart } from './shared/deliveredUnits.js';
+import { unitsToTakeOff } from './shared/keptStockUnits.js'; // t228
 import { movedOn as entryMovedOn, planLeaving as planEntryLeaving } from './shared/entryLeaving.js'; // t186
 import { GIVEN_IDS_F, givePartIds, leavingParts, storedPartOf, withPartIds } from './shared/partIds.js'; // t197
 import { returnToClosed, shelveLeft } from './shared/leftParts.js'; // t227
@@ -8651,6 +8652,29 @@ function frozenStockPartOf(orders, e) {
     const k = (Array.isArray(so.keptSupplierPos) ? so.keptSupplierPos : []).find(c => isPartObject(c) && c.id === pid && !c.allocatedFromStockOrderId);
     return k ? { so, comp: k, fromKept: true } : null;
 }
+// t228 (money): the kept, still owed part of a cancelled (or reopened) stock order that a part in transit was taken from; null = none
+const keptSourceOf = (orders, e) => { const fz = isInTransitEntry(e, orders) ? frozenStockPartOf(orders, e) : null; return fz && entryOwedOn(fz.so, fz.comp, fz.fromKept, orders) ? { order: fz.so, part: fz.comp } : null; };
+// t228 (money): called after every write of an order, right before settleStockParts. Units in transit this order held before and holds no more
+// (cancelled, removed, rolled back, deleted, its PO reverted) are not owed on the kept stock part again; delivered ones stay owed where they are kept.
+function takeUnitsOffKeptParts(db, before, after, user) {
+    const orders = db.orders || [];
+    const counted = (c, o) => (o.status === OrderStatus.REJECTED || o.status === 'REJECTED' || c[OFF_STOCK_PO_F] || !isOwnPoRowEntry(c, orders, o)) ? 0 : Math.max(0, Number(c.quantity) || 0) + poReleasedQty(c, orders, o);
+    const arrived = (c, o) => (counted(c, o) > 0 || isKeptDeliveredPo(c)) ? entryDeliveredQty(c) + poReleasedQty(c, orders, o) : 0;
+    const source = (c) => { const k = keptSourceOf(orders, c); return k && k.order.id !== before.id ? k : null; };
+    const taken = [];
+    (Array.isArray(before.items) ? before.items : []).forEach(it => (compIsObj(it) ? partListOf(it) : []).forEach(c => {
+        const k = isPartObject(c) ? source(c) : null, rows = k ? offKeptNow.get(k.part) : null;
+        if (rows) { offKeptNow.delete(k.part); rows.forEach(x => { if (x.holderId === before.id) taken.push(x.row); }); }
+    }));
+    const held = after && Array.isArray(after[ALLOC_HELD_CANCEL_F]) ? after[ALLOC_HELD_CANCEL_F] : [];
+    const now = taken.length ? { ...after, [ALLOC_HELD_CANCEL_F]: held.concat(taken) } : after;
+    const real = (f) => (c, o) => f(c, o === now ? after : o); // the rules read the stored order, never the copy with the extra rows
+    for (const { order: so, part, units } of unitsToTakeOff(before, now, { counted: real(counted), arrived: real(arrived), source })) {
+        part.allocatedQty = Number((Number(part.allocatedQty) - units).toFixed(3));
+        if (!Array.isArray(so.logs)) so.logs = [];
+        so.logs.push(createAuditLog(`${units} ${part.unit || 'pcs'} of "${part.description || part.id}" taken in transit by Order ${before.internalOrderNumber || before.customerReferenceNumber || before.id} never arrived and that order holds them no more: they are not owed on this stock order's kept supplier PO ${part.poNumber || ''}.`, so.status, user || 'System'));
+    }
+}
 // t184 (money): asked before a write that leaves `order` with `nextItems`. After the stock order or its PO was cancelled or reverted a taken part
 // may be removed (user ruling 2026-12-28): units that never arrived are owed no more, delivered ones stay owed on the stock order
 // (entryLeavesOrder). Refused only where that record cannot be made and the debt for delivered units would be lost: older data, a taken part
@@ -8698,13 +8722,17 @@ function takeEntryOffFrozenPart(db, holder, e, qty, user) {
 // t209 round 3: the units live orders took from this stock part before it was ordered (an entry without a PO of its own)
 const unboughtEntriesOf = (orders, so, comp) => (orders || []).filter(o => o && o !== so && o.status !== 'REJECTED').flatMap(o => (Array.isArray(o.items) ? o.items : []).flatMap(it => (it ? partListOf(it) : []))
     .filter(c => entryFromStockPart(c, so, comp, orders)).map(entry => ({ holder: o, entry, units: leavesWithSource(entry, unitsHeld(entry), isOwnPoRowEntry(entry, orders, o), entryDeliveredQty(entry)) })).filter(x => x.units > 0));
+// t228: units withdrawFromFrozenPart took off a kept stock part in this same write (never stored), so that takeUnitsOffKeptParts does not take them twice
+const offKeptNow = new WeakMap();
 function withdrawFromFrozenPart(db, holder, e, qty, user) {
     if (!(qty > 0) || e[OFF_STOCK_PO_F]) return;
     const fz = frozenStockPartOf(db.orders || [], e);
     if (!fz || !entryOwedOn(fz.so, fz.comp, fz.fromKept, db.orders)) return;
     const p = fz.comp, take = Number(Math.min(qty, Number(p.allocatedQty) || 0).toFixed(3));
+    if (compHasId(e) && (offKeptNow.get(p) || []).some(x => x.holderId === holder.id && String(x.row.entryId) === String(e.id))) return; // t228: once per write (a rollback comes here twice)
     if (!(take > 0)) return;
     p.allocatedQty = Number((p.allocatedQty - take).toFixed(3));
+    offKeptNow.set(p, (offKeptNow.get(p) || []).concat([{ holderId: holder.id, row: { stockOrderId: e.allocatedFromStockOrderId, stockPartId: e.allocatedFromStockCompId, entryId: e.id, qty: take, frozen: true } }])); // t228
     if (Number(p.originalQuantity) > 0) p.originalQuantity = Math.max(0, Number((p.originalQuantity - take).toFixed(3))); // a later return adds nothing
     if (!Array.isArray(fz.so.logs)) fz.so.logs = [];
     fz.so.logs.push(createAuditLog(`${take} ${e.unit || 'pcs'} of "${e.description || e.id}" on the way for Order ${holder.internalOrderNumber || holder.id} never arrived and are given back: they no longer count on this stock order's kept supplier PO ${p.poNumber || ''}.`, fz.so.status, user || 'System'));
@@ -9129,6 +9157,7 @@ function unitsBackToCancelled(db, oldOrder, newOrder, e) {
     if (!so || so.status !== OrderStatus.REJECTED || allocHeldEntryIds(newOrder).has(String(e.id))) return;
     const hit = stockPartOfEntry(so, e);
     if (!hit || !isPartObject(hit.comp)) return;
+    if (keptSourceOf(db.orders, e)) return; // t228 (money): a kept, still owed part gets no units back (takeUnitsOffKeptParts)
     const { item, comp } = hit, follows = stockLineFollows(item, comp);
     const now = returnToClosed(comp, follows ? item : null, e.quantity, stockBackOnRemove(oldOrder, e, so, item, comp, db, newOrder));
     Object.assign(comp, now.part);
@@ -10653,6 +10682,7 @@ const updateInCollection = (col) => (req, res) => {
 
     if (col === 'contracts') { const lr = linkWriteRefusal(db, 'contracts', oldItem, updated, mhOrderHeldForMargin); if (lr) return res.status(400).json(lr); } // t204: no other order's margin hold ends by this write
     db[col][index] = updated;
+    if (col === 'orders') takeUnitsOffKeptParts(db, oldItem, updated, user); // t228
     if (col === 'orders') settleStockParts(db, stockOrderIdsOf(oldItem, updated), user); // v1.0001345 round 2
     settleCapMovedStockMoney(db); // v1.0001343 (ERP-STOCKCANCEL-DELIVERED-ENTRY)
     if (writeDb(db, getDbPath(req))) {
@@ -12012,6 +12042,7 @@ app.post('/api/v1/orders/:id/items', (req, res) => {
     reconcileInventory(compKeepSnap, updated, db);
     const idx = db.orders.findIndex(o => o.id === order.id);
     db.orders[idx] = updated;
+    takeUnitsOffKeptParts(db, compKeepSnap, updated, user); // t228
     settleStockParts(db, stockOrderIdsOf(compKeepSnap, updated), user); // v1.0001345 round 2
     settleCapMovedStockMoney(db); // v1.0001343 (ERP-STOCKCANCEL-DELIVERED-ENTRY)
 
@@ -12171,6 +12202,7 @@ app.put('/api/v1/orders/:id/items/:itemId', (req, res) => {
     reconcileInventory(compKeepSnap, updated, db);
     const idx = db.orders.findIndex(o => o.id === order.id);
     db.orders[idx] = updated;
+    takeUnitsOffKeptParts(db, compKeepSnap, updated, user); // t228
     settleStockParts(db, stockOrderIdsOf(compKeepSnap, updated), user); // v1.0001345 round 2
     settleCapMovedStockMoney(db); // v1.0001343 (ERP-STOCKCANCEL-DELIVERED-ENTRY)
 
@@ -12215,6 +12247,7 @@ app.delete('/api/v1/orders/:id/items/:itemId', (req, res) => {
     reconcileInventory(compKeepSnap, updated, db);
     const idx = db.orders.findIndex(o => o.id === order.id);
     db.orders[idx] = updated;
+    takeUnitsOffKeptParts(db, compKeepSnap, updated, user); // t228
     settleStockParts(db, stockOrderIdsOf(compKeepSnap, updated), user); // v1.0001345 round 2
     settleCapMovedStockMoney(db); // v1.0001343 (ERP-STOCKCANCEL-DELIVERED-ENTRY)
 
@@ -15581,6 +15614,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     if (!oldIt || typeof oldIt !== 'object') return; // v1.0001319 (ERP-ROLLBACK-NULLPART)
                     (Array.isArray(oldIt.components) ? oldIt.components : []).forEach(oldComp => {
                         if (isPartObject(oldComp) && rbHeldIds.has(String(oldComp.id))) return;
+                        if (keptSourceOf(db.orders, oldComp)) return; // t228: a kept part of a cancelled stock order gets no units back (takeUnitsOffKeptParts)
                         // v1.0001319 (ERP-ROLLBACK-NULLPART): a null, plain-value or list part holds no stock allocation; skipped (was a 400 TypeError)
                         if (isPartObject(oldComp) && oldComp.allocatedFromStockOrderId) {
                             const stockOrderIdx = (db.orders || []).findIndex(o => o.id === oldComp.allocatedFromStockOrderId);
@@ -15892,6 +15926,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 keepUsedOfDeletedOrder(order, db); // v1.0001345 round 2 (O2): used units the order holds stay used (off the stock part, on its PO)
                 // 3. Delete order and related traces completely
                 db.orders = db.orders.filter(o => o.id !== order.id);
+                takeUnitsOffKeptParts(db, oldOrder, { ...order, items: [], keptSupplierPos: [] }, user); // t228
                 settleStockParts(db, stockOrderIdsOf(order), user); // v1.0001345 round 2
                 settleCapMovedStockMoney(db); // v1.0001343 (ERP-STOCKCANCEL-DELIVERED-ENTRY)
                 if (db.notifications) {
@@ -19282,6 +19317,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
         reconcileInventory(oldOrder, order, db);
 
         db.orders[index] = order;
+        takeUnitsOffKeptParts(db, oldOrder, order, user); // t228
         settleStockParts(db, stockOrderIdsOf(oldOrder, order), user); // v1.0001345 round 2
         settleCapMovedStockMoney(db); // v1.0001343 (ERP-STOCKCANCEL-DELIVERED-ENTRY)
         // Round 1325: a stock order holding a part id more than once gets every copy's figures in this same write

@@ -1,0 +1,51 @@
+[
+  {
+    "step_number": "1",
+    "description": "[FB13120 cancelled] Stock purchase of 4, 1 received, 3 taken by an order, 0, 1 or 3 of them arrived. The stock order is cancelled, then the order is cancelled, its part removed, rolled back to Logged or hard deleted; with and without a part id. A stock order with a purchase at 57 with tax a piece; customer orders take units of it in transit. Every state is made by the app's own actions. After each step: what the supplier is owed (payables and supplier ledger the same), wallet, stock, units counted on the stock part. Private test copy only, made-up data.",
+    "success_symptom": "Only arrived units stay owed: 57 with none of the 3 arrived (before: 228), 114 with one, 228 with all.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "2",
+    "description": "[FB13121 a second order] The same while a second order holds 2 units of the same stock part. A stock order with a purchase at 57 with tax a piece; customer orders take units of it in transit. Every state is made by the app's own actions. After each step: what the supplier is owed (payables and supplier ledger the same), wallet, stock, units counted on the stock part. Private test copy only, made-up data.",
+    "success_symptom": "Its 2 units stay owed (171 with none of the 3 arrived, before: 285), and its count on the stock part stays.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "3",
+    "description": "[FB13122 reopened] The stock order is cancelled and reopened; then the order's part is removed, its PO cancelled, reverted or extended, its quantity changed to 3 in three ways, or the order cancelled or deleted. A stock order with a purchase at 57 with tax a piece; customer orders take units of it in transit. Every state is made by the app's own actions. After each step: what the supplier is owed (payables and supplier ledger the same), wallet, stock, units counted on the stock part. Private test copy only, made-up data.",
+    "success_symptom": "Units that are held stay owed, units that never arrived and are held by nobody do not (before: up to 228 too much after Revert PO).",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "4",
+    "description": "[FB13123 order first] The order is cancelled first, then the stock order. A stock order with a purchase at 57 with tax a piece; customer orders take units of it in transit. Every state is made by the app's own actions. After each step: what the supplier is owed (payables and supplier ledger the same), wallet, stock, units counted on the stock part. Private test copy only, made-up data.",
+    "success_symptom": "Only arrived units stay owed.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "5",
+    "description": "[FB13124 every order of cancels] Two orders on one purchase of 8; the three cancels in all six orders, each once and twice; part removal, rollback and delete; units that arrive after the stock order's cancel. A stock order with a purchase at 57 with tax a piece; customer orders take units of it in transit. Every state is made by the app's own actions. After each step: what the supplier is owed (payables and supplier ledger the same), wallet, stock, units counted on the stock part. Private test copy only, made-up data.",
+    "success_symptom": "After every step 57 for each unit that arrived or is still held.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "6",
+    "description": "[FB13125 at the same moment] Both orders, or all three, are cancelled at the same moment. A stock order with a purchase at 57 with tax a piece; customer orders take units of it in transit. Every state is made by the app's own actions. After each step: what the supplier is owed (payables and supplier ledger the same), wallet, stock, units counted on the stock part. Private test copy only, made-up data.",
+    "success_symptom": "Only arrived units stay owed.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "7",
+    "description": "[FB13126 bystander] Another stock order with two orders is not touched during the whole run. A stock order with a purchase at 57 with tax a piece; customer orders take units of it in transit. Every state is made by the app's own actions. After each step: what the supplier is owed (payables and supplier ledger the same), wallet, stock, units counted on the stock part. Private test copy only, made-up data.",
+    "success_symptom": "Its figures and parts are exactly the same at the end.",
+    "points": "1",
+    "record": "status"
+  }
+]
