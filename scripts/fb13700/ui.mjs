@@ -1,5 +1,6 @@
 // FB13709 and FB13710 (t224 follow-ups, screens): the printed invoice by pages, the tax page, the invoices window of an older order, in English and Arabic.
 // Env: BASE, OUT, TREE, PW_DIR, CHROME. Made-up data only (ui-seed.mjs). The PDF files and their pages as pictures go to OUT.
+import { sideTab, sideTabs } from '../side-menu.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
@@ -13,7 +14,7 @@ for (const lang of ['en', 'ar']) {
   await c.addInitScript(l => { for (const k of ['global', 'finance', 'sourcing']) localStorage.setItem('nexus_lang_' + k, l); }, lang);
   const p = await c.newPage(); p.setDefaultTimeout(30000); const bad = []; p.on('pageerror', x => bad.push(String(x.message).slice(0, 150)));
   const t = (id) => p.locator(`[data-testid="${id}"]`), click = (id) => t(id).first().dispatchEvent('click');
-  const tab = async (name) => { await t('finance-tab-' + name).first().waitFor({ state: 'attached' }); await click('finance-tab-' + name); };
+  const tab = (name) => sideTab(p, 'finance', name);
   await p.goto(B, { waitUntil: 'domcontentloaded' });
   await p.locator('input[type=password]').first().waitFor();
   await p.locator('form input:not([type=password]):not([type=checkbox])').first().fill('fin1');
@@ -21,9 +22,7 @@ for (const lang of ['en', 'ar']) {
   await p.locator('button[type=submit]').first().dispatchEvent('click');
   await p.locator('input[type=password]').first().waitFor({ state: 'detached' });
   await p.locator('i.fa-hand-holding-dollar').first().waitFor({ state: 'attached' });
-  if (!await p.locator('[data-testid^="finance-tab-"]').count()) await p.locator('button:has(i.fa-hand-holding-dollar)').first().dispatchEvent('click');
-  await p.locator('[data-testid^="finance-tab-"]').first().waitFor({ state: 'attached' });
-  const tabs = await p.locator('[data-testid^="finance-tab-"]').evaluateAll(l => l.map(x => x.dataset.testid.slice(12))); console.log('  tabs ' + tabs.join(' '));
+  const tabs = await sideTabs(p, 'finance'); console.log('  tabs ' + tabs.join(' '));
   const orders = tabs.find(x => /order/i.test(x)) || tabs.find(x => /billing|invoice/i.test(x)), taxes = tabs.find(x => /tax/i.test(x));
   const open = async (k) => { await tab(orders); await t('order-invoices-' + k).first().waitFor({ state: 'attached' }); await click('order-invoices-' + k); await t('ip-dialog').waitFor(); };
   const shut = async () => { await p.keyboard.press('Escape'); await t('ip-dialog').waitFor({ state: 'detached' }); };

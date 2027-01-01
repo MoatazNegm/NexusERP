@@ -1,5 +1,6 @@
 // FB12600-FB12605 (t200): an opened order keeps its blanket mark and its two links when it is saved on the order form.
 // node ui.mjs <built tree> <port> [section]. Real server and screens, headless browser, made-up data. Use run.sh (no network).
+import { sideTab } from '../side-menu.mjs';
 import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -53,7 +54,7 @@ const owed = async () => (await api('GET', '/finance/position')).j.summary.recei
 const open = async () => { await p.goto(B, { waitUntil: 'domcontentloaded' }); await p.locator('i.fa-clipboard-list').first().dispatchEvent('click'); await p.locator(REF).first().waitFor(); await p.waitForTimeout(1500); };
 const form = () => p.locator('form').filter({ has: p.locator(REF) }).first();
 const byRef = async ref => { const f = form().locator(REF); await f.fill(ref); await f.press('Tab'); await p.waitForTimeout(1500); };
-const byList = async ref => { await p.getByRole('button', { name: /logged orders/i }).first().dispatchEvent('click'); await p.locator('tr').filter({ hasText: ref }).getByRole('button', { name: /resume record/i }).first().dispatchEvent('click'); await p.waitForTimeout(1200); };
+const byList = async ref => { await sideTab(p, 'orders', 'logged'); await p.locator('tr').filter({ hasText: ref }).getByRole('button', { name: /resume record/i }).first().dispatchEvent('click'); await p.waitForTimeout(1200); };
 const pick = v => form().locator('select').filter({ has: p.locator('option[value="CT-1"]') }).selectOption(v);
 // The project is shown on the blanket tab only; under New Orders the order is saved as opened.
 const project = async v => { const f = form().locator('input[placeholder="e.g. Project Alpha"]'); if (!await f.count()) return false; await f.fill(v); return true; };
@@ -102,7 +103,7 @@ for (const [k, isBlanket] of [['c1', false], ['c2', true]]) await T('C', `rolled
 });
 // Stock Orders pressed by mistake; the order's own number brings its tab back, then customer and reference are typed again.
 const stockAndBack = async b => {
-    await p.getByRole('button', { name: /stock orders/i }).first().dispatchEvent('click'); await p.waitForTimeout(800);
+    await sideTab(p, 'orders', 'stock'); await p.waitForTimeout(800);
     await byRef(b.internalOrderNumber);
     const c = form().locator('input[placeholder^="Enter Legal Entity"]').first();
     await c.fill('Customer One'); await c.press('Tab'); await p.waitForTimeout(600);

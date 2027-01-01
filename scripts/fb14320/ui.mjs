@@ -1,4 +1,5 @@
 // FB14320 screens, see ui.sh: the whole way of the user (PO, invoices with part quantities, payment on chosen invoices, schedule) in English and Arabic, at 1500 and at 360 px. Made-up data.
+import { sideTab } from '../side-menu.mjs';
 import { createRequire } from 'node:module'; import fs from 'node:fs';
 const { chromium } = createRequire(process.env.PW_DIR + '/')('playwright'), B = process.env.BASE, OUT = process.env.OUT;
 for (let i = 0; i < 300; i++) { try { if ((await fetch(B + '/api/health')).ok) break; } catch { /* not up yet */ } await new Promise(r => setTimeout(r, 300)); }
@@ -16,7 +17,7 @@ const free = (loc) => loc.evaluate(x => { const b = x.getBoundingClientRect(), y
 await p.goto(B, { waitUntil: 'domcontentloaded' });
 const login = async (u) => { await p.locator('input[type=password]').first().waitFor(); await p.locator('form input:not([type=password]):not([type=checkbox])').first().fill(u); await p.locator('input[type=password]').first().fill(`FB12980made-${u}`); await p.locator('button[type=submit]').first().click(); await p.locator('input[type=password]').first().waitFor({ state: 'detached' }); };
 await login('fin1');
-const finance = async (tab) => { const menu = p.getByText(/^(finance|المالية)/i).first(); await t('finance-tab-' + tab).or(menu).first().waitFor({ state: 'attached' }); if (!await t('finance-tab-' + tab).count()) await menu.dispatchEvent('click'); await t('finance-tab-' + tab).first().waitFor({ state: 'attached' }); await t('finance-tab-' + tab).first().dispatchEvent('click'); };
+const finance = (tab) => sideTab(p, 'finance', tab);
 const row = (po) => p.locator('tr', { hasText: po }).filter({ has: p.locator('[data-testid^="spo-invoices-"]') }).first();
 const open = async (po, kind) => { const b = row(po).locator(`[data-testid^="spo-${kind}-"]`).first(); await b.waitFor(); await b.scrollIntoViewIfNeeded(); await b.click(); };
 const record = async (num, qty) => { await t('ip-number').waitFor(); await t('ip-number').fill(num); for (const [i, q] of (qty || []).entries()) await p.locator('[data-testid^="ip-qty-"]').nth(i).fill(q); await click('ip-issue'); await t('ip-note').waitFor(); };

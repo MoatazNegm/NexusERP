@@ -5,6 +5,7 @@
 # The page and every /api call go to BASE (loopback); any other address is refused.
 import json, os, re, subprocess, sys, urllib.request
 from playwright.sync_api import sync_playwright
+sys.dont_write_bytecode = True; sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')); from side_menu import side_tab
 HERE = os.path.dirname(os.path.abspath(__file__))
 BASE = os.environ['BASE']; NODE = os.environ.get('NODE', 'node'); OUT = os.environ.get('OUT_DIR', HERE)
 CHROME = os.environ.get('CHROME', '/home/qlean/pw/browsers/chromium-1223/chrome-linux64/chrome')
@@ -46,9 +47,7 @@ def open_ledger(b, lang='en', user='mu_fin', roles=('finance',)):
     pg.route('**/*', lambda r: r.continue_() if r.request.url.startswith(BASE + '/') else r.abort())
     pg.add_init_script("['global','finance'].forEach(function(k){localStorage.setItem('nexus_lang_'+k, %s)}); localStorage.setItem('nexus_user', %s)" % (json.dumps(lang), json.dumps(json.dumps({'id': user, 'username': user, 'name': user, 'roles': list(roles), 'sandbox': True, 'sandboxOwner': 'mu_adm'}))))
     pg.goto(BASE + '/'); pg.wait_for_timeout(2500)
-    if T(pg, 'finance-tab-ledger').count() == 0:
-        pg.locator(':is(button,a):has(.fa-hand-holding-dollar):visible').first.click(); pg.wait_for_timeout(1500)
-    T(pg, 'finance-tab-ledger').click(); pg.wait_for_timeout(2500)
+    side_tab(pg, 'finance', 'ledger'); pg.wait_for_timeout(1300)
     return pg, errs
 def row(pg, text): return pg.locator('[data-testid=ledger-gl-table] tbody tr', has_text=text).first
 def row_of_edit(pg, lid): return pg.locator('[data-testid=ledger-gl-table] tbody tr:has([data-testid=ledger-cnp-edit][data-ledger-id="%s"])' % lid).first

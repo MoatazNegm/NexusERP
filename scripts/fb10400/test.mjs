@@ -1,5 +1,6 @@
 // FB10400 (t150): an order saved through "New Orders" after a blanket one is not blanket and carries nothing over. Made-up data only.
 // node test.mjs <built app tree with node_modules> [port]. Drives the real screens in a headless browser and signs in as a made-up user; cloud stores off.
+import { sideTab } from '../side-menu.mjs';
 import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -22,7 +23,7 @@ async function start(tree, outDir, port = 5497) {
     srv.stdout.pipe(log); srv.stderr.pipe(log);
     const BASE = `http://127.0.0.1:${port}`;
     for (let i = 0; i < 100; i++) { try { await fetch(BASE + '/'); break; } catch { await new Promise(r => setTimeout(r, 200)); } }
-    const browser = await chromium.launch();
+    const browser = await chromium.launch({ executablePath: process.env.CHROME || undefined });
     const page = await browser.newPage({ viewport: { width: 1500, height: 1000 } });
     page.setDefaultTimeout(8000);
     const stop = async () => { await browser.close(); srv.kill(); };
@@ -50,12 +51,13 @@ p.on('request', r => { if (r.method() === 'POST' && /\/api\/v1\/orders$/.test(r.
 const detail = [];
 const check = (name, ok, got) => { total++; if (!ok) bad++; detail.push(`${ok ? 'ok  ' : 'FAIL'} ${name}${ok ? '' : ' got ' + JSON.stringify(got)}`); };
 const btn = (re) => p.getByRole('button', { name: re }).first();
-const tab = async (re) => { await btn(re).click(); await p.waitForTimeout(350); };
-const NEW = /new orders/i, BLK = /blanket orders/i, NEWBLK = /new blanket order/i, STOCK = /stock orders/i, LOGGED = /logged orders/i;
+// A tab of Order Management is picked in the side menu, a sub tab (New Blanket Order) is a button on the page.
+const tab = async (which) => { if (typeof which === 'string') await sideTab(p, 'orders', which); else await btn(which).click(); await p.waitForTimeout(350); };
+const NEW = 'new', BLK = 'blanket', NEWBLK = /new blanket order/i, STOCK = 'stock', LOGGED = 'logged';
 const open = async () => {
     await p.goto(s.BASE, { waitUntil: 'domcontentloaded' });
     await p.locator('i.fa-clipboard-list').first().dispatchEvent('click');
-    await btn(NEW).waitFor();
+    await form().waitFor();
     await p.waitForTimeout(700);
 };
 const form = () => p.locator('form').filter({ has: p.locator('input[placeholder="e.g. PO-1029"]') }).first();

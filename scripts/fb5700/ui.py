@@ -2,6 +2,7 @@
 # Prints one PASS FBnnnn or FAIL FBnnnn line per check. Env: BASE, OUT_DIR (the data folder is next to it), CHROME.
 import json, os, sys, urllib.request
 from playwright.sync_api import sync_playwright
+sys.dont_write_bytecode = True; sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')); from side_menu import side_tab
 CHROME = os.environ.get('CHROME') or '/home/qlean/pw/browsers/chromium-1223/chrome-linux64/chrome'
 B = os.environ['BASE']; DATA = os.path.join(os.path.dirname(os.environ['OUT_DIR']), 'data')
 USERS = {u['username']: u for u in json.load(open(DATA + '/db.json'))['users']}
@@ -31,7 +32,6 @@ def open_app(p, user, lang='en'):
     return b, pg, errs
 T = lambda pg, t: pg.locator(f'[data-testid="{t}"]')
 def nav(pg, icon): pg.locator(f':is(button,a):has(.{icon}):visible').first.click(); pg.wait_for_timeout(1500)
-def tab(pg, text): pg.locator(f'button:has-text("{text}")').first.click(); pg.wait_for_timeout(1200)
 def txt(pg, t): return T(pg, t).inner_text() if T(pg, t).count() else ''
 body = lambda pg: pg.locator('body').inner_text()
 def search(pg, s): pg.locator('input[type="text"]:visible').first.fill(s); pg.wait_for_timeout(500)
@@ -49,6 +49,6 @@ with sync_playwright() as p:
     for q in ('Delta', none, 'DEL-D', 'made-up part USE-E'): search(pg, q); got.append(shown(pg))
     search(pg, '')
     check(ids[1], lang + ': the search finds a supplier, the stock without one, a part number and a description', got == [['TWO-B', 'USE-E'], ['OLD-A', 'NEG-C'], ['DEL-D'], ['USE-E']], got)
-    for t_ in ('reception', 'hub', 'dispatch', 'opening'): T(pg, 'inventory-tab-' + t_).click(); pg.wait_for_timeout(900)
+    for t_ in ('reception', 'hub', 'dispatch', 'opening'): side_tab(pg, 'inventory', t_)
     check(ids[2], lang + ': every inventory tab opens without a page error', not errs, errs)
     b.close()

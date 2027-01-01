@@ -1,0 +1,93 @@
+[
+ {
+  "step_number": "1",
+  "description": "[FB14700 keyboard] Sign in as an admin. Without a mouse: Tab to each of the 8 screens with tabs in the side menu, Enter, then Tab and Enter on each of its tabs; then the arrow of the screen; at the end move the focus into the page. Made-up data on one private server, never the live database. Runner: scripts/fb14700/ui.sh.",
+  "success_symptom": "The menu unfolds while the focus is in it. All 48 tabs open with the keyboard; the arrow closes the list; the menu folds again when the focus has left it.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "2",
+  "description": "[FB14701 the next user in the same window] An admin opens Suppliers > Deleted Parts and signs out, a purchaser signs in and opens Suppliers. An admin opens Stock Orders and signs out, an order user signs in. A finance user opens the Ledger and signs out, another finance user signs in. Made-up data on one private server, never the live database. Runner: scripts/fb14700/ui.sh.",
+  "success_symptom": "Purchaser: the supplier list with New Supplier, no deleted part. Order user: New Orders, nothing filled in. Finance user: Finance Operations on Orders.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "3",
+  "description": "[FB14702 counts beside the tabs and on the page] Two orders wait for shipping, one is on its way, three parts are deleted. Look at the counts in the side menu and on the pages. While Suppliers is open, enter a new order. Made-up data on one private server, never the live database. Runner: scripts/fb14700/ui.sh.",
+  "success_symptom": "Technical Review counts the orders to review, Shipment 2 and 1 (also on the page), Deleted Parts 3 (also on the page). Within 7 seconds Technical Review and Logged Orders count one more, though both screens are closed.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "4",
+  "description": "[FB14703 Finance on a phone, English] Finance > Orders, Stock Orders and Transaction History 360 px wide. Made-up data on one private server, never the live database. Runner: scripts/fb14700/ui.sh.",
+  "success_symptom": "The page does not scroll sideways; the switch Compact / Full rows / Expand All and the search box are whole.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "5",
+  "description": "[FB14704 Finance on a phone, Arabic] The same in Arabic. Made-up data on one private server, never the live database. Runner: scripts/fb14700/ui.sh.",
+  "success_symptom": "The same.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "6",
+  "description": "[FB14705 Blacklist & Hold has its own search] Type an order reference in the search of Finance > Orders, open Blacklist & Hold, search a supplier there, go back to Orders. Made-up data on one private server, never the live database. Runner: scripts/fb14700/ui.sh.",
+  "success_symptom": "Blacklist & Hold shows all customers and suppliers and an empty box; its own search leaves only the supplier; Orders still has its text.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "7",
+  "description": "[FB14706 the \"...\" menu of a short order row] Finance > Orders, Compact, open the menu of an order: press Escape; open it again and click beside it; open it again and choose Hold. Made-up data on one private server, never the live database. Runner: scripts/fb14700/ui.sh.",
+  "success_symptom": "Use wallet, Gov, Hold and Reject are in it. Escape and a click beside it close it; after Escape the focus is on its button and the row stays as it was. Hold opens its window for this order.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "8",
+  "description": "[FB14707 nothing of an order row is hidden] An order with a customer PO, a tax invoice and 321.00 paid, one on hold with a reason, one under the minimum margin. Finance > Orders as it opens, then Compact. Made-up data on one private server, never the live database. Runner: scripts/fb14700/ui.sh.",
+  "success_symptom": "Both views show the customer PO, the tax invoice number, what is paid, the hold reason and Force Auth. The full row (the first view) has the rate field and the buttons Use Wallet, Gov, Hold and Reject.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "9",
+  "description": "[FB14708 nothing shows only under the mouse] Open all 48 tabs with the mouse at the edge of the page. Made-up data on one private server, never the live database. Runner: scripts/fb14700/ui.sh.",
+  "success_symptom": "No text on any page waits for the mouse to be over it.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "10",
+  "description": "[FB14709 roles, also by a direct link] Sign in as finance, purchasing, inventory, shipment, planning, order management, CRM and as a CRM user in a finance group, with a link and stored values that ask for the Ledger and Deleted Parts. Made-up data on one private server, never the live database. Runner: scripts/fb14700/ui.sh.",
+  "success_symptom": "Everybody has only the screens and tabs of the own role: purchasing has no Deleted Parts, the finance group has no CnP positions (as before). Nobody else sees a finance page or a deleted part.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "11",
+  "description": "[FB14710 the side menu in Arabic] Finance, Procurement and Inventory in Arabic. Made-up data on one private server, never the live database. Runner: scripts/fb14700/ui.sh.",
+  "success_symptom": "The screens and all their tabs have Arabic names, written from right to left.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "12",
+  "description": "[FB14711 Finance Dashboard and the menu] Open the Finance Dashboard from the side menu, click a slice of the supplier POs, then pick Ledger in the side menu. Back to the dashboard, click a slice of the customer orders. Made-up data on one private server, never the live database. Runner: scripts/fb14700/ui.sh.",
+  "success_symptom": "The slice opens Suppliers AP & Reporting; the Ledger stays open after it is picked; the second slice opens Orders.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "13",
+  "description": "[FB14712 no script error] All screens above. Made-up data on one private server, never the live database. Runner: scripts/fb14700/ui.sh.",
+  "success_symptom": "No script error on any of them.",
+  "points": "1",
+  "record": "status"
+ }
+]
