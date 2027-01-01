@@ -79,6 +79,8 @@ const STATUS_COLORS: Record<string, string> = {
     'REVERTED_TO_AWARD': 'bg-amber-100 text-amber-800 border border-amber-300 font-black',
 };
 
+const sentenceCase = (code: string) => { const w = String(code || '').replace(/_/g, ' ').toLowerCase(); return w.charAt(0).toUpperCase() + w.slice(1); };
+
 const formatComponentStatus = (status: string, poNumber?: string, isAr: boolean = false) => {
     switch (status) {
         case 'NEW':
@@ -109,7 +111,7 @@ const formatComponentStatus = (status: string, poNumber?: string, isAr: boolean 
         case 'REVERTED_TO_AWARD':
             return isAr ? 'مرتجع إلى الترسية' : 'Reverted to Award';
         default:
-            return status ? status.replace(/_/g, ' ') : (isAr ? 'غير محدد' : 'N/A');
+            return status ? sentenceCase(status) : (isAr ? 'غير محدد' : 'N/A');
     }
 };
 
@@ -337,7 +339,7 @@ export const PartHistory: React.FC<PartHistoryProps> = ({ orders, suppliers }) =
             case 'customerName': return (
                 <div className="flex items-center gap-1.5">
                     {row.isStockOrder ? (
-                        <span className="text-[10px] font-black uppercase text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200 flex items-center gap-1">
+                        <span className="text-[12px] font-bold text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200 flex items-center gap-1">
                             <i className="fa-solid fa-boxes-stacked text-[8px]"></i>
                             {isAr ? 'طلب مخزن' : 'Internal Stock'}
                         </span>
@@ -356,7 +358,7 @@ export const PartHistory: React.FC<PartHistoryProps> = ({ orders, suppliers }) =
                 <div className="flex flex-col">
                     <span className="font-bold text-slate-800">{row.description || '-'}</span>
                     {row.status && (
-                        <span className={`w-fit mt-1 text-[8px] font-black uppercase px-2 py-0.5 rounded-full ${STATUS_COLORS[row.status] || 'bg-slate-100 text-slate-600'}`}>
+                        <span className={`w-fit mt-1 text-[11px] font-bold px-2 py-0.5 rounded-full ${STATUS_COLORS[row.status] || 'bg-slate-100 text-slate-600'}`}>
                             {formatComponentStatus(row.status, row.poNumber, isAr)}
                         </span>
                     )}
@@ -373,10 +375,10 @@ export const PartHistory: React.FC<PartHistoryProps> = ({ orders, suppliers }) =
             <div className="bg-white p-6 rounded-[2rem] shadow-sm border border-slate-200">
                 <div className="flex flex-col md:flex-row justify-between items-center gap-4">
                     <div>
-                        <h2 className="text-2xl font-black text-slate-800 uppercase tracking-tight">
+                        <h2 className="text-2xl font-bold text-slate-800">
                             {isAr ? (activeTab === 'contracts' ? 'سجل عقود التعهيد' : 'سجل القطع والمكونات') : (activeTab === 'contracts' ? 'Outsourcing Contract History' : 'Part & Component History')}
                         </h2>
-                        <p className="text-xs font-bold text-slate-400 uppercase tracking-widest mt-1">
+                        <p className="text-xs font-bold text-slate-400 mt-1">
                             {isAr ? `سجل ${activeTab === 'contracts' ? 'العقود' : 'القطع'} الكامل • ${typedParts.length} سجلات • اسحب رؤوس الأعمدة لإعادة الترتيب` : `Complete ${activeTab === 'contracts' ? 'Contract' : 'Part'} Registry • ${typedParts.length} Records • Drag column headers to reorder`}
                         </p>
                     </div>
@@ -384,13 +386,13 @@ export const PartHistory: React.FC<PartHistoryProps> = ({ orders, suppliers }) =
                     <div className="flex gap-1 bg-slate-50 p-1 rounded-xl border border-slate-100">
                         <button
                             onClick={() => setActiveTab('parts')}
-                            className={`px-4 py-2 rounded-lg text-[10px] font-black uppercase tracking-widest transition-all ${activeTab === 'parts' ? 'bg-white text-blue-600 shadow-sm' : 'text-slate-400 hover:text-slate-600'}`}
+                            className={`px-4 py-2 rounded-lg text-[12px] font-bold transition-all ${activeTab === 'parts' ? 'bg-white text-blue-600 shadow-sm' : 'text-slate-400 hover:text-slate-600'}`}
                         >
                             {isAr ? 'القطع' : 'Parts'}
                         </button>
                         <button
                             onClick={() => setActiveTab('contracts')}
-                            className={`px-4 py-2 rounded-lg text-[10px] font-black uppercase tracking-widest transition-all ${activeTab === 'contracts' ? 'bg-white text-violet-600 shadow-sm' : 'text-slate-400 hover:text-slate-600'}`}
+                            className={`px-4 py-2 rounded-lg text-[12px] font-bold transition-all ${activeTab === 'contracts' ? 'bg-white text-violet-600 shadow-sm' : 'text-slate-400 hover:text-slate-600'}`}
                         >
                             {isAr ? 'العقود' : 'Contracts'}
                         </button>
@@ -414,7 +416,7 @@ export const PartHistory: React.FC<PartHistoryProps> = ({ orders, suppliers }) =
                     <table className="w-full text-left">
                         <thead className="bg-slate-50 border-b border-slate-100">
                             <tr>
-                                <th className="px-4 py-4 text-[10px] font-black uppercase text-slate-400 tracking-widest w-8">#</th>
+                                <th className="px-4 py-4 text-[12px] font-bold text-slate-400 w-8">#</th>
                                 {columnOrder.map(key => (
                                     <th
                                         key={key}
@@ -423,7 +425,7 @@ export const PartHistory: React.FC<PartHistoryProps> = ({ orders, suppliers }) =
                                         onDragOver={(e) => handleDragOver(e, key)}
                                         onDrop={() => handleDrop(key)}
                                         onClick={() => handleSort(key)}
-                                        className={`px-4 py-4 text-[10px] font-black uppercase tracking-widest cursor-pointer select-none transition-colors hover:bg-slate-100 ${dragCol === key ? 'bg-blue-50 text-blue-600' : 'text-slate-400'}`}
+                                        className={`px-4 py-4 text-[12px] font-bold cursor-pointer select-none transition-colors hover:bg-slate-100 ${dragCol === key ? 'bg-blue-50 text-blue-600' : 'text-slate-400'}`}
                                         style={{ cursor: 'grab' }}
                                     >
                                         <div className="flex items-center gap-2">
@@ -435,8 +437,8 @@ export const PartHistory: React.FC<PartHistoryProps> = ({ orders, suppliers }) =
                                         </div>
                                     </th>
                                 ))}
-                                <th className="px-4 py-4 text-[10px] font-black uppercase text-slate-400 tracking-widest">{isAr ? 'مرجع الطلب' : 'Order Ref'}</th>
-                                <th className="px-4 py-4 text-[10px] font-black uppercase text-slate-400 tracking-widest w-12"></th>
+                                <th className="px-4 py-4 text-[12px] font-bold text-slate-400">{isAr ? 'مرجع الطلب' : 'Order Ref'}</th>
+                                <th className="px-4 py-4 text-[12px] font-bold text-slate-400 w-12"></th>
                             </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-50">
@@ -456,22 +458,22 @@ export const PartHistory: React.FC<PartHistoryProps> = ({ orders, suppliers }) =
                                             <div className="flex flex-col">
                                                 <span className="text-[10px] font-mono font-black text-blue-600">{row.orderRef}</span>
                                                 {row.isStockOrder ? (
-                                                    <span className="w-fit mt-0.5 text-[8px] font-black uppercase px-1.5 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200 flex items-center gap-1">
+                                                    <span className="w-fit mt-0.5 text-[11px] font-bold px-1.5 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200 flex items-center gap-1">
                                                         <i className="fa-solid fa-boxes-stacked text-[7px]"></i>
                                                         {isAr ? 'طلب مخزن' : 'Stock'}
                                                     </span>
                                                 ) : row.contractNumber ? (
-                                                    <span className="w-fit mt-0.5 text-[8px] font-black uppercase px-1.5 py-0.5 rounded bg-teal-50 text-teal-700 border border-teal-200 flex items-center gap-1">
+                                                    <span className="w-fit mt-0.5 text-[11px] font-bold px-1.5 py-0.5 rounded bg-teal-50 text-teal-700 border border-teal-200 flex items-center gap-1">
                                                         <i className="fa-solid fa-layer-group text-[7px]"></i>
                                                         {isAr ? 'عقد توريد' : 'Blanket'}
                                                     </span>
                                                 ) : row.productionType === 'TRADING' ? (
-                                                    <span className="w-fit mt-0.5 text-[8px] font-black uppercase px-1.5 py-0.5 rounded bg-cyan-50 text-cyan-700 border border-cyan-200 flex items-center gap-1">
+                                                    <span className="w-fit mt-0.5 text-[11px] font-bold px-1.5 py-0.5 rounded bg-cyan-50 text-cyan-700 border border-cyan-200 flex items-center gap-1">
                                                         <i className="fa-solid fa-cart-shopping text-[7px]"></i>
                                                         {isAr ? 'تجارة' : 'Trade'}
                                                     </span>
                                                 ) : (
-                                                    <span className="w-fit mt-0.5 text-[8px] font-black uppercase px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200 flex items-center gap-1">
+                                                    <span className="w-fit mt-0.5 text-[11px] font-bold px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200 flex items-center gap-1">
                                                         <i className="fa-solid fa-industry text-[7px]"></i>
                                                         {isAr ? 'تصنيع' : 'Manufacturing'}
                                                     </span>
@@ -492,211 +494,213 @@ export const PartHistory: React.FC<PartHistoryProps> = ({ orders, suppliers }) =
                                         <tr>
                                             <td colSpan={totalCols} className="p-0">
                                                 <div className="bg-slate-50 border-t border-b border-slate-200 p-6 animate-in slide-in-from-top-1 duration-200">
-                                                    <div className="max-w-5xl mx-auto grid grid-cols-1 md:grid-cols-3 gap-6">
-                                                        {/* Component Info */}
-                                                        <div className="bg-white rounded-2xl p-5 border border-slate-200 shadow-sm">
-                                                             <h4 className="text-[9px] font-black uppercase tracking-[0.2em] text-slate-400 mb-4 flex items-center gap-2">
-                                                                <i className="fa-solid fa-microchip text-blue-500"></i> {isAr ? 'تفاصيل المكون' : 'Component Details'}
-                                                            </h4>
-                                                            <div className="space-y-3">
-                                                                <div className="flex justify-between items-center">
-                                                                    <span className="text-[10px] font-bold text-slate-400 uppercase">{isAr ? 'الحالة' : 'Status'}</span>
-                                                                    <span className={`text-[9px] font-black uppercase px-2 py-0.5 rounded-full ${STATUS_COLORS[row.status] || 'bg-slate-100 text-slate-600'}`}>
-                                                                        {formatComponentStatus(row.status, row.poNumber, isAr)}
-                                                                    </span>
+                                                    <div className="sticky left-6 max-w-5xl">
+                                                        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+                                                            {/* Component Info */}
+                                                            <div className="bg-white rounded-2xl p-5 border border-slate-200 shadow-sm">
+                                                                 <h4 className="text-[11px] font-bold text-slate-400 mb-4 flex items-center gap-2">
+                                                                    <i className="fa-solid fa-microchip text-blue-500"></i> {isAr ? 'تفاصيل المكون' : 'Component Details'}
+                                                                </h4>
+                                                                <div className="space-y-3">
+                                                                    <div className="flex justify-between items-center">
+                                                                        <span className="text-[12px] font-bold text-slate-400">{isAr ? 'الحالة' : 'Status'}</span>
+                                                                        <span className={`text-[11px] font-bold px-2 py-0.5 rounded-full ${STATUS_COLORS[row.status] || 'bg-slate-100 text-slate-600'}`}>
+                                                                            {formatComponentStatus(row.status, row.poNumber, isAr)}
+                                                                        </span>
+                                                                    </div>
+                                                                    <div className="flex justify-between">
+                                                                        <span className="text-[12px] font-bold text-slate-400">{isAr ? 'المصدر' : 'Source'}</span>
+                                                                        <span className="text-xs font-black text-slate-700">{row.source ? sentenceCase(row.source) : ''}</span>
+                                                                    </div>
+                                                                    <div className="flex justify-between">
+                                                                        <span className="text-[12px] font-bold text-slate-400">{isAr ? 'رقم أمر الشراء' : 'PO Number'}</span>
+                                                                        <span className="text-xs font-mono font-black text-indigo-600">{row.poNumber || '-'}</span>
+                                                                    </div>
+                                                                    <div className="flex justify-between">
+                                                                        <span className="text-[12px] font-bold text-slate-400">{isAr ? 'تكلفة الوحدة' : 'Unit Cost'}</span>
+                                                                        <span className="text-xs font-black text-slate-700">{row.price.toLocaleString()} L.E.</span>
+                                                                    </div>
+                                                                    <div className="flex justify-between">
+                                                                        <span className="text-[12px] font-bold text-slate-400">{isAr ? 'التكلفة الإجمالية' : 'Total Cost'}</span>
+                                                                        <span className="text-xs font-black text-slate-900">{(row.price * row.qty).toLocaleString()} L.E.</span>
+                                                                    </div>
                                                                 </div>
-                                                                <div className="flex justify-between">
-                                                                    <span className="text-[10px] font-bold text-slate-400 uppercase">{isAr ? 'المصدر' : 'Source'}</span>
-                                                                    <span className="text-xs font-black text-slate-700">{row.source}</span>
+                                                            </div>
+
+                                                            {/* Order Info */}
+                                                            <div className="bg-white rounded-2xl p-5 border border-slate-200 shadow-sm">
+                                                                <h4 className="text-[11px] font-bold text-slate-400 mb-4 flex items-center gap-2">
+                                                                    <i className="fa-solid fa-file-invoice text-amber-500"></i> {isAr ? 'سياق الطلب' : 'Order Context'}
+                                                                </h4>
+                                                                <div className="space-y-3">
+                                                                    <div className="flex justify-between items-center">
+                                                                        <span className="text-[12px] font-bold text-slate-400">{isAr ? 'نوع الطلب' : 'Order Type'}</span>
+                                                                        {row.isStockOrder ? (
+                                                                            <span className="text-[11px] font-bold px-2 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200">
+                                                                                <i className="fa-solid fa-boxes-stacked mr-1"></i>{isAr ? 'طلب مخزن' : 'Stock Order'}
+                                                                            </span>
+                                                                        ) : row.contractNumber ? (
+                                                                            <span className="text-[11px] font-bold px-2 py-0.5 rounded bg-teal-50 text-teal-700 border border-teal-200">
+                                                                                <i className="fa-solid fa-layer-group mr-1"></i>{isAr ? 'عقد توريد' : 'Blanket Order'}
+                                                                            </span>
+                                                                        ) : row.productionType === 'TRADING' ? (
+                                                                            <span className="text-[11px] font-bold px-2 py-0.5 rounded bg-cyan-50 text-cyan-700 border border-cyan-200">
+                                                                                <i className="fa-solid fa-cart-shopping mr-1"></i>{isAr ? 'تجارة' : 'Trade Order'}
+                                                                            </span>
+                                                                        ) : (
+                                                                            <span className="text-[11px] font-bold px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200">
+                                                                                <i className="fa-solid fa-industry mr-1"></i>{isAr ? 'تصنيع' : 'Manufacturing Order'}
+                                                                            </span>
+                                                                        )}
+                                                                    </div>
+                                                                    <div className="flex justify-between">
+                                                                        <span className="text-[12px] font-bold text-slate-400">{isAr ? 'العميل' : 'Customer'}</span>
+                                                                        <span className="text-xs font-black text-slate-700">{row.customerName}</span>
+                                                                    </div>
+                                                                    <div className="flex justify-between">
+                                                                        <span className="text-[12px] font-bold text-slate-400">{isAr ? 'مرجع الطلب' : 'Order Ref'}</span>
+                                                                        <span className="text-xs font-mono font-black text-blue-600">{row.orderRef}</span>
+                                                                    </div>
+                                                                    {row.allocatedFromStockOrderRef && (
+                                                                        <div className="flex justify-between">
+                                                                            <span className="text-[12px] font-bold text-slate-400">{isAr ? 'مخصص من' : 'Allocated From'}</span>
+                                                                            <span className="text-xs font-bold text-blue-600">Stock PO: {row.allocatedFromStockOrderRef}</span>
+                                                                        </div>
+                                                                    )}
+                                                                    <div className="flex justify-between">
+                                                                        <span className="text-[12px] font-bold text-slate-400">{isAr ? 'بند الطلب' : 'Line Item'}</span>
+                                                                        <span className="text-xs font-bold text-slate-600 truncate max-w-[150px]">{row.itemDescription}</span>
+                                                                    </div>
+                                                                    <div className="flex justify-between">
+                                                                        <span className="text-[12px] font-bold text-slate-400">{isAr ? 'المورد' : 'Supplier'}</span>
+                                                                        <span className="text-xs font-black text-slate-700">{row.supplier || '-'}</span>
+                                                                    </div>
                                                                 </div>
-                                                                <div className="flex justify-between">
-                                                                    <span className="text-[10px] font-bold text-slate-400 uppercase">{isAr ? 'رقم أمر الشراء' : 'PO Number'}</span>
-                                                                    <span className="text-xs font-mono font-black text-indigo-600">{row.poNumber || '-'}</span>
-                                                                </div>
-                                                                <div className="flex justify-between">
-                                                                    <span className="text-[10px] font-bold text-slate-400 uppercase">{isAr ? 'تكلفة الوحدة' : 'Unit Cost'}</span>
-                                                                    <span className="text-xs font-black text-slate-700">{row.price.toLocaleString()} L.E.</span>
-                                                                </div>
-                                                                <div className="flex justify-between">
-                                                                    <span className="text-[10px] font-bold text-slate-400 uppercase">{isAr ? 'التكلفة الإجمالية' : 'Total Cost'}</span>
-                                                                    <span className="text-xs font-black text-slate-900">{(row.price * row.qty).toLocaleString()} L.E.</span>
+                                                            </div>
+
+                                                            {/* Tracking IDs */}
+                                                            <div className="bg-white rounded-2xl p-5 border border-slate-200 shadow-sm">
+                                                                <h4 className="text-[11px] font-bold text-slate-400 mb-4 flex items-center gap-2">
+                                                                    <i className="fa-solid fa-fingerprint text-emerald-500"></i> {isAr ? 'معرفات التتبع' : 'Tracking IDs'}
+                                                                </h4>
+                                                                <div className="space-y-3">
+                                                                    <div className="flex justify-between">
+                                                                        <span className="text-[12px] font-bold text-slate-400">{isAr ? 'رقم طلب العرض' : 'RFP ID'}</span>
+                                                                        <span className="text-[10px] font-mono font-bold text-blue-600">{row.rfpId ? row.rfpId.substring(0, 8) + '...' : '-'}</span>
+                                                                    </div>
+                                                                    <div className="flex justify-between">
+                                                                        <span className="text-[12px] font-bold text-slate-400">{isAr ? 'رقم الترسية' : 'Award ID'}</span>
+                                                                        <span className="text-[10px] font-mono font-bold text-amber-600">{row.awardId ? row.awardId.substring(0, 8) + '...' : '-'}</span>
+                                                                    </div>
+                                                                    <div className="flex justify-between">
+                                                                        <span className="text-[12px] font-bold text-slate-400">{isAr ? 'رقم دفعة أمر الشراء' : 'PO Batch ID'}</span>
+                                                                        <span className="text-[10px] font-mono font-bold text-indigo-600">{row.sendPoId ? row.sendPoId.substring(0, 8) + '...' : '-'}</span>
+                                                                    </div>
+                                                                    <div className="flex justify-between">
+                                                                        <span className="text-[12px] font-bold text-slate-400">{isAr ? 'بدء المشتريات' : 'Procurement Started'}</span>
+                                                                        <span className="text-[10px] font-bold text-slate-600">{formatDateTime(row.procurementStartedAt)}</span>
+                                                                    </div>
+                                                                    <div className="flex justify-between">
+                                                                        <span className="text-[12px] font-bold text-slate-400">{isAr ? 'آخر تحديث للحالة' : 'Last Status Update'}</span>
+                                                                        <span className="text-[10px] font-bold text-slate-600">{formatDateTime(row.statusUpdatedAt)}</span>
+                                                                    </div>
                                                                 </div>
                                                             </div>
                                                         </div>
 
-                                                        {/* Order Info */}
-                                                        <div className="bg-white rounded-2xl p-5 border border-slate-200 shadow-sm">
-                                                            <h4 className="text-[9px] font-black uppercase tracking-[0.2em] text-slate-400 mb-4 flex items-center gap-2">
-                                                                <i className="fa-solid fa-file-invoice text-amber-500"></i> {isAr ? 'سياق الطلب' : 'Order Context'}
-                                                            </h4>
-                                                            <div className="space-y-3">
-                                                                <div className="flex justify-between items-center">
-                                                                    <span className="text-[10px] font-bold text-slate-400 uppercase">{isAr ? 'نوع الطلب' : 'Order Type'}</span>
-                                                                    {row.isStockOrder ? (
-                                                                        <span className="text-[9px] font-black uppercase px-2 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200">
-                                                                            <i className="fa-solid fa-boxes-stacked mr-1"></i>{isAr ? 'طلب مخزن' : 'Stock Order'}
-                                                                        </span>
-                                                                    ) : row.contractNumber ? (
-                                                                        <span className="text-[9px] font-black uppercase px-2 py-0.5 rounded bg-teal-50 text-teal-700 border border-teal-200">
-                                                                            <i className="fa-solid fa-layer-group mr-1"></i>{isAr ? 'عقد توريد' : 'Blanket Order'}
-                                                                        </span>
-                                                                    ) : row.productionType === 'TRADING' ? (
-                                                                        <span className="text-[9px] font-black uppercase px-2 py-0.5 rounded bg-cyan-50 text-cyan-700 border border-cyan-200">
-                                                                            <i className="fa-solid fa-cart-shopping mr-1"></i>{isAr ? 'تجارة' : 'Trade Order'}
-                                                                        </span>
-                                                                    ) : (
-                                                                        <span className="text-[9px] font-black uppercase px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200">
-                                                                            <i className="fa-solid fa-industry mr-1"></i>{isAr ? 'تصنيع' : 'Manufacturing Order'}
-                                                                        </span>
-                                                                    )}
-                                                                </div>
-                                                                <div className="flex justify-between">
-                                                                    <span className="text-[10px] font-bold text-slate-400 uppercase">{isAr ? 'العميل' : 'Customer'}</span>
-                                                                    <span className="text-xs font-black text-slate-700">{row.customerName}</span>
-                                                                </div>
-                                                                <div className="flex justify-between">
-                                                                    <span className="text-[10px] font-bold text-slate-400 uppercase">{isAr ? 'مرجع الطلب' : 'Order Ref'}</span>
-                                                                    <span className="text-xs font-mono font-black text-blue-600">{row.orderRef}</span>
-                                                                </div>
-                                                                {row.allocatedFromStockOrderRef && (
-                                                                    <div className="flex justify-between">
-                                                                        <span className="text-[10px] font-bold text-slate-400 uppercase">{isAr ? 'مخصص من' : 'Allocated From'}</span>
-                                                                        <span className="text-xs font-bold text-blue-600">Stock PO: {row.allocatedFromStockOrderRef}</span>
+                                                        {/* Cancellation / Revert Details */}
+                                                        {(row.cancellationReason || row.revertReason) && (
+                                                            <div className="mt-6">
+                                                                {row.cancellationReason && (
+                                                                    <div className="bg-rose-50 border border-rose-200 rounded-2xl p-4">
+                                                                        <div className="flex items-center gap-2 text-rose-700 font-bold text-xs">
+                                                                            <i className="fa-solid fa-ban"></i>
+                                                                            <span>{isAr ? 'تم إلغاء أمر الشراء (تم الإرجاع إلى طلب عرض الأسعار)' : 'PO Cancelled (Returned to Send RFP)'}</span>
+                                                                            {row.cancelledPoNumber && <span className="font-mono text-rose-800 font-bold">({row.cancelledPoNumber})</span>}
+                                                                        </div>
+                                                                        <p className="text-xs font-bold text-rose-900 mt-1.5 leading-relaxed">
+                                                                            <span className="text-rose-600 font-semibold">{isAr ? 'سبب الإلغاء: ' : 'Reason: '}</span>
+                                                                            {row.cancellationReason}
+                                                                        </p>
                                                                     </div>
                                                                 )}
-                                                                <div className="flex justify-between">
-                                                                    <span className="text-[10px] font-bold text-slate-400 uppercase">{isAr ? 'بند الطلب' : 'Line Item'}</span>
-                                                                    <span className="text-xs font-bold text-slate-600 truncate max-w-[150px]">{row.itemDescription}</span>
-                                                                </div>
-                                                                <div className="flex justify-between">
-                                                                    <span className="text-[10px] font-bold text-slate-400 uppercase">{isAr ? 'المورد' : 'Supplier'}</span>
-                                                                    <span className="text-xs font-black text-slate-700">{row.supplier || '-'}</span>
-                                                                </div>
-                                                            </div>
-                                                        </div>
-
-                                                        {/* Tracking IDs */}
-                                                        <div className="bg-white rounded-2xl p-5 border border-slate-200 shadow-sm">
-                                                            <h4 className="text-[9px] font-black uppercase tracking-[0.2em] text-slate-400 mb-4 flex items-center gap-2">
-                                                                <i className="fa-solid fa-fingerprint text-emerald-500"></i> {isAr ? 'معرفات التتبع' : 'Tracking IDs'}
-                                                            </h4>
-                                                            <div className="space-y-3">
-                                                                <div className="flex justify-between">
-                                                                    <span className="text-[10px] font-bold text-slate-400 uppercase">{isAr ? 'رقم طلب العرض' : 'RFP ID'}</span>
-                                                                    <span className="text-[10px] font-mono font-bold text-blue-600">{row.rfpId ? row.rfpId.substring(0, 8) + '...' : '-'}</span>
-                                                                </div>
-                                                                <div className="flex justify-between">
-                                                                    <span className="text-[10px] font-bold text-slate-400 uppercase">{isAr ? 'رقم الترسية' : 'Award ID'}</span>
-                                                                    <span className="text-[10px] font-mono font-bold text-amber-600">{row.awardId ? row.awardId.substring(0, 8) + '...' : '-'}</span>
-                                                                </div>
-                                                                <div className="flex justify-between">
-                                                                    <span className="text-[10px] font-bold text-slate-400 uppercase">{isAr ? 'رقم دفعة أمر الشراء' : 'PO Batch ID'}</span>
-                                                                    <span className="text-[10px] font-mono font-bold text-indigo-600">{row.sendPoId ? row.sendPoId.substring(0, 8) + '...' : '-'}</span>
-                                                                </div>
-                                                                <div className="flex justify-between">
-                                                                    <span className="text-[10px] font-bold text-slate-400 uppercase">{isAr ? 'بدء المشتريات' : 'Procurement Started'}</span>
-                                                                    <span className="text-[10px] font-bold text-slate-600">{formatDateTime(row.procurementStartedAt)}</span>
-                                                                </div>
-                                                                <div className="flex justify-between">
-                                                                    <span className="text-[10px] font-bold text-slate-400 uppercase">{isAr ? 'آخر تحديث للحالة' : 'Last Status Update'}</span>
-                                                                    <span className="text-[10px] font-bold text-slate-600">{formatDateTime(row.statusUpdatedAt)}</span>
-                                                                </div>
-                                                            </div>
-                                                        </div>
-                                                    </div>
-
-                                                    {/* Cancellation / Revert Details */}
-                                                    {(row.cancellationReason || row.revertReason) && (
-                                                        <div className="mt-6">
-                                                            {row.cancellationReason && (
-                                                                <div className="bg-rose-50 border border-rose-200 rounded-2xl p-4">
-                                                                    <div className="flex items-center gap-2 text-rose-700 font-black text-xs uppercase tracking-wider">
-                                                                        <i className="fa-solid fa-ban"></i>
-                                                                        <span>{isAr ? 'تم إلغاء أمر الشراء (تم الإرجاع إلى طلب عرض الأسعار)' : 'PO Cancelled (Returned to Send RFP)'}</span>
-                                                                        {row.cancelledPoNumber && <span className="font-mono text-rose-800 font-bold">({row.cancelledPoNumber})</span>}
+                                                                {row.revertReason && (
+                                                                    <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4">
+                                                                        <div className="flex items-center gap-2 text-amber-700 font-bold text-xs">
+                                                                            <i className="fa-solid fa-rotate-left"></i>
+                                                                            <span>{isAr ? 'تم الإرجاع إلى الترسية' : 'Reverted to Award Status'}</span>
+                                                                            {row.revertedPoNumber && <span className="font-mono text-amber-800 font-bold">({row.revertedPoNumber})</span>}
+                                                                        </div>
+                                                                        <p className="text-xs font-bold text-amber-900 mt-1.5 leading-relaxed">
+                                                                            <span className="text-amber-600 font-semibold">{isAr ? 'سبب الإرجاع: ' : 'Reason: '}</span>
+                                                                            {row.revertReason}
+                                                                        </p>
                                                                     </div>
-                                                                    <p className="text-xs font-bold text-rose-900 mt-1.5 leading-relaxed">
-                                                                        <span className="text-rose-600 font-semibold">{isAr ? 'سبب الإلغاء: ' : 'Reason: '}</span>
-                                                                        {row.cancellationReason}
-                                                                    </p>
-                                                                </div>
-                                                            )}
-                                                            {row.revertReason && (
-                                                                <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4">
-                                                                    <div className="flex items-center gap-2 text-amber-700 font-black text-xs uppercase tracking-wider">
-                                                                        <i className="fa-solid fa-rotate-left"></i>
-                                                                        <span>{isAr ? 'تم الإرجاع إلى الترسية' : 'Reverted to Award Status'}</span>
-                                                                        {row.revertedPoNumber && <span className="font-mono text-amber-800 font-bold">({row.revertedPoNumber})</span>}
-                                                                    </div>
-                                                                    <p className="text-xs font-bold text-amber-900 mt-1.5 leading-relaxed">
-                                                                        <span className="text-amber-600 font-semibold">{isAr ? 'سبب الإرجاع: ' : 'Reason: '}</span>
-                                                                        {row.revertReason}
-                                                                    </p>
-                                                                </div>
-                                                            )}
-                                                        </div>
-                                                    )}
+                                                                )}
+                                                            </div>
+                                                        )}
 
-                                                    {/* Order Logs Timeline */}
-                                                    {row.orderLogs.length > 0 && (
-                                                        <div className="mt-6 bg-white rounded-2xl p-5 border border-slate-200 shadow-sm">
-                                                            <h4 className="text-[9px] font-black uppercase tracking-[0.2em] text-slate-400 mb-4 flex items-center gap-2">
-                                                                <i className="fa-solid fa-timeline text-violet-500"></i> {isAr ? 'سجل نشاط الطلب' : 'Order Activity Log'}
-                                                            </h4>
-                                                            <div className="space-y-0 relative">
-                                                                <div className="absolute left-[7px] top-3 bottom-3 w-[2px] bg-slate-100"></div>
-                                                                {row.orderLogs.slice().reverse().map((log, logIdx) => (
-                                                                    <div key={logIdx} className="flex items-start gap-4 py-2 relative">
-                                                                        <div className="w-4 h-4 rounded-full bg-white border-2 border-slate-300 shrink-0 relative z-10 mt-0.5"></div>
-                                                                        <div className="flex-1 min-w-0">
-                                                                            <div className="flex items-center gap-3 flex-wrap">
-                                                                                <span className="text-[10px] font-mono font-bold text-slate-400">{formatDateTime(log.timestamp)}</span>
-                                                                                {plainText(log.status) && (
-                                                                                    <span className={`text-[8px] font-black uppercase px-1.5 py-0.5 rounded ${STATUS_COLORS[log.status] || 'bg-slate-100 text-slate-500'}`}>
-                                                                                        {plainText(log.status).replace(/_/g, ' ')}
-                                                                                    </span>
-                                                                                )}
-                                                                                {plainText(log.user) && <span className="text-[9px] font-bold text-slate-400">{isAr ? `بواسطة ${plainText(log.user)}` : `by ${plainText(log.user)}`}</span>}
+                                                        {/* Order Logs Timeline */}
+                                                        {row.orderLogs.length > 0 && (
+                                                            <div className="mt-6 bg-white rounded-2xl p-5 border border-slate-200 shadow-sm">
+                                                                <h4 className="text-[11px] font-bold text-slate-400 mb-4 flex items-center gap-2">
+                                                                    <i className="fa-solid fa-timeline text-violet-500"></i> {isAr ? 'سجل نشاط الطلب' : 'Order Activity Log'}
+                                                                </h4>
+                                                                <div className="space-y-0 relative">
+                                                                    <div className="absolute left-[7px] top-3 bottom-3 w-[2px] bg-slate-100"></div>
+                                                                    {row.orderLogs.slice().reverse().map((log, logIdx) => (
+                                                                        <div key={logIdx} className="flex items-start gap-4 py-2 relative">
+                                                                            <div className="w-4 h-4 rounded-full bg-white border-2 border-slate-300 shrink-0 relative z-10 mt-0.5"></div>
+                                                                            <div className="flex-1 min-w-0">
+                                                                                <div className="flex items-center gap-3 flex-wrap">
+                                                                                    <span className="text-[10px] font-mono font-bold text-slate-400">{formatDateTime(log.timestamp)}</span>
+                                                                                    {plainText(log.status) && (
+                                                                                        <span className={`text-[11px] font-bold px-1.5 py-0.5 rounded ${STATUS_COLORS[log.status] || 'bg-slate-100 text-slate-500'}`}>
+                                                                                            {sentenceCase(plainText(log.status))}
+                                                                                        </span>
+                                                                                    )}
+                                                                                    {plainText(log.user) && <span className="text-[9px] font-bold text-slate-400">{isAr ? `بواسطة ${plainText(log.user)}` : `by ${plainText(log.user)}`}</span>}
+                                                                                </div>
+                                                                                <p className="text-xs font-bold text-slate-600 mt-0.5 whitespace-pre-wrap leading-relaxed">
+                                                                                    {plainText(log.message)}
+                                                                                    {row.productionType === 'OUTSOURCING' && plainText(log.message).startsWith('Component updated:') && (
+                                                                                        <span className="block mt-1 font-normal italic text-[10px] text-violet-500">
+                                                                                            {isAr ? `(العقد: ${row.contractNumber || row.orderRef}، المدة: ${row.contractDuration || 'غ/م'}، تاريخ البدء: ${row.contractStartDate ? formatDate(row.contractStartDate) : 'غ/م'}، السبب: ${row.scopeOfWork || row.description})` : `(Contract: ${row.contractNumber || row.orderRef}, Duration: ${row.contractDuration || 'N/A'}, Start Date: ${row.contractStartDate ? formatDate(row.contractStartDate) : 'N/A'}, Reason: ${row.scopeOfWork || row.description})`}
+                                                                                        </span>
+                                                                                    )}
+                                                                                </p>
                                                                             </div>
-                                                                            <p className="text-xs font-bold text-slate-600 mt-0.5 whitespace-pre-wrap leading-relaxed">
-                                                                                {plainText(log.message)}
-                                                                                {row.productionType === 'OUTSOURCING' && plainText(log.message).startsWith('Component updated:') && (
-                                                                                    <span className="block mt-1 font-normal italic text-[10px] text-violet-500">
-                                                                                        {isAr ? `(العقد: ${row.contractNumber || row.orderRef}، المدة: ${row.contractDuration || 'غ/م'}، تاريخ البدء: ${row.contractStartDate ? formatDate(row.contractStartDate) : 'غ/م'}، السبب: ${row.scopeOfWork || row.description})` : `(Contract: ${row.contractNumber || row.orderRef}, Duration: ${row.contractDuration || 'N/A'}, Start Date: ${row.contractStartDate ? formatDate(row.contractStartDate) : 'N/A'}, Reason: ${row.scopeOfWork || row.description})`}
-                                                                                    </span>
-                                                                                )}
-                                                                            </p>
                                                                         </div>
-                                                                    </div>
-                                                                ))}
+                                                                    ))}
+                                                                </div>
                                                             </div>
-                                                        </div>
-                                                    )}
+                                                        )}
 
-                                                    {/* Resource Replacement History */}
-                                                    {row.replacementHistory && row.replacementHistory.length > 0 && (
-                                                        <div className="mt-6 bg-white rounded-2xl p-5 border border-slate-200 shadow-sm border-l-4 border-l-violet-500">
-                                                            <h4 className="text-[9px] font-black uppercase tracking-[0.2em] text-violet-600 mb-4 flex items-center gap-2">
-                                                                <i className="fa-solid fa-clock-rotate-left"></i> {isAr ? 'سجل استبدال الموارد' : 'Resource Replacement History'}
-                                                            </h4>
-                                                            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                                                                {row.replacementHistory.map((req, ridx) => (
-                                                                    <div key={ridx} className="bg-slate-50 p-3 rounded-xl border border-slate-100 text-[10px]">
-                                                                        <div className="flex justify-between items-center mb-2">
-                                                                            <span className="font-black text-slate-700 uppercase">{isAr ? `تاريخ الطلب: ${formatDate(req.requestDate)}` : `Request Date: ${formatDate(req.requestDate)}`}</span>
-                                                                            <span className="bg-rose-100 text-rose-700 px-2 py-0.5 rounded-full font-black">{req.remainingDuration}</span>
+                                                        {/* Resource Replacement History */}
+                                                        {row.replacementHistory && row.replacementHistory.length > 0 && (
+                                                            <div className="mt-6 bg-white rounded-2xl p-5 border border-slate-200 shadow-sm border-l-4 border-l-violet-500">
+                                                                <h4 className="text-[11px] font-bold text-violet-600 mb-4 flex items-center gap-2">
+                                                                    <i className="fa-solid fa-clock-rotate-left"></i> {isAr ? 'سجل استبدال الموارد' : 'Resource Replacement History'}
+                                                                </h4>
+                                                                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                                                                    {row.replacementHistory.map((req, ridx) => (
+                                                                        <div key={ridx} className="bg-slate-50 p-3 rounded-xl border border-slate-100 text-[10px]">
+                                                                            <div className="flex justify-between items-center mb-2">
+                                                                                <span className="font-bold text-slate-700">{isAr ? `تاريخ الطلب: ${formatDate(req.requestDate)}` : `Request Date: ${formatDate(req.requestDate)}`}</span>
+                                                                                <span className="bg-rose-100 text-rose-700 px-2 py-0.5 rounded-full font-black">{req.remainingDuration}</span>
+                                                                            </div>
+                                                                            <div className="text-slate-500 font-bold italic mb-2">"{req.reason}"</div>
+                                                                            <div className="flex items-center gap-2 text-slate-400 font-black">
+                                                                                <span>{isAr ? `البداية: ${formatDate(req.originalStartDate)}` : `Start: ${formatDate(req.originalStartDate)}`}</span>
+                                                                                <i className="fa-solid fa-arrow-right text-[8px] opacity-40"></i>
+                                                                                <span className="text-violet-600">{isAr ? `الجديد: ${formatDate(req.newStartDate)}` : `New: ${formatDate(req.newStartDate)}`}</span>
+                                                                            </div>
                                                                         </div>
-                                                                        <div className="text-slate-500 font-bold italic mb-2">"{req.reason}"</div>
-                                                                        <div className="flex items-center gap-2 text-slate-400 font-black">
-                                                                            <span>{isAr ? `البداية: ${formatDate(req.originalStartDate)}` : `Start: ${formatDate(req.originalStartDate)}`}</span>
-                                                                            <i className="fa-solid fa-arrow-right text-[8px] opacity-40"></i>
-                                                                            <span className="text-violet-600">{isAr ? `الجديد: ${formatDate(req.newStartDate)}` : `New: ${formatDate(req.newStartDate)}`}</span>
-                                                                        </div>
-                                                                    </div>
-                                                                ))}
+                                                                    ))}
+                                                                </div>
                                                             </div>
-                                                        </div>
-                                                    )}
+                                                        )}
+                                                    </div>
                                                 </div>
                                             </td>
                                         </tr>
@@ -709,7 +713,7 @@ export const PartHistory: React.FC<PartHistoryProps> = ({ orders, suppliers }) =
                 {sorted.length === 0 && (
                     <div className="p-20 text-center flex flex-col items-center gap-4 text-slate-300">
                         <i className="fa-solid fa-box-open text-6xl opacity-10"></i>
-                        <p className="font-black text-xs uppercase tracking-[0.3em]">
+                        <p className="font-bold text-xs">
                             {isAr ? (search ? 'لا توجد سجلات مطابقة' : 'لا يوجد سجل مكونات متاح') : (search ? 'No matching records found' : 'No component history available')}
                         </p>
                     </div>
