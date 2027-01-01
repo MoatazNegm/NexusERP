@@ -404,7 +404,7 @@ export const CnpPositionsView: React.FC<{ refreshKey?: number; companyName?: str
     : (
       <div className="overflow-x-auto rounded-2xl border border-slate-100 bg-white">
         <table className="w-full text-start min-w-[1100px] text-xs" dir={isAr ? 'rtl' : 'ltr'} data-testid="cnp-dim-entries">
-          <thead className="bg-slate-50 text-[10px] font-black uppercase text-slate-400 tracking-widest"><tr>
+          <thead className="bg-slate-50 text-[12px] font-semibold text-slate-500"><tr>
             {dimColumns.map((c, i) => <th key={i} className={`px-3 py-2 ${c.align === 'end' ? 'text-end' : 'text-start'}`}>{c.label}</th>)}
             <th className="px-3 py-2"></th>
           </tr></thead>
@@ -454,7 +454,7 @@ export const CnpPositionsView: React.FC<{ refreshKey?: number; companyName?: str
       {/* R48 round 2: the drill-down is as wide as the visible table area and scrolls inside itself (a phone never gets a wider page) */}
       <div className="sticky start-0 min-w-0" style={tableW > 0 ? { maxWidth: Math.max(240, tableW - 32) } : undefined} data-testid={`cnp-pos-drill-box-${id}`}>
       <div className="flex flex-wrap items-center gap-2 mb-2">
-        <span className="text-[10px] font-black text-slate-500 uppercase tracking-widest">{entriesTitle}: {nameOf(id)}</span>
+        <span className="text-[12px] font-semibold text-slate-600">{entriesTitle}: {nameOf(id)}</span>
         <span className="flex-1"></span>
         <button onClick={printEntries} disabled={!(legacy ? entries : dimEntries) || entriesLoading} data-testid="cnp-pos-print-entries" className={`${actBtn} !px-4 !py-2 !min-h-[36px] bg-slate-900 text-white`}><i className="fa-solid fa-print"></i> {isAr ? 'طباعة القيود' : 'Print entries'}</button>
         <button onClick={excelEntries} disabled={!(legacy ? entries : dimEntries) || entriesLoading} data-testid="cnp-pos-excel-entries" className={`${actBtn} !px-4 !py-2 !min-h-[36px] bg-emerald-600 text-white`}><i className="fa-solid fa-file-excel"></i> Excel</button>
@@ -466,7 +466,7 @@ export const CnpPositionsView: React.FC<{ refreshKey?: number; companyName?: str
         : (
           <div className="overflow-x-auto rounded-2xl border border-slate-100 bg-white">
             <table className="w-full text-start min-w-[820px] text-xs" dir={isAr ? 'rtl' : 'ltr'} data-testid="cnp-pos-entries">
-              <thead className="bg-slate-50 text-[10px] font-black uppercase text-slate-400 tracking-widest"><tr>
+              <thead className="bg-slate-50 text-[12px] font-semibold text-slate-500"><tr>
                 {entryColumns.map((c, i) => <th key={i} className={`px-3 py-2 ${c.align === 'end' ? 'text-end' : 'text-start'}`}>{c.label}</th>)}
               </tr></thead>
               <tbody>
@@ -511,8 +511,8 @@ export const CnpPositionsView: React.FC<{ refreshKey?: number; companyName?: str
         <div className="flex items-center gap-4">
           <div className="w-12 h-12 rounded-2xl bg-violet-50 text-violet-600 flex items-center justify-center text-xl shrink-0"><i className="fa-solid fa-chart-pie"></i></div>
           <div className="min-w-0">
-            <h3 className="text-lg font-black text-slate-800 uppercase tracking-tight">{listTitle}</h3>
-            <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mt-0.5">{isAr
+            <h3 className="text-lg font-bold text-slate-800">{listTitle}</h3>
+            <p className="text-[12px] font-medium text-slate-500 mt-0.5">{isAr
               ? 'الإيراد والمصروف والصافي لكل حساب تكلفة وربح في الفترة المختارة (للتحليل فقط، لا يغير أي رصيد)'
               : 'Income, expense and net of every CnP account in the chosen date range (analysis only; it changes no balance)'}</p>
           </div>
@@ -602,7 +602,7 @@ export const CnpPositionsView: React.FC<{ refreshKey?: number; companyName?: str
           ) : (
             <div className="overflow-x-auto" ref={tableWrap} data-testid="cnp-pos-table-wrap">
               <table className="w-full text-start min-w-[960px] text-sm" data-testid="cnp-pos-table">
-                <thead className="bg-slate-50 text-[10px] font-black uppercase text-slate-400 tracking-widest"><tr>
+                <thead className="bg-slate-50 text-[12px] font-semibold text-slate-500"><tr>
                   {sortTh('name', valueHead, false)}
                   {sortTh('kind', isAr ? 'النوع' : 'Kind', false)}
                   {sortTh('income', isAr ? 'إيراد' : 'Income', true)}
@@ -685,10 +685,10 @@ export const CnpPositionsView: React.FC<{ refreshKey?: number; companyName?: str
           {!isAll && !isEmpty && <div className="px-4 py-3 border-t text-[11px] font-bold text-slate-500 break-words" data-testid="cnp-dim-unalloc-help"><i className="fa-solid fa-circle-info me-1"></i>{t('cnpDims.unallocHelp')}</div>}
           {isAll && !isEmpty && kindSummary.length > 0 && (
             <details className="px-4 py-3 border-t" data-testid="cnp-all-subtotals">
-              <summary className="cursor-pointer text-[11px] font-black uppercase tracking-widest text-slate-500">{t('cnpDims.subtotals')}</summary>
+              <summary className="cursor-pointer text-[13px] font-semibold text-slate-600">{t('cnpDims.subtotals')}</summary>
               <div className="overflow-x-auto mt-2">
                 <table className="w-full text-start text-xs min-w-[640px]" dir={isAr ? 'rtl' : 'ltr'}>
-                  <thead className="text-[10px] font-black uppercase text-slate-400 tracking-widest"><tr>
+                  <thead className="text-[12px] font-semibold text-slate-500"><tr>
                     <th className="px-3 py-2 text-start">{t('cnpDims.kind')}</th><th className="px-3 py-2 text-end">{t('cnpDims.valuesCol')}</th>
                     <th className="px-3 py-2 text-end">{isAr ? 'إيراد' : 'Income'}</th><th className="px-3 py-2 text-end">{isAr ? 'مصروف' : 'Expense'}</th>
                     <th className="px-3 py-2 text-end">{isAr ? 'الصافي' : 'Net'}</th><th className="px-3 py-2 text-end">{t('cnpDims.unallocatedKind')}</th>
