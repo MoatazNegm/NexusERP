@@ -36,6 +36,7 @@ import type { CnpAccount, CnpLine, CnpNature, CnpLedgerTags } from '../types'; /
 import { CnpTagChips, dimKindLabel } from './CnpLinesEditor'; // R48 release 2 (WP-D): Ledger list chips of every analysis kind
 import { kindOfValueId } from '../shared/cnp';
 import { CnpEntryEditModal, cnpAccountName } from './CnpEntryEditModal'; // R47 WP3
+import type { FinanceDashboardFilter } from './FinanceDashboard';
 import { LedgerEntryModal } from './LedgerEntryModal'; // R47 WP2: the new Ledger > Add entry popup (payer, receiver, CnP lines)
 import { CnpPositionsView } from './CnpPositionsView'; // R47 WP4: Finance > CnP positions
 import { CnpAccountsEditor, cnpCanEdit } from './CnpAccountsEditor';
@@ -135,6 +136,9 @@ interface FinanceModuleProps {
   config: AppConfig;
   refreshKey?: number;
   currentUser: User;
+  // a Finance Dashboard slice: Orders shows only its orders (Active / Fulfilled does not count), or Supplier Reporting > Supplier PO Orders only its POs (poKeys)
+  dashboardFilter?: FinanceDashboardFilter | null;
+  onClearDashboardFilter?: () => void;
 }
 
 type FinanceTab = 'orders' | 'stock_orders' | 'history' | 'blacklist_hold' | 'tax_clearances' | 'supplier_reporting' | 'ledger' | 'contracts' | 'customer_wallets' | 'project_wallets' | 'blanket_history' | 'initial_balances' | 'financial_position' | 'account_status' | 'treasury_bank' | 'cnp'; // R47 WP3: cnp = CnP positions (finance / management / admin)
@@ -2175,7 +2179,7 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
   );
 };
 
-const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, currentUser }) => {
+const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, currentUser, dashboardFilter, onClearDashboardFilter }) => {
   const { list: maListInnerR39 } = useMoneyAccounts(); // R39: names of the cash boxes / banks (operations log, payment history, receipt)
   const { t, language } = useLanguage();
   const [activeTab, setActiveTab] = useState<FinanceTab>('orders');
@@ -2320,6 +2324,9 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
   type OrderMetricFilter = 'gross_revenue' | 'paid' | 'customer_ar' | 'wip' | 'supplier_ap' | 'customer_advances' | 'net_vat' | 'variance';
   const [orderMetricFilter, setOrderMetricFilter] = useState<OrderMetricFilter>('gross_revenue');
   const [orderListScope, setOrderListScope] = useState<'active' | 'fulfilled'>('active'); // R38 B11 (row 43)
+  useEffect(() => { if (!dashboardFilter) return; if (dashboardFilter.poKeys) { setActiveTab('supplier_reporting'); setSupplierPoViewMode('orders'); } else setActiveTab('orders'); }, [dashboardFilter]);
+  const dashboardIds = useMemo(() => dashboardFilter && !dashboardFilter.poKeys ? new Set(dashboardFilter.orderIds) : null, [dashboardFilter]);
+  const dashboardPoKeys = useMemo(() => dashboardFilter && dashboardFilter.poKeys ? new Set(dashboardFilter.poKeys) : null, [dashboardFilter]);
 
   const toggleOrderExpand = (orderId: string) => {
     setExpandedOrderIds(prev => ({
@@ -3250,6 +3257,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
 
   const filteredSupplierPOs = useMemo(() => {
     return supplierPOsList.filter(po => {
+      if (dashboardPoKeys && !dashboardPoKeys.has(po.poNumber === 'N/A' ? `${po.supplierId}||${po.orderId}` : `${po.supplierId}|${po.poNumber}`)) return false; // the key of shared/supplierPos.js
       // Metric filter from summary cards
       if (supplierMetricFilter === 'vat' && !(po.taxAmount > 0.001)) return false;
       if (supplierMetricFilter === 'delivered' && !(po.totalReceivedQty > 0 || po.receivedComponentsCount > 0 || po.receiptStatus === 'ALL_RECEIVED' || po.receiptStatus === 'PARTIALLY_RECEIVED')) return false;
@@ -3284,7 +3292,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
 
       return true;
     });
-  }, [supplierPOsList, supplierMetricFilter, supplierPoSearchQuery, supplierPoStatusFilter, supplierPoPaymentFilter]);
+  }, [supplierPOsList, supplierMetricFilter, supplierPoSearchQuery, supplierPoStatusFilter, supplierPoPaymentFilter, dashboardPoKeys]);
 
   // R36 batch B2: supplier money paid but not yet allocated to a PO (unallocated advances; refunds and corrections already lowered them)
   const supplierUnallocatedTotal = useMemo(() => Math.round((supplierPayments || []).reduce((t: number, p: any) => t + ((p && !p.isRefund && !p.isOpening) ? Math.max(0, Number(p.unallocatedAdvance) || 0) : 0), 0) * 100) / 100, [supplierPayments]);
@@ -4000,7 +4008,8 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
       if (isInternalStockOrder(o as any)) return false; // R36 round 3e (validation 6, OB5): the shared order reading (shared/orderMoney.js isInternalStockOrder, also drops rej_<date>_), the same test as the server
       if (o.status === OrderStatus.REJECTED) return false;
       // R38 B11 (row 43): the Active scope (default) is the list as before (no FULFILLED); the Fulfilled scope lists only FULFILLED orders.
-      if (orderListScope === 'fulfilled' ? o.status !== OrderStatus.FULFILLED : o.status === OrderStatus.FULFILLED) return false;
+      if (dashboardIds) { if (!dashboardIds.has(o.id)) return false; }
+      else if (orderListScope === 'fulfilled' ? o.status !== OrderStatus.FULFILLED : o.status === OrderStatus.FULFILLED) return false;
       if (!q) return true;
 
       // 1. Internal order number & Customer PO reference
@@ -4074,7 +4083,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
     const sorted = sortRows(filtered, value, sortConfig.direction);
 
     return sorted;
-  }, [ordersWithPL, search, sortConfig, getOrderProjectName, orderListScope]);
+  }, [ordersWithPL, search, sortConfig, getOrderProjectName, orderListScope, dashboardIds]);
 
   const ordersSummaryMetrics = useMemo(() => {
     let totalGrossRevenue = 0;
@@ -6016,6 +6025,12 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
 
       {activeTab === 'supplier_reporting' ? (
         <div className="bg-white rounded-[2.5rem] border border-slate-200 shadow-sm overflow-x-auto min-h-[60vh] p-8 space-y-8">
+            {dashboardFilter && dashboardFilter.poKeys && (
+              <div className="flex items-center justify-between gap-3 px-4 py-2 rounded-xl bg-blue-50 border border-blue-200" data-testid="finance-dashboard-supplier-filter">
+                <span className="text-xs font-bold text-blue-800"><i className="fa-solid fa-chart-pie me-2"></i>{t('financeDashboard.supplierFilterBanner', { count: String(dashboardFilter.poKeys.length), slice: t(`financeDashboard.supplierSlices.${dashboardFilter.slice}`) })}</span>
+                <button type="button" onClick={() => onClearDashboardFilter && onClearDashboardFilter()} className="text-[10px] font-black uppercase text-blue-700 hover:text-blue-900" data-testid="finance-dashboard-supplier-filter-clear">{t('financeDashboard.clearFilter')}</button>
+              </div>
+            )}
           {/* Header & View Mode Switcher */}
           <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4 border-b border-slate-100 pb-6">
             <div>
@@ -7609,6 +7624,12 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
       <div className="space-y-4">
         {activeTab === 'orders' && (
           <div className="space-y-3">
+            {dashboardFilter && !dashboardFilter.poKeys && (
+              <div className="flex items-center justify-between gap-3 px-4 py-2 rounded-xl bg-blue-50 border border-blue-200" data-testid="finance-dashboard-filter">
+                <span className="text-xs font-bold text-blue-800"><i className="fa-solid fa-chart-pie me-2"></i>{t('financeDashboard.filterBanner', { count: String(dashboardFilter.orderIds.length), slice: t(`financeDashboard.slices.${dashboardFilter.slice}`) })}</span>
+                <button type="button" onClick={() => onClearDashboardFilter && onClearDashboardFilter()} className="text-[10px] font-black uppercase text-blue-700 hover:text-blue-900" data-testid="finance-dashboard-filter-clear">{t('financeDashboard.clearFilter')}</button>
+              </div>
+            )}
             {/* Header bar */}
             <div className="flex flex-wrap items-center justify-between gap-3 px-1">
               <div className="flex flex-wrap items-center gap-2">

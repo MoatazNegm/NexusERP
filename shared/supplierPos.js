@@ -45,9 +45,12 @@ export const supplierPurchases = (orders) => {
 export const namesNoPo = (sp) => !sp.orderId && !sp.poNumber && !(Array.isArray(sp.poNumbers) && sp.poNumbers.length);
 
 // The same POs of one supplier with their invoices and the money on them (shared/supplierCover.js reads these).
-export const purchasesWithMoney = (db, supplierId, poNumber) => {
+export const purchasesWithMoney = (db, supplierId, poNumber) => withMoney(db, p => p.supplierId === txt(supplierId) && (poNumber === undefined || p.poNumber === txt(poNumber)));
+// ... and of all suppliers (Finance Dashboard)
+export const allPurchasesWithMoney = (db) => withMoney(db, () => true);
+const withMoney = (db, keep) => {
     const orders = list(db.orders), sps = list(db.supplierPayments), view = supplierAllocViewAP(orders, sps), records = list(db.supplierInvoices);
-    return supplierPurchases(orders).filter(p => p.supplierId === txt(supplierId) && (poNumber === undefined || p.poNumber === txt(poNumber))).map(po => {
+    return supplierPurchases(orders).filter(keep).map(po => {
         const state = purchaseState(po, records), onPo = new Map();
         let received = 0, whole = true;
         po.parts.forEach(({ comp, gross }) => {

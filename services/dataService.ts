@@ -64,6 +64,12 @@ if (typeof window !== 'undefined' && !(window as any).__nexusSignInGuard) {
   };
 }
 
+export interface FinanceDashboardSlice { count: number; amount: number; late: number; orderIds?: string[]; poKeys?: string[] }
+export interface FinanceDashboardData {
+  generatedAt: string; currency: string;
+  slices: Record<'fully_paid' | 'overdue' | 'partially_paid' | 'not_due', FinanceDashboardSlice>;
+  supplierSlices: Record<'paid' | 'overdue' | 'not_due', FinanceDashboardSlice>;
+}
 class DataService {
   private appStartTime = Date.now();
 
@@ -222,6 +228,8 @@ class DataService {
     }
     return res.json();
   }
+  // Finance Dashboard: customer orders and supplier POs by payment state (finance + admin)
+  async getFinanceDashboard(): Promise<FinanceDashboardData> { return this.moneyCall(`dashboard?tz=${new Date().getTimezoneOffset()}`); }
   async getMoneyAccounts(): Promise<any> { return this.moneyCall('money-accounts'); }
   async saveMoneyAccounts(accounts: any[]): Promise<any> { return this.moneyCall('money-accounts', { method: 'PUT', body: JSON.stringify({ accounts }) }); }
   async getTreasuryReport(from: string, to: string): Promise<any> {

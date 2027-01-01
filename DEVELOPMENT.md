@@ -3645,6 +3645,15 @@ User request 2026-12-17: the inventory / stock keeper enters the parts he alread
 - **Known:** a customer form opened before the restore and saved after it still overwrites that one customer (only orders carry a revision). A route that reads the data, waits for something else and then saves can still overwrite what was loaded meanwhile, as before.
 - **Tests:** `test/copySync*.test.js`, sheet FB12820 (`scripts/fb12820/`).
 
+## Finance Dashboard (APP_VERSION left to the release)
+
+- **What:** a screen for finance and admin with two pies by payment state: customer orders (fully paid, overdue, partly paid, not due) and supplier POs (paid, overdue, not due). A click on a slice opens Finance Operations with only the orders or POs in it, until the filter is cleared.
+- **Route:** `GET /api/v1/finance/dashboard?tz=` (finance and admin, 403 for the others). Read-only, nothing is stored. Rules: `shared/financeDashboard.js`.
+- **Figures:** owed and paid from the receivables (`scheduleInputs`, so a contract counts only with what is invoiced on it) and from the POs of the supplier invoices (`allPurchasesWithMoney`). Late = an invoice past its due date and not paid in full, as in the payment schedules. An order without any invoice is late after its payment days, counted as the payment alert does, also once the goods have left. A supplier PO without a recorded invoice is never late.
+- **One order or PO is in one slice** with all it still owes; when only a part of that is past due, the line says how much.
+- **Known:** opening balances are no orders and not in the pies; a bought part with a supplier name but no supplier id is in the payables and not in the supplier pie, as in the supplier invoices.
+- **Tests:** `test/financeDashboard.test.js`.
+
 ## Supplier invoices per supplier PO, payments on them, payment schedule (task t260; APP_VERSION left to the release)
 
 - **What**: finance records the invoices a supplier sends for a supplier PO, several per PO, each for some units, with the supplier's number, issue date, due date and a document. A payment can name the invoices it covers. The schedule shows what is due when, per PO and per supplier.
