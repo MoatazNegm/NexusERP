@@ -3491,6 +3491,12 @@ User request 2026-12-17: the inventory / stock keeper enters the parts he alread
 - **Not changed:** what is owed, the 409 for a save with an old revision.
 - **Tests:** `test/releasedNumber.test.js`, `test/releasedNumber.extra.test.js`, sheet FB13160 (`scripts/fb13160/`).
 
+### t159 g4: a line without a stored type is asked about like a TRADING line
+
+- **Fault:** the server takes a missing, null or blank `productionType` as TRADING, but `switchQuestion` (`shared/switchQuestion.js`) asked only for the word TRADING: an older line switched, and its parts went, with no question.
+- **Fix:** the first condition of `switchQuestion` takes those three as TRADING.
+- **Tests:** `test/switchQuestion.test.js`, sheet FB13180 (`scripts/fb13180/`).
+
 ### t200: an opened order keeps its blanket mark and its links (critical, money)
 
 - **Fault 1:** the order form put `contractId` into `blanketContractId` too, so saving an order that has only a contract was refused (`Blanket contract "..." not found.`).

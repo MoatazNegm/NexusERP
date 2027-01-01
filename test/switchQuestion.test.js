@@ -38,11 +38,34 @@ test('several parts, money owed on one only; a null among them', () => {
   assert.equal(ask([null, owed()], 'MANUFACTURING'), MADE);
 });
 
+test('an older line without a stored type is asked as a TRADING line', () => {
+  for (const older of [{}, { productionType: undefined }, { productionType: null }, { productionType: '' }]) {
+    const say = (components, type, more = {}) => {
+      const line = { id: 'l1', ...older, ...(components === undefined ? {} : { components }) };
+      const order = { id: 'o1', status: 'WAITING_SUPPLIERS', items: [line], ...more };
+      const all = [order], before = structuredClone(all);
+      const text = switchQuestion(order, line, type, all);
+      assert.deepEqual(all, before);
+      return text;
+    };
+    assert.equal(say([owed()], 'OUTSOURCING'), KEEPS);
+    assert.equal(say([free, owed()], 'OUTSOURCING'), KEEPS);
+    assert.equal(say([free], 'OUTSOURCING'), REMOVES);
+    assert.equal(say([owed({ status: 'ORDERED', poNumber: 'PO-1' })], 'OUTSOURCING'), REMOVES);
+    assert.equal(say([owed()], 'MANUFACTURING'), MADE);
+    for (const type of ['OUTSOURCING', 'MANUFACTURING']) {
+      for (const parts of [[], undefined, null]) assert.equal(say(parts, type), null);
+      assert.equal(say([owed()], type, { blanketOrder: true }), null);
+    }
+    assert.equal(say([owed()], 'TRADING'), null);
+  }
+});
+
 test('nothing is asked', () => {
   for (const type of ['OUTSOURCING', 'MANUFACTURING']) {
     for (const parts of [[], undefined, null]) assert.equal(ask(parts, type), null);
     assert.equal(ask([owed()], type, { blanketOrder: true }), null);
-    for (const productionType of ['MANUFACTURING', 'OUTSOURCING', null]) assert.equal(ask([owed()], type, { productionType }), null);
+    for (const productionType of ['MANUFACTURING', 'OUTSOURCING', 'trading', ' ']) assert.equal(ask([owed()], type, { productionType }), null);
   }
   for (const type of ['TRADING', undefined, 'OTHER']) assert.equal(ask([owed()], type), null);
 });
