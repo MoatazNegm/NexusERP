@@ -1,0 +1,20 @@
+import { spawn } from 'node:child_process'; import crypto from 'node:crypto'; import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'; import { pathToFileURL } from 'node:url';
+export const J = JSON.stringify, T = '2026-01-02T00:00:00.000Z';
+export const mk = async (appDir, port) => { const app = path.resolve(appDir); const { computePayables } = await import(pathToFileURL(path.join(app, 'shared/arap.js')));
+ const CURRENT = Number(/CURRENT_SCHEMA_VERSION = (\d+)/.exec(fs.readFileSync(path.join(app, 'server.js'), 'utf8'))[1]);
+ const BASE = `http://127.0.0.1:${port}`, PASS = 'made-up-pass', suppliers = [{ id: 's1', name: 'Alpha' }, { id: 's2', name: 'Beta' }];
+ const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/TURSO|DROPBOX|RENDER|S3_|MINIO|AWS|API_KEY|TOKEN|SMTP/i.test(k)));
+ const run = async (orders, supplierPayments, fn) => { const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fb13280-')), file = path.join(dir, 'db.json');
+  fs.writeFileSync(file, J({ settings: [{ id: 's', dbSchemaVersion: CURRENT, minimumMarginPct: 15, enableNewOrderAlerts: false, storageBackend: 'local', useTurso: false, companyName: 'Made-up' }], modules: [], userGroups: [], notifications: [], contracts: [], apiKeys: [], ledger: [], inventory: [], supplierPayments, suppliers, customers: [{ id: 'c1', name: 'Customer One' }], users: [{ id: 'u1', username: 'adm1', name: 'Adm', roles: ['admin', 'management'], password: crypto.createHash('sha256').update(PASS).digest('hex'), liveAccess: true }], orders }));
+  const srv = spawn(process.execPath, ['server.js'], { cwd: app, env: { ...env, PORT: String(port), DB_PATH: file, UPLOADS_PATH: path.join(dir, 'up'), TURSO_ENABLED: '0', STRICT_REMOTE: '0' } });
+  let out = '', cookie; srv.stdout.on('data', d => { out += d; }); srv.stderr.on('data', d => { out += d; });
+  const call = async (method, url, body) => { const r = await fetch(BASE + url, { method, headers: { cookie, 'content-type': 'application/json', 'x-user': 'adm1' }, body: body && J(body) }), text = await r.text(); try { return { code: r.status, body: JSON.parse(text) }; } catch { return { code: r.status, body: { error: text.slice(0, 200) } }; } };
+  const db = () => JSON.parse(fs.readFileSync(file, 'utf8'));
+  try { for (let i = 0; i < 900 && !cookie; i++) { await new Promise(k => setTimeout(k, 200)); try { const r = await fetch(`${BASE}/api/v1/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: J({ username: 'adm1', password: PASS, environment: 'live' }) }); cookie = (r.headers.getSetCookie() || []).map(c => c.split(';')[0]).join('; '); } catch {} if (srv.exitCode !== null) break; }
+   if (!cookie) throw new Error('no start\n' + out.slice(-1500));
+   return await fn({ call, db, file, order: (id) => db().orders.find(o => o.id === id), payables: () => computePayables({ ...db() }) });
+  } finally { srv.kill(); if (srv.exitCode === null) await new Promise(k => srv.once('exit', k)); } };
+ return { run, owedOf: (o, sp = []) => computePayables({ orders: [o], suppliers, supplierPayments: sp }).byOrder.reduce((t, r) => t + r.committed, 0), computePayables, suppliers }; };
+export const part = (id, x = {}) => ({ id, description: 'thing', quantity: 2, unit: 'pcs', unitCost: 50, taxPercent: 14, source: 'PROCUREMENT', supplierId: 's1', supplierName: 'Alpha', componentNumber: 'C-' + id, statusUpdatedAt: T, ...x });
+export const line = (id, type, components, x = {}) => ({ id, orderNumber: String(id), description: 'thing', quantity: 2, unit: 'pcs', pricePerUnit: 100000, taxPercent: 14, productionType: type, logs: [], isAccepted: true, components, ...x });
+export const order = (id, items, x = {}) => ({ id, internalOrderNumber: 'INT-' + id, customerName: 'Customer One', customerReferenceNumber: 'REF-' + id, orderDate: '2026-01-01', dataEntryTimestamp: T, technicalReviewStartedAt: T, technicalReviewFinishedAt: T, status: 'WAITING_SUPPLIERS', currency: 'L.E.', conversionRate: 1, payments: [], logs: [{ timestamp: T, message: 'one', status: 'LOGGED', user: 'u' }], items, ...x });

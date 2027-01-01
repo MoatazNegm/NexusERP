@@ -3497,6 +3497,16 @@ User request 2026-12-17: the inventory / stock keeper enters the parts he alread
 - **To know:** an amount that cannot be read anywhere in the order makes `supplierOwed` fail for all its parts; then nobody is named.
 - **Tests:** `test/shareSupplier.test.js`, sheet FB13380 (`scripts/fb13380/`).
 
+### t157 group 1: units taken from a stock order's outsourcing contract are owed to nobody and stay in one place (critical, money)
+
+- **Fault:** units taken from a stock order that hold its PO took a supplier sent by a line edit or `update-component`: 114 was owed for units of a contract that owes nobody. Units stored without an id (older data) also took another PO number, status, source or PO group, or lost their link: 114 owed to nobody by name, or the stock order got units back that the order kept.
+- **Fix, supplier:** it is the stock order's. `keepReservedSuppliers` (line edit) and `dropReservedSupplier` (`update-component`), both in `shared/reservedSupplier.js`, keep the stored one for every taken unit that holds a PO; the answer stays 200.
+- **Fix, units of a contract without an id:** `checkUnnamedReserved` (`shared/unnamedReserved.js`) finds which sent part stands for which stored one. `unnamedTakenRefusal` (`server.js`, order save and line edit, on the parts as sent) answers 400 for another PO number, status, source or PO group, as `allocPartClientRefusal` does with an id, and when two look-alikes cannot be told apart; a link or id that was changed or left out goes back to the stored one. `unnamedTakenPutBack` keeps such a unit whole when it moves to another line.
+- **Older browser copy:** when only the status is older (ORDERED, WAITING_CONTRACT_START, RUNNING_CONTRACT), a unit without an id keeps the stored status and the save goes through. With an id it is refused, as before.
+- **Changed answer:** a line edit that sends another supplier for a share of a bought part was refused on MANUFACTURING and OUTSOURCING lines; now it is saved and the stored supplier stays, as in the order save.
+- **Not changed:** stored data that is wrong already is not rewritten. Units of a contract with an id, sent with another id, still count in both places (only a hand-made save does that).
+- **Tests:** sheet FB13280 (`scripts/fb13280/`).
+
 ### t159 g5: the roll-back dialog lists every part that blocks the roll-back
 
 - **Fault:** the roll-back to Logged is refused while money is owed on a part, but the dialogs of Procurement and Technical Review listed parts by status only. An owed part that reads `RUNNING_OUTSOURCING_CONTRACT` or has no status was not listed, and an awarded part beside it was cancelled first, for nothing.
