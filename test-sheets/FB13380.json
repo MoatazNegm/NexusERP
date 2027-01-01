@@ -1,0 +1,37 @@
+[
+  {
+    "step_number": "1",
+    "description": "[FB13380 nobody named] The TRADING or MANUFACTURING line becomes OUTSOURCING by the type button, the order save, the line save or a type-only save; the taken part names nobody (no status, ORDERED, delivered, or empty fields). Every case has a stock order bought from supplier Alpha (10 or 4 pieces at 57 with tax) and a customer order that took 4 of them (228) by the app's own action; then the supplier, PO number and status are taken off the taken part in the stored file, as in older data. Read both orders' supplier debt together. Private test copy only, made-up data.",
+    "success_symptom": "The total stays 570 (228 when all 4 were taken); before 342 (0). The part names Alpha, and one log line says the amount is still owed. By the button on a TRADING line the units go back to the stock order, the total is the same.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "2",
+    "description": "[FB13381 supplier name or PO number only] The same with a part that names Alpha or the PO number. Every case has a stock order bought from supplier Alpha (10 or 4 pieces at 57 with tax) and a customer order that took 4 of them (228) by the app's own action; then the supplier, PO number and status are taken off the taken part in the stored file, as in older data. Read both orders' supplier debt together. Private test copy only, made-up data.",
+    "success_symptom": "The total stays; nothing is filled in and no log line is written.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "3",
+    "description": "[FB13382 beside an own part] The same with a bought part of 2 pieces of the order's own beside it. Every case has a stock order bought from supplier Alpha (10 or 4 pieces at 57 with tax) and a customer order that took 4 of them (228) by the app's own action; then the supplier, PO number and status are taken off the taken part in the stored file, as in older data. Read both orders' supplier debt together. Private test copy only, made-up data.",
+    "success_symptom": "684 stays 684.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "4",
+    "description": "[FB13383 OUTSOURCING already] The line is OUTSOURCING already and is saved again. Every case has a stock order bought from supplier Alpha (10 or 4 pieces at 57 with tax) and a customer order that took 4 of them (228) by the app's own action; then the supplier, PO number and status are taken off the taken part in the stored file, as in older data. Read both orders' supplier debt together. Private test copy only, made-up data.",
+    "success_symptom": "The total stays 570 (684 with an own part); before 342.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "5",
+    "description": "[FB13384 again and from an old copy] After each case the order is saved once more, and then an old copy without the supplier. Every case has a stock order bought from supplier Alpha (10 or 4 pieces at 57 with tax) and a customer order that took 4 of them (228) by the app's own action; then the supplier, PO number and status are taken off the taken part in the stored file, as in older data. Read both orders' supplier debt together. Private test copy only, made-up data.",
+    "success_symptom": "Each time the same total, and no second log line.",
+    "points": "1",
+    "record": "status"
+  }
+]

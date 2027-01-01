@@ -3481,6 +3481,14 @@ User request 2026-12-17: the inventory / stock keeper enters the parts he alread
 - **Known, older:** with "No RFP needed" not set, a save marks every part without a supplier on an OUTSOURCING line, also a share of such a stock purchase; those units are then owed by neither record.
 - **Tests:** `test/serviceCost.test.js`, `test/owedRouteKeep.test.js`, sheet FB12840 (`scripts/fb12840/`).
 
+### t229: a share of a stock purchase that names nobody stays owed on an OUTSOURCING line (critical, money)
+
+- **Fault:** a part taken from a stock purchase that names no supplier and no PO number (older data) was owed through its stock order. On an OUTSOURCING line, just switched or already one, a save made it a cost owed to nobody: 570 became 342.
+- **Fix:** `nameShareSupplier` (`shared/shareSupplier.js`), called in `processedOrderInternal` after `markServiceCost`: such a share takes the supplier of its stock part (`supplierId`, `supplierName`; only when neither is known its PO number), as `allocate-stock-component` writes it today. One log line names the parts and amounts.
+- **Not changed:** a share that names somebody, one with status NEW, one whose stock part names nobody (its stock order was cancelled), an order nobody saves.
+- **To know:** an amount that cannot be read anywhere in the order makes `supplierOwed` fail for all its parts; then nobody is named.
+- **Tests:** `test/shareSupplier.test.js`, sheet FB13380 (`scripts/fb13380/`).
+
 ### t159 g5: the roll-back dialog lists every part that blocks the roll-back
 
 - **Fault:** the roll-back to Logged is refused while money is owed on a part, but the dialogs of Procurement and Technical Review listed parts by status only. An owed part that reads `RUNNING_OUTSOURCING_CONTRACT` or has no status was not listed, and an awarded part beside it was cancelled first, for nothing.

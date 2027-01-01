@@ -134,6 +134,7 @@ import { capitaliseType, dropSupplierOnAddedParts, dropSupplierOnOutsourcing, dr
 import { planNoNewOutsourcingDebt } from './shared/outsourceOwed.js';
 import { giveUpSupplier, takeBackSupplier } from './shared/issuedPo.js';
 import { markServiceCost, serviceCostText } from './shared/serviceCost.js';
+import { nameShareSupplier, shareSupplierText } from './shared/shareSupplier.js'; // t229
 import { itemsRefusal, typeRefusal } from './shared/lineInput.js'; // t143: the lines are a list, a line type is text
 import { planKeepNoStatus } from './shared/keepNoStatus.js';
 import { offerSupplierDrop } from './shared/offerSupplier.js';
@@ -6354,6 +6355,9 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
     if (compKeepBase) findStoredLines(order.items, compKeepBase.items).forEach((storedLine, idx) => {
         const text = serviceCostText(markServiceCost(compKeepBase, storedLine, order.items[idx], db.orders));
         if (text) order.logs.push(createAuditLog(`[AUTO] Item ${idx + 1} is OUTSOURCING: ${text}`, order.status, user));
+        // t229 (money): a share of a stock purchase that names nobody takes the supplier of that purchase and stays owed
+        const shareText = shareSupplierText(nameShareSupplier(compKeepBase, storedLine, order.items[idx], db.orders));
+        if (shareText) order.logs.push(createAuditLog(`[AUTO] Item ${idx + 1} is OUTSOURCING: ${shareText}`, order.status, user));
     });
     // t158: without a copy of the stored order nothing is known about the sent numbers: they stay. Not storedLines above: on the line routes
     // oldOrder is the changed order itself.
