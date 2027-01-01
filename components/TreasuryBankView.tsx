@@ -291,7 +291,7 @@ export const TreasuryBankView: React.FC<{ refreshKey?: number; companyName?: str
           )}
         </div>
       )}
-      <div className="p-6 bg-white rounded-3xl border">
+      <div className="p-6 bg-white rounded-3xl border overflow-x-auto">
         <h4 className="font-black text-slate-700 mb-2">{isAr ? 'التحويلات بين حسابات النقدية' : 'Transfers between money accounts'}</h4>
         <table className="w-full text-xs" data-testid="tb-transfers">
           <thead><tr className="text-slate-500"><th className="p-1 text-start">{isAr ? 'التاريخ' : 'Date'}</th><th className="p-1 text-start">{isAr ? 'من' : 'From'}</th><th className="p-1 text-start">{isAr ? 'إلى' : 'To'}</th><th className="p-1 text-end">{isAr ? 'المبلغ' : 'Amount'}</th><th className="p-1 text-start">{isAr ? 'السبب' : 'Reason'}</th><th className="p-1 text-start">{isAr ? 'المستخدم' : 'User'}</th></tr></thead>

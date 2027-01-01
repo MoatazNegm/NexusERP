@@ -555,7 +555,7 @@ export const TaxClearancesView: React.FC<TaxClearancesViewProps> = ({
 
         {/* Sub-tab Navigation Buttons & Primary Action */}
         <div className="flex items-center gap-2 flex-wrap w-full lg:w-auto justify-end">
-          <div className="flex items-center gap-1 bg-slate-100 p-1.5 rounded-2xl border border-slate-200">
+          <div className="flex flex-wrap items-center gap-1 bg-slate-100 p-1.5 rounded-2xl border border-slate-200">
             <button
               type="button"
               onClick={() => setActiveSubTab('clearance_orders')}
