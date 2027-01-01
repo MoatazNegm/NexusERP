@@ -120,7 +120,7 @@ export const CnpAccountsEditor: React.FC<{ roles?: string[] }> = ({ roles }) => 
   const btn = 'px-4 py-2 rounded-xl text-xs font-black disabled:opacity-50';
   const filterBtn = (f: CnpFilter, label: string) => (
     <button key={f} onClick={() => setFilter(f)} data-testid={`cnp-filter-${f}`}
-      className={`px-3 py-1.5 rounded-xl text-[10px] font-black uppercase tracking-widest ${filter === f ? 'bg-violet-600 text-white' : 'bg-white border text-slate-500'}`}>
+      className={`px-3 py-1.5 rounded-xl text-[12px] font-bold ${filter === f ? 'bg-violet-600 text-white' : 'bg-white border text-slate-500'}`}>
       {label} ({counts[f]})
     </button>
   );
@@ -128,7 +128,7 @@ export const CnpAccountsEditor: React.FC<{ roles?: string[] }> = ({ roles }) => 
   return (
     <div className="p-8 bg-gradient-to-r from-violet-50 to-fuchsia-50 rounded-[2.5rem] border border-violet-100 space-y-4" data-testid="cnp-accounts-editor" dir={isAr ? 'rtl' : 'ltr'}>
       <div>
-        <h4 className="text-xl font-black text-slate-700 uppercase tracking-tight">{isAr ? 'حسابات التكلفة والربح' : 'CnP accounts (Cost & Profit)'}</h4>
+        <h4 className="text-xl font-bold text-slate-700">{isAr ? 'حسابات التكلفة والربح' : 'CnP accounts (Cost & Profit)'}</h4>
         <p className="text-xs text-slate-500 font-bold">{isAr
           ? 'حسابات للتحليل فقط: تُضاف إلى القيد لتوزيع مبلغه، ولا تنقل أموالاً ولا تدفع أمر شراء. حسابات أوامر الشراء والمشاريع والعملاء والموردين تأتي تلقائياً ولا تظهر هنا. لا يُحذف حساب، بل يوقف.'
           : 'For analysis only: added to a ledger entry to split its amount; they never move money or pay a PO. Order, project, customer and supplier CnP accounts come automatically and are not listed here. An account is never deleted, only disabled.'}</p>
@@ -167,7 +167,7 @@ export const CnpAccountsEditor: React.FC<{ roles?: string[] }> = ({ roles }) => 
       ) : (
         <div className="overflow-x-auto rounded-2xl border border-violet-100 bg-white">
           <table className="w-full text-sm min-w-[720px]">
-            <thead><tr className="text-[10px] uppercase text-slate-500 bg-slate-50">
+            <thead><tr className="text-[12px] text-slate-500 bg-slate-50">
               <th className="text-start p-2">{isAr ? 'الاسم (إنجليزي)' : 'Name'}</th>
               <th className="text-start p-2">{isAr ? 'الاسم (عربي)' : 'Arabic name'}</th>
               <th className="text-start p-2">{isAr ? 'ملاحظة' : 'Note'}</th>
