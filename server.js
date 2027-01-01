@@ -225,6 +225,7 @@ import { isInternalStockOrder, isInternalStockMoneyOrder, isRenamedStockOrder, o
 import { receiveLot, supplierRef, syncLots, takeLots, lotQuantity, supplierRefusal } from './shared/supplierStock.js'; // t100: stock per supplier (lots of a stock record)
 import { takeForPart, takeForDelivery, giveBack, removeReceived, reversePart, receivedSupplier, receiveFromLine } from './shared/supplierMoves.js'; // t100: the supplier of the units an order part takes and gives back
 import { takeStockForLine, shortageText } from './shared/deliveryStock.js'; // t115: units delivered that were not on the stock row
+import { replaceRow } from './shared/keptRows.js'; // t225: what a restore replaces stays in the cloud store
 import { createCopySync } from './shared/copySync.js'; // t223: one sandbox copy for all servers
 import { dropClientLots, keepStoredLots } from './shared/ownedLots.js'; // t100: supplierLots / takenSupplierLots are server owned
 import { S3Client, ListBucketsCommand, CreateBucketCommand, PutObjectCommand } from '@aws-sdk/client-s3';
@@ -1584,6 +1585,7 @@ const recordRefusal = (where, reason) => {
 };
 
 const pushQueues = new Map();       // targetId -> { running, pending }
+const lastPushedVersion = new Map(); // t225: targetId -> version of the row this server pushed last (sandbox rows)
 const lastPushPromise = new Map();  // dbPath -> promise of the newest scheduled push
 
 const pushOnce = async (targetId, job) => {
@@ -1606,10 +1608,12 @@ const pushOnce = async (targetId, job) => {
         }
     }
     if (!isLive) {
-        await client.execute({
-            sql: `INSERT INTO nexus_state (id, json_data) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET json_data=excluded.json_data, updated_at=CURRENT_TIMESTAMP`,
-            args: [targetId, job.payload]
-        });
+        // t225: a normal push over the row this server pushed last is checked by the store and keeps nothing; a restore, or a push over
+        // anything else, keeps the replaced row (shared/keptRows.js)
+        const row = { table: 'nexus_state', id: targetId, text: job.payload }, last = job.force ? null : lastPushedVersion.get(targetId);
+        let saved = last ? await replaceRow(client, { ...row, expected: last }) : null;
+        if (!saved || !saved.ok) saved = await replaceRow(client, { ...row, whole: true });
+        lastPushedVersion.set(targetId, saved.version);
         console.log(`[Turso] Successfully synced ${targetId} to cloud DB.`);
         return { ok: true };
     }
@@ -1703,30 +1707,26 @@ const sandboxCloud = () => {
     return sandboxCloudKept.cfg;
 };
 const sandboxNotePath = (owner) => getSandboxDbPath(owner).replace(/\.json$/, '.sync');
-const sandboxRow = async (sql, args) => {
+const sandboxClient = async () => {
     const cfg = sandboxCloud();
     if (!cfg) throw new Error('the cloud store is switched off');
     const client = tursoClientFor(cfg);
     await ensureTursoSchema(client, cfg);
-    const row = (await client.execute({ sql, args })).rows[0];
+    return client;
+};
+const sandboxRow = async (sql, args) => {
+    const row = (await (await sandboxClient()).execute({ sql, args })).rows[0];
     return row ? { version: `${Number(row.revision || 0)}|${row.updated_at || ''}`, at: Date.parse(String(row.updated_at || '').replace(' ', 'T') + 'Z') || 0, text: row.json_data == null ? null : String(row.json_data) } : null;
 };
-const SB_ROW_NEXT = 'json_data=excluded.json_data, revision=COALESCE(nexus_state.revision,0)+1, updated_at=CURRENT_TIMESTAMP';
 const sandboxSync = createCopySync({
     log: (m) => console.warn(`[Turso] Sandbox ${m}`),
     store: {
         head: (owner) => sandboxRow('SELECT revision, updated_at FROM nexus_state WHERE id = ?', ['sandbox.' + owner]),
         get: (owner) => sandboxRow('SELECT revision, updated_at, json_data FROM nexus_state WHERE id = ?', ['sandbox.' + owner]),
-        put: async (owner, text, expected, whole) => {
-            const id = 'sandbox.' + owner, body = JSON.stringify(JSON.parse(text)), back = ' RETURNING revision, updated_at';
-            let r;
-            if (whole) r = await sandboxRow(`INSERT INTO nexus_state (id, json_data, revision) VALUES (?, ?, 1) ON CONFLICT(id) DO UPDATE SET ${SB_ROW_NEXT}${back}`, [id, body]);
-            else if (expected === null) r = await sandboxRow(`INSERT INTO nexus_state (id, json_data, revision) VALUES (?, ?, 1) ON CONFLICT(id) DO NOTHING${back}`, [id, body]);
-            else {
-                const cut = expected.indexOf('|');
-                r = await sandboxRow(`UPDATE nexus_state SET json_data = ?, revision = COALESCE(revision,0)+1, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND COALESCE(revision,0) = ? AND COALESCE(updated_at,'') = ?${back}`, [body, id, Number(expected.slice(0, cut)), expected.slice(cut + 1)]);
-            }
-            return r ? { ok: true, version: r.version } : { ok: false, conflict: true };
+        put: async (owner, text, expected, whole) => { // t225: a restore keeps the copy it replaces as the row kept.sandbox.<owner>.<time>.<id>
+            const r = await replaceRow(await sandboxClient(), { table: 'nexus_state', id: 'sandbox.' + owner, text: JSON.stringify(JSON.parse(text)), expected, whole });
+            if (r.kept) console.warn(`[Turso] Sandbox ${owner}: a restore replaced other data; the replaced copy is kept as ${r.kept.id}`);
+            return r;
         },
     },
     files: {

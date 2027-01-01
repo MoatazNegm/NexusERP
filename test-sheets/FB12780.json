@@ -1,0 +1,44 @@
+[
+  {
+    "step_number": "1",
+    "description": "[FB12780 restore sent again] Server A restores a sandbox; the store saves it but the answer is lost. Server B loads it and saves a customer (201). Server A sends the restore again. Then a restore with a lost answer and nothing saved in between. Private servers, one made-up cloud store, made-up data only; never the live database. Runner: scripts/fb12780/run.sh, same step numbers.",
+    "success_symptom": "The restore wins. The store holds two rows more, under ids that start with kept.sandbox.: the data before the restore, and the copy with the confirmed customer, content, revision and time as they were. The second time only one: sending the same content again adds none.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "2",
+    "description": "[FB12781 normal saves] Save 100 customers on one server, then 10 on two servers in turn. Private servers, one made-up cloud store, made-up data only; never the live database. Runner: scripts/fb12780/run.sh, same step numbers.",
+    "success_symptom": "All are stored; not one copy is added.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "3",
+    "description": "[FB12782 restore over existing data] Restore on a server that has loaded all of it, then the same backup again on both servers. Then three times: a customer save of another server reaches the store just before the restore. Private servers, one made-up cloud store, made-up data only; never the live database. Runner: scripts/fb12780/run.sh, same step numbers.",
+    "success_symptom": "The first restore keeps one copy with all 110 customers, the same backup again adds none. In each round both answers are good, the restore wins, exactly one copy is added, with the other server's customer; every kept id is its own; still one sandbox row.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "4",
+    "description": "[FB12783 failed write] As FB12782, but the store refuses the sandbox row; then it refuses only the kept row; then it works again. Private servers, one made-up cloud store, made-up data only; never the live database. Runner: scripts/fb12780/run.sh, same step numbers.",
+    "success_symptom": "While it fails the sandbox row is unchanged and nothing is half kept; when the old row cannot be kept it is not replaced. After that the restore is sent and the old row is kept.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "5",
+    "description": "[FB12784 a new server, live data] With kept rows in the store start a new server and open the sandbox. Private servers, one made-up cloud store, made-up data only; never the live database. Runner: scripts/fb12780/run.sh, same step numbers.",
+    "success_symptom": "It shows the current data; no kept row became a sandbox of its own; the live row is unchanged; no kept row is gone or added.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "6",
+    "description": "[FB12785 a sandbox with a cloud switch of its own] The live cloud switch is off, the sandbox has its own; a server that never saw the stored copy saves, then saves 20 times more, then restores. Private servers, one made-up cloud store, made-up data only; never the live database. Runner: scripts/fb12780/run.sh, same step numbers.",
+    "success_symptom": "The first push keeps the unseen copy; the 20 others keep none; the restore keeps the copy with the 21 customers.",
+    "points": "1",
+    "record": "status"
+  }
+]

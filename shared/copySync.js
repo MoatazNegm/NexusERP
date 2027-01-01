@@ -167,6 +167,7 @@ export const createCopySync = ({ store, files, log = () => {} }) => {
                 const same = unknown && content(before.text) === content(got.text);
                 const newer = unknown && !same && !!parseRecord(before.text) && before.at > got.at + 1000;
                 if (same || newer) note.v = got.version;
+                if (newer) note.whole = true; // t225: the row it replaces is another copy; a whole save keeps it in the store
                 if (note.dirty) {
                     // A save came while loading: judged first.
                     keep(key, note);
