@@ -22,7 +22,7 @@ for (const way of ['line delete', 'remove part', 'type to TRADING', 'rollback'])
 for (const kind of ['no id', 'shared id']) for (const end of ['cancel', 'revert']) {
   const ways = kind === 'no id' ? ['line delete', 'line edit', 'save without the line', 'save without the part', 'type to TRADING', 'rollback'] : ['line delete', 'remove part', 'type to TRADING'];
   for (const way of ways) {
-    add(`E: older part with ${kind}, 4 arrived, ${end}, ${way}`, { kind, way, end, got: 4, ...(kind === 'no id' ? { owed: 4, wallet: 0, ...(way === 'rollback' ? { stock: 4 } : {}) } : { refused: true }) }); // t197: a part without an id leaves its delivered units on the stock order, like one with an id
+    add(`E: older part with ${kind}, 4 arrived, ${end}, ${way}`, { kind, way, end, got: 4, ...(kind === 'no id' ? { owed: 4, wallet: 0, stock: 4 } : { refused: true }) }); // t197: a part without an id leaves its delivered units on the stock order, like one with an id
     add(`E: older part with ${kind}, nothing arrived, ${end}, ${way}`, { kind, way, end, owed: 0, wallet: 0 });
   }
   add(`E: older part with ${kind}, 4 arrived, ${end}, saved unchanged`, { kind, way: 'save unchanged', end, got: 4, owed: 4, wallet: 0 });

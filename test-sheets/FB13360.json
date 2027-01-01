@@ -1,0 +1,44 @@
+[
+  {
+    "step_number": "1",
+    "description": "[FB13360 section A] On a MANUFACTURING line the 4 units arrived; the stock order is open, cancelled or reverted. The part leaves by line delete, remove part, line edit, order save without the line or without the part, or a type change. Every case has its own supplier, a stock order with a purchase of 10 pieces at 114 with tax and a customer order that took 4 of them (456). The taken part is older data: it names no stock row, with and without an id. Private test copy only, made-up data.",
+    "success_symptom": "Accepted. 4 units are in stock, none reserved (before: 0). What is owed does not change.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "2",
+    "description": "[FB13361 section B] The same on a TRADING line, where the units are counted at the Product Hub. Every case has its own supplier, a stock order with a purchase of 10 pieces at 114 with tax and a customer order that took 4 of them (456). The taken part is older data: it names no stock row, with and without an id. Private test copy only, made-up data.",
+    "success_symptom": "The same: 4 in stock, the debt unchanged.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "3",
+    "description": "[FB13362 section C] Nothing arrived and the stock order is cancelled. The part leaves in the same ways; then the stock order is reopened. Every case has its own supplier, a stock order with a purchase of 10 pieces at 114 with tax and a customer order that took 4 of them (456). The taken part is older data: it names no stock row, with and without an id. Private test copy only, made-up data.",
+    "success_symptom": "The stock order's part and line plan 10 and 0 are away (before: 6 and 4). Nothing is owed, nothing is in stock. After the reopening the line plans 10.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "4",
+    "description": "[FB13363 section D] Two parts of one number on two lines leave one after the other in both orders, in one save, at the same moment, or one of them twice at once; also with 1 unit of the first already used (MANUFACTURING). Every case has its own supplier, a stock order with a purchase of 10 pieces at 114 with tax and a customer order that took 4 of them (456). The taken part is older data: it names no stock row, with and without an id. Private test copy only, made-up data.",
+    "success_symptom": "8 in stock each time, 7 when 1 was used. The debt is unchanged.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "5",
+    "description": "[FB13364 section E] The part leaves, then the order is cancelled, rolled back or saved unchanged; also the cancel and the rollback alone. Every case has its own supplier, a stock order with a purchase of 10 pieces at 114 with tax and a customer order that took 4 of them (456). The taken part is older data: it names no stock row, with and without an id. Private test copy only, made-up data.",
+    "success_symptom": "4 in stock, never 8 and never 0. The debt is unchanged.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "6",
+    "description": "[FB13365 section F] 3 units of the stock order's own and the 4 taken ones arrived (798 owed); the stock order is cancelled. The customer order is cancelled or rolled back, or the part leaves. Every case has its own supplier, a stock order with a purchase of 10 pieces at 114 with tax and a customer order that took 4 of them (456). The taken part is older data: it names no stock row, with and without an id. Private test copy only, made-up data.",
+    "success_symptom": "798 stays owed, not 1,254 and not less.",
+    "points": "1",
+    "record": "status"
+  }
+]

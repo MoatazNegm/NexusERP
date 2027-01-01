@@ -177,7 +177,8 @@ import { owedRouteRefusal, keepsOwedParts } from './shared/owedRouteKeep.js';
 import { noPoRevertRefusal } from './shared/noPoRevertKeep.js';
 import { deliveredUnits, settleReceipt, isLaterPart } from './shared/deliveredUnits.js';
 import { movedOn as entryMovedOn, planLeaving as planEntryLeaving } from './shared/entryLeaving.js'; // t186
-import { GIVEN_IDS_F, givePartIds, leavingParts, withPartIds } from './shared/partIds.js'; // t197
+import { GIVEN_IDS_F, givePartIds, leavingParts, storedPartOf, withPartIds } from './shared/partIds.js'; // t197
+import { returnToClosed, shelveLeft } from './shared/leftParts.js'; // t227
 import { supplierOwed } from './shared/owedRouteBase.js';
 import { noNumberPlan, markKeptPart, keptDeliveredPart, supplierPurseKey } from './shared/cancelKeep.js'; // t149
 import { isUnprotectedOwed, unprotectedOwedPartsOf, statusLabel } from './shared/unprotectedOwed.js'; // t196
@@ -9115,8 +9116,270 @@ function settleCapMovedStockMoney(db) {
 // t197: a part without an id is matched with the sent parts; one that left gets an id for the move (leavingParts)
 const settleLeavingEntries = (oldOrder, newOrder, db) => {
     if (!db || !isPartObject(oldOrder) || !isPartObject(newOrder) || !Array.isArray(oldOrder.items)) return;
-    leavingParts(oldOrder, newOrder, db.orders).forEach(c => entryLeavesOrder(db, newOrder, c, 'System'));
+    // t227: reconcileInventory can run twice for one write: what has left before is not settled again below
+    const gone = new Set((Array.isArray(newOrder[ALLOC_LEFT_F]) ? newOrder[ALLOC_LEFT_F] : []).map(r => String(r?.entryId)));
+    const left = leavingParts(oldOrder, newOrder, db.orders), first = left.filter(c => !gone.has(String(c.id)));
+    left.forEach(c => entryLeavesOrder(db, newOrder, c, 'System'));
+    first.forEach(c => unitsBackToCancelled(db, oldOrder, newOrder, c));
+    shelveLeft(oldOrder, newOrder, first.map(c => storedPartOf(oldOrder, c)).filter(Boolean), db, transferReceivedItemsToFreeStock, 'part removed', 'System');
 };
+// t227: a part that leaves its order gives its units back to the size of its stock part also when that stock order is cancelled, as a rollback does
+function unitsBackToCancelled(db, oldOrder, newOrder, e) {
+    const so = (db.orders || []).find(o => o && o.id === e.allocatedFromStockOrderId);
+    if (!so || so.status !== OrderStatus.REJECTED || allocHeldEntryIds(newOrder).has(String(e.id))) return;
+    const hit = stockPartOfEntry(so, e);
+    if (!hit || !isPartObject(hit.comp)) return;
+    const { item, comp } = hit, follows = stockLineFollows(item, comp);
+    const now = returnToClosed(comp, follows ? item : null, e.quantity, stockBackOnRemove(oldOrder, e, so, item, comp, db, newOrder));
+    Object.assign(comp, now.part);
+    if (now.line) Object.assign(item, now.line);
+    if (comp.status === 'DEPLETED' && comp.quantity > 0 && !drainRestore(comp, true, so)) comp.status = comp.source === 'STOCK' ? 'AVAILABLE' : 'PENDING_OFFER';
+}
+// t115-g4 (stored stock): parts received before the store mark (viaWarehouse) existed hold their units on their stock row already.
+const numOr0 = (v) => { try { return Number(v) || 0; } catch { return 0; } };
+const isUnmarkedBought = (c) => !c.viaWarehouse && c.source !== 'STOCK' && !c.forStock && !['ORDERED_FOR_STOCK', 'STOCKED'].includes(c.status);
+// Units an unmarked part still holds on the stock row it names (0 if that row is gone).
+const heldOnRow = (c, db) => {
+    if (!c.inventoryItemId || !Array.isArray(db.inventory) || !db.inventory.some(r => r && r.id === c.inventoryItemId)) return 0;
+    return Math.max(0, numOr0(c.receivedQty) || (['RECEIVED', 'RESERVED'].includes(c.status) ? numOr0(c.quantity) : 0));
+};
+// t227: a stock row made by a release, not by a receipt: an older part that names no row has no units on it.
+const RELEASE_ROW_F = 'madeByRelease';
+const isOlderBooked = (c, db) => isUnmarkedBought(c) && (heldOnRow(c, db) > 0 || numOr0(c.releasedToStockQty) > 0);
+
+// --- RELEASES RECEIVED ITEMS FROM CUSTOMER RESERVATION TO GENERAL WAREHOUSE COMPONENT STOCK ---
+// t187: the last argument names one part by its id, or is the part object itself when only that object is meant (ids can repeat).
+const transferReceivedItemsToFreeStock = (order, db, reason, user, specificCompId = null) => {
+    if (!db.inventory) db.inventory = [];
+    const isSpecific = (c) => isAsked(c, specificCompId);
+    // the stock row a part's units go to: the row it names, else one of its number or description
+    const stockRowOf = (comp) => db.inventory.find(i => i.id === comp.inventoryItemId)
+        || db.inventory.find(i => (i.sku && comp.componentNumber && i.sku.toLowerCase() === comp.componentNumber.toLowerCase()) || (i.description && comp.description && i.description.toLowerCase() === comp.description.toLowerCase()));
+
+    // t148: units an earlier release moved into stock, read for every line BEFORE this release writes notes of its own. Two lines of the order
+    // can share a number or description, and a note does not say which line it is of: what such a line itself let go is taken off.
+    const namesOf = (l) => [l.orderNumber, l.description, ...(l.components || []).filter(c => isPartObject(c)).flatMap(c => [c.componentNumber, c.supplierPartNumber, c.description])]
+        .filter(v => typeof v === 'string' || typeof v === 'number').map(v => String(v).trim().toLowerCase()).filter(Boolean);
+    const cameOf = (l) => numOr0(l.hubReceivedQty) > 0 ? 0 : Math.min(Math.max(0, numOr0(getItemEffectiveQty(l))), (l.components || []).filter(c => isPartObject(c))
+        .reduce((a, c) => a + Math.max(0, numOr0(c.receivedQty)) + Math.max(0, numOr0(c.releasedToStockQty)), 0));
+    const lines = (order.items || []).filter(l => l && l.productionType === 'TRADING'), movedOf = new Map();
+    lines.forEach(l => {
+        const names = namesOf(l), others = lines.filter(o => o !== l && namesOf(o).some(n => names.includes(n)));
+        movedOf.set(l, Math.max(0, movedBefore(db.inventory, names, [order.internalOrderNumber, order.customerReferenceNumber]) - others.reduce((a, o) => a + cameOf(o), 0)));
+    });
+
+    (order.items || []).forEach(item => {
+        // 1. Customer Trading Items received to Product Hub (move from Product Stock to Component Stock)
+        const isTrading = item.productionType === 'TRADING';
+        // v1.0001338 (ERP-1338-OLDER (a), stored stock): only hub units that sit on NO stock row go to free stock here. Units of a part
+        // received through the warehouse (viaWarehouse: its received units, and the units an earlier revert-po / PO cancel already
+        // released to free stock) and units of an own-stock part (source STOCK, its quantity) never left their stock row; the units
+        // the customer received (deliveredQty) beyond what the delivery took off those parts' rows (consumedQty) left the hub. Before,
+        // only the received units of warehouse parts (and with specificCompId only that part's) were taken off, so the cancel or
+        // rollback of an own-stock trading line at the hub made a second stock row 'line <x>' with the units still on their own row
+        // (made-up ORD-X1: total stock 142 -> 144), a delivered unit counted too, and a revert-po then the cancel did the same.
+        // Shipped but not delivered units still return to free stock as before (model question, unchanged).
+        const hubParts = (item.components || []).filter(c => isPartObject(c));
+        // t115-g4: an older booked part (no mark) counts exactly like a marked one.
+        const older = new Set(hubParts.filter(c => isOlderBooked(c, db)
+            && (heldOnRow(c, db) > 0 || units(c.releasedToStockQty) > units(c.releasedOffHubQty)))); // t189: not one whose released units all left the hub count
+        const onStockRow = hubParts.reduce((a, c) => a + (c.viaWarehouse ? Math.max(0, Number(c.receivedQty) || 0) + Math.max(0, Number(c.releasedToStockQty) || 0)
+            : older.has(c) ? (heldOnRow(c, db) || Math.max(0, numOr0(c.receivedQty))) + Math.max(0, numOr0(c.releasedToStockQty))
+            : (c.source === 'STOCK' ? Math.max(0, Number(c.quantity) || 0) : 0)), 0);
+        const takenFromRows = hubParts.reduce((a, c) => a + ((c.viaWarehouse || c.source === 'STOCK') ? Math.max(0, Number(c.consumedQty) || 0)
+            : older.has(c) ? Math.max(0, numOr0(c.consumedQty)) : 0), 0);
+        const deliveredOffHub = Math.max(0, (Number(item.deliveredQty) || 0) - takenFromRows);
+        // t148 (stored stock): on a trading line of a customer order the units that are only at the hub are booked once: on the line's row
+        // (plan.shared) and, for what that does not cover, on the part's own row (add); the units of parts not released stay at the hub.
+        // Before, the whole hub count went onto the line's row and the part's receipt was booked again on a row of its own.
+        // complete units of a bundle line from the receipts on record, released ones too (a status alone counts only as RECEIVED / RESERVED)
+        const completeCame = isTrading ? tradingHubQtyWhenReady({
+            ...item, approvedForDispatchQty: 0, dispatchedQty: 0, deliveredQty: 0,
+            components: hubParts.map(c => {
+                const came = Math.max(0, numOr0(c.receivedQty)) + Math.max(0, numOr0(c.releasedToStockQty));
+                return { ...c, receivedQty: came, status: came || ['RECEIVED', 'RESERVED'].includes(c.status) || canonStatus(c.status) === 'ORDERED_FOR_STOCK' || c.status === 'STOCKED' ? c.status : '' };
+            })
+        }) : 0;
+        const plan = (isTrading && !isStockOrder(order)) ? releaseHub(
+            {
+                quantity: getItemEffectiveQty(item), bayQty: item.hubReceivedQty, deliveredQty: item.deliveredQty,
+                moved: movedOf.get(item) || 0,
+                leftBayQty: Math.max(numOr0(item.dispatchedQty), numOr0(item.deliveredQty)), settled: Boolean(item.hubReceiptsSettled),
+                complete: bundleNeeds(item) ? completeCame : null,
+                // a bundle line keeps at the hub only the complete units of the parts that stay (0 when a needed part left)
+                completeLeft: (held) => tradingHubQtyWhenReady({
+                    ...item, approvedForDispatchQty: 0, dispatchedQty: 0, deliveredQty: 0,
+                    components: hubParts.map((c, i) => isSpecific(c) ? { ...c, receivedQty: 0, status: '' }
+                        : c.viaWarehouse || older.has(c) || c.source === 'STOCK' ? c
+                        : { ...c, receivedQty: held[i], status: held[i] || canonStatus(c.status) === 'ORDERED_FOR_STOCK' || c.status === 'STOCKED' ? c.status : '' })
+                })
+            },
+            hubParts.map(c => ({
+                kind: isFreeStock(c) ? 'none' : c.viaWarehouse || older.has(c) ? 'row' : c.source === 'STOCK' ? 'shelf' // t189: a part bought for stock was never counted at the hub
+                    : (isUsedUp(c) || isHoldReleased(c)
+                        || consumedPoPartsOf({ id: order.id, items: [{ components: [c] }] }, db.orders || []).length) ? 'none' : 'bay',
+                quantity: c.quantity, receivedQty: (older.has(c) && heldOnRow(c, db)) || c.receivedQty, releasedQty: units(c.releasedToStockQty) - (c.viaWarehouse || older.has(c) ? Math.min(units(c.releasedOffHubQty), units(c.releasedToStockQty)) : 0), // t189: released units the hub count no longer holds
+                consumedQty: c.consumedQty, status: c.status, hasRow: Boolean(stockRowOf(c))
+            })),
+            specificCompId ? hubParts.findIndex(c => isSpecific(c)) : null
+        ) : null;
+        const hubBefore = units(item.hubReceivedQty);
+        const hubOnly = new Map(plan ? hubParts.map((c, i) => [c, plan.parts[i]]) : []);
+        const hubQty = plan ? plan.shared : Math.max(0, (Number(item.hubReceivedQty) || 0) - onStockRow - deliveredOffHub);
+        if (isTrading && hubQty > 0 && (!specificCompId || (item.components || []).some(c => c != null && isSpecific(c)))) {
+            const sku = item.orderNumber || (item.components && item.components[0]?.componentNumber) || (item.components && item.components[0]?.supplierPartNumber) || `SKU-${Date.now()}`;
+            const desc = item.description || (item.components && item.components[0]?.description) || 'Trading Item';
+            const unit = item.unit || (item.components && item.components[0]?.unit) || 'pcs';
+            const cost = (item.components && item.components[0]?.unitCost) || item.realCost || item.pricePerUnit || 0;
+            const owners = item.components && item.components.filter(c => !older.has(c) && (!plan || !specificCompId || isSpecific(c))); // t115-g4: their units are on a row already; t148: one part's release books only its own units
+
+            let invItem = db.inventory.find(i => (i.sku && sku && i.sku.toLowerCase() === sku.toLowerCase()) || (i.description && desc && i.description.toLowerCase() === desc.toLowerCase()));
+            if (invItem) {
+                receiveFromLine(invItem, db.suppliers, owners, hubQty);
+                invItem.lastCost = cost || invItem.lastCost || 0;
+                invItem.lastUpdated = new Date().toISOString();
+                delete invItem.orderRef;
+                delete invItem.poNumber;
+            } else {
+                invItem = {
+                    id: `inv_${Date.now()}_${Math.random().toString(36).substr(2, 5)}`,
+                    sku: sku,
+                    description: desc,
+                    quantityInStock: 0,
+                    quantityReserved: 0,
+                    category: 'Mechanical',
+                    unit: unit,
+                    lastCost: cost,
+                    minStockLevel: 0,
+                    lastUpdated: new Date().toISOString(),
+                    [RELEASE_ROW_F]: true
+                };
+                db.inventory.push(invItem);
+                receiveFromLine(invItem, db.suppliers, owners, hubQty);
+            }
+
+            if (!invItem.logs) invItem.logs = [];
+            invItem.logs.push({
+                timestamp: new Date().toISOString(),
+                message: `Transferred ${hubQty} ${unit} from Product Hub (Customer Order ${order.internalOrderNumber || order.customerReferenceNumber || 'N/A'}) to General Component Stock due to ${reason}.`,
+                status: 'RELEASED_TO_STOCK',
+                user: user || 'System'
+            });
+
+            console.log(`[Inventory Transfer] Transferred Trading Product to Component Stock: ${desc} (${hubQty} ${unit}). New Stock: ${invItem.quantityInStock}`);
+            if (!plan) item.hubReceivedQty = 0;
+        }
+        if (plan) {
+            const change = Math.abs(plan.hubQty - (Number(item.hubReceivedQty) || 0));
+            if (change > 0.0005 || (change && !plan.hubQty)) {
+                item.hubReceivedQty = plan.hubQty;
+                // no more stays cleared for dispatch than what is left at the hub (as revert-po does for a part received through the warehouse)
+                if (specificCompId && numOr0(item.approvedForDispatchQty) > plan.hubQty) item.approvedForDispatchQty = plan.hubQty;
+            }
+            if (plan.settled) item.hubReceiptsSettled = 1; // the receipts still on the parts are at the hub, whatever the hub count says
+        }
+
+        // 2. Manufacturing / Standard Components
+        (item.components || []).forEach(comp => {
+            if (comp == null) return; // ERP-NULL-PART (O1-money): a null part holds no received stock
+            if (specificCompId && !isSpecific(comp)) return;
+            if (isHoldReleased(comp)) return; // t116-g2: its units are already free stock, nothing to hand back
+            // v1.0001334 round 5 (C-NEW-4, ERP-CNEW4-REJECT-CONSUMED, money / stock): a consumed PO part (bought on a supplier PO, used up by
+            // production, still owed: consumedPoPartsOf) has no unit in stock and none reserved (reconcileInventory reserves nothing for a
+            // CONSUMED part; units production released went to free stock at the release). Nothing of it is released here: before, an order
+            // cancel (or the reopen after it) took its received quantity off the stock row's reservation a second time (another order's
+            // reserved units on the same row fell) and moved it to releasedToStockQty. Its receipt figures stay as they are.
+            if (consumedPoPartsOf({ id: order.id, items: [{ components: [comp] }] }, db.orders || []).length) return;
+
+            let receivedQty = Number(comp.receivedQty) || (['RECEIVED', 'STOCKED', 'RESERVED'].includes(comp.status) ? Number(comp.quantity) || 0 : 0);
+            // t148: a hub-only part gives what the plan says; an unmarked part released before and received no more has nothing left to give
+            const fromHub = hubOnly.get(comp);
+            if (fromHub) receivedQty = fromHub.gone;
+            else if (plan && older.has(comp) && !heldOnRow(comp, db) && !numOr0(comp.receivedQty)) receivedQty = 0;
+            // v1.0001338 (ERP-1338-OLDER (b), stored stock): an own-stock part (source STOCK, linked to its stock row) reserves its
+            // quantity less the used units whatever its status (reconcileInventory), so it is let go here in any status: before, an
+            // own-stock part of a trading line moved to the hub ('Manufactured') kept its link, so the order cancel / rollback left its
+            // units reserved for a cancelled order (made-up ORD-X1: stock gear 6 / 3 instead of 6 / 1; 5 / 2 instead of 5 / 1 after a
+            // delivery), also after the reopen. Released once, by reconcileInventory after the action (ERP-1337-C4).
+            if (!receivedQty && !specificCompId && comp.source === 'STOCK' && comp.inventoryItemId) receivedQty = Math.max(0, (Number(comp.quantity) || 0) - (Number(comp.consumedQty) || 0));
+            // v1.0001217 (CX06): a received outsourced service (procurement part of an Outsourcing line) never entered the warehouse
+            // (receive-component books no inventory for it), so it is not released to stock either: no inventory row, no stock
+            // movement; its received quantity stays on the component (the supplier ledger keeps the delivered value).
+            if (receivedQty > 0 && !isStockOrder(order) && item.productionType === 'OUTSOURCING' && comp.source !== 'STOCK') {
+                if (!order.logs) order.logs = [];
+                order.logs.push(createAuditLog(`Service receipt kept: ${receivedQty} ${comp.unit || 'period'} of ${comp.description} (PO: ${comp.poNumber || 'N/A'}) is a delivered service, not stock; nothing is moved to the warehouse (${reason}).`, order.status, user || 'System'));
+                return;
+            }
+            // t148: all units of this hub-only part are on the line's row already (or left with the customer): no row of its own
+            if (receivedQty > 0 && fromHub && !(fromHub.add > 0)) {
+                comp.releasedToStockQty = (Number(comp.releasedToStockQty) || 0) + receivedQty;
+                comp.receivedQty = 0;
+                delete comp.inventoryItemId;
+                return;
+            }
+            if (receivedQty > 0) {
+                // t227: an older part whose arrived units were never booked on a row: the units production used are not in the house any more
+                const onNoRow = !comp.inventoryItemId && !comp.viaWarehouse && comp.source !== 'STOCK' && numOr0(comp.receivedQty) > 0 && !(numOr0(comp.stockBooked) > 0) && !isStockOrder(order);
+                const rowQty = fromHub ? fromHub.add : (onNoRow ? Math.max(0, Number((receivedQty - Math.max(0, numOr0(comp.consumedQty))).toFixed(3))) : receivedQty);
+                let invItem = stockRowOf(comp);
+
+                if (invItem) {
+                    // v1.0001337 (ERP-1337-C4, stored stock): the customer reservation is NOT taken off here. reconcileInventory (run
+                    // by every dispatch action after the switch, with the order as it was before the action) releases exactly what the
+                    // part held reserved, once: this part loses its stock link below, so it reserves nothing afterwards. Before, this
+                    // line released it too (and reject-order a third time when the part named the row by description), so a rollback,
+                    // a cancel or a PO revert freed units another order still held reserved on the same row (made-up ORD-A9 rollback:
+                    // inA 3 / 3 -> 3 / 0, ORD-A1's 2 received brackets became free stock). It also released units that were never
+                    // reserved (a part found only by description, a part bought for stock, units production already used).
+                    invItem.lastCost = comp.unitCost || invItem.lastCost || 0;
+                    invItem.lastUpdated = new Date().toISOString();
+                    // Unlink from customer order
+                    delete invItem.orderRef;
+                    delete invItem.poNumber;
+                    // t148: these units are on no row yet; t227: nor are those of a second older part of this number, when a release made the row
+                    if (fromHub || (onNoRow && invItem[RELEASE_ROW_F])) giveBack(invItem, comp, rowQty, receivedSupplier(db.suppliers, comp));
+                } else {
+                    invItem = {
+                        id: `inv_${Date.now()}_${Math.random().toString(36).substr(2, 5)}`,
+                        sku: comp.componentNumber || comp.supplierPartNumber || `SKU-${Date.now()}`,
+                        description: comp.description,
+                        quantityInStock: 0,
+                        quantityReserved: 0,
+                        category: 'Mechanical',
+                        unit: comp.unit || 'pcs',
+                        lastCost: comp.unitCost || 0,
+                        minStockLevel: 0,
+                        lastUpdated: new Date().toISOString(),
+                        [RELEASE_ROW_F]: true
+                    };
+                    db.inventory.push(invItem);
+                    giveBack(invItem, comp, rowQty, receivedSupplier(db.suppliers, comp));
+                }
+
+                if (!invItem.logs) invItem.logs = [];
+                invItem.logs.push({
+                    timestamp: new Date().toISOString(),
+                    message: `Released from Customer Order ${order.internalOrderNumber || order.customerReferenceNumber || 'N/A'} (PO: ${comp.poNumber || 'N/A'}) to General Component Stock (${rowQty} ${comp.unit || invItem.unit || 'pcs'}) due to ${reason}.`,
+                    status: 'RELEASED_TO_STOCK',
+                    user: user || 'System'
+                });
+
+                console.log(`[Inventory Release] Released Component to Free Stock: ${comp.description} (${receivedQty} ${comp.unit}). Stock: ${invItem.quantityInStock}, Rsrv: ${invItem.quantityReserved}`);
+                // The supplier delivered these goods: the supplier ledger keeps counting them as delivered.
+                comp.releasedToStockQty = (Number(comp.releasedToStockQty) || 0) + receivedQty;
+                comp.receivedQty = 0;
+                delete comp.inventoryItemId;
+            }
+        });
+        // t189: how many of a part's released units the hub count no longer holds (never read by payables, ledger or delivered units)
+        // t189, t148: how many of a part's released units the hub count no longer holds (never read by payables, ledger or delivered units)
+        if (plan) hubParts.forEach((c, i) => {
+            const all = units(c.releasedToStockQty), off = (hubBefore > 0 && !plan.hubQty) ? all : Math.min(all, units(c.releasedOffHubQty) + (plan.parts[i]?.gone || 0));
+            if (off > 0) c.releasedOffHubQty = off;
+        });
+    });
+};
+
 // The row of this payment that a returned amount is added to (undefined: a new row is added). Money of two POs stays on two rows.
 const findSameRow = (sp, row) => (sp.allocations || []).find(x => x.componentId === row.componentId && x.orderId === row.orderId && String(x.poNumber ?? '') === String(row.poNumber ?? ''));
 function reattachKeptSupplierAllocations(db, order, released, opts = {}) {
@@ -9305,6 +9568,7 @@ const addToCollection = (col) => (req, res) => {
         const units = Number(newItem.quantityInStock !== undefined ? newItem.quantityInStock : newItem.quantity) || 0;
         const supplierId = newItem.supplierId;
         delete newItem.supplierId; delete newItem.supplierName; delete newItem.supplierLots;
+        delete newItem[RELEASE_ROW_F]; // t227: server-owned
         if (units > 0) {
             const refusal = supplierRefusal(db.suppliers, supplierId);
             if (refusal) return res.status(400).json(refusal);
@@ -9782,6 +10046,7 @@ const updateInCollection = (col) => (req, res) => {
     if (col === 'ledger') updated = ledgerAuditOnUpdate(oldItem, updated, req.body, user);
     // v1.0001218: the delivered supplier POs a reopened cancelled order kept are server-owned (only reject-order / rollback-to-logged write them).
     if (col === 'orders') { if (oldItem.keptSupplierPos !== undefined) updated.keptSupplierPos = oldItem.keptSupplierPos; else delete updated.keptSupplierPos; }
+    if (col === 'inventory') { if (oldItem[RELEASE_ROW_F] !== undefined) updated[RELEASE_ROW_F] = oldItem[RELEASE_ROW_F]; else delete updated[RELEASE_ROW_F]; } // t227: server-owned
     // v1.0001223 (validator 17 G3d): the share-model marker is server-owned as well (only rollback-to-logged / cancel-payment write it).
     if (col === 'orders') { if (oldItem.movedLeftoverShared !== undefined) updated.movedLeftoverShared = oldItem.movedLeftoverShared; else delete updated.movedLeftoverShared; }
     // v1.0001225 (validator 19 G3f): the marked payments' surplus of the latest reopen is server-owned too
@@ -14901,244 +15166,6 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 console.log(`[Inventory] Released Stock: ${invItem.description}. New Rsrv: ${invItem.quantityReserved}`);
             }
         }
-    };
-
-    // t115-g4 (stored stock): parts received before the store mark (viaWarehouse) existed hold their units on their stock row already.
-    const numOr0 = (v) => { try { return Number(v) || 0; } catch { return 0; } };
-    const isUnmarkedBought = (c) => !c.viaWarehouse && c.source !== 'STOCK' && !c.forStock && !['ORDERED_FOR_STOCK', 'STOCKED'].includes(c.status);
-    // Units an unmarked part still holds on the stock row it names (0 if that row is gone).
-    const heldOnRow = (c, db) => {
-        if (!c.inventoryItemId || !Array.isArray(db.inventory) || !db.inventory.some(r => r && r.id === c.inventoryItemId)) return 0;
-        return Math.max(0, numOr0(c.receivedQty) || (['RECEIVED', 'RESERVED'].includes(c.status) ? numOr0(c.quantity) : 0));
-    };
-    const isOlderBooked = (c, db) => isUnmarkedBought(c) && (heldOnRow(c, db) > 0 || numOr0(c.releasedToStockQty) > 0);
-
-    // --- RELEASES RECEIVED ITEMS FROM CUSTOMER RESERVATION TO GENERAL WAREHOUSE COMPONENT STOCK ---
-    // t187: the last argument names one part by its id, or is the part object itself when only that object is meant (ids can repeat).
-    const transferReceivedItemsToFreeStock = (order, db, reason, user, specificCompId = null) => {
-        if (!db.inventory) db.inventory = [];
-        const isSpecific = (c) => isAsked(c, specificCompId);
-        // the stock row a part's units go to: the row it names, else one of its number or description
-        const stockRowOf = (comp) => db.inventory.find(i => i.id === comp.inventoryItemId)
-            || db.inventory.find(i => (i.sku && comp.componentNumber && i.sku.toLowerCase() === comp.componentNumber.toLowerCase()) || (i.description && comp.description && i.description.toLowerCase() === comp.description.toLowerCase()));
-
-        // t148: units an earlier release moved into stock, read for every line BEFORE this release writes notes of its own. Two lines of the order
-        // can share a number or description, and a note does not say which line it is of: what such a line itself let go is taken off.
-        const namesOf = (l) => [l.orderNumber, l.description, ...(l.components || []).filter(c => isPartObject(c)).flatMap(c => [c.componentNumber, c.supplierPartNumber, c.description])]
-            .filter(v => typeof v === 'string' || typeof v === 'number').map(v => String(v).trim().toLowerCase()).filter(Boolean);
-        const cameOf = (l) => numOr0(l.hubReceivedQty) > 0 ? 0 : Math.min(Math.max(0, numOr0(getItemEffectiveQty(l))), (l.components || []).filter(c => isPartObject(c))
-            .reduce((a, c) => a + Math.max(0, numOr0(c.receivedQty)) + Math.max(0, numOr0(c.releasedToStockQty)), 0));
-        const lines = (order.items || []).filter(l => l && l.productionType === 'TRADING'), movedOf = new Map();
-        lines.forEach(l => {
-            const names = namesOf(l), others = lines.filter(o => o !== l && namesOf(o).some(n => names.includes(n)));
-            movedOf.set(l, Math.max(0, movedBefore(db.inventory, names, [order.internalOrderNumber, order.customerReferenceNumber]) - others.reduce((a, o) => a + cameOf(o), 0)));
-        });
-
-        (order.items || []).forEach(item => {
-            // 1. Customer Trading Items received to Product Hub (move from Product Stock to Component Stock)
-            const isTrading = item.productionType === 'TRADING';
-            // v1.0001338 (ERP-1338-OLDER (a), stored stock): only hub units that sit on NO stock row go to free stock here. Units of a part
-            // received through the warehouse (viaWarehouse: its received units, and the units an earlier revert-po / PO cancel already
-            // released to free stock) and units of an own-stock part (source STOCK, its quantity) never left their stock row; the units
-            // the customer received (deliveredQty) beyond what the delivery took off those parts' rows (consumedQty) left the hub. Before,
-            // only the received units of warehouse parts (and with specificCompId only that part's) were taken off, so the cancel or
-            // rollback of an own-stock trading line at the hub made a second stock row 'line <x>' with the units still on their own row
-            // (made-up ORD-X1: total stock 142 -> 144), a delivered unit counted too, and a revert-po then the cancel did the same.
-            // Shipped but not delivered units still return to free stock as before (model question, unchanged).
-            const hubParts = (item.components || []).filter(c => isPartObject(c));
-            // t115-g4: an older booked part (no mark) counts exactly like a marked one.
-            const older = new Set(hubParts.filter(c => isOlderBooked(c, db)
-                && (heldOnRow(c, db) > 0 || units(c.releasedToStockQty) > units(c.releasedOffHubQty)))); // t189: not one whose released units all left the hub count
-            const onStockRow = hubParts.reduce((a, c) => a + (c.viaWarehouse ? Math.max(0, Number(c.receivedQty) || 0) + Math.max(0, Number(c.releasedToStockQty) || 0)
-                : older.has(c) ? (heldOnRow(c, db) || Math.max(0, numOr0(c.receivedQty))) + Math.max(0, numOr0(c.releasedToStockQty))
-                : (c.source === 'STOCK' ? Math.max(0, Number(c.quantity) || 0) : 0)), 0);
-            const takenFromRows = hubParts.reduce((a, c) => a + ((c.viaWarehouse || c.source === 'STOCK') ? Math.max(0, Number(c.consumedQty) || 0)
-                : older.has(c) ? Math.max(0, numOr0(c.consumedQty)) : 0), 0);
-            const deliveredOffHub = Math.max(0, (Number(item.deliveredQty) || 0) - takenFromRows);
-            // t148 (stored stock): on a trading line of a customer order the units that are only at the hub are booked once: on the line's row
-            // (plan.shared) and, for what that does not cover, on the part's own row (add); the units of parts not released stay at the hub.
-            // Before, the whole hub count went onto the line's row and the part's receipt was booked again on a row of its own.
-            // complete units of a bundle line from the receipts on record, released ones too (a status alone counts only as RECEIVED / RESERVED)
-            const completeCame = isTrading ? tradingHubQtyWhenReady({
-                ...item, approvedForDispatchQty: 0, dispatchedQty: 0, deliveredQty: 0,
-                components: hubParts.map(c => {
-                    const came = Math.max(0, numOr0(c.receivedQty)) + Math.max(0, numOr0(c.releasedToStockQty));
-                    return { ...c, receivedQty: came, status: came || ['RECEIVED', 'RESERVED'].includes(c.status) || canonStatus(c.status) === 'ORDERED_FOR_STOCK' || c.status === 'STOCKED' ? c.status : '' };
-                })
-            }) : 0;
-            const plan = (isTrading && !isStockOrder(order)) ? releaseHub(
-                {
-                    quantity: getItemEffectiveQty(item), bayQty: item.hubReceivedQty, deliveredQty: item.deliveredQty,
-                    moved: movedOf.get(item) || 0,
-                    leftBayQty: Math.max(numOr0(item.dispatchedQty), numOr0(item.deliveredQty)), settled: Boolean(item.hubReceiptsSettled),
-                    complete: bundleNeeds(item) ? completeCame : null,
-                    // a bundle line keeps at the hub only the complete units of the parts that stay (0 when a needed part left)
-                    completeLeft: (held) => tradingHubQtyWhenReady({
-                        ...item, approvedForDispatchQty: 0, dispatchedQty: 0, deliveredQty: 0,
-                        components: hubParts.map((c, i) => isSpecific(c) ? { ...c, receivedQty: 0, status: '' }
-                            : c.viaWarehouse || older.has(c) || c.source === 'STOCK' ? c
-                            : { ...c, receivedQty: held[i], status: held[i] || canonStatus(c.status) === 'ORDERED_FOR_STOCK' || c.status === 'STOCKED' ? c.status : '' })
-                    })
-                },
-                hubParts.map(c => ({
-                    kind: isFreeStock(c) ? 'none' : c.viaWarehouse || older.has(c) ? 'row' : c.source === 'STOCK' ? 'shelf' // t189: a part bought for stock was never counted at the hub
-                        : (isUsedUp(c) || isHoldReleased(c)
-                            || consumedPoPartsOf({ id: order.id, items: [{ components: [c] }] }, db.orders || []).length) ? 'none' : 'bay',
-                    quantity: c.quantity, receivedQty: (older.has(c) && heldOnRow(c, db)) || c.receivedQty, releasedQty: units(c.releasedToStockQty) - (c.viaWarehouse || older.has(c) ? Math.min(units(c.releasedOffHubQty), units(c.releasedToStockQty)) : 0), // t189: released units the hub count no longer holds
-                    consumedQty: c.consumedQty, status: c.status, hasRow: Boolean(stockRowOf(c))
-                })),
-                specificCompId ? hubParts.findIndex(c => isSpecific(c)) : null
-            ) : null;
-            const hubBefore = units(item.hubReceivedQty);
-            const hubOnly = new Map(plan ? hubParts.map((c, i) => [c, plan.parts[i]]) : []);
-            const hubQty = plan ? plan.shared : Math.max(0, (Number(item.hubReceivedQty) || 0) - onStockRow - deliveredOffHub);
-            if (isTrading && hubQty > 0 && (!specificCompId || (item.components || []).some(c => c != null && isSpecific(c)))) {
-                const sku = item.orderNumber || (item.components && item.components[0]?.componentNumber) || (item.components && item.components[0]?.supplierPartNumber) || `SKU-${Date.now()}`;
-                const desc = item.description || (item.components && item.components[0]?.description) || 'Trading Item';
-                const unit = item.unit || (item.components && item.components[0]?.unit) || 'pcs';
-                const cost = (item.components && item.components[0]?.unitCost) || item.realCost || item.pricePerUnit || 0;
-                const owners = item.components && item.components.filter(c => !older.has(c) && (!plan || !specificCompId || isSpecific(c))); // t115-g4: their units are on a row already; t148: one part's release books only its own units
-
-                let invItem = db.inventory.find(i => (i.sku && sku && i.sku.toLowerCase() === sku.toLowerCase()) || (i.description && desc && i.description.toLowerCase() === desc.toLowerCase()));
-                if (invItem) {
-                    receiveFromLine(invItem, db.suppliers, owners, hubQty);
-                    invItem.lastCost = cost || invItem.lastCost || 0;
-                    invItem.lastUpdated = new Date().toISOString();
-                    delete invItem.orderRef;
-                    delete invItem.poNumber;
-                } else {
-                    invItem = {
-                        id: `inv_${Date.now()}_${Math.random().toString(36).substr(2, 5)}`,
-                        sku: sku,
-                        description: desc,
-                        quantityInStock: 0,
-                        quantityReserved: 0,
-                        category: 'Mechanical',
-                        unit: unit,
-                        lastCost: cost,
-                        minStockLevel: 0,
-                        lastUpdated: new Date().toISOString()
-                    };
-                    db.inventory.push(invItem);
-                    receiveFromLine(invItem, db.suppliers, owners, hubQty);
-                }
-
-                if (!invItem.logs) invItem.logs = [];
-                invItem.logs.push({
-                    timestamp: new Date().toISOString(),
-                    message: `Transferred ${hubQty} ${unit} from Product Hub (Customer Order ${order.internalOrderNumber || order.customerReferenceNumber || 'N/A'}) to General Component Stock due to ${reason}.`,
-                    status: 'RELEASED_TO_STOCK',
-                    user: user || 'System'
-                });
-
-                console.log(`[Inventory Transfer] Transferred Trading Product to Component Stock: ${desc} (${hubQty} ${unit}). New Stock: ${invItem.quantityInStock}`);
-                if (!plan) item.hubReceivedQty = 0;
-            }
-            if (plan) {
-                const change = Math.abs(plan.hubQty - (Number(item.hubReceivedQty) || 0));
-                if (change > 0.0005 || (change && !plan.hubQty)) {
-                    item.hubReceivedQty = plan.hubQty;
-                    // no more stays cleared for dispatch than what is left at the hub (as revert-po does for a part received through the warehouse)
-                    if (specificCompId && numOr0(item.approvedForDispatchQty) > plan.hubQty) item.approvedForDispatchQty = plan.hubQty;
-                }
-                if (plan.settled) item.hubReceiptsSettled = 1; // the receipts still on the parts are at the hub, whatever the hub count says
-            }
-
-            // 2. Manufacturing / Standard Components
-            (item.components || []).forEach(comp => {
-                if (comp == null) return; // ERP-NULL-PART (O1-money): a null part holds no received stock
-                if (specificCompId && !isSpecific(comp)) return;
-                if (isHoldReleased(comp)) return; // t116-g2: its units are already free stock, nothing to hand back
-                // v1.0001334 round 5 (C-NEW-4, ERP-CNEW4-REJECT-CONSUMED, money / stock): a consumed PO part (bought on a supplier PO, used up by
-                // production, still owed: consumedPoPartsOf) has no unit in stock and none reserved (reconcileInventory reserves nothing for a
-                // CONSUMED part; units production released went to free stock at the release). Nothing of it is released here: before, an order
-                // cancel (or the reopen after it) took its received quantity off the stock row's reservation a second time (another order's
-                // reserved units on the same row fell) and moved it to releasedToStockQty. Its receipt figures stay as they are.
-                if (consumedPoPartsOf({ id: order.id, items: [{ components: [comp] }] }, db.orders || []).length) return;
-
-                let receivedQty = Number(comp.receivedQty) || (['RECEIVED', 'STOCKED', 'RESERVED'].includes(comp.status) ? Number(comp.quantity) || 0 : 0);
-                // t148: a hub-only part gives what the plan says; an unmarked part released before and received no more has nothing left to give
-                const fromHub = hubOnly.get(comp);
-                if (fromHub) receivedQty = fromHub.gone;
-                else if (plan && older.has(comp) && !heldOnRow(comp, db) && !numOr0(comp.receivedQty)) receivedQty = 0;
-                // v1.0001338 (ERP-1338-OLDER (b), stored stock): an own-stock part (source STOCK, linked to its stock row) reserves its
-                // quantity less the used units whatever its status (reconcileInventory), so it is let go here in any status: before, an
-                // own-stock part of a trading line moved to the hub ('Manufactured') kept its link, so the order cancel / rollback left its
-                // units reserved for a cancelled order (made-up ORD-X1: stock gear 6 / 3 instead of 6 / 1; 5 / 2 instead of 5 / 1 after a
-                // delivery), also after the reopen. Released once, by reconcileInventory after the action (ERP-1337-C4).
-                if (!receivedQty && !specificCompId && comp.source === 'STOCK' && comp.inventoryItemId) receivedQty = Math.max(0, (Number(comp.quantity) || 0) - (Number(comp.consumedQty) || 0));
-                // v1.0001217 (CX06): a received outsourced service (procurement part of an Outsourcing line) never entered the warehouse
-                // (receive-component books no inventory for it), so it is not released to stock either: no inventory row, no stock
-                // movement; its received quantity stays on the component (the supplier ledger keeps the delivered value).
-                if (receivedQty > 0 && !isStockOrder(order) && item.productionType === 'OUTSOURCING' && comp.source !== 'STOCK') {
-                    if (!order.logs) order.logs = [];
-                    order.logs.push(createAuditLog(`Service receipt kept: ${receivedQty} ${comp.unit || 'period'} of ${comp.description} (PO: ${comp.poNumber || 'N/A'}) is a delivered service, not stock; nothing is moved to the warehouse (${reason}).`, order.status, user || 'System'));
-                    return;
-                }
-                // t148: all units of this hub-only part are on the line's row already (or left with the customer): no row of its own
-                if (receivedQty > 0 && fromHub && !(fromHub.add > 0)) {
-                    comp.releasedToStockQty = (Number(comp.releasedToStockQty) || 0) + receivedQty;
-                    comp.receivedQty = 0;
-                    delete comp.inventoryItemId;
-                    return;
-                }
-                if (receivedQty > 0) {
-                    const rowQty = fromHub ? fromHub.add : receivedQty;
-                    let invItem = stockRowOf(comp);
-
-                    if (invItem) {
-                        // v1.0001337 (ERP-1337-C4, stored stock): the customer reservation is NOT taken off here. reconcileInventory (run
-                        // by every dispatch action after the switch, with the order as it was before the action) releases exactly what the
-                        // part held reserved, once: this part loses its stock link below, so it reserves nothing afterwards. Before, this
-                        // line released it too (and reject-order a third time when the part named the row by description), so a rollback,
-                        // a cancel or a PO revert freed units another order still held reserved on the same row (made-up ORD-A9 rollback:
-                        // inA 3 / 3 -> 3 / 0, ORD-A1's 2 received brackets became free stock). It also released units that were never
-                        // reserved (a part found only by description, a part bought for stock, units production already used).
-                        invItem.lastCost = comp.unitCost || invItem.lastCost || 0;
-                        invItem.lastUpdated = new Date().toISOString();
-                        // Unlink from customer order
-                        delete invItem.orderRef;
-                        delete invItem.poNumber;
-                        if (fromHub) giveBack(invItem, comp, rowQty, receivedSupplier(db.suppliers, comp)); // t148: these units are on no row yet
-                    } else {
-                        invItem = {
-                            id: `inv_${Date.now()}_${Math.random().toString(36).substr(2, 5)}`,
-                            sku: comp.componentNumber || comp.supplierPartNumber || `SKU-${Date.now()}`,
-                            description: comp.description,
-                            quantityInStock: 0,
-                            quantityReserved: 0,
-                            category: 'Mechanical',
-                            unit: comp.unit || 'pcs',
-                            lastCost: comp.unitCost || 0,
-                            minStockLevel: 0,
-                            lastUpdated: new Date().toISOString()
-                        };
-                        db.inventory.push(invItem);
-                        giveBack(invItem, comp, rowQty, receivedSupplier(db.suppliers, comp));
-                    }
-
-                    if (!invItem.logs) invItem.logs = [];
-                    invItem.logs.push({
-                        timestamp: new Date().toISOString(),
-                        message: `Released from Customer Order ${order.internalOrderNumber || order.customerReferenceNumber || 'N/A'} (PO: ${comp.poNumber || 'N/A'}) to General Component Stock (${rowQty} ${comp.unit || invItem.unit || 'pcs'}) due to ${reason}.`,
-                        status: 'RELEASED_TO_STOCK',
-                        user: user || 'System'
-                    });
-
-                    console.log(`[Inventory Release] Released Component to Free Stock: ${comp.description} (${receivedQty} ${comp.unit}). Stock: ${invItem.quantityInStock}, Rsrv: ${invItem.quantityReserved}`);
-                    // The supplier delivered these goods: the supplier ledger keeps counting them as delivered.
-                    comp.releasedToStockQty = (Number(comp.releasedToStockQty) || 0) + receivedQty;
-                    comp.receivedQty = 0;
-                    delete comp.inventoryItemId;
-                }
-            });
-            // t189: how many of a part's released units the hub count no longer holds (never read by payables, ledger or delivered units)
-            // t189, t148: how many of a part's released units the hub count no longer holds (never read by payables, ledger or delivered units)
-            if (plan) hubParts.forEach((c, i) => {
-                const all = units(c.releasedToStockQty), off = (hubBefore > 0 && !plan.hubQty) ? all : Math.min(all, units(c.releasedOffHubQty) + (plan.parts[i]?.gone || 0));
-                if (off > 0) c.releasedOffHubQty = off;
-            });
-        });
     };
 
     // Helper: Get payments allocated to a component

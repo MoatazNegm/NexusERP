@@ -3540,6 +3540,16 @@ User request 2026-12-17: the inventory / stock keeper enters the parts he alread
 - **Known:** the pairing is cubic in the parts of an order, and only runs when the order has such parts (200 parts: 0.4 s, 500 parts: 3 s).
 - **Tests:** `test/partIds.test.js`, sheet FB12480 (`scripts/fb12480/`), FB12050 section E (12 cases changed from refused to accepted).
 
+## Arrived units of an older part that leaves its order go to stock (task t227, stored stock; APP_VERSION left to the release)
+
+- **Fault 1:** a part taken from a stock order that arrived before stock rows were kept (no `inventoryItemId`) left its order by line delete, line edit, save, remove-component or type change, and its units were in no stock. A rollback and a cancel put them there.
+- **Fault 2:** a part that left after its stock order was cancelled did not give its units back to the figures of the stock part (6 and 4 away instead of 10 and 0), so a reopened stock order planned too few.
+- **Fix:** `settleLeavingEntries` calls, once per part that leaves, `unitsBackToCancelled` (figures, `returnToClosed`) and `shelveLeft` (units; both in `shared/leftParts.js`). `shelveLeft` hands the part to `transferReceivedItemsToFreeStock`, the release that rollback and cancel use; that function and its small helpers now stand at the top level of `server.js`.
+- **Parts are found by identity**, never by id or fields: `storedPartOf` (`shared/partIds.js`) gives the stored object, also for a part that got its id in the same write.
+- **Release:** a stock row made by a release has the server-owned mark `madeByRelease`; the units of a second older part of that number are added to it (before: lost). Used units (`consumedQty`) of such a part are not put into stock.
+- **Not changed:** what is owed. Left as it is: the admin hard delete puts the units of such a part in no stock; on a TRADING line the hub count decides, used units are not read; an older part whose number has a row made by a receipt counts as being on that row.
+- **Tests:** `test/leftParts.test.js`, `test/leftParts.extra.test.js`, sheet FB13360 (`scripts/fb13360/`). FB12050 section E now expects the 4 arrived units in stock.
+
 ## An outsourcing part never makes a supplier owed (task t157, critical, money; APP_VERSION left to the release)
 
 - **Rule (user, 2026-12-14):** outsourcing has no supplier. No write makes a part of an OUTSOURCING line start to owe one. A debt that stood there before stays.

@@ -17,6 +17,8 @@ const idFor = (part) => {
     if (!made.has(part)) made.set(part, `part-${crypto.randomUUID()}`);
     return made.get(part);
 };
+// t227: the stored part a leaving part stands for: itself, or the one without an id that it is a copy of (leavingParts).
+export const storedPartOf = (order, part) => onLines(order.items).map(x => x.part).find(p => p === part || (!compHasId(p) && made.has(p) && made.get(p) === part.id));
 const lines = (items) => (Array.isArray(items) ? items : []);
 const onLines = (items) => lines(items).flatMap((it, line) => (compIsObj(it) ? partListOf(it) : [])
     .map((part, place) => ({ part, line: it.id ?? line, place })).filter(x => isPartObject(x.part)));
