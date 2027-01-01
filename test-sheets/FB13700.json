@@ -1,0 +1,79 @@
+[
+  {
+    "step_number": "1",
+    "description": "[FB13700] On a Logged PO add lines of 2 x 100.00 with a tax percent of 5, 0, none, then `abc`, -1 and 101; invoice the PO. Private test copy only, made-up data.",
+    "success_symptom": "5, 0 and 14 are stored; the three others are refused (400, English and Arabic) and change nothing; the invoice has VAT 66.00 and VAT owed rises by 66.00.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "2",
+    "description": "[FB13701] USD POs of 3 x 2.033 + 14% at rate 47.123: one invoice for all; on another one 1 unit, then 2; on one that has left the hub 1 unit. Private test copy only, made-up data.",
+    "success_symptom": "VAT owed rises by 40.05 = the VAT of the invoice, then by the sum of the two invoices; the delivered PO keeps its whole VAT owed (the cents of the invoice excepted).",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "3",
+    "description": "[FB13702] Create a PO by the API with invoices, an invoice number, sums, voided invoices and credit notes in the body. Invoice another PO with an empty list of lines, then without a list. Private test copy only, made-up data.",
+    "success_symptom": "None of these fields is stored. The empty list is refused (400); without a list everything is invoiced (342.00).",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "4",
+    "description": "[FB13703] PO in the hub with two lines, the first invoiced: delete the second line. PO of 5 units with 1 and 2 units invoiced: lower it to 3. Private test copy only, made-up data.",
+    "success_symptom": "Both become INVOICED and get the numbers and the sums of their invoices (342.00 gross; 300.00 net with both numbers).",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "5",
+    "description": "[FB13704] Outsourcing PO of 10 units with its one invoice: 12 units; one more line; another change; void the invoice, then 12 units. Private test copy only, made-up data.",
+    "success_symptom": "The first two are refused (400); the other change and the 12 units after the void are stored.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "6",
+    "description": "[FB13705] Open contract with a delivered call-off (342.00): invoice 2 units on the contract itself, take 100.00, close the contract. Private test copy only, made-up data.",
+    "success_symptom": "Receivables, payment schedule and customer statement agree: 342.00, 570.00, 470.00, 242.00, nothing undated; closing takes 28.00 off VAT owed; the invoice record stays.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "7",
+    "description": "[FB13706] Older POs: two lines without a tax percent, not invoiced; one line without and one with 0%, invoiced before; a contract with an invoice number from before. Save each one unchanged. Private test copy only, made-up data.",
+    "success_symptom": "VAT owed, receivables, payment schedule, orders report and the stored invoice figures and percents are the same as before; the older contract is no receivable, only its call-off (342.00).",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "8",
+    "description": "[FB13707] Older PO with 10 x 100.00 without a tax percent and 5 x 100.00 with 0%: open the invoices, ask 11 units, invoice 4, then the rest. A delivered one: invoice everything. Private test copy only, made-up data.",
+    "success_symptom": "1,640.00 is shown; 11 are refused and change nothing; 456.00 and 1,184.00 (VAT 140.00 in all, none on the line with 0%); the line now has 14% and the log says so; for the delivered one 1,140.00 and VAT owed does not move.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "9",
+    "description": "[FB13708] Delivered older PO invoiced before with 0 VAT for a line without a tax percent: read it, then correct the invoice. Private test copy only, made-up data.",
+    "success_symptom": "It reads 1,000.00 without VAT, nothing open; the corrected invoice is 1,140.00, the old one and its credit note keep 1,000.00; VAT owed does not move.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "10",
+    "description": "[FB13709] Screen (ui.sh), English and Arabic: print an invoice of 26 lines, one of 5 lines, and one whose totals alone go on the last page; the pages are looked at as pictures. Private test copy only, made-up data.",
+    "success_symptom": "Every page has a margin; the column headings are on each page that holds lines and not on a page with the totals only; no line is cut, none is missing or double.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "11",
+    "description": "[FB13710] Screen (ui.sh), English and Arabic: tax page, a PO of December 2026 whose invoice is of this year; the invoices window of an older PO without a tax percent. Private test copy only, made-up data.",
+    "success_symptom": "The PO is under this year and under all, not under last year, with its invoice date below the order date; the window shows 14% while typing.",
+    "points": "1",
+    "record": "status"
+  }
+]

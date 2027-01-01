@@ -93,7 +93,7 @@
   {
     "step_number": "14",
     "description": "[FB12993 section C] Save the order with other invoices, an invoice number and voided invoices in the body. Private test copy only, made-up data.",
-    "success_symptom": "The stored invoices stay.",
+    "success_symptom": "The stored invoices stay; the order, lowered to its invoiced units, has the number of its own invoice, not the one sent.",
     "points": "1",
     "record": "status"
   },
@@ -198,7 +198,7 @@
   {
     "step_number": "29",
     "description": "[FB13032 section G] Older invoiced POs whose line was stored without an id: on one each take 100.00, hold, save the whole order, save one field, add a line, go back to Logged, cancel; save each once more; invoice the added line; void the invoice of another one. Private test copy only, made-up data.",
-    "success_symptom": "Every step is accepted; the line gets one id and keeps it; the old invoice keeps its number and its 10 units; the added line (1 x 100.00, no tax) gives 100.00; after the void 10 units are open.",
+    "success_symptom": "Every step is accepted; the line gets one id and keeps it; the old invoice keeps its number and its 10 units; the added line (1 x 100.00, sent without a tax percent: 14%) gives 114.00; after the void 10 units are open.",
     "points": "1",
     "record": "status"
   },

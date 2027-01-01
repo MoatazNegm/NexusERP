@@ -8,6 +8,8 @@
 //      its cancel kept because the supplier delivered on them (v1.0001218).
 
 import { isPoWithoutSupplier } from './issuedPo.js';
+import { invoicesOf, dueOf } from './orderInvoices.js';
+import { contractClaim } from './invoiceMoney.js';
 import { isInternalStockOrder, orderFxRate, orderPaymentsLE, blanketRootOf, isClosedBlanketRoot, callOffsOfBlanket, sameCustomerName } from './orderMoney.js';
 import { keptDeliveredPart } from './cancelKeep.js'; // t149
 import { shareById } from './shareById.js'; // t178
@@ -117,7 +119,10 @@ const orderProjectNameAP = (order, orders = []) => {
 };
 
 // The receivable committed by one order in L.E. (a blanket contract commits nothing by itself; the 1% withholding is no receivable).
-const orderCommittedLE = (o) => o.blanketOrder ? 0 : r2w(r2w(orderCommitmentGrossAP(o) - (o.appliesWithholdingTax ? orderWhtAmountAP(o) : 0)) * orderFxAP(o));
+// t224: an invoice issued on the contract itself is owed like any other (open contract only; a closed one is settled by its call-offs). The one invoice of a
+// contract from before there was a list (id 'old-...') stays out, as it always did: its call-offs are receivables already.
+const contractClaimOf = (o) => contractClaim({ closed: isClosedBlanketRoot(o), rate: orderFxAP(o), invoices: invoicesOf(o).filter(i => !String(i.id).startsWith('old-')).map(i => dueOf(o, i)) });
+export const orderCommittedLE = (o) => o.blanketOrder ? contractClaimOf(o).amountLE : r2w(r2w(orderCommitmentGrossAP(o) - (o.appliesWithholdingTax ? orderWhtAmountAP(o) : 0)) * orderFxAP(o));
 // R34 round 12 (validator 11, defect 5): the money a CLOSED blanket contract keeps after its close (paid - the surplus moved to the
 // customer general wallet) is the payment for its call-offs.
 // R34 round 13 (validator 12, defect 3): the close settles the contract and its call-offs as ONE account (paid on all of them minus the
@@ -175,7 +180,7 @@ export const computeReceivables = (orders = [], ledger = null, customers = null)
         // A blanket order commits nothing by itself: the customer owes what is CALLED OFF (each call-off carries its own amount).
         // The 1% withholding the customer keeps (base NET) is cleared in the Tax tab: it is not a receivable (ruling 2026-10-21 22:08).
         const fx = orderFxAP(o);
-        const committedOC = o.blanketOrder ? 0 : r2w(orderCommitmentGrossAP(o) - (o.appliesWithholdingTax ? orderWhtAmountAP(o) : 0));
+        const committedOC = o.blanketOrder ? contractClaimOf(o).amount : r2w(orderCommitmentGrossAP(o) - (o.appliesWithholdingTax ? orderWhtAmountAP(o) : 0));
         const covLE = cov.covered.get(o.id) || 0, appLE = cov.applied.get(o.id) || 0; // R34 round 12: closed-contract coverage
         const paidOC = r2w(orderPaidInAP(o) + (covLE - appLE) / fx);
         const committed = r2w(committedOC * fx), paid = r2w(orderPaidInLE(o) + covLE - appLE);

@@ -1,4 +1,6 @@
-import { orderFigures } from './invoiceParts.js';
+import { orderFigures, allInvoiced } from './invoiceParts.js';
+import { vatOwed } from './invoiceMoney.js';
+import { withOldLineTax } from './oldLineTax.js';
 import { isServiceOnly } from './orderInvoices.js';
 import { soldPart, bookedFigures } from './realizedSale.js';
 import { statusForChecks } from './orderHoldRules.js';
@@ -151,8 +153,17 @@ export const soldOf = (o, orders = []) => {
     const kept = Boolean(o && o.appliesWithholdingTax && !o.blanketOrder);
     return { ...s, wht: kept ? s.wht : 0, share, rest: { ...s.rest, wht: kept ? s.rest.wht : 0 } };
 };
+// Output VAT an order owes, in L.E.: the sum of its invoices; once the goods have left also the VAT of what is not invoiced yet. wholeLE: the VAT of the whole
+// order as its lines say it, for an order from before (no invoice list).
+export const orderVatOwedLE = (o, sold, wholeLE) => {
+    const invoices = isClosedBlanketRoot(o) || !Array.isArray(o.invoices) ? [] : o.invoices.filter(Boolean);
+    return vatOwed({ state: sold.state, invoices, full: invoices.length > 0 && allInvoiced(o, invoices), vat: orderFigures(withOldLineTax(o, invoices)).vat, rate: orderFxRate(o), whole: wholeLE });
+};
 // The books of an order that is realized in part, in L.E. (lineCosts: the cost of each entry of order.items).
-export const soldInBooks = (o, sold, lineCosts, paid = 0, receivable = 0) => bookedFigures({ sold, rate: orderFxRate(o), lineCosts, paid, receivable });
+export const soldInBooks = (o, sold, lineCosts, paid = 0, receivable = 0) => {
+    const b = bookedFigures({ sold, rate: orderFxRate(o), lineCosts, paid, receivable }), outputVat = orderVatOwedLE(o, sold, b.outputVat);
+    return { ...b, outputVat, openOrder: Math.round((b.openOrder + b.outputVat - outputVat) * 100) / 100 };
+};
 // An order whose sale is realized as a whole.
 export const isRealizedSale = (o, orders = []) => Boolean(o) && soldOf(o, orders).state === 'all';
 // Do the order's own lines count as a sale (revenue / output VAT)? Not for a closed blanket contract.

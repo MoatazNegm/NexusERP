@@ -14,7 +14,8 @@ const costQtyOf = (c: any, orders: any[], own: any) => numOf(c && c.quantity) + 
 import { computeCashBank, directPaymentIds, isDirectRecord } from '../shared/cashBank';
 import { computeReceivables, computePayables, orderPaidInAP, orderPaidInLE, orderWhtAmountAP, orderFxAP, keptDeliveredPoCostByOrder, compTaxPctAP, taxPctLabel, supplierAllocViewAP, viewAllocationsOfAP, isOwnSupplierPoRowAP } from '../shared/arap';
 import { countsAsReportCost } from '../shared/reportCost'; // ERP-FIN-AWARD-AP (v1.0001330): ruling 6, a part not bought is no cost
-import { paymentLE, orderPaymentsLE, soldOf, soldInBooks, ownLinesAreSales, isInternalStockOrder, isRenamedStockOrder } from '../shared/orderMoney';
+import { printPages } from '../shared/printPages';
+import { paymentLE, orderPaymentsLE, soldOf, soldInBooks, orderVatOwedLE, ownLinesAreSales, isInternalStockOrder, isRenamedStockOrder } from '../shared/orderMoney';
 import { STATUS_CONFIG, getDynamicOrderStatusStyle } from '../constants';
 import { useLanguage, LanguageProvider } from '../contexts/LanguageContext';
 import { LanguageToggle } from './LanguageToggle';
@@ -959,7 +960,7 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
 
       if (isInvoiced) {
         totalRealizedProfit += projProfit;
-        totalOutputTax += orderOutputTax * rate;
+        totalOutputTax += orderVatOwedLE(o, sold, orderOutputTax * rate); // t224: what its invoices say
         // the 1% withholding the customer keeps is not in the receivable (ruling 2026-10-21 22:08); it is held as a tax certificate
         if (o.appliesWithholdingTax && !o.blanketOrder) withholdingKept += orderWhtAmountAP(o) * rate;
       } else if (sold.state === 'part') {
@@ -2756,7 +2757,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
     const partTarget = part ? part.revenue + part.outputVat - part.withheld : 0;
 
     // Output Tax recognized upon invoicing (0 if pre-invoiced)
-    const recognizedOutputTax = isInvoiced ? outputTax : part ? part.outputVat : 0;
+    const recognizedOutputTax = isInvoiced ? orderVatOwedLE(order, sold, outputTax) : part ? part.outputVat : 0;
     // Net Tax Owed for this order = Output Tax (liability) - Input Tax (credit)
     const netTaxOwed = recognizedOutputTax - inputTax;
 
@@ -4446,23 +4447,30 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
       setIsDownloading(true);
       try {
         const sheet = printOrderRef.current, box = sheet.getBoundingClientRect();
-        const ends = Array.from(sheet.querySelectorAll('[data-print-row]')).map(x => (x.getBoundingClientRect().bottom - box.top) * 210 / box.width);
+        const mm = (y: number) => (y - box.top) * 210 / box.width;
+        const marks = (name: string) => Array.from(sheet.querySelectorAll(`[${name}]`)).map(x => x.getBoundingClientRect());
+        const headBox = marks('data-print-head')[0], rows = marks('data-print-row').map(b => mm(b.bottom)), end = Math.max(0, ...marks('data-print-end').map(b => mm(b.bottom)));
+        // the last row takes the lower edge of the table with it
+        const table = marks('data-print-table')[0]; if (table && rows.length) rows[rows.length - 1] = mm(table.bottom) + 0.3;
         const canvas = await safeHtml2Canvas(sheet, {
           scale: 2, useCORS: true, backgroundColor: '#ffffff', logging: false,
         });
-        const imgData = canvas.toDataURL('image/png');
         const { jsPDF } = await import('jspdf');
         const pdf = new jsPDF('p', 'mm', 'a4');
         const imgWidth = pdf.internal.pageSize.getWidth();
-        const imgHeight = (canvas.height * imgWidth) / canvas.width;
-        // an invoice with many parts goes on over the next pages; a page ends below a whole row (mm from the top)
+        // an invoice with many parts goes on over the next pages, each with a margin and the column headings; a page ends below a whole row (shared/printPages.js, mm)
         const pageHeight = pdf.internal.pageSize.getHeight();
-        for (let from = 0, more = true; more;) {
-          const next = ends.filter(e => e > from && e <= from + pageHeight).pop() || from + pageHeight;
-          more = (ends[ends.length - 1] || imgHeight) > next + 0.1;
-          pdf.addImage(imgData, 'PNG', 0, -from, imgWidth, imgHeight);
-          if (more) { pdf.setFillColor(255, 255, 255); pdf.rect(0, next - from + 0.3, imgWidth, pageHeight, 'F'); pdf.addPage(); from = next; }
-        }
+        const px = canvas.width / imgWidth;
+        printPages({ rows, end, head: headBox ? { from: mm(table ? table.top : headBox.top), to: mm(headBox.bottom) } : null, page: pageHeight, top: 12, bottom: 8 }).forEach((pieces, n) => {
+          if (n) pdf.addPage();
+          pieces.forEach(p => {
+            const y0 = Math.round(p.from * px), h = Math.min(canvas.height, Math.round(p.to * px)) - y0;
+            if (h <= 0) return;
+            const cut = document.createElement('canvas'); cut.width = canvas.width; cut.height = h;
+            cut.getContext('2d')!.drawImage(canvas, 0, y0, canvas.width, h, 0, 0, canvas.width, h);
+            pdf.addImage(cut.toDataURL('image/png'), 'PNG', 0, p.at, imgWidth, h / px);
+          });
+        });
         pdf.save(`Invoice-${order.invoiceNumber || order.internalOrderNumber}.pdf`);
       } catch (e) {
         console.error("PDF Fail", e);
@@ -4727,8 +4735,8 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                   </div>
                 </div>
               </div>
-              <div className="border-2 mb-10 min-h-[400px] flex flex-col" style={{ borderColor: '#0f172a' }}>
-                <div className="grid border-b-2 text-[11px] font-black uppercase text-center" style={{ ...PRINT_COLS, backgroundColor: '#f8fafc', borderColor: '#0f172a', color: '#0f172a' }}>
+              <div data-print-table className="border-2 mb-10 min-h-[400px] flex flex-col" style={{ borderColor: '#0f172a' }}>
+                <div data-print-head className="grid border-b-2 text-[11px] font-black uppercase text-center" style={{ ...PRINT_COLS, backgroundColor: '#f8fafc', borderColor: '#0f172a', color: '#0f172a' }}>
                   <div className="p-3 border-r-2" style={{ borderColor: '#0f172a' }}>{t("finance.billing.description") || "Description"}</div>
                   <div className="px-2 py-3 border-r-2" style={{ borderColor: '#0f172a' }}>{t("common.price") || "Price"}</div>
                   <div className="px-2 py-3 border-r-2" style={{ borderColor: '#0f172a' }}>{t("finance.billing.qty") || "Qty"}</div>
@@ -4746,7 +4754,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                 ))}
               </div>
               <div className="flex justify-end">
-                <div data-print-row className="border-2 divide-y-2 font-black" style={{ width: '340px', borderColor: '#0f172a' }}>
+                <div data-print-end className="border-2 divide-y-2 font-black" style={{ width: '340px', borderColor: '#0f172a' }}>
                   {printOrder.printInvoice && ([['Net', printOrder.printInvoice.net], ['VAT', printOrder.printInvoice.vat]] as [string, number][]).map(([k, n]) => (
                     <div key={k} className="grid" style={{ gridTemplateColumns: '115px minmax(0, 1fr)' }}>
                       <div className="p-3 border-r-2 text-xs uppercase" style={{ borderColor: '#0f172a', color: '#0f172a' }}>{k}</div>

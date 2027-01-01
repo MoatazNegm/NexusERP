@@ -3633,6 +3633,15 @@ User request 2026-12-17: the inventory / stock keeper enters the parts he alread
 - **Known:** a customer form opened before the restore and saved after it still overwrites that one customer (only orders carry a revision). A route that reads the data, waits for something else and then saves can still overwrite what was loaded meanwhile, as before.
 - **Tests:** `test/copySync*.test.js`, sheet FB12820 (`scripts/fb12820/`).
 
+## Follow-ups of several invoices per PO (task t224; APP_VERSION left to the release)
+- A line added with POST /api/v1/orders/:id/items keeps its tax percent (none sent: 14; not 0 to 100: refused). POST /api/v1/orders drops all invoice fields of the request (shared/newOrderInput.js).
+- VAT owed is the sum of the invoices (L.E. figures of each invoice); once the goods have left also the VAT of what is not invoiced. Orders from before, without an invoice list, count as before (orderVatOwedLE in shared/orderMoney.js, shared/invoiceMoney.js).
+- An invoice on an open contract order itself is a receivable, as in the payment schedule; a closed contract has none in either (shared/arap.js). The one invoice of an open contract from before there was an invoice list stays out of the receivables and of the customer statement, as before; the payment schedule shows it. The customer statement has the invoice of an open contract as a row (orderCommittedLE).
+- A line stored without a tax percent (older orders) is invoiced with 14%; the percent is then written into the line and the order's log says so. A stored 0 stays 0, and a line that an invoice holds already keeps the percent of that invoice. Until its next invoice such an order keeps the figures it has (shared/oldLineTax.js).
+- issue-invoice and correct-invoice refuse an empty list of lines; an order that becomes fully invoiced by a change gets its invoice number and figures; an outsourcing order with its one invoice may not become worth more before the goods leave (shared/invoiceRules.js).
+- The printed invoice repeats the column headings and keeps a margin on every page (shared/printPages.js). The tax page puts an order under the year of its last invoice, before that of the order (shared/taxYear.js).
+- **Tests:** `test/invoiceMoney|invoiceRules|newOrderInput|oldLineTax|printPages|taxYear|contractReceivable.test.js`, sheets FB13700 (`scripts/fb13700/`) and FB12980.
+
 ## Several invoices per PO by parts, due dates and the payment schedule (task t224; APP_VERSION left to the release)
 
 - **Rule (user, 2026-12-31):** a trade or manufacturing PO gets any number of invoices, each for stated units of its lines, together never more of a line than ordered, at any status except cancelled. Outsourcing POs and internal stock

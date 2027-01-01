@@ -2,7 +2,9 @@ import React, { useState, useMemo } from 'react';
 import { isInternalStockOrder } from '../shared/orderMoney';
 import { plainText, numOf } from '../utils'; // blank page gap fix: a stored line / component description shows as text only
 import { compTaxPctAP } from '../shared/arap'; // Tax Clearances NaN fix: the same percent reading as the Ledger tab and the server VAT
-import { soldOf } from '../shared/orderMoney'; // t224
+import { soldOf, orderVatOwedLE } from '../shared/orderMoney'; // t224
+import { invoicesOf } from '../shared/orderInvoices';
+import { taxDay } from '../shared/taxYear';
 import { countsAsReportCost } from '../shared/reportCost'; // ERP-LEDGER-VAT-UNBOUGHT (v1.0001332): input VAT only from bought parts
 import { CustomerOrder, Customer, Supplier, LedgerEntry, OrderStatus } from '../types';
 import { dataService } from '../services/dataService';
@@ -32,6 +34,7 @@ type SettlementFilter = 'all' | 'unsettled_only' | 'partial_only' | 'settled_onl
 interface OrderTaxComputed {
   order: CustomerOrder;
   orderDate: Date;
+  tax: { day: string; year: number | null; from: string }; // t224: the day and year it counts in: its last invoice, before that the order
   netRevenue: number;
   grossRevenue: number;
   outputTax: number;
@@ -249,6 +252,7 @@ export const TaxClearancesView: React.FC<TaxClearancesViewProps> = ({
       return {
         order: o,
         orderDate: new Date(o.orderDate || o.dataEntryTimestamp),
+        tax: taxDay(o.orderDate, o.dataEntryTimestamp, invoicesOf(o).map((i: any) => i.issueDate)) as OrderTaxComputed['tax'],
         netRevenue,
         grossRevenue,
         outputTax,
@@ -259,7 +263,7 @@ export const TaxClearancesView: React.FC<TaxClearancesViewProps> = ({
         currency: getOrderCurrency(o),
         projectName: getOrderProjectName(o),
         isInvoiced,
-        invoicedTaxLE: sold.state === 'part' ? sold.vat * rate : null,
+        invoicedTaxLE: sold.state === 'part' ? orderVatOwedLE(o, sold, outputTax) : null,
         settledAmount,
         remainingTax,
         settlementStatus,
@@ -287,7 +291,8 @@ export const TaxClearancesView: React.FC<TaxClearancesViewProps> = ({
 
   // Period-filtered orders
   const periodFilteredOrders = useMemo(() => {
-    return allComputedOrders.filter(co => matchesPeriod(co.orderDate));
+    const year = new Date().getFullYear() - (period === 'last_year' ? 1 : 0);
+    return allComputedOrders.filter(co => period === 'all_time' || co.tax.year === year);
   }, [allComputedOrders, period]);
 
   // Executive Summary Metrics (Dynamic based on selected period)
@@ -927,6 +932,7 @@ export const TaxClearancesView: React.FC<TaxClearancesViewProps> = ({
                           <div className="text-slate-700 font-bold text-xs">
                             {co.orderDate.toLocaleDateString(language === 'ar' ? 'ar-EG' : 'en-US')}
                           </div>
+                          {co.tax.from === 'invoice' && <div className="text-[9px] text-slate-500 font-semibold">{language === 'ar' ? 'تاريخ الفاتورة' : 'Invoiced'} <span dir="ltr" className="whitespace-nowrap">{co.tax.day}</span></div>}
                           <div className="mt-0.5">
                             {co.order.invoiceNumber ? (
                               <span className="inline-flex items-center gap-1 text-[9px] font-mono font-black text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200">

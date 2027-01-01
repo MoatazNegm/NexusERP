@@ -4,6 +4,7 @@ import { dataService } from '../services/dataService';
 import { useLanguage } from '../contexts/LanguageContext';
 import { InvoicePanel, PanelInfo, Chosen, Quote } from './InvoicePanel';
 import { quote } from '../shared/invoiceParts';
+import { withOldLineTax } from '../shared/oldLineTax';
 import { PaymentScheduleDialog } from './PaymentScheduleDialog';
 
 // t224: opens the payment schedule of one order or of all orders of a customer.
@@ -27,7 +28,7 @@ const WORTHLESS = { ok: false as const, error: 'These parts are worth 0.', error
 const NOT_POSSIBLE = { ok: false as const, error: 'These quantities cannot be invoiced.', errorAr: 'لا يمكن فوترة هذه الكميات.' };
 // the figures of an invoice while the user types: the same rule as the server (shared/invoiceParts.js)
 const figuresOf = (info: OrderInvoicesInfo) => (lines: Chosen[], replacedId?: string): Quote => {
-  const q = quote(info.basis, info.invoices.filter(i => i.id !== replacedId), lines);
+  const others = info.invoices.filter(i => i.id !== replacedId), q = quote(withOldLineTax(info.basis, others), others, lines);
   if (q.ok === false) return q.code === 'nothing' ? WORTHLESS : NOT_POSSIBLE;
   const wht = info.withholding ? q.wht : 0;
   return { ok: true, net: q.net, vat: q.vat, wht, amount: q.amount, toPay: Math.round((q.amount - wht) * 100) / 100 };

@@ -15,5 +15,6 @@ export declare function blanketLinkMap(orders?: any[]): Map<any, string>;
 export declare function isRealizedSale(order: any, orders?: any[]): boolean;
 export interface SoldFigures { net: number; vat: number; gross: number; wht: number }
 export declare function soldOf(order: any, orders?: any[]): SoldFigures & { state: 'none' | 'part' | 'all'; share: number[]; rest: SoldFigures };
+export declare function orderVatOwedLE(order: any, sold: any, wholeLE: number): number;
 export declare function soldInBooks(order: any, sold: any, lineCosts: number[], paid?: number, receivable?: number): { revenue: number; outputVat: number; withheld: number; cost: number; profit: number; inProgress: number; openOrder: number };
 export declare function ownLinesAreSales(order: any): boolean;

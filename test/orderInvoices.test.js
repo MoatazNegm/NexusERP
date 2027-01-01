@@ -37,7 +37,7 @@ test('A2 mixed tax: each invoice has the tax of its own lines; what the customer
 test('A3 quantities that are not allowed', () => {
     const o = two(); good(issueInvoice(o, u(4), ctx())); same(o, x => issueInvoice(x, u(7), ctx()), 400, 'Pump', '7', '6'); const seen = new Set();
     for (const lines of [u(7).lines, u(1.5).lines, u(-1).lines, u('x').lines, u(1, 'zz').lines, [...u(1).lines, ...u(1).lines], u(0).lines, 'all', [null], 5]) seen.add(same(o, x => issueInvoice(x, { lines }, ctx())).error); assert.ok(seen.size >= 6, 'own words for each');
-    same(order({ items: [line({ description: undefined })] }), x => issueInvoice(x, u(11), ctx()), 400, 'l1', '11', '10'); for (const lines of [undefined, null, []]) assert.equal(good(issueInvoice(order(), { lines }, ctx())).invoice.amount, 1140);
+    same(order({ items: [line({ description: undefined })] }), x => issueInvoice(x, u(11), ctx()), 400, 'l1', '11', '10'); same(order(), x => issueInvoice(x, { lines: [] }, ctx()), 400); for (const lines of [undefined, null]) assert.equal(good(issueInvoice(order(), { lines }, ctx())).invoice.amount, 1140);
     same(order({ items: [] }), x => issueInvoice(x, {}, ctx())); same(order({ items: [line({ alteredQty: 0 })] }), x => issueInvoice(x, {}, ctx())); same(order({ items: [line({ pricePerUnit: 0 })] }), x => issueInvoice(x, {}, ctx()));
 });
 test('A4 the amount is a check', () => {

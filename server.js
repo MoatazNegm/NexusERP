@@ -121,6 +121,9 @@ import { registerAccountMoveGuards } from './shared/accountMovesRoutes.js'; // R
 import { registerCnpRoutes } from './shared/cnpRoutes.js'; // R47: CnP (Cost & Profit) accounts
 import { cnpOfEntry, cnpAccountList, normalizeCnpLines, cnpAutoOfRow, cnpAutoOfSupplierRecord, cnpAutoCopyOf, cnpValueAccountList, lockedKindsOf, kindOfValueId, DIMENSION_LABELS, correctedPartiesOf } from './shared/cnp.js'; // R47: reverse / correct carry the CnP; R48: automatic analysis tags
 import { poDueLE } from './shared/accountMoves.js'; // R47 A2: what a PO still owes (party entry order fill)
+import { lineTax, withoutInvoiceData } from './shared/newOrderInput.js'; // t224: what a new order and a new line may bring
+import { headerWhenFull } from './shared/invoiceRules.js'; // t224
+import { contractClaim } from './shared/invoiceMoney.js'; // t224
 import { invoiceState, invoicesOf, isServiceOnly, issueInvoice, voidInvoice, correctInvoice, valueRefusal, keepOldInvoice, dueOf } from './shared/orderInvoices.js'; // t224: several invoices per PO
 import { oldLineId, giveOldLineIds, withOldLineIds } from './shared/oldLineIds.js'; // t224: older lines stored without an id
 import { orderSchedule, customerSchedule } from './shared/paymentSchedule.js'; // t224: what is due when
@@ -166,7 +169,7 @@ import { settingsSecretsWrapJson, prepareSettingsSave } from './shared/settingsS
 import { UNASSIGNED_MONEY_ACCOUNT, UNASSIGNED_LABEL, moneyAccountsOf, findMoneyAccount, isMoneyAccountLabel, moneyAccountMovements, computeTreasuryReport, lowestBalanceFrom } from './shared/moneyAccounts.js'; // R36 B3
 import { countsAsReportCost, isUnboughtComponent } from './shared/reportCost.js';
 import { orderCustomerKey, orderRefKey, duplicateOrderOf, whitespaceDuplicateOrderOf, duplicateOrderRefusal, CUSTOMER_REQUIRED, CUSTOMER_REQUIRED_AR, orderCustomerMissing } from './shared/orderInput.js'; // R38 B9
-import { computeReceivables, computePayables, orderPaidInLE, orderReceivableLE, closedContractCoverage, orderCommitmentGrossAP, orderWhtAmountAP, orderFxAP, figAP, compTaxPctAP, taxPctOrDefault, isSupplierPoPartAP, isOwnSupplierPoRowAP, apPoQtyAP, apOwnRowIndexAP, supplierAllocViewAP, viewAllocationsOfAP, supplierPoRowsAP } from './shared/arap.js'; // v1.0001341: own PO rows + PO quantity once
+import { computeReceivables, computePayables, orderPaidInLE, orderReceivableLE, orderCommittedLE, closedContractCoverage, orderCommitmentGrossAP, orderWhtAmountAP, orderFxAP, figAP, compTaxPctAP, taxPctOrDefault, isSupplierPoPartAP, isOwnSupplierPoRowAP, apPoQtyAP, apOwnRowIndexAP, supplierAllocViewAP, viewAllocationsOfAP, supplierPoRowsAP } from './shared/arap.js'; // v1.0001341: own PO rows + PO quantity once
 import { releaseShares } from './shared/releaseShares.js'; // t181: parts that share an id
 import { noNumberAmendRefusal } from './shared/noNumberAmendKeep.js';
 import { amendFacts } from './shared/noNumberAmendBase.js';
@@ -232,7 +235,7 @@ const stockBackOnRemove = (order, entry, so, item, comp, db, target = order, don
 };
 import { linkWriteRefusal, makeDeleteContract } from './shared/contractGuards.js'; // t204
 import { namesContract } from './shared/contractLink.js'; // t193
-import { isInternalStockOrder, isInternalStockMoneyOrder, isRenamedStockOrder, orderPaymentsLE, isRealizedSale, soldOf, soldInBooks, ownLinesAreSales, paymentLE, blanketRootOf, callOffsOfBlanket, trimRef, resolveBlanketLink, blanketLinkRefusal, blanketLinkMap, isRejectedStatus, sameCustomerName } from './shared/orderMoney.js';
+import { isInternalStockOrder, isInternalStockMoneyOrder, isRenamedStockOrder, orderPaymentsLE, isRealizedSale, soldOf, soldInBooks, orderVatOwedLE, ownLinesAreSales, paymentLE, blanketRootOf, callOffsOfBlanket, trimRef, resolveBlanketLink, blanketLinkRefusal, blanketLinkMap, isRejectedStatus, sameCustomerName } from './shared/orderMoney.js';
 import { receiveLot, supplierRef, syncLots, takeLots, lotQuantity, supplierRefusal } from './shared/supplierStock.js'; // t100: stock per supplier (lots of a stock record)
 import { takeForPart, takeForDelivery, giveBack, removeReceived, reversePart, receivedSupplier, receiveFromLine } from './shared/supplierMoves.js'; // t100: the supplier of the units an order part takes and gives back
 import { takeStockForLine, shortageText } from './shared/deliveryStock.js'; // t115: units delivered that were not on the stock row
@@ -9613,7 +9616,7 @@ const addToCollection = (col) => (req, res) => {
     if (col === 'orders') delete newItem.keptSupplierPos; // v1.0001218: server-owned (reopen of a cancelled order)
     if (col === 'orders') delete newItem.movedLeftoverShared; // v1.0001223: server-owned share-model marker (validator 17 G3d)
     if (col === 'orders') { delete newItem.surplusAtSpread; delete newItem.surplusAtSpreadLE; } // v1.0001225: server-owned (validator 19 G3f)
-    if (col === 'orders') delete newItem.invoices; // t224: server-owned (issue-invoice, void-invoice, correct-invoice only)
+    if (col === 'orders') withoutInvoiceData(newItem); // t224: server-owned (issue-invoice, void-invoice, correct-invoice only)
     if (col === 'orders') delete newItem.voidedPayments; // R35 round 2 (G1): server-owned (cancel-payment only)
     if (col === 'orders') delete newItem.reopenHistory; // R36 round 2 (calc G5): server-owned (rollback-to-logged only)
     if (col === 'orders') delete newItem[ALLOC_USED_KEPT_F]; // v1.0001336 (ERP-1336-C1): server-owned record of used allocated units
@@ -10814,12 +10817,18 @@ const invoiceCtx = (req, db, order, user, tz) => {
 const invoiceGuard = (stored, after) => {
     const before = withOldLineIds(stored);
     const refused = valueRefusal(before, after, { status: statusForChecks(before) });
-    if (!refused && !isStockOrder(before)) keepOldInvoice(before, after);
+    if (!refused && !isStockOrder(before)) {
+        keepOldInvoice(before, after);
+        // invoiced in full because an open line went or was lowered: the order gets the numbers and figures of its invoices, as after the last invoice
+        if ((after.invoices || []).length) { const s = invoiceState(after); Object.assign(after, headerWhenFull(after.invoiceNumber, s.invoices, s.full) || {}); }
+    }
     return refused;
 };
 // an invoice never ends a hold: the stage of an order on hold moves under the hold
 const setInvoiceStage = (order, next) => { if (!next) return; if (statusForChecks(order) !== order.status) order.statusBeforeHold = next; else order.status = next; };
 const invoiceDone = (r) => { if (!r.ok) throw Object.assign(new Error(r.error), { errorAr: r.errorAr, httpStatus: r.status }); return r; };
+// a line stored without a tax percent got 14% with its invoice (shared/oldLineTax.js): say so in the order's log
+const logLineTax = (order, names, user) => { if ((names || []).length) order.logs.push(createAuditLog(`Tax percent 14% set on ${names.join(', ')}: none was stored.`, order.status, user)); };
 // What the schedule reads of each order: the receivable of shared/arap.js (net of the 1% withholding, L.E.), so its totals agree with Accounts receivable.
 // Cancelled and stock orders owe nothing; a contract itself owes only what is invoiced on it (its call-offs carry the rest); opening balances have no invoice.
 function scheduleInputs(db, tzMin, only = () => true) {
@@ -10827,9 +10836,9 @@ function scheduleInputs(db, tzMin, only = () => true) {
     return computeReceivables(db.orders || [], db.ledger || [], db.customers || []).byOrder.filter(r => byId.has(r.orderId) && only(r)).map(r => {
         const o = byId.get(r.orderId), s = invoiceState(o, (d) => accStDay(d, tzMin));
         const invoices = s.invoices.map(i => ({ id: i.id, number: i.number, issueDate: i.issueDate, dueDate: i.dueDate, toPay: dueOf(o, i).toPay }));
-        let { committed, paid } = r;
-        if (o.blanketOrder) { committed = r2w(invoices.reduce((t, i) => t + i.toPay, 0) * orderFx(o)); paid = Math.min(paid, committed); }
-        return { orderId: o.id, orderNumber: o.internalOrderNumber || o.id, reference: o.customerReferenceNumber || '', rate: orderFx(o), committed, received: paid, invoices };
+        // a contract itself owes what is invoiced on it, as in the receivables (shared/arap.js; there without an invoice from before the list); closed, its call-offs carry everything
+        const committed = o.blanketOrder ? contractClaim({ closed: o.contractClosed === true, invoices, rate: orderFx(o) }).amountLE : r.committed, paid = o.blanketOrder ? Math.min(r.paid, committed) : r.paid;
+        return { orderId: o.id, orderNumber: o.internalOrderNumber || o.id, reference: o.customerReferenceNumber || '', rate: orderFx(o), committed, received: paid, invoices: o.blanketOrder && o.contractClosed ? [] : invoices };
     });
 }
 const orderAsked = (req, res, db) => {
@@ -12002,6 +12011,7 @@ app.post('/api/v1/orders/:id/items', (req, res) => {
     { const pf = partFigureRefusal([], item?.components); if (pf) return res.status(400).json(pf); } // t125
     // t125: a unit price, when sent, is a number, 0 or more
     { const sent = item.pricePerUnit ?? item.unitPrice; if (sent !== undefined && sent !== null && !acceptsPrice(sent)) return res.status(400).json(priceRefusal()); }
+    const tax = lineTax(item.taxPercent); if (!tax.ok) return res.status(tax.status).json({ error: tax.error, errorAr: tax.errorAr }); // t224
     { const tr = typeRefusal(item, (order.items || []).length + 1); if (tr) return res.status(400).json(tr); } // t143
     capitaliseType(item); // the line type in capitals
     const newItem = {
@@ -12009,6 +12019,7 @@ app.post('/api/v1/orders/:id/items', (req, res) => {
         description: String(item.description).trim(),
         quantity: Number(item.quantity) || 1,
         pricePerUnit: Number(item.pricePerUnit ?? item.unitPrice ?? 0),
+        taxPercent: tax.taxPercent, // t224: it was dropped, the line was invoiced without tax
         unit: String(item.unit).trim(),
         components: Array.isArray(item.components) ? item.components : [],
         productionType: item.productionType || 'MANUFACTURED',
@@ -12961,9 +12972,7 @@ const finVatBase = (db) => {
         // R34 round 4 (validator 3, D3): the output VAT of a foreign-currency order is converted at the order rate (prices are in the
         // order currency); procurement costs and their input VAT are already in L.E. (ruling R22 C23), they are not converted.
         inTax += oIn;
-        // t224: a PO invoiced in part owes the VAT of the invoiced parts
-        const soldV = soldOf(o, db.orders || []);
-        if (soldV.state === 'all') outTax += oOut * rate; else if (soldV.state === 'part') outTax += r2w(soldV.vat * rate);
+        outTax += orderVatOwedLE(o, soldOf(o, db.orders || []), oOut * rate); // t224: what its invoices say
     });
     const paid = (db.ledger || []).filter(e => e.type === 'COST' && (e.category === 'Tax Settlement' || e.category === 'Tax Payment' || String(e.toAccount || '').toLowerCase().includes('tax') || String(e.toAccount || '').includes('ضرائب'))).reduce((s, e) => s + (Number(e.amount) || 0), 0);
     return r2w(outTax - inTax - paid);
@@ -14391,8 +14400,8 @@ const computeStatement = (db, kind, id, from, to, tzMin) => {
             const stripRejN = (s) => String(s || '').replace(/^(rej_\d{4}-\d{2}-\d{2}_)+/, '');
             const numNow = stripRejN(o.internalOrderNumber);
             const fx = orderFxAP(o);
-            const committed = o.blanketOrder ? 0 : r2w(r2w(orderCommitmentGrossAP(o) - (o.appliesWithholdingTax ? orderWhtAmountAP(o) : 0)) * fx);
-            const valueText = `order value (gross${o.appliesWithholdingTax ? ', net of 1% withholding' : ''})${o.invoiceNumber ? ' - invoice ' + o.invoiceNumber : ''}`;
+            const committed = orderCommittedLE(o); // t224: the same figure as the receivable, also for an invoice on an open contract
+            const valueText = `${o.blanketOrder ? 'invoiced on the contract' : 'order value'} (gross${o.appliesWithholdingTax ? ', net of 1% withholding' : ''})${o.invoiceNumber ? ' - invoice ' + o.invoiceNumber : ''}`;
             // R36 round 2 (calc G5): an order that was rolled back / reopened carries its earlier order date(s) (reopenHistory). Its value is
             // owed from the FIRST order date; a cancel takes it off on the cancel day (and the paid money that moved to the general wallet
             // comes back on the PO side) and the reopen puts it back on the reopen day (the order date now). Old reopens without that
@@ -18662,7 +18671,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 const rC = finRolesOf(req);
                 if (!(rC.some(x => ['finance', 'management', 'admin'].includes(x)) || isAdminUser(req))) { const e = new Error(`Refused: invoices are corrected by finance / management / admin; ${user} (role ${rC.length ? rC.join(', ') : 'none'}) is refused.`); e.errorAr = 'مرفوض: تصحيح الفواتير للمالية / الإدارة / المسؤول فقط. لم يتغير شيء.'; throw e; }
                 const doneC = invoiceDone(correctInvoice(order, payload, invoiceCtx(req, db, order, user, payload && payload.tz)));
-                order.logs = order.logs || [];
+                order.logs = order.logs || []; logLineTax(order, doneC.taxGiven, user);
                 order.logs.push(createAuditLog(`Credit note ${doneC.creditNoteNumber} issued: invoice ${doneC.replaced.number} cancelled (gross ${doneC.replaced.grossLE} L.E.). Reason: ${String(payload.reason).trim()}`, order.status, user));
                 order.logs.push(createAuditLog(`Corrected Tax Invoice Generated: ${doneC.invoice.number} (replaces ${doneC.replaced.number}; gross ${doneC.invoice.grossLE} L.E.; due ${doneC.invoice.dueDate}). Status unchanged; payments and ledger unchanged.`, order.status, user));
                 break;
@@ -18672,7 +18681,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 // step of this server (nothing is awaited in between), so two users cannot pass it together; a screen that shows an old figure gets 409.
                 const doneI = invoiceDone(issueInvoice(order, payload, invoiceCtx(req, db, order, user, payload && payload.tz)));
                 if (doneI.repeated) return res.json(order); // the same request sent twice
-                setInvoiceStage(order, doneI.nextStatus);
+                setInvoiceStage(order, doneI.nextStatus); logLineTax(order, doneI.taxGiven, user);
                 const { invoice: iv, full: ivFull } = doneI;
                 order.logs.push(createAuditLog(`Official Tax Invoice Generated: ${iv.number}${iv.rate !== 1 ? ` (invoice in L.E. at rate ${iv.rate}: gross ${iv.grossLE})` : ''} (${iv.amount.toFixed(2)} ${order.currency || 'L.E.'}, due ${iv.dueDate}${ivFull && order.invoices.length === 1 ? '' : `; ${iv.parts.map(p => `${p.qty} x ${p.description || p.lineId}`).join(', ')}`})`, order.status, user));
                 break;

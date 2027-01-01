@@ -2,6 +2,8 @@
 // An issued invoice is a record of the customer: voiding and correcting only mark it and keep it whole.
 // Every call that changes an order works out everything first and writes at the end, so a refusal changes nothing.
 import { orderFigures, lineState, quote, allInvoiced, shareOut } from './invoiceParts.js';
+import { emptyLines, raiseRefusal } from './invoiceRules.js';
+import { withOldLineTax } from './oldLineTax.js';
 
 export const DEFAULT_NET_DAYS = 30;
 export const MAX_NET_DAYS = 3650;
@@ -200,7 +202,8 @@ export const invoicesOf = (order, dayOf) => {
     try { return copy(readInvoices(order, dayOf)); } catch { return []; }
 };
 
-const stateOf = (order, invoices) => {
+const stateOf = (stored, invoices) => {
+    const order = withOldLineTax(stored, invoices);
     const f = orderFigures(order);
     const lines = lineState(order, invoices);
     const invoiced = sumOf(invoices, 'amount');
@@ -368,13 +371,21 @@ const write = (order, stored, header) => {
     if (header) Object.assign(order, header);
     else HEADER.forEach(k => { delete order[k]; });
 };
+// the percents an invoice was made with go into the lines that had none; the names of these lines
+const keepLineTax = (order, taxed) => {
+    if (taxed === order) return [];
+    const given = order.items.flatMap((line, i) => (taxed.items[i] === line ? [] : [{ line, place: i + 1, taxPercent: taxed.items[i].taxPercent }]));
+    for (const { line, taxPercent } of given) line.taxPercent = taxPercent;
+    return given.map(({ line, place }) => textOf(line.description).trim() || `line ${place}`);
+};
 // the stored list; an order from before gets its old invoice written into it
 const storedList = (order, entries) => [...(Array.isArray(order.invoices) ? order.invoices : []), ...(headerOnly(order) ? entries.map(e => e.raw) : [])];
 const appended = (stored, entry) => [...(Array.isArray(stored) ? stored : []), entry];
 
 // ---------- issue ----------
-export const issueInvoice = (order, rawAsk, rawCtx) => guarded(() => {
-    const { ask, ctx } = readCall(order, rawAsk, rawCtx);
+export const issueInvoice = (stored, rawAsk, rawCtx) => guarded(() => {
+    const { ask, ctx } = readCall(stored, rawAsk, rawCtx);
+    let order = stored;
     const entries = entriesOf(order, ctx.dayOf);
     const invoices = entries.map(e => e.read);
     const requestId = textOf(ask.requestId);
@@ -385,9 +396,11 @@ export const issueInvoice = (order, rawAsk, rawCtx) => guarded(() => {
             stop(409, 'the invoice of this request was voided in the meantime.', 'فاتورة هذا الطلب أُلغيت في الأثناء.');
         }
     }
+    { const none = emptyLines(ask); if (none) return none; }
     if (ctx.status === 'REJECTED') stop(400, 'the order is rejected.', 'أمر الشراء مرفوض.');
     checkDayAndRate(ctx);
 
+    order = withOldLineTax(stored, invoices);
     const state = stateOf(order, invoices);
     const currency = state.value.currency;
     if (!(state.value.gross > 0)) stop(400, 'the order is worth nothing.', 'قيمة أمر الشراء صفر.');
@@ -419,8 +432,8 @@ export const issueInvoice = (order, rawAsk, rawCtx) => guarded(() => {
     if (ctx.single) nextStatus = GOODS_LEFT.includes(ctx.status) ? null : 'INVOICED';
     else if (full && READY.includes(ctx.status)) nextStatus = 'INVOICED';
     const header = headerFor(order, all, headerNumber(order) !== '');
-    write(order, appended(storedList(order, entries), invoice), header);
-    return { ok: true, invoice: copy(invoice), full, nextStatus };
+    write(stored, appended(storedList(stored, entries), invoice), header);
+    return { ok: true, invoice: copy(invoice), full, nextStatus, taxGiven: keepLineTax(stored, order) };
 });
 
 // ---------- void and correct ----------
@@ -477,15 +490,17 @@ const sameUnits = (order, others, old) => {
     return asked;
 };
 
-export const correctInvoice = (order, rawAsk, rawCtx) => guarded(() => {
-    const { ask, ctx } = readCall(order, rawAsk, rawCtx);
-    const { reason, entries, at } = pick(order, ask, ctx);
+export const correctInvoice = (stored, rawAsk, rawCtx) => guarded(() => {
+    const { ask, ctx } = readCall(stored, rawAsk, rawCtx);
+    { const none = emptyLines(ask); if (none) return none; }
+    const { reason, entries, at } = pick(stored, ask, ctx);
     if (!GOODS_LEFT.includes(ctx.status)) {
         stop(400, 'the goods have not left, void the invoice instead.', 'لم تخرج البضاعة بعد، ألغِ الفاتورة بدلاً من تصحيحها.');
     }
     checkDayAndRate(ctx);
     const target = entries[at], old = target.read;
     const others = entries.filter((e, k) => k !== at).map(e => e.read);
+    const order = withOldLineTax(stored, others);
 
     let asked;
     if (!ctx.single) {
@@ -509,14 +524,14 @@ export const correctInvoice = (order, rawAsk, rawCtx) => guarded(() => {
         netLE: old.netLE, vatLE: old.vatLE, grossLE: old.grossLE, parts: copy(old.parts),
         issuedAt: ctx.now, user: ctx.user, reason, correctedInvoiceNumber: invoice.number,
     };
-    const stored = storedList(order, entries).map(e => (e === target.raw ? invoice : e));
+    const nextList = storedList(stored, entries).map(e => (e === target.raw ? invoice : e));
     const all = entries.map((e, k) => (k === at ? invoice : e.read));
     const header = headerFor(order, all, headerNumber(order) !== '');
-    const voided = appended(order.voidedInvoices, record), notes = appended(order.creditNotes, note);
-    order.voidedInvoices = voided;
-    order.creditNotes = notes;
-    write(order, stored, header);
-    return { ok: true, invoice: copy(invoice), replaced: copy(old), creditNoteNumber, nextStatus: null };
+    const voided = appended(stored.voidedInvoices, record), notes = appended(stored.creditNotes, note);
+    stored.voidedInvoices = voided;
+    stored.creditNotes = notes;
+    write(stored, nextList, header);
+    return { ok: true, invoice: copy(invoice), replaced: copy(old), creditNoteNumber, nextStatus: null, taxGiven: keepLineTax(stored, order) };
 });
 
 // ---------- changed orders ----------
@@ -535,7 +550,9 @@ const lineMap = (order) => {
 
 export const valueRefusal = (before, after, options) => guarded(() => {
     const invoices = readInvoices(before, options?.dayOf);
-    if (!invoices.length || isServiceOnly(before)) return null;
+    if (!invoices.length) return null;
+    // one invoice for everything: what is added to the order could not be invoiced any more
+    if (isServiceOnly(before)) return raiseRefusal({ single: isServiceOnly(after), status: options?.status, count: invoices.length, was: orderFigures(before).gross, is: orderFigures(after).gross, invoiced: sumOf(invoices, 'amount'), currency: currencyOf(after) });
     const fix = 'Void or correct the invoice first.', fixAr = 'ألغِ الفاتورة أو صححها أولاً.';
     const no = (en, ar) => stop(400, `${en} ${fix}`, `${ar} ${fixAr}`);
 
