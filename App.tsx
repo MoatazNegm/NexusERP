@@ -13,7 +13,8 @@ import { DashboardFinanceCards, AccountStatusView } from './components/FinanceBa
 import { OrderDetailsModal } from './components/OrderDetailsModal';
 import { FinanceModule } from './components/FinanceModule';
 import FinanceDashboard, { FinanceDashboardFilter } from './components/FinanceDashboard';
-import { LanguageProvider } from './contexts/LanguageContext';
+import { LanguageProvider, LANGUAGE_CHANGE_EVENT, Language } from './contexts/LanguageContext';
+import { translations } from './locales/translations';
 import { unreadableFigures, UnreadableNotice } from './components/UnreadableFigures';
 import { GovEInvoiceModule } from './components/GovEInvoiceModule';
 import { FactoryModule } from './components/FactoryModule';
@@ -36,6 +37,21 @@ import { poReleasedQty } from './shared/allocHeld';
 import { marginBlanket } from './shared/contractLink'; // t193
 
 // Backend handles threshold calculation (isOverdue flag)
+
+interface SubMenu {
+  tabs: string[];
+  label: (tab: string) => string;
+  badges?: Record<string, number | undefined>;
+  badgeCalm?: Record<string, boolean>;
+}
+interface MenuState {
+  owner: string;
+  opened: Partial<Record<View, boolean>>; // the tab lists that are unfolded
+  current: Partial<Record<View, string>>; // the open tab of a screen, as the screen reports it
+  requests: Partial<Record<View, { tab: string; n: number }>>; // the tab picked in the menu; n counts the picks, so the same tab can be picked again
+  badges: Partial<Record<View, Record<string, number | undefined>>>;
+}
+const EMPTY_MENU: MenuState = { owner: '', opened: {}, current: {}, requests: {}, badges: {} };
 
 const App: React.FC = () => {
   const [currentUser, setCurrentUser] = useState<User | null>(() => {
@@ -70,7 +86,9 @@ const App: React.FC = () => {
   const [adminSandboxes, setAdminSandboxes] = useState<AdminSandboxInfo[]>([]);
   const [isSwitchingSandbox, setIsSwitchingSandbox] = useState(false);
 
-  const effectivelyCollapsed = isSidebarCollapsed && !isSidebarHovered;
+  const [isSidebarFocused, setIsSidebarFocused] = useState(false); // the keyboard focus is in the menu: it unfolds as under the mouse
+
+  const effectivelyCollapsed = isSidebarCollapsed && !isSidebarHovered && !isSidebarFocused;
 
   const handleConfirmReset = async () => {
     try {
@@ -122,6 +140,8 @@ const App: React.FC = () => {
     setOrders([]);
     setContracts(null);
     setAdminSandboxes([]);
+    setActiveView('dashboard'); // the next user starts on the own first screen (the access check below moves on from the dashboard)
+    setIsSidebarFocused(false);
     setRefreshKey(prev => prev + 1);
   };
 
@@ -274,6 +294,63 @@ const App: React.FC = () => {
       return roleAllowed && moduleAllowed && !isHidden;
     });
   }, [effectiveRoles, config.modules, isManager]);
+
+  // Side menu language: follows the language chosen on the screen that is open. Only the screens below have a
+  // language switch (each remembers its own choice under nexus_lang_<pageId>); on every other screen the menu is English.
+  const MENU_LANG_PAGE: Partial<Record<View, string>> = {
+    finance: 'finance', financeDashboard: 'financeDashboard', accountStatus: 'finance', sourcing: 'sourcing', procurement: 'procurement', factory: 'factory', inventory: 'inventory',
+  };
+  const [menuLangTick, setMenuLangTick] = useState(0);
+  useEffect(() => {
+    const onLangChange = () => setMenuLangTick(n => n + 1);
+    window.addEventListener(LANGUAGE_CHANGE_EVENT, onLangChange);
+    return () => window.removeEventListener(LANGUAGE_CHANGE_EVENT, onLangChange);
+  }, []);
+  const menuLanguage: Language = useMemo(() => {
+    const pageId = MENU_LANG_PAGE[activeView];
+    if (!pageId) return 'en';
+    try { return localStorage.getItem(`nexus_lang_${pageId}`) === 'ar' ? 'ar' : 'en'; } catch { return 'en'; }
+  }, [activeView, menuLangTick]);
+  const menuLabel = (item: { id: string; label: string }) =>
+    menuLanguage === 'ar' ? (translations.ar?.sideMenu?.[item.id] || item.label) : item.label;
+
+  // Side menu tabs: an item with tabs lists them under it (the tab bars inside the screens were removed).
+  // What is open belongs to one sign-in (user and sandbox): the next user never gets the tab of the one before.
+  const menuOwner = currentUser ? `${currentUser.username}_${currentUser.sandboxOwner || 'live'}` : '';
+  const [menuState, setMenuState] = useState<MenuState>({ ...EMPTY_MENU, owner: menuOwner });
+  const menu: MenuState = menuState.owner === menuOwner ? menuState : { ...EMPTY_MENU, owner: menuOwner };
+  const changeMenu = (change: (m: MenuState) => Partial<MenuState>) =>
+    setMenuState(prev => { const m = prev.owner === menuOwner ? prev : { ...EMPTY_MENU, owner: menuOwner }; return { ...m, ...change(m) }; });
+  const openTab = (view: View, tab: string) => {
+    changeMenu(m => ({ requests: { ...m.requests, [view]: { tab, n: (m.requests[view]?.n || 0) + 1 } }, opened: { ...m.opened, [view]: true } }));
+    setActiveView(view);
+  };
+  // What every screen with tabs gets: the tab picked in the menu (only one this user has there), and where it reports its open tab.
+  const tabProps = <T extends string>(view: View) => {
+    const request = menu.requests[view];
+    return {
+      requestedTab: request && subMenus[view]?.tabs.includes(request.tab) ? request as { tab: T; n: number } : undefined,
+      onTabChange: (tab: T) => changeMenu(m => ({ current: { ...m.current, [view]: tab } })),
+    };
+  };
+  const onTabBadges = (view: View) => (badges: Record<string, number | undefined>) => changeMenu(m => ({ badges: { ...m.badges, [view]: badges } }));
+  // The counts of an open screen are the ones it reports (as its tab bar had them). For a closed screen they come from the orders
+  // loaded here, which are refreshed all the time, or are not shown: never an old number.
+  const badgesOf = (view: View, closed: Record<string, number | undefined> = {}) => (activeView === view && menu.badges[view]) || closed;
+  // Side menu text is in normal case, so a tab name stored in lower case ("modules") starts with a capital.
+  const sentenceCase = (text: string) => text ? text.charAt(0).toUpperCase() + text.slice(1) : text;
+  const tabText = (section: string, tab: string) => translations[menuLanguage]?.[section]?.tabs?.[tab] || translations.en?.[section]?.tabs?.[tab];
+  // One entry per screen with tabs. badgeCalm: a count shown in blue (information) instead of red.
+  const subMenus: Partial<Record<View, SubMenu>> = {
+    // Order Management
+    // Technical Review
+    // Finance Operations
+    // Procurement
+    // Inventory & Hub
+    // Shipment
+    // Suppliers
+    // Settings
+  };
 
   // View Access Enforcement: Redirect if activeView is not in navItems (missing permission)
   useEffect(() => {
@@ -589,13 +666,13 @@ const App: React.FC = () => {
                     <div className="text-2xl font-black text-slate-800">
                       {(dashboardMetrics.revenueByCurrency[DEFAULT_CURRENCY] || 0).toLocaleString()} {DEFAULT_CURRENCY}
                     </div>
-                    <div className="text-[10px] text-slate-400 font-bold uppercase mt-1">Open Contract Value</div>
+                    <div className="text-[12px] text-slate-400 font-bold mt-1">Open Contract Value</div>
                   </div>
                   {Object.entries(dashboardMetrics.revenueByCurrency)
                     .filter(([cur]) => cur !== DEFAULT_CURRENCY)
                     .map(([cur, val]) => (
                       <div key={cur} className="flex justify-between items-baseline pt-2 border-t border-slate-100">
-                        <span className="text-[10px] font-black text-slate-400 uppercase">{cur} Revenue</span>
+                        <span className="text-[12px] font-bold text-slate-400">{cur} Revenue</span>
                         <span className="text-sm font-black text-slate-700">{val.toLocaleString()} {cur}</span>
                       </div>
                     ))}
@@ -607,26 +684,26 @@ const App: React.FC = () => {
                     <div className="text-2xl font-black text-teal-600">
                       {(dashboardMetrics.blanketRevenueByCurrency[DEFAULT_CURRENCY] || 0).toLocaleString()} {DEFAULT_CURRENCY}
                     </div>
-                    <div className="text-[10px] text-slate-400 font-bold uppercase mt-1">Blanket Order Value</div>
+                    <div className="text-[12px] text-slate-400 font-bold mt-1">Blanket Order Value</div>
                   </div>
                   {Object.entries(dashboardMetrics.blanketRevenueByCurrency)
                     .filter(([cur]) => cur !== DEFAULT_CURRENCY)
                     .map(([cur, val]) => (
                       <div key={cur} className="flex justify-between items-baseline pt-2 border-t border-slate-100">
-                        <span className="text-[10px] font-black text-slate-400 uppercase">{cur} Revenue</span>
+                        <span className="text-[12px] font-bold text-slate-400">{cur} Revenue</span>
                         <span className="text-sm font-black text-slate-700">{val.toLocaleString()} {cur}</span>
                       </div>
                     ))}
                 </div>
               </DashboardCard>
               <DashboardCard id="margin" title="Portfolio Margin" icon="fa-chart-pie" onClose={() => { }}>
-                <div className="p-4"><div className="text-2xl font-black text-emerald-600">{dashboardMetrics.marginPct.toFixed(1)}%</div><div className="text-[10px] text-slate-400 font-bold uppercase mt-1">Average Yield</div></div>
+                <div className="p-4"><div className="text-2xl font-bold text-emerald-600">{dashboardMetrics.marginPct.toFixed(1)}%</div><div className="text-[12px] text-slate-400 font-bold mt-1">Average Yield</div></div>
               </DashboardCard>
               <DashboardCard id="active" title="Active Records" icon="fa-folder-tree" onClose={() => { }}>
-                <div className="p-4"><div className="text-2xl font-black text-blue-600">{orders.filter(o => ![OrderStatus.FULFILLED, OrderStatus.REJECTED].includes(o.status)).length}</div><div className="text-[10px] text-slate-400 font-bold uppercase mt-1">Orders in Pipeline</div></div>
+                <div className="p-4"><div className="text-2xl font-bold text-blue-600">{orders.filter(o => ![OrderStatus.FULFILLED, OrderStatus.REJECTED].includes(o.status)).length}</div><div className="text-[12px] text-slate-400 font-bold mt-1">Orders in Pipeline</div></div>
               </DashboardCard>
               <DashboardCard id="risk" title="Risk Alerts" icon="fa-triangle-exclamation" onClose={() => { }}>
-                <div className="p-4"><div className="text-2xl font-black text-rose-600">{dashboardMetrics.riskCount}</div><div className="text-[10px] text-slate-400 font-bold uppercase mt-1">Blocked POs</div></div>
+                <div className="p-4"><div className="text-2xl font-bold text-rose-600">{dashboardMetrics.riskCount}</div><div className="text-[12px] text-slate-400 font-bold mt-1">Blocked POs</div></div>
               </DashboardCard>
             </div>
 
@@ -641,19 +718,19 @@ const App: React.FC = () => {
                     <i className="fa-solid fa-triangle-exclamation"></i>
                   </div>
                   <div>
-                    <h3 className="text-xl font-black uppercase tracking-tight">Severe Strategic Alerts</h3>
-                    <p className="text-xs font-bold opacity-80 uppercase tracking-widest">Immediate intervention required: Negative Margin Violation</p>
+                    <h3 className="text-xl font-bold">Severe Strategic Alerts</h3>
+                    <p className="text-xs font-bold opacity-80">Immediate intervention required: Negative Margin Violation</p>
                   </div>
                 </div>
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                   {dashboardMetrics.negativeMarginOrders.map(o => (
                     <div key={o.id} onClick={() => setSelectedOrderForModal(o)} className="bg-white/10 hover:bg-white/20 border border-white/10 p-4 rounded-2xl cursor-pointer transition-all">
                       <div className="flex justify-between items-start">
-                        <span className="font-mono text-[10px] font-black uppercase text-rose-200">{o.internalOrderNumber}</span>
-                        <span className="text-[8px] font-black px-1.5 py-0.5 bg-rose-900/50 rounded uppercase">Critical</span>
+                        <span className="font-mono text-[12px] font-bold text-rose-200">{o.internalOrderNumber}</span>
+                        <span className="text-[11px] font-bold px-1.5 py-0.5 bg-rose-900/50 rounded">Critical</span>
                       </div>
                       <div className="font-black text-sm mt-1 truncate">{o.customerName}</div>
-                      <div className="text-[9px] font-bold opacity-70 mt-2 uppercase flex justify-between">
+                      <div className="text-[11px] font-bold opacity-70 mt-2 flex justify-between">
                         <span>SOP Breach</span>
                         <span>View BoM Breakdown <i className="fa-solid fa-chevron-right ml-1"></i></span>
                       </div>
@@ -667,20 +744,20 @@ const App: React.FC = () => {
             <div className="bg-white p-8 rounded-[2.5rem] border border-slate-200 shadow-sm space-y-6">
               <div className="flex justify-between items-center border-b border-slate-100 pb-4">
                 <div>
-                  <h3 className="text-lg font-black text-slate-800 uppercase tracking-tight">Pipeline Lifecycle Health</h3>
-                  <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mt-0.5">Global Status Distribution & Threshold Monitoring</p>
+                  <h3 className="text-lg font-bold text-slate-800">Pipeline Lifecycle Health</h3>
+                  <p className="text-[12px] font-bold text-slate-400 mt-0.5">Global Status Distribution & Threshold Monitoring</p>
                 </div>
                 <div className="flex items-center gap-2">
                   {canExportDashboardPdf && (
                     <button
                       onClick={handleExportDashboardSummaryPdf}
-                      className="text-[10px] font-black text-blue-700 uppercase px-3 py-1 bg-blue-50 border border-blue-200 rounded-full hover:bg-blue-100 transition-colors"
+                      className="text-[12px] font-bold text-blue-700 px-3 py-1 bg-blue-50 border border-blue-200 rounded-full hover:bg-blue-100 transition-colors"
                     >
                       Export Dashboard PDF
                     </button>
                   )}
                   {dashboardStatusFilter && (
-                    <button onClick={() => setDashboardStatusFilter(null)} className="text-[10px] font-black text-rose-500 uppercase px-3 py-1 bg-rose-50 border border-rose-100 rounded-full">Clear Stage Filter</button>
+                    <button onClick={() => setDashboardStatusFilter(null)} className="text-[12px] font-bold text-rose-500 px-3 py-1 bg-rose-50 border border-rose-100 rounded-full">Clear Stage Filter</button>
                   )}
                 </div>
               </div>
@@ -701,12 +778,12 @@ const App: React.FC = () => {
                         }`}
                     >
                       {stats.hasOverdue && (
-                        <div className="absolute top-0 right-0 p-2 text-[8px] text-rose-600 animate-pulse">
+                        <div className="absolute top-0 right-0 p-2 text-[11px] text-rose-600 animate-pulse">
                           <i className="fa-solid fa-clock-rotate-left"></i>
                         </div>
                       )}
                       {stats.hasViolation && (
-                        <div className="absolute top-0 right-6 p-2 text-[8px] text-rose-600 animate-bounce">
+                        <div className="absolute top-0 right-6 p-2 text-[11px] text-rose-600 animate-bounce">
                           <i className="fa-solid fa-triangle-exclamation"></i>
                         </div>
                       )}
@@ -716,7 +793,7 @@ const App: React.FC = () => {
                         <i className={`fa-solid ${cfg.icon}`}></i>
                       </div>
                       <div>
-                        <div className={`text-[9px] font-black uppercase tracking-tight leading-tight mb-1 ${stats.hasOverdue || stats.hasViolation ? 'text-rose-700' : isActive ? 'text-blue-700' : 'text-slate-500'
+                        <div className={`text-[11px] font-bold leading-tight mb-1 ${stats.hasOverdue || stats.hasViolation ? 'text-rose-700' : isActive ? 'text-blue-700' : 'text-slate-500'
                           }`}>{cfg.label}</div>
                         <div className={`text-xl font-black ${stats.hasOverdue || stats.hasViolation ? 'text-rose-600' : 'text-slate-800'}`}>{stats.count}</div>
                       </div>
@@ -799,6 +876,8 @@ const App: React.FC = () => {
       <aside
         onMouseEnter={() => setIsSidebarHovered(true)}
         onMouseLeave={() => setIsSidebarHovered(false)}
+        onFocus={e => { if (e.target.matches(':focus-visible')) setIsSidebarFocused(true); }}
+        onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setIsSidebarFocused(false); }}
         className={`${effectivelyCollapsed ? 'w-20' : 'w-72'} bg-slate-900 text-slate-300 flex flex-col fixed h-full z-[60] transition-all duration-300 shadow-2xl border-r border-white/5`}
       >
         <div className="p-6 mb-2">
@@ -850,18 +929,75 @@ const App: React.FC = () => {
           )}
         </div>
         <nav className="flex-1 px-4 space-y-1 overflow-y-auto custom-scrollbar">
-          {navItems.map(item => (
-            <button
-              key={item.id}
-              onClick={() => setActiveView(item.id as View)}
-              className={`w-full flex items-center gap-4 px-4 py-3.5 rounded-2xl transition-all group ${activeView === item.id ? 'bg-blue-600 text-white shadow-lg shadow-blue-900/50' : 'hover:bg-white/5 hover:text-white'}`}
-            >
-              <div className={`w-5 h-5 flex items-center justify-center ${activeView === item.id ? 'text-white' : 'text-slate-500 group-hover:text-blue-400'}`}>
-                <i className={`fa-solid ${item.icon} text-sm`}></i>
-              </div>
-              {!effectivelyCollapsed && <span className="font-bold text-[10px] uppercase tracking-widest">{item.label}</span>}
-            </button>
-          ))}
+          {navItems.map(item => {
+            const view = item.id as View;
+            const sub = subMenus[view];
+            const isOpen = Boolean(menu.opened[view]);
+            const isAr = menuLanguage === 'ar';
+            return (
+              <React.Fragment key={item.id}>
+                <div className="relative">
+                  <button
+                    onClick={() => {
+                      // From another screen an item with tabs opens its first tab, as before.
+                      if (sub && activeView !== view) openTab(view, sub.tabs[0]);
+                      else if (sub) changeMenu(m => ({ opened: { ...m.opened, [view]: true } }));
+                      else setActiveView(view);
+                    }}
+                    data-testid={`sidebar-${item.id}`}
+                    aria-current={activeView === view ? 'page' : undefined}
+                    aria-label={effectivelyCollapsed ? menuLabel(item) : undefined}
+                    className={`w-full flex items-center gap-4 px-4 py-3.5 rounded-2xl transition-all group ${sub && !effectivelyCollapsed ? 'pr-11' : ''} ${activeView === view ? 'bg-blue-600 text-white shadow-lg shadow-blue-900/50' : 'hover:bg-white/5 hover:text-white'}`}
+                  >
+                    <div className={`w-5 h-5 flex items-center justify-center ${activeView === view ? 'text-white' : 'text-slate-500 group-hover:text-blue-400'}`}>
+                      <i className={`fa-solid ${item.icon} text-sm`}></i>
+                    </div>
+                    {!effectivelyCollapsed && (isAr
+                      // Arabic: no letter-spacing (spacing breaks the joined letters), slightly larger to stay readable.
+                      ? <span dir="rtl" className="font-bold text-[14px]">{menuLabel(item)}</span>
+                      : <span className="font-semibold text-[13px] text-left">{item.label}</span>)}
+                  </button>
+                  {sub && !effectivelyCollapsed && (
+                    <button
+                      type="button"
+                      data-testid={`sidebar-${item.id}-toggle`}
+                      aria-expanded={isOpen}
+                      aria-label={isAr ? `تبويبات ${menuLabel(item)}` : `${item.label}: tabs`}
+                      title={isOpen ? (isAr ? 'إخفاء التبويبات' : 'Hide tabs') : (isAr ? 'عرض التبويبات' : 'Show tabs')}
+                      onClick={() => changeMenu(m => ({ opened: { ...m.opened, [view]: !m.opened[view] } }))}
+                      className={`absolute right-3 top-1/2 -translate-y-1/2 w-7 h-7 flex items-center justify-center rounded-lg hover:bg-white/10 hover:text-white ${activeView === view ? 'text-white' : 'text-slate-400'}`}
+                    >
+                      <i className={`fa-solid ${isOpen ? 'fa-chevron-up' : 'fa-chevron-down'} text-[9px]`}></i>
+                    </button>
+                  )}
+                </div>
+                {sub && isOpen && !effectivelyCollapsed && (
+                  <div className="ml-9 mt-1 mb-2 pl-3 border-l border-white/10 space-y-0.5" data-testid={`sidebar-${item.id}-tabs`}>
+                    {sub.tabs.map(tab => {
+                      const isCurrent = activeView === view && (menu.current[view] || sub.tabs[0]) === tab;
+                      const count = sub.badges?.[tab] || 0;
+                      return (
+                        <button
+                          key={tab}
+                          type="button"
+                          data-testid={`sidebar-${item.id}-tab-${tab}`}
+                          onClick={() => openTab(view, tab)}
+                          aria-current={isCurrent ? 'true' : undefined}
+                          dir={isAr ? 'rtl' : undefined}
+                          className={`w-full px-3 py-2 rounded-xl transition-all ${isAr ? 'text-right text-[13px] font-bold' : 'text-left text-[12px] font-semibold'} ${isCurrent ? 'bg-white/10 text-white' : 'text-slate-400 hover:bg-white/5 hover:text-white'}`}
+                        >
+                          {isAr ? sub.label(tab) : sentenceCase(sub.label(tab))}
+                          {count > 0 && (
+                            <span className={`${isAr ? 'mr-2' : 'ml-2'} px-1.5 py-0.5 rounded-full ${sub.badgeCalm?.[tab] ? 'bg-blue-600' : 'bg-rose-600'} text-white text-[10px] font-bold`} data-testid={`sidebar-${item.id}-badge-${tab}`}>{count}</span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </React.Fragment>
+            );
+          })}
         </nav>
 
 
@@ -872,8 +1008,8 @@ const App: React.FC = () => {
                 {currentUser.username.slice(0, 2)}
               </div>
               <div className="flex-1 min-w-0">
-                <p className="text-[10px] font-black text-white truncate uppercase tracking-tighter leading-none">{currentUser.name}</p>
-                <p className="text-[9px] text-slate-500 mt-1 font-bold uppercase tracking-tight leading-none">{effectiveRoles[0]}</p>
+                <p className="text-[13px] font-bold text-white truncate leading-tight">{currentUser.name}</p>
+                <p className="text-[11px] text-slate-400 mt-0.5 font-semibold truncate leading-tight">{effectiveRoles[0]}</p>
               </div>
               <button onClick={() => setIsChangePassOpen(true)} className="text-slate-500 hover:text-blue-400 transition-colors">
                 <i className="fa-solid fa-key text-xs"></i>

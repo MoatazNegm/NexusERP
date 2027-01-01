@@ -18,6 +18,7 @@ interface SortableTableProps<T> {
     theadClassName?: string;
     rowClassName?: string | ((row: T, index: number) => string);
     emptyMessage?: string;
+    emptyClassName?: string; // style of the empty-table message (default: the original look)
     emptyColSpan?: number;
     storageKey?: string; // localStorage key for persisting column order
     onRowClick?: (row: T, index: number) => void;
@@ -32,6 +33,7 @@ export function SortableTable<T>({
     theadClassName = 'bg-slate-50 text-[10px] font-black uppercase text-slate-400 tracking-widest border-b',
     rowClassName = 'hover:bg-slate-50 transition-colors',
     emptyMessage = 'No data.',
+    emptyClassName = 'px-8 py-16 text-center text-slate-300 italic text-xs font-black uppercase tracking-widest',
     emptyColSpan,
     storageKey,
     onRowClick,
@@ -181,7 +183,7 @@ export function SortableTable<T>({
                 ))}
                 {sortedData.length === 0 && (
                     <tr>
-                        <td colSpan={emptyColSpan || orderedColumns.length} className="px-8 py-16 text-center text-slate-300 italic text-xs font-black uppercase tracking-widest">
+                        <td colSpan={emptyColSpan || orderedColumns.length} className={emptyClassName}>
                             {emptyMessage}
                         </td>
                     </tr>

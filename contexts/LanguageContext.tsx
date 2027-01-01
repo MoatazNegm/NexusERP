@@ -3,6 +3,9 @@ import { translations } from '../locales/translations';
 
 export type Language = 'en' | 'ar';
 
+// Fired on window whenever a page's language is set or toggled (detail: { pageId, language }).
+export const LANGUAGE_CHANGE_EVENT = 'nexus-lang-change';
+
 interface LanguageContextType {
   language: Language;
   toggleLanguage: () => void;
@@ -64,7 +67,11 @@ export const LanguageProvider: React.FC<LanguageProviderProps> = ({ children, pa
     try {
       localStorage.setItem(storageKey, language);
     } catch {}
-  }, [language, storageKey]);
+    // Tells the side menu (App.tsx) that this page's language changed, so it can follow it.
+    try {
+      window.dispatchEvent(new CustomEvent(LANGUAGE_CHANGE_EVENT, { detail: { pageId, language } }));
+    } catch {}
+  }, [language, storageKey, pageId]);
 
   const toggleLanguage = () => {
     setLanguage(prev => prev === 'en' ? 'ar' : 'en');
