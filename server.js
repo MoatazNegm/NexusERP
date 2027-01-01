@@ -135,6 +135,9 @@ import { owedWithoutPoRefusal } from './shared/owedWithoutPo.js';
 import { newPartRefusal } from './shared/newPartOwed.js';
 import { capitaliseType, dropSupplierOnAddedParts, dropSupplierOnOutsourcing, dropSupplierOnUpdatedPart, linesWithId } from './shared/outsourceSupplier.js';
 import { planNoNewOutsourcingDebt } from './shared/outsourceOwed.js';
+import { keepReservedSuppliers, dropReservedSupplier } from './shared/reservedSupplier.js'; // t157-g1
+import { checkUnnamedReserved } from './shared/unnamedReserved.js'; // t157-g1
+import { isPoWithoutSupplier } from './shared/issuedPo.js'; // t157-g1
 import { giveUpSupplier, takeBackSupplier } from './shared/issuedPo.js';
 import { markServiceCost, serviceCostText } from './shared/serviceCost.js';
 import { nameShareSupplier, shareSupplierText } from './shared/shareSupplier.js'; // t229
@@ -5849,6 +5852,51 @@ const allocStoredLine = (snapshot, order, item) => {
 //    same link fields, one entry for one entry (t155: at any place in the line, also on a renamed line); otherwise it loses them.
 // Paths that never run processedOrderInternal (backup restore, full restore) keep the stored links as they are.
 const ALLOC_SRC_F = ['allocatedFromStockOrderId', 'allocatedFromStockOrderRef', 'allocatedFromStockCompId', 'allocatedFromStockItemId'];
+// t157-g1 (money): units taken from a stock order that hold its PO. Their supplier is the stock order's: a line edit or update-component keeps
+// the stored one. Without an id, units of an issued outsourcing contract are refused another PO number, status, source or PO group as units
+// with an id are (allocPartClientRefusal), and keep their link to the stock order; before, 114 was owed to nobody by name, or the stock
+// order got units back that the order kept.
+const takenOnPo = (order, orders) => (c) => stockCopyHoldsPo(c) && isRealStockAllocation(order, c, orders);
+const unnamedTaken = (order, sentLines, orders) => {
+    const taken = takenOnPo(order, orders);
+    return checkUnnamedReserved(order.items, sentLines, (c) => taken(c) && isPoWithoutSupplier(c));
+};
+const skipUnnamedTaken = (order, sentLines) => !order || order.status === OrderStatus.REJECTED || !Array.isArray(sentLines);
+const putStoredFields = (stored, sent, fields) => fields.forEach(f => { if (Object.hasOwn(stored, f)) sent[f] = stored[f]; else delete sent[f]; });
+// First call, on the parts as sent (before the passes that take a PO number or a status off a part they cannot pair).
+// An earlier stage of the same contract is no change but an older copy (the contract started meanwhile): the stored stage stays.
+const CONTRACT_STAGES = ['ORDERED', 'WAITING_CONTRACT_START', 'RUNNING_CONTRACT'];
+const unnamedTakenRefusal = (order, sentLines, orders) => {
+    if (skipUnnamedTaken(order, sentLines)) return null;
+    const { links, changed, unsure } = unnamedTaken(order, sentLines, orders);
+    const isStage = (p) => CONTRACT_STAGES.includes(String(p.status ?? '').trim().toUpperCase());
+    const older = changed.filter(({ stored, sent, fields }) => fields.length === 1 && fields[0] === 'status' && isStage(stored) && isStage(sent));
+    const refused = changed.filter(c => !older.includes(c));
+    const num = order && (order.internalOrderNumber || order.id);
+    if (refused.length) {
+        const { stored: s, fields } = refused[0], ref = s.allocatedFromStockOrderRef || s.allocatedFromStockOrderId;
+        const names = { status: ['status', 'الحالة'], poNumber: ['PO number', 'رقم أمر الشراء'], sendPoId: ['PO group', 'مجموعة أمر الشراء'], source: ['source', 'المصدر'] };
+        return { error: `Refused: in order ${num} a part taken from stock would change what the stock order owns: ${s.description || 'part'} (from stock order ${ref}: ${fields.map(f => names[f][0]).join(', ')}). The status, PO number and source of a stock-allocation part follow its stock order. Nothing was changed.`,
+            errorAr: `مرفوض: في الطلب ${num} مكوّن مأخوذ من المخزون سيتغير فيه ما يملكه أمر المخزون ${ref} (${fields.map(f => names[f][1]).join('، ')}). حالة هذا المكوّن ورقم أمر الشراء ومصدره تتبع أمر المخزون. لم يتم تغيير أي شيء.` };
+    }
+    if (unsure.length) {
+        const s = unsure[0].stored;
+        return { error: `Refused: in order ${num} it is not clear from which stock order the part ${s.description || 'part'} was taken: its link to the stock order was not sent and another part looks the same. Open the order again and repeat the change. Nothing was changed.`,
+            errorAr: `مرفوض: في الطلب ${num} لا يتضح من أي أمر مخزون أُخذ المكوّن ${s.description || ''}: لم يُرسل ارتباطه بأمر المخزون ويوجد مكوّن آخر مشابه له. افتح الطلب من جديد وكرر التعديل. لم يتم تغيير أي شيء.` };
+    }
+    older.forEach(({ stored, sent }) => putStoredFields(stored, sent, ['status']));
+    links.forEach(({ stored, sent }) => putStoredFields(stored, sent, ['id', ...ALLOC_SRC_F]));
+    return null;
+};
+// Second call, after those passes: what they took off such a unit (moved to another line) goes back as stored. Nothing the client sent is left
+// in these fields: the first call refused it.
+const unnamedTakenPutBack = (order, sentLines, orders) => {
+    if (skipUnnamedTaken(order, sentLines)) return;
+    unnamedTaken(order, sentLines, orders).changed.forEach(({ stored, sent }) => {
+        putStoredFields(stored, sent, ['status', 'poNumber', 'sendPoId', 'source', 'supplierId', 'supplierName', 'issuedPoNumber', 'issuedToId', 'issuedToName', ...ALLOC_SRC_F]);
+        allocLinkFresh.add(sent);
+    });
+};
 const allocSrcHas = (c, f) => Object.prototype.hasOwnProperty.call(c, f);
 const allocSrcAny = (c) => ALLOC_SRC_F.some(f => allocSrcHas(c, f));
 const allocSrcSame = (a, b) => ALLOC_SRC_F.every(f => allocSrcHas(a, f) === allocSrcHas(b, f) && (!allocSrcHas(a, f) || a[f] === b[f]));
@@ -10184,6 +10232,7 @@ const updateInCollection = (col) => (req, res) => {
         { const dl = dupLineIdRefusal(oldItem, req.body.items, oldItem.internalOrderNumber || oldItem.id); if (dl) return res.status(400).json(dl); }
         // v1.0001338 (ERP-1338-MINOR (e), stored stock): no copy of an own-stock part with the same id (it would reserve the same stock again)
         { const os = ownStockDupPartRefusal(oldItem, req.body.items, oldItem.internalOrderNumber || oldItem.id); if (os) return res.status(400).json(os); }
+        if (col === 'orders') { const utS = unnamedTakenRefusal(oldItem, req.body.items, db.orders || []); if (utS) return res.status(400).json(utS); } // t157-g1 (money): on the parts as sent
         // Round 1324 (ERP-IDLESS-PO-PART): the mirror / PO-lock exemption fields (allocatedQty, isExtension, forStock, originalQuantity,
         // splitFromExtensionPo) are server-owned: each line and part keeps them exactly as stored, a new one gets none
         if (Array.isArray(req.body.items)) exemptFlagsKeepStored(oldItem.items, req.body.items);
@@ -10195,6 +10244,7 @@ const updateInCollection = (col) => (req, res) => {
         // Round 1327 (ERP-1326-M2, N6-N8): receivedQty kept only as the number 0 / null / absent; non-text and server-only statuses,
         // consumedQty and receivedValueNet dropped on unpaired parts (create too)
         if (Array.isArray(req.body.items)) newPartsServerFields(oldItem.items, req.body.items, { receiptOnly: true, out: rcvOutS });
+        if (col === 'orders') unnamedTakenPutBack(oldItem, req.body.items, db.orders || []); // t157-g1
         // v1.0001319 (ERP-ITEMS-PUT-NOLOCK, money): the save may not drop or replace a part holding an issued supplier PO (Cancel PO first)
         const poS = poPartsDropRefusal(oldItem, Array.isArray(req.body.items) ? req.body.items : [], db.orders || []);
         if (poS) return res.status(400).json(poS);
@@ -10237,6 +10287,7 @@ const updateInCollection = (col) => (req, res) => {
         // ERP-OWNSTOCK-RAISE-RESERVE: a raised used-up own-stock part is taken from stock again and reserves the extra units
         // Last of the field rules, so the refusals above judge the values as sent: a plain save writes no buying fields.
         if (Array.isArray(req.body.items)) (mhOrderHeldForMargin(db, oldItem) ? pfKeepBuyingWithoutCostLoss : buyingFieldsKeepStored)(oldItem.items, req.body.items); // t125
+        if (col === 'orders') unnamedTakenPutBack(oldItem, req.body.items, db.orders || []); // t157-g1: the pass above sets the status of a part it cannot pair
         if (Array.isArray(req.body.items)) stockLinksPutBack(oldItem.items, req.body.items, db.orders); // t155 (money): before the rules that read the link
         { const stS = stockTakenRefusal(db, oldItem, req.body.items); if (stS) return res.status(400).json(stS); } // t170
         if (col === 'orders' && req.body.items !== undefined) { const rmS = removalRefusal(db, oldItem, req.body.items); if (rmS) return res.status(400).json(rmS); const dsS = sourceGoneRefusal(oldItem, req.body.items, entrySourceOf(db, oldItem)); if (dsS) return res.status(400).json(dsS); }
@@ -12117,6 +12168,8 @@ app.put('/api/v1/orders/:id/items/:itemId', (req, res) => {
     }
     // Round 1324 (ERP-IDLESS-PO-PART): the line keeps its stored exemption fields (allocatedQty, isExtension, forStock, originalQuantity,
     // splitFromExtensionPo); the parts sent keep theirs as stored, a new part gets none
+    // t157-g1 (money): units taken from a contract, stored without an id, judged on the parts as sent
+    if (Array.isArray(req.body?.components)) { const utL = unnamedTakenRefusal({ ...order, items: [oldItem] }, [{ components: req.body.components }], db.orders || []); if (utL) return res.status(400).json(utL); }
     // t211: judged on the parts as sent, before the passes below change them
     const award = req.body && Object.hasOwn(req.body, 'components') ? lineAwardPairing(oldItem, req.body.components) : null;
     let poDroppedL = 0; const rcvOutL = []; // Round 1326 (ERP-PART-RECEIVED-CLIENT (3)): counts for the order log line
@@ -12125,6 +12178,7 @@ app.put('/api/v1/orders/:id/items/:itemId', (req, res) => {
         dropClientLots(req.body);
         if (Array.isArray(req.body.components)) keepStoredLots([oldItem], [{ id: oldItem.id, components: req.body.components }]);
         if (Array.isArray(req.body.components)) exemptFlagsKeepStored([oldItem], [{ id: oldItem.id, components: req.body.components }]);
+        if (award) keepReservedSuppliers(award.partOf, takenOnPo(order, db.orders || [])); // t157-g1 (money)
         if (Array.isArray(req.body.components)) poDroppedL = poFieldsKeepStored([oldItem], [{ id: oldItem.id, components: req.body.components }]); // Round 1325 round 3 (money)
         // Money: an awarded part keeps its award. Before the refusals below, which judge the values the line will store.
         if (Array.isArray(req.body.components)) lineAwardKeepStored(oldItem, req.body.components);
@@ -16756,6 +16810,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 if (payload.updates && typeof payload.updates === 'object' && isReceivedPart(ucComp)) RECEIPT_FIELDS.forEach(f => { delete payload.updates[f]; });
                 // Round 1324 (ERP-IDLESS-PO-PART): the exemption fields are server-owned; an update keeps the part's stored values
                 if (payload.updates && typeof payload.updates === 'object') dropOwnedPartFields(payload.updates, ucComp);
+                dropReservedSupplier(ucComp, payload.updates, takenOnPo(order, db.orders || [])); // t157-g1 (money): the supplier of a taken unit is its stock order's
                 // Round 1325 round 3 (validator 2 must-fix, money): a stored part without a PO number gets none (nor a PO group) from the client;
                 // on a part holding a PO the sent value stays, so the refusals below still refuse a cleared or changed PO number
                 if (payload.updates && typeof payload.updates === 'object' && !stockCopyHoldsPo(ucComp)) PO_OWNED_FIELDS.forEach(f => { delete payload.updates[f]; });
