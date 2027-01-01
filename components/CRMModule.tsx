@@ -11,12 +11,12 @@ const LogTimeline: React.FC<{ logs: LogEntry[] }> = ({ logs }) => (
         <div className="text-[11px] font-bold text-slate-800 flex items-center gap-2">
           {log.message}
           {log.user && (
-            <span className="text-[9px] font-medium text-slate-400 border border-slate-200 px-1.5 py-0.5 rounded bg-slate-50 uppercase tracking-tighter flex items-center gap-1">
+            <span className="text-[11px] font-medium text-slate-400 border border-slate-200 px-1.5 py-0.5 rounded bg-slate-50 flex items-center gap-1">
               <i className="fa-solid fa-user text-[7px] opacity-60"></i> {log.user}
             </span>
           )}
         </div>
-        <div className="text-[9px] text-slate-400 mt-0.5 flex items-center gap-1.5">
+        <div className="text-[11px] text-slate-400 mt-0.5 flex items-center gap-1.5">
           <i className="fa-solid fa-clock opacity-50"></i>
           {new Date(log.timestamp).toLocaleString()}
         </div>
@@ -307,7 +307,7 @@ export const CRMModule: React.FC<CRMModuleProps> = ({ refreshKey, currentUser })
           <div className="flex border-b border-slate-100">
             <button
               onClick={() => setActiveTab('form')}
-              className={`flex-1 px-6 py-4 text-xs font-black uppercase tracking-widest flex items-center justify-center gap-2 transition-all relative ${activeTab === 'form' ? 'text-blue-600 bg-blue-50/30' : 'text-slate-400 hover:text-slate-600'}`}
+              className={`flex-1 px-6 py-4 text-xs font-bold flex items-center justify-center gap-2 transition-all relative ${activeTab === 'form' ? 'text-blue-600 bg-blue-50/30' : 'text-slate-400 hover:text-slate-600'}`}
             >
               <i className={`fa-solid ${editingCustomer ? 'fa-user-pen' : 'fa-user-plus'}`}></i>
               {editingCustomer ? 'Update Customer Record' : 'Register New Customer'}
@@ -316,7 +316,7 @@ export const CRMModule: React.FC<CRMModuleProps> = ({ refreshKey, currentUser })
             {editingCustomer && (
               <button
                 onClick={() => setActiveTab('history')}
-                className={`flex-1 px-6 py-4 text-xs font-black uppercase tracking-widest flex items-center justify-center gap-2 transition-all relative ${activeTab === 'history' ? 'text-indigo-600 bg-indigo-50/30' : 'text-slate-400 hover:text-slate-600'}`}
+                className={`flex-1 px-6 py-4 text-xs font-bold flex items-center justify-center gap-2 transition-all relative ${activeTab === 'history' ? 'text-indigo-600 bg-indigo-50/30' : 'text-slate-400 hover:text-slate-600'}`}
               >
                 <i className="fa-solid fa-clock-rotate-left"></i>
                 Update History
@@ -325,7 +325,7 @@ export const CRMModule: React.FC<CRMModuleProps> = ({ refreshKey, currentUser })
             )}
             <button
               onClick={() => setActiveTab('duplicates')}
-              className={`flex-1 px-6 py-4 text-xs font-black uppercase tracking-widest flex items-center justify-center gap-2 transition-all relative ${activeTab === 'duplicates' ? 'text-amber-600 bg-amber-50/30' : 'text-slate-400 hover:text-slate-600'}`}
+              className={`flex-1 px-6 py-4 text-xs font-bold flex items-center justify-center gap-2 transition-all relative ${activeTab === 'duplicates' ? 'text-amber-600 bg-amber-50/30' : 'text-slate-400 hover:text-slate-600'}`}
             >
               <i className="fa-solid fa-clone"></i>
               Duplicate Resolution
@@ -338,41 +338,41 @@ export const CRMModule: React.FC<CRMModuleProps> = ({ refreshKey, currentUser })
               <form onSubmit={handleSubmit}>
                 <div className="p-8 space-y-10 animate-in fade-in duration-300">
                   <div className="space-y-4">
-                    <h4 className="text-[10px] font-black text-slate-400 uppercase tracking-[0.2em] border-b pb-1 flex items-center gap-2">
+                    <h4 className="text-[12px] font-bold text-slate-400 border-b pb-1 flex items-center gap-2">
                       <i className="fa-solid fa-building"></i>
                       Organization Details
                     </h4>
                     <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
                       <div className="space-y-1">
-                        <label className="text-xs font-bold text-slate-500 uppercase">Company Name <span className="text-rose-500">*</span></label>
+                        <label className="text-xs font-bold text-slate-500">Company Name <span className="text-rose-500">*</span></label>
                         <input required className="w-full px-3 py-2 border rounded-lg bg-white text-slate-900 focus:ring-2 focus:ring-blue-500 outline-none" value={custForm.name} onChange={e => setCustForm({ ...custForm, name: e.target.value })} />
                       </div>
                       <div className="space-y-1">
-                        <label className="text-xs font-bold text-slate-500 uppercase">Primary Email</label>
+                        <label className="text-xs font-bold text-slate-500">Primary Email</label>
                         <input type="email" className="w-full px-3 py-2 border rounded-lg bg-white text-slate-900 focus:ring-2 focus:ring-blue-500 outline-none" value={custForm.email} onChange={e => setCustForm({ ...custForm, email: e.target.value })} />
                       </div>
                       <div className="space-y-1">
-                        <label className="text-xs font-bold text-slate-500 uppercase">Secondary Email</label>
+                        <label className="text-xs font-bold text-slate-500">Secondary Email</label>
                         <input type="email" className="w-full px-3 py-2 border rounded-lg bg-white text-slate-900 focus:ring-2 focus:ring-blue-500 outline-none" value={custForm.secondaryEmail || ''} onChange={e => setCustForm({ ...custForm, secondaryEmail: e.target.value })} />
                       </div>
                       <div className="space-y-1">
-                        <label className="text-xs font-bold text-slate-500 uppercase">Switchboard / Phone</label>
+                        <label className="text-xs font-bold text-slate-500">Switchboard / Phone</label>
                         <input className="w-full px-3 py-2 border rounded-lg bg-white text-slate-900 focus:ring-2 focus:ring-blue-500 outline-none" value={custForm.phone} onChange={e => setCustForm({ ...custForm, phone: e.target.value })} />
                       </div>
                       <div className="md:col-span-2 space-y-1">
-                        <label className="text-xs font-bold text-slate-500 uppercase">Headquarters Address</label>
+                        <label className="text-xs font-bold text-slate-500">Headquarters Address</label>
                         <input className="w-full px-3 py-2 border rounded-lg bg-white text-slate-900 focus:ring-2 focus:ring-blue-500 outline-none" value={formatAddress(custForm.address)} onChange={e => setCustForm({ ...custForm, address: e.target.value })} />
                       </div>
                       <div className="md:col-span-2 space-y-1">
-                        <label className="text-xs font-bold text-slate-500 uppercase">Delivery Address</label>
+                        <label className="text-xs font-bold text-slate-500">Delivery Address</label>
                         <input className="w-full px-3 py-2 border rounded-lg bg-white text-slate-900 focus:ring-2 focus:ring-blue-500 outline-none" value={formatAddress(custForm.deliveryAddress)} onChange={e => setCustForm({ ...custForm, deliveryAddress: e.target.value })} />
                       </div>
                       <div className="space-y-1">
-                        <label className="text-xs font-bold text-slate-500 uppercase">Payment Term (Days)</label>
+                        <label className="text-xs font-bold text-slate-500">Payment Term (Days)</label>
                         <input type="number" min="0" className="w-full px-3 py-2 border rounded-lg bg-white text-slate-900 focus:ring-2 focus:ring-blue-500 outline-none" value={custForm.paymentTermDays} onChange={e => setCustForm({ ...custForm, paymentTermDays: parseInt(e.target.value) || 0 })} />
                       </div>
                       <div className="space-y-1">
-                        <label className="text-xs font-bold text-slate-500 uppercase">Google Maps Location</label>
+                        <label className="text-xs font-bold text-slate-500">Google Maps Location</label>
                         <div className="flex gap-2">
                            <input className="flex-1 px-3 py-2 border rounded-lg bg-white text-slate-900 focus:ring-2 focus:ring-blue-500 outline-none text-xs" placeholder="https://google.com/maps/..." value={formatAddress(custForm.location)} onChange={e => setCustForm({ ...custForm, location: e.target.value })} />
                           <button
@@ -399,7 +399,7 @@ export const CRMModule: React.FC<CRMModuleProps> = ({ refreshKey, currentUser })
                           />
                           <span className="text-sm font-bold text-slate-800">Apply 1% Withholding Tax Deduction</span>
                         </label>
-                        <p className="text-xs text-slate-500 mt-1 pl-8 font-medium">If checked, this customer pays the PO Total MINUS 1%. The system will consider the PO fulfilled upon receiving the 99% payment plus a tax certificate.</p>
+                        <p className="text-xs text-slate-500 mt-1 pl-8 font-medium">If checked, this customer pays the PO total minus 1%. The system will consider the PO fulfilled upon receiving the 99% payment plus a tax certificate.</p>
                       </div>
                       <div className="w-10 h-10 bg-indigo-100 rounded-lg flex items-center justify-center text-indigo-500 shrink-0">
                         <i className="fa-solid fa-file-invoice-dollar"></i>
@@ -408,72 +408,72 @@ export const CRMModule: React.FC<CRMModuleProps> = ({ refreshKey, currentUser })
                   </div>
 
                   <div className="space-y-4">
-                    <h4 className="text-[10px] font-black text-slate-400 uppercase tracking-[0.2em] border-b pb-1 flex items-center gap-2">
+                    <h4 className="text-[12px] font-bold text-slate-400 border-b pb-1 flex items-center gap-2">
                       <i className="fa-solid fa-user-tie"></i>
                       Point of Contact
                     </h4>
                     <div className="space-y-4">
                       <div className="rounded-lg border border-slate-200 p-4 space-y-3 bg-slate-50/50">
-                        <div className="text-[10px] font-black uppercase tracking-wider text-slate-500">Contact 1</div>
+                        <div className="text-[12px] font-bold text-slate-500">Contact 1</div>
                         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
                           <div className="space-y-1">
-                            <label className="text-xs font-bold text-slate-500 uppercase">Contact Name</label>
+                            <label className="text-xs font-bold text-slate-500">Contact Name</label>
                             <input className="w-full px-3 py-2 border rounded-lg bg-white text-slate-900 focus:ring-2 focus:ring-blue-500 outline-none" value={custForm.contactName || ''} onChange={e => setCustForm({ ...custForm, contactName: e.target.value })} />
                           </div>
                           <div className="space-y-1">
-                            <label className="text-xs font-bold text-slate-500 uppercase">Contact Email</label>
+                            <label className="text-xs font-bold text-slate-500">Contact Email</label>
                             <input type="email" className="w-full px-3 py-2 border rounded-lg bg-white text-slate-900 focus:ring-2 focus:ring-blue-500 outline-none" value={custForm.contactEmail || ''} onChange={e => setCustForm({ ...custForm, contactEmail: e.target.value })} />
                           </div>
                           <div className="space-y-1">
-                            <label className="text-xs font-bold text-slate-500 uppercase">Contact Mobile</label>
+                            <label className="text-xs font-bold text-slate-500">Contact Mobile</label>
                             <input className="w-full px-3 py-2 border rounded-lg bg-white text-slate-900 focus:ring-2 focus:ring-blue-500 outline-none" value={custForm.contactPhone || ''} onChange={e => setCustForm({ ...custForm, contactPhone: e.target.value })} />
                           </div>
                           <div className="md:col-span-3 space-y-1">
-                            <label className="text-xs font-bold text-slate-500 uppercase">Personal Contact Address</label>
+                            <label className="text-xs font-bold text-slate-500">Personal Contact Address</label>
                             <input className="w-full px-3 py-2 border rounded-lg bg-white text-slate-900 focus:ring-2 focus:ring-blue-500 outline-none" value={formatAddress(custForm.contactAddress)} onChange={e => setCustForm({ ...custForm, contactAddress: e.target.value })} />
                           </div>
                         </div>
                       </div>
 
                       <div className="rounded-lg border border-slate-200 p-4 space-y-3 bg-slate-50/50">
-                        <div className="text-[10px] font-black uppercase tracking-wider text-slate-500">Contact 2</div>
+                        <div className="text-[12px] font-bold text-slate-500">Contact 2</div>
                         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
                           <div className="space-y-1">
-                            <label className="text-xs font-bold text-slate-500 uppercase">Contact Name</label>
+                            <label className="text-xs font-bold text-slate-500">Contact Name</label>
                             <input className="w-full px-3 py-2 border rounded-lg bg-white text-slate-900 focus:ring-2 focus:ring-blue-500 outline-none" value={custForm.contactName2 || ''} onChange={e => setCustForm({ ...custForm, contactName2: e.target.value })} />
                           </div>
                           <div className="space-y-1">
-                            <label className="text-xs font-bold text-slate-500 uppercase">Contact Email</label>
+                            <label className="text-xs font-bold text-slate-500">Contact Email</label>
                             <input type="email" className="w-full px-3 py-2 border rounded-lg bg-white text-slate-900 focus:ring-2 focus:ring-blue-500 outline-none" value={custForm.contactEmail2 || ''} onChange={e => setCustForm({ ...custForm, contactEmail2: e.target.value })} />
                           </div>
                           <div className="space-y-1">
-                            <label className="text-xs font-bold text-slate-500 uppercase">Contact Mobile</label>
+                            <label className="text-xs font-bold text-slate-500">Contact Mobile</label>
                             <input className="w-full px-3 py-2 border rounded-lg bg-white text-slate-900 focus:ring-2 focus:ring-blue-500 outline-none" value={custForm.contactPhone2 || ''} onChange={e => setCustForm({ ...custForm, contactPhone2: e.target.value })} />
                           </div>
                           <div className="md:col-span-3 space-y-1">
-                            <label className="text-xs font-bold text-slate-500 uppercase">Personal Contact Address</label>
+                            <label className="text-xs font-bold text-slate-500">Personal Contact Address</label>
                             <input className="w-full px-3 py-2 border rounded-lg bg-white text-slate-900 focus:ring-2 focus:ring-blue-500 outline-none" value={formatAddress(custForm.contactAddress2)} onChange={e => setCustForm({ ...custForm, contactAddress2: e.target.value })} />
                           </div>
                         </div>
                       </div>
 
                       <div className="rounded-lg border border-slate-200 p-4 space-y-3 bg-slate-50/50">
-                        <div className="text-[10px] font-black uppercase tracking-wider text-slate-500">Contact 3</div>
+                        <div className="text-[12px] font-bold text-slate-500">Contact 3</div>
                         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
                           <div className="space-y-1">
-                            <label className="text-xs font-bold text-slate-500 uppercase">Contact Name</label>
+                            <label className="text-xs font-bold text-slate-500">Contact Name</label>
                             <input className="w-full px-3 py-2 border rounded-lg bg-white text-slate-900 focus:ring-2 focus:ring-blue-500 outline-none" value={custForm.contactName3 || ''} onChange={e => setCustForm({ ...custForm, contactName3: e.target.value })} />
                           </div>
                           <div className="space-y-1">
-                            <label className="text-xs font-bold text-slate-500 uppercase">Contact Email</label>
+                            <label className="text-xs font-bold text-slate-500">Contact Email</label>
                             <input type="email" className="w-full px-3 py-2 border rounded-lg bg-white text-slate-900 focus:ring-2 focus:ring-blue-500 outline-none" value={custForm.contactEmail3 || ''} onChange={e => setCustForm({ ...custForm, contactEmail3: e.target.value })} />
                           </div>
                           <div className="space-y-1">
-                            <label className="text-xs font-bold text-slate-500 uppercase">Contact Mobile</label>
+                            <label className="text-xs font-bold text-slate-500">Contact Mobile</label>
                             <input className="w-full px-3 py-2 border rounded-lg bg-white text-slate-900 focus:ring-2 focus:ring-blue-500 outline-none" value={custForm.contactPhone3 || ''} onChange={e => setCustForm({ ...custForm, contactPhone3: e.target.value })} />
                           </div>
                           <div className="md:col-span-3 space-y-1">
-                            <label className="text-xs font-bold text-slate-500 uppercase">Personal Contact Address</label>
+                            <label className="text-xs font-bold text-slate-500">Personal Contact Address</label>
                             <input className="w-full px-3 py-2 border rounded-lg bg-white text-slate-900 focus:ring-2 focus:ring-blue-500 outline-none" value={formatAddress(custForm.contactAddress3)} onChange={e => setCustForm({ ...custForm, contactAddress3: e.target.value })} />
                           </div>
                         </div>
@@ -494,11 +494,11 @@ export const CRMModule: React.FC<CRMModuleProps> = ({ refreshKey, currentUser })
             ) : activeTab === 'history' ? (
               <div className="p-8 animate-in fade-in slide-in-from-bottom-2 duration-300 min-h-[400px]">
                 <div className="flex justify-between items-center mb-6">
-                  <h4 className="text-xs font-black text-slate-400 uppercase tracking-widest flex items-center gap-2">
+                  <h4 className="text-xs font-bold text-slate-400 flex items-center gap-2">
                     <i className="fa-solid fa-list-check"></i>
                     Full Audit History for {editingCustomer?.name}
                   </h4>
-                  <div className="text-[10px] text-slate-400 font-medium italic">Chronological list of all system modifications</div>
+                  <div className="text-[12px] text-slate-400 font-medium italic">Chronological list of all system modifications</div>
                 </div>
                 {editingCustomer && <LogTimeline logs={editingCustomer.logs || []} />}
               </div>
@@ -506,11 +506,11 @@ export const CRMModule: React.FC<CRMModuleProps> = ({ refreshKey, currentUser })
               <div className="p-8 animate-in fade-in slide-in-from-bottom-2 duration-300 min-h-[400px]">
                 <div className="flex justify-between items-center mb-6">
                   <div>
-                    <h4 className="text-xs font-black text-slate-400 uppercase tracking-widest flex items-center gap-2">
+                    <h4 className="text-xs font-bold text-slate-400 flex items-center gap-2">
                       <i className="fa-solid fa-layer-group"></i>
                       Potential Duplicate Groups Found ({duplicateGroups.length})
                     </h4>
-                    <p className="text-[10px] text-slate-500 mt-1 italic">We found records with names that are subsets of each other or very similar.</p>
+                    <p className="text-[12px] text-slate-500 mt-1 italic">We found records with names that are subsets of each other or very similar.</p>
                   </div>
                 </div>
 
@@ -526,7 +526,7 @@ export const CRMModule: React.FC<CRMModuleProps> = ({ refreshKey, currentUser })
                     {duplicateGroups.map((group, gIdx) => (
                       <div key={gIdx} className="border border-amber-100 rounded-xl bg-amber-50/20 overflow-hidden">
                         <div className="bg-amber-50 px-4 py-2 border-b border-amber-100 flex justify-between items-center text-[10px]">
-                          <span className="font-bold text-amber-700 uppercase tracking-wider">Duplicate Cluster #{gIdx + 1}</span>
+                          <span className="font-bold text-amber-700">Duplicate Cluster #{gIdx + 1}</span>
                           <span className="text-amber-600 italic">Select one primary record to merge into</span>
                         </div>
                         <div className="p-4 space-y-4">
@@ -552,7 +552,7 @@ export const CRMModule: React.FC<CRMModuleProps> = ({ refreshKey, currentUser })
                                   </div>
                                 </div>
                                 {group.primaryId === c.id && (
-                                  <span className="text-[9px] font-black uppercase text-blue-600 bg-blue-50 px-2 py-0.5 rounded border border-blue-100">Target Primary</span>
+                                  <span className="text-[11px] font-bold text-blue-600 bg-blue-50 px-2 py-0.5 rounded border border-blue-100">Target Primary</span>
                                 )}
                               </label>
                             ))}
@@ -566,7 +566,7 @@ export const CRMModule: React.FC<CRMModuleProps> = ({ refreshKey, currentUser })
                                   .filter(c => c.id && c.id !== group.primaryId)
                                   .map(c => c.id as string)
                               )}
-                              className="px-6 py-2 bg-blue-600 text-white rounded-lg font-black text-[11px] uppercase tracking-wide hover:bg-blue-700 disabled:opacity-50 shadow-lg shadow-blue-100"
+                              className="px-6 py-2 bg-blue-600 text-white rounded-lg font-bold text-[11px] hover:bg-blue-700 disabled:opacity-50 shadow-lg shadow-blue-100"
                             >
                               {merging ? <i className="fa-solid fa-spinner fa-spin mr-2"></i> : <i className="fa-solid fa-compress mr-2"></i>}
                               Merge Clones into Primary
@@ -593,10 +593,10 @@ export const CRMModule: React.FC<CRMModuleProps> = ({ refreshKey, currentUser })
           <table className="w-full text-left">
             <thead className="bg-slate-50 border-b border-slate-200">
               <tr>
-                <th className="px-6 py-4 text-[10px] font-black uppercase text-slate-400 tracking-widest">Company & Location</th>
-                <th className="px-6 py-4 text-[10px] font-black uppercase text-slate-400 tracking-widest">Terms</th>
-                <th className="px-6 py-4 text-[10px] font-black uppercase text-slate-400 tracking-widest">Contacts</th>
-                <th className="px-6 py-4 text-[10px] font-black uppercase text-slate-400 tracking-widest text-right">Actions</th>
+                <th className="px-6 py-4 text-[12px] font-bold text-slate-400">Company & Location</th>
+                <th className="px-6 py-4 text-[12px] font-bold text-slate-400">Terms</th>
+                <th className="px-6 py-4 text-[12px] font-bold text-slate-400">Contacts</th>
+                <th className="px-6 py-4 text-[12px] font-bold text-slate-400 text-right">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -636,12 +636,12 @@ export const CRMModule: React.FC<CRMModuleProps> = ({ refreshKey, currentUser })
                     <div className="flex flex-col gap-2 items-start">
                       <span className="text-xs font-bold text-slate-600 bg-slate-100 px-2 py-1 rounded">Net {cust.paymentTermDays || 45}</span>
                       {cust.isHold && (
-                        <span data-testid={`crm-hold-badge-${cust.id}`} title={cust.holdReason || ''} className="text-[9px] font-black uppercase text-rose-700 bg-rose-50 border border-rose-200 px-2 py-0.5 rounded flex items-center gap-1">
+                        <span data-testid={`crm-hold-badge-${cust.id}`} title={cust.holdReason || ''} className="text-[11px] font-bold text-rose-700 bg-rose-50 border border-rose-200 px-2 py-0.5 rounded flex items-center gap-1">
                           <i className="fa-solid fa-hand text-[7px]"></i> Credit Hold / تعليق ائتماني
                         </span>
                       )}
                       {cust.appliesWithholdingTax && (
-                        <span className="text-[9px] font-black uppercase text-indigo-700 bg-indigo-100 border border-indigo-200 px-2 py-0.5 rounded flex items-center gap-1">
+                        <span className="text-[11px] font-bold text-indigo-700 bg-indigo-100 border border-indigo-200 px-2 py-0.5 rounded flex items-center gap-1">
                           <i className="fa-solid fa-percent text-[7px]"></i> 1% WHT
                         </span>
                       )}
