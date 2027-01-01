@@ -1,0 +1,72 @@
+[
+  {
+    "step_number": "1",
+    "description": "[FB13040 many saves in one day] Save 40 customers one after the other on the live data. Private servers, one made-up cloud store, made-up data only; never the live database. Runner: scripts/fb13040/run.sh, same step numbers.",
+    "success_symptom": "Every save is stored and every copy held the data before its save. The 10 newest copies are left.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "2",
+    "description": "[FB13041 several days] Put copies of four earlier days into the store (5, 12, 1 and 2 copies), save once, then 15 times more. Private servers, one made-up cloud store, made-up data only; never the live database. Runner: scripts/fb13040/run.sh, same step numbers.",
+    "success_symptom": "Of each earlier day exactly the last copy is left, also the only one of a day, and it is still there unchanged after the 15 saves.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "3",
+    "description": "[FB13042 rows that are no such copy] With unreadable names (no time, 31 February, text behind the time, capital letters), copies kept of a replaced save (kept.*) and another sandbox in the store, save again. Private servers, one made-up cloud store, made-up data only; never the live database. Runner: scripts/fb13040/run.sh, same step numbers.",
+    "success_symptom": "Every one of these rows is still there, unchanged.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "4",
+    "description": "[FB13043 deleting fails] The store refuses every delete; save twice; then it works again; save once. Private servers, one made-up cloud store, made-up data only; never the live database. Runner: scripts/fb13040/run.sh, same step numbers.",
+    "success_symptom": "Both saves are stored, nothing is gone and the server still writes. The save after that cleans up what was left.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "5",
+    "description": "[FB13044 two servers saving at once] Two servers save customers at the same time, eight rounds. Private servers, one made-up cloud store, made-up data only; never the live database. Runner: scripts/fb13040/run.sh, same step numbers.",
+    "success_symptom": "The last copy of each day and all other rows are unchanged, at least 10 copies of now are left, no customer that was stored before is missing.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "6",
+    "description": "[FB13045 small setting] Stop the servers, add a day with 14 copies, start one with TURSO_SNAPSHOT_KEEP=2 and save. Private servers, one made-up cloud store, made-up data only; never the live database. Runner: scripts/fb13040/run.sh, same step numbers.",
+    "success_symptom": "Starting deletes nothing. 10 new copies stay although the setting says 2; of the day one is left.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "7",
+    "description": "[FB13045 restore and wipe of the live data] Restore a backup of the live data, save 14 times, then wipe the live data. Private servers, one made-up cloud store, made-up data only; never the live database. Runner: scripts/fb13040/run.sh, same step numbers.",
+    "success_symptom": "What the restore and the wipe replaced is kept whole under a name kept.live.<time>.<id>, neither deletes any row, and it is still there unchanged after the 14 saves.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "8",
+    "description": "[FB13045 restore behind waiting saves] The store is slow; save four customers and restore a backup at once after them. Private servers, one made-up cloud store, made-up data only; never the live database. Runner: scripts/fb13040/run.sh, same step numbers.",
+    "success_symptom": "Every customer whose save was answered is in the data that the restore keeps.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "9",
+    "description": "[FB13045 copies switched off] Start with TURSO_SNAPSHOT_KEEP=0, save, then restore a backup. Private servers, one made-up cloud store, made-up data only; never the live database. Runner: scripts/fb13040/run.sh, same step numbers.",
+    "success_symptom": "The save makes no copy; the restore still keeps what it replaces; nothing is deleted.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "10",
+    "description": "[FB13045 local copy wins at the start] NexusERP only: start a server whose own copy holds more orders than the store. Private servers, one made-up cloud store, made-up data only; never the live database. Runner: scripts/fb13040/run.sh, same step numbers.",
+    "success_symptom": "The server's copy is stored and the row it replaces is kept under kept.live.<time>.<id>; nothing is deleted.",
+    "points": "1",
+    "record": "status"
+  }
+]

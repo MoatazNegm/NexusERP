@@ -59,3 +59,24 @@ test('a kept copy the store never takes does not hold up later saves; it waits o
     assert.equal(w.files.waiting.length, 1); assert.equal(w.sync.unsent('k'), true);
     delete w.store.gate.keep; await w.sync.fresh('k'); assert.ok(everywhere(w).includes('offline')); assert.equal(w.files.waiting.length, 0);
 });
+test('a copy moved away by hand: what is made in its place while the store is down never replaces the stored one', async () => {
+    for (const early of [false, true]) { // early: the new copy is made while the check still waits for the store
+        const w = world(), g = w.store.gate; await w.save(T('one', 'two')); assert.ok(w.files.note('k').v);
+        let open; const gate = new Promise((r) => { open = r; }); if (!early) open();
+        w.files.copies.delete('k'); g.head = g.get = g.put = async () => { await gate; throw new Error('down'); };
+        const checked = w.sync.fresh('k'); await new Promise(setImmediate); const made = w.save(T()); open();
+        assert.equal((await checked).ok, false); assert.equal((await made).ok, false); delete g.head; delete g.get; delete g.put;
+        await w.sync.fresh('k'); assert.equal(w.store.rows.get('k').text, T('one', 'two')); assert.equal(w.files.read('k').text, T('one', 'two'));
+        assert.deepEqual([...w.store.kept.values()], [T()]); assert.equal(w.sync.unsent('k'), false);
+        assert.equal((await w.save(T('one', 'two', 'three'))).ok, true); assert.equal(w.store.rows.get('k').text, T('one', 'two', 'three'));
+    }
+});
+test('a copy with an unsent save that is away for a while: when it is put back, neither it nor the stored one is lost', async () => {
+    for (const at of [1000, Date.now() + 9000]) { // put back with an old or a new time
+        const w = world(), g = w.store.gate; await w.save(T('one')); g.head = g.get = g.put = async () => { throw new Error('down'); };
+        const put = w.store.put; w.store.put = async (key, text, expected, whole) => { const was = w.store.rows.get(key)?.text, r = await put(key, text, expected, whole); if (r.ok && whole && was !== text) w.store.kept.set('replaced', was); return r; }; // as replaceRow does
+        assert.equal((await w.save(T('offline'))).ok, false); w.files.copies.delete('k'); await w.sync.fresh('k');
+        w.files.write('k', T('offline'), at); delete g.head; delete g.get; delete g.put; assert.equal((await w.sync.fresh('k')).ok, true);
+        assert.ok(everywhere(w).includes('offline')); assert.ok(everywhere(w).includes('"one"'));
+    }
+});

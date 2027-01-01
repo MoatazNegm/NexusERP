@@ -180,6 +180,8 @@ export const createCopySync = ({ store, files, log = () => {} }) => {
     };
 
     const check = async (key, st) => {
+        // The copy is gone (moved away by hand): its note says nothing about a copy made in its place, which must never replace the stored one unseen.
+        if (files.note(key) && !files.read(key)) files.setNote(key, {});
         await sendAside(key).catch(() => {});
         for (;;) {
             const flushed = await flush(key, st);
