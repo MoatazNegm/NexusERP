@@ -232,7 +232,14 @@
   },
   {
     "step_number": "34",
-    "description": "[FB14353] Screen: errors: The browser's log over all passes. Private test copy only, made-up data.",
+    "description": "[FB14353] Screen: the order window and Procurement: An order with 5 supplier POs (admin): open it, also at 360 px; record an invoice on one PO from there, open its schedule there and in Procurement. Private test copy only, made-up data.",
+    "success_symptom": "Every button lies inside the window, also Export and Close; the invoice is in both schedules.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "35",
+    "description": "[FB14354] Screen: errors: The browser's log over all passes. Private test copy only, made-up data.",
     "success_symptom": "No script error and no alert.",
     "points": "1",
     "record": "status"

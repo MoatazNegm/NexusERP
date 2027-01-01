@@ -344,6 +344,8 @@ export const OrderDetailsModal: React.FC<OrderDetailsModalProps> = ({ order: ini
     pdf.save(`Order-${order.internalOrderNumber || order.id}.pdf`);
   };
 
+  const supplierPos = supplierPurchases([order]).filter(p => p.poNumber); // t260
+
   // t224: this template prints the whole PO, so not for a PO invoiced in parts (Finance > Orders > Invoices prints each part)
   const showInvoiceButton = !(order.invoices?.length && (order.invoices.length > 1 || !order.invoiceNumber)) && [OrderStatus.INVOICED, OrderStatus.HUB_RELEASED, OrderStatus.DELIVERED].includes(order.status);
 
@@ -515,11 +517,6 @@ export const OrderDetailsModal: React.FC<OrderDetailsModalProps> = ({ order: ini
           </div>
           <div className="flex items-center gap-3">
             {!isInternalStockOrder(order as any) && <PaymentScheduleButton orderId={order.id} name={`${order.internalOrderNumber || order.id} - ${order.customerName}`} testid="order-schedule" />}
-            {supplierPurchases([order]).filter(p => p.poNumber).map(p => ( // t260: each supplier PO of this order
-              <span key={p.key} className="inline-flex flex-wrap items-center gap-2 text-[10px] font-black text-slate-600"><bdi dir="ltr">{p.poNumber}</bdi>
-                <SupplierInvoicesButton supplierId={p.supplierId} poNumber={p.poNumber} name={`${p.poNumber} - ${p.supplierName}`} testid={`order-supplier-invoices-${p.poNumber}`} />
-                <SupplierScheduleButton supplierId={p.supplierId} poNumber={p.poNumber} name={`${p.poNumber} - ${p.supplierName}`} testid={`order-supplier-schedule-${p.poNumber}`} /></span>
-            ))}
             {isSuperUser && (
               <button 
                 onClick={() => setShowHardDeleteConfirm(!showHardDeleteConfirm)}
@@ -551,6 +548,16 @@ export const OrderDetailsModal: React.FC<OrderDetailsModalProps> = ({ order: ini
             <button onClick={onClose} className="w-12 h-12 flex items-center justify-center rounded-2xl bg-slate-50 hover:bg-slate-100 text-slate-400 hover:text-slate-800 transition-all active:scale-90"><i className="fa-solid fa-xmark text-lg"></i></button>
           </div>
         </div>
+
+        {supplierPos.length > 0 && ( // t260: each supplier PO of this order, in a row of their own: an order can have many
+          <div data-testid="order-supplier-pos" className="shrink-0 max-h-40 overflow-y-auto border-b border-slate-100 px-6 py-3 flex flex-wrap items-center gap-x-6 gap-y-2">
+            {supplierPos.map(p => (
+              <span key={p.key} className="inline-flex min-w-0 flex-wrap items-center gap-2 text-[10px] font-black text-slate-600"><bdi dir="ltr" className="min-w-0 break-all">{p.poNumber}</bdi>
+                <SupplierInvoicesButton supplierId={p.supplierId} poNumber={p.poNumber} name={`${p.poNumber} - ${p.supplierName}`} testid={`order-supplier-invoices-${p.poNumber}`} />
+                <SupplierScheduleButton supplierId={p.supplierId} poNumber={p.poNumber} name={`${p.poNumber} - ${p.supplierName}`} testid={`order-supplier-schedule-${p.poNumber}`} /></span>
+            ))}
+          </div>
+        )}
 
         {showHardDeleteConfirm && (
           <div className="bg-red-50 border-b-2 border-red-200 p-6 flex flex-col items-center justify-center space-y-4 animate-in slide-in-from-top-4 z-20">

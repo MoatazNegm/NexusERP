@@ -8,4 +8,5 @@ for (const k of ['EN', 'AR', 'ENP', 'ARP']) {
   const s = 'sup' + k; d.suppliers.push({ id: s, name: k.startsWith('AR') ? `شركة المورد للتوريدات الهندسية وقطع الغيار ${k.length}` : `Long Supplier Name For Industrial Equipment And Spare Parts ${k}`, priceList: [], logs: [], paymentTermDays: 45 });
   o(`two${k}`, [part(s, `PO-${k}-2026-000123-LONG`, `motor${k}`, 10, 1234.57), part(s, `PO-${k}-2026-000123-LONG`, `belt${k}`, 3, 33.33, { taxPercent: 5 })]); o(`add${k}`, [part(s, `PO-${k}-ADD`, `pump${k}`, 4, 250)]); o(`adv${k}`, [part(s, `PO-${k}-ADV`, `valve${k}`, 5, 100)]);
 }
+o('many', [1, 2, 3, 4, 5].map(i => part('supEN', `PO-MANY-${i}00`, `many${i}`, 1, 100)));
 fs.writeFileSync(out, JSON.stringify(d, null, 1));
