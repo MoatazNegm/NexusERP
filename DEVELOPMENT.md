@@ -3484,6 +3484,13 @@ User request 2026-12-17: the inventory / stock keeper enters the parts he alread
 - **Not changed:** the server, the statuses each screen asks for, a rejected order (by status only).
 - **Tests:** `test/partsToSettle.test.js`, sheet FB13140 (`scripts/fb13140/`).
 
+### t159 g2: a part keeps the PO number it gave up when an older copy is saved
+
+- **Fault:** a line that becomes OUTSOURCING moves the PO number of a not yet bought part to `releasedPoNumber` (Part History). A later order or line save with a copy read before the switch, sent without a revision, dropped that number.
+- **Fix:** `keepReleasedNumber` (`shared/releasedNumber.js`), called for each pair of parts in `poFieldsKeepStored` (`shared/orderPermissions.js`): a part sent with the field missing, null or blank keeps the stored number. Another number that is sent is stored as sent.
+- **Not changed:** what is owed, the 409 for a save with an old revision.
+- **Tests:** `test/releasedNumber.test.js`, `test/releasedNumber.extra.test.js`, sheet FB13160 (`scripts/fb13160/`).
+
 ### t200: an opened order keeps its blanket mark and its links (critical, money)
 
 - **Fault 1:** the order form put `contractId` into `blanketContractId` too, so saving an order that has only a contract was refused (`Blanket contract "..." not found.`).

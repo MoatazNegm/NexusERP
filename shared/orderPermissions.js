@@ -1,3 +1,4 @@
+import { keepReleasedNumber } from './releasedNumber.js';
 import { OWNED_FIELDS, applyOwned, dropOwned } from './callerMarks.js';
 // Shared order permission rule used by both client and server (v1.0001227, supervisor ruling 2026-11-11).
 // Rolling an order back to LOGGED (Rollback to Logged; reopen of a cancelled order) is allowed only for the roles that
@@ -452,6 +453,7 @@ export const poFieldsKeepStored = (storedItems, newItems) => {
     let n = 0;
     sentLines.forEach(({ x }) => entries(x.components).forEach(({ x: p }) => {
         const sp = partOf.get(p) || null;
+        keepReleasedNumber(sp, p); // Part History: a save that does not name the released number keeps the stored one
         // Round 1326 (ERP-PART-RECEIVED-CLIENT (2)): a stored PO part sent back WITHOUT its PO group (the key left out) keeps its stored
         // group (before, the write stored the part without it); a changed or cleared group is refused by poPartsDropRefusal.
         if (sp && stockCopyHoldsPo(sp)) { if (ownPF(sp, 'sendPoId') && !ownPF(p, 'sendPoId')) p.sendPoId = sp.sendPoId; return; }

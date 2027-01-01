@@ -1,0 +1,44 @@
+[
+  {
+    "step_number": "1",
+    "description": "[FB13160 section A] A TRADING or MANUFACTURING line with a new or pending part that has PO number PO-1 becomes OUTSOURCING by the order save or the line save. Then a copy read before that, without a revision, is saved by the order save (twice) or by the line save. A part of 2 pieces at 50 plus 14% tax from supplier Alpha; \"released number\" is the PO number the part had before its line became OUTSOURCING (shown in Part History). Private test copy only, made-up data.",
+    "success_symptom": "Accepted; the released number PO-1 stays. After the order save the part has no supplier and no PO number and 0 is owed.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "2",
+    "description": "[FB13161 section B] The same with two parts (PO-1 and PO-2); the older copy lists them in the same order or turned round. A part of 2 pieces at 50 plus 14% tax from supplier Alpha; \"released number\" is the PO number the part had before its line became OUTSOURCING (shown in Part History). Private test copy only, made-up data.",
+    "success_symptom": "Each part keeps its own released number.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "3",
+    "description": "[FB13162 section C] A part with the released number PO-1 is sent back with that field null, empty or left out, by the order save and by the line save. A part of 2 pieces at 50 plus 14% tax from supplier Alpha; \"released number\" is the PO number the part had before its line became OUTSOURCING (shown in Part History). Private test copy only, made-up data.",
+    "success_symptom": "Accepted; PO-1 stays.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "4",
+    "description": "[FB13163 section D] Send another released number; send a part that never had one; add a new part beside a part that has one. A part of 2 pieces at 50 plus 14% tax from supplier Alpha; \"released number\" is the PO number the part had before its line became OUTSOURCING (shown in Part History). Private test copy only, made-up data.",
+    "success_symptom": "The other number is stored as sent; the part that never had one and the new part get none.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "5",
+    "description": "[FB13164 section E] A part bought again (PO-2, released PO-1) is saved without the field; a part with PO-2 and released PO-1 goes to OUTSOURCING without the field; the older copy is saved with its old line type. A part of 2 pieces at 50 plus 14% tax from supplier Alpha; \"released number\" is the PO number the part had before its line became OUTSOURCING (shown in Part History). Private test copy only, made-up data.",
+    "success_symptom": "PO-1 stays and 114 is owed; the released number becomes PO-2; the last save is refused, or PO-1 stays and 0 is owed.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "6",
+    "description": "[FB13165 section F] After the switch, save the older copy with the revision it was read with. A part of 2 pieces at 50 plus 14% tax from supplier Alpha; \"released number\" is the PO number the part had before its line became OUTSOURCING (shown in Part History). Private test copy only, made-up data.",
+    "success_symptom": "Refused (409).",
+    "points": "1",
+    "record": "status"
+  }
+]
