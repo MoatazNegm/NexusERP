@@ -86,10 +86,10 @@ const GroupPills: React.FC<{ value: Group; onChange: (g: Group) => void; counts:
           key={g}
           data-testid={`ob-group-${g}`}
           onClick={() => onChange(g)}
-          className={`px-5 py-2 min-h-[44px] rounded-lg text-[10px] font-black uppercase tracking-widest transition-all whitespace-nowrap shrink-0 ${value === g ? 'bg-white text-slate-800 shadow-sm' : 'text-slate-400 hover:text-slate-600'}`}
+          className={`px-5 py-2 min-h-[44px] rounded-lg text-[12px] font-bold transition-all whitespace-nowrap shrink-0 ${value === g ? 'bg-white text-slate-800 shadow-sm' : 'text-slate-400 hover:text-slate-600'}`}
         >
           {language === 'ar' ? GROUP_LABELS[g][1] : GROUP_LABELS[g][0]}
-          <span className="ml-1.5 px-1.5 py-0.5 bg-slate-700 text-white rounded-full text-[8px]">{counts[g] || 0}</span>
+          <span className="ml-1.5 px-1.5 py-0.5 bg-slate-700 text-white rounded-full text-[11px]">{counts[g] || 0}</span>
         </button>
       ))}
     </div>
@@ -104,7 +104,7 @@ const groupBadge = (a: Account, language: string) => {
     ledger: ['Ledger', 'دفتر', 'bg-slate-50 text-slate-600 border-slate-200'],
   };
   const m = map[a.group] || map.ledger;
-  return <span className={`px-2 py-0.5 rounded text-[8px] font-black uppercase border ${m[2]}`}>{language === 'ar' ? m[1] : m[0]}</span>;
+  return <span className={`px-2 py-0.5 rounded text-[11px] font-bold border ${m[2]}`}>{language === 'ar' ? m[1] : m[0]}</span>;
 };
 
 // M4 (validator 2026-11-08): hints under accounts whose opening does not move a neighbouring account.
@@ -131,7 +131,7 @@ const AccountsList: React.FC<{ accounts: Account[]; onAdjust?: (a: Account) => v
   });
   if (accounts.length === 0) {
     return (
-      <div className="bg-white rounded-[2.5rem] border border-slate-200 shadow-sm px-8 py-20 text-center text-slate-300 italic font-black uppercase tracking-widest text-xs">
+      <div className="bg-white rounded-[2.5rem] border border-slate-200 shadow-sm px-8 py-20 text-center text-slate-300 italic font-bold text-xs">
         {isAr ? 'لا توجد حسابات مطابقة' : 'No matching accounts'}
       </div>
     );
@@ -141,7 +141,7 @@ const AccountsList: React.FC<{ accounts: Account[]; onAdjust?: (a: Account) => v
       <div className="hidden lg:block bg-white rounded-[2.5rem] border border-slate-200 shadow-sm overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-start" dir={isAr ? 'rtl' : 'ltr'}>
-            <thead className="bg-slate-50 text-[10px] font-black uppercase text-slate-400 tracking-widest border-b border-slate-100">
+            <thead className="bg-slate-50 text-[12px] font-semibold text-slate-500 border-b border-slate-100">
               <tr>
                 <SortTh sorter={sorter} table="accounts" col="account" className="px-8 py-5">{isAr ? 'الحساب' : 'Account'}</SortTh>
                 <SortTh sorter={sorter} table="accounts" col="group" className="px-8 py-5">{isAr ? 'المجموعة' : 'Group'}</SortTh>
@@ -155,11 +155,11 @@ const AccountsList: React.FC<{ accounts: Account[]; onAdjust?: (a: Account) => v
                 <tr key={a.key} data-testid={`ob-row-${a.key}`} className="hover:bg-slate-50/50 transition-colors">
                   <td className="px-8 py-5">
                     <div className="font-black text-slate-800 text-sm">{isAr ? a.labelAr : a.label}</div>
-                    {accountHint(a, isAr) && <div className="text-[10px] font-bold text-slate-400 mt-1 max-w-xl" data-testid={`ob-hint-${a.key}`}>{accountHint(a, isAr)}</div>}
+                    {accountHint(a, isAr) && <div className="text-[11px] font-bold text-slate-400 mt-1 max-w-xl" data-testid={`ob-hint-${a.key}`}>{accountHint(a, isAr)}</div>}
                   </td>
                   <td className="px-8 py-5">{groupBadge(a, language)}</td>
                   <td className="px-8 py-5 text-end text-xs font-bold text-slate-500">
-                    {a.openingCount > 0 ? <>{a.openingTotal > 0 ? '+' : ''}{fmt(a.openingTotal)} {cur} <span className="text-[9px] text-slate-400">({a.openingCount})</span></> : '-'}
+                    {a.openingCount > 0 ? <>{a.openingTotal > 0 ? '+' : ''}{fmt(a.openingTotal)} {cur} <span className="text-[11px] text-slate-400">({a.openingCount})</span></> : '-'}
                   </td>
                   <td className={`px-8 py-5 text-end font-black text-sm ${a.balance < 0 ? 'text-rose-600' : 'text-slate-800'}`} data-testid={`ob-balance-${a.key}`}>
                     {fmt(a.balance)} {cur}
@@ -169,7 +169,7 @@ const AccountsList: React.FC<{ accounts: Account[]; onAdjust?: (a: Account) => v
                       <button
                         onClick={() => onAdjust(a)}
                         data-testid={`ob-adjust-${a.key}`}
-                        className="px-4 py-2.5 min-h-[44px] bg-slate-900 text-white rounded-2xl text-[10px] font-black uppercase tracking-widest hover:bg-black transition-all shadow-lg inline-flex items-center gap-2"
+                        className="px-4 py-2.5 min-h-[44px] bg-slate-900 text-white rounded-2xl text-[12px] font-bold hover:bg-black transition-all shadow-lg inline-flex items-center gap-2"
                       >
                         <i className="fa-solid fa-plus-minus"></i> {isAr ? 'رصيد افتتاحي' : 'Opening balance'}
                       </button>
@@ -188,21 +188,21 @@ const AccountsList: React.FC<{ accounts: Account[]; onAdjust?: (a: Account) => v
               <div className="font-black text-slate-800 text-sm break-words min-w-0">{isAr ? a.labelAr : a.label}</div>
               <div className="shrink-0">{groupBadge(a, language)}</div>
             </div>
-            {accountHint(a, isAr) && <div className="text-[10px] font-bold text-slate-400 break-words" data-testid={`ob-card-hint-${a.key}`}>{accountHint(a, isAr)}</div>}
+            {accountHint(a, isAr) && <div className="text-[11px] font-bold text-slate-400 break-words" data-testid={`ob-card-hint-${a.key}`}>{accountHint(a, isAr)}</div>}
             <div className="flex justify-between items-baseline gap-3">
-              <span className="text-[10px] font-black text-slate-400 uppercase">{isAr ? 'الرصيد الحالي' : 'Current balance'}</span>
+              <span className="text-[12px] font-bold text-slate-400">{isAr ? 'الرصيد الحالي' : 'Current balance'}</span>
               <span className={`text-sm font-black ${a.balance < 0 ? 'text-rose-600' : 'text-slate-800'}`}>{fmt(a.balance)} {cur}</span>
             </div>
             {a.openingCount > 0 && (
               <div className="flex justify-between items-baseline gap-3 pt-2 border-t border-slate-100">
-                <span className="text-[10px] font-black text-slate-400 uppercase">{isAr ? 'أرصدة افتتاحية' : 'Opening balances'}</span>
+                <span className="text-[12px] font-bold text-slate-400">{isAr ? 'أرصدة افتتاحية' : 'Opening balances'}</span>
                 <span className="text-xs font-bold text-slate-500">{a.openingTotal > 0 ? '+' : ''}{fmt(a.openingTotal)} {cur} ({a.openingCount})</span>
               </div>
             )}
             {onAdjust && (
               <button
                 onClick={() => onAdjust(a)}
-                className="w-full py-3 min-h-[44px] bg-slate-900 text-white rounded-2xl text-[10px] font-black uppercase tracking-widest hover:bg-black transition-all shadow-lg flex items-center justify-center gap-2"
+                className="w-full py-3 min-h-[44px] bg-slate-900 text-white rounded-2xl text-[12px] font-bold hover:bg-black transition-all shadow-lg flex items-center justify-center gap-2"
               >
                 <i className="fa-solid fa-plus-minus"></i> {isAr ? 'رصيد افتتاحي' : 'Opening balance'}
               </button>
@@ -293,8 +293,8 @@ export const InitialBalancesView: React.FC<{ refreshKey?: number; onChanged?: ()
             <i className="fa-solid fa-scale-unbalanced-flip"></i>
           </div>
           <div className="min-w-0">
-            <h3 className="text-lg font-black text-slate-800 uppercase tracking-tight">{isAr ? 'الأرصدة الافتتاحية' : 'Initial Balances'}</h3>
-            <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mt-0.5">
+            <h3 className="text-lg font-bold text-slate-800">{isAr ? 'الأرصدة الافتتاحية' : 'Initial Balances'}</h3>
+            <p className="text-[12px] font-medium text-slate-500 mt-0.5">
               {isAr ? 'المبلغ المؤكد يضاف إلى الرصيد الحالي للحساب (زيادة أو نقص) ويسجل في الدفتر' : 'The confirmed amount is added to the account\'s current balance (plus or minus) and recorded in the ledger'}
             </p>
           </div>
@@ -325,18 +325,18 @@ export const InitialBalancesView: React.FC<{ refreshKey?: number; onChanged?: ()
 
       {/* Audit trail of opening balances */}
       <div className="space-y-4">
-        <h3 className="text-sm font-black text-slate-800 uppercase tracking-tight flex items-center gap-2">
+        <h3 className="text-[15px] font-bold text-slate-800 flex items-center gap-2">
           <i className="fa-solid fa-clock-rotate-left text-slate-400"></i> {isAr ? 'سجل الأرصدة الافتتاحية' : 'Opening balance history'}
         </h3>
         {history.length === 0 ? (
-          <div className="bg-white rounded-[2.5rem] border border-slate-200 shadow-sm px-8 py-12 text-center text-slate-300 italic font-black uppercase tracking-widest text-xs" data-testid="ob-history-empty">
+          <div className="bg-white rounded-[2.5rem] border border-slate-200 shadow-sm px-8 py-12 text-center text-slate-300 italic font-bold text-xs" data-testid="ob-history-empty">
             {isAr ? 'لم يتم تسجيل أرصدة افتتاحية بعد' : 'No opening balances booked yet'}
           </div>
         ) : (
           <div className="bg-white rounded-[2.5rem] border border-slate-200 shadow-sm overflow-hidden">
             <div className="overflow-x-auto">
               <table className="w-full text-start min-w-[720px]" dir={isAr ? 'rtl' : 'ltr'} data-testid="ob-history">
-                <thead className="bg-slate-50 text-[10px] font-black uppercase text-slate-400 tracking-widest border-b border-slate-100">
+                <thead className="bg-slate-50 text-[12px] font-semibold text-slate-500 border-b border-slate-100">
                   <tr>
                     <SortTh sorter={histSort} table="obHistory" col="date" className="px-6 py-4">{isAr ? 'التاريخ' : 'Date'}</SortTh>
                     <SortTh sorter={histSort} table="obHistory" col="account" className="px-6 py-4">{isAr ? 'الحساب' : 'Account'}</SortTh>
@@ -377,10 +377,10 @@ export const InitialBalancesView: React.FC<{ refreshKey?: number; onChanged?: ()
                 <i className={`fa-solid ${review ? 'fa-clipboard-check' : 'fa-scale-unbalanced-flip'}`}></i>
               </div>
               <div className="min-w-0">
-                <h3 className="text-lg sm:text-xl font-black text-slate-800 uppercase tracking-tight">
+                <h3 className="text-lg sm:text-xl font-bold text-slate-800">
                   {review ? (isAr ? 'مراجعة وتأكيد (الخطوة 2 من 2)' : 'Review and confirm (step 2 of 2)') : (isAr ? 'رصيد افتتاحي (الخطوة 1 من 2)' : 'Opening balance (step 1 of 2)')}
                 </h3>
-                <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest break-words">{isAr ? target.labelAr : target.label}</p>
+                <p className="text-[12px] font-bold text-slate-400 break-words">{isAr ? target.labelAr : target.label}</p>
               </div>
             </div>
 
@@ -395,27 +395,27 @@ export const InitialBalancesView: React.FC<{ refreshKey?: number; onChanged?: ()
             {!review ? (
               <div className="space-y-6">
                 <div className="flex justify-between items-baseline p-4 rounded-2xl bg-slate-50 border border-slate-100">
-                  <span className="text-[10px] font-black text-slate-500 uppercase tracking-widest">{isAr ? 'الرصيد الحالي' : 'Current balance'}</span>
+                  <span className="text-[12px] font-bold text-slate-500">{isAr ? 'الرصيد الحالي' : 'Current balance'}</span>
                   <span className="font-black text-slate-800">{fmt(target.balance)} {cur}</span>
                 </div>
                 <div className="flex gap-3 sm:gap-4">
                   <button
                     onClick={() => setDirection('+')}
                     data-testid="ob-dir-plus"
-                    className={`flex-1 py-4 min-h-[44px] rounded-2xl text-[10px] font-black uppercase tracking-widest transition-all border-2 ${direction === '+' ? 'bg-emerald-50 border-emerald-500 text-emerald-700' : 'bg-slate-50 border-slate-100 text-slate-400'}`}
+                    className={`flex-1 py-4 min-h-[44px] rounded-2xl text-[12px] font-bold transition-all border-2 ${direction === '+' ? 'bg-emerald-50 border-emerald-500 text-emerald-700' : 'bg-slate-50 border-slate-100 text-slate-400'}`}
                   >
                     <i className="fa-solid fa-plus-circle mr-2"></i> {isAr ? 'زيادة (+)' : 'Increase (+)'}
                   </button>
                   <button
                     onClick={() => setDirection('-')}
                     data-testid="ob-dir-minus"
-                    className={`flex-1 py-4 min-h-[44px] rounded-2xl text-[10px] font-black uppercase tracking-widest transition-all border-2 ${direction === '-' ? 'bg-rose-50 border-rose-500 text-rose-700' : 'bg-slate-50 border-slate-100 text-slate-400'}`}
+                    className={`flex-1 py-4 min-h-[44px] rounded-2xl text-[12px] font-bold transition-all border-2 ${direction === '-' ? 'bg-rose-50 border-rose-500 text-rose-700' : 'bg-slate-50 border-slate-100 text-slate-400'}`}
                   >
                     <i className="fa-solid fa-minus-circle mr-2"></i> {isAr ? 'نقص (-)' : 'Decrease (-)'}
                   </button>
                 </div>
                 <div className="space-y-1.5">
-                  <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest ml-1">{isAr ? 'المبلغ' : 'Amount'} ({cur}) - {isAr ? 'وحدات صحيحة فقط' : 'whole units only'}</label>
+                  <label className="text-[12px] font-bold text-slate-500 ml-1">{isAr ? 'المبلغ' : 'Amount'} ({cur}) - {isAr ? 'وحدات صحيحة فقط' : 'whole units only'}</label>
                   <input
                     type="number" step="1" min="1" inputMode="numeric" autoFocus
                     data-testid="ob-amount"
@@ -425,7 +425,7 @@ export const InitialBalancesView: React.FC<{ refreshKey?: number; onChanged?: ()
                   />
                 </div>
                 <div className="space-y-1.5">
-                  <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest ml-1">{isAr ? 'السبب' : 'Reason'}</label>
+                  <label className="text-[12px] font-bold text-slate-500 ml-1">{isAr ? 'السبب' : 'Reason'}</label>
                   <input
                     type="text"
                     data-testid="ob-reason"
@@ -446,7 +446,7 @@ export const InitialBalancesView: React.FC<{ refreshKey?: number; onChanged?: ()
                   [isAr ? 'السبب' : 'Reason', review.reason, 'text-slate-600'],
                 ].map(([k, v, cls], i) => (
                   <div key={i} className="flex justify-between items-baseline gap-4 p-4 rounded-2xl bg-slate-50 border border-slate-100">
-                    <span className="text-[10px] font-black text-slate-500 uppercase tracking-widest shrink-0">{k}</span>
+                    <span className="text-[12px] font-bold text-slate-500 shrink-0">{k}</span>
                     <span className={`font-black text-end break-words min-w-0 ${cls}`} data-testid={`ob-review-${i}`}>{v}</span>
                   </div>
                 ))}
@@ -461,7 +461,7 @@ export const InitialBalancesView: React.FC<{ refreshKey?: number; onChanged?: ()
               <button
                 onClick={review ? () => setReview(null) : closeEntry}
                 data-testid="ob-cancel"
-                className="flex-1 py-4 min-h-[44px] bg-slate-100 text-slate-500 font-black rounded-2xl uppercase text-[10px] tracking-widest hover:bg-slate-200"
+                className="flex-1 py-4 min-h-[44px] bg-slate-100 text-slate-500 font-bold rounded-2xl text-[12px] hover:bg-slate-200"
               >
                 {review ? (isAr ? 'رجوع' : 'Back') : (isAr ? 'إلغاء' : 'Cancel')}
               </button>
@@ -469,7 +469,7 @@ export const InitialBalancesView: React.FC<{ refreshKey?: number; onChanged?: ()
                 onClick={review ? handleConfirm : handleReview}
                 disabled={busy}
                 data-testid={review ? 'ob-confirm' : 'ob-review-btn'}
-                className="flex-[2] py-4 min-h-[44px] bg-slate-900 text-white rounded-2xl font-black text-[10px] uppercase tracking-widest shadow-xl flex items-center justify-center gap-2 hover:bg-black transition-all"
+                className="flex-[2] py-4 min-h-[44px] bg-slate-900 text-white rounded-2xl font-bold text-[12px] shadow-xl flex items-center justify-center gap-2 hover:bg-black transition-all"
               >
                 {busy ? <i className="fa-solid fa-spinner fa-spin"></i> : <i className={`fa-solid ${review ? 'fa-check-double' : 'fa-eye'}`}></i>}
                 {review ? (isAr ? 'تأكيد الرصيد الافتتاحي' : 'Confirm opening balance') : (isAr ? 'مراجعة' : 'Review')}
@@ -493,12 +493,12 @@ const StockValueBlock: React.FC<{ stock: Position['stock'] }> = ({ stock }) => {
     <div className="bg-white rounded-[2.5rem] border border-slate-200 shadow-sm overflow-hidden" data-testid="fp-stock">
       <div className="p-6 md:p-8 border-b border-slate-100 flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
         <div>
-          <h3 className="text-lg font-black text-slate-800 uppercase tracking-tight flex items-center gap-2"><i className="fa-solid fa-boxes-stacked text-slate-400"></i>{isAr ? 'قيمة المخزون الحالية' : 'Current Stock Value'}</h3>
-          <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mt-0.5"><span data-testid="fp-stock-basis">{isAr ? 'مقيم بالتكلفة: المكونات بآخر تكلفة، المنتجات بالتكلفة الفعلية أو تكلفة المكونات (سعر البيع فقط عند عدم وجود تكلفة)' : 'Valued at cost: components at last cost, products at real or component cost (selling price only when no cost is known)'}</span></p>
+          <h3 className="text-lg font-bold text-slate-800 flex items-center gap-2"><i className="fa-solid fa-boxes-stacked text-slate-400"></i>{isAr ? 'قيمة المخزون الحالية' : 'Current Stock Value'}</h3>
+          <p className="text-[12px] font-medium text-slate-500 mt-0.5"><span data-testid="fp-stock-basis">{isAr ? 'مقيم بالتكلفة: المكونات بآخر تكلفة، المنتجات بالتكلفة الفعلية أو تكلفة المكونات (سعر البيع فقط عند عدم وجود تكلفة)' : 'Valued at cost: components at last cost, products at real or component cost (selling price only when no cost is known)'}</span></p>
         </div>
         <div className="text-end">
           <div className="text-2xl font-black text-slate-800" data-testid="fp-stock-total">{fmt(stock.totalOnHand)} {cur}</div>
-          <div className="text-[10px] text-slate-400 font-bold uppercase mt-1">{isAr ? 'إجمالي المخزون الفعلي' : 'Total on hand'}</div>
+          <div className="text-[12px] text-slate-400 font-bold mt-1">{isAr ? 'إجمالي المخزون الفعلي' : 'Total on hand'}</div>
         </div>
       </div>
       <div className="divide-y divide-slate-50">
@@ -507,9 +507,9 @@ const StockValueBlock: React.FC<{ stock: Position['stock'] }> = ({ stock }) => {
             <button onClick={() => setOpen(open === c.key ? null : c.key)} className="w-full px-6 md:px-8 py-4 min-h-[44px] flex justify-between items-center gap-4 hover:bg-slate-50/50 transition-colors text-start">
               <div className="min-w-0">
                 <div className="font-black text-slate-800 text-sm break-words">{isAr ? c.labelAr : c.label}</div>
-                <div className="text-[9px] font-bold text-slate-400 uppercase mt-0.5">
+                <div className="text-[11px] font-bold text-slate-400 mt-0.5">
                   {c.lines} {isAr ? 'بند' : 'lines'} · {isAr ? 'الكمية' : 'qty'} {c.quantity.toLocaleString()}
-                  {!c.onHand && <span className="ml-2 px-1.5 py-0.5 rounded text-[8px] font-black uppercase border bg-amber-50 text-amber-600 border-amber-100">{isAr ? 'خارج الإجمالي' : 'not in total'}</span>}
+                  {!c.onHand && <span className="ml-2 px-1.5 py-0.5 rounded text-[11px] font-bold border bg-amber-50 text-amber-600 border-amber-100">{isAr ? 'خارج الإجمالي' : 'not in total'}</span>}
                 </div>
               </div>
               <div className="flex items-center gap-3 shrink-0">
@@ -520,11 +520,11 @@ const StockValueBlock: React.FC<{ stock: Position['stock'] }> = ({ stock }) => {
             {open === c.key && (
               <div className="px-6 md:px-8 pb-4">
                 {c.items.length === 0 ? (
-                  <div className="text-[10px] font-bold text-slate-300 italic uppercase">{isAr ? 'لا توجد بنود' : 'No items'}</div>
+                  <div className="text-[12px] font-bold text-slate-300 italic">{isAr ? 'لا توجد بنود' : 'No items'}</div>
                 ) : (
                   <div className="overflow-x-auto rounded-2xl border border-slate-100">
                     <table className="w-full text-start min-w-[560px]" dir={isAr ? 'rtl' : 'ltr'}>
-                      <thead className="bg-slate-50 text-[10px] font-black uppercase text-slate-400 tracking-widest">
+                      <thead className="bg-slate-50 text-[12px] font-semibold text-slate-500">
                         <tr>
                           <SortTh sorter={stockSort} table={`stockItems-${c.key}`} col="item" className="px-4 py-3">{isAr ? 'البند' : 'Item'}</SortTh>
                           <SortTh sorter={stockSort} table={`stockItems-${c.key}`} col="ref" className="px-4 py-3">{isAr ? 'المرجع' : 'Ref'}</SortTh>
@@ -555,7 +555,7 @@ const StockValueBlock: React.FC<{ stock: Position['stock'] }> = ({ stock }) => {
           </div>
         ))}
         <div className="px-6 md:px-8 py-4 flex justify-between items-center gap-4 bg-slate-50">
-          <span className="text-[10px] font-black text-slate-500 uppercase tracking-widest">{isAr ? 'الإجمالي مع البضائع في الطريق' : 'Total incl. in transit'}</span>
+          <span className="text-[12px] font-bold text-slate-500">{isAr ? 'الإجمالي مع البضائع في الطريق' : 'Total incl. in transit'}</span>
           <span className="font-black text-sm text-slate-800" data-testid="fp-stock-total-transit">{fmt(stock.totalWithTransit)} {cur}</span>
         </div>
       </div>
@@ -588,18 +588,18 @@ export const FinancialPositionView: React.FC<{ refreshKey?: number }> = ({ refre
     <div className="space-y-8 animate-in fade-in duration-500" data-testid="financial-position-view">
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         {SUMMARY_TILES.map(tile => (
-          <div key={tile.key} className="bg-white p-6 rounded-[2rem] border border-slate-200 shadow-sm" data-testid={`fp-sum-${tile.key}`}>
-            <div className="text-[10px] font-black uppercase tracking-widest text-slate-400 mb-2 flex items-center gap-2"><i className={`fa-solid ${tile.icon}`}></i>{isAr ? tile.ar : tile.en}</div>
+          <div key={tile.key} className="group/card bg-white p-6 rounded-[2rem] border border-slate-200 shadow-sm hover:border-slate-300 hover:shadow-md transition-all" data-testid={`fp-sum-${tile.key}`}>
+            <div className="text-[12px] font-semibold text-slate-600 mb-2 flex items-center gap-2"><i className={`fa-solid ${tile.icon} ${tile.color}`}></i>{isAr ? tile.ar : tile.en}</div>
             <div className={`text-2xl font-black tracking-tight break-words ${tile.color}`}>{fmt(pos.summary[tile.key] as number)} <span className="text-sm">{cur}</span></div>
             {tile.key === 'customerWallets' && pos.summary.customerWalletsOutsidePOs !== undefined && (
-              <div className="text-[10px] font-bold text-slate-400 mt-2 break-words" data-testid="fp-sum-customerWallets-split">
+              <div className="text-[11px] font-medium text-slate-500 mt-2 break-words" data-testid="fp-sum-customerWallets-split">
                 {isAr ? `خارج أوامر الشراء ${fmt(pos.summary.customerWalletsOutsidePOs)} (= دفتر الأستاذ) · محافظ الأوامر ${fmt(pos.summary.poWallets || 0)}` : `Outside POs ${fmt(pos.summary.customerWalletsOutsidePOs)} (= Ledger) · PO wallets ${fmt(pos.summary.poWallets || 0)}`}
               </div>
             )}
           </div>
         ))}
-        <div className="bg-white p-6 rounded-[2rem] border border-slate-200 shadow-sm" data-testid="fp-sum-stock">
-          <div className="text-[10px] font-black uppercase tracking-widest text-slate-400 mb-2 flex items-center gap-2"><i className="fa-solid fa-boxes-stacked"></i>{isAr ? 'قيمة المخزون' : 'Stock value'}</div>
+        <div className="group/card bg-white p-6 rounded-[2rem] border border-slate-200 shadow-sm hover:border-slate-300 hover:shadow-md transition-all" data-testid="fp-sum-stock">
+          <div className="text-[12px] font-semibold text-slate-600 mb-2 flex items-center gap-2"><i className="fa-solid fa-boxes-stacked text-amber-600"></i>{isAr ? 'قيمة المخزون' : 'Stock value'}</div>
           <div className="text-2xl font-black tracking-tight text-amber-600 break-words">{fmt(pos.stock.totalOnHand)} <span className="text-sm">{cur}</span></div>
         </div>
       </div>
@@ -608,12 +608,12 @@ export const FinancialPositionView: React.FC<{ refreshKey?: number }> = ({ refre
 
       <div className="space-y-4">
         <div className="flex flex-col xl:flex-row justify-between items-start xl:items-center gap-4">
-          <h3 className="text-sm font-black text-slate-800 uppercase tracking-tight flex items-center gap-2"><i className="fa-solid fa-scale-balanced text-slate-400"></i>{isAr ? 'أرصدة كل الحسابات' : 'All account balances'}</h3>
+          <h3 className="text-[15px] font-bold text-slate-800 flex items-center gap-2"><i className="fa-solid fa-scale-balanced text-slate-400"></i>{isAr ? 'أرصدة كل الحسابات' : 'All account balances'}</h3>
           <SearchBox value={f.search} onChange={f.setSearch} placeholder={isAr ? 'ابحث باسم الحساب...' : 'Search account...'} />
         </div>
         <GroupPills value={f.group} onChange={f.setGroup} counts={f.counts} />
         <AccountsList accounts={f.filtered} />
-        <div className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">{isAr ? 'آخر تحديث' : 'As of'} {new Date(pos.generatedAt).toLocaleString()}</div>
+        <div className="text-[12px] font-bold text-slate-400">{isAr ? 'آخر تحديث' : 'As of'} {new Date(pos.generatedAt).toLocaleString()}</div>
       </div>
     </div>
   );
@@ -745,11 +745,11 @@ export const AccountStatusView: React.FC<{ refreshKey?: number; companyName?: st
   };
   const printAccount = (a: StatusAccount) => printReport(metaFor(stmtTitle, name(a)), [stmtTable(a)]);
   const excelAccount = (a: StatusAccount) => exportReportExcel(`account-statement_${fileStamp(name(a))}_${fileStamp(rangeText)}.xlsx`, metaFor(stmtTitle, name(a)), [stmtTable(a)]);
-  const actBtn = 'px-4 py-2 min-h-[40px] rounded-xl text-[10px] font-black uppercase tracking-widest inline-flex items-center justify-center gap-2 transition-all';
+  const actBtn = 'px-4 py-2 min-h-[40px] rounded-xl text-[12px] font-bold inline-flex items-center justify-center gap-2 transition-all';
   const StatementActions: React.FC<{ a: StatusAccount }> = ({ a }) => (
     <div className="flex flex-wrap items-center gap-2 mb-2" data-testid={`as-stmt-actions-${a.key}`}>
-      <span className="text-[10px] font-black text-slate-500 uppercase tracking-widest" data-testid={`as-stmt-open-${a.key}`}>{isAr ? 'رصيد أول الفترة' : 'Opening balance'}: {money(a.openingBalance, 'text-slate-700')}</span>
-      <span className="text-[10px] font-black text-slate-500 uppercase tracking-widest" data-testid={`as-stmt-close-${a.key}`}>{isAr ? 'رصيد آخر الفترة' : 'Balance at end'}: {money(a.closingBalance, 'text-slate-700')}</span>
+      <span className="text-[12px] font-bold text-slate-500" data-testid={`as-stmt-open-${a.key}`}>{isAr ? 'رصيد أول الفترة' : 'Opening balance'}: {money(a.openingBalance, 'text-slate-700')}</span>
+      <span className="text-[12px] font-bold text-slate-500" data-testid={`as-stmt-close-${a.key}`}>{isAr ? 'رصيد آخر الفترة' : 'Balance at end'}: {money(a.closingBalance, 'text-slate-700')}</span>
       <span className="flex-1"></span>
       <button onClick={(e) => { e.stopPropagation(); printAccount(a); }} data-testid={`as-print-account-${a.key}`} className={`${actBtn} bg-slate-900 text-white hover:bg-black`}>
         <i className="fa-solid fa-print"></i> {isAr ? 'طباعة كشف الحساب' : 'Print this account'}
@@ -760,12 +760,12 @@ export const AccountStatusView: React.FC<{ refreshKey?: number; companyName?: st
     </div>
   );
   // R35 round 2 (validator 1 G4): a PO wallet also shows the customer's own PO reference (searchable as well)
-  const refLine = (a: StatusAccount, tid: string) => a.customerReference ? <div className="text-[10px] font-bold text-slate-500 break-words mt-0.5" data-testid={tid}>{isAr ? 'أمر شراء العميل' : 'Customer PO'}: {a.customerReference}</div> : null;
+  const refLine = (a: StatusAccount, tid: string) => a.customerReference ? <div className="text-[11px] font-bold text-slate-500 break-words mt-0.5" data-testid={tid}>{isAr ? 'أمر شراء العميل' : 'Customer PO'}: {a.customerReference}</div> : null;
   // R35 round 2 (validator 1 G6): on phones / tablets (cards) each movement is stacked: date and amount on one line, the description
   // below, so Entered / Paid are readable without a sideways swipe inside the card.
   const MovesStacked: React.FC<{ a: StatusAccount }> = ({ a }) => (<><StatementActions a={a} />{
     a.movements.length === 0 ? (
-      <div className="text-[10px] font-bold text-slate-300 italic uppercase" data-testid={`as-moves-empty-${a.key}`}>{isAr ? 'لا توجد حركات في هذه الفترة' : 'No movements in this range'}</div>
+      <div className="text-[12px] font-bold text-slate-300 italic" data-testid={`as-moves-empty-${a.key}`}>{isAr ? 'لا توجد حركات في هذه الفترة' : 'No movements in this range'}</div>
     ) : (
       <ul className="rounded-2xl border border-slate-100 divide-y divide-slate-50 min-w-0" data-testid={`as-cmoves-${a.key}`} dir={isAr ? 'rtl' : 'ltr'}>
         {a.movements.map((m, i) => (
@@ -777,8 +777,8 @@ export const AccountStatusView: React.FC<{ refreshKey?: number; companyName?: st
                 : <span className="text-xs font-black text-rose-600 whitespace-nowrap">{isAr ? 'منصرف' : 'Paid'} {fmt(m.paid)}</span>}
             </div>
             <div className="text-[11px] font-bold text-slate-700 break-words">{moveDesc(m)}</div>
-            {m.needsReview && <div className="text-[10px] font-black text-rose-600 break-words" data-testid={`as-cmove-review-${a.key}-${i}`}>{reviewText(m.needsReview)}</div>}
-            {m.balance !== undefined && <div className="text-[10px] font-bold text-slate-500 whitespace-nowrap" data-testid={`as-cmove-bal-${a.key}-${i}`}>{isAr ? 'الرصيد' : 'Balance'} {money(m.balance, 'text-slate-600')}</div>}
+            {m.needsReview && <div className="text-[11px] font-black text-rose-600 break-words" data-testid={`as-cmove-review-${a.key}-${i}`}>{reviewText(m.needsReview)}</div>}
+            {m.balance !== undefined && <div className="text-[11px] font-bold text-slate-500 whitespace-nowrap" data-testid={`as-cmove-bal-${a.key}-${i}`}>{isAr ? 'الرصيد' : 'Balance'} {money(m.balance, 'text-slate-600')}</div>}
           </li>
         ))}
       </ul>
@@ -787,11 +787,11 @@ export const AccountStatusView: React.FC<{ refreshKey?: number; companyName?: st
 
   const Moves: React.FC<{ a: StatusAccount }> = ({ a }) => (<><StatementActions a={a} />{
     a.movements.length === 0 ? (
-      <div className="text-[10px] font-bold text-slate-300 italic uppercase" data-testid={`as-moves-empty-${a.key}`}>{isAr ? 'لا توجد حركات في هذه الفترة' : 'No movements in this range'}</div>
+      <div className="text-[12px] font-bold text-slate-300 italic" data-testid={`as-moves-empty-${a.key}`}>{isAr ? 'لا توجد حركات في هذه الفترة' : 'No movements in this range'}</div>
     ) : (
       <div className="overflow-x-auto rounded-2xl border border-slate-100" data-testid={`as-moves-${a.key}`}>
         <table className="w-full text-start min-w-[560px]" dir={isAr ? 'rtl' : 'ltr'}>
-          <thead className="bg-slate-50 text-[10px] font-black uppercase text-slate-400 tracking-widest">
+          <thead className="bg-slate-50 text-[12px] font-semibold text-slate-500">
             <tr>
               <SortTh sorter={asSort} table={`asMoves-${a.key}`} col="date" className="px-4 py-3">{isAr ? 'التاريخ' : 'Date'}</SortTh>
               <SortTh sorter={asSort} table={`asMoves-${a.key}`} col="description" className="px-4 py-3">{isAr ? 'البيان' : 'Description'}</SortTh>
@@ -806,7 +806,7 @@ export const AccountStatusView: React.FC<{ refreshKey?: number; companyName?: st
             }).map((m, i) => (
               <tr key={i}>
                 <td className="px-4 py-3 text-xs font-bold text-slate-500 whitespace-nowrap">{m.day}</td>
-                <td className="px-4 py-3 text-xs font-bold text-slate-700 break-words">{moveDesc(m)}{m.needsReview && <div className="text-[10px] font-black text-rose-600 mt-0.5" data-testid={`as-move-review-${a.key}-${i}`}>{reviewText(m.needsReview)}</div>}</td>
+                <td className="px-4 py-3 text-xs font-bold text-slate-700 break-words">{moveDesc(m)}{m.needsReview && <div className="text-[11px] font-black text-rose-600 mt-0.5" data-testid={`as-move-review-${a.key}-${i}`}>{reviewText(m.needsReview)}</div>}</td>
                 <td className="px-4 py-3 text-end text-xs font-black text-emerald-600 whitespace-nowrap">{m.entered ? fmt(m.entered) : '-'}</td>
                 <td className="px-4 py-3 text-end text-xs font-black text-rose-600 whitespace-nowrap">{m.paid ? fmt(m.paid) : '-'}</td>
                 <td className="px-4 py-3 text-end text-xs font-black whitespace-nowrap" data-testid={`as-move-bal-${a.key}`}>{m.balance !== undefined ? money(m.balance) : '-'}</td>
@@ -820,7 +820,7 @@ export const AccountStatusView: React.FC<{ refreshKey?: number; companyName?: st
 
   const dateInput = (value: string, onChange: (v: string) => void, label: string, testid: string) => (
     <label className="flex flex-col gap-1 min-w-0">
-      <span className="text-[10px] font-black text-slate-500 uppercase tracking-widest ml-1">{label}</span>
+      <span className="text-[12px] font-bold text-slate-500 ml-1">{label}</span>
       <input type="date" value={value} onChange={e => onChange(e.target.value)} data-testid={testid}
         onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); applyRange(); } }}
         className="w-full sm:w-44 px-4 py-3 min-h-[44px] bg-white border-2 border-slate-100 rounded-2xl outline-none focus:border-blue-500 font-bold transition-all shadow-sm text-sm" />
@@ -835,8 +835,8 @@ export const AccountStatusView: React.FC<{ refreshKey?: number; companyName?: st
             <i className="fa-solid fa-money-bill-transfer"></i>
           </div>
           <div className="min-w-0">
-            <h3 className="text-lg font-black text-slate-800 uppercase tracking-tight">{isAr ? 'حالة الحسابات' : 'Account Status'}</h3>
-            <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mt-0.5">
+            <h3 className="text-lg font-bold text-slate-800">{isAr ? 'حالة الحسابات' : 'Account Status'}</h3>
+            <p className="text-[12px] font-medium text-slate-500 mt-0.5">
               {isAr ? 'الوارد والمنصرف ورصيد كل حساب مالي خلال الفترة المختارة' : 'Money entered, money paid and the balance of every money account in the chosen date range'}
             </p>
           </div>
@@ -848,19 +848,19 @@ export const AccountStatusView: React.FC<{ refreshKey?: number; companyName?: st
           </div>
           <button onClick={applyRange} disabled={!!rangeError} aria-disabled={!!rangeError} data-testid="as-apply"
             title={isAr ? 'تطبيق الفترة المختارة على القائمة' : 'Apply the chosen date range to the list'}
-            className={`px-6 py-3 min-h-[44px] rounded-2xl text-[10px] font-black uppercase tracking-widest transition-all inline-flex items-center justify-center gap-2 shrink-0 ${rangeError ? 'bg-slate-100 text-slate-300 cursor-not-allowed' : pending ? 'bg-blue-600 text-white hover:bg-blue-700 shadow-lg ring-4 ring-blue-100' : 'bg-blue-600 text-white hover:bg-blue-700 shadow-sm'}`}>
+            className={`px-6 py-3 min-h-[44px] rounded-2xl text-[12px] font-bold transition-all inline-flex items-center justify-center gap-2 shrink-0 ${rangeError ? 'bg-slate-100 text-slate-300 cursor-not-allowed' : pending ? 'bg-blue-600 text-white hover:bg-blue-700 shadow-lg ring-4 ring-blue-100' : 'bg-blue-600 text-white hover:bg-blue-700 shadow-sm'}`}>
             <i className={`fa-solid ${loading ? 'fa-spinner fa-spin' : 'fa-check'}`}></i> {isAr ? 'تطبيق' : 'Apply'}
           </button>
           <button onClick={() => { setFrom(month.from); setTo(month.to); setApplied({ from: month.from, to: month.to }); }} data-testid="as-month"
-            className="px-5 py-3 min-h-[44px] bg-slate-100 text-slate-600 rounded-2xl text-[10px] font-black uppercase tracking-widest hover:bg-slate-200 transition-all inline-flex items-center justify-center gap-2 shrink-0">
+            className="px-5 py-3 min-h-[44px] bg-slate-100 text-slate-600 rounded-2xl text-[12px] font-bold hover:bg-slate-200 transition-all inline-flex items-center justify-center gap-2 shrink-0">
             <i className="fa-solid fa-calendar-day"></i> {isAr ? 'الشهر الحالي' : 'This month'}
           </button>
           <button onClick={printList} disabled={!data} data-testid="as-print-list" title={isAr ? 'طباعة الحسابات المعروضة للفترة المطبقة' : 'Print the accounts shown for the applied range'}
-            className="px-5 py-3 min-h-[44px] bg-slate-900 text-white rounded-2xl text-[10px] font-black uppercase tracking-widest hover:bg-black transition-all inline-flex items-center justify-center gap-2 shrink-0 disabled:opacity-40">
+            className="px-5 py-3 min-h-[44px] bg-slate-900 text-white rounded-2xl text-[12px] font-bold hover:bg-black transition-all inline-flex items-center justify-center gap-2 shrink-0 disabled:opacity-40">
             <i className="fa-solid fa-print"></i> {isAr ? 'طباعة' : 'Print'}
           </button>
           <button onClick={excelList} disabled={!data} data-testid="as-excel-list" title={isAr ? 'تصدير الحسابات المعروضة وحركاتها إلى Excel' : 'Export the accounts shown and their movements to Excel'}
-            className="px-5 py-3 min-h-[44px] bg-emerald-600 text-white rounded-2xl text-[10px] font-black uppercase tracking-widest hover:bg-emerald-700 transition-all inline-flex items-center justify-center gap-2 shrink-0 disabled:opacity-40">
+            className="px-5 py-3 min-h-[44px] bg-emerald-600 text-white rounded-2xl text-[12px] font-bold hover:bg-emerald-700 transition-all inline-flex items-center justify-center gap-2 shrink-0 disabled:opacity-40">
             <i className="fa-solid fa-file-excel"></i> Excel
           </button>
           <div className="md:ml-auto w-full md:w-80 min-w-0" data-testid="as-search-wrap">
@@ -891,7 +891,7 @@ export const AccountStatusView: React.FC<{ refreshKey?: number; companyName?: st
             </div>
           )}
         </div>
-        <p className="text-[10px] font-bold text-slate-400 break-words" data-testid="as-note">
+        <p className="text-[11px] font-bold text-slate-400 break-words" data-testid="as-note">
           {isAr
             ? 'الوارد = ما يزيد رصيد الحساب، المنصرف = ما ينقصه. في حسابات الدفتر الأخرى (مثل النقل أو حساب مستخدم): الوارد = ما استلمته الشركة من الحساب، المنصرف = ما دفعته الشركة إليه. الذمم المدينة والدائنة وضريبة القيمة المضافة التزامات تحسب من قيم الأوامر وتظهر في "الأرصدة وقيمة المخزون".'
             : 'Entered = money that raised the balance, Paid = money that lowered it. For other ledger accounts (e.g. Transportation or a user\'s account): Entered = money the company received from the account, Paid = money the company paid to it. Receivables, payables and VAT are commitments computed from order values; they are in "Balances & Stock Value".'}
@@ -903,7 +903,7 @@ export const AccountStatusView: React.FC<{ refreshKey?: number; companyName?: st
       {loading && !data ? (
         <div className="py-20 text-center text-slate-300"><i className="fa-solid fa-spinner fa-spin text-2xl"></i></div>
       ) : shown.length === 0 ? (
-        <div className="bg-white rounded-[2.5rem] border border-slate-200 shadow-sm px-8 py-20 text-center text-slate-300 italic font-black uppercase tracking-widest text-xs" data-testid="as-empty">
+        <div className="bg-white rounded-[2.5rem] border border-slate-200 shadow-sm px-8 py-20 text-center text-slate-300 italic font-bold text-xs" data-testid="as-empty">
           {isAr ? 'لا توجد حسابات مطابقة' : 'No matching accounts'}
         </div>
       ) : (
@@ -911,7 +911,7 @@ export const AccountStatusView: React.FC<{ refreshKey?: number; companyName?: st
           <div className="hidden lg:block bg-white rounded-[2.5rem] border border-slate-200 shadow-sm overflow-hidden">
             <div className="overflow-x-auto">
               <table className="w-full text-start" dir={isAr ? 'rtl' : 'ltr'} data-testid="as-table">
-                <thead className="bg-slate-50 text-[10px] font-black uppercase text-slate-400 tracking-widest border-b border-slate-100">
+                <thead className="bg-slate-50 text-[12px] font-semibold text-slate-500 border-b border-slate-100">
                   <tr>
                     <SortTh sorter={asSort} table="asAccounts" col="account" className="px-6 py-5">{isAr ? 'الحساب' : 'Account'}</SortTh>
                     <SortTh sorter={asSort} table="asAccounts" col="group" className="px-6 py-5">{isAr ? 'المجموعة' : 'Group'}</SortTh>
@@ -930,9 +930,9 @@ export const AccountStatusView: React.FC<{ refreshKey?: number; companyName?: st
                           {refLine(a, `as-ref-${a.key}`)}
                           {a.group === 'customer' && a.customerName && <div className="mt-2"><PaymentScheduleButton customer={a.customerName} name={a.customerName} testid={`as-schedule-${a.key}`} /></div>}
                           {a.group === 'supplier' && supplierIdOf(a) && <div className="mt-2"><SupplierScheduleButton supplierId={supplierIdOf(a)} name={a.supplierName || name(a)} testid={`as-schedule-${a.key}`} /></div>}
-                          <div className="text-[9px] font-bold text-slate-400 uppercase mt-0.5">{a.movementCount} {movesWord(a.movementCount)}</div>
-                          {Math.abs(a.undated) > 0.004 && <div className="text-[9px] font-bold text-amber-600 mt-0.5" data-testid={`as-undated-${a.key}`}>{undatedNote(a.undated)}</div>}
-                          {a.needsReview && a.needsReview.length > 0 && <div className="text-[9px] font-black text-rose-600 mt-0.5 break-words" data-testid={`as-review-${a.key}`}>{reviewNote(a)}</div>}</td>
+                          <div className="text-[11px] font-bold text-slate-400 mt-0.5">{a.movementCount} {movesWord(a.movementCount)}</div>
+                          {Math.abs(a.undated) > 0.004 && <div className="text-[11px] font-bold text-amber-600 mt-0.5" data-testid={`as-undated-${a.key}`}>{undatedNote(a.undated)}</div>}
+                          {a.needsReview && a.needsReview.length > 0 && <div className="text-[11px] font-bold text-rose-600 mt-0.5 break-words" data-testid={`as-review-${a.key}`}>{reviewNote(a)}</div>}</td>
                         <td className="px-6 py-5">{groupBadge(a as any, language)}</td>
                         <td className="px-6 py-5 text-end text-xs font-bold whitespace-nowrap" data-testid={`as-open-${a.key}`}>{money(a.openingBalance, 'text-slate-500')}</td>
                         <td className="px-6 py-5 text-end text-sm font-black text-emerald-600 whitespace-nowrap" data-testid={`as-entered-${a.key}`}>{fmt(a.entered)} {cur}</td>
@@ -956,8 +956,8 @@ export const AccountStatusView: React.FC<{ refreshKey?: number; companyName?: st
                   <div className="min-w-0"><div className="font-black text-slate-800 text-sm break-words">{name(a)}</div>{refLine(a, `as-cref-${a.key}`)}</div>
                   <div className="shrink-0">{groupBadge(a as any, language)}</div>
                 </div>
-                {Math.abs(a.undated) > 0.004 && <div className="text-[10px] font-bold text-amber-600 break-words" data-testid={`as-card-undated-${a.key}`}>{undatedNote(a.undated)}</div>}
-                {a.needsReview && a.needsReview.length > 0 && <div className="text-[10px] font-black text-rose-600 break-words" data-testid={`as-card-review-${a.key}`}>{reviewNote(a)}</div>}
+                {Math.abs(a.undated) > 0.004 && <div className="text-[11px] font-bold text-amber-600 break-words" data-testid={`as-card-undated-${a.key}`}>{undatedNote(a.undated)}</div>}
+                {a.needsReview && a.needsReview.length > 0 && <div className="text-[11px] font-black text-rose-600 break-words" data-testid={`as-card-review-${a.key}`}>{reviewNote(a)}</div>}
                 {([
                   [isAr ? 'رصيد أول الفترة' : 'Opening balance', money(a.openingBalance, 'text-slate-500')],
                   [isAr ? 'وارد' : 'Entered (in)', <span className="text-emerald-600">{fmt(a.entered)} {cur}</span>],
@@ -965,14 +965,14 @@ export const AccountStatusView: React.FC<{ refreshKey?: number; companyName?: st
                   [isAr ? 'رصيد آخر الفترة' : 'Balance at end', money(a.closingBalance)],
                 ] as [string, React.ReactNode][]).map(([k, v], i) => (
                   <div key={i} className="flex justify-between items-baseline gap-3">
-                    <span className="text-[10px] font-black text-slate-400 uppercase">{k}</span>
+                    <span className="text-[12px] font-bold text-slate-400">{k}</span>
                     <span className="text-sm font-black text-end">{v}</span>
                   </div>
                 ))}
                 {a.group === 'customer' && a.customerName && <PaymentScheduleButton customer={a.customerName} name={a.customerName} testid={`as-card-schedule-${a.key}`} />}
                 {a.group === 'supplier' && supplierIdOf(a) && <SupplierScheduleButton supplierId={supplierIdOf(a)} name={a.supplierName || name(a)} testid={`as-card-schedule-${a.key}`} />}
                 <button onClick={() => setOpen(open === a.key ? null : a.key)} data-testid={`as-card-toggle-${a.key}`}
-                  className="w-full py-3 min-h-[44px] bg-slate-100 text-slate-600 rounded-2xl text-[10px] font-black uppercase tracking-widest hover:bg-slate-200 transition-all flex items-center justify-center gap-2">
+                  className="w-full py-3 min-h-[44px] bg-slate-100 text-slate-600 rounded-2xl text-[12px] font-bold hover:bg-slate-200 transition-all flex items-center justify-center gap-2">
                   <i className={`fa-solid fa-chevron-${open === a.key ? 'up' : 'down'}`}></i> {a.movementCount} {movesWord(a.movementCount)}
                 </button>
                 {open === a.key && <MovesStacked a={a} />}
@@ -981,7 +981,7 @@ export const AccountStatusView: React.FC<{ refreshKey?: number; companyName?: st
           </div>
         </>
       )}
-      {data && <div className="text-[10px] font-bold text-slate-400 uppercase tracking-widest" data-testid="as-range">{isAr ? 'الفترة' : 'Range'} {data.from} - {data.to}</div>}
+      {data && <div className="text-[12px] font-bold text-slate-400" data-testid="as-range">{isAr ? 'الفترة' : 'Range'} {data.from} - {data.to}</div>}
     </div>
   );
 };
@@ -1001,11 +1001,11 @@ export const DashboardFinanceCards: React.FC<{ refreshKey?: number }> = ({ refre
           <div className="p-4 space-y-2" data-testid="dash-balances">
             <div>
               <div className="text-2xl font-black text-emerald-600">{fmt(pos.summary.cashBank)} {cur}</div>
-              <div className="text-[10px] text-slate-400 font-bold uppercase mt-1">{isAr ? 'النقدية / البنك' : 'Cash / Bank'}</div>
+              <div className="text-[12px] text-slate-400 font-bold mt-1">{isAr ? 'النقدية / البنك' : 'Cash / Bank'}</div>
             </div>
             {SUMMARY_TILES.filter(t => t.key !== 'cashBank').map(tile => (
               <div key={tile.key} className="flex justify-between items-baseline gap-3 pt-2 border-t border-slate-100" data-testid={`dash-bal-${tile.key}`}>
-                <span className="text-[10px] font-black text-slate-400 uppercase">{isAr ? tile.ar : tile.en}</span>
+                <span className="text-[12px] font-bold text-slate-400">{isAr ? tile.ar : tile.en}</span>
                 <span className="text-sm font-black text-slate-700 text-end">{fmt(pos.summary[tile.key] as number)} {cur}</span>
               </div>
             ))}
@@ -1017,11 +1017,11 @@ export const DashboardFinanceCards: React.FC<{ refreshKey?: number }> = ({ refre
           <div className="p-4 space-y-2" data-testid="dash-stock">
             <div>
               <div className="text-2xl font-black text-slate-800" data-testid="dash-stock-total">{fmt(pos.stock.totalOnHand)} {cur}</div>
-              <div className="text-[10px] text-slate-400 font-bold uppercase mt-1">{isAr ? 'إجمالي المخزون الفعلي' : 'Total on hand'}</div>
+              <div className="text-[12px] text-slate-400 font-bold mt-1">{isAr ? 'إجمالي المخزون الفعلي' : 'Total on hand'}</div>
             </div>
             {pos.stock.categories.map(c => (
               <div key={c.key} className="flex justify-between items-baseline gap-3 pt-2 border-t border-slate-100" data-testid={`dash-stock-${c.key}`}>
-                <span className="text-[10px] font-black text-slate-400 uppercase min-w-0">{isAr ? c.labelAr : c.label}</span>
+                <span className="text-[12px] font-bold text-slate-400 min-w-0">{isAr ? c.labelAr : c.label}</span>
                 <span className="text-sm font-black text-slate-700 text-end shrink-0">{fmt(c.value)} {cur}</span>
               </div>
             ))}
