@@ -1,7 +1,7 @@
 
 import React, { useState, useEffect, useMemo } from 'react';
 import { INITIAL_CONFIG, STATUS_CONFIG } from './constants';
-import { OrderManagement } from './components/OrderManagement';
+import { OrderManagement, ManagementTab, ORDER_TABS, ORDER_TAB_LABELS, loggedOrdersCount } from './components/OrderManagement';
 import { ProcurementModule } from './components/ProcurementModule';
 import { TechnicalReviewModule, TechReviewTab, TECH_REVIEW_TABS, TECH_REVIEW_TAB_LABELS, techReviewTabCounts } from './components/TechnicalReviewModule';
 import { InventoryModule } from './components/InventoryModule';
@@ -340,9 +340,11 @@ const App: React.FC = () => {
   // Side menu text is in normal case, so a tab name stored in lower case ("modules") starts with a capital.
   const sentenceCase = (text: string) => text ? text.charAt(0).toUpperCase() + text.slice(1) : text;
   const tabText = (section: string, tab: string) => translations[menuLanguage]?.[section]?.tabs?.[tab] || translations.en?.[section]?.tabs?.[tab];
+  const loggedBadge = loggedOrdersCount(orders);
   // One entry per screen with tabs. badgeCalm: a count shown in blue (information) instead of red.
   const subMenus: Partial<Record<View, SubMenu>> = {
     // Order Management
+    orders: { tabs: ORDER_TABS, label: t => ORDER_TAB_LABELS[t as ManagementTab], badges: { logged: loggedBadge.count }, badgeCalm: { logged: !loggedBadge.alert } },
     // Technical Review
     technicalReview: { tabs: TECH_REVIEW_TABS, label: t => TECH_REVIEW_TAB_LABELS[menuLanguage][t as TechReviewTab], badges: techReviewTabCounts(orders), badgeCalm: { review: true } },
     // Finance Operations
@@ -815,7 +817,7 @@ const App: React.FC = () => {
             {selectedOrderForModal && <LanguageProvider pageId="dashboard"><OrderDetailsModal order={selectedOrderForModal} orders={orders} config={config} onClose={() => setSelectedOrderForModal(null)} /></LanguageProvider>}
           </div>
         );
-      case 'orders': return <OrderManagement config={config} refreshKey={refreshKey} currentUser={currentUser} />;
+      case 'orders': return <OrderManagement config={config} refreshKey={refreshKey} currentUser={currentUser} {...tabProps<ManagementTab>('orders')} />;
       case 'technicalReview': return <TechnicalReviewModule config={config} contracts={contracts} refreshKey={refreshKey} currentUser={currentUser} {...tabProps<TechReviewTab>('technicalReview')} />;
       case 'financeDashboard': return <FinanceDashboard refreshKey={refreshKey} onSliceClick={(f) => { setFinanceDashboardFilter(f); setActiveView('finance'); }} />;
       case 'finance': return <FinanceModule config={config} refreshKey={refreshKey} currentUser={currentUser} dashboardFilter={financeDashboardFilter} onClearDashboardFilter={() => setFinanceDashboardFilter(null)} />;

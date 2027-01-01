@@ -12,6 +12,7 @@ import pdfWorkerSrc from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { STATUS_CONFIG } from '../constants';
 import { AddCustomerModal } from './AddCustomerModal';
 import { SortableTable, ColumnDef } from './SortableTable';
+import { TabCounts } from './TabCounts';
 import { getOrderPoType, getPoTypeConfig, getOrderHoldInfo, objList, plainText, lowerText } from '../utils';
 
 GlobalWorkerOptions.workerSrc = pdfWorkerSrc;
@@ -159,16 +160,34 @@ interface OrderManagementProps {
   config: AppConfig;
   refreshKey?: number;
   currentUser: User;
+  // Side bar dropdown (App.tsx): open this tab; n changes on every click, so the same tab can be picked again.
+  requestedTab?: { tab: ManagementTab; n: number };
+  // Tells App.tsx which tab is open, so the side bar dropdown can highlight it.
+  onTabChange?: (tab: ManagementTab) => void;
 }
 
 interface ItemWithTaxStatus extends Partial<CustomerOrderItem> {
   taxDetected?: boolean;
 }
 
-type ManagementTab = 'new' | 'logged' | 'blanket' | 'stock';
+export type ManagementTab = 'new' | 'logged' | 'blanket' | 'stock';
+// The Order Management tabs, in display order, listed in the side bar dropdown under Order Management (App.tsx).
+export const ORDER_TABS: ManagementTab[] = ['new', 'blanket', 'stock', 'logged'];
+export const ORDER_TAB_LABELS: Record<ManagementTab, string> = { new: 'New Orders', blanket: 'Blanket Orders', stock: 'Stock Orders', logged: 'Logged Orders' };
 const DEFAULT_TAX_PERCENT = 14;
 
-export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refreshKey, currentUser }) => {
+// The orders of the Logged Orders list.
+const loggedOrdersOf = (orders: CustomerOrder[]) => {
+  // R38 B11 (row 42): an order put on strategic hold while it was LOGGED (or NEGATIVE_MARGIN) stays in the Logged Orders list, with its
+  // hold badge (it vanished from every Order Management list while IN_HOLD). A hold taken in a later stage is not a logged order.
+  const heldFromLogged = (o: CustomerOrder) => o.status === OrderStatus.IN_HOLD && (!(o as any).statusBeforeHold || (o as any).statusBeforeHold === OrderStatus.LOGGED || (o as any).statusBeforeHold === OrderStatus.NEGATIVE_MARGIN);
+  return orders.filter(o => o.status === OrderStatus.LOGGED || o.status === OrderStatus.NEGATIVE_MARGIN || heldFromLogged(o));
+};
+const breaksLoggingRule = (o: CustomerOrder) => Boolean(o.loggingComplianceViolation) && !isStockOrder(o);
+// The count beside Logged Orders in the side menu, also while this screen is closed; alert: one of them breaks a logging rule.
+export const loggedOrdersCount = (orders: CustomerOrder[]) => { const logged = loggedOrdersOf(orders); return { count: logged.length, alert: logged.some(breaksLoggingRule) }; };
+
+export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refreshKey, currentUser, requestedTab, onTabChange }) => {
   // The user's own calendar day ('en-CA' writes it as YYYY-MM-DD).
   const today = new Date().toLocaleDateString('en-CA', { year: 'numeric', month: '2-digit', day: '2-digit' });
   // A day is kept as YYYY-MM-DD text and counted in UTC, where every day has 24 hours; only the clock is read in local time.
@@ -214,6 +233,7 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
   };
 
   const [activeTab, setActiveTab] = useState<ManagementTab>('new');
+  useEffect(() => { onTabChange?.(activeTab); }, [activeTab]);
   const [contracts, setContracts] = useState<any[]>([]);
   const [contractsLoaded, setContractsLoaded] = useState(false); // t193
   const [contractId, setContractId] = useState('');
@@ -252,10 +272,10 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
   // Banner text: a message with an Arabic text shows it in its own right-to-left block under the English.
   const bannerText = (m: { text: string, textAr?: string }) => m.textAr ? (
     <div>
-      {m.text && <span className="text-xs font-bold uppercase">{m.text}</span>}
+      {m.text && <span className="text-xs font-bold">{m.text}</span>}
       <p dir="rtl" className="text-xs font-bold">{m.textAr}</p>
     </div>
-  ) : <span className="text-xs font-bold uppercase">{m.text}</span>;
+  ) : <span className="text-xs font-bold">{m.text}</span>;
   // R38 B10 fix (G1): result of a Delete on the Logged Contracts list, shown on that list (the form message boxes are not on it).
   const [contractListMessage, setContractListMessage] = useState<{ type: 'success' | 'error', text: string } | null>(null);
   // Order fixes v1.0001296 (B10 fix gap G4): the list message belongs to the visit of the Logged Contracts list on which
@@ -319,10 +339,7 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
   };
 
   const loggedOrders = useMemo(() => {
-    // R38 B11 (row 42): an order put on strategic hold while it was LOGGED (or NEGATIVE_MARGIN) stays in the Logged Orders list, with its
-    // hold badge (it vanished from every Order Management list while IN_HOLD). A hold taken in a later stage is not a logged order.
-    const heldFromLogged = (o: CustomerOrder) => o.status === OrderStatus.IN_HOLD && (!(o as any).statusBeforeHold || (o as any).statusBeforeHold === OrderStatus.LOGGED || (o as any).statusBeforeHold === OrderStatus.NEGATIVE_MARGIN);
-    const filtered = existingOrders.filter(o => o.status === OrderStatus.LOGGED || o.status === OrderStatus.NEGATIVE_MARGIN || heldFromLogged(o));
+    const filtered = loggedOrdersOf(existingOrders);
 
     return filtered.sort((a, b) => {
       let aVal: any = '';
@@ -668,7 +685,7 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
   }, [customerReferenceNumber, existingOrders, editingOrderId, isScanning, activeTab, blanketSubTab, customerName, poRefTyping, customerTyping]);
 
   const hasLoggingViolations = useMemo(() => {
-    return loggedOrders.some(o => o.loggingComplianceViolation && !isStockOrder(o));
+    return loggedOrders.some(breaksLoggingRule);
   }, [loggedOrders]);
 
 
@@ -680,7 +697,7 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
 
     const isManager = currentUser.roles?.includes('management') || false;
     if (isManager) {
-      return { type: 'warning', label: 'MANAGER OVERRIDE: Edit time limit bypassed.', isFrozen: false };
+      return { type: 'warning', label: 'Manager override: edit time limit bypassed.', isFrozen: false };
     }
 
     const EDITABLE_STATUSES: string[] = [OrderStatus.LOGGED, OrderStatus.NEGATIVE_MARGIN, OrderStatus.IN_HOLD, OrderStatus.REJECTED];
@@ -695,7 +712,7 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
     const limit = config.settings.orderEditTimeLimitHrs;
 
     if (ageHrs > limit) {
-      return { type: 'frozen', label: `LOCKED: This PO exceeded the ${limit}h edit threshold.`, isFrozen: true };
+      return { type: 'frozen', label: `Locked: this PO exceeded the ${limit}h edit threshold.`, isFrozen: true };
     }
     return { type: 'warning', label: `EDITABLE: Lifecycle window expires in ${Math.max(0, (limit - ageHrs) * 60).toFixed(0)} mins.`, isFrozen: false };
   }, [editingOrderId, existingOrders, config.settings.orderEditTimeLimitHrs, currentUser]);
@@ -1806,8 +1823,8 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
       sortValue: (c) => c.id,
       render: (c) => (
         <div>
-          <span className="font-mono text-xs font-black text-teal-600 uppercase">{c.id}</span>
-          <div className="text-[9px] text-slate-400 font-bold uppercase mt-0.5">{plainText(c.description)}</div>
+          <span className="font-mono text-xs font-bold text-teal-600">{c.id}</span>
+          <div className="text-[11px] text-slate-400 font-bold mt-0.5">{plainText(c.description)}</div>
         </div>
       )
     },
@@ -1831,7 +1848,7 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
         return (
           <div className="space-y-1">
             {linked.length > 0 ? (
-              <span className="px-2 py-0.5 bg-indigo-50 text-indigo-600 border border-indigo-100 rounded text-[9px] font-black uppercase inline-flex items-center gap-1">
+              <span className="px-2 py-0.5 bg-indigo-50 text-indigo-600 border border-indigo-100 rounded text-[11px] font-bold inline-flex items-center gap-1">
                 <i className="fa-solid fa-link"></i> {linked.length} Blanket Order{linked.length > 1 ? 's' : ''}
               </span>
             ) : (
@@ -1840,7 +1857,7 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
             {linked.length > 0 && (
               <div className="flex flex-wrap gap-1 mt-1">
                 {linked.map(bo => (
-                  <span key={bo.id} className="text-[9px] font-mono font-bold bg-slate-100 px-1.5 py-0.5 rounded text-slate-600">
+                  <span key={bo.id} className="text-[11px] font-mono font-bold bg-slate-100 px-1.5 py-0.5 rounded text-slate-600">
                     {bo.internalOrderNumber}
                   </span>
                 ))}
@@ -1881,7 +1898,7 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
           <div className="flex gap-2">
             <button
               onClick={() => startContractOrder(c)}
-              className="px-3 py-1.5 bg-teal-600 hover:bg-teal-700 text-white rounded-lg text-[9px] font-black uppercase flex items-center gap-1 transition-all"
+              className="px-3 py-1.5 bg-teal-600 hover:bg-teal-700 text-white rounded-lg text-[11px] font-bold flex items-center gap-1 transition-all"
               title="Create a Blanket Order referencing this contract"
             >
               <i className="fa-solid fa-plus"></i> Log Blanket
@@ -1889,7 +1906,7 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
             <button
               onClick={() => handleDeleteContract(c.id)}
               disabled={deleteDisabled}
-              className={`px-3 py-1.5 rounded-lg text-[9px] font-black uppercase flex items-center gap-1 transition-all ${deleteDisabled ? 'bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed' : 'bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-100'}`}
+              className={`px-3 py-1.5 rounded-lg text-[11px] font-bold flex items-center gap-1 transition-all ${deleteDisabled ? 'bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed' : 'bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-100'}`}
               title={deleteDisabled ? `Cannot delete: this contract has ${deleteHint}` : 'Delete this contract template'}
             >
               <i className="fa-solid fa-trash-can"></i> Delete
@@ -1927,79 +1944,64 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
     return result;
   }, [contracts, contractSearch, existingOrders]);
 
+  // What a click on each tab did in the old tab bar, kept as is: a pick in the side menu (App.tsx) now runs it.
+  const selectTab = (tab: ManagementTab) => {
+    if (tab === 'new') { setActiveTab('new'); resetForm(); setBlanketOrder(false); }
+    else if (tab === 'blanket') { setActiveTab('blanket'); resetForm(); setBlanketOrder(true); setContractListMessage(null); }
+    else if (tab === 'stock') {
+      if (editingOrderId) {
+        const matchedOrder = existingOrders.find(o => o.id === editingOrderId);
+        setActiveTab('stock');
+        setCustomerName('Internal Stock');
+        if (!customerReferenceNumber || !customerReferenceNumber.trim().toUpperCase().startsWith('STOCK-')) {
+          setCustomerReferenceNumber(generateStockPoReference(matchedOrder?.internalOrderNumber));
+        }
+        setBlanketOrder(false);
+        setMessage({ type: 'info', text: 'Switched order to Internal Stock mode. Customer set to "Internal Stock".' });
+      } else if (activeTab !== 'stock') {
+        startStockOrder();
+      }
+    }
+    else { closeOpen(); setActiveTab('logged'); }
+  };
+  // A side bar pick runs the same click. When the page first opens on New Orders it is not run, so nothing is reset on arrival.
+  const firstTabRequest = useRef(true);
+  useEffect(() => {
+    if (!requestedTab) return;
+    const first = firstTabRequest.current;
+    firstTabRequest.current = false;
+    if (first && requestedTab.tab === 'new') return;
+    selectTab(requestedTab.tab);
+  }, [requestedTab?.tab, requestedTab?.n]);
+
   return (
     <div className="max-w-[1200px] mx-auto pb-12 space-y-6">
-      <div className="flex gap-1 p-1 bg-slate-200 rounded-xl w-fit shadow-inner overflow-x-auto">
-        <button
-          onClick={() => { setActiveTab('new'); resetForm(); setBlanketOrder(false); }}
-          className={`px-8 py-2.5 rounded-lg text-xs font-black uppercase tracking-widest transition-all flex items-center gap-2 whitespace-nowrap ${activeTab === 'new' ? 'bg-white text-blue-600 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}
-        >
-          <i className="fa-solid fa-plus"></i> New Orders
-        </button>
-        <button
-          onClick={() => { setActiveTab('blanket'); resetForm(); setBlanketOrder(true); setContractListMessage(null); }}
-          className={`px-8 py-2.5 rounded-lg text-xs font-black uppercase tracking-widest transition-all flex items-center gap-2 whitespace-nowrap ${activeTab === 'blanket' ? 'bg-white text-teal-600 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}
-        >
-          <i className="fa-solid fa-file-contract"></i> Blanket Orders
-        </button>
-        <button
-          onClick={() => {
-            if (editingOrderId) {
-              const matchedOrder = existingOrders.find(o => o.id === editingOrderId);
-              setActiveTab('stock');
-              setCustomerName('Internal Stock');
-              if (!customerReferenceNumber || !customerReferenceNumber.trim().toUpperCase().startsWith('STOCK-')) {
-                setCustomerReferenceNumber(generateStockPoReference(matchedOrder?.internalOrderNumber));
-              }
-              setBlanketOrder(false);
-              setMessage({ type: 'info', text: 'Switched order to Internal Stock mode. Customer set to "Internal Stock".' });
-            } else if (activeTab !== 'stock') {
-              startStockOrder();
-            }
-          }}
-          className={`px-8 py-2.5 rounded-lg text-xs font-black uppercase tracking-widest transition-all flex items-center gap-2 whitespace-nowrap ${activeTab === 'stock' ? 'bg-white text-emerald-600 shadow-sm' : 'text-slate-500 hover:text-emerald-600 hover:bg-emerald-50'}`}
-        >
-          <i className="fa-solid fa-boxes-stacked"></i> Stock Orders
-        </button>
-        <button
-          onClick={() => { closeOpen(); setActiveTab('logged'); }}
-          className={`px-8 py-2.5 rounded-lg text-xs font-black uppercase tracking-widest transition-all relative flex items-center gap-2 whitespace-nowrap ${activeTab === 'logged'
-            ? (hasLoggingViolations ? 'bg-rose-50 text-rose-600 shadow-sm border border-rose-100' : 'bg-white text-blue-600 shadow-sm')
-            : (hasLoggingViolations ? 'text-rose-500 hover:text-rose-700 hover:bg-rose-50' : 'text-slate-500 hover:text-slate-800')
-            }`}
-        >
-          <i className={`fa-solid ${hasLoggingViolations ? 'fa-triangle-exclamation animate-pulse' : 'fa-folder-open'}`}></i> Logged Orders
-          {loggedOrders.length > 0 && (
-            <span className={`w-5 h-5 text-[10px] flex items-center justify-center rounded-full border-2 border-white font-black ${hasLoggingViolations ? 'bg-rose-600 text-white animate-pulse' : 'bg-blue-600 text-white'
-              }`}>{loggedOrders.length}</span>
-          )}
-        </button>
-
-      </div>
+      {/* The Order Management tabs are picked in the side menu (App.tsx); the count of Logged Orders stays here. */}
+      {loggedOrders.length > 0 && <TabCounts testid="orders-tab-counts" counts={[{ tab: 'logged', label: ORDER_TAB_LABELS.logged, count: loggedOrders.length, alert: hasLoggingViolations }]} />}
 
       {activeTab === 'blanket' && (
         <div className="flex gap-2 p-1 bg-slate-100 rounded-xl w-fit shadow-inner">
           <button
             onClick={() => { setBlanketSubTab('new_blanket'); resetForm(); setBlanketOrder(true); }}
-            className={`px-6 py-2 rounded-lg text-xs font-black uppercase tracking-widest transition-all ${blanketSubTab === 'new_blanket' ? 'bg-white text-teal-600 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}
+            className={`px-6 py-2 rounded-lg text-xs font-bold transition-all ${blanketSubTab === 'new_blanket' ? 'bg-white text-teal-600 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}
           >
             New Blanket Order
           </button>
           <button
             onClick={() => { closeOpen(); setBlanketSubTab('new_contract'); }}
-            className={`px-6 py-2 rounded-lg text-xs font-black uppercase tracking-widest transition-all ${blanketSubTab === 'new_contract' ? 'bg-white text-teal-600 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}
+            className={`px-6 py-2 rounded-lg text-xs font-bold transition-all ${blanketSubTab === 'new_contract' ? 'bg-white text-teal-600 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}
           >
             New Contract
           </button>
           <button
             onClick={() => { closeOpen(); setBlanketSubTab('logged_contracts'); setContractListMessage(null); }}
-            className={`px-6 py-2 rounded-lg text-xs font-black uppercase tracking-widest transition-all ${blanketSubTab === 'logged_contracts' ? 'bg-white text-teal-600 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}
+            className={`px-6 py-2 rounded-lg text-xs font-bold transition-all ${blanketSubTab === 'logged_contracts' ? 'bg-white text-teal-600 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}
           >
             Logged Contracts
           </button>
           <button
             onClick={() => { closeOpen(); setBlanketSubTab('logged_blanket'); }}
-            className={`px-6 py-2 rounded-lg text-xs font-black uppercase tracking-widest transition-all flex items-center gap-1.5 ${blanketSubTab === 'logged_blanket' ? 'bg-white text-teal-600 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}
+            className={`px-6 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 ${blanketSubTab === 'logged_blanket' ? 'bg-white text-teal-600 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}
           >
             <i className="fa-solid fa-layer-group text-[10px]"></i> Logged Blanket Orders ({loggedStats.blanket})
           </button>
@@ -2016,13 +2018,13 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
                   <i className={`fa-solid ${editStatus.type === 'frozen' ? 'fa-lock' : 'fa-hourglass-half'}`}></i>
                 </div>
                 <div>
-                  <p className="text-xs font-black uppercase tracking-tight">{editStatus.label}</p>
+                  <p className="text-xs font-bold">{editStatus.label}</p>
                   <p className="text-[10px] font-bold opacity-70">
                     {editStatus.isFrozen ? 'Manual edits disabled.' : 'Initial lifecycle window active.'}
                   </p>
                 </div>
               </div>
-              {editStatus.isFrozen && <button onClick={() => resetForm()} className="px-4 py-2 bg-rose-600 text-white rounded-lg text-[10px] font-black uppercase">Start Fresh</button>}
+              {editStatus.isFrozen && <button onClick={() => resetForm()} className="px-4 py-2 bg-rose-600 text-white rounded-lg text-[12px] font-bold">Start Fresh</button>}
             </div>
           )}
 
@@ -2043,16 +2045,16 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
                   <i className={`fa-solid ${editingOrderId ? 'fa-pen-to-square' : (activeTab === 'stock' ? 'fa-boxes-stacked' : 'fa-clipboard-list')} text-xl`}></i>
                 </div>
                 <div>
-                  <h2 className="text-xl font-black text-slate-800 uppercase tracking-tight">
+                  <h2 className="text-xl font-bold text-slate-800">
                     {activeTab === 'stock' ? 'Stock Order Terminal' : 'Order Management Terminal'}
                   </h2>
-                  <p className="text-[10px] font-black text-slate-400 uppercase tracking-[0.2em]">
+                  <p className="text-[12px] font-bold text-slate-400">
                     {editingOrderId ? `Modifying Internal ID: ${customerReferenceNumber}` : (activeTab === 'stock' ? 'Initialize Internal Stock Replenishment' : 'Initialize New Transaction Entry')}
                   </p>
                 </div>
               </div>
               {editingOrderId && !editStatus.isFrozen && (
-                <button onClick={() => resetForm()} className="px-4 py-2 bg-white border border-slate-200 text-slate-600 rounded-xl text-[10px] font-black uppercase hover:bg-slate-50">Create New</button>
+                <button onClick={() => resetForm()} className="px-4 py-2 bg-white border border-slate-200 text-slate-600 rounded-xl text-[12px] font-bold hover:bg-slate-50">Create New</button>
               )}
             </div>
 
@@ -2063,17 +2065,17 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
                   <div className="w-16 h-16 rounded-3xl bg-white shadow-xl flex items-center justify-center mb-4 group-hover:scale-110 transition-transform">
                     <i className={`fa-solid ${isScanning ? 'fa-spinner fa-spin text-blue-600' : 'fa-brain-circuit text-slate-300 group-hover:text-blue-500'} text-3xl transition-colors`}></i>
                   </div>
-                  <span className="text-[10px] font-black uppercase text-slate-400 tracking-widest">{isScanning ? 'Syncing Intelligence...' : 'Automated Vision Scan (OCR)'}</span>
+                  <span className="text-[12px] font-bold text-slate-400">{isScanning ? 'Syncing Intelligence...' : 'Automated Vision Scan (OCR)'}</span>
                 </div>
               )}
 
               <form onSubmit={handleSubmit} className="space-y-10">
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
                   <div className="space-y-2 relative">
-                    <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1 flex justify-between items-center">
+                    <label className="text-[12px] font-bold text-slate-400 ml-1 flex justify-between items-center">
                       <span>PO Reference Number</span>
                       {activeTab === 'stock' && (
-                        <span className="text-[8px] font-bold text-emerald-600 uppercase bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">Auto-Generated</span>
+                        <span className="text-[11px] font-bold text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">Auto-Generated</span>
                       )}
                     </label>
                     <input
@@ -2091,7 +2093,7 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
                         <i className="fa-solid fa-boxes-stacked"></i>
                       </div>
                       <div>
-                        <div className="text-xs font-black text-emerald-900 uppercase tracking-tight">Internal Stock Replenishment Order</div>
+                        <div className="text-xs font-bold text-emerald-900">Internal Stock Replenishment Order</div>
                         <div className="text-[11px] text-emerald-700 font-medium mt-0.5">
                           Standard commercial customer fields (Entity Name, Payment SLA, Target Delivery, Currency L.E., 1% Tax) are omitted and pre-configured with internal stock defaults.
                         </div>
@@ -2102,14 +2104,14 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
                   {activeTab !== 'stock' && (
                     <>
                       <div className="space-y-2">
-                        <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1 flex justify-between items-center">
+                        <label className="text-[12px] font-bold text-slate-400 ml-1 flex justify-between items-center">
                           <span>Customer Entity Name</span>
                           {customerName === 'Internal Stock' ? (
-                            <span className="text-[8px] font-black text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded-full border border-emerald-200">
+                            <span className="text-[11px] font-bold text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded-full border border-emerald-200">
                               Special: Internal Stock
                             </span>
                           ) : customerName && (
-                            <span className={`text-[8px] px-2 py-0.5 rounded-full border transition-all ${isNewCustomerCreated
+                            <span className={`text-[11px] px-2 py-0.5 rounded-full border transition-all ${isNewCustomerCreated
                               ? 'bg-emerald-100 text-emerald-700 border-emerald-200 animate-pulse'
                               : (customers.some(c => orderCustomerKey(c.name) === orderCustomerKey(customerName))
                                 ? 'bg-blue-100 text-blue-700 border-blue-200'
@@ -2160,7 +2162,7 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
                       </div>
 
                       <div className="space-y-2">
-                        <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">PO Received Date</label>
+                        <label className="text-[12px] font-bold text-slate-400 ml-1">PO Received Date</label>
                         <input
                           disabled={editStatus.isFrozen}
                           type="date"
@@ -2188,18 +2190,18 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
                           required
                         />
                         {isLaterThanToday(orderDate) && (
-                          <div className="text-[9px] font-black text-rose-500 uppercase tracking-widest ml-1 flex items-center gap-1 animate-pulse">
+                          <div className="text-[11px] font-bold text-rose-500 ml-1 flex items-center gap-1 animate-pulse">
                             <i className="fa-solid fa-circle-exclamation"></i> Future dates are not allowed
                           </div>
                         )}
                       </div>
 
                       <div className="space-y-2 col-span-1 md:col-span-1">
-                        <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1 flex justify-between">
+                        <label className="text-[12px] font-bold text-slate-400 ml-1 flex justify-between">
                           <span>Target Delivery</span>
                           <div className="flex bg-slate-200 rounded-lg p-0.5 gap-1">
-                            <button type="button" onClick={() => setDeliveryInputMode('days')} className={`px-2 py-0.5 rounded-md text-[8px] transition-all ${deliveryInputMode === 'days' ? 'bg-white shadow-sm text-blue-600' : 'text-slate-500'}`}>DAYS</button>
-                            <button type="button" onClick={() => setDeliveryInputMode('date')} className={`px-2 py-0.5 rounded-md text-[8px] transition-all ${deliveryInputMode === 'date' ? 'bg-white shadow-sm text-blue-600' : 'text-slate-500'}`}>DATE</button>
+                            <button type="button" onClick={() => setDeliveryInputMode('days')} className={`px-2 py-0.5 rounded-md text-[11px] transition-all ${deliveryInputMode === 'days' ? 'bg-white shadow-sm text-blue-600' : 'text-slate-500'}`}>Days</button>
+                            <button type="button" onClick={() => setDeliveryInputMode('date')} className={`px-2 py-0.5 rounded-md text-[11px] transition-all ${deliveryInputMode === 'date' ? 'bg-white shadow-sm text-blue-600' : 'text-slate-500'}`}>Date</button>
                           </div>
                         </label>
 
@@ -2220,7 +2222,7 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
                                 }
                               }}
                             />
-                            <div className="absolute right-4 top-1/2 -translate-y-1/2 text-[10px] font-black text-slate-300 uppercase">Days</div>
+                            <div className="absolute right-4 top-1/2 -translate-y-1/2 text-[12px] font-bold text-slate-300">Days</div>
                           </div>
                         ) : (
                           <input
@@ -2242,7 +2244,7 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
                         )}
 
                         <div className="px-2 pt-1 flex justify-between items-center opacity-60">
-                          <span className="text-[9px] font-bold text-slate-400 uppercase">
+                          <span className="text-[11px] font-bold text-slate-400">
                             {deliveryInputMode === 'days' ? `Scheduled: ${targetDeliveryDate}` : `Calculated: ${targetDeliveryDays} Days`}
                           </span>
                         </div>
@@ -2251,7 +2253,7 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
                       {/* Compact fields row: Payment SLA, Tax %, Currency (unchanged sizes/positions) */}
                       <div className="flex flex-row gap-4 items-start">
                         <div className="flex-2 space-y-1.5">
-                          <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">Payment SLA (Days)</label>
+                          <label className="text-[12px] font-bold text-slate-400 ml-1">Payment SLA (Days)</label>
                           <input
                             disabled={editStatus.isFrozen}
                             type="number"
@@ -2263,7 +2265,7 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
                           />
                         </div>
                         <div className="flex-1 space-y-1.5">
-                          <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">Tax %</label>
+                          <label className="text-[12px] font-bold text-slate-400 ml-1">Tax %</label>
                           <input
                             disabled={editStatus.isFrozen}
                             type="number"
@@ -2274,7 +2276,7 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
                           />
                         </div>
                         <div className="flex-1 space-y-1.5">
-                          <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">Currency</label>
+                          <label className="text-[12px] font-bold text-slate-400 ml-1">Currency</label>
                           <select
                             disabled={editStatus.isFrozen}
                             className="w-full p-2.5 border-2 border-slate-100 rounded-xl bg-slate-50 outline-none focus:bg-white focus:border-blue-500 font-bold transition-all shadow-inner"
@@ -2293,7 +2295,7 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
                       {activeTab === 'blanket' && (
                         <div className="flex flex-row gap-4 items-start">
                           <div className="flex-2 space-y-1.5">
-                            <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">Project Name</label>
+                            <label className="text-[12px] font-bold text-slate-400 ml-1">Project Name</label>
                             <input
                               disabled={editStatus.isFrozen}
                               className="w-full p-2.5 border-2 border-slate-100 rounded-xl bg-slate-50 outline-none focus:bg-white focus:border-indigo-500 font-bold transition-all shadow-inner"
@@ -2303,7 +2305,7 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
                             />
                           </div>
                           <div className="flex-2 space-y-1.5">
-                            <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">Linked Contract Reference</label>
+                            <label className="text-[12px] font-bold text-slate-400 ml-1">Linked Contract Reference</label>
                             <select
                               disabled={editStatus.isFrozen}
                               className="w-full p-2.5 border-2 border-slate-100 rounded-xl bg-slate-50 outline-none focus:bg-white focus:border-indigo-500 font-bold transition-all shadow-inner"
@@ -2318,16 +2320,16 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
                                 ))}
                             </select>
                             {customerName.trim() === '' ? (
-                              <div className="text-[9px] font-black text-amber-600 uppercase tracking-widest ml-1 flex items-center gap-1 mt-1">
+                              <div className="text-[11px] font-bold text-amber-600 ml-1 flex items-center gap-1 mt-1">
                                 <i className="fa-solid fa-triangle-exclamation"></i> Please enter/select a customer name to filter available contracts.
                               </div>
                             ) : contracts.filter(c => orderCustomerKey(c.customerName) === orderCustomerKey(customerName)).length === 0 ? (
-                              <div className="text-[9px] font-black text-rose-500 uppercase tracking-widest ml-1 flex items-center gap-1 mt-1">
+                              <div className="text-[11px] font-bold text-rose-500 ml-1 flex items-center gap-1 mt-1">
                                 <i className="fa-solid fa-circle-xmark"></i> No logged contracts found for customer "{customerName}".
                               </div>
                             ) : null}
                             {contractId && (
-                              <div className="text-[9px] font-black text-teal-600 uppercase tracking-widest ml-1 flex items-center gap-1 animate-pulse mt-1">
+                              <div className="text-[11px] font-bold text-teal-600 ml-1 flex items-center gap-1 animate-pulse mt-1">
                                 <i className="fa-solid fa-link"></i> Linked to contract reference {contractId}.
                               </div>
                             )}
@@ -2362,7 +2364,7 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
 
                 <div className="space-y-6">
                   <div className="flex justify-between items-center border-b border-slate-100 pb-2">
-                    <h4 className="text-[10px] font-black text-slate-400 uppercase tracking-[0.2em]">Transaction Line Items</h4>
+                    <h4 className="text-[12px] font-bold text-slate-400">Transaction Line Items</h4>
                   </div>
                   {items.map((item, idx) => {
                     const lineTotal = qtyForSum(item.quantity) * (Number(item.pricePerUnit) || 0);
@@ -2370,19 +2372,19 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
                       <div key={item.id} className="p-6 bg-slate-50/50 rounded-3xl border border-slate-100 group hover:border-blue-200 transition-all">
                         <div className="flex flex-col lg:flex-row gap-4">
                           <div className="flex-[3] space-y-1.5">
-                            <label className="text-9px font-black text-slate-400 uppercase">Part/Service Description</label>
+                            <label className="text-9px font-bold text-slate-400">Part/Service Description</label>
                             <input disabled={editStatus.isFrozen} className="w-full p-3 border-2 border-white rounded-xl bg-white font-bold outline-none focus:border-blue-500 transition-all shadow-sm" value={item.description} onChange={e => { const n = [...items]; n[idx].description = e.target.value; setItems(n); }} required />
                           </div>
                           <div className="flex-1 space-y-1.5">
-                            <label className="text-9px font-black text-slate-400 uppercase">Quantity</label>
+                            <label className="text-9px font-bold text-slate-400">Quantity</label>
                             <input disabled={editStatus.isFrozen} type="number" step="any" className="w-full p-3 border-2 border-white rounded-xl bg-white font-bold text-center shadow-sm" value={item.quantity as any} onChange={e => { const n = [...items]; n[idx] = { ...n[idx], quantity: e.target.value as any }; setItems(n); }} />
                           </div>
                           <div className="flex-1 space-y-1.5">
-                            <label className="text-9px font-black text-slate-400 uppercase">Unit price ({currency})</label>
+                            <label className="text-9px font-bold text-slate-400">Unit price ({currency})</label>
                             <input disabled={editStatus.isFrozen} type="number" step="any" className="w-full p-3 border-2 border-white rounded-xl bg-white font-black text-emerald-600 shadow-sm" value={item.pricePerUnit as any} onChange={e => { const n = [...items]; n[idx] = { ...n[idx], pricePerUnit: e.target.value as any }; setItems(n); }} />
                           </div>
                           <div className="flex-1 space-y-1.5">
-                            <label className="text-9px font-black text-slate-400 uppercase">Line Net</label>
+                            <label className="text-9px font-bold text-slate-400">Line Net</label>
                             <div className="w-full p-3 bg-slate-50 border-2 border-slate-100 rounded-xl text-slate-500 font-black text-right text-xs">
                               {lineTotal.toLocaleString()}
                             </div>
@@ -2396,7 +2398,7 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
                   })}
 {!editStatus.isFrozen && (
                      <div className="space-y-4">
-                       <button type="button" onClick={() => setItems([...items, { id: `temp_${Date.now()}`, description: '', quantity: 1, unit: 'pcs', pricePerUnit: 0, taxPercent: orderTaxPercent, taxDetected: true, logs: [] }])} className="px-6 py-3 bg-white border border-blue-100 text-blue-600 rounded-2xl text-[10px] font-black uppercase tracking-widest hover:bg-blue-50 transition-all flex items-center gap-2">
+                       <button type="button" onClick={() => setItems([...items, { id: `temp_${Date.now()}`, description: '', quantity: 1, unit: 'pcs', pricePerUnit: 0, taxPercent: orderTaxPercent, taxDetected: true, logs: [] }])} className="px-6 py-3 bg-white border border-blue-100 text-blue-600 rounded-2xl text-[12px] font-bold hover:bg-blue-50 transition-all flex items-center gap-2">
                          <i className="fa-solid fa-plus"></i> Append Line Item
                        </button>
                      </div>
@@ -2406,19 +2408,19 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
                 <div className="bg-slate-900 p-10 rounded-[3rem] text-white flex flex-col lg:flex-row justify-between items-center gap-10 shadow-2xl relative overflow-hidden">
                   <div className="absolute top-0 right-0 p-8 opacity-5"><i className="fa-solid fa-coins text-9xl"></i></div>
                   <div className="flex flex-col md:flex-row gap-12 relative z-10">
-                    <div><div className="text-[10px] opacity-40 uppercase font-black tracking-widest">Subtotal Value</div><div className="text-3xl font-black">{totals.subtotal.toLocaleString()} <span className="text-sm opacity-30">{currency}</span></div></div>
-                    <div><div className="text-[10px] opacity-40 uppercase font-black tracking-widest text-rose-400">Total Tax</div><div className="text-3xl font-black text-rose-400">{totals.taxTotal.toLocaleString()}</div></div>
-                    <div><div className="text-[10px] opacity-40 uppercase font-black tracking-widest text-emerald-400">Grand Transaction Total</div><div className="text-4xl font-black text-emerald-400">{totals.total.toLocaleString()}</div></div>
+                    <div><div className="text-[12px] opacity-40 font-bold">Subtotal Value</div><div className="text-3xl font-bold">{totals.subtotal.toLocaleString()} <span className="text-sm opacity-30">{currency}</span></div></div>
+                    <div><div className="text-[12px] opacity-40 font-bold text-rose-400">Total Tax</div><div className="text-3xl font-bold text-rose-400">{totals.taxTotal.toLocaleString()}</div></div>
+                    <div><div className="text-[12px] opacity-40 font-bold text-emerald-400">Grand Transaction Total</div><div className="text-4xl font-bold text-emerald-400">{totals.total.toLocaleString()}</div></div>
                   </div>
                   <button
                     disabled={editStatus.isFrozen || isLaterThanToday(orderDate)}
                     type="submit"
-                    className={`px-16 py-5 rounded-3xl font-black uppercase text-sm tracking-[0.2em] transition-all active:scale-95 shadow-xl relative z-10 ${editStatus.isFrozen || isLaterThanToday(orderDate)
+                    className={`px-16 py-5 rounded-3xl font-bold text-sm transition-all active:scale-95 shadow-xl relative z-10 ${editStatus.isFrozen || isLaterThanToday(orderDate)
                       ? 'bg-slate-700 text-slate-500 cursor-not-allowed opacity-50'
                       : (editingOrderId ? 'bg-amber-600 hover:bg-amber-700' : activeTab === 'stock' ? 'bg-emerald-600 hover:bg-emerald-700 shadow-emerald-900/30' : 'bg-blue-600 hover:bg-blue-700')
                       }`}
                   >
-                    {editStatus.isFrozen ? 'LOCKED' : (editingOrderId ? 'Save Modification' : activeTab === 'stock' ? 'Commit Stock Order' : 'Commit Acquisition')}
+                    {editStatus.isFrozen ? 'Locked' : (editingOrderId ? 'Save Modification' : activeTab === 'stock' ? 'Commit Stock Order' : 'Commit Acquisition')}
                   </button>
                 </div>
               </form>
@@ -2434,8 +2436,8 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
                   <i className="fa-solid fa-file-contract text-xl"></i>
                 </div>
                 <div>
-                  <h2 className="text-xl font-black text-slate-800 uppercase tracking-tight">Contract Registry Terminal</h2>
-                  <p className="text-[10px] font-black text-slate-400 uppercase tracking-[0.2em]">Define new framework contract agreements</p>
+                  <h2 className="text-xl font-bold text-slate-800">Contract Registry Terminal</h2>
+                  <p className="text-[12px] font-bold text-slate-400">Define new framework contract agreements</p>
                 </div>
               </div>
             </div>
@@ -2451,8 +2453,8 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
               <form onSubmit={handleCreateContract} className="space-y-6">
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
                   <div className="space-y-1.5">
-                    <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">Contract ID (Optional)</label>
-                    <div className="text-[9px] text-slate-400 font-bold ml-1 uppercase">Leave blank to auto-generate a unique ID (e.g. CON-123456)</div>
+                    <label className="text-[12px] font-bold text-slate-400 ml-1">Contract ID (Optional)</label>
+                    <div className="text-[11px] text-slate-400 font-bold ml-1">Leave blank to auto-generate a unique ID (e.g. CON-123456)</div>
                     <input
                       type="text"
                       className="w-full p-4 border-2 border-slate-100 rounded-2xl bg-slate-50 outline-none focus:bg-white focus:border-teal-500 font-bold transition-all shadow-inner"
@@ -2463,8 +2465,8 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
                   </div>
 
                   <div className="space-y-1.5">
-                    <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">Customer Name</label>
-                    <div className="text-[9px] text-slate-400 font-bold ml-1 uppercase">Select target client from CRM</div>
+                    <label className="text-[12px] font-bold text-slate-400 ml-1">Customer Name</label>
+                    <div className="text-[11px] text-slate-400 font-bold ml-1">Select target client from CRM</div>
                     <select
                       required
                       className="w-full p-4 border-2 border-slate-100 rounded-2xl bg-slate-50 outline-none focus:bg-white focus:border-teal-500 font-bold transition-all shadow-inner"
@@ -2479,8 +2481,8 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
                   </div>
 
                   <div className="space-y-1.5">
-                    <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">Received Date</label>
-                    <div className="text-[9px] text-slate-400 font-bold ml-1 uppercase">Date the contract was received</div>
+                    <label className="text-[12px] font-bold text-slate-400 ml-1">Received Date</label>
+                    <div className="text-[11px] text-slate-400 font-bold ml-1">Date the contract was received</div>
                     <input
                       type="date"
                       required
@@ -2492,7 +2494,7 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
                 </div>
 
                 <div className="space-y-1.5">
-                  <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">Contract Description</label>
+                  <label className="text-[12px] font-bold text-slate-400 ml-1">Contract Description</label>
                   <textarea
                     required
                     rows={4}
@@ -2504,7 +2506,7 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
                 </div>
 
                 <div className="space-y-1.5">
-                  <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">Contract Target Line Items</label>
+                  <label className="text-[12px] font-bold text-slate-400 ml-1">Contract Target Line Items</label>
                   <textarea
                     required
                     rows={3}
@@ -2518,7 +2520,7 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
                 <div className="pt-4">
                   <button
                     type="submit"
-                    className="px-12 py-4 bg-teal-600 hover:bg-teal-700 text-white rounded-3xl font-black uppercase text-xs tracking-wider transition-all active:scale-95 shadow-xl shadow-teal-100"
+                    className="px-12 py-4 bg-teal-600 hover:bg-teal-700 text-white rounded-3xl font-bold text-xs transition-all active:scale-95 shadow-xl shadow-teal-100"
                   >
                     Register Contract Template
                   </button>
@@ -2536,8 +2538,8 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
                   <i className="fa-solid fa-file-contract text-xl"></i>
                 </div>
                 <div>
-                  <h2 className="text-xl font-black text-slate-800 uppercase tracking-tight">Logged Contracts</h2>
-                  <p className="text-[10px] font-black text-slate-400 uppercase tracking-[0.2em]">View framework contracts and linked blanket order references</p>
+                  <h2 className="text-xl font-bold text-slate-800">Logged Contracts</h2>
+                  <p className="text-[12px] font-bold text-slate-400">View framework contracts and linked blanket order references</p>
                 </div>
               </div>
               {/* Search Box */}
@@ -2558,7 +2560,7 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
                 className={`mx-6 mt-4 p-4 rounded-2xl border flex items-center gap-3 ${contractListMessage.type === 'success' ? 'bg-emerald-50 border-emerald-100 text-emerald-700' : 'bg-rose-50 border-rose-100 text-rose-700'}`}>
                 <i className={`fa-solid ${contractListMessage.type === 'success' ? 'fa-circle-check' : 'fa-triangle-exclamation'}`}></i>
                 <span className="text-xs font-bold">{contractListMessage.text}</span>
-                <button type="button" onClick={() => setContractListMessage(null)} className="ml-auto text-[10px] font-black uppercase opacity-60 hover:opacity-100" title="Close message">
+                <button type="button" onClick={() => setContractListMessage(null)} className="ml-auto text-[12px] font-bold opacity-60 hover:opacity-100" title="Close message">
                   <i className="fa-solid fa-xmark"></i>
                 </button>
               </div>
@@ -2571,6 +2573,8 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
                 rowKey={(c) => c.id}
                 emptyMessage="No logged contracts found"
                 storageKey="order-logged-contracts-table"
+                theadClassName="bg-slate-50 text-[12px] font-bold text-slate-500 border-b"
+                emptyClassName="px-8 py-16 text-center text-slate-400 italic text-sm font-bold"
               />
             </div>
           </div>
@@ -2584,8 +2588,8 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
                   <i className="fa-solid fa-layer-group text-xl"></i>
                 </div>
                 <div>
-                  <h2 className="text-xl font-black text-slate-800 uppercase tracking-tight">Logged Blanket Orders</h2>
-                  <p className="text-[10px] font-black text-slate-400 uppercase tracking-[0.2em]">Manage and resume uncommitted blanket orders and contracts</p>
+                  <h2 className="text-xl font-bold text-slate-800">Logged Blanket Orders</h2>
+                  <p className="text-[12px] font-bold text-slate-400">Manage and resume uncommitted blanket orders and contracts</p>
                 </div>
               </div>
               {/* Search Box */}
@@ -2612,7 +2616,7 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
 
             <div className="overflow-x-auto">
               <table className="w-full text-left">
-                <thead className="bg-slate-50/50 border-b border-slate-100 text-[10px] font-black uppercase text-slate-400 tracking-widest">
+                <thead className="bg-slate-50/50 border-b border-slate-100 text-[12px] font-bold text-slate-400">
                   <tr>
                     <th className="px-8 py-5">Internal Ref / PO Ref</th>
                     <th className="px-8 py-5">Contract ID</th>
@@ -2628,18 +2632,18 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
                     <tr key={draft.id} className="hover:bg-teal-50/40 transition-all group">
                       <td className="px-8 py-6">
                         <div className="flex items-center gap-2">
-                          <span className="font-mono text-xs font-black text-teal-700 uppercase">{draft.internalOrderNumber}</span>
-                          <span className="text-[9px] font-black text-teal-700 bg-teal-50 px-1.5 py-0.5 rounded border border-teal-200 uppercase tracking-wider">
+                          <span className="font-mono text-xs font-bold text-teal-700">{draft.internalOrderNumber}</span>
+                          <span className="text-[11px] font-bold text-teal-700 bg-teal-50 px-1.5 py-0.5 rounded border border-teal-200">
                             <i className="fa-solid fa-layer-group text-[8px] mr-1"></i>Blanket
                           </span>
                         </div>
-                        <div className="text-[10px] text-slate-400 font-bold uppercase mt-1">PO: {draft.customerReferenceNumber || 'N/A'}</div>
+                        <div className="text-[12px] text-slate-400 font-bold mt-1">PO: {draft.customerReferenceNumber || 'N/A'}</div>
                         {draft.projectName && (
-                          <div className="text-[9px] text-slate-400 font-medium mt-0.5">Project: {draft.projectName}</div>
+                          <div className="text-[11px] text-slate-400 font-medium mt-0.5">Project: {draft.projectName}</div>
                         )}
-                        {draft.rolledBackToLogged && <div className="mt-1"><span className="text-[9px] font-black text-amber-700 bg-amber-100 px-1.5 py-0.5 rounded border border-amber-300 uppercase tracking-wider flex items-center gap-1 w-fit"><i className="fa-solid fa-rotate-left text-[8px]"></i>Rolled Back — Update Required</span></div>}
-                        {draft.loggingComplianceViolation && <div className="mt-1"><span className="text-[9px] font-black text-rose-600 bg-rose-100 px-1.5 py-0.5 rounded border border-rose-200 uppercase tracking-wider">Logging Delay</span></div>}
-                        {draft.status === OrderStatus.NEGATIVE_MARGIN && <div className="mt-1"><span className="text-[9px] font-black text-rose-700 bg-rose-100 px-1.5 py-0.5 rounded border border-rose-300 uppercase tracking-wider">Negative Margin</span></div>}
+                        {draft.rolledBackToLogged && <div className="mt-1"><span className="text-[11px] font-bold text-amber-700 bg-amber-100 px-1.5 py-0.5 rounded border border-amber-300 flex items-center gap-1 w-fit"><i className="fa-solid fa-rotate-left text-[11px]"></i>Rolled Back — Update Required</span></div>}
+                        {draft.loggingComplianceViolation && <div className="mt-1"><span className="text-[11px] font-bold text-rose-600 bg-rose-100 px-1.5 py-0.5 rounded border border-rose-200">Logging Delay</span></div>}
+                        {draft.status === OrderStatus.NEGATIVE_MARGIN && <div className="mt-1"><span className="text-[11px] font-bold text-rose-700 bg-rose-100 px-1.5 py-0.5 rounded border border-rose-300">Negative Margin</span></div>}
                       </td>
                       <td className="px-8 py-6">
                         {draft.contractId || draft.blanketContractId ? (
@@ -2653,9 +2657,9 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
                       <td className="px-8 py-6 text-xs text-slate-700 font-black">
                         {draft.orderDate ? new Date(draft.orderDate).toLocaleDateString() : 'N/A'}
                       </td>
-                      <td className="px-8 py-6 text-[10px] text-slate-500 font-bold uppercase">
+                      <td className="px-8 py-6 text-[12px] text-slate-500 font-bold">
                         {formatOrderTimestamp(draft.dataEntryTimestamp)}
-                        <div className="text-[8px] opacity-60 normal-case">by {getSubmittedBy(draft)}</div>
+                        <div className="text-[11px] opacity-60 normal-case">by {getSubmittedBy(draft)}</div>
                       </td>
                       <td className="px-8 py-6 font-black text-slate-800">{draft.customerName}</td>
                       <td className="px-8 py-6">
@@ -2666,7 +2670,7 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
                       <td className="px-8 py-6 text-right">
                         <button
                           onClick={() => loadOrder(draft)}
-                          className="px-5 py-2.5 bg-teal-600 text-white font-black text-[10px] uppercase rounded-xl hover:bg-teal-700 transition-all shadow-lg shadow-teal-100 flex items-center gap-2 ml-auto cursor-pointer"
+                          className="px-5 py-2.5 bg-teal-600 text-white font-bold text-[12px] rounded-xl hover:bg-teal-700 transition-all shadow-lg shadow-teal-100 flex items-center gap-2 ml-auto cursor-pointer"
                         >
                           <i className="fa-solid fa-rotate-right"></i> Resume Record
                         </button>
@@ -2678,7 +2682,7 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
                       <td colSpan={7} className="px-8 py-20 text-center">
                         <div className="flex flex-col items-center gap-3 text-slate-300">
                           <i className="fa-solid fa-layer-group text-5xl opacity-10"></i>
-                          <p className="font-black text-xs uppercase tracking-[0.2em]">
+                          <p className="font-bold text-xs">
                             {blanketOrdersSearch ? `No matching logged blanket orders found for "${blanketOrdersSearch}"` : 'No Active Logged Blanket Orders Found'}
                           </p>
                         </div>
@@ -2699,8 +2703,8 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
                   <i className="fa-solid fa-inbox text-xl"></i>
                 </div>
                 <div>
-                  <h2 className="text-xl font-black text-slate-800 uppercase tracking-tight">Logged Order Registry</h2>
-                  <p className="text-[10px] font-black text-slate-400 uppercase tracking-[0.2em]">Manage and resume uncommitted operational records</p>
+                  <h2 className="text-xl font-bold text-slate-800">Logged Order Registry</h2>
+                  <p className="text-[12px] font-bold text-slate-400">Manage and resume uncommitted operational records</p>
                 </div>
               </div>
               <div className="flex items-center gap-3 flex-wrap">
@@ -2709,7 +2713,7 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
                   <button
                     type="button"
                     onClick={() => setLoggedFilterType('all')}
-                    className={`px-3 py-1.5 rounded-lg text-[10px] font-black uppercase tracking-wider transition-all cursor-pointer ${
+                    className={`px-3 py-1.5 rounded-lg text-[12px] font-bold transition-all cursor-pointer ${
                       loggedFilterType === 'all'
                         ? 'bg-white text-slate-800 shadow-sm'
                         : 'text-slate-500 hover:text-slate-800'
@@ -2720,7 +2724,7 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
                   <button
                     type="button"
                     onClick={() => setLoggedFilterType('trade')}
-                    className={`px-3 py-1.5 rounded-lg text-[10px] font-black uppercase tracking-wider transition-all flex items-center gap-1.5 cursor-pointer ${
+                    className={`px-3 py-1.5 rounded-lg text-[12px] font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
                       loggedFilterType === 'trade'
                         ? 'bg-cyan-600 text-white shadow-sm'
                         : 'text-slate-500 hover:text-slate-800'
@@ -2732,7 +2736,7 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
                   <button
                     type="button"
                     onClick={() => setLoggedFilterType('manufacturing')}
-                    className={`px-3 py-1.5 rounded-lg text-[10px] font-black uppercase tracking-wider transition-all flex items-center gap-1.5 cursor-pointer ${
+                    className={`px-3 py-1.5 rounded-lg text-[12px] font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
                       loggedFilterType === 'manufacturing'
                         ? 'bg-indigo-600 text-white shadow-sm'
                         : 'text-slate-500 hover:text-slate-800'
@@ -2744,7 +2748,7 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
                   <button
                     type="button"
                     onClick={() => setLoggedFilterType('blanket')}
-                    className={`px-3 py-1.5 rounded-lg text-[10px] font-black uppercase tracking-wider transition-all flex items-center gap-1.5 cursor-pointer ${
+                    className={`px-3 py-1.5 rounded-lg text-[12px] font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
                       loggedFilterType === 'blanket'
                         ? 'bg-teal-600 text-white shadow-sm'
                         : 'text-slate-500 hover:text-slate-800'
@@ -2756,7 +2760,7 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
                   <button
                     type="button"
                     onClick={() => setLoggedFilterType('stock')}
-                    className={`px-3 py-1.5 rounded-lg text-[10px] font-black uppercase tracking-wider transition-all flex items-center gap-1.5 cursor-pointer ${
+                    className={`px-3 py-1.5 rounded-lg text-[12px] font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
                       loggedFilterType === 'stock'
                         ? 'bg-emerald-600 text-white shadow-sm'
                         : 'text-slate-500 hover:text-slate-800'
@@ -2791,7 +2795,7 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
             </div>
             <div className="overflow-x-auto">
               <table className="w-full text-left">
-                <thead className="bg-slate-50/50 border-b border-slate-100 text-[10px] font-black uppercase text-slate-400 tracking-widest">
+                <thead className="bg-slate-50/50 border-b border-slate-100 text-[12px] font-bold text-slate-400">
                   <tr>
                     <th className="px-8 py-5 cursor-pointer group hover:text-blue-600 transition-colors" onClick={() => requestSort('id')}>
                       Internal Ref / PO Ref <SortIcon column="id" />
@@ -2822,48 +2826,48 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
 
                       <td className="px-8 py-6">
                         <div className="flex items-center gap-2">
-                          <span className="font-mono text-xs font-black text-blue-600 uppercase">{draft.internalOrderNumber}</span>
+                          <span className="font-mono text-xs font-bold text-blue-600">{draft.internalOrderNumber}</span>
                           {(() => {
                             const poType = getOrderPoType(draft);
                             const cfg = getPoTypeConfig(poType);
                             return (
-                              <span className={`text-[9px] font-black ${cfg.badgeClass} px-1.5 py-0.5 rounded border uppercase tracking-wider`}>
+                              <span className={`text-[11px] font-bold ${cfg.badgeClass} px-1.5 py-0.5 rounded border`}>
                                 <i className={`fa-solid ${cfg.icon} text-[8px] mr-1`}></i>{cfg.shortLabel}
                               </span>
                             );
                           })()}
                         </div>
-                        <div className="text-[10px] text-slate-400 font-bold uppercase mt-1">PO: {draft.customerReferenceNumber || (isStockOrder(draft) ? generateStockPoReference(draft.internalOrderNumber) : 'N/A')}</div>
+                        <div className="text-[12px] text-slate-400 font-bold mt-1">PO: {draft.customerReferenceNumber || (isStockOrder(draft) ? generateStockPoReference(draft.internalOrderNumber) : 'N/A')}</div>
                         {draft.contractId && (
-                          <div className="text-[9px] text-teal-600 font-bold uppercase mt-0.5">Contract: {draft.contractId}</div>
+                          <div className="text-[11px] text-teal-600 font-bold mt-0.5">Contract: {draft.contractId}</div>
                         )}
                         {draft.projectName && (
-                          <div className="text-[9px] text-slate-400 font-medium mt-0.5">Project: {draft.projectName}</div>
+                          <div className="text-[11px] text-slate-400 font-medium mt-0.5">Project: {draft.projectName}</div>
                         )}
-                        {draft.rolledBackToLogged && <div className="mt-1"><span className="text-[9px] font-black text-amber-700 bg-amber-100 px-1.5 py-0.5 rounded border border-amber-300 uppercase tracking-wider flex items-center gap-1 w-fit"><i className="fa-solid fa-rotate-left text-[8px]"></i>Rolled Back — Update Required</span></div>}
-                        {draft.loggingComplianceViolation && !isStockOrder(draft) && <div className="mt-1"><span className="text-[9px] font-black text-rose-600 bg-rose-100 px-1.5 py-0.5 rounded border border-rose-200 uppercase tracking-wider">Logging Delay</span></div>}
-                        {draft.status === OrderStatus.NEGATIVE_MARGIN && !isStockOrder(draft) && <div className="mt-1"><span className="text-[9px] font-black text-rose-700 bg-rose-100 px-1.5 py-0.5 rounded border border-rose-300 uppercase tracking-wider">Negative Margin</span></div>}
+                        {draft.rolledBackToLogged && <div className="mt-1"><span className="text-[11px] font-bold text-amber-700 bg-amber-100 px-1.5 py-0.5 rounded border border-amber-300 flex items-center gap-1 w-fit"><i className="fa-solid fa-rotate-left text-[11px]"></i>Rolled Back — Update Required</span></div>}
+                        {draft.loggingComplianceViolation && !isStockOrder(draft) && <div className="mt-1"><span className="text-[11px] font-bold text-rose-600 bg-rose-100 px-1.5 py-0.5 rounded border border-rose-200">Logging Delay</span></div>}
+                        {draft.status === OrderStatus.NEGATIVE_MARGIN && !isStockOrder(draft) && <div className="mt-1"><span className="text-[11px] font-bold text-rose-700 bg-rose-100 px-1.5 py-0.5 rounded border border-rose-300">Negative Margin</span></div>}
                         {(() => {
                           // R38 B11 (rows 40, 42): a held order shows that it is on hold and why (strategic hold or API hold)
                           const hi = getOrderHoldInfo(draft);
                           if (!hi.onHold) return null;
-                          return <div className="mt-1" data-testid="logged-hold-badge"><span className="text-[9px] font-black text-amber-800 bg-amber-100 px-1.5 py-0.5 rounded border border-amber-300 uppercase tracking-wider">{hi.kind === 'strategic' ? 'On Hold (Finance) / موقوف' : 'On Hold (API) / معلّق'}: {hi.reason || 'No reason provided / لم يُذكر سبب'}</span></div>;
+                          return <div className="mt-1" data-testid="logged-hold-badge"><span className="text-[11px] font-bold text-amber-800 bg-amber-100 px-1.5 py-0.5 rounded border border-amber-300">{hi.kind === 'strategic' ? 'On Hold (Finance) / موقوف' : 'On Hold (API) / معلّق'}: {hi.reason || 'No reason provided / لم يُذكر سبب'}</span></div>;
                         })()}
                       </td>
                       <td className="px-8 py-6 text-xs text-slate-700 font-black">
                         {draft.orderDate ? new Date(draft.orderDate).toLocaleDateString() : 'N/A'}
                       </td>
-                      <td className="px-8 py-6 text-[10px] text-slate-500 font-bold uppercase">
+                      <td className="px-8 py-6 text-[12px] text-slate-500 font-bold">
                         {formatOrderTimestamp(draft.dataEntryTimestamp)}
-                        <div className="text-[8px] opacity-60 normal-case">by {getSubmittedBy(draft)}</div>
+                        <div className="text-[11px] opacity-60 normal-case">by {getSubmittedBy(draft)}</div>
                       </td>
-                      <td className="px-8 py-6 text-[10px] text-slate-500 font-bold uppercase">
+                      <td className="px-8 py-6 text-[12px] text-slate-500 font-bold">
                         {(() => {
                           const lastEdited = getLastEditedInfo(draft);
                           return (
                             <>
                               {formatOrderTimestamp(lastEdited.timestamp)}
-                              <div className="text-[8px] opacity-60 normal-case">by {lastEdited.user}</div>
+                              <div className="text-[11px] opacity-60 normal-case">by {lastEdited.user}</div>
                             </>
                           );
                         })()}
@@ -2874,13 +2878,13 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
                       <td className="px-8 py-6 text-right">
                         <button
                           onClick={() => loadOrder(draft)}
-                          className="px-5 py-2.5 bg-blue-600 text-white font-black text-[10px] uppercase rounded-xl hover:bg-blue-700 transition-all shadow-lg shadow-blue-100 flex items-center gap-2 ml-auto"
+                          className="px-5 py-2.5 bg-blue-600 text-white font-bold text-[12px] rounded-xl hover:bg-blue-700 transition-all shadow-lg shadow-blue-100 flex items-center gap-2 ml-auto"
                         >
                           <i className="fa-solid fa-rotate-right"></i> Resume Record
                         </button>
                         <button
                           onClick={() => { setRejectTarget(draft); setRejectReason(''); }}
-                          className="mt-2 px-5 py-2.5 bg-rose-600 text-white font-black text-[10px] uppercase rounded-xl hover:bg-rose-700 transition-all flex items-center gap-2 ml-auto"
+                          className="mt-2 px-5 py-2.5 bg-rose-600 text-white font-bold text-[12px] rounded-xl hover:bg-rose-700 transition-all flex items-center gap-2 ml-auto"
                         >
                           <i className="fa-solid fa-ban"></i> Reject
                         </button>
@@ -2893,7 +2897,7 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
 
                         <div className="flex flex-col items-center gap-3 text-slate-300">
                           <i className="fa-solid fa-folder-open text-5xl opacity-10"></i>
-                          <p className="font-black text-xs uppercase tracking-[0.2em]">
+                          <p className="font-bold text-xs">
                             {loggedOrdersSearch ? `No matching logged orders found for "${loggedOrdersSearch}"` : 'No Active Logged Orders Found'}
                           </p>
                         </div>
@@ -2910,10 +2914,10 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
       {rejectTarget && (
         <div className="fixed inset-0 z-[300] flex items-center justify-center bg-slate-900/60">
           <div className="bg-white rounded-2xl p-8 w-[28rem] space-y-4">
-            <h3 className="font-black text-sm uppercase">Reject order {rejectTarget.internalOrderNumber}</h3>
+            <h3 className="font-bold text-sm">Reject order {rejectTarget.internalOrderNumber}</h3>
             <textarea value={rejectReason} onChange={e => setRejectReason(e.target.value)} placeholder="Reason for rejection" className="w-full border rounded-xl p-3 text-sm" rows={3} />
             <div className="flex justify-end gap-3">
-              <button onClick={() => setRejectTarget(null)} className="px-4 py-2 text-xs font-black uppercase">Cancel</button>
+              <button onClick={() => setRejectTarget(null)} className="px-4 py-2 text-xs font-bold">Cancel</button>
               <button
                 disabled={!rejectReason.trim()}
                 onClick={async () => {
@@ -2927,7 +2931,7 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
                   setRejectTarget(null);
                   fetchData();
                 }}
-                className="px-4 py-2 bg-rose-600 text-white text-xs font-black uppercase rounded-xl disabled:opacity-40"
+                className="px-4 py-2 bg-rose-600 text-white text-xs font-bold rounded-xl disabled:opacity-40"
               >Confirm Reject</button>
             </div>
           </div>
