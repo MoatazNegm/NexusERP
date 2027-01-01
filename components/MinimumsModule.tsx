@@ -99,10 +99,10 @@ export const MinimumsModule: React.FC<MinimumsModuleProps> = ({ currentUser, ref
     <div className="space-y-6">
       <div className="flex justify-between items-center mb-8">
         <div>
-          <h2 className="text-2xl font-black text-slate-800 uppercase tracking-tight">Customer Minimums</h2>
+          <h2 className="text-2xl font-bold text-slate-800">Customer Minimums</h2>
           <p className="text-sm text-slate-500 font-medium">Define customer-specific margin thresholds that override global settings.</p>
         </div>
-        <div className="px-4 py-2 bg-slate-100 rounded-xl border border-slate-200 text-[10px] font-black uppercase text-slate-400 tracking-widest">
+        <div className="px-4 py-2 bg-slate-100 rounded-xl border border-slate-200 text-[12px] font-bold text-slate-400">
           Manager Authorization Active
         </div>
       </div>
@@ -111,10 +111,10 @@ export const MinimumsModule: React.FC<MinimumsModuleProps> = ({ currentUser, ref
         <table className="w-full text-left border-collapse">
           <thead>
             <tr className="bg-slate-50/50 border-b border-slate-100">
-              <th className="px-8 py-5 text-[10px] font-black uppercase text-slate-400 tracking-[0.2em]">Customer Entity</th>
-              <th className="px-8 py-5 text-[10px] font-black uppercase text-slate-400 tracking-[0.2em]">Authorized</th>
-              <th className="px-8 py-5 text-[10px] font-black uppercase text-slate-400 tracking-[0.2em]">Update Threshold</th>
-              <th className="px-8 py-5 text-[10px] font-black uppercase text-slate-400 tracking-[0.2em] w-48 text-right">Actions</th>
+              <th className="px-8 py-5 text-[12px] font-bold text-slate-400">Customer Entity</th>
+              <th className="px-8 py-5 text-[12px] font-bold text-slate-400">Authorized</th>
+              <th className="px-8 py-5 text-[12px] font-bold text-slate-400">Update Threshold</th>
+              <th className="px-8 py-5 text-[12px] font-bold text-slate-400 w-48 text-right">Actions</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-50">
@@ -133,23 +133,23 @@ export const MinimumsModule: React.FC<MinimumsModuleProps> = ({ currentUser, ref
                         {cust.name.slice(0, 1)}
                       </div>
                       <div>
-                        <div className="font-black text-slate-800 uppercase tracking-tight text-sm">{cust.name}</div>
-                        <div className="text-[10px] text-slate-400 font-bold uppercase tracking-widest mt-0.5">{cust.email || 'No registry email'}</div>
+                        <div className="font-bold text-slate-800 text-sm">{cust.name}</div>
+                        <div className="text-[12px] text-slate-400 font-bold mt-0.5">{cust.email || 'No registry email'}</div>
                       </div>
                     </div>
                   </td>
                   <td className="px-8 py-6">
                     {hasGlobalFallback ? (
                       <div className="flex flex-col">
-                        <span className="text-xs font-black text-slate-400 italic">GLOBAL DEFAULT</span>
-                        <span className="text-[10px] text-slate-300 font-bold uppercase">System Auth</span>
+                        <span className="text-xs font-bold text-slate-400 italic">Global default</span>
+                        <span className="text-[12px] text-slate-300 font-bold">System Auth</span>
                       </div>
                     ) : (
                       <div className="flex items-center gap-2">
                         <span className="text-lg font-black text-slate-800 tracking-tighter">
                           {cust.minimumMarginPct}%
                         </span>
-                        <span className="text-[9px] font-black text-emerald-500 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-100 uppercase tracking-widest">Active</span>
+                        <span className="text-[11px] font-bold text-emerald-500 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-100">Active</span>
                       </div>
                     )}
                   </td>
@@ -167,14 +167,14 @@ export const MinimumsModule: React.FC<MinimumsModuleProps> = ({ currentUser, ref
                         value={pendingValue || ''}
                         onChange={(e) => handleMarginChange(custId, e.target.value)}
                       />
-                      <span className={`absolute right-3 top-1/2 -translate-y-1/2 text-[10px] font-black ${isModified ? 'text-blue-300' : 'text-slate-300'}`}>%</span>
+                      <span className={`absolute right-3 top-1/2 -translate-y-1/2 text-[11px] font-black ${isModified ? 'text-blue-300' : 'text-slate-300'}`}>%</span>
                     </div>
                   </td>
                   <td className="px-8 py-6 text-right">
                     <button
                       onClick={() => handleSave(cust)}
                       disabled={isSaving || !isModified}
-                      className={`px-6 py-2 rounded-xl font-black text-[10px] uppercase tracking-[0.15em] transition-all shadow-lg active:scale-95 ${
+                      className={`px-6 py-2 rounded-xl font-bold text-[12px] transition-all shadow-lg active:scale-95 ${
                         isSaving || !isModified
                         ? 'bg-slate-100 text-slate-400 cursor-not-allowed shadow-none' 
                         : 'bg-emerald-600 text-white hover:bg-emerald-700 shadow-emerald-200'
@@ -213,7 +213,7 @@ export const MinimumsModule: React.FC<MinimumsModuleProps> = ({ currentUser, ref
           <i className="fa-solid fa-triangle-exclamation"></i>
         </div>
         <div className="space-y-2">
-          <h4 className="text-sm font-black text-amber-800 uppercase tracking-tight">SOP Compliance Warning</h4>
+          <h4 className="text-sm font-bold text-amber-800">SOP Compliance Warning</h4>
           <p className="text-amber-700 text-xs font-medium leading-relaxed max-w-2xl">
             Modifying customer-specific thresholds overrides the global SOP. The system will automatically block any PO that falls below the custom percentage defined here. Leaving the field blank will revert the customer to the global minimum margin defined in System Settings.
           </p>
