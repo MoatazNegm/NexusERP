@@ -15,6 +15,7 @@ import { createRequire } from 'module';
 const require = createRequire(import.meta.url);
 const archiver = require('archiver');
 import { decryptArchive, unpackArchive } from './shared/unpackArchive.js'; // t263: a restore takes the whole archive or nothing
+import { bringIn, linksOf, refusal } from './shared/restoreFiles.js'; // t264: the files first, the data last, and everything looked at before
 import { API_USER_GUIDE_MARKDOWN, API_USER_GUIDE_JSON, getUserGuideMarkdown, getUserGuideJson } from './api_user_guide.js';
 import * as XLSX from 'xlsx';
 
@@ -19721,7 +19722,8 @@ app.post('/api/v1/full-restore', requireAdminFor(RESTORE_ADMIN_ERROR), restoreDi
   const tempDir = path.join(os.tmpdir(), `nexus-restore-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`);
   const zipFile = `${tempDir}.zip`; // the decrypted archive, not inside tempDir: what is in there is restored
   fs.mkdirSync(tempDir, { recursive: true });
-  let livePush = null;
+  let livePush = null, links, noFile = []; // t264: the links in the archive, and those that stand nowhere now
+  const notRestored = []; // sandboxes
   let restoredUploadsDropbox = null; // v1.0001201 strict: Dropbox result for the restored uploads
   try {
     if (!req.file) return res.status(400).json({ error: "No archive file uploaded" });
@@ -19743,18 +19745,30 @@ app.post('/api/v1/full-restore', requireAdminFor(RESTORE_ADMIN_ERROR), restoreDi
       await decryptArchive(req.file.path, password, zipFile);
       try { fs.unlinkSync(req.file.path); } catch {} // never three copies on the disk at once
       await unpackArchive(zipFile, tempDir);
+      links = await linksOf(zipFile, tempDir);
     } catch (err) {
       console.error("Restore refused, nothing was changed:", err);
-      return res.status(err.status || 500).json({ error: err.message });
+      return res.status(err.status || 500).json({ error: err.message, errorAr: err.status === 401 ? 'فشل فك التشفير: كلمة المرور غير صحيحة أو الأرشيف تالف. لم تتم استعادة أي شيء.' : 'تعذر فك الأرشيف بالكامل. لم تتم استعادة أي شيء.' });
     } finally {
       for (const file of [req.file.path, zipFile]) { try { fs.unlinkSync(file); } catch {} }
     }
 
+    // t264: what the archive holds is looked at before anything is replaced. A newer schema version would end the server in applySchemaMigrations.
+    const extractedDb = path.join(tempDir, 'db.json');
+    const extractedUploads = path.join(tempDir, 'uploads');
+    const readData = (file) => {
+      let data = null;
+      try { data = JSON.parse(fs.readFileSync(file, 'utf8')); } catch {}
+      if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
+      if (Number(data.settings?.[0]?.dbSchemaVersion) > CURRENT_SCHEMA_VERSION && !FORCE_SCHEMA_MIGRATION) throw refusal('This backup was made with a newer version of the app. Update the app first.', 'تم إنشاء هذه النسخة الاحتياطية بإصدار أحدث من التطبيق. حدّث التطبيق أولاً.', 400);
+      return data;
+    };
+    const db = readData(extractedDb);
+    if (!db) throw refusal('This archive holds no readable data (db.json).', 'لا يحتوي هذا الأرشيف على بيانات قابلة للقراءة (db.json).', 400);
+
     if (isSandbox(req)) {
       // Restoring inside a single sandbox
-      const extractedDb = path.join(tempDir, 'db.json');
-      if (fs.existsSync(extractedDb)) {
-        const db = JSON.parse(fs.readFileSync(extractedDb, 'utf8'));
+      {
         // v1.0001238 (P8): only an admin's restore keeps the ENC: blobs of the archive's settings.
         if (!isAdminUser(req) && Array.isArray(db.settings)) db.settings = db.settings.map(st => stripClientCipher(st, null).body);
         if (Array.isArray(db.settings)) db.settings = dropClaudeKeyCopies(db.settings, restoreClaudeKeys(req, [db.settings])); // v1.0001239 (G6)
@@ -19790,27 +19804,24 @@ app.post('/api/v1/full-restore', requireAdminFor(RESTORE_ADMIN_ERROR), restoreDi
 
         applySchemaMigrations(db, getDbPath(req));
         if (!db.contracts) db.contracts = [];
-        if (!writeDb(db, getDbPath(req), { force: true })) return res.status(500).json({ error: 'Restore failed during file write', errorAr: 'فشلت الاستعادة أثناء كتابة ملف البيانات' }); // t225: nothing was replaced
-      }
-      const extractedUploads = path.join(tempDir, 'uploads');
-      if (fs.existsSync(extractedUploads)) {
-        if (!fs.existsSync(UPLOADS_BASE)) fs.mkdirSync(UPLOADS_BASE, { recursive: true });
         const specificSandbox = path.join(extractedUploads, 'sandbox', sanitizeUsername(req.sandboxOwner));
         const targetUploads = getSandboxUploadsPath(req.sandboxOwner);
-        if (fs.existsSync(specificSandbox)) {
-          if (!fs.existsSync(targetUploads)) fs.mkdirSync(targetUploads, { recursive: true });
-          fs.cpSync(specificSandbox, targetUploads, { recursive: true });
+        const hasFiles = fs.existsSync(specificSandbox), dbPath = getDbPath(req);
+        const files = bringIn({ source: specificSandbox, target: targetUploads, links, room: [[dbPath, JSON.stringify(db, null, 2)]], write: () => writeDb(db, dbPath, { force: true }) });
+        noFile = files.noFile;
+        const stored = sandboxCloud() ? await withinWait(awaitPush(dbPath)) : null;
+        if (stored?.ok === false && stored.reason === 'conflict') files.undo(); else files.finish(); // a conflict: the other data is loaded, the answer says so
+        if (hasFiles && stored?.reason !== 'conflict') {
           syncLocalDirectoryToDropbox(targetUploads, req).catch((err) => console.error('[Dropbox Sync Sandbox Restore Error]', err.message));
         }
-        saveSandboxLoginSnapshot(req.sandboxOwner);
+        if (fs.existsSync(extractedUploads)) saveSandboxLoginSnapshot(req.sandboxOwner);
       }
     } else {
       // LIVE RESTORE: Restore live db.json AND all db.sandbox.*.json files AND all uploads
-      const extractedDb = path.join(tempDir, 'db.json');
-      let liveRestored = false;
       let fullRestoreClaudeKeys = null; // v1.0001239 (G6): computed before anything is written
-      if (fs.existsSync(extractedDb)) {
-        const db = JSON.parse(fs.readFileSync(extractedDb, 'utf8'));
+      const sandboxFiles = fs.readdirSync(tempDir).filter(f => f.startsWith('db.sandbox.') && f.endsWith('.json') && !f.endsWith('.local.bak') && !f.endsWith('.tmp'));
+      sandboxFiles.forEach(f => readData(path.join(tempDir, f))); // t264: refused here if one is newer than the app
+      {
         // v1.0001238 (P8): only an admin's restore keeps the ENC: blobs of the archive's settings.
         if (!isAdminUser(req) && Array.isArray(db.settings)) db.settings = db.settings.map(st => stripClientCipher(st, null).body);
         // v1.0001239 (G6): the archive's sandbox files are restored below; their Claude keys count as known too.
@@ -19845,32 +19856,41 @@ app.post('/api/v1/full-restore', requireAdminFor(RESTORE_ADMIN_ERROR), restoreDi
         db.settings = sealRestored(db.settings, DB_PATH);
         applySchemaMigrations(db, DB_PATH);
         if (!db.contracts) db.contracts = [];
-        liveRestored = writeDb(db, DB_PATH, { force: true });
       }
+      const files = bringIn({
+        source: extractedUploads, target: UPLOADS_BASE, links,
+        room: (function* () { yield [DB_PATH, JSON.stringify(db, null, 2)]; for (const f of sandboxFiles) yield [path.join(__dirname, f), fs.readFileSync(path.join(tempDir, f), 'utf8')]; })(),
+        write: () => writeDb(db, DB_PATH, { force: true }),
+      });
+      noFile = files.noFile;
+      if (MANY_SERVERS) { // the store decides: when it refuses, this server has gone back to the former data, so the former files belong to it
+        livePush = await awaitPush(DB_PATH);
+        if (livePush.ok === false && !livePush.unknown) {
+          files.undo();
+          settleForcedLivePush(livePush, 'full-restore');
+          return res.status(503).json({ ...SANDBOX_NOT_SENT, push: livePush, readOnly: persistState.readOnly });
+        }
+      }
+      files.finish();
 
       // Restore all extracted sandbox files
-      const extractedFiles = fs.readdirSync(tempDir);
-      for (const file of extractedFiles) {
-        if (file.startsWith('db.sandbox.') && file.endsWith('.json') && !file.endsWith('.local.bak') && !file.endsWith('.tmp')) {
+      for (const file of sandboxFiles) {
           try {
-            const sandboxDb = JSON.parse(fs.readFileSync(path.join(tempDir, file), 'utf8'));
+            const sandboxDb = readData(path.join(tempDir, file));
+            if (!sandboxDb) throw new Error('its data in the archive cannot be read');
             if (Array.isArray(sandboxDb.settings)) sandboxDb.settings = renewRecords(dropClaudeKeyCopies(sandboxDb.settings, fullRestoreClaudeKeys || (fullRestoreClaudeKeys = restoreClaudeKeys(req, [sandboxDb.settings])))); // v1.0001239 (G6)
             const targetSandboxPath = path.join(__dirname, file);
             try { if (Array.isArray(sandboxDb.settings) && sandboxDb.settings[0] && fs.existsSync(targetSandboxPath)) keepStoredRelayPassword(sandboxDb.settings[0], (JSON.parse(fs.readFileSync(targetSandboxPath, 'utf8')).settings || [])[0]); } catch {} // R37
             applySchemaMigrations(sandboxDb, targetSandboxPath);
-            writeDb(sandboxDb, targetSandboxPath, { force: true });
+            if (!writeDb(sandboxDb, targetSandboxPath, { force: true })) throw new Error('its data file could not be written');
           } catch (sbErr) {
             console.error(`[Full Restore] Failed to restore sandbox file ${file}:`, sbErr);
+            notRestored.push(file.slice('db.sandbox.'.length, -'.json'.length));
           }
-        }
       }
 
-      // Restore uploads (live uploads and all uploads/sandbox/<owner>/...)
-      const extractedUploads = path.join(tempDir, 'uploads');
+      // The uploads are in place (live uploads and all uploads/sandbox/<owner>/...); now to the file store
       if (fs.existsSync(extractedUploads)) {
-        if (!fs.existsSync(UPLOADS_BASE)) fs.mkdirSync(UPLOADS_BASE, { recursive: true });
-        fs.cpSync(extractedUploads, UPLOADS_BASE, { recursive: true });
-
         if (STRICT_REMOTE.on) {
           // Strict: the restored files count only once they are in Dropbox; wait and report.
           restoredUploadsDropbox = await syncLocalDirectoryToDropbox(UPLOADS_BASE, req).catch((err) => ({ count: 0, errors: -1, error: dropboxErrText(err) }));
@@ -19881,13 +19901,18 @@ app.post('/api/v1/full-restore', requireAdminFor(RESTORE_ADMIN_ERROR), restoreDi
         syncLocalDirectoryToDropbox(UPLOADS_BASE, req).catch((err) => console.error('[Dropbox Sync Restore Error]', err.message));
         }
       }
-      if (liveRestored) {
-        livePush = await awaitPush(DB_PATH);
-        settleForcedLivePush(livePush, 'full-restore');
-      }
+      livePush = await awaitPush(DB_PATH);
+      settleForcedLivePush(livePush, 'full-restore');
     }
 
-    res.json({ message: "Full system restore successful", isSandbox: isSandbox(req), ...(livePush ? { push: livePush, readOnly: persistState.readOnly } : {}), ...(restoredUploadsDropbox ? { dropbox: restoredUploadsDropbox } : {}) });
+    if (notRestored.length) return res.status(500).json({
+      error: `The live data and the files are restored, but these sandboxes are not and keep their present data: ${notRestored.join(', ')}. The restore can be started again.`,
+      errorAr: `تمت استعادة البيانات الفعلية والملفات، لكن لم تتم استعادة هذه البيئات التجريبية وبقيت بياناتها الحالية: ${notRestored.join('، ')}. يمكن بدء الاستعادة مرة أخرى.`, notRestored, push: livePush });
+    res.json({ message: "Full system restore successful", isSandbox: isSandbox(req), ...(livePush ? { push: livePush, readOnly: persistState.readOnly } : {}), ...(restoredUploadsDropbox ? { dropbox: restoredUploadsDropbox } : {}), ...(noFile.length ? { linksWithoutContent: noFile } : {}) });
+  } catch (err) {
+    if (!err.errorAr || !err.status) throw err;
+    console.error('Restore refused, the data was not changed:', err);
+    res.status(err.status).json({ error: err.message, errorAr: err.errorAr });
   } finally {
     fs.rmSync(tempDir, { recursive: true, force: true });
   }
