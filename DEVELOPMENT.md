@@ -3328,6 +3328,14 @@ User request 2026-12-17: the inventory / stock keeper enters the parts he alread
 - **Not covered by the text:** old trading parts without the warehouse mark whose units left the hub, and trading or outsourcing lines on a stock order (read as not accepted where the server might accept).
 - **Tests:** `test/unnamedMoney.test.js`, `test/unnamedMoneyWayOut.test.js`, sheet FB12300 (`scripts/fb12300/`).
 
+## Revert PO acts on the part that was chosen (task t210 g1, revert-po; APP_VERSION left to the release)
+
+- **Fault (money, stored data):** two parts of one order line can share an id. `revert-po` took the first part with the id: asked for PO-2 it took PO-1 away and moved the 114 paid on PO-1 to the supplier wallet. The screen did not send a PO number.
+- **Fix:** `shared/pickPart.js` `pickPart(parts, id, poNumber, action)` finds the part by id and PO number; `revert-po` (`server.js`) uses it for its lookup, everything after works on that part. The Procurement screen sends `poNumber` of the clicked part (`''` when it has none).
+- **Refused (400, English and Arabic, nothing changed):** no `poNumber` while several parts of the line carry the id; a `poNumber` no part with the id has, also with one part (an old screen after a change); several parts with the id on that PO; a value that is no text or number.
+- **As before:** a request without `poNumber` when one part of the line has the id. The same id on two lines: the line decides.
+- **Tests:** `test/pickPart.test.js`, sheet FB12860 (`scripts/fb12860/`).
+
 ## A stock part added already cancelled holds nothing (task t213; APP_VERSION left to the release)
 
 - **Fault:** a new part from a stock row sent as CANCELLED lost its status as a client value, became RESERVED and held its units; above the free units it was refused.

@@ -208,7 +208,7 @@ Every state transition and operational mutation uses this endpoint:
 | \`POST\` | \`/api/v1/orders/:id/dispatch-action\` (\`action: 'amend-po-extension'\`) | Amend supplier PO delivery date extension (\`{ componentIds, extendedDeliveryDate, amendmentReason }\`). |
 | \`POST\` | \`/api/v1/orders/:id/dispatch-action\` (\`action: 'cancel-component-po'\`) | Cancel single component PO (\`{ componentId, cancelReason }\`). Safely transfers received items to free warehouse stock. |
 | \`POST\` | \`/api/v1/orders/:id/dispatch-action\` (\`action: 'cancel-po-batch'\`) | Cancel entire PO batch. Safely transfers received goods to free stock and rolls back order status. |
-| \`POST\` | \`/api/v1/orders/:id/dispatch-action\` (\`action: 'revert-po'\`) | Revert PO back to awarded/tender state (\`{ poNumber, reason }\`). |
+| \`POST\` | \`/api/v1/orders/:id/dispatch-action\` (\`action: 'revert-po'\`) | Revert the PO of one part back to awarded state (\`{ itemId, componentId, poNumber, reason }\`). \`poNumber\` is the current PO number of the part; it is required when several parts of the line carry the same id, and the request is refused when no part with that id, or more than one, has it. |
 | \`POST\` | \`/api/v1/orders/:id/dispatch-action\` (\`action: 'revive-contract'\`) | Revive expired or cancelled component contract. |
 
 ---
