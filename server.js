@@ -128,6 +128,7 @@ import { invoiceState, invoicesOf, isServiceOnly, issueInvoice, voidInvoice, cor
 import { oldLineId, giveOldLineIds, withOldLineIds } from './shared/oldLineIds.js'; // t224: older lines stored without an id
 import { orderSchedule, customerSchedule } from './shared/paymentSchedule.js'; // t224: what is due when
 import { registerSupplierInvoiceRoutes } from './shared/supplierInvoiceRoutes.js'; // t260: supplier invoices per supplier PO
+import { namesNoPo } from './shared/supplierPos.js'; // t260: a payment on invoices of several POs names those POs
 import { inputVatOf } from './shared/inputVat.js'; // t260: the one place that books input VAT
 import { statusForChecks, orderHoldNote, keepStatusBeforeHold } from './shared/orderHoldRules.js'; // t99b: a hold does not open what the status before it keeps shut
 import { saveRefusal, createRefusal, actionRefusal, sheetMayMove, keepOwnFields, reviewEnded, leftReviewBeforeBlock, canonStage, checkOpen, records, waitingOutsourcedParts } from './shared/orderStatusRules.js';
@@ -8049,7 +8050,7 @@ const unlinkedCompanyCosts = (db) => {
 // left unallocated), on its own so Finance > Account Status can list it (computeAccountStatus). Same records and figure as before.
 function unlinkedSupplierAdvances(db) {
     let c = 0;
-    ((db && db.supplierPayments) || []).forEach(sp => { if (sp && !sp.orderId && !sp.poNumber && !sp.isOpening) c += Number(sp.unallocatedAdvance) || 0; });
+    ((db && db.supplierPayments) || []).forEach(sp => { if (sp && namesNoPo(sp) && !sp.isOpening) c += Number(sp.unallocatedAdvance) || 0; });
     return r2w(c);
 }
 // R34 round 4 (validator 3, D5): rule G1 also applies when the wallet money is USED. The general wallet a customer can spend
@@ -13949,7 +13950,7 @@ const computeAccountMovements = (db) => {
     if ((db.customers || []).length === 1) {
         const c = db.customers[0];
         const k = `CUST_SELF:${c.id}`;
-        const unlinked = (sp) => sp && !sp.orderId && !sp.poNumber && !sp.isOpening;
+        const unlinked = (sp) => sp && namesNoPo(sp) && !sp.isOpening;
         const unlinkedIds = new Set(sps.filter(unlinked).map(sp => sp.id));
         sps.forEach(sp => {
             if (!sp) return;
@@ -21622,6 +21623,7 @@ app.post('/api/v1/supplierPayments', (req, res) => {
             receiptFile: receiptFile || undefined,
             orderId: orderId || undefined,
             poNumber: poNumber || undefined,
+            poNumbers: (plan && !orderId && !poNumber && plan.poNumbers) || undefined, // t260: invoices of several POs name these POs
             unallocatedAdvance,
             allocations,
             // user ruling 2026-10-22: the excess of a payment that NAMED a PO/order waits in the supplier general wallet and covers the supplier's later POs / call-offs by itself

@@ -27,7 +27,7 @@ import { InitialBalancesView, FinancialPositionView, AccountStatusView } from '.
 import { TreasuryBankView, MoneyAccountSelect, moneyAccountMissingText, useMoneyAccounts } from './TreasuryBankView'; // R36 B3, R39
 import { paymentLinks, ledgerRowMoneyAccount, shownCashSides, moneyAccountLabel, findMoneyAccount, UNASSIGNED_MONEY_ACCOUNT } from '../shared/moneyAccounts'; // R39
 import { OrderInvoices, PaymentScheduleButton } from './OrderInvoices'; // t224
-import { SupplierInvoicesButton, SupplierScheduleButton, SupplierPaymentInvoices, SupplierPaymentCover, PaymentLines } from './SupplierInvoices'; // t260
+import { SupplierInvoicesButton, SupplierScheduleButton, SupplierPaymentInvoices, SupplierPaymentCover, PaymentRefusal, PaymentLines } from './SupplierInvoices'; // t260
 import { inputVatOf } from '../shared/inputVat'; // t260
 import { StatementModal } from './FinanceStatement';
 import { AccountMoveModal, AccountMovePicker } from './AccountMoveForm'; // R46
@@ -2552,7 +2552,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
       await loadSupplierLedger(selectedSupplierIds);
       await fetchData();
     } catch (e: any) {
-      setSpError(e.message || 'Failed to record payment');
+      setSpError((language === 'ar' && e?.errorAr) || e.message || 'Failed to record payment');
     } finally {
       setSpLoading(false);
     }
@@ -2659,7 +2659,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
       }
       setSupplierPoPaymentModal(null);
     } catch (err: any) {
-      setSupplierPoPaymentModal(prev => prev ? { ...prev, loading: false, error: err.message || 'Payment recording failed.' } : null);
+      setSupplierPoPaymentModal(prev => prev ? { ...prev, loading: false, error: (language === 'ar' && err?.errorAr) || err.message || 'Payment recording failed.' } : null);
     }
   };
 
@@ -6953,7 +6953,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                 </div>
               </div>
 
-              {spError && (
+              {spError && !(selectedSupplierIds.length === 1 && selectedSupplierIds[0] !== 'all' && supplierLedger && !spLoading) && ( /* with the payment form on the screen it stands beside the form's button */
                 <div className="bg-red-50 border border-red-200 text-red-700 px-6 py-3 rounded-2xl font-bold text-sm">
                   <i className="fa-solid fa-circle-exclamation mr-2"></i>{spError}
                 </div>
@@ -7025,6 +7025,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                           </button>
                         </div>
                       </div>
+                      <PaymentRefusal text={spError} />
                       {selectedSupplierIds.length === 1 && selectedSupplierIds[0] !== 'all' && (
                         <SupplierPaymentInvoices key={`${selectedSupplierIds[0]}-${supplierLedger.totalPaid}`} supplierId={selectedSupplierIds[0]} amount={parseFloat(spAmount) || 0} disabled={spLoading} onLines={setSpInvoices} />
                       )}
@@ -7524,17 +7525,10 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                       </label>
                     )}
                   </div>
-
-                  {/* Error Banner */}
-                  {supplierPoPaymentModal.error && (
-                    <div className="p-3 bg-rose-50 border border-rose-200 text-rose-700 text-xs font-bold rounded-xl flex items-center gap-2">
-                      <i className="fa-solid fa-circle-exclamation text-rose-500"></i>
-                      <span>{supplierPoPaymentModal.error}</span>
-                    </div>
-                  )}
                 </div>
 
-                {/* Modal Footer */}
+                {/* Modal Footer: a refusal stands here, above the buttons, where it is always seen (t260) */}
+                {supplierPoPaymentModal.error && <div className="px-7 py-3 bg-slate-50 border-t border-slate-200 max-h-36 shrink-0 overflow-y-auto"><PaymentRefusal text={supplierPoPaymentModal.error} /></div>}
                 <div className="px-7 py-4 bg-slate-50 border-t border-slate-200 flex items-center justify-between">
                   <button
                     type="button"

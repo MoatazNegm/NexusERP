@@ -58,8 +58,8 @@ export const readChosen = (invoices: OpenInvoice[], amount: number, value: Chose
 
 const money = (n: number) => n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const ltr = (value: React.ReactNode) => <bdi dir="ltr">{value}</bdi>;
-// Amounts and dates never break.
-const figure = (value: string) => <bdi dir="ltr" className="whitespace-nowrap">{value}</bdi>;
+// Amounts and dates stay whole and move to the next line; they break only where the whole line is too narrow for them (360 px), not out of the frame.
+const figure = (value: string) => <bdi dir="ltr" className="inline-block max-w-full [overflow-wrap:anywhere]">{value}</bdi>;
 
 export const PaymentInvoices: React.FC<PaymentInvoicesProps> = ({ lang, invoices, purchases, amount, value, disabled, onChange, onAdd }) => {
   const w = WORDS[lang];
@@ -91,14 +91,14 @@ export const PaymentInvoices: React.FC<PaymentInvoicesProps> = ({ lang, invoices
               const error = on ? read.errors[invoice.id] : undefined;
               const field = `${base}-${i}`;
               return (
-                <li key={invoice.id} data-testid={`pi-invoice-${invoice.id}`} className="rounded border border-slate-200 p-2">
-                  <label className="flex min-h-11 cursor-pointer items-center gap-2">
+                <li key={invoice.id} data-testid={`pi-invoice-${invoice.id}`} className="@container rounded border border-slate-200 p-2">
+                  <label className="flex min-h-11 cursor-pointer items-center gap-2 @max-[12rem]:block @max-[12rem]:text-[13px]">
                     <input type="checkbox" data-testid={`pi-check-${invoice.id}`} className="size-5 shrink-0" checked={on} disabled={disabled} onChange={e => toggle(invoice, e.target.checked)} />
                     <span className="flex min-w-0 flex-wrap gap-x-3 gap-y-1">
                       <span className="min-w-0 font-semibold">{ltr(invoice.number)}</span>{' '}
                       <span className="min-w-0">{w.po} {ltr(invoice.poNumber)}</span>{' '}
-                      <span>{w.due} {figure(invoice.dueDate)}</span>{' '}
-                      <span>{w.open} {amountWithCurrency(invoice.outstanding)}</span>{' '}
+                      <span className="min-w-0">{w.due} {figure(invoice.dueDate)}</span>{' '}
+                      <span className="min-w-0">{w.open} {amountWithCurrency(invoice.outstanding)}</span>{' '}
                       {invoice.state === 'overdue' ? <span data-testid={`pi-late-${invoice.id}`} className="rounded bg-red-100 px-1 text-red-800">{w.overdue}</span> : null}
                     </span>
                   </label>

@@ -41,6 +41,9 @@ export const supplierPurchases = (orders) => {
     return [...out.values()].map(po => ({ ...po, reference: po.references.join(', ') }));
 };
 
+// True for a supplier payment that was recorded without naming a PO or an order. A payment on invoices of several POs names them in `poNumbers`.
+export const namesNoPo = (sp) => !sp.orderId && !sp.poNumber && !(Array.isArray(sp.poNumbers) && sp.poNumbers.length);
+
 // The same POs of one supplier with their invoices and the money on them (shared/supplierCover.js reads these).
 export const purchasesWithMoney = (db, supplierId, poNumber) => {
     const orders = list(db.orders), sps = list(db.supplierPayments), view = supplierAllocViewAP(orders, sps), records = list(db.supplierInvoices);

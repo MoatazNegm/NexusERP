@@ -226,6 +226,7 @@ export interface SupplierPayment {
   receiptFile?: string;
   orderId?: string;
   poNumber?: string;
+  poNumbers?: string[]; // t260: the POs of a payment on invoices of several POs
   unallocatedAdvance?: number;
 }
 

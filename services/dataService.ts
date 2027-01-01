@@ -513,7 +513,7 @@ class DataService {
       headers: this.getHeaders(),
       body: JSON.stringify({ supplierId, amount, memo, date, receiptFile, orderId, poNumber, ...(moneyAccount ? { moneyAccount } : {}), ...(invoices?.length ? { invoices } : {}) })
     });
-    if (!res.ok) { const err = await res.json(); throw new Error(err.error || 'Payment failed'); }
+    if (!res.ok) { const err = await res.json().catch(() => ({})); throw Object.assign(new Error(err.error || 'Payment failed'), err.errorAr ? { errorAr: err.errorAr } : {}); } // t260: keep errorAr
     return res.json();
   }
   async allocateSupplierPayment(paymentId: string, target: { poNumber?: string; orderId?: string; componentId?: string }, amount?: number) {

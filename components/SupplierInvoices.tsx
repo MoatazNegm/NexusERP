@@ -101,6 +101,13 @@ export const SupplierPaymentInvoices: React.FC<{ supplierId: string; poNumber?: 
   );
 };
 
+// The refusal of a payment beside the button that was pressed, and scrolled into view: the list of invoices makes these forms longer than the screen.
+export const PaymentRefusal: React.FC<{ text: string | null }> = ({ text }) => {
+  const box = useRef<HTMLParagraphElement>(null);
+  useEffect(() => { if (text) box.current?.scrollIntoView?.({ block: 'center' }); }, [text]);
+  return text ? <p ref={box} dir="auto" role="alert" data-testid="sp-refusal" className="w-full rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs font-bold text-rose-700 [overflow-wrap:anywhere]">{text}</p> : null;
+};
+
 // A payment from before its invoice: say which invoices it covers.
 export const SupplierPaymentCover: React.FC<{ payment: { id: string; supplierId: string; unallocatedAdvance?: number }; onDone: () => void }> = ({ payment, onDone }) => {
   const lang = useLang();

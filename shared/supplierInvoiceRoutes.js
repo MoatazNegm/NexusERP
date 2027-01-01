@@ -89,6 +89,14 @@ export function registerSupplierInvoiceRoutes(app, d) {
             purchases: pos.map(p => ({ poNumber: p.poNumber, notInvoiced: p.state.open })) });
     });
 
+    // A chosen invoice that was cancelled meanwhile is named by the number the supplier gave it (the rules below only know the live ones).
+    const cancelledChosen = (db, supplierId, chosen) => {
+        const ids = new Set(list(chosen).map(x => txt(x.id)).filter(Boolean)), r = list(db.supplierInvoices).find(x => ids.has(txt(x.id)) && !isLive(x) && txt(x.supplierId) === txt(supplierId));
+        if (!r) return null;
+        const number = txt(r.number) || '?';
+        return { ok: false, status: 409, error: `Refused: the supplier invoice ${number} was cancelled. Choose another invoice. Nothing was changed.`, errorAr: `مرفوض: فاتورة المورد ${number} أُلغيت. اختر فاتورة أخرى. لم يتغير شيء.` };
+    };
+
     // A payment goes on the parts of the invoice first, then on the rest of its PO; what cannot be placed there stays in the payment.
     const place = (db, sp, link, dated) => {
         const po = supplierPurchases(db.orders).find(p => p.key === link.key), st = purchaseState(po, db.supplierInvoices);
@@ -106,7 +114,7 @@ export function registerSupplierInvoiceRoutes(app, d) {
         if (mayNot(req, res)) return;
         const db = d.getDb(req), sp = list(db.supplierPayments).find(x => x.id === req.params.id);
         if (!sp || sp.isRefund) return no(res, 404, 'the supplier payment was not found.', 'دفعة المورد غير موجودة.');
-        const pos = purchasesWithMoney(db, sp.supplierId), plan = planTie(pos, { id: sp.id, free: Math.min(Number(sp.unallocatedAdvance) || 0, free(db, sp.supplierId)) }, req.body);
+        const pos = purchasesWithMoney(db, sp.supplierId), plan = cancelledChosen(db, sp.supplierId, req.body?.invoices) || planTie(pos, { id: sp.id, free: Math.min(Number(sp.unallocatedAdvance) || 0, free(db, sp.supplierId)) }, req.body);
         if (!plan.ok) return say(res, plan);
         const now = new Date().toISOString(), user = req.headers['x-user'] || 'System';
         // What is chosen last stays: an older tie whose money left the PO would take the money back as soon as it is on the PO again.
@@ -120,8 +128,11 @@ export function registerSupplierInvoiceRoutes(app, d) {
         // POST /supplierPayments with `invoices`: null (none asked), a refusal, or the plan
         plan: (db, supplierId, amount, body) => {
             if (body.invoices === undefined || body.invoices === null) return null;
+            const cancelled = cancelledChosen(db, supplierId, body.invoices);
+            if (cancelled) return cancelled;
             const plan = planNewPayment(purchasesWithMoney(db, supplierId, txt(body.poNumber) || undefined).filter(p => p.poNumber), { amount, invoices: body.invoices });
-            return plan.ok ? { ...plan, poNumber: new Set(plan.links.map(l => l.poNumber)).size === 1 ? plan.links[0].poNumber : undefined } : plan;
+            const named = plan.ok ? [...new Set(plan.links.map(l => l.poNumber))] : [];
+            return plan.ok ? { ...plan, poNumber: named.length === 1 ? named[0] : undefined, poNumbers: named.length > 1 ? named : undefined } : plan;
         },
         // the new payment (already in db, nothing allocated yet) on the invoices of the plan
         cover: (db, sp, plan, user) => { plan.links.forEach(l => place(db, sp, l)); tie(sp, plan.links, user); },

@@ -243,5 +243,47 @@
     "success_symptom": "No script error and no alert.",
     "points": "1",
     "record": "status"
+  },
+  {
+    "step_number": "36",
+    "description": "[FB14355] Money above the invoices of two POs, one customer only: In a company with exactly one customer who has 1,000 in the general wallet, invoice two POs of 100 and pay 250 on both invoices; read the wallet, Account Status and the company costs taken off; correct the 50; then cancel one of the two orders; last pay 30 that names no PO and correct it. Private test copy only, made-up data.",
+    "success_symptom": "The 50 stays with the supplier and the customer's general wallet does not change in any of these steps; only the payment that names no PO takes 30 off it until it is corrected, as released.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "37",
+    "description": "[FB14356] A chosen invoice was cancelled meanwhile: Cancel invoice K-77 of the supplier, then choose it in a new payment, in a new payment on the PO, and for an older payment. Private test copy only, made-up data.",
+    "success_symptom": "Refused (409) in English and Arabic, naming K-77 as cancelled, never the internal id; nothing is stored.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "38",
+    "description": "[FB14357] Screen, English, 1500 px: a payment refused because its invoice was cancelled meanwhile: Choose an invoice in the payment window of a PO, cancel it as another user, confirm; then the same in the quick payment of the supplier. Private test copy only, made-up data.",
+    "success_symptom": "The refusal is seen without scrolling beside the button, in the language of the screen, with the supplier's number and that it was cancelled; the typed amount stays, nothing is stored; every date and amount of an invoice lies inside its frame and on one line.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "39",
+    "description": "[FB14358] Screen, Arabic, 1500 px: a payment refused because its invoice was cancelled meanwhile: Choose an invoice in the payment window of a PO, cancel it as another user, confirm; then the same in the quick payment of the supplier. Private test copy only, made-up data.",
+    "success_symptom": "The refusal is seen without scrolling beside the button, in the language of the screen, with the supplier's number and that it was cancelled; the typed amount stays, nothing is stored; every date and amount of an invoice lies inside its frame and on one line.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "40",
+    "description": "[FB14359] Screen, English, 360 px: a payment refused because its invoice was cancelled meanwhile: Choose an invoice in the payment window of a PO, cancel it as another user, confirm; then the same in the quick payment of the supplier. Private test copy only, made-up data.",
+    "success_symptom": "The refusal is seen without scrolling beside the button, in the language of the screen, with the supplier's number and that it was cancelled; the typed amount stays, nothing is stored; every date and amount of an invoice lies inside its frame and on one line.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "41",
+    "description": "[FB14360] Screen, Arabic, 360 px: a payment refused because its invoice was cancelled meanwhile: Choose an invoice in the payment window of a PO, cancel it as another user, confirm; then the same in the quick payment of the supplier. Private test copy only, made-up data.",
+    "success_symptom": "The refusal is seen without scrolling beside the button, in the language of the screen, with the supplier's number and that it was cancelled; the typed amount stays, nothing is stored; every date and amount of an invoice lies inside its frame and on one line.",
+    "points": "1",
+    "record": "status"
   }
 ]
