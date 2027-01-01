@@ -108,7 +108,7 @@ const FinanceDashboardInner: React.FC<Props> = ({ refreshKey, onSliceClick }) =>
     </div>
   );
   // an order or PO with several invoices may owe more than what is past due: say how much of the slice is
-  const owedHint = (x: FinanceDashboardSlice) => t('financeDashboard.hintOwed') + (x.late > 0 && x.late < x.amount ? `, ${t('financeDashboard.hintLate', { amount: x.late.toLocaleString(isAr ? 'ar-EG' : undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) })}` : '');
+  const owedHint = (x: FinanceDashboardSlice) => t('financeDashboard.hintOwed') + (x.late > 0 && x.late < x.amount ? `${isAr ? '،' : ','} ${t('financeDashboard.hintLate', { amount: x.late.toLocaleString(isAr ? 'ar-EG' : undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) })}` : '');
   const sectionTitle = (text: string) => <h2 className="text-sm font-black text-slate-700 uppercase tracking-wide mt-8 mb-1">{text}</h2>;
 
   let ordersSection: React.ReactNode;

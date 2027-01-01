@@ -3645,15 +3645,6 @@ User request 2026-12-17: the inventory / stock keeper enters the parts he alread
 - **Known:** a customer form opened before the restore and saved after it still overwrites that one customer (only orders carry a revision). A route that reads the data, waits for something else and then saves can still overwrite what was loaded meanwhile, as before.
 - **Tests:** `test/copySync*.test.js`, sheet FB12820 (`scripts/fb12820/`).
 
-## Finance Dashboard (APP_VERSION left to the release)
-
-- **What:** a screen for finance and admin with two pies by payment state: customer orders (fully paid, overdue, partly paid, not due) and supplier POs (paid, overdue, not due). A click on a slice opens Finance Operations with only the orders or POs in it, until the filter is cleared.
-- **Route:** `GET /api/v1/finance/dashboard?tz=` (finance and admin, 403 for the others). Read-only, nothing is stored. Rules: `shared/financeDashboard.js`.
-- **Figures:** owed and paid from the receivables (`scheduleInputs`, so a contract counts only with what is invoiced on it) and from the POs of the supplier invoices (`allPurchasesWithMoney`). Late = an invoice past its due date and not paid in full, as in the payment schedules. An order without any invoice is late after its payment days, counted as the payment alert does, also once the goods have left. A supplier PO without a recorded invoice is never late.
-- **One order or PO is in one slice** with all it still owes; when only a part of that is past due, the line says how much.
-- **Known:** opening balances are no orders and not in the pies; a bought part with a supplier name but no supplier id is in the payables and not in the supplier pie, as in the supplier invoices.
-- **Tests:** `test/financeDashboard.test.js`.
-
 ## Supplier invoices per supplier PO, payments on them, payment schedule (task t260; APP_VERSION left to the release)
 
 - **What**: finance records the invoices a supplier sends for a supplier PO, several per PO, each for some units, with the supplier's number, issue date, due date and a document. A payment can name the invoices it covers. The schedule shows what is due when, per PO and per supplier.
@@ -3668,6 +3659,10 @@ User request 2026-12-17: the inventory / stock keeper enters the parts he alread
 - **Screens** (`components/SupplierInvoices.tsx`, windows `InvoicePanel`, `PaymentInvoices`, `PaymentScheduleDialog`): Finance > supplier POs (Supplier invoices, Payment schedule, invoices inside the payment), the order window, Procurement, Account Status (schedule of the supplier). The payment window lies over the side bar. A refusal (`PaymentRefusal`) stands beside the button, in the language of the screen; a chosen invoice that was cancelled meanwhile is named by the supplier's number.
 - **Known:** the payables round per part, an invoice per PO: with prices of more than two decimals the two can differ by some cents, also for a payment without an invoice.
 - **Tests:** `test/supplierInvoices|supplierCover|supplierPosNames|supplierTieGap|supplierInvoiceNoParts|supplierPaymentNames.test.js`, sheet FB14320 (`scripts/fb14320/run.sh`, `ui.sh`; server part `scripts/t260/live.mjs <tree> <port>`).
+
+## Finance Dashboard (t269; APP_VERSION left to the release)
+
+A screen for finance and admin with two pies by payment state: customer orders (fully paid, overdue, partly paid, not due) and supplier POs (paid, overdue, not due); a click on a slice opens Finance Operations with only what is in it, until the filter is cleared, or another user or sandbox comes. `GET /api/v1/finance/dashboard?tz=` (403 for the other roles) only reads; the rules are in `shared/financeDashboard.js`. Owed and paid come from the receivables (`scheduleInputs`: a contract counts only with what is invoiced on it, its call-offs for themselves) and from the POs of the supplier invoices (`allPurchasesWithMoney`). Late = an invoice past its due date and not paid in full; an order without an invoice is late after its payment days, also once the goods have left or while it is on hold; a supplier PO without a recorded invoice is never late. An order or PO is in one slice with all it still owes, and the line says how much of it is past due. Opening balances are not in the pies, nor is a bought part without a supplier id. Tests: `test/financeDashboard.test.js`, sheet FB14600 (`scripts/fb14600/`).
 
 ## Follow-ups of several invoices per PO (task t224; APP_VERSION left to the release)
 - A line added with POST /api/v1/orders/:id/items keeps its tax percent (none sent: 14; not 0 to 100: refused). POST /api/v1/orders drops all invoice fields of the request (shared/newOrderInput.js).

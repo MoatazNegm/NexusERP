@@ -45,6 +45,7 @@ const App: React.FC = () => {
   const [activeView, setActiveView] = useState<View>('dashboard');
   // the Finance Dashboard slice the user clicked; Finance Operations shows only what is in it until cleared
   const [financeDashboardFilter, setFinanceDashboardFilter] = useState<FinanceDashboardFilter | null>(null);
+  useEffect(() => setFinanceDashboardFilter(null), [currentUser?.username, currentUser?.sandboxOwner]); // it names orders of the data it was made from: gone with another user or sandbox
   const [config, setConfig] = useState<AppConfig>(INITIAL_CONFIG);
 
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(true);

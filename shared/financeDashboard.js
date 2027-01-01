@@ -4,14 +4,16 @@
 // paid in full, overdue (an invoice is past its due date and not paid in full), partly paid (orders only), not due.
 import { orderSchedule } from './paymentSchedule.js';
 import { scheduleInput } from './supplierCover.js';
+import { statusForChecks } from './orderHoldRules.js';
 
 const DAY = 86400000;
 const GOODS_BILLED = ['INVOICED', 'HUB_RELEASED', 'DELIVERED', 'WAITING_GOVE', 'FULFILLED', 'PARTIAL_PAYMENT'];
 const cents = (x) => Math.round((Number(x) || 0) * 100);
 
 // An order invoiced or delivered before there were invoices on it: late when the payment days of the order are over, counted as the payment alert does.
+// An order on hold counts as in the status before the hold: a hold does not move what is due.
 const lateWithoutInvoice = (order, { now, slaDays }) => {
-    if (!GOODS_BILLED.includes(order.status)) return false;
+    if (!GOODS_BILLED.includes(statusForChecks(order))) return false;
     const log = (Array.isArray(order.logs) ? order.logs : []).filter(l => l && (l.status === 'INVOICED' || l.status === 'DELIVERED')).pop();
     return Boolean(log) && (now - Date.parse(log.timestamp)) / DAY > (order.paymentSlaDays || slaDays);
 };

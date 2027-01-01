@@ -49,23 +49,27 @@ export const purchasesWithMoney = (db, supplierId, poNumber) => withMoney(db, p 
 // ... and of all suppliers (Finance Dashboard)
 export const allPurchasesWithMoney = (db) => withMoney(db, () => true);
 const withMoney = (db, keep) => {
-    const orders = list(db.orders), sps = list(db.supplierPayments), view = supplierAllocViewAP(orders, sps), records = list(db.supplierInvoices);
+    const orders = list(db.orders), sps = list(db.supplierPayments), view = supplierAllocViewAP(orders, sps);
+    // Each part looks up its own payments and each PO its own invoices: the dashboard reads all POs at once (5,000 POs were 5 seconds of searching).
+    const same = (v) => (typeof v === 'string' ? v : txt(v)), poOf = (r) => JSON.stringify([same(r.supplierId), same(r.poNumber)]), recordsOf = new Map(); // compared as shared/supplierInvoices.js does
+    list(db.supplierInvoices).forEach(r => { const k = poOf(r); if (!recordsOf.has(k)) recordsOf.set(k, []); recordsOf.get(k).push(r); });
+    const rowsOfPayment = new Map(), moneyOn = new Map(); // payment id -> its places in the list; part id -> [[place, amount]]
+    sps.forEach((sp, at) => { if (!rowsOfPayment.has(sp.id)) rowsOfPayment.set(sp.id, []); rowsOfPayment.get(sp.id).push(at); });
+    rowsOfPayment.forEach((places, id) => (view.byPayment.get(id) || []).forEach(a => { const k = String(a.componentId); if (!moneyOn.has(k)) moneyOn.set(k, []); places.forEach(at => moneyOn.get(k).push([at, a.amount])); }));
     return supplierPurchases(orders).filter(keep).map(po => {
-        const state = purchaseState(po, records), onPo = new Map();
+        const state = purchaseState(po, recordsOf.get(poOf(po)) || []), onPo = new Map();
         let received = 0, whole = true;
         po.parts.forEach(({ comp, gross }) => {
             const paid = view.paidOf(comp);
             received += Math.min(gross, paid);
             if (paid < r2(gross) - 0.004) whole = false;
             const split = view.paidByPaymentOf(comp);
-            sps.forEach(sp => {
-                const got = split ? split.get(sp.id) || 0 : (view.byPayment.get(sp.id) || []).filter(a => String(a.componentId) === String(comp.id)).reduce((t, a) => t + a.amount, 0);
-                if (got > 0) onPo.set(sp.id, r2((onPo.get(sp.id) || 0) + got));
-            });
+            const got = split ? [...split].flatMap(([id, amount]) => (rowsOfPayment.get(id) || []).map(at => [at, amount])) : moneyOn.get(String(comp.id)) || [];
+            got.forEach(([at, amount]) => { if (amount > 0) onPo.set(sps[at].id, r2((onPo.get(sps[at].id) || 0) + amount)); });
         });
         return { ...po, state, committed: state.value, received: whole ? state.value : Math.min(state.value, r2(received)), // every part paid: no cent of rounding stays open
             invoices: state.invoices.map(({ id, number, issueDate, dueDate, amount }) => ({ id, number, issueDate, dueDate, amount })),
-            payments: sps.filter(sp => onPo.has(sp.id)).map(sp => ({ id: sp.id, date: sp.date, amount: onPo.get(sp.id), links: list(sp.invoiceLinks) })) };
+            payments: [...onPo.keys()].flatMap(id => rowsOfPayment.get(id)).sort((a, b) => a - b).map(at => sps[at]).map(sp => ({ id: sp.id, date: sp.date, amount: onPo.get(sp.id), links: list(sp.invoiceLinks) })) };
     });
 };
 

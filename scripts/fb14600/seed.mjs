@@ -1,0 +1,40 @@
+// FB14600 (t269, Finance Dashboard): made-up data. makeDb() gives the data of the sheet, big(n) n orders for the speed step; node seed.mjs <db.json> <schema version> writes the first one.
+// Every customer order is one line of 10 x 100 + 14% = 1,140.00 unless it says otherwise; every part is 10 x 50 + 14% = 570.00.
+import crypto from 'node:crypto'; import fs from 'node:fs'; import { pathToFileURL } from 'node:url';
+export const PASS = 'FB14600made', DAY = 864e5, ago = (d) => new Date(Date.now() - d * DAY).toISOString(), day = (d) => ago(d).slice(0, 10);
+export const ROLES = ['admin', 'management', 'order_management', 'factory', 'procurement', 'finance', 'crm', 'inventory', 'Gov.EInvoice', 'planning', 'suppliers', 'shipment', 'sales', 'warehouse', 'logistics', 'sourcing'];
+const user = (n, roles, m = {}) => ({ id: 'u_' + n, username: n, name: n, email: `${n}@example.invalid`, roles, groupIds: [], liveAccess: true, sandboxAccess: true, password: crypto.createHash('sha256').update(PASS).digest('hex'), ...m });
+export const nameOf = (role) => 'r_' + role.toLowerCase().replace(/\W/g, '');
+const users = [...ROLES.map(r => user(nameOf(r), [r])), user('norole', []), user('grpfin', ['crm'], { groupIds: ['g_fin'] }), user('fin2', ['finance'])];
+const line = (k, q, p, m) => ({ id: 'i_' + k, orderNumber: `INT-${k}-1`, description: 'widget ' + k, quantity: q, unit: 'pcs', pricePerUnit: p, taxPercent: 14, productionType: 'TRADING', isAccepted: true, components: [], logs: [], ...m });
+export const order = (k, m = {}, l = {}) => ({ id: 'o_' + k, internalOrderNumber: 'INT-' + k, customerName: 'Customer A', customerReferenceNumber: 'REF-' + k, status: 'LOGGED', orderDate: day(100), dataEntryTimestamp: ago(100), currency: 'L.E.', conversionRate: 1, paymentSlaDays: 30,
+  targetDeliveryDays: 20, projectName: 'P1', appliesWithholdingTax: false, logs: [], payments: [], items: [line(k, l.q ?? 10, l.p ?? 100, l.m)], ...m });
+const pay = (id, amount) => ({ id: 'pay_' + id, amount, date: ago(5), memo: '', user: 'fin' }), log = (status, d) => ({ timestamp: ago(d), message: 'step', status, user: 'u' });
+// an invoice over `q` of the 10 units of an order, sent `from` days ago and due `due` days ago
+const inv = (k, n, q, from, due) => ({ id: `v_${k}${n}`, number: `INV-${k}-${n}`, amount: q * 114, net: q * 100, vat: q * 14, wht: q, parts: [{ lineId: 'i_' + k, description: 'widget ' + k, unit: 'pcs', qty: q, pricePerUnit: 100, taxPercent: 14, net: q * 100, vat: q * 14, wht: q }],
+  rate: 1, netLE: q * 100, vatLE: q * 14, grossLE: q * 114, issueDate: day(from), netDays: from - due, dueDate: day(due) });
+const part = (k, supplierId, poNumber, m = {}) => ({ id: 'c_' + k, componentNumber: 'N-' + k, description: 'part ' + k, quantity: 10, unit: 'pcs', unitCost: 50, taxPercent: 14, source: 'PROCUREMENT', status: 'ORDERED', supplierId, supplierName: 'Supplier ' + supplierId, poNumber, receivedQty: 0, statusUpdatedAt: ago(50), procurementStartedAt: ago(60), ...m });
+// An order that only carries parts is paid by its customer (1,140.00), so it stands in "fully paid".
+const bought = (k, comps) => order(k, { status: 'WAITING_SUPPLIERS', payments: [pay(k, 1140)] }, { m: { productionType: 'MANUFACTURING', components: comps } });
+export const shell = (version, m = {}) => ({ settings: [{ id: 'system_settings', dbSchemaVersion: version, minimumMarginPct: 1, defaultPaymentSlaDays: 30, enableNewOrderAlerts: false, enableDeliveryAlerts: false, storageBackend: 'local', useTurso: false, companyName: 'Made-up' }],
+  modules: [{ id: 'system_modules', orderManagement: true, procurement: true, crm: true, inventory: true, technicalReview: true, suppliers: true, shipping: true, reception: true, finance: true, factory: true, govEInvoice: true }], userGroups: [{ id: 'g_fin', name: 'Money team', roles: ['finance'], logs: [] }],
+  notifications: [], contracts: [], apiKeys: [], ledger: [], inventory: [], procurement: [], supplierPayments: [], supplierInvoices: [], moneyAccounts: [{ id: 'ma_cash', name: 'Main Cash', kind: 'cash', active: true }], customers: [{ id: 'k1', name: 'Customer A', logs: [] }],
+  suppliers: [{ id: 's30', name: 'Supplier s30', priceList: [], logs: [] }, { id: 's60', name: 'Supplier s60', priceList: [], logs: [], paymentTermDays: 60 }], orders: [], users, ...m });
+export const groups = {
+  contracts: () => [order('paid', { payments: [pay('a', 1140)] }), order('part', { payments: [pay('b', 140.5)] }), order('new'),
+    order('frame', { blanketOrder: true }, { q: 100 }), order('call1', { blanketContractId: 'o_frame' }), order('call2', { blanketContractId: 'o_frame', payments: [pay('c', 1140)] }),
+    order('closed', { blanketOrder: true, contractClosed: true, closedDeliveredGross: 1140, payments: [pay('d', 1140)] }, { q: 100 }), order('call3', { blanketContractId: 'o_closed' }),
+    order('gone', { status: 'REJECTED' }), order('stock', { customerName: 'Internal Stock', customerReferenceNumber: 'STOCK-1', isStockOrder: true }), order('usd', { currency: 'USD', conversionRate: 50 })],
+  late: () => { const logs = [log('INVOICED', 92), log('DELIVERED', 90)]; return [...['INVOICED', 'HUB_RELEASED', 'DELIVERED', 'WAITING_GOVE'].map((status, i) => order('late' + i, { status, logs })), order('done', { status: 'FULFILLED', logs, payments: [pay('e', 1040)] }), order('hold', { status: 'IN_HOLD', statusBeforeHold: 'DELIVERED', logs }),
+    order('term', { status: 'DELIVERED', logs, paymentSlaDays: 120 }), order('two', { status: 'IN_PRODUCT_HUB', invoices: [inv('two', 1, 3, 60, 30), inv('two', 2, 4, 5, -25)], payments: [pay('f', 100)] }), order('today', { status: 'DELIVERED', invoices: [inv('today', 1, 10, 30, 0)], logs: [log('DELIVERED', 20)] })]; },
+  suppliers: () => [bought('p1', [part('a', 's30', 'PO-LATE')]), bought('p2', [part('b', 's60', 'PO-TERM')]), bought('p3', [part('c', 's30', 'PO-SPLIT')]), bought('p4', [part('d', 's30', 'PO-SPLIT')]), bought('p5', [part('e', 's30', 'PO-NOINV', { status: 'RECEIVED', receivedQty: 10 })]),
+    bought('p6', [part('f', 's30', 'PO-X')]), bought('p7', [part('g', 's30', 'PO-Y')]), bought('p8', [part('h', 's30', '', { status: 'NEW' })])],
+  // as older versions stored it: no line id, no part id, received without a date, a name with markup
+  old: () => { const o = order('old', { status: 'DELIVERED', customerName: '<img src=x onerror="window.hit=1">', logs: [log('DELIVERED', 90)] }); delete o.items[0].id; o.items[0].components = [part('z', 's30', 'PO-OLD', { status: 'RECEIVED', receivedQty: 10 })]; delete o.items[0].components[0].id; return [o]; } };
+export const makeDb = (version) => shell(version, { orders: Object.values(groups).flatMap(f => f()) });
+export const big = (version, n) => { const at = (i, f) => Array.from({ length: n }, (_, k) => f(k)); return shell(version, { // a quarter each: paid, late, partly paid, new; of the POs half are late, and of each 50.00 is paid
+  orders: at(0, i => order('n' + i, [{ payments: [pay(i, 1140)] }, { status: 'DELIVERED', logs: [log('DELIVERED', 90)] }, { payments: [pay(i, 140)] }, {}][i % 4], { m: { productionType: 'MANUFACTURING', components: [part('n' + i, i % 3 ? 's30' : 's60', 'PO-' + i)] } })),
+  supplierPayments: at(0, i => ({ id: 'sp' + i, supplierId: i % 3 ? 's30' : 's60', amount: 50, date: ago(3), unallocatedAdvance: 0, orderId: 'o_n' + i, poNumber: 'PO-' + i, allocations: [{ componentId: 'c_n' + i, orderId: 'o_n' + i, orderNumber: 'INT-n' + i, amount: 50 }] })),
+  supplierInvoices: at(0, i => ({ id: 'si' + i, supplierId: i % 3 ? 's30' : 's60', poNumber: 'PO-' + i, number: 'F' + i, amount: 570, net: 500, vat: 70, issueDate: day(40), netDays: 30, dueDate: day(i % 2 ? 10 : -10), recordedAt: ago(40), user: 'fin2',
+    parts: [{ lineId: `o_n${i}::c_n${i}`, description: 'part n' + i, unit: 'pcs', qty: 10, pricePerUnit: 50, taxPercent: 14, net: 500, vat: 70 }] })) }); };
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) fs.writeFileSync(process.argv[2], JSON.stringify(makeDb(Number(process.argv[3])), null, 1));
