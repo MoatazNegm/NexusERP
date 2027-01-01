@@ -1865,7 +1865,7 @@ class DataService {
     });
     if (!response.ok) {
       const err = await response.json().catch(() => ({}));
-      throw new Error(err.error || "Full restore failed");
+      throw Object.assign(new Error(err.error || "Full restore failed"), err.errorAr ? { errorAr: err.errorAr } : {}); // t264
     }
     return true;
   }

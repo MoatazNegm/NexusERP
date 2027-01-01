@@ -1208,7 +1208,7 @@ export const DataMaintenance: React.FC<DataMaintenanceProps> = ({ config, onConf
       setMessage({ type: 'success', text: 'Restoration complete. The system will now reload.' });
       setTimeout(() => window.location.reload(), 2000);
     } catch (e: any) {
-      setMessage({ type: 'error', text: e.message || 'Restoration failed. Incorrect password or corrupted archive.' });
+      setMessage({ type: 'error', text: (language === 'ar' && e.errorAr) || e.message || 'Restoration failed. Incorrect password or corrupted archive.' });
     } finally {
       setIsProcessing(false);
       setPasscode('');
