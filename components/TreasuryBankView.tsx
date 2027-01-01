@@ -50,7 +50,7 @@ export const MoneyAccountSelect: React.FC<{ value: string; onChange: (v: string)
   const label = direction === 'out' ? (isAr ? 'مدفوع من (خزينة / بنك)' : 'Paid from (cash box / bank)') : direction === 'in' ? (isAr ? 'مستلم في (خزينة / بنك)' : 'Received into (cash box / bank)') : (isAr ? 'حساب النقدية' : 'Money account');
   return (
     <div className="space-y-1.5">
-      <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest ml-1">{label} *</label>
+      <label className="text-[12px] font-bold text-slate-500 ml-1">{label} *</label>
       <select data-testid={testId || 'money-account-select'} value={value} onChange={e => onChange(e.target.value)}
         className={className || 'w-full p-3 border rounded-2xl bg-slate-50 text-sm font-bold outline-none focus:ring-4 focus:ring-blue-50 focus:bg-white'}>
         <option value="">{isAr ? '— اختر الخزينة أو البنك —' : '— choose cash box or bank —'}</option>
@@ -84,10 +84,10 @@ export const MoneyAccountsEditor: React.FC = () => {
   const inp = 'w-full p-2 border rounded-xl bg-white text-sm font-bold';
   return (
     <div className="p-8 bg-gradient-to-r from-emerald-50 to-teal-50 rounded-[2.5rem] border border-emerald-100" data-testid="money-accounts-editor">
-      <h4 className="text-xl font-black text-slate-700 uppercase tracking-tight">{isAr ? 'حسابات النقدية (الخزائن والبنوك)' : 'Money accounts (cash boxes and banks)'}</h4>
+      <h4 className="text-xl font-bold text-slate-700">{isAr ? 'حسابات النقدية (الخزائن والبنوك)' : 'Money accounts (cash boxes and banks)'}</h4>
       <p className="text-xs text-slate-500 font-bold mb-4">{isAr ? 'كل عملية مالية تختار الخزينة أو البنك. مجموع حسابات النقدية يساوي النقدية / البنك دائماً. الحساب الذي عليه حركات يغلق ولا يحذف.' : 'Every money action names its cash box or bank. The money accounts always add up to Cash / Bank. An account with movements is closed, never removed.'}</p>
       <table className="w-full text-sm">
-        <thead><tr className="text-[10px] uppercase text-slate-500">
+        <thead><tr className="text-[12px] text-slate-500">
           <th className="text-start p-1">{isAr ? 'الاسم (إنجليزي)' : 'Name'}</th><th className="text-start p-1">{isAr ? 'الاسم (عربي)' : 'Arabic name'}</th>
           <th className="text-start p-1">{isAr ? 'النوع' : 'Type'}</th><th className="text-start p-1">{isAr ? 'نشط' : 'Active'}</th></tr></thead>
         <tbody>
@@ -207,9 +207,9 @@ export const TreasuryBankView: React.FC<{ refreshKey?: number; companyName?: str
   return (
     <div className="space-y-6" data-testid="treasury-bank-view" dir={isAr ? 'rtl' : 'ltr'}>
       <div className="flex flex-wrap items-end gap-3">
-        <div><label className="block text-[10px] font-black text-slate-500 uppercase">{isAr ? 'من' : 'From'}</label>
+        <div><label className="block text-[12px] font-bold text-slate-500">{isAr ? 'من' : 'From'}</label>
           <input type="date" data-testid="tb-from" value={from} onChange={e => setFrom(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') apply(); }} className="p-2 border rounded-xl text-sm font-bold" /></div>
-        <div><label className="block text-[10px] font-black text-slate-500 uppercase">{isAr ? 'إلى' : 'To'}</label>
+        <div><label className="block text-[12px] font-bold text-slate-500">{isAr ? 'إلى' : 'To'}</label>
           <input type="date" data-testid="tb-to" value={to} onChange={e => setTo(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') apply(); }} className="p-2 border rounded-xl text-sm font-bold" /></div>
         <button data-testid="tb-apply" disabled={Boolean(rangeError) || !pending} onClick={apply} className={`${btn} bg-blue-600 text-white disabled:opacity-40`}>{isAr ? 'تطبيق' : 'Apply'}</button>
         <button data-testid="tb-this-month" onClick={() => { setFrom(month.from); setTo(month.to); setApplied({ from: month.from, to: month.to }); }} className={`${btn} bg-white border`}>{isAr ? 'هذا الشهر' : 'This month'}</button>
@@ -220,7 +220,7 @@ export const TreasuryBankView: React.FC<{ refreshKey?: number; companyName?: str
       {error && <div className="text-sm font-bold text-rose-600" data-testid="tb-error">{error}</div>}
       <div className="overflow-x-auto bg-white rounded-3xl border">
         <table className="w-full text-sm" data-testid="tb-table">
-          <thead><tr className="text-[10px] uppercase text-slate-500 border-b">
+          <thead><tr className="bg-slate-50 text-[12px] font-semibold text-slate-500 border-b">
             <th className="p-3 text-start">{isAr ? 'حساب النقدية' : 'Money account'}</th><th className="p-3 text-start">{isAr ? 'النوع' : 'Type'}</th>
             <th className="p-3 text-end">{isAr ? 'رصيد أول الفترة' : 'Opening balance'}</th><th className="p-3 text-end">{isAr ? 'وارد' : 'In'}</th>
             <th className="p-3 text-end">{isAr ? 'منصرف' : 'Out'}</th><th className="p-3 text-end">{isAr ? 'رصيد آخر الفترة' : 'Closing balance'}</th><th className="p-3 text-end">{isAr ? 'الحركات' : 'Movements'}</th><th></th></tr></thead>
@@ -263,22 +263,22 @@ export const TreasuryBankView: React.FC<{ refreshKey?: number; companyName?: str
           <h4 className="font-black text-slate-700">{isAr ? 'تحويل بين حسابات النقدية' : 'Transfer between money accounts'}</h4>
           <p className="text-xs text-slate-500">{isAr ? 'مثال: إيداع نقدية الخزينة في البنك. لا يغير رصيد النقدية / البنك ولا أي محفظة.' : 'E.g. cash from the treasury deposited in the bank. Cash / Bank and every wallet stay unchanged.'}</p>
           <div className="grid grid-cols-1 md:grid-cols-5 gap-3">
-            <div><label className="text-[10px] font-black text-slate-500 uppercase">{isAr ? 'من' : 'From'} *</label>
+            <div><label className="text-[12px] font-bold text-slate-500">{isAr ? 'من' : 'From'} *</label>
               <select data-testid="tb-tf-from" value={tf.fromAccount} onChange={e => setTf({ ...tf, fromAccount: e.target.value })} className={inp}>
                 <option value="">{isAr ? '— اختر —' : '— choose —'}</option>
                 {(list || []).map(a => <option key={a.id} value={a.id}>{moneyAccountName(a, isAr)}{a.active === false ? (isAr ? ' (مغلق)' : ' (closed)') : ''}</option>)}
                 <option value="UNASSIGNED">{isAr ? 'غير محدد' : 'Unassigned'}</option>
               </select></div>
-            <div><label className="text-[10px] font-black text-slate-500 uppercase">{isAr ? 'إلى' : 'To'} *</label>
+            <div><label className="text-[12px] font-bold text-slate-500">{isAr ? 'إلى' : 'To'} *</label>
               <select data-testid="tb-tf-to" value={tf.toAccount} onChange={e => setTf({ ...tf, toAccount: e.target.value })} className={inp}>
                 <option value="">{isAr ? '— اختر —' : '— choose —'}</option>
                 {(list || []).filter(a => a.active !== false).map(a => <option key={a.id} value={a.id}>{moneyAccountName(a, isAr)}</option>)}
               </select></div>
-            <div><label className="text-[10px] font-black text-slate-500 uppercase">{isAr ? 'المبلغ' : 'Amount'} *</label>
+            <div><label className="text-[12px] font-bold text-slate-500">{isAr ? 'المبلغ' : 'Amount'} *</label>
               <input data-testid="tb-tf-amount" value={tf.amount} onChange={e => setTf({ ...tf, amount: e.target.value })} className={inp} inputMode="numeric" /></div>
-            <div><label className="text-[10px] font-black text-slate-500 uppercase">{isAr ? 'التاريخ' : 'Date'} *</label>
+            <div><label className="text-[12px] font-bold text-slate-500">{isAr ? 'التاريخ' : 'Date'} *</label>
               <input type="date" data-testid="tb-tf-date" value={tf.date} max={localToday()} onChange={e => setTf({ ...tf, date: e.target.value })} className={inp} /></div>
-            <div><label className="text-[10px] font-black text-slate-500 uppercase">{isAr ? 'السبب' : 'Reason'} *</label>
+            <div><label className="text-[12px] font-bold text-slate-500">{isAr ? 'السبب' : 'Reason'} *</label>
               <input data-testid="tb-tf-reason" value={tf.reason} onChange={e => setTf({ ...tf, reason: e.target.value })} className={inp} /></div>
           </div>
           <button data-testid="tb-tf-submit" disabled={busy} onClick={submitTransfer} className={`${btn} bg-blue-600 text-white disabled:opacity-40`}>{isAr ? 'تحويل' : 'Transfer'}</button>
