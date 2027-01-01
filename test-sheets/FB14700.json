@@ -22,7 +22,7 @@
  },
  {
   "step_number": "4",
-  "description": "[FB14703 Finance on a phone, English] Finance > Orders, Stock Orders and Transaction History 360 px wide. Made-up data on one private server, never the live database. Runner: scripts/fb14700/ui.sh.",
+  "description": "[FB14703 Finance on a phone, English] All 16 tabs of Finance Operations 360 px wide. Made-up data on one private server, never the live database. Runner: scripts/fb14700/ui.sh.",
   "success_symptom": "The page does not scroll sideways; the switch Compact / Full rows / Expand All and the search box are whole.",
   "points": "1",
   "record": "status"
