@@ -4,7 +4,7 @@ import { INITIAL_CONFIG, STATUS_CONFIG } from './constants';
 import { OrderManagement, ManagementTab, ORDER_TABS, ORDER_TAB_LABELS, loggedOrdersCount } from './components/OrderManagement';
 import { ProcurementModule, ProcurementTab, PROCUREMENT_TABS, PROCUREMENT_TAB_LABEL_KEYS } from './components/ProcurementModule';
 import { TechnicalReviewModule, TechReviewTab, TECH_REVIEW_TABS, TECH_REVIEW_TAB_LABELS, techReviewTabCounts } from './components/TechnicalReviewModule';
-import { InventoryModule } from './components/InventoryModule';
+import { InventoryModule, InventoryTab, visibleInventoryTabs } from './components/InventoryModule';
 import { SupplierModule, SupplierMainTab, SUPPLIER_TAB_LABELS } from './components/SupplierModule';
 import { ShipmentModule, ShipmentTab, SHIPMENT_TABS, SHIPMENT_TAB_LABELS, shipmentTabCounts } from './components/ShipmentModule';
 import { ModuleGate } from './components/ModuleGate';
@@ -351,6 +351,7 @@ const App: React.FC = () => {
     // Procurement
     procurement: { tabs: PROCUREMENT_TABS, label: t => tabText('procurement', PROCUREMENT_TAB_LABEL_KEYS[t as ProcurementTab]) || t },
     // Inventory & Hub
+    inventory: { tabs: visibleInventoryTabs(config.settings), label: t => t === 'opening' ? (menuLanguage === 'ar' ? 'الرصيد الافتتاحي' : 'Opening Balance') : tabText('inventory', t) || t, badges: badgesOf('inventory') },
     // Shipment
     shipment: { tabs: SHIPMENT_TABS, label: t => SHIPMENT_TAB_LABELS[menuLanguage][t as ShipmentTab], badges: shipmentTabCounts(orders) },
     // Suppliers
@@ -825,7 +826,7 @@ const App: React.FC = () => {
       case 'sourcing': return <SourcingModule config={config} refreshKey={refreshKey} currentUser={currentUser} />;
       case 'procurement': return <ProcurementModule config={config} contracts={contracts} refreshKey={refreshKey} currentUser={currentUser} {...tabProps<ProcurementTab>('procurement')} />;
       case 'factory': return <FactoryModule config={config} refreshKey={refreshKey} currentUser={currentUser} />;
-      case 'inventory': return <InventoryModule config={config} refreshKey={refreshKey} currentUser={currentUser} userRoles={effectiveRoles} />;
+      case 'inventory': return <InventoryModule config={config} refreshKey={refreshKey} currentUser={currentUser} userRoles={effectiveRoles} {...tabProps<InventoryTab>('inventory')} onTabBadges={onTabBadges('inventory')} />;
       case 'shipment': return <ShipmentModule config={config} refreshKey={refreshKey} currentUser={currentUser} {...tabProps<ShipmentTab>('shipment')} />;
       case 'suppliers': return <SupplierModule currentUser={currentUser} userRoles={effectiveRoles} refreshKey={refreshKey} config={config} {...tabProps<SupplierMainTab>('suppliers')} onTabBadges={onTabBadges('suppliers')} />;
       case 'crm': return <CRMModule refreshKey={refreshKey} currentUser={currentUser} />;
