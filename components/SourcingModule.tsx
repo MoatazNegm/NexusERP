@@ -283,10 +283,10 @@ const SourcingModuleInner: React.FC<SourcingModuleProps> = ({ config, refreshKey
           </div>
           <div>
             <div className="flex items-center gap-2">
-              <h1 className="text-xl font-black text-slate-800 uppercase tracking-tight">
+              <h1 className="text-xl font-bold text-slate-800">
                 {isAr ? 'إدارة التسليمات واعتماد الشحن (تسليمات)' : 'Delivery & Sourcing Authorizations (Taslemat)'}
               </h1>
-              <span className="px-2.5 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider bg-sky-100 text-sky-700 border border-sky-200">
+              <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-sky-100 text-sky-700 border border-sky-200">
                 {isAr ? 'تسليمات' : 'Sourcing Hub'}
               </span>
             </div>
@@ -344,11 +344,11 @@ const SourcingModuleInner: React.FC<SourcingModuleProps> = ({ config, refreshKey
         {/* Tile 1: Hub Ready Orders */}
         <div className="bg-white p-5 rounded-3xl border border-slate-200 shadow-sm flex items-center justify-between">
           <div>
-            <p className="text-[10px] font-black uppercase tracking-wider text-slate-400">
+            <p className="text-[12px] font-bold text-slate-400">
               {isAr ? 'طلبات بها بضاعة بالمركز' : 'Orders Ready in Hub'}
             </p>
             <h3 className="text-2xl font-black text-slate-800 mt-1">{kpis.hubReadyOrdersCount}</h3>
-            <p className="text-[10px] font-bold text-slate-400 mt-0.5">
+            <p className="text-[11px] font-bold text-slate-400 mt-0.5">
               <span>{isAr ? 'القيمة الإجمالية:' : 'Total Value:'} </span>
               {kpis.totalHubGrossValue.toLocaleString(undefined, { maximumFractionDigits: 0 })} {isAr ? 'ج.م' : 'L.E.'}
             </p>
@@ -361,11 +361,11 @@ const SourcingModuleInner: React.FC<SourcingModuleProps> = ({ config, refreshKey
         {/* Tile 2: Total Units in Hub */}
         <div className="bg-white p-5 rounded-3xl border border-slate-200 shadow-sm flex items-center justify-between">
           <div>
-            <p className="text-[10px] font-black uppercase tracking-wider text-slate-400">
+            <p className="text-[12px] font-bold text-slate-400">
               {isAr ? 'إجمالي القطع بالمركز' : 'Total Units in Hub'}
             </p>
             <h3 className="text-2xl font-black text-sky-600 mt-1">{kpis.totalHubUnits.toLocaleString()}</h3>
-            <p className="text-[10px] font-bold text-slate-400 mt-0.5">
+            <p className="text-[11px] font-bold text-slate-400 mt-0.5">
               {isAr ? 'بالمخزن بانتظار الاعتماد' : 'In product hub awaiting release'}
             </p>
           </div>
@@ -377,11 +377,11 @@ const SourcingModuleInner: React.FC<SourcingModuleProps> = ({ config, refreshKey
         {/* Tile 3: Total Authorized Units */}
         <div className="bg-white p-5 rounded-3xl border border-slate-200 shadow-sm flex items-center justify-between">
           <div>
-            <p className="text-[10px] font-black uppercase tracking-wider text-slate-400">
+            <p className="text-[12px] font-bold text-slate-400">
               {isAr ? 'إجمالي المعتمد للتسليم' : 'Total Authorized for Release'}
             </p>
             <h3 className="text-2xl font-black text-emerald-600 mt-1">{kpis.totalAuthorizedUnits.toLocaleString()}</h3>
-            <p className="text-[10px] font-bold text-slate-400 mt-0.5">
+            <p className="text-[11px] font-bold text-slate-400 mt-0.5">
               {isAr ? 'مصرح بشحنها للعميل' : 'Cleared for shipment to client'}
             </p>
           </div>
@@ -393,11 +393,11 @@ const SourcingModuleInner: React.FC<SourcingModuleProps> = ({ config, refreshKey
         {/* Tile 4: Pending Clearance Decision */}
         <div className="bg-white p-5 rounded-3xl border border-slate-200 shadow-sm flex items-center justify-between">
           <div>
-            <p className="text-[10px] font-black uppercase tracking-wider text-slate-400">
+            <p className="text-[12px] font-bold text-slate-400">
               {isAr ? 'بانتظار قرار الاعتماد' : 'Awaiting Authorization'}
             </p>
             <h3 className="text-2xl font-black text-amber-600 mt-1">{kpis.totalPendingClearance.toLocaleString()}</h3>
-            <p className="text-[10px] font-bold text-slate-400 mt-0.5">
+            <p className="text-[11px] font-bold text-slate-400 mt-0.5">
               {isAr ? 'جاهزة وتتطلب قرار التسليم' : 'In hub awaiting clearance decision'}
             </p>
           </div>
@@ -444,7 +444,7 @@ const SourcingModuleInner: React.FC<SourcingModuleProps> = ({ config, refreshKey
 
         {/* Status Pill Filters */}
         <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100">
-          <span className="text-[10px] font-black uppercase tracking-wider text-slate-400 mr-2">
+          <span className="text-[12px] font-bold text-slate-400 mr-2">
             {isAr ? 'تصفية الحالة:' : 'Filter Status:'}
           </span>
           {[
@@ -457,7 +457,7 @@ const SourcingModuleInner: React.FC<SourcingModuleProps> = ({ config, refreshKey
             <button
               key={f.id}
               onClick={() => setStatusFilter(f.id as any)}
-              className={`px-3 py-1.5 rounded-xl text-[10px] font-black uppercase tracking-wider transition-all ${
+              className={`px-3 py-1.5 rounded-xl text-[12px] font-bold transition-all ${
                 statusFilter === f.id 
                   ? 'bg-sky-600 text-white shadow-md shadow-sky-200' 
                   : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
@@ -466,7 +466,7 @@ const SourcingModuleInner: React.FC<SourcingModuleProps> = ({ config, refreshKey
               {f.label}
             </button>
           ))}
-          <span className="text-[10px] font-bold text-slate-400 ml-auto">
+          <span className="text-[11px] font-bold text-slate-400 ml-auto">
             {isAr ? `إجمالي النتائج: ${filteredOrders.length}` : `Showing ${filteredOrders.length} orders`}
           </span>
         </div>
@@ -479,7 +479,7 @@ const SourcingModuleInner: React.FC<SourcingModuleProps> = ({ config, refreshKey
             <div className="w-16 h-16 bg-slate-100 rounded-full flex items-center justify-center text-slate-400 mx-auto text-2xl">
               <i className="fa-solid fa-boxes-stacked"></i>
             </div>
-            <h4 className="text-sm font-black uppercase tracking-wider text-slate-700">
+            <h4 className="text-sm font-bold text-slate-700">
               {isAr ? 'لا توجد طلبات بانتظار اعتماد التسليم حالياً' : 'No orders pending delivery authorization'}
             </h4>
             <p className="text-xs font-medium text-slate-400 max-w-md mx-auto">
@@ -533,12 +533,12 @@ const SourcingModuleInner: React.FC<SourcingModuleProps> = ({ config, refreshKey
                     </span>
 
                     {order.projectName && (
-                      <span className="px-2 py-0.5 rounded-lg bg-violet-50 text-violet-700 border border-violet-200 text-[10px] font-bold">
+                      <span className="px-2 py-0.5 rounded-lg bg-violet-50 text-violet-700 border border-violet-200 text-[11px] font-bold">
                         <i className="fa-solid fa-diagram-project mr-1"></i> {order.projectName}
                       </span>
                     )}
 
-                    <span className={`px-2 py-0.5 rounded-lg text-[9px] font-black uppercase border ${poConfig.badgeClass}`}>
+                    <span className={`px-2 py-0.5 rounded-lg text-[11px] font-bold border ${poConfig.badgeClass}`}>
                       <i className={`fa-solid ${poConfig.icon} mr-1`}></i> {poConfig.shortLabel}
                     </span>
 
@@ -578,7 +578,7 @@ const SourcingModuleInner: React.FC<SourcingModuleProps> = ({ config, refreshKey
                       }
 
                       return (
-                        <span className={`px-2 py-0.5 rounded-lg text-[9px] font-black uppercase border flex items-center gap-1 ${cBadge.cls}`}>
+                        <span className={`px-2 py-0.5 rounded-lg text-[11px] font-bold border flex items-center gap-1 ${cBadge.cls}`}>
                           <i className={`fa-solid ${cBadge.icon}`}></i> {cBadge.text}
                         </span>
                       );
@@ -587,22 +587,22 @@ const SourcingModuleInner: React.FC<SourcingModuleProps> = ({ config, refreshKey
 
                   {/* Financial Snapshot Badges for this Order */}
                   <div className="flex items-center gap-2 flex-wrap">
-                    <div className="px-3 py-1 bg-slate-50 rounded-xl border border-slate-200 text-[10px] font-bold text-slate-600">
+                    <div className="px-3 py-1 bg-slate-50 rounded-xl border border-slate-200 text-[11px] font-bold text-slate-600">
                       <span>{isAr ? 'قيمة الأمر:' : 'Order Total:'} </span>
                       <strong className="text-slate-900">{orderFin.grossRevenue.toLocaleString(undefined, { maximumFractionDigits: 0 })} {orderFin.currency}</strong>
                     </div>
 
-                    <div className="px-3 py-1 bg-emerald-50 rounded-xl border border-emerald-200 text-[10px] font-bold text-emerald-800">
+                    <div className="px-3 py-1 bg-emerald-50 rounded-xl border border-emerald-200 text-[11px] font-bold text-emerald-800">
                       <span>{isAr ? 'المدفوع:' : 'Paid:'} </span>
                       <strong className="text-emerald-900">{orderFin.paid.toLocaleString(undefined, { maximumFractionDigits: 0 })} {orderFin.currency}</strong>
                     </div>
 
-                    <div className="px-3 py-1 bg-amber-50 rounded-xl border border-amber-200 text-[10px] font-bold text-amber-800">
+                    <div className="px-3 py-1 bg-amber-50 rounded-xl border border-amber-200 text-[11px] font-bold text-amber-800">
                       <span>{isAr ? 'المتبقي:' : 'Left:'} </span>
                       <strong className="text-amber-900">{orderFin.balance.toLocaleString(undefined, { maximumFractionDigits: 0 })} {orderFin.currency}</strong>
                     </div>
 
-                    <div className={`px-2.5 py-1 rounded-xl text-[10px] font-black uppercase ${
+                    <div className={`px-2.5 py-1 rounded-xl text-[12px] font-bold ${
                       orderFin.coveragePct >= 100 ? 'bg-emerald-100 text-emerald-800' :
                       orderFin.coveragePct >= 50 ? 'bg-sky-100 text-sky-800' : 'bg-rose-100 text-rose-800'
                     }`}>
@@ -623,28 +623,28 @@ const SourcingModuleInner: React.FC<SourcingModuleProps> = ({ config, refreshKey
                       {/* Customer Status for this Order */}
                       <div className="p-4 bg-white rounded-2xl border border-slate-200 shadow-xs space-y-2.5">
                         <div className="flex items-center justify-between border-b border-slate-100 pb-2">
-                          <span className="text-[10px] font-black uppercase tracking-wider text-sky-700 flex items-center gap-1.5">
+                          <span className="text-[12px] font-bold text-sky-700 flex items-center gap-1.5">
                             <i className="fa-solid fa-receipt"></i> {isAr ? 'الموقف المالي لأمر الشراء هذا' : 'Financial Status for this Order'}
                           </span>
-                          <span className="text-[9px] font-mono font-bold text-slate-400">
+                          <span className="text-[11px] font-mono font-bold text-slate-400">
                             PO #{order.customerReferenceNumber || order.internalOrderNumber}
                           </span>
                         </div>
                         <div className="grid grid-cols-3 gap-2 text-center">
                           <div className="p-2 bg-slate-50 rounded-xl">
-                            <span className="text-[9px] font-bold text-slate-400 uppercase block">{isAr ? 'إجمالي الأمر' : 'Order Total'}</span>
+                            <span className="text-[11px] font-bold text-slate-400 block">{isAr ? 'إجمالي الأمر' : 'Order Total'}</span>
                             <span className="text-xs font-black text-slate-800">{orderFin.grossRevenue.toLocaleString(undefined, { maximumFractionDigits: 0 })} {orderFin.currency}</span>
                           </div>
                           <div className="p-2 bg-emerald-50 rounded-xl">
-                            <span className="text-[9px] font-bold text-emerald-600 uppercase block">{isAr ? 'المدفوع للأمر' : 'Paid on Order'}</span>
+                            <span className="text-[11px] font-bold text-emerald-600 block">{isAr ? 'المدفوع للأمر' : 'Paid on Order'}</span>
                             <span className="text-xs font-black text-emerald-700">{orderFin.paid.toLocaleString(undefined, { maximumFractionDigits: 0 })} {orderFin.currency}</span>
                           </div>
                           <div className="p-2 bg-rose-50 rounded-xl">
-                            <span className="text-[9px] font-bold text-rose-600 uppercase block">{isAr ? 'المتبقي من الأمر' : 'Balance Due'}</span>
+                            <span className="text-[11px] font-bold text-rose-600 block">{isAr ? 'المتبقي من الأمر' : 'Balance Due'}</span>
                             <span className="text-xs font-black text-rose-700">{orderFin.balance.toLocaleString(undefined, { maximumFractionDigits: 0 })} {orderFin.currency}</span>
                           </div>
                         </div>
-                        <p className="text-[10px] font-bold text-slate-500">
+                        <p className="text-[11px] font-bold text-slate-500">
                           {isAr ? 'نسبة تغطية الدفعة المقدمة:' : 'Downpayment Coverage:'} <strong className="text-sky-700">{orderFin.coveragePct}%</strong> {isAr ? `(متبقي غير مدفوع: ${orderFin.balance.toLocaleString(undefined, { maximumFractionDigits: 0 })} ${orderFin.currency})` : `(Unpaid balance: ${orderFin.balance.toLocaleString(undefined, { maximumFractionDigits: 0 })} ${orderFin.currency})`}
                         </p>
                       </div>
@@ -652,32 +652,32 @@ const SourcingModuleInner: React.FC<SourcingModuleProps> = ({ config, refreshKey
                       {/* Overall Customer Status */}
                       <div className="p-4 bg-white rounded-2xl border border-slate-200 shadow-xs space-y-2.5">
                         <div className="flex items-center justify-between border-b border-slate-100 pb-2">
-                          <span className="text-[10px] font-black uppercase tracking-wider text-indigo-700 flex items-center gap-1.5">
+                          <span className="text-[12px] font-bold text-indigo-700 flex items-center gap-1.5">
                             <i className="fa-solid fa-building-user"></i> {isAr ? 'الموقف المالي العام للعميل' : 'Overall Customer Financial Status'}
                           </span>
-                          <span className="text-[9px] font-bold text-slate-500">
+                          <span className="text-[11px] font-bold text-slate-500">
                             {order.customerName} ({custOverall.ordersCount} {isAr ? 'طلبات' : 'POs'})
                           </span>
                         </div>
                         <div className="grid grid-cols-4 gap-2 text-center">
                           <div className="p-2 bg-slate-50 rounded-xl">
-                            <span className="text-[8px] font-bold text-slate-400 uppercase block">{isAr ? 'إجمالي الفواتير' : 'Invoiced'}</span>
+                            <span className="text-[11px] font-bold text-slate-400 block">{isAr ? 'إجمالي الفواتير' : 'Invoiced'}</span>
                             <span className="text-xs font-black text-slate-800">{custOverall.totalGrossRevenue.toLocaleString(undefined, { maximumFractionDigits: 0 })}</span>
                           </div>
                           <div className="p-2 bg-emerald-50 rounded-xl">
-                            <span className="text-[8px] font-bold text-emerald-600 uppercase block">{isAr ? 'إجمالي المحصل' : 'Collected'}</span>
+                            <span className="text-[11px] font-bold text-emerald-600 block">{isAr ? 'إجمالي المحصل' : 'Collected'}</span>
                             <span className="text-xs font-black text-emerald-700">{custOverall.totalPaid.toLocaleString(undefined, { maximumFractionDigits: 0 })}</span>
                           </div>
                           <div className="p-2 bg-amber-50 rounded-xl">
-                            <span className="text-[8px] font-bold text-amber-600 uppercase block">{isAr ? 'إجمالي المديونية' : 'Total AR'}</span>
+                            <span className="text-[11px] font-bold text-amber-600 block">{isAr ? 'إجمالي المديونية' : 'Total AR'}</span>
                             <span className="text-xs font-black text-amber-700">{custOverall.totalBalance.toLocaleString(undefined, { maximumFractionDigits: 0 })}</span>
                           </div>
                           <div className="p-2 bg-violet-50 rounded-xl">
-                            <span className="text-[8px] font-bold text-violet-600 uppercase block">{isAr ? 'رصيد المحفظة' : 'Wallet Deposit'}</span>
+                            <span className="text-[11px] font-bold text-violet-600 block">{isAr ? 'رصيد المحفظة' : 'Wallet Deposit'}</span>
                             <span className="text-xs font-black text-violet-700">{custOverall.walletBalance.toLocaleString(undefined, { maximumFractionDigits: 0 })}</span>
                           </div>
                         </div>
-                        <p className="text-[10px] font-bold text-slate-500">
+                        <p className="text-[11px] font-bold text-slate-500">
                           {isAr ? 'الرصيد المتاح بالمحفظة/الدفعات المقدمة:' : 'Customer available wallet credit:'} <strong className="text-violet-700">{custOverall.walletBalance.toLocaleString(undefined, { maximumFractionDigits: 0 })} {isAr ? 'ج.م' : 'L.E.'}</strong>
                         </p>
                       </div>
@@ -685,7 +685,7 @@ const SourcingModuleInner: React.FC<SourcingModuleProps> = ({ config, refreshKey
 
                     {/* Line Items for Dispatch Authorization Table */}
                     <div className="bg-white rounded-2xl shadow-xs border border-slate-200 overflow-hidden divide-y divide-slate-100">
-                      <div className="px-4 py-2.5 bg-slate-100 text-[9px] font-black text-slate-500 uppercase tracking-wider grid grid-cols-12 gap-3 items-center">
+                      <div className="px-4 py-2.5 bg-slate-100 text-[11px] font-bold text-slate-500 grid grid-cols-12 gap-3 items-center">
                         <div className="col-span-4">{isAr ? 'بند أمر الشراء والمواصفات' : 'PO Line Item & Details'}</div>
                         <div className="col-span-1 text-center">{isAr ? 'جاهز بالمركز' : 'Ready in Hub'}</div>
                         <div className="col-span-2 text-center">{isAr ? 'معتمد للتسليم' : 'Authorized for Release'}</div>
@@ -715,7 +715,7 @@ const SourcingModuleInner: React.FC<SourcingModuleProps> = ({ config, refreshKey
                             {/* Item definition */}
                             <div className="col-span-4">
                               <div className="font-bold text-xs text-slate-800 line-clamp-1">{plainText(item.description)}</div>
-                              <div className="text-[10px] text-slate-400 font-bold mt-0.5">
+                              <div className="text-[11px] text-slate-400 font-bold mt-0.5">
                                 {isAr ? 'المستهدف:' : 'Target:'} {getItemEffectiveQty(item)} {plainText(item.unit) || 'pcs'} @ {item.pricePerUnit?.toLocaleString() || 'N/A'} {orderFin.currency}
                               </div>
                             </div>
@@ -726,7 +726,7 @@ const SourcingModuleInner: React.FC<SourcingModuleProps> = ({ config, refreshKey
                             </div>
 
                             {/* Already Authorized */}
-                            <div className="col-span-2 text-center text-[10px] font-bold">
+                            <div className="col-span-2 text-center text-[11px] font-bold">
                               {approved > 0 ? (
                                 <span className={`px-2 py-0.5 rounded-full ${approved >= inHub ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}`}>
                                   {approved} {isAr ? 'معتمد' : 'Auth'}
@@ -767,7 +767,7 @@ const SourcingModuleInner: React.FC<SourcingModuleProps> = ({ config, refreshKey
                                       }`}
                                     />
                                     {isBypassingSuggested && (
-                                      <span className="text-[8px] font-black text-amber-600 uppercase tracking-tighter">
+                                      <span className="text-[11px] font-bold text-amber-600">
                                         {isAr ? 'تجاوز المقترح:' : 'Bypassing Limit:'} +{(enteredQty - finalSuggestedMax).toFixed(0)} {plainText(item.unit)}
                                       </span>
                                     )}
@@ -778,7 +778,7 @@ const SourcingModuleInner: React.FC<SourcingModuleProps> = ({ config, refreshKey
                                     <button
                                       disabled={isProcessing || finalSuggestedMax <= 0}
                                       onClick={() => setDispatchReceiptInputs(p => ({ ...p, [item.id]: String(finalSuggestedMax) }))}
-                                      className="px-2.5 py-1.5 bg-slate-100 hover:bg-emerald-50 text-slate-700 hover:text-emerald-800 border border-slate-200 hover:border-emerald-300 rounded-xl text-[9px] font-black uppercase transition-all disabled:opacity-40"
+                                      className="px-2.5 py-1.5 bg-slate-100 hover:bg-emerald-50 text-slate-700 hover:text-emerald-800 border border-slate-200 hover:border-emerald-300 rounded-xl text-[11px] font-bold transition-all disabled:opacity-40"
                                       title={isAr ? `تعيين لأقصى كمية مغطاة بالدفعة المسددة (${finalSuggestedMax})` : `Set to max affordable with paid downpayment (${finalSuggestedMax})`}
                                     >
                                       {isAr ? 'الحد الأقصى المدفوع' : 'Max Paid'}
@@ -787,7 +787,7 @@ const SourcingModuleInner: React.FC<SourcingModuleProps> = ({ config, refreshKey
                                     <button
                                       disabled={isProcessing || maxAuth <= 0}
                                       onClick={() => setDispatchReceiptInputs(p => ({ ...p, [item.id]: String(maxAuth) }))}
-                                      className="px-2.5 py-1.5 bg-slate-100 hover:bg-amber-50 text-slate-700 hover:text-amber-800 border border-slate-200 hover:border-amber-300 rounded-xl text-[9px] font-black uppercase transition-all disabled:opacity-40"
+                                      className="px-2.5 py-1.5 bg-slate-100 hover:bg-amber-50 text-slate-700 hover:text-amber-800 border border-slate-200 hover:border-amber-300 rounded-xl text-[11px] font-bold transition-all disabled:opacity-40"
                                       title={isAr ? `اعتماد كامل الجاهز بالمركز (${maxAuth}) وتجاوز مقترح الدفعة` : `Authorize all ready in hub (${maxAuth}) bypassing suggested limit`}
                                     >
                                       {isAr ? 'كامل الجاهز بالمركز' : 'All in Hub'}
@@ -796,7 +796,7 @@ const SourcingModuleInner: React.FC<SourcingModuleProps> = ({ config, refreshKey
                                     <button
                                       disabled={isProcessing || enteredQty <= 0}
                                       onClick={() => handleAuthorizeDispatch(order, item, isBypassingSuggested)}
-                                      className={`px-3 py-1.5 rounded-xl text-[9px] font-black uppercase text-white shadow-md flex items-center gap-1 disabled:opacity-40 transition-all ${
+                                      className={`px-3 py-1.5 rounded-xl text-[11px] font-bold text-white shadow-md flex items-center gap-1 disabled:opacity-40 transition-all ${
                                         isBypassingSuggested ? 'bg-amber-600 hover:bg-amber-700 shadow-amber-200' : 'bg-sky-600 hover:bg-sky-700 shadow-sky-200'
                                       }`}
                                     >
@@ -806,11 +806,11 @@ const SourcingModuleInner: React.FC<SourcingModuleProps> = ({ config, refreshKey
                                   </div>
                                 </>
                               ) : inHub <= 0 && approved <= 0 ? (
-                                <div className="text-[10px] font-black text-slate-500 uppercase bg-slate-100 px-3 py-1.5 rounded-xl border border-slate-200 flex items-center gap-1">
+                                <div className="text-[12px] font-bold text-slate-500 bg-slate-100 px-3 py-1.5 rounded-xl border border-slate-200 flex items-center gap-1">
                                   <i className="fa-solid fa-hourglass-start text-slate-400"></i> {isAr ? 'لا يوجد اعتماد بعد' : 'No clearance yet'}
                                 </div>
                               ) : (
-                                <div className="text-[10px] font-black text-emerald-700 uppercase bg-emerald-50 px-3 py-1.5 rounded-xl border border-emerald-200 flex items-center gap-1">
+                                <div className="text-[12px] font-bold text-emerald-700 bg-emerald-50 px-3 py-1.5 rounded-xl border border-emerald-200 flex items-center gap-1">
                                   <i className="fa-solid fa-circle-check mr-1"></i> {isAr ? 'مكتمل الاعتماد والتسليم' : 'Fully Cleared'}
                                 </div>
                               )}
