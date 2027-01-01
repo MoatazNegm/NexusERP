@@ -11,7 +11,7 @@ import { ModuleGate } from './components/ModuleGate';
 import { DashboardCard } from './components/DashboardCard';
 import { DashboardFinanceCards, AccountStatusView } from './components/FinanceBalances';
 import { OrderDetailsModal } from './components/OrderDetailsModal';
-import { FinanceModule } from './components/FinanceModule';
+import { FinanceModule, FinanceTab, visibleFinanceTabs } from './components/FinanceModule';
 import FinanceDashboard, { FinanceDashboardFilter } from './components/FinanceDashboard';
 import { LanguageProvider, LANGUAGE_CHANGE_EVENT, Language } from './contexts/LanguageContext';
 import { translations } from './locales/translations';
@@ -348,6 +348,7 @@ const App: React.FC = () => {
     // Technical Review
     technicalReview: { tabs: TECH_REVIEW_TABS, label: t => TECH_REVIEW_TAB_LABELS[menuLanguage][t as TechReviewTab], badges: techReviewTabCounts(orders), badgeCalm: { review: true } },
     // Finance Operations
+    finance: { tabs: visibleFinanceTabs(((currentUser as any)?.roles || []) as string[], config.settings), label: t => tabText('finance', t) || t.replace(/_/g, ' ') },
     // Procurement
     procurement: { tabs: PROCUREMENT_TABS, label: t => tabText('procurement', PROCUREMENT_TAB_LABEL_KEYS[t as ProcurementTab]) || t },
     // Inventory & Hub
@@ -821,8 +822,8 @@ const App: React.FC = () => {
         );
       case 'orders': return <OrderManagement config={config} refreshKey={refreshKey} currentUser={currentUser} {...tabProps<ManagementTab>('orders')} />;
       case 'technicalReview': return <TechnicalReviewModule config={config} contracts={contracts} refreshKey={refreshKey} currentUser={currentUser} {...tabProps<TechReviewTab>('technicalReview')} />;
-      case 'financeDashboard': return <FinanceDashboard refreshKey={refreshKey} onSliceClick={(f) => { setFinanceDashboardFilter(f); setActiveView('finance'); }} />;
-      case 'finance': return <FinanceModule config={config} refreshKey={refreshKey} currentUser={currentUser} dashboardFilter={financeDashboardFilter} onClearDashboardFilter={() => setFinanceDashboardFilter(null)} />;
+      case 'financeDashboard': return <FinanceDashboard refreshKey={refreshKey} onSliceClick={(f) => { setFinanceDashboardFilter(f); openTab('finance', f.poKeys ? 'supplier_reporting' : 'orders'); }} />;
+      case 'finance': return <FinanceModule config={config} refreshKey={refreshKey} currentUser={currentUser} dashboardFilter={financeDashboardFilter} onClearDashboardFilter={() => setFinanceDashboardFilter(null)} {...tabProps<FinanceTab>('finance')} />;
       case 'sourcing': return <SourcingModule config={config} refreshKey={refreshKey} currentUser={currentUser} />;
       case 'procurement': return <ProcurementModule config={config} contracts={contracts} refreshKey={refreshKey} currentUser={currentUser} {...tabProps<ProcurementTab>('procurement')} />;
       case 'factory': return <FactoryModule config={config} refreshKey={refreshKey} currentUser={currentUser} />;

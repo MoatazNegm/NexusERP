@@ -139,9 +139,13 @@ interface FinanceModuleProps {
   // a Finance Dashboard slice: Orders shows only its orders (Active / Fulfilled does not count), or Supplier Reporting > Supplier PO Orders only its POs (poKeys)
   dashboardFilter?: FinanceDashboardFilter | null;
   onClearDashboardFilter?: () => void;
+  // Side bar dropdown (App.tsx): open this tab; n changes on every click, so the same tab can be picked again.
+  requestedTab?: { tab: FinanceTab; n: number };
+  // Tells App.tsx which tab is open, so the side bar dropdown can highlight it.
+  onTabChange?: (tab: FinanceTab) => void;
 }
 
-type FinanceTab = 'orders' | 'stock_orders' | 'history' | 'blacklist_hold' | 'tax_clearances' | 'supplier_reporting' | 'ledger' | 'contracts' | 'customer_wallets' | 'project_wallets' | 'blanket_history' | 'initial_balances' | 'financial_position' | 'account_status' | 'treasury_bank' | 'cnp'; // R47 WP3: cnp = CnP positions (finance / management / admin)
+export type FinanceTab = 'orders' | 'stock_orders' | 'history' | 'blacklist_hold' | 'tax_clearances' | 'supplier_reporting' | 'ledger' | 'contracts' | 'customer_wallets' | 'project_wallets' | 'blanket_history' | 'initial_balances' | 'financial_position' | 'account_status' | 'treasury_bank' | 'cnp'; // R47 WP3: cnp = CnP positions (finance / management / admin)
 
 const getStatusLimit = (order: CustomerOrder, settings: any) => {
   if (order.status === OrderStatus.DELIVERED) {
@@ -257,19 +261,21 @@ const OrdersKPICard: React.FC<OrdersKPICardProps> = ({
   return (
     <div 
       onClick={onClick}
-      className={`p-3 sm:p-3.5 rounded-2xl transition-all relative overflow-visible select-none ${
+      // Simpler cards: plain white; the selected card (the active filter) keeps its colour border. The small line and tag
+      // under the number (subtext / badge) are always shown, in full.
+      className={`group/card p-3 sm:p-3.5 rounded-2xl transition-all relative overflow-visible select-none bg-white ${
         onClick ? 'cursor-pointer' : ''
       } ${
         isSelected
-          ? `${bgBorderColor} border-2 ${activeBorderColor} shadow-md ring-4 ${activeRingColor} -translate-y-0.5 z-20`
-          : `${bgBorderColor} border shadow-xs hover:shadow-sm hover:-translate-y-0.5 opacity-85 hover:opacity-100 hover:border-slate-400 z-10`
+          ? `border-2 ${activeBorderColor} shadow-sm ring-2 ${activeRingColor} z-20`
+          : `border border-slate-200 hover:border-slate-300 hover:shadow-sm z-10`
       }`}
     >
       <div className="flex items-start justify-between gap-1.5 mb-1.5 min-h-[28px]">
         <div className="flex items-start gap-1.5 min-w-0 flex-1">
           <i className={`${icon} ${iconColor} text-[10px] mt-0.5 shrink-0`}></i>
           <span 
-            className="text-[8.5px] sm:text-[9px] font-bold text-slate-700 leading-tight tracking-tight break-words line-clamp-2"
+            className="text-[11px] font-semibold text-slate-600 leading-tight break-words line-clamp-2"
             title={title}
           >
             {title}
@@ -292,6 +298,11 @@ const OrdersKPICard: React.FC<OrdersKPICardProps> = ({
                 <i className="fa-solid fa-circle-info text-blue-400"></i>
                 <span>{balloonTitle}</span>
               </div>
+              {(subtext || badge) && (
+                <div className="text-white text-[11px] font-semibold mb-1.5">
+                  {[subtext, badge].filter(Boolean).join(' · ')}
+                </div>
+              )}
               <div className="text-slate-200 text-[10.5px] leading-snug">
                 {description}
               </div>
@@ -309,15 +320,12 @@ const OrdersKPICard: React.FC<OrdersKPICardProps> = ({
       <div className={`text-base sm:text-lg font-black font-mono tracking-tight ${textColor} truncate`} title={value}>
         {value}
       </div>
-
-      <div className="text-[8px] font-bold text-slate-400 mt-1 uppercase truncate flex items-center justify-between gap-1">
-        <span className="truncate" title={subtext}>{subtext}</span>
-        {badge && (
-          <span className={`px-1.5 py-0.5 rounded text-[8px] font-black shrink-0 ${badgeClass}`}>
-            {badge}
-          </span>
-        )}
-      </div>
+      {(subtext || badge) && (
+        <div className="text-[10px] font-semibold text-slate-500 mt-1 flex flex-wrap items-center justify-between gap-1">
+          <span className="min-w-0 break-words">{subtext}</span>
+          {badge && <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold shrink-0 ${badgeClass}`}>{badge}</span>}
+        </div>
+      )}
     </div>
   );
 };
@@ -714,6 +722,8 @@ interface GeneralLedgerViewProps {
 const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, customers = [], suppliers = [], supplierPayments, onRefresh, currentUser, searchQuery, ledgerAccounts = [], config }) => {
   const { t, language } = useLanguage();
   const glSort = useTableSort();
+  // The company balance sheet box is open at first (nothing hidden); "Hide balance sheet" folds it to one line with the balance check.
+  const [showBalanceSheet, setShowBalanceSheet] = useState(true);
   const [showAddModal, setShowAddModal] = useState(false);
   const [loading, setLoading] = useState(false);
   const [type, setType] = useState<'COST' | 'ADDITION'>('COST');
@@ -1556,7 +1566,40 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
 
   return (
     <div className="space-y-8 animate-in fade-in duration-500">
-      {/* Enterprise Financial Position & Double-Entry Accounting Verification */}
+      {/* Enterprise Financial Position & Double-Entry Accounting Verification: the user can fold it to one line */}
+      {!showBalanceSheet ? (
+        <div data-testid="ledger-balance-folded" className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 bg-white border border-slate-200 rounded-2xl shadow-sm">
+          <div className="flex flex-wrap items-center gap-3 min-w-0">
+            <span className="w-9 h-9 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center shrink-0">
+              <i className="fa-solid fa-scale-balanced"></i>
+            </span>
+            <span className="text-[14px] font-semibold text-slate-800">{language === 'ar' ? 'الميزانية العمومية للشركة' : 'Company balance sheet'}</span>
+            {companyFinancials.isBalanced ? (
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-700 text-[12px] font-semibold">
+                <i className="fa-solid fa-check"></i>
+                {language === 'ar'
+                  ? `المعادلة متوازنة (${companyFinancials.totalAssets.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ج.م)`
+                  : `Equation Balanced (${companyFinancials.totalAssets.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} L.E.)`}
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-50 border border-amber-200 text-amber-700 text-[12px] font-semibold">
+                <i className="fa-solid fa-triangle-exclamation"></i>
+                {language === 'ar'
+                  ? `فارق: ${companyFinancials.variance.toFixed(2)} ج.م`
+                  : `Variance: ${companyFinancials.variance.toFixed(2)} L.E.`}
+              </span>
+            )}
+          </div>
+          <button
+            type="button"
+            data-testid="ledger-balance-toggle"
+            onClick={() => setShowBalanceSheet(true)}
+            className="px-3 py-2 rounded-xl text-[12px] font-semibold text-blue-600 hover:bg-blue-50 inline-flex items-center gap-1.5 transition-colors"
+          >
+            {language === 'ar' ? 'عرض الميزانية' : 'Show balance sheet'} <i className="fa-solid fa-chevron-down text-[10px]"></i>
+          </button>
+        </div>
+      ) : (
       <div className="bg-gradient-to-r from-slate-950 via-slate-900 to-indigo-950 text-white rounded-[2rem] sm:rounded-[2.5rem] p-3 sm:p-8 border border-slate-800 shadow-2xl space-y-6 min-w-0">
         {/* Verification Banner */}
         <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4 border-b border-white/10 pb-6">
@@ -1598,6 +1641,14 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
                 </span>
               </div>
             )}
+            <button
+              type="button"
+              data-testid="ledger-balance-toggle"
+              onClick={() => setShowBalanceSheet(false)}
+              className="px-3 py-2 rounded-xl text-[12px] font-semibold text-slate-300 hover:text-white hover:bg-white/10 inline-flex items-center gap-1.5 transition-colors"
+            >
+              {language === 'ar' ? 'إخفاء الميزانية' : 'Hide balance sheet'} <i className="fa-solid fa-chevron-up text-[10px]"></i>
+            </button>
           </div>
         </div>
 
@@ -1871,29 +1922,30 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
           </div>
         </div>
       </div>
+      )}
 
-      {/* Summary Cards */}
+      {/* Summary Cards: white, as on Finance > Orders */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-        <div className="bg-emerald-50 border border-emerald-100 p-6 rounded-[2rem] shadow-sm">
-          <div className="text-[10px] font-black uppercase tracking-widest text-emerald-600 mb-2 flex items-center gap-2">
-            <i className="fa-solid fa-plus-circle"></i> {t('finance.ledger.totalAdditions')}
+        <div className="bg-white border border-slate-200 p-6 rounded-2xl shadow-sm">
+          <div className="text-[12px] font-semibold text-slate-600 mb-2 flex items-center gap-2">
+            <i className="fa-solid fa-plus-circle text-emerald-600"></i> {t('finance.ledger.totalAdditions')}
           </div>
           <div className="text-3xl font-black text-emerald-800 tracking-tight">
             {/* REL-OBS item 3: every Ledger card shows the unit of the screen language, like the Net balance card */}
             {totals.additions.toLocaleString()} <span className="text-sm">{language === 'ar' ? 'ج.م' : 'L.E.'}</span>
           </div>
         </div>
-        <div className="bg-rose-50 border border-rose-100 p-6 rounded-[2rem] shadow-sm">
-          <div className="text-[10px] font-black uppercase tracking-widest text-rose-600 mb-2 flex items-center gap-2">
-            <i className="fa-solid fa-minus-circle"></i> {t('finance.ledger.totalCosts')}
+        <div className="bg-white border border-slate-200 p-6 rounded-2xl shadow-sm">
+          <div className="text-[12px] font-semibold text-slate-600 mb-2 flex items-center gap-2">
+            <i className="fa-solid fa-minus-circle text-rose-600"></i> {t('finance.ledger.totalCosts')}
           </div>
           <div className="text-3xl font-black text-rose-800 tracking-tight">
             {totals.costs.toLocaleString()} <span className="text-sm">{language === 'ar' ? 'ج.م' : 'L.E.'}</span>
           </div>
         </div>
-        <div className="bg-blue-50 border border-blue-100 p-6 rounded-[2rem] shadow-sm">
-          <div className="text-[10px] font-black uppercase tracking-widest text-blue-600 mb-2 flex items-center gap-2">
-            <i className="fa-solid fa-scale-balanced"></i> {t('finance.ledger.netBalance')}
+        <div className="bg-white border border-slate-200 p-6 rounded-2xl shadow-sm">
+          <div className="text-[12px] font-semibold text-slate-600 mb-2 flex items-center gap-2">
+            <i className="fa-solid fa-scale-balanced text-blue-600"></i> {t('finance.ledger.netBalance')}
           </div>
           <div className="text-3xl font-black text-blue-800 tracking-tight">
             {(totals.additions - totals.costs).toLocaleString()} <span className="text-sm">{language === 'ar' ? 'ج.م' : 'L.E.'}</span>
@@ -1947,7 +1999,7 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
 
       <div className="bg-white rounded-[2.5rem] border border-slate-200 shadow-sm overflow-hidden"><div data-testid="ledger-gl-scroll" className="overflow-x-auto">
         <table data-testid="ledger-gl-table" className="w-full min-w-[900px] text-start" dir={language === 'ar' ? 'rtl' : 'ltr'}>
-          <thead className="bg-slate-50 text-[10px] font-black uppercase text-slate-400 tracking-widest border-b border-slate-100">
+          <thead className="bg-slate-50 text-[12px] font-semibold text-slate-500 border-b border-slate-100">
             <tr>
               <SortTh sorter={glSort} table="gl" col="date" className="px-8 py-5">{t('finance.ledger.date')}</SortTh>
               <SortTh sorter={glSort} table="gl" col="description" className="px-8 py-5">{t('finance.ledger.description')}</SortTh>
@@ -2179,10 +2231,19 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
   );
 };
 
-const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, currentUser, dashboardFilter, onClearDashboardFilter }) => {
+// The Finance tabs, in display order, listed in the side bar dropdown under Finance Operations (App.tsx).
+export const FINANCE_TABS = ['orders', 'stock_orders', 'history', 'blacklist_hold', 'tax_clearances', 'supplier_reporting', 'ledger', 'contracts', 'blanket_history', 'customer_wallets', 'project_wallets', 'initial_balances', 'financial_position', 'account_status', 'treasury_bank', 'cnp'] as const;
+// The tabs this user sees: CnP for finance / management / admin only (R47 WP3); Initial Balances unless the admin hid it (R50).
+export const visibleFinanceTabs = (roles: string[], settings: any): FinanceTab[] =>
+  FINANCE_TABS.filter(tab => tab !== 'cnp' || (roles || []).some(r => ['finance', 'management', 'admin'].includes(r)))
+    .filter(tab => tab !== 'initial_balances' || settings?.showFinanceOpeningTab !== false);
+
+const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, currentUser, dashboardFilter, onClearDashboardFilter, requestedTab, onTabChange }) => {
   const { list: maListInnerR39 } = useMoneyAccounts(); // R39: names of the cash boxes / banks (operations log, payment history, receipt)
   const { t, language } = useLanguage();
-  const [activeTab, setActiveTab] = useState<FinanceTab>('orders');
+  const [activeTab, setActiveTab] = useState<FinanceTab>(requestedTab?.tab || 'orders');
+  useEffect(() => { if (requestedTab) setActiveTab(requestedTab.tab); }, [requestedTab?.tab, requestedTab?.n]);
+  useEffect(() => { onTabChange?.(activeTab); }, [activeTab]);
   // R50: the admin may hide Initial Balances (Settings showFinanceOpeningTab); an open tab then goes back to Orders
   useEffect(() => { if (activeTab === 'initial_balances' && (config.settings as any)?.showFinanceOpeningTab === false) setActiveTab('orders'); }, [activeTab, (config.settings as any)?.showFinanceOpeningTab]);
   // R47 WP3 (design 3.5): the CnP positions tab is for finance / management / admin only
@@ -2218,6 +2279,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
   const [contractSearch, setContractSearch] = useState('');
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
+  const [blacklistSearch, setBlacklistSearch] = useState('');
   const [historySearch, setHistorySearch] = useState('');
   // R36 item F: type filter and date range of the financial operations log
   const [historyType, setHistoryType] = useState('');
@@ -2226,11 +2288,23 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
   const [historyFrom, setHistoryFrom] = useState('');
   const [historyTo, setHistoryTo] = useState('');
   const [blanketHistorySearch, setBlanketHistorySearch] = useState('');
-  const [customerWalletSearch, setCustomerWalletSearch] = useState('');
   const [projectWalletSearch, setProjectWalletSearch] = useState('');
+  // Finance > Project Wallets: false = the project is folded to its short line (every project starts as its full card)
+  const [pwOpenProjects, setPwOpenProjects] = useState<Record<string, boolean>>({});
   const [sortConfig, setSortConfig] = useState<{ key: string, direction: 'asc' | 'desc' }>({ key: 'orderDate', direction: 'desc' });
   // v1.0001247: the History tab's 'Sort by' selection has its own state (it shared sortConfig with the Orders tab headers)
   const [historySort, setHistorySort] = useState<{ key: string, direction: 'asc' | 'desc' }>({ key: 'timestamp', direction: 'desc' });
+  // Finance > Transaction History: every entry starts as its full card; the switch or "Show less" folds it to one short line. historyView is what the
+  // view switch set (Compact / Expand All); historyOpenIds holds the entries opened or closed one by one since then.
+  const [historyView, setHistoryView] = useState<'compact' | 'expanded'>('expanded');
+  const [historyOpenIds, setHistoryOpenIds] = useState<Record<string, boolean>>({});
+  const setHistoryEntryOpen = (id: string, open: boolean) => setHistoryOpenIds(prev => {
+    const next = { ...prev };
+    if (open === (historyView === 'expanded')) delete next[id]; else next[id] = open;
+    return next;
+  });
+  const setHistoryRowsLevel = (level: 1 | 2 | 3) => { setHistoryView(level === 1 ? 'compact' : 'expanded'); setHistoryOpenIds({}); };
+  const historyRowsLevel = (): 0 | 1 | 2 | 3 => Object.keys(historyOpenIds).length > 0 ? 0 : historyView === 'compact' ? 1 : 3;
   const [columnOrder, setColumnOrder] = useState<string[]>(['context', 'date', 'currency', 'revenue', 'markup', 'status', 'actions']);
   const [dragOverCol, setDragOverCol] = useState<string | null>(null);
   const [rasterizedLogo, setRasterizedLogo] = useState<string>('');
@@ -2324,7 +2398,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
   type OrderMetricFilter = 'gross_revenue' | 'paid' | 'customer_ar' | 'wip' | 'supplier_ap' | 'customer_advances' | 'net_vat' | 'variance';
   const [orderMetricFilter, setOrderMetricFilter] = useState<OrderMetricFilter>('gross_revenue');
   const [orderListScope, setOrderListScope] = useState<'active' | 'fulfilled'>('active'); // R38 B11 (row 43)
-  useEffect(() => { if (!dashboardFilter) return; if (dashboardFilter.poKeys) { setActiveTab('supplier_reporting'); setSupplierPoViewMode('orders'); } else setActiveTab('orders'); }, [dashboardFilter]);
+  useEffect(() => { if (dashboardFilter?.poKeys) setSupplierPoViewMode('orders'); }, [dashboardFilter]); // the tab itself is asked for by App.tsx, as a pick in the side menu
   const dashboardIds = useMemo(() => dashboardFilter && !dashboardFilter.poKeys ? new Set(dashboardFilter.orderIds) : null, [dashboardFilter]);
   const dashboardPoKeys = useMemo(() => dashboardFilter && dashboardFilter.poKeys ? new Set(dashboardFilter.poKeys) : null, [dashboardFilter]);
 
@@ -2334,6 +2408,52 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
       [orderId]: !prev[orderId]
     }));
   };
+  // Finance > Orders levels: 1 compact row -> click -> 2 the full row (as before; the default, so nothing is hidden) -> click -> 3 the
+  // opened order panel. fullRows is what the view switch set for the list; detailOrderIds holds the rows opened or folded one by one
+  // since then. An order whose panel is open (expandedOrderIds) always shows the full row.
+  const [fullRows, setFullRows] = useState<{ orders: boolean; stock: boolean }>({ orders: true, stock: true });
+  const [detailOrderIds, setDetailOrderIds] = useState<Record<string, boolean>>({});
+  const isFullRow = (id: string) => detailOrderIds[id] ?? fullRows.orders;
+  const isFullStockRow = (id: string) => detailOrderIds[id] ?? fullRows.stock;
+  const showOrderDetail = (orderId: string) => setDetailOrderIds(prev => ({ ...prev, [orderId]: true }));
+  const backToCompactRow = (orderId: string) => {
+    setDetailOrderIds(prev => ({ ...prev, [orderId]: false }));
+    setExpandedOrderIds(prev => ({ ...prev, [orderId]: false }));
+  };
+  // The "⋯" menu of a compact order row (Use Wallet, Gov, Hold, Reject: buttons in the full row). Placed with position: fixed next to
+  // its button so the table's scroll box does not clip it; it closes on a click outside it, on Escape, on scroll and on resize.
+  const [actionsMenu, setActionsMenu] = useState<{ id: string; style: React.CSSProperties } | null>(null);
+  const toggleActionsMenu = (orderId: string, button: HTMLElement) => {
+    if (actionsMenu?.id === orderId) { setActionsMenu(null); return; }
+    const r = button.getBoundingClientRect();
+    const width = 224;
+    const left = Math.max(8, Math.min(window.innerWidth - width - 8, r.right - width));
+    const style: React.CSSProperties = r.bottom + 220 > window.innerHeight
+      ? { position: 'fixed', left, bottom: window.innerHeight - r.top + 4, width }
+      : { position: 'fixed', left, top: r.bottom + 4, width };
+    setActionsMenu({ id: orderId, style });
+  };
+  useEffect(() => {
+    if (!actionsMenu) return;
+    const onDown = (e: MouseEvent) => { if (!(e.target as HTMLElement)?.closest?.('[data-actions-menu]')) setActionsMenu(null); };
+    const close = () => setActionsMenu(null);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      const button = document.activeElement?.closest('[data-actions-menu]')?.querySelector('button');
+      setActionsMenu(null);
+      button?.focus();
+    };
+    document.addEventListener('keydown', onKey);
+    document.addEventListener('mousedown', onDown, true);
+    window.addEventListener('scroll', close, true);
+    window.addEventListener('resize', close);
+    return () => {
+      document.removeEventListener('keydown', onKey);
+      document.removeEventListener('mousedown', onDown, true);
+      window.removeEventListener('scroll', close, true);
+      window.removeEventListener('resize', close);
+    };
+  }, [actionsMenu]);
 
   const toggleProjectHistory = (groupId: string, e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
@@ -2345,22 +2465,106 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
     });
   };
 
-  const handleToggleExpandAll = () => {
-    const ordersToExpand = activeTab === 'orders' ? metricFilteredOrders : filteredOrders;
-    const allExpanded = ordersToExpand.length > 0 && ordersToExpand.every(o => expandedOrderIds[o.id]);
-    if (allExpanded) {
-      setExpandedOrderIds({});
-    } else {
-      const next: Record<string, boolean> = {};
-      ordersToExpand.forEach(o => { next[o.id] = true; });
-      groupedFinanceOrderItems.forEach(item => {
-        if (item.type === 'blanket_project_group') {
-          next[item.groupId] = true;
-        }
-      });
-      setExpandedOrderIds(next);
-    }
+  // Finance > Orders view switch: set every row (and blanket card) to one level at once.
+  // 1 = compact rows, 2 = full rows without the opened panel, 3 = Expand All (full rows + opened panels, as the old button did).
+  const setOrderRowsLevel = (level: 1 | 2 | 3) => {
+    setDetailOrderIds({});
+    setFullRows(prev => ({ ...prev, orders: level >= 2 }));
+    if (level < 3) setExpandedOrderIds({});
+    if (level === 1) setExpandedProjectHistoryIds(new Set());
+    if (level < 3) return;
+    const ordersInView = activeTab === 'orders' ? metricFilteredOrders : filteredOrders;
+    const keys: Record<string, boolean> = {};
+    ordersInView.forEach(o => { keys[o.id] = true; });
+    groupedFinanceOrderItems.forEach(item => {
+      if (item.type === 'blanket_project_group') keys[item.groupId] = true;
+    });
+    setExpandedOrderIds(keys);
   };
+  // The level every row is at now (highlighted in the switch); 0 when the rows are at different levels.
+  const orderRowsLevel = (): 0 | 1 | 2 | 3 => {
+    const keys = groupedFinanceOrderItems.map(item => item.type === 'blanket_project_group' ? item.groupId : item.order.id);
+    if (keys.length === 0) return 0;
+    if (keys.every(k => expandedOrderIds[k])) return 3;
+    if (keys.every(k => expandedOrderIds[k] || isFullRow(k))) return 2;
+    if (keys.every(k => !expandedOrderIds[k] && !isFullRow(k) && !expandedProjectHistoryIds.has(k))) return 1;
+    return 0;
+  };
+
+  // Finance > Stock Orders: the same three levels and view switch as Orders. 1 compact row -> 2 the full row (default) ->
+  // 3 the opened line items. Uses detailOrderIds / expandedOrderIds keyed by the stock order id; only the listed stock orders change.
+  const setStockRowsLevel = (level: 1 | 2 | 3) => {
+    const ids = filteredStockOrders.map(o => o.id);
+    const setAll = (value: boolean) => (prev: Record<string, boolean>) => {
+      const next = { ...prev };
+      ids.forEach(id => { next[id] = value; });
+      return next;
+    };
+    setExpandedOrderIds(setAll(level === 3));
+    setDetailOrderIds(prev => Object.fromEntries(Object.entries(prev).filter(([id]) => !ids.includes(id))));
+    setFullRows(prev => ({ ...prev, stock: level >= 2 }));
+  };
+  const stockRowsLevel = (): 0 | 1 | 2 | 3 => {
+    const ids = filteredStockOrders.map(o => o.id);
+    if (ids.length === 0) return 0;
+    if (ids.every(id => expandedOrderIds[id])) return 3;
+    if (ids.every(id => expandedOrderIds[id] || isFullStockRow(id))) return 2;
+    if (ids.every(id => !expandedOrderIds[id] && !isFullStockRow(id))) return 1;
+    return 0;
+  };
+
+  // The view switch next to the search box: Compact · Full rows · Expand All on Orders and Stock Orders (it replaced the
+  // Expand All / Collapse All button), Compact · Expand All on Transaction History (an entry has two levels).
+  // "Expand All" keeps its name: scripts/fb3610/ui.py and scripts/fb4100/check.py click a button with that text.
+  const renderRowsLevelSwitch = () => {
+    const isAr = language === 'ar';
+    let level: 0 | 1 | 2 | 3;
+    let setLevel: (lv: 1 | 2 | 3) => void;
+    let shown: (1 | 2 | 3)[] = [1, 2, 3];
+    if (activeTab === 'orders' && metricFilteredOrders.length > 0) { level = orderRowsLevel(); setLevel = setOrderRowsLevel; }
+    else if (activeTab === 'stock_orders' && filteredStockOrders.length > 0) { level = stockRowsLevel(); setLevel = setStockRowsLevel; }
+    else if (activeTab === 'history') { level = historyRowsLevel(); setLevel = setHistoryRowsLevel; shown = [1, 3]; }
+    else return null;
+    const isHistory = activeTab === 'history';
+    const options: { lv: 1 | 2 | 3; icon: string; label: string; title: string }[] = ([
+      { lv: 1, icon: 'fa-bars', label: isAr ? 'مختصر' : 'Compact', title: isHistory ? (isAr ? 'عرض كل العمليات كسطور مختصرة' : 'Show every entry as a short line') : (isAr ? 'عرض كل الطلبات كسطور مختصرة' : 'Show every order as a compact row') },
+      { lv: 2, icon: 'fa-list', label: isAr ? 'السطور كاملة' : 'Full rows', title: isAr ? 'عرض السطر الكامل لكل الطلبات بدون التفاصيل المفتوحة' : 'Show every order as its full row, without the opened details' },
+      { lv: 3, icon: 'fa-expand', label: isAr ? 'توسيع الكل' : 'Expand All', title: isHistory ? (isAr ? 'فتح كل العمليات بكل التفاصيل' : 'Open every entry with all its details') : (isAr ? 'فتح كل الطلبات بكل التفاصيل' : 'Open every order with all its details') },
+    ] as { lv: 1 | 2 | 3; icon: string; label: string; title: string }[]).filter(op => shown.includes(op.lv));
+    return (
+      <div className="inline-flex flex-wrap max-w-full p-1 bg-white border-2 border-slate-100 rounded-2xl shadow-sm sm:shrink-0" role="group" data-testid="finance-rows-level">
+        {options.map(op => (
+          <button
+            key={op.lv}
+            type="button"
+            data-testid={`finance-rows-level-${op.lv}`}
+            onClick={() => setLevel(op.lv)}
+            title={op.title}
+            aria-pressed={level === op.lv}
+            className={`px-3 py-2 rounded-xl text-[12px] font-semibold flex items-center gap-1.5 whitespace-nowrap transition-all ${level === op.lv ? 'bg-blue-600 text-white shadow-sm' : 'text-slate-500 hover:text-blue-600'}`}
+          >
+            <i className={`fa-solid ${op.icon} text-[11px]`}></i>
+            <span>{op.label}</span>
+          </button>
+        ))}
+      </div>
+    );
+  };
+
+  // Finance > Customer Accounts & Wallets: one search box, shown in both views (All Customer Accounts, Blanket Settlements)
+  const renderCustomerSearch = () => (
+    <div className="relative w-full md:w-96">
+      <input
+        type="text"
+        data-testid="customer-accounts-search"
+        placeholder={language === 'ar' ? 'ابحث باسم العميل، البريد، المشروع...' : "Search customer name, email, project..."}
+        className="w-full px-5 py-3 pl-12 bg-white border-2 border-slate-100 rounded-2xl outline-none focus:border-blue-500 font-bold transition-all shadow-sm text-xs"
+        value={customerAccountSearch}
+        onChange={e => setCustomerAccountSearch(e.target.value)}
+      />
+      <i className="fa-solid fa-magnifying-glass absolute left-4 top-1/2 -translate-y-1/2 text-slate-300"></i>
+    </div>
+  );
 
   // Supplier Payments state
   const [selectedSupplierIds, setSelectedSupplierIds] = useState<string[]>(['all']);
@@ -4754,7 +4958,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                 </div>
               </div>
               <div data-print-table className="border-2 mb-10 min-h-[400px] flex flex-col" style={{ borderColor: '#0f172a' }}>
-                <div data-print-head className="grid border-b-2 text-[11px] font-black uppercase text-center" style={{ ...PRINT_COLS, backgroundColor: '#f8fafc', borderColor: '#0f172a', color: '#0f172a' }}>
+                <div data-print-head className="grid border-b-2 text-[11px] font-bold text-center" style={{ ...PRINT_COLS, backgroundColor: '#f8fafc', borderColor: '#0f172a', color: '#0f172a' }}>
                   <div className="p-3 border-r-2" style={{ borderColor: '#0f172a' }}>{t("finance.billing.description") || "Description"}</div>
                   <div className="px-2 py-3 border-r-2" style={{ borderColor: '#0f172a' }}>{t("common.price") || "Price"}</div>
                   <div className="px-2 py-3 border-r-2" style={{ borderColor: '#0f172a' }}>{t("finance.billing.qty") || "Qty"}</div>
@@ -4775,7 +4979,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                 <div data-print-end className="border-2 divide-y-2 font-black" style={{ width: '340px', borderColor: '#0f172a' }}>
                   {printOrder.printInvoice && ([['Net', printOrder.printInvoice.net], ['VAT', printOrder.printInvoice.vat]] as [string, number][]).map(([k, n]) => (
                     <div key={k} className="grid" style={{ gridTemplateColumns: '115px minmax(0, 1fr)' }}>
-                      <div className="p-3 border-r-2 text-xs uppercase" style={{ borderColor: '#0f172a', color: '#0f172a' }}>{k}</div>
+                      <div className="p-3 border-r-2 text-xs" style={{ borderColor: '#0f172a', color: '#0f172a' }}>{k}</div>
                       <div className="p-3 text-end text-sm" style={{ color: '#0f172a' }}>{printMoney(n)}</div>
                     </div>
                   ))}
@@ -5029,40 +5233,37 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
       <div className="flex flex-col xl:flex-row justify-between items-start xl:items-center gap-6 w-full">
         <div className="flex flex-col md:flex-row items-start md:items-center gap-4 w-full xl:w-auto overflow-hidden">
           <LanguageToggle />
-          <div className="flex gap-1 p-1 bg-slate-200 rounded-2xl w-full shadow-inner overflow-x-auto" style={{ scrollbarWidth: 'thin' }}>
-          {(['orders', 'stock_orders', 'history', 'blacklist_hold', 'tax_clearances', 'supplier_reporting', 'ledger', 'contracts', 'blanket_history', 'customer_wallets', 'project_wallets', 'initial_balances', 'financial_position', 'account_status', 'treasury_bank', 'cnp'] as const).filter(tab => tab !== 'cnp' || canSeeCnpR47).filter(tab => tab !== 'initial_balances' || (config.settings as any)?.showFinanceOpeningTab !== false).map(tab => (
-            <button
-              key={tab}
-              data-testid={`finance-tab-${tab}`}
-              onClick={() => setActiveTab(tab)}
-              className={`px-6 py-3 rounded-xl text-[10px] whitespace-nowrap font-black uppercase tracking-widest transition-all shrink-0 ${activeTab === tab ? 'bg-white text-blue-600 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}
-            >
-              {t(`finance.tabs.${tab}`) !== `finance.tabs.${tab}` ? t(`finance.tabs.${tab}`) :
-               tab.replace(/([A-Z_])/g, ' $1').replace('_', ' ')}
-            </button>
-          ))}
-          </div>
+          {/* The Finance tabs are picked from the side bar (Finance Operations dropdown in App.tsx); the tab bar was removed here. */}
         </div>
-        {activeTab === 'tax_clearances' || activeTab === 'initial_balances' || activeTab === 'financial_position' || activeTab === 'account_status' || activeTab === 'treasury_bank' || activeTab === 'cnp' ? null : activeTab === 'history' ? (
-          <div className="relative w-full xl:w-96">
-            <input
-              type="text" placeholder={t("finance.history.searchHistory") || (language === 'ar' ? 'بحث في سجل المعاملات...' : "Search transaction history...")}
-              className="w-full px-5 py-3 pl-12 bg-white border-2 border-slate-100 rounded-2xl outline-none focus:border-blue-500 font-bold transition-all shadow-sm"
-              value={historySearch} onChange={e => setHistorySearch(e.target.value)}
-            />
-            <i className="fa-solid fa-magnifying-glass absolute left-5 top-1/2 -translate-y-1/2 text-slate-300"></i>
+        {activeTab === 'supplier_reporting' || activeTab === 'contracts' || activeTab === 'customer_wallets' || activeTab === 'tax_clearances' || activeTab === 'initial_balances' || activeTab === 'financial_position' || activeTab === 'account_status' || activeTab === 'treasury_bank' || activeTab === 'cnp' ? null : activeTab === 'history' ? (
+          <div className="flex flex-wrap sm:flex-nowrap items-center gap-3 w-full xl:w-auto">
+            {renderRowsLevelSwitch()}
+            <div className="relative w-full xl:w-96">
+              <input
+                type="text" data-testid="history-search" placeholder={t("finance.history.searchHistory") || (language === 'ar' ? 'بحث في سجل المعاملات...' : "Search transaction history...")}
+                className="peer w-full px-5 py-3 pl-12 bg-white border-2 border-slate-100 rounded-2xl outline-none focus:border-blue-500 font-bold transition-all shadow-sm"
+                value={historySearch} onChange={e => setHistorySearch(e.target.value)}
+              />
+              <i className="fa-solid fa-magnifying-glass absolute left-5 top-1/2 -translate-y-1/2 text-slate-300"></i>
+              {/* What the box searches, under it while typing (as on Finance > Orders) */}
+              <div data-testid="history-search-hint" className="hidden peer-focus:block absolute start-0 top-full mt-1.5 z-30 w-full px-3 py-2 bg-white border border-slate-200 rounded-xl shadow-sm text-[11px] font-medium text-slate-500 leading-snug" dir={language === 'ar' ? 'rtl' : 'ltr'}>
+                {language === 'ar'
+                  ? 'يبحث في رقم الطلب، أمر شراء العميل، العميل، المورد، حالة الطلب، النوع، البيان، السبب، الحسابات، الخزينة / البنك، المبلغ، المرجع، المستخدم والتاريخ.'
+                  : 'Searches the order number, customer PO, customer, supplier, order status, type, description, reason, accounts, cash box / bank, amount, reference, user and date.'}
+              </div>
+            </div>
           </div>
         ) : activeTab === 'ledger' ? (
           <div className="w-full xl:w-96">
             <div className="relative">
               <input
                 type="text" data-testid="ledger-search" placeholder={t("finance.history.searchHistory") || (language === 'ar' ? 'بحث في دفتر الأستاذ...' : "Search ledger...")}
-                className="w-full px-5 py-3 pl-12 bg-white border-2 border-slate-100 rounded-2xl outline-none focus:border-blue-500 font-bold transition-all shadow-sm"
+                className="peer w-full px-5 py-3 pl-12 bg-white border-2 border-slate-100 rounded-2xl outline-none focus:border-blue-500 font-bold transition-all shadow-sm"
                 value={search} onChange={e => setSearch(e.target.value)}
               />
               <i className="fa-solid fa-magnifying-glass absolute left-5 top-1/2 -translate-y-1/2 text-slate-300"></i>
             </div>
-            <div className="text-xs text-slate-500 mt-1 px-1">
+            <div data-testid="ledger-search-hint" className="text-xs text-slate-500 mt-1 px-1">
               {language === 'ar' ? 'ابحث في الأوصاف، أسماء الحسابات، المجموعات، المبالغ، التواريخ، وتفاصيل المعاملات' : 'Search through descriptions, account names, groups, amounts, dates, and transaction details'}
             </div>
           </div>
@@ -5072,15 +5273,6 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
               type="text" placeholder={language === 'ar' ? 'ابحث في الطلبات الإطارية، العقود، المشاريع...' : "Search blanket orders, contracts, projects..."}
               className="w-full px-5 py-3 pl-12 bg-white border-2 border-slate-100 rounded-2xl outline-none focus:border-blue-500 font-bold transition-all shadow-sm"
               value={blanketHistorySearch} onChange={e => setBlanketHistorySearch(e.target.value)}
-            />
-            <i className="fa-solid fa-magnifying-glass absolute left-5 top-1/2 -translate-y-1/2 text-slate-300"></i>
-          </div>
-        ) : activeTab === 'customer_wallets' ? (
-          <div className="relative w-full xl:w-96">
-            <input
-              type="text" placeholder={language === 'ar' ? 'ابحث باسم العميل، المشروع، البريد...' : "Search customer, project name, email..."}
-              className="w-full px-5 py-3 pl-12 bg-white border-2 border-slate-100 rounded-2xl outline-none focus:border-blue-500 font-bold transition-all shadow-sm"
-              value={customerWalletSearch} onChange={e => setCustomerWalletSearch(e.target.value)}
             />
             <i className="fa-solid fa-magnifying-glass absolute left-5 top-1/2 -translate-y-1/2 text-slate-300"></i>
           </div>
@@ -5094,24 +5286,23 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
             <i className="fa-solid fa-magnifying-glass absolute left-5 top-1/2 -translate-y-1/2 text-slate-300"></i>
           </div>
         ) : (
-          <div className="flex items-center gap-3 w-full xl:w-auto">
-            {activeTab === 'orders' && metricFilteredOrders.length > 0 && (
-              <button
-                onClick={handleToggleExpandAll}
-                className="px-3.5 py-3 bg-white border-2 border-slate-100 rounded-2xl text-[10px] font-black uppercase text-slate-600 hover:text-blue-600 hover:border-blue-200 transition-all shadow-sm flex items-center gap-2 shrink-0"
-                title={metricFilteredOrders.every(o => expandedOrderIds[o.id]) ? (language === 'ar' ? 'طي جميع البنود' : 'Collapse All Items') : (language === 'ar' ? 'توسيع جميع البنود' : 'Expand All Items')}
-              >
-                <i className={`fa-solid ${metricFilteredOrders.every(o => expandedOrderIds[o.id]) ? 'fa-compress' : 'fa-expand'} text-xs`}></i>
-                <span>{metricFilteredOrders.every(o => expandedOrderIds[o.id]) ? (language === 'ar' ? 'طي الكل' : 'Collapse All') : (language === 'ar' ? 'توسيع الكل' : 'Expand All')}</span>
-              </button>
-            )}
+          <div className="flex flex-wrap sm:flex-nowrap items-center gap-3 w-full xl:w-auto">
+            {renderRowsLevelSwitch()}
             <div className="relative w-full xl:w-96">
               <input
-                type="text" data-testid="finance-search" placeholder={activeTab === 'stock_orders' ? (language === 'ar' ? 'ابحث بأمر المخزون، كود المكون، الوصف...' : "Search stock PO, component SKU, description...") : (language === 'ar' ? 'ابحث بالرقم، أمر الشراء، العميل، المشروع...' : (t("finance.orders.searchOrders") || "Search ID, PO, customer, project (or 'non-project')..."))}
-                className="w-full px-5 py-3 pl-12 bg-white border-2 border-slate-100 rounded-2xl outline-none focus:border-blue-500 font-bold transition-all shadow-sm"
-                value={search} onChange={e => setSearch(e.target.value)}
+                type="text" data-testid="finance-search" placeholder={activeTab === 'stock_orders' ? (language === 'ar' ? 'ابحث بأمر المخزون، كود المكون، الوصف...' : "Search stock PO, component SKU, description...") : activeTab === 'blacklist_hold' ? (language === 'ar' ? 'ابحث باسم العميل أو المورد...' : 'Search customer or vendor...') : (language === 'ar' ? 'ابحث بالرقم، أمر الشراء، العميل، المشروع...' : (t("finance.orders.searchOrders") || "Search ID, PO, customer, project (or 'non-project')..."))}
+                className="peer w-full px-5 py-3 pl-12 bg-white border-2 border-slate-100 rounded-2xl outline-none focus:border-blue-500 font-bold transition-all shadow-sm"
+                value={activeTab === 'blacklist_hold' ? blacklistSearch : search} onChange={e => (activeTab === 'blacklist_hold' ? setBlacklistSearch : setSearch)(e.target.value)}
               />
               <i className="fa-solid fa-magnifying-glass absolute left-5 top-1/2 -translate-y-1/2 text-slate-300"></i>
+              {/* The shorter placeholder fits the box; the rest of the old hint shows under the box while typing in it */}
+              {activeTab === 'orders' && (
+                <div data-testid="finance-search-hint" className="hidden peer-focus:block absolute start-0 top-full mt-1.5 z-30 w-full px-3 py-2 bg-white border border-slate-200 rounded-xl shadow-sm text-[11px] font-medium text-slate-500 leading-snug" dir={language === 'ar' ? 'rtl' : 'ltr'}>
+                  {language === 'ar'
+                    ? 'يبحث في رقم الطلب، أمر شراء العميل، العميل والمشروع. اكتب "project" أو "non-project" لعرض طلبات المشاريع فقط أو الطلبات بدون مشروع فقط.'
+                    : 'Searches the order number, customer PO, customer and project. Type "project" or "non-project" to show only project orders or only non-project orders.'}
+                </div>
+              )}
             </div>
           </div>
         )}
@@ -5141,10 +5332,10 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                 <i className="fa-solid fa-file-contract text-xl"></i>
               </div>
               <div>
-                <div className="font-black text-slate-800 uppercase tracking-widest text-lg">
+                <div className="font-bold text-slate-800 text-lg">
                   {language === 'ar' ? 'العقود الإطارية' : 'Blanket Contracts'}
                 </div>
-                <div className="text-[10px] text-slate-500 font-bold uppercase mt-1">
+                <div className="text-[12px] text-slate-500 font-medium mt-1">
                   {language === 'ar' ? 'اتفاقيات إطارية — ترتبط طلبات التسوية برقم العقد' : 'Framework agreements — settling orders link to the contract ID'}
                 </div>
               </div>
@@ -5173,6 +5364,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
               rowKey={(c) => c.id}
               emptyMessage={language === 'ar' ? 'لم يتم العثور على عقود إطارية نشطة' : "No active blanket contracts found"}
               storageKey="finance-contracts-table"
+              theadClassName="bg-slate-50 text-[12px] font-semibold text-slate-500 border-b"
               firstSortDir="desc"
               sharedSort
             />
@@ -5337,99 +5529,90 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
           {/* ALL CUSTOMER ACCOUNTS VIEW */}
           {customerViewMode === 'all_accounts' && (
             <div className="px-8 pb-8 space-y-6">
-              {/* 6 Summary Cards */}
+              {/* 6 Summary Cards: white, as on Finance > Orders; the small line under the number is always shown */}
               <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-4">
-                <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200">
-                  <div className="text-[9px] font-black uppercase tracking-wider text-slate-400 mb-1 flex items-center gap-1.5">
+                <div className="group/card p-4 rounded-2xl bg-white border border-slate-200 hover:border-slate-300 hover:shadow-sm transition-all">
+                  <div className="text-[11px] font-semibold text-slate-600 mb-1 flex items-center gap-1.5">
                     <i className="fa-solid fa-users text-slate-500"></i> {language === 'ar' ? 'العملاء النشطون' : 'Active Customers'}
                   </div>
                   <div className="text-xl font-black text-slate-800 font-mono">
                     {customerAccountsView.length}
                   </div>
-                  <div className="text-[8px] font-bold text-slate-400 mt-1 uppercase">
+                  <div className="text-[10px] font-semibold text-slate-500 mt-1">
                     {language === 'ar' ? 'باستثناء المخزون الداخلي' : 'Excl. Internal Stock'}
                   </div>
                 </div>
 
-                <div className="p-4 rounded-2xl bg-blue-50 border border-blue-200">
-                  <div className="text-[9px] font-black uppercase tracking-wider text-blue-700 mb-1 flex items-center gap-1.5">
+                <div className="group/card p-4 rounded-2xl bg-white border border-slate-200 hover:border-slate-300 hover:shadow-sm transition-all">
+                  <div className="text-[11px] font-semibold text-slate-600 mb-1 flex items-center gap-1.5">
                     <i className="fa-solid fa-file-invoice text-blue-600"></i> {language === 'ar' ? 'المبيعات المفوترة' : 'Invoiced Sales'}
                   </div>
                   <div className="text-xl font-black text-blue-900 font-mono">
                     {customerAccountsView.reduce((s, c) => s + c.totalInvoicedGross, 0).toLocaleString()}
                   </div>
-                  <div className="text-[8px] font-bold text-blue-600 mt-1 uppercase">
+                  <div className="text-[10px] font-semibold text-slate-500 mt-1">
                     {language === 'ar' ? `صافي: ${customerAccountsView.reduce((s, c) => s + c.totalInvoicedNet, 0).toLocaleString()} ج.م` : `Net: ${customerAccountsView.reduce((s, c) => s + c.totalInvoicedNet, 0).toLocaleString()} L.E.`}
                   </div>
                 </div>
 
-                <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-200">
-                  <div className="text-[9px] font-black uppercase tracking-wider text-emerald-700 mb-1 flex items-center gap-1.5">
+                <div className="group/card p-4 rounded-2xl bg-white border border-slate-200 hover:border-slate-300 hover:shadow-sm transition-all">
+                  <div className="text-[11px] font-semibold text-slate-600 mb-1 flex items-center gap-1.5">
                     <i className="fa-solid fa-money-bill-wave text-emerald-600"></i> {language === 'ar' ? 'التحصيلات النقدية' : 'Cash Collections'}
                   </div>
                   <div className="text-xl font-black text-emerald-900 font-mono">
                     {customerAccountsView.reduce((s, c) => s + c.totalPaid, 0).toLocaleString()}
                   </div>
-                  <div className="text-[8px] font-bold text-emerald-600 mt-1 uppercase">
+                  <div className="text-[10px] font-semibold text-slate-500 mt-1">
                     {language === 'ar' ? 'المحصل حتى تاريخه (ج.م)' : 'Paid to Date (L.E.)'}
                   </div>
                 </div>
 
-                <div className="p-4 rounded-2xl bg-rose-50 border border-rose-200">
-                  <div className="text-[9px] font-black uppercase tracking-wider text-rose-700 mb-1 flex items-center gap-1.5">
+                <div className="group/card p-4 rounded-2xl bg-white border border-slate-200 hover:border-slate-300 hover:shadow-sm transition-all">
+                  <div className="text-[11px] font-semibold text-slate-600 mb-1 flex items-center gap-1.5">
                     <i className="fa-solid fa-circle-exclamation text-rose-600"></i> {language === 'ar' ? 'مستحقات العملاء (AR)' : 'Customer AR (Due)'}
                   </div>
                   <div className="text-xl font-black text-rose-900 font-mono">
                     {customerAccountsView.reduce((s, c) => s + c.totalAR, 0).toLocaleString()}
                   </div>
-                  <div className="text-[8px] font-bold text-rose-600 mt-1 uppercase">
+                  <div className="text-[10px] font-semibold text-slate-500 mt-1">
                     {language === 'ar' ? 'فواتير قيد السداد' : 'Outstanding Invoices'}
                   </div>
                 </div>
 
-                <div className="p-4 rounded-2xl bg-teal-50 border border-teal-200">
-                  <div className="text-[9px] font-black uppercase tracking-wider text-teal-700 mb-1 flex items-center gap-1.5">
+                <div className="group/card p-4 rounded-2xl bg-white border border-slate-200 hover:border-slate-300 hover:shadow-sm transition-all">
+                  <div className="text-[11px] font-semibold text-slate-600 mb-1 flex items-center gap-1.5">
                     <i className="fa-solid fa-wallet text-teal-600"></i> {language === 'ar' ? 'الدفعات المقدمة والمحافظ' : 'Advances / Wallets'}
                   </div>
                   <div className="text-xl font-black text-teal-900 font-mono">
                     {customerAccountsView.reduce((s, c) => s + c.combinedWalletBalance, 0).toLocaleString()}
                   </div>
-                  <div className="text-[8px] font-bold text-teal-600 mt-1 uppercase">
+                  <div className="text-[10px] font-semibold text-slate-500 mt-1">
                     {language === 'ar' ? 'دفعات مقدمة محتجزة' : 'Prepayments Held'}
                   </div>
                 </div>
 
-                <div className="p-4 rounded-2xl bg-indigo-50 border border-indigo-200">
-                  <div className="text-[9px] font-black uppercase tracking-wider text-indigo-700 mb-1 flex items-center gap-1.5">
+                <div className="group/card p-4 rounded-2xl bg-white border border-slate-200 hover:border-slate-300 hover:shadow-sm transition-all">
+                  <div className="text-[11px] font-semibold text-slate-600 mb-1 flex items-center gap-1.5">
                     <i className="fa-solid fa-chart-line text-indigo-600"></i> {language === 'ar' ? 'الأرباح المحققة' : 'Realized Profit'}
                   </div>
                   <div className="text-xl font-black text-indigo-900 font-mono">
                     {customerAccountsView.reduce((s, c) => s + c.totalRealizedProfit, 0).toLocaleString()}
                   </div>
-                  <div className="text-[8px] font-bold text-indigo-600 mt-1 uppercase">
+                  <div className="text-[10px] font-semibold text-slate-500 mt-1">
                     {language === 'ar' ? `تقديري: ${customerAccountsView.reduce((s, c) => s + c.totalProjectedProfit, 0).toLocaleString()} ج.م` : `Est: ${customerAccountsView.reduce((s, c) => s + c.totalProjectedProfit, 0).toLocaleString()} L.E.`}
                   </div>
                 </div>
               </div>
 
-              {/* Search bar */}
+              {/* Search bar (the same box and text in both views) */}
               <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
-                <div className="relative w-full md:w-96">
-                  <input
-                    type="text"
-                    placeholder={language === 'ar' ? 'ابحث باسم العميل، البريد، المشروع...' : "Search customer name, email, project..."}
-                    className="w-full px-5 py-3 pl-12 bg-white border-2 border-slate-100 rounded-2xl outline-none focus:border-blue-500 font-bold transition-all shadow-sm text-xs"
-                    value={customerAccountSearch}
-                    onChange={e => setCustomerAccountSearch(e.target.value)}
-                  />
-                  <i className="fa-solid fa-magnifying-glass absolute left-4 top-1/2 -translate-y-1/2 text-slate-300"></i>
-                </div>
+                {renderCustomerSearch()}
               </div>
 
               {/* Customer Accounts Master Table */}
               <div className="overflow-x-auto rounded-3xl border border-slate-200 shadow-xs">
                 <table className="w-full text-start text-xs" dir={language === 'ar' ? 'rtl' : 'ltr'}>
-                  <thead className="bg-slate-100 text-[9px] font-black uppercase text-slate-400 tracking-widest">
+                  <thead className="bg-slate-100 text-[12px] font-semibold text-slate-500">
                     <tr>
                       <SortTh sorter={fs} table="custAccounts" col="customer" className="px-6 py-4">{language === 'ar' ? 'كيان العميل' : 'Customer Entity'}</SortTh>
                       <SortTh sorter={fs} table="custAccounts" col="orders" className="px-4 py-4 text-center">{language === 'ar' ? 'الطلبات' : 'Orders'}</SortTh>
@@ -5531,17 +5714,6 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                                     <i className="fa-solid fa-plus text-[8px]"></i>
                                     <span>{language === 'ar' ? 'إيداع دفعة' : 'Deposit Adv'}</span>
                                   </button>
-                                  {/* R46: move money already in this customer's wallet (general or a project wallet) to one of its POs or projects */}
-                                  <button
-                                    type="button"
-                                    data-testid={`wallet-move-${ca.customer.id}`}
-                                    onClick={() => setMoveModal({ mode: 'wallet', customerId: ca.customer.id })}
-                                    className="px-3 py-1.5 rounded-xl text-[9px] font-black uppercase bg-blue-50 border border-blue-200 text-blue-700 hover:bg-blue-100 transition-all inline-flex items-center gap-1 cursor-pointer"
-                                    title={language === 'ar' ? 'نقل أموال من محفظة العميل إلى أمر شراء أو مشروع' : 'Move money from the customer wallet to a PO or a project'}
-                                  >
-                                    <i className="fa-solid fa-right-left text-[8px]"></i>
-                                    <span>{language === 'ar' ? 'نقل أموال المحفظة' : 'Move wallet money'}</span>
-                                  </button>
                                   <button
                                     type="button"
                                     onClick={() => setExpandedCustomerIds(prev => ({ ...prev, [ca.customer.id]: !prev[ca.customer.id] }))}
@@ -5550,10 +5722,21 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                                     <span>{language === 'ar' ? `الطلبات (${ca.orderCount})` : `Orders (${ca.orderCount})`}</span>
                                     <i className={`fa-solid fa-chevron-${isExpanded ? 'up' : 'down'} text-[8px]`}></i>
                                   </button>
+                                  {/* R46: move money already in this customer's wallet (general or a project wallet) to one of its POs or projects */}
+                                  <button
+                                    type="button"
+                                    data-testid={`wallet-move-${ca.customer.id}`}
+                                    onClick={() => setMoveModal({ mode: 'wallet', customerId: ca.customer.id })}
+                                    className="px-3 py-1.5 rounded-xl text-[11px] font-bold bg-blue-50 border border-blue-200 text-blue-700 hover:bg-blue-100 transition-all inline-flex items-center gap-1 cursor-pointer"
+                                    title={language === 'ar' ? 'نقل أموال من محفظة العميل إلى أمر شراء أو مشروع' : 'Move money from the customer wallet to a PO or a project'}
+                                  >
+                                    <i className="fa-solid fa-right-left text-[8px]"></i>
+                                    <span>{language === 'ar' ? 'نقل أموال المحفظة' : 'Move wallet money'}</span>
+                                  </button>
                                   <button
                                     type="button" data-testid={`cust-statement-${ca.customer.id}`}
                                     onClick={() => setStmtTarget({ kind: 'customer', id: ca.customer.id, name: ca.customer.name })}
-                                    className="px-3 py-1.5 rounded-xl text-[9px] font-black uppercase bg-indigo-50 border border-indigo-200 text-indigo-700 hover:bg-indigo-100 transition-all inline-flex items-center gap-1 cursor-pointer"
+                                    className="px-3 py-1.5 rounded-xl text-[11px] font-bold bg-indigo-50 border border-indigo-200 text-indigo-700 hover:bg-indigo-100 transition-all inline-flex items-center gap-1 cursor-pointer"
                                     title={language === 'ar' ? 'كشف حساب العميل بالتاريخ مع الطباعة' : 'Dated customer statement with print'}
                                   >
                                     <i className="fa-solid fa-file-lines text-[8px]"></i>
@@ -5583,7 +5766,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                                     ) : (
                                       <div className="overflow-x-auto">
                                         <table className="w-full text-start text-xs" dir={language === 'ar' ? 'rtl' : 'ltr'}>
-                                          <thead className="bg-slate-50 text-[8px] font-black uppercase text-slate-400 tracking-widest">
+                                          <thead className="bg-slate-50 text-[11px] font-semibold text-slate-500">
                                             <tr>
                                               <SortTh sorter={fs} table={`custOrders-${ca.customer.id}`} col="order" className="px-4 py-2.5">{language === 'ar' ? 'الطلب / المرجع' : 'Order / Ref'}</SortTh>
                                               <SortTh sorter={fs} table={`custOrders-${ca.customer.id}`} col="project" className="px-4 py-2.5">{language === 'ar' ? 'المشروع' : 'Project'}</SortTh>
@@ -5669,11 +5852,15 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
           {/* BLANKET SETTLEMENTS VIEW */}
           {customerViewMode === 'blanket_settlements' && (
             <div className="px-8 pb-8 space-y-4">
+            {/* Search bar (the same box and text in both views; it was the box at the top of Finance) */}
+            <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
+              {renderCustomerSearch()}
+            </div>
             {customers
               .filter(c => {
                 if (c.name.trim().toLowerCase() === 'internal stock') return false;
-                if (!customerWalletSearch) return true;
-                const q = customerWalletSearch.toLowerCase().trim();
+                if (!customerAccountSearch) return true;
+                const q = customerAccountSearch.toLowerCase().trim();
                 return (
                   c.name.toLowerCase().includes(q) ||
                   (c.email || '').toLowerCase().includes(q) ||
@@ -5741,7 +5928,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                     </div>
                   ) : (
                     <div className="overflow-x-auto"><table className="w-full min-w-[480px] text-start" dir={language === 'ar' ? 'rtl' : 'ltr'}>
-                      <thead className="bg-slate-100 text-[9px] font-black uppercase text-slate-400 tracking-widest">
+                      <thead className="bg-slate-100 text-[12px] font-semibold text-slate-500">
                         <tr>
                           <SortTh sorter={fs} table={`blanketSettle-${customer.id}`} col="project" className="px-6 py-3">{language === 'ar' ? 'المشروع' : 'Project'}</SortTh>
                           <SortTh sorter={fs} table={`blanketSettle-${customer.id}`} col="balance" className="px-6 py-3 text-end">{language === 'ar' ? 'رصيد المحفظة' : 'Wallet Balance'}</SortTh>
@@ -5812,10 +5999,10 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                 <i className="fa-solid fa-diagram-project text-xl"></i>
               </div>
               <div>
-                <div className="font-black text-slate-800 uppercase tracking-widest text-lg">
+                <div className="font-bold text-slate-800 text-lg">
                   {language === 'ar' ? 'محافظ المشاريع' : 'Project Wallets'}
                 </div>
-                <div className="text-[10px] text-slate-500 font-bold uppercase mt-1">
+                <div className="text-[12px] text-slate-500 font-medium mt-1">
                   {language === 'ar' ? 'أرصدة الدائن والمدين للمحافظ مجمعة حسب المشروع من تسويات العقود الإطارية' : 'Wallet credit and debt balances aggregated by project from blanket contract settlements'}
                 </div>
               </div>
@@ -5840,21 +6027,76 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
             </div>
           </div>
 
-          <div className="px-3 sm:px-8 pb-8 space-y-4">
+          <div className="px-3 sm:px-8 pb-8 space-y-3">
             {projectWallets.map(item => {
               const isDebt = item.totalBalance < 0;
+              // Short line (project, customers, balance) after Show less; Details opens the full card again
+              if (pwOpenProjects[item.projectName] === false) {
+                const pwCur = language === 'ar' ? 'ج.م' : 'L.E.';
+                const pwCustomers = item.allocations.map(a => a.customer.name).join(', ');
+                const openPw = () => setPwOpenProjects(prev => ({ ...prev, [item.projectName]: true }));
+                return (
+                  <div
+                    key={item.projectName}
+                    data-testid="pw-compact"
+                    data-project={item.projectName}
+                    role="button"
+                    tabIndex={0}
+                    onClick={openPw}
+                    onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openPw(); } }}
+                    className={`flex items-center gap-6 flex-wrap px-4 sm:px-6 py-3 border rounded-2xl cursor-pointer select-none transition-colors ${isDebt ? 'border-rose-200 bg-rose-50/40 hover:bg-rose-50' : 'border-slate-200 bg-white hover:bg-blue-50/60'}`}
+                    title={language === 'ar' ? 'انقر لعرض التفاصيل' : 'Click to show details'}
+                  >
+                    <div className="flex items-center gap-3 min-w-[240px] flex-1">
+                      <i className="fa-solid fa-folder text-violet-500"></i>
+                      <div className="min-w-0">
+                        <div className="text-[13px] font-bold text-violet-700 break-words [overflow-wrap:anywhere]">
+                          {item.projectName}
+                          <span className="ms-2 text-[11px] font-medium text-slate-400">
+                            {item.orders.length} {item.orders.length === 1 ? (language === 'ar' ? 'طلب إطاري' : 'blanket order') : (language === 'ar' ? 'طلبات إطارية' : 'blanket orders')}
+                          </span>
+                        </div>
+                        <div className="text-[12px] font-medium text-slate-600 truncate max-w-[520px]" title={pwCustomers}>
+                          {pwCustomers || (language === 'ar' ? 'لا توجد تخصيصات للعملاء' : 'No customer allocations')}
+                        </div>
+                      </div>
+                    </div>
+                    <div className="flex flex-col leading-tight shrink-0 text-end">
+                      <span className="text-[11px] font-medium text-slate-400">
+                        {isDebt ? (language === 'ar' ? 'إجمالي دين المشروع' : 'Total project debt') : (language === 'ar' ? 'إجمالي محفظة المشروع' : 'Total project wallet')}
+                      </span>
+                      <span className={`text-[14px] font-semibold font-mono ${isDebt ? 'text-rose-600' : item.totalBalance > 0 ? 'text-emerald-600' : 'text-slate-500'}`}>
+                        {item.totalBalance > 0 ? `+${item.totalBalance.toLocaleString()} ${pwCur}` : isDebt ? `-${Math.abs(item.totalBalance).toLocaleString()} ${pwCur}` : `0.00 ${pwCur}`}
+                      </span>
+                    </div>
+                    <span className="text-[11px] font-semibold text-blue-600 whitespace-nowrap">
+                      {language === 'ar' ? 'التفاصيل' : 'Details'} <i className="fa-solid fa-chevron-down text-[9px]"></i>
+                    </span>
+                  </div>
+                );
+              }
               return (
                 <div key={item.projectName} className={`border rounded-3xl overflow-hidden ${isDebt ? 'border-rose-200' : 'border-slate-200'}`}>
                   {/* Project Header */}
                   <div data-testid="pw-header" className={`flex flex-wrap items-center justify-between gap-4 px-4 sm:px-6 py-4 ${isDebt ? 'bg-rose-900' : 'bg-slate-900'}`}>
                     <div className="flex items-start sm:items-center gap-3 min-w-0 flex-1 basis-full sm:basis-auto">
+                      {/* Back to the short line */}
+                      <button
+                        type="button"
+                        data-testid="pw-show-less"
+                        onClick={() => setPwOpenProjects(prev => ({ ...prev, [item.projectName]: false }))}
+                        className="w-6 h-6 mt-1.5 sm:mt-0 rounded-md bg-white/10 hover:bg-white/20 text-white/80 border border-white/20 flex items-center justify-center shrink-0"
+                        title={language === 'ar' ? 'عرض مختصر' : 'Show less'}
+                      >
+                        <i className="fa-solid fa-chevron-up text-[9px]"></i>
+                      </button>
                       <div className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${isDebt ? 'bg-rose-500/20 text-rose-300' : 'bg-violet-500/20 text-violet-300'}`}>
                         <i className="fa-solid fa-diagram-project"></i>
                       </div>
                       <div className="min-w-0 flex-1">
                         <div className="font-black text-white text-base flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0">
                           <span data-testid="pw-name" className="min-w-0 break-words [overflow-wrap:anywhere]">{item.projectName}</span>
-                          <span className="shrink-0 px-2 py-0.5 rounded-md bg-white/10 text-white/80 font-sans text-[10px] font-black uppercase tracking-wider">
+                          <span className="shrink-0 px-2 py-0.5 rounded-md bg-white/10 text-white/80 font-sans text-[11px] font-semibold">
                             {item.orders.length} {item.orders.length === 1 ? (language === 'ar' ? 'طلب إطاري' : 'Blanket Order') : (language === 'ar' ? 'طلبات إطارية' : 'Blanket Orders')}
                           </span>
                         </div>
@@ -5868,24 +6110,24 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                       </div>
                     </div>
                     <div className="text-end shrink-0">
-                      <div className="text-[9px] font-black uppercase text-slate-400 tracking-widest">
+                      <div className="text-[11px] font-medium text-slate-400">
                         {isDebt ? (language === 'ar' ? 'إجمالي دين المشروع' : 'Total Project Debt') : (language === 'ar' ? 'إجمالي محفظة المشروع' : 'Total Project Wallet')}
                       </div>
                       <div className={`text-lg font-black font-mono ${isDebt ? 'text-rose-400' : 'text-emerald-400'}`}>
                         {item.totalBalance > 0 ? `+${item.totalBalance.toLocaleString()} ${language === 'ar' ? 'ج.م' : 'L.E.'}` : item.totalBalance < 0 ? `-${Math.abs(item.totalBalance).toLocaleString()} ${language === 'ar' ? 'ج.م' : 'L.E.'}` : `0.00 ${language === 'ar' ? 'ج.م' : 'L.E.'}`}
-                        {isDebt && <span className="text-[9px] font-black ml-1.5 opacity-70 uppercase font-sans tracking-wider">{language === 'ar' ? '(دين)' : '(Debt)'}</span>}
+                        {isDebt && <span className="text-[11px] font-semibold ml-1.5 opacity-70 font-sans">{language === 'ar' ? '(دين)' : '(Debt)'}</span>}
                       </div>
                     </div>
                   </div>
 
                   {/* Customer Allocations Table */}
                   <div className="p-3 sm:p-6 bg-slate-50/50 space-y-4">
-                    <div className="text-[10px] font-black uppercase text-slate-500 tracking-wider">
+                    <div className="text-[12px] font-semibold text-slate-600">
                       {language === 'ar' ? 'تخصيصات العملاء والطلبات الإطارية للمشروع' : 'Customer Allocations & Project Blanket Orders'}
                     </div>
                     <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white">
                       <table className="w-full text-start" dir={language === 'ar' ? 'rtl' : 'ltr'}>
-                        <thead className="bg-slate-100 text-[9px] font-black uppercase text-slate-400 tracking-widest">
+                        <thead className="bg-slate-50 text-[12px] font-semibold text-slate-500 border-b border-slate-100">
                           <tr>
                             <SortTh sorter={fs} table={`pwAlloc-${item.projectName}`} col="customer" className="px-6 py-3">{language === 'ar' ? 'العميل' : 'Customer'}</SortTh>
                             <SortTh sorter={fs} table={`pwAlloc-${item.projectName}`} col="orders" className="px-6 py-3">{language === 'ar' ? 'الطلبات الإطارية المرتبطة' : 'Related Blanket Orders'}</SortTh>
@@ -5979,9 +6221,9 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
             {(arData || apData) && (
               <div data-testid="ar-ap" className="grid grid-cols-1 lg:grid-cols-2 gap-4 mt-6">
                 <div className="border border-slate-200 rounded-2xl p-4">
-                  <div className="text-xs font-black uppercase tracking-widest text-slate-500 mb-2">{language === 'ar' ? 'حسابات القبض (العملاء)' : 'Accounts Receivable (customers owe us)'}: {Number(arData?.total || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}</div>
+                  <div className="text-[13px] font-semibold text-slate-700 mb-2">{language === 'ar' ? 'حسابات القبض (العملاء)' : 'Accounts Receivable (customers owe us)'}: {Number(arData?.total || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}</div>
                   <table className="w-full text-xs">
-                    <thead className="text-[9px] font-black uppercase text-slate-400 tracking-widest"><tr>
+                    <thead className="text-[12px] font-semibold text-slate-500"><tr>
                       <SortTh sorter={fs} table="arByProject" col="name" className="py-1 text-start">{language === 'ar' ? 'العميل / المشروع' : 'Customer / Project'}</SortTh>
                       <SortTh sorter={fs} table="arByProject" col="amount" className="py-1 text-right">{language === 'ar' ? 'المستحق' : 'Receivable'}</SortTh>
                     </tr></thead>
@@ -5990,9 +6232,9 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                   </tbody></table>
                 </div>
                 <div className="border border-slate-200 rounded-2xl p-4">
-                  <div className="text-xs font-black uppercase tracking-widest text-slate-500 mb-2">{language === 'ar' ? 'حسابات الدفع (الموردون)' : 'Accounts Payable (we owe suppliers)'}: {Number(apData?.total || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}</div>
+                  <div className="text-[13px] font-semibold text-slate-700 mb-2">{language === 'ar' ? 'حسابات الدفع (الموردون)' : 'Accounts Payable (we owe suppliers)'}: {Number(apData?.total || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}</div>
                   <table className="w-full text-xs">
-                    <thead className="text-[9px] font-black uppercase text-slate-400 tracking-widest"><tr>
+                    <thead className="text-[12px] font-semibold text-slate-500"><tr>
                       <SortTh sorter={fs} table="apBySupplier" col="name" className="py-1 text-start">{language === 'ar' ? 'المورد' : 'Supplier'}</SortTh>
                       <SortTh sorter={fs} table="apBySupplier" col="amount" className="py-1 text-right">{language === 'ar' ? 'المستحق' : 'Payable'}</SortTh>
                     </tr></thead>
@@ -6005,7 +6247,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
 
             {whtMissing && whtMissing.items && whtMissing.items.length > 0 && (
               <div data-testid="wht-missing" className="mt-6 bg-white border border-amber-300 rounded-2xl p-4">
-                <div className="text-xs font-black uppercase tracking-widest text-amber-700 mb-2">{language === 'ar' ? 'شهادات الخصم من المنبع المفقودة (يجب تحصيلها قبل 30 نوفمبر)' : 'Missing withholding certificates (collect by 30 November)'}: {Number(whtMissing.total || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}</div>
+                <div className="text-[13px] font-semibold text-amber-700 mb-2">{language === 'ar' ? 'شهادات الخصم من المنبع المفقودة (يجب تحصيلها قبل 30 نوفمبر)' : 'Missing withholding certificates (collect by 30 November)'}: {Number(whtMissing.total || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}</div>
                 <div className="overflow-x-auto"><table className="w-full min-w-[480px] text-xs"><thead><tr className="text-left text-slate-500"><SortTh sorter={fs} table="whtMissing" col="customer">Customer</SortTh><SortTh sorter={fs} table="whtMissing" col="po">PO</SortTh><SortTh sorter={fs} table="whtMissing" col="date">Date</SortTh><SortTh sorter={fs} table="whtMissing" col="deadline">Deadline</SortTh><SortTh sorter={fs} table="whtMissing" col="amount" className="text-right">Amount</SortTh></tr></thead><tbody>
                   {fs.sort('whtMissing', whtMissing.items, { customer: (r: any) => r.customerName, po: (r: any) => r.internalOrderNumber, date: (r: any) => asDate(r.date), deadline: (r: any) => asDate(r.deadline), amount: (r: any) => Number(r.amount) }).map((r: any) => (<tr key={r.orderId} className={r.overdue ? 'text-red-600 font-bold' : ''}><td className="py-1">{r.customerName}</td><td>{r.internalOrderNumber}</td><td>{r.date}</td><td>{r.deadline}{r.overdue ? ' (OVERDUE)' : ''}</td><td className="text-right">{Number(r.amount).toLocaleString(undefined, { minimumFractionDigits: 2 })}</td></tr>))}
                 </tbody></table></div>
@@ -6028,7 +6270,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
             {dashboardFilter && dashboardFilter.poKeys && (
               <div className="flex items-center justify-between gap-3 px-4 py-2 rounded-xl bg-blue-50 border border-blue-200" data-testid="finance-dashboard-supplier-filter">
                 <span className="text-xs font-bold text-blue-800"><i className="fa-solid fa-chart-pie me-2"></i>{t('financeDashboard.supplierFilterBanner', { count: String(dashboardFilter.poKeys.length), slice: t(`financeDashboard.supplierSlices.${dashboardFilter.slice}`) })}</span>
-                <button type="button" onClick={() => onClearDashboardFilter && onClearDashboardFilter()} className="text-[10px] font-black uppercase text-blue-700 hover:text-blue-900" data-testid="finance-dashboard-supplier-filter-clear">{t('financeDashboard.clearFilter')}</button>
+                <button type="button" onClick={() => onClearDashboardFilter && onClearDashboardFilter()} className="text-[12px] font-bold text-blue-700 hover:text-blue-900" data-testid="finance-dashboard-supplier-filter-clear">{t('financeDashboard.clearFilter')}</button>
               </div>
             )}
           {/* Header & View Mode Switcher */}
@@ -6080,7 +6322,8 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
             </div>
           </div>
 
-          {/* Supplier Financial KPI Summary Cards */}
+          {/* Supplier Financial KPI Summary Cards: white, as on Finance > Orders; the selected card (the active filter) keeps its colour
+              border and a still dot; the small line under the number is always shown */}
           <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-4">
             {/* 1. Committed POs (Gross) - Default */}
             <div
@@ -6088,25 +6331,25 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                 setSupplierPoViewMode('orders');
                 setSupplierMetricFilter('gross');
               }}
-              className={`p-4 rounded-2xl transition-all cursor-pointer select-none ${
+              className={`group/card p-4 rounded-2xl transition-all cursor-pointer select-none ${
                 supplierMetricFilter === 'gross'
-                  ? 'bg-blue-50/90 border-2 border-blue-600 shadow-md ring-4 ring-blue-500/20 -translate-y-0.5 z-20'
-                  : 'bg-blue-50/70 border border-blue-200 shadow-xs hover:border-blue-400 hover:shadow-sm hover:-translate-y-0.5 opacity-85 hover:opacity-100 z-10'
+                  ? 'bg-white border-2 border-blue-600 shadow-sm ring-2 ring-blue-500/25 z-20'
+                  : 'bg-white border border-slate-200 hover:border-slate-300 hover:shadow-sm z-10'
               }`}
             >
-              <div className="text-[9px] font-black uppercase tracking-wider text-blue-700 mb-1 flex items-center justify-between">
+              <div className="text-[11px] font-semibold text-slate-600 mb-1 flex items-center justify-between">
                 <div className="flex items-center gap-1.5">
                   <i className="fa-solid fa-file-invoice text-blue-600"></i>
                   <span>{language === 'ar' ? 'إجمالي قيمة المشتريات' : 'Committed POs (Gross)'}</span>
                 </div>
                 {supplierMetricFilter === 'gross' && (
-                  <span className="w-1.5 h-1.5 rounded-full bg-blue-600 animate-pulse shrink-0"></span>
+                  <span className="w-1.5 h-1.5 rounded-full bg-blue-600 shrink-0"></span>
                 )}
               </div>
               <div className="text-xl font-black text-blue-950 font-mono">
                 {supplierPoSummaryMetrics.totalGross.toLocaleString(undefined, { maximumFractionDigits: 0 })}
               </div>
-              <div className="text-[8px] font-bold text-blue-600 mt-1 uppercase">
+              <div className="text-[10px] font-semibold text-slate-500 mt-1">
                 {language === 'ar' ? `صافي: ${supplierPoSummaryMetrics.totalNetValue.toLocaleString(undefined, { maximumFractionDigits: 0 })} ج.م` : `Net: ${supplierPoSummaryMetrics.totalNetValue.toLocaleString(undefined, { maximumFractionDigits: 0 })} L.E.`}
               </div>
             </div>
@@ -6117,25 +6360,25 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                 setSupplierPoViewMode('orders');
                 setSupplierMetricFilter(supplierMetricFilter === 'vat' ? 'gross' : 'vat');
               }}
-              className={`p-4 rounded-2xl transition-all cursor-pointer select-none ${
+              className={`group/card p-4 rounded-2xl transition-all cursor-pointer select-none ${
                 supplierMetricFilter === 'vat'
-                  ? 'bg-purple-50/90 border-2 border-purple-600 shadow-md ring-4 ring-purple-500/20 -translate-y-0.5 z-20'
-                  : 'bg-purple-50/70 border border-purple-200 shadow-xs hover:border-purple-400 hover:shadow-sm hover:-translate-y-0.5 opacity-85 hover:opacity-100 z-10'
+                  ? 'bg-white border-2 border-purple-600 shadow-sm ring-2 ring-purple-500/25 z-20'
+                  : 'bg-white border border-slate-200 hover:border-slate-300 hover:shadow-sm z-10'
               }`}
             >
-              <div className="text-[9px] font-black uppercase tracking-wider text-purple-700 mb-1 flex items-center justify-between">
+              <div className="text-[11px] font-semibold text-slate-600 mb-1 flex items-center justify-between">
                 <div className="flex items-center gap-1.5">
                   <i className="fa-solid fa-receipt text-purple-600"></i>
                   <span>{language === 'ar' ? `ضريبة المدخلات (${pctLabel(supplierPoRates, true)})` : `Input VAT (${pctLabel(supplierPoRates, false)})`}</span>
                 </div>
                 {supplierMetricFilter === 'vat' && (
-                  <span className="w-1.5 h-1.5 rounded-full bg-purple-600 animate-pulse shrink-0"></span>
+                  <span className="w-1.5 h-1.5 rounded-full bg-purple-600 shrink-0"></span>
                 )}
               </div>
               <div className="text-xl font-black text-purple-950 font-mono">
                 {supplierPoSummaryMetrics.totalTax.toLocaleString(undefined, { maximumFractionDigits: 0 })}
               </div>
-              <div className="text-[8px] font-bold text-purple-600 mt-1 uppercase">
+              <div className="text-[10px] font-semibold text-slate-500 mt-1">
                 {language === 'ar' ? 'ضريبة مدخلات قابلة للخصم' : 'Recoverable Tax Credit'}
               </div>
             </div>
@@ -6146,25 +6389,25 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                 setSupplierPoViewMode('orders');
                 setSupplierMetricFilter(supplierMetricFilter === 'delivered' ? 'gross' : 'delivered');
               }}
-              className={`p-4 rounded-2xl transition-all cursor-pointer select-none ${
+              className={`group/card p-4 rounded-2xl transition-all cursor-pointer select-none ${
                 supplierMetricFilter === 'delivered'
-                  ? 'bg-teal-50/90 border-2 border-teal-600 shadow-md ring-4 ring-teal-500/20 -translate-y-0.5 z-20'
-                  : 'bg-teal-50/70 border border-teal-200 shadow-xs hover:border-teal-400 hover:shadow-sm hover:-translate-y-0.5 opacity-85 hover:opacity-100 z-10'
+                  ? 'bg-white border-2 border-teal-600 shadow-sm ring-2 ring-teal-500/25 z-20'
+                  : 'bg-white border border-slate-200 hover:border-slate-300 hover:shadow-sm z-10'
               }`}
             >
-              <div className="text-[9px] font-black uppercase tracking-wider text-teal-700 mb-1 flex items-center justify-between">
+              <div className="text-[11px] font-semibold text-slate-600 mb-1 flex items-center justify-between">
                 <div className="flex items-center gap-1.5">
                   <i className="fa-solid fa-boxes-stacked text-teal-600"></i>
                   <span>{language === 'ar' ? 'القيمة المستلمة بالمخزن' : 'Delivered Value'}</span>
                 </div>
                 {supplierMetricFilter === 'delivered' && (
-                  <span className="w-1.5 h-1.5 rounded-full bg-teal-600 animate-pulse shrink-0"></span>
+                  <span className="w-1.5 h-1.5 rounded-full bg-teal-600 shrink-0"></span>
                 )}
               </div>
               <div className="text-xl font-black text-teal-950 font-mono">
                 {supplierAnalytics.reduce((s, x) => s + x.delivered, 0).toLocaleString(undefined, { maximumFractionDigits: 0 })}
               </div>
-              <div className="text-[8px] font-bold text-teal-600 mt-1 uppercase">
+              <div className="text-[10px] font-semibold text-slate-500 mt-1">
                 {language === 'ar' ? 'بضائع مستلمة فعلياً' : 'Physical Receipt at Hub'}
               </div>
             </div>
@@ -6175,29 +6418,29 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                 setSupplierPoViewMode('orders');
                 setSupplierMetricFilter(supplierMetricFilter === 'paid' ? 'gross' : 'paid');
               }}
-              className={`p-4 rounded-2xl transition-all cursor-pointer select-none ${
+              className={`group/card p-4 rounded-2xl transition-all cursor-pointer select-none ${
                 supplierMetricFilter === 'paid'
-                  ? 'bg-emerald-50/90 border-2 border-emerald-600 shadow-md ring-4 ring-emerald-500/20 -translate-y-0.5 z-20'
-                  : 'bg-emerald-50/70 border border-emerald-200 shadow-xs hover:border-emerald-400 hover:shadow-sm hover:-translate-y-0.5 opacity-85 hover:opacity-100 z-10'
+                  ? 'bg-white border-2 border-emerald-600 shadow-sm ring-2 ring-emerald-500/25 z-20'
+                  : 'bg-white border border-slate-200 hover:border-slate-300 hover:shadow-sm z-10'
               }`}
             >
-              <div className="text-[9px] font-black uppercase tracking-wider text-emerald-700 mb-1 flex items-center justify-between">
+              <div className="text-[11px] font-semibold text-slate-600 mb-1 flex items-center justify-between">
                 <div className="flex items-center gap-1.5">
                   <i className="fa-solid fa-money-bill-transfer text-emerald-600"></i>
                   <span>{language === 'ar' ? 'المدفوع للموردين' : 'Paid to Suppliers'}</span>
                 </div>
                 {supplierMetricFilter === 'paid' && (
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 animate-pulse shrink-0"></span>
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 shrink-0"></span>
                 )}
               </div>
               <div className="text-xl font-black text-emerald-950 font-mono">
                 <span data-testid="sup-paid-card-total">{(supplierPoSummaryMetrics.totalPaid + supplierUnallocatedTotal).toLocaleString(undefined, { maximumFractionDigits: 0 })}</span>
               </div>
-              <div className="text-[8px] font-bold text-emerald-600 mt-1 uppercase">
+              <div className="text-[10px] font-semibold text-slate-500 mt-1">
                 {language === 'ar' ? 'إجمالي المدفوعات المسجلة (ج.م)' : 'Recorded Disbursements (L.E.)'}
               </div>
               {/* R36 batch B2 (screen check): a payment not yet allocated to a PO is paid money too (the card showed 0 against 300 unallocated) */}
-              <div data-testid="sup-paid-card-unallocated" className="text-[8px] font-bold text-emerald-700 mt-0.5">
+              <div data-testid="sup-paid-card-unallocated" className="text-[10px] font-semibold text-slate-500 mt-0.5">
                 {language === 'ar' ? `منها غير مخصص لأوامر شراء: ${supplierUnallocatedTotal.toLocaleString(undefined, { maximumFractionDigits: 2 })}` : `of which not allocated to a PO: ${supplierUnallocatedTotal.toLocaleString(undefined, { maximumFractionDigits: 2 })}`}
               </div>
             </div>
@@ -6208,25 +6451,25 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                 setSupplierPoViewMode('orders');
                 setSupplierMetricFilter(supplierMetricFilter === 'due' ? 'gross' : 'due');
               }}
-              className={`p-4 rounded-2xl transition-all cursor-pointer select-none ${
+              className={`group/card p-4 rounded-2xl transition-all cursor-pointer select-none ${
                 supplierMetricFilter === 'due'
-                  ? 'bg-rose-50/90 border-2 border-rose-600 shadow-md ring-4 ring-rose-500/20 -translate-y-0.5 z-20'
-                  : 'bg-rose-50/70 border border-rose-200 shadow-xs hover:border-rose-400 hover:shadow-sm hover:-translate-y-0.5 opacity-85 hover:opacity-100 z-10'
+                  ? 'bg-white border-2 border-rose-600 shadow-sm ring-2 ring-rose-500/25 z-20'
+                  : 'bg-white border border-slate-200 hover:border-slate-300 hover:shadow-sm z-10'
               }`}
             >
-              <div className="text-[9px] font-black uppercase tracking-wider text-rose-700 mb-1 flex items-center justify-between">
+              <div className="text-[11px] font-semibold text-slate-600 mb-1 flex items-center justify-between">
                 <div className="flex items-center gap-1.5">
                   <i className="fa-solid fa-clock-rotate-left text-rose-600"></i>
                   <span>{language === 'ar' ? 'رصيد الموردين المستحق' : 'Open AP Balance (Due)'}</span>
                 </div>
                 {supplierMetricFilter === 'due' && (
-                  <span className="w-1.5 h-1.5 rounded-full bg-rose-600 animate-pulse shrink-0"></span>
+                  <span className="w-1.5 h-1.5 rounded-full bg-rose-600 shrink-0"></span>
                 )}
               </div>
               <div className="text-xl font-black text-rose-950 font-mono">
                 {supplierPoSummaryMetrics.totalBalanceDue.toLocaleString(undefined, { maximumFractionDigits: 0 })}
               </div>
-              <div className="text-[8px] font-bold text-rose-600 mt-1 uppercase">
+              <div className="text-[10px] font-semibold text-slate-500 mt-1">
                 {language === 'ar' ? 'ديون مستحقة السداد (ج.م)' : 'Outstanding Liabilities (L.E.)'}
               </div>
             </div>
@@ -6237,25 +6480,25 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                 setSupplierPoViewMode('orders');
                 setSupplierMetricFilter(supplierMetricFilter === 'fulfillment' ? 'gross' : 'fulfillment');
               }}
-              className={`p-4 rounded-2xl transition-all cursor-pointer select-none ${
+              className={`group/card p-4 rounded-2xl transition-all cursor-pointer select-none ${
                 supplierMetricFilter === 'fulfillment'
-                  ? 'bg-slate-100 border-2 border-slate-700 shadow-md ring-4 ring-slate-500/20 -translate-y-0.5 z-20'
-                  : 'bg-slate-50 border border-slate-200 shadow-xs hover:border-slate-400 hover:shadow-sm hover:-translate-y-0.5 opacity-85 hover:opacity-100 z-10'
+                  ? 'bg-white border-2 border-slate-700 shadow-sm ring-2 ring-slate-500/25 z-20'
+                  : 'bg-white border border-slate-200 hover:border-slate-300 hover:shadow-sm z-10'
               }`}
             >
-              <div className="text-[9px] font-black uppercase tracking-wider text-slate-600 mb-1 flex items-center justify-between">
+              <div className="text-[11px] font-semibold text-slate-600 mb-1 flex items-center justify-between">
                 <div className="flex items-center gap-1.5">
                   <i className="fa-solid fa-list-check text-slate-600"></i>
                   <span>{language === 'ar' ? 'حالة التوريد والاستلام' : 'Fulfillment Status'}</span>
                 </div>
                 {supplierMetricFilter === 'fulfillment' && (
-                  <span className="w-1.5 h-1.5 rounded-full bg-slate-700 animate-pulse shrink-0"></span>
+                  <span className="w-1.5 h-1.5 rounded-full bg-slate-700 shrink-0"></span>
                 )}
               </div>
               <div className="text-xl font-black text-slate-900 font-mono">
                 {supplierPoSummaryMetrics.allReceivedCount} / {supplierPoSummaryMetrics.totalCount}
               </div>
-              <div className="text-[8px] font-bold text-slate-500 mt-1 uppercase">
+              <div className="text-[10px] font-semibold text-slate-500 mt-1">
                 {supplierPoSummaryMetrics.partialReceivedCount} {language === 'ar' ? 'جزئي' : 'Partial'} • {supplierPoSummaryMetrics.pendingDeliveryCount} {language === 'ar' ? 'قيد التوريد' : 'Pending'}
               </div>
             </div>
@@ -6339,7 +6582,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
               {/* Supplier POs Table */}
               <div className="overflow-x-auto rounded-3xl border border-slate-200 shadow-xs">
                 <table className="w-full text-start text-xs" dir={language === 'ar' ? 'rtl' : 'ltr'}>
-                  <thead className="bg-slate-100 text-[9px] font-black uppercase text-slate-400 tracking-widest border-b border-slate-200">
+                  <thead className="bg-slate-100 text-[12px] font-semibold text-slate-500 border-b border-slate-200">
                     <tr>
                       <th className="w-8 px-3 py-3.5 text-center"></th>
                       <SortTh sorter={fs} table="supplierPOs" col="customerPo" className="px-5 py-3.5 text-start">{language === 'ar' ? 'أمر شراء العميل' : 'Customer PO #'}</SortTh>
@@ -6556,7 +6799,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                                   {/* Components Breakdown Table */}
                                   <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-xs">
                                     <table className="w-full text-start text-xs">
-                                      <thead className="bg-slate-100 text-[9px] font-black uppercase text-slate-400 tracking-widest border-b border-slate-200">
+                                      <thead className="bg-slate-100 text-[12px] font-semibold text-slate-500 border-b border-slate-200">
                                         <tr>
                                           <SortTh sorter={fs} table={`spoComp-${po.id}`} col="description" className="px-5 py-3 text-start">{language === 'ar' ? 'وصف المكون' : 'Component Description'}</SortTh>
                                           <SortTh sorter={fs} table={`spoComp-${po.id}`} col="parentItem" className="px-5 py-3 text-start">{language === 'ar' ? 'بند طلب العميل' : 'Parent Order Item'}</SortTh>
@@ -6783,7 +7026,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
 
                   <div className="overflow-x-auto rounded-3xl border border-slate-200 shadow-xs">
                     <table className="w-full text-start text-xs" dir={language === 'ar' ? 'rtl' : 'ltr'}>
-                      <thead className="bg-slate-100 text-[9px] font-black uppercase text-slate-400 tracking-widest">
+                      <thead className="bg-slate-100 text-[12px] font-semibold text-slate-500">
                         <tr>
                           <SortTh sorter={fs} table="apMaster" col="supplier" className="px-6 py-3.5">{language === 'ar' ? 'اسم المورد وبيانات الاتصال' : 'Supplier Name & Contact'}</SortTh>
                           <SortTh sorter={fs} table="apMaster" col="components" className="px-4 py-3.5 text-center">{language === 'ar' ? 'المكونات' : 'Components'}</SortTh>
@@ -7095,7 +7338,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                       </h3>
                       <div className="border border-slate-200 rounded-2xl overflow-x-auto">
                         <table className="w-full text-start">
-                          <thead className="bg-slate-50 text-[10px] font-black uppercase text-slate-400 tracking-widest border-b border-slate-100">
+                          <thead className="bg-slate-50 text-[12px] font-semibold text-slate-500 border-b border-slate-100">
                             <tr>
                               <SortTh sorter={fs} table="supPayHist" col="date" className="px-6 py-4">{t("common.date") || "Date"}</SortTh>
                               <SortTh sorter={fs} table="supPayHist" col="amount" className="px-6 py-4">{t("common.amount") || "Amount"}</SortTh>
@@ -7171,7 +7414,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                       </h3>
                       <div className="border border-slate-200 rounded-2xl overflow-x-auto bg-white shadow-sm">
                         <table className="w-full text-start text-sm whitespace-nowrap">
-                          <thead className="bg-slate-50 text-[9px] font-black uppercase text-slate-400 tracking-widest border-b border-slate-100">
+                          <thead className="bg-slate-50 text-[12px] font-semibold text-slate-500 border-b border-slate-100">
                             <tr>
                               <SortTh sorter={fs} table="supLedgerComp" col="po" className="px-6 py-4">{t("finance.supplier.poNumber")}</SortTh>
                               <SortTh sorter={fs} table="supLedgerComp" col="description" className="px-6 py-4">{t("finance.billing.description") || "Description"}</SortTh>
@@ -7627,13 +7870,13 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
             {dashboardFilter && !dashboardFilter.poKeys && (
               <div className="flex items-center justify-between gap-3 px-4 py-2 rounded-xl bg-blue-50 border border-blue-200" data-testid="finance-dashboard-filter">
                 <span className="text-xs font-bold text-blue-800"><i className="fa-solid fa-chart-pie me-2"></i>{t('financeDashboard.filterBanner', { count: String(dashboardFilter.orderIds.length), slice: t(`financeDashboard.slices.${dashboardFilter.slice}`) })}</span>
-                <button type="button" onClick={() => onClearDashboardFilter && onClearDashboardFilter()} className="text-[10px] font-black uppercase text-blue-700 hover:text-blue-900" data-testid="finance-dashboard-filter-clear">{t('financeDashboard.clearFilter')}</button>
+                <button type="button" onClick={() => onClearDashboardFilter && onClearDashboardFilter()} className="text-[12px] font-bold text-blue-700 hover:text-blue-900" data-testid="finance-dashboard-filter-clear">{t('financeDashboard.clearFilter')}</button>
               </div>
             )}
             {/* Header bar */}
             <div className="flex flex-wrap items-center justify-between gap-3 px-1">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="text-xs font-black uppercase tracking-wider text-slate-700">
+                <span className="text-sm font-bold text-slate-700">
                   {orderListScope === 'fulfilled'
                     ? (language === 'ar' ? 'ملخص المركز المالي للطلبات المكتملة' : 'Fulfilled Orders Financial Summary')
                     : (language === 'ar' ? 'ملخص المركز المالي للطلبات النشطة' : 'Active Orders Financial Summary')}
@@ -7645,19 +7888,19 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                       key={sc}
                       data-testid={`finance-scope-${sc}`}
                       onClick={() => setOrderListScope(sc)}
-                      className={`px-2.5 py-0.5 rounded-full text-[9px] font-black uppercase transition-colors ${orderListScope === sc ? 'bg-white text-blue-700 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}
+                      className={`px-3 py-0.5 rounded-full text-[11px] font-semibold transition-colors ${orderListScope === sc ? 'bg-white text-blue-700 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}
                     >
                       {sc === 'active' ? (language === 'ar' ? 'النشطة' : 'Active') : (language === 'ar' ? 'المكتملة' : 'Fulfilled')}
                     </button>
                   ))}
                 </div>
-                <span className="text-[9px] font-bold text-slate-400 bg-slate-100 px-2 py-0.5 rounded-full uppercase">
+                <span className="text-[11px] font-semibold text-slate-500 bg-slate-100 px-2 py-0.5 rounded-full">
                   {ordersSummaryMetrics.totalOrdersCount} {ordersSummaryMetrics.totalOrdersCount === 1 ? (language === 'ar' ? 'طلب' : 'Order') : (language === 'ar' ? 'طلبات' : 'Orders')}
                 </span>
                 {orderMetricFilter !== 'gross_revenue' && (
                   <button
                     onClick={() => setOrderMetricFilter('gross_revenue')}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[9px] font-black uppercase bg-blue-100 text-blue-700 hover:bg-blue-200 transition-colors cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-blue-100 text-blue-700 hover:bg-blue-200 transition-colors cursor-pointer"
                     title={language === 'ar' ? 'إعادة ضبط الفلتر لعرض جميع الطلبات' : 'Reset filter to show all orders'}
                   >
                     <span>
@@ -7669,7 +7912,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                   </button>
                 )}
               </div>
-              <div className="text-[9px] font-bold text-slate-400 uppercase tracking-widest hidden sm:block">
+              <div className="text-[11px] font-medium text-slate-400 hidden sm:block">
                 {language === 'ar' ? 'معادلة التوازن: الأصول = الخصوم + الأرباح المحققة' : 'Equation: Assets = Liabilities + Realized Equity'}
               </div>
             </div>
@@ -7849,7 +8092,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
 
         <div className="bg-white rounded-[2.5rem] border border-slate-200 shadow-sm overflow-x-auto min-h-[60vh]">
         <table className="w-full text-start" dir={language === 'ar' ? 'rtl' : 'ltr'}>
-          <thead className="bg-slate-900 text-[10px] font-black uppercase text-slate-400 tracking-widest border-b border-white/5">
+          <thead className="bg-slate-900 text-[12px] font-semibold text-slate-400 border-b border-white/5">
             <tr>
               {activeTab === 'blacklist_hold' ? (
                 <>
@@ -7905,26 +8148,39 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
           <tbody className="divide-y divide-slate-50">
             {activeTab === 'blacklist_hold' ? (
               <>
-                {/* v1.0001244: customers and suppliers are one sortable list (any column); unsorted it keeps customers first, then suppliers */}
-                {fs.sort('blacklist', [
-                  ...customers.filter(c => c.name.trim().toLowerCase() !== 'internal stock').map(c => ({ kind: 'customer' as const, e: c })),
-                  ...suppliers.map(sp => ({ kind: 'supplier' as const, e: sp })),
-                ], {
+                {/* v1.0001244: customers and suppliers are one sortable list (any column); unsorted it keeps customers first, then suppliers.
+                    The search box above searches the customer and vendor names here, with its own text: what is typed on Orders does not filter this list. */}
+                {(() => {
+                  const q = blacklistSearch.trim().toLowerCase();
+                  const blacklistRows = [
+                    ...customers.filter(c => c.name.trim().toLowerCase() !== 'internal stock').map(c => ({ kind: 'customer' as const, e: c })),
+                    ...suppliers.map(sp => ({ kind: 'supplier' as const, e: sp })),
+                  ].filter(r => !q || String(r.e.name || '').toLowerCase().includes(q));
+                  if (blacklistRows.length === 0) return (
+                    <tr>
+                      <td colSpan={4} data-testid="blacklist-no-match" className="px-4 py-12 text-center text-[13px] font-semibold text-slate-400">
+                        {q
+                          ? (language === 'ar' ? 'لا يوجد عميل أو مورد يطابق البحث' : 'No customer or vendor matches the search')
+                          : (language === 'ar' ? 'لا يوجد عملاء أو موردون بعد' : 'No customers or vendors yet')}
+                      </td>
+                    </tr>
+                  );
+                  return fs.sort('blacklist', blacklistRows, {
                   name: (r: any) => r.e.name, entityType: (r: any) => r.kind, accountStatus: (r: any) => (r.e.isHold ? 1 : 0), creditAction: (r: any) => (r.e.isHold ? 1 : 0),
                 }).map(({ kind, e }: any) => kind === 'customer' ? ((c: any) => (
                   <tr key={`cust-${c.id}`} className="hover:bg-slate-50/80 transition-colors">
                     <td className="px-4 py-4">
                       <div className="font-black text-slate-800">{c.name}</div>
-                      <div className="text-[10px] text-slate-400 font-bold uppercase mt-1">{t("finance.orders.customerAccount") || "Customer Account"}</div>
+                      <div className="text-[11px] text-slate-400 font-medium mt-1">{t("finance.orders.customerAccount") || "Customer Account"}</div>
                     </td>
-                    <td className="px-4 py-4 text-xs font-bold text-slate-500 uppercase tracking-tighter">{t("finance.entities.clientRelations")}</td>
+                    <td className="px-4 py-4 text-[13px] font-semibold text-slate-500">{t("finance.entities.clientRelations")}</td>
                     <td className="px-4 py-4">
-                      <span className={`px-2 py-0.5 rounded text-[8px] font-black uppercase border ${c.isHold ? 'bg-rose-50 text-rose-600 border-rose-100' : 'bg-emerald-50 text-emerald-600 border-emerald-100'}`}>
+                      <span className={`px-2 py-0.5 rounded text-[11px] font-semibold border ${c.isHold ? 'bg-rose-50 text-rose-600 border-rose-100' : 'bg-emerald-50 text-emerald-600 border-emerald-100'}`}>
                         {c.isHold ? t("finance.entities.creditHold") : t("finance.entities.accountActive")}
                       </span>
                     </td>
                     <td className="px-4 py-4 text-end">
-                      <button onClick={() => setDecisionModal({ type: 'customerHold', entityId: c.id, entityName: c.name, currentValue: c.isHold })} className={`px-4 py-2 rounded-lg text-[9px] font-black uppercase transition-all ${c.isHold ? 'bg-emerald-600 text-white hover:bg-emerald-700' : 'bg-rose-600 text-white hover:bg-rose-700'}`}>
+                      <button onClick={() => setDecisionModal({ type: 'customerHold', entityId: c.id, entityName: c.name, currentValue: c.isHold })} className={`px-4 py-2 rounded-lg text-[12px] font-semibold transition-all ${c.isHold ? 'bg-emerald-600 text-white hover:bg-emerald-700' : 'bg-rose-600 text-white hover:bg-rose-700'}`}>
                         {c.isHold ? t("finance.entities.releaseHold") : t("finance.entities.engageCreditHold")}
                       </button>
                     </td>
@@ -7933,26 +8189,27 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                   <tr key={`sup-${s.id}`} className="hover:bg-slate-50/80 transition-colors">
                     <td className="px-4 py-4">
                       <div className="font-black text-slate-800">{s.name}</div>
-                      <div className="text-[10px] text-slate-400 font-bold uppercase mt-1">{language === 'ar' ? 'حساب المورد' : 'Vendor Account'}</div>
+                      <div className="text-[11px] text-slate-400 font-medium mt-1">{language === 'ar' ? 'حساب المورد' : 'Vendor Account'}</div>
                     </td>
-                    <td className="px-4 py-4 text-xs font-bold text-slate-500 uppercase tracking-tighter">{t("finance.entities.vendorRelations")}</td>
+                    <td className="px-4 py-4 text-[13px] font-semibold text-slate-500">{t("finance.entities.vendorRelations")}</td>
                     <td className="px-4 py-4">
                       <div className="flex flex-col gap-1 items-start">
-                        <span data-testid={`sup-blacklist-badge-${s.id}`} title={s.isBlacklisted ? (s.blacklistReason || '') : ''} className={`px-2 py-0.5 rounded text-[8px] font-black uppercase border ${s.isBlacklisted ? 'bg-rose-50 text-rose-600 border-rose-100' : 'bg-emerald-50 text-emerald-600 border-emerald-100'}`}>
+                        <span data-testid={`sup-blacklist-badge-${s.id}`} title={s.isBlacklisted ? (s.blacklistReason || '') : ''} className={`px-2 py-0.5 rounded text-[11px] font-semibold border ${s.isBlacklisted ? 'bg-rose-50 text-rose-600 border-rose-100' : 'bg-emerald-50 text-emerald-600 border-emerald-100'}`}>
                           {s.isBlacklisted ? t("finance.entities.blacklisted") : t("finance.entities.approvedVendor")}
                         </span>
                         {s.isHold && (
-                          <span className="px-2 py-0.5 rounded text-[8px] font-black uppercase border bg-rose-50 text-rose-600 border-rose-100">{t("finance.entities.creditHold")}</span>
+                          <span className="px-2 py-0.5 rounded text-[11px] font-semibold border bg-rose-50 text-rose-600 border-rose-100">{t("finance.entities.creditHold")}</span>
                         )}
                       </div>
                     </td>
                     <td className="px-4 py-4 text-end">
-                      <button data-testid={`sup-blacklist-btn-${s.id}`} onClick={() => setDecisionModal({ type: 'supplierBlacklist', entityId: s.id, entityName: s.name, currentValue: !!s.isBlacklisted })} className={`px-4 py-2 rounded-lg text-[9px] font-black uppercase transition-all ${s.isBlacklisted ? 'bg-emerald-600 text-white hover:bg-emerald-700' : 'bg-rose-600 text-white hover:bg-rose-700'}`}>
+                      <button data-testid={`sup-blacklist-btn-${s.id}`} onClick={() => setDecisionModal({ type: 'supplierBlacklist', entityId: s.id, entityName: s.name, currentValue: !!s.isBlacklisted })} className={`px-4 py-2 rounded-lg text-[12px] font-semibold transition-all ${s.isBlacklisted ? 'bg-emerald-600 text-white hover:bg-emerald-700' : 'bg-rose-600 text-white hover:bg-rose-700'}`}>
                         {s.isBlacklisted ? t("finance.entities.restoreVendor") : t("finance.entities.blacklistVendor")}
                       </button>
                     </td>
                   </tr>
-                ))(e))}
+                ))(e));
+                })()}
               </>
             ) : (() => {
               const renderOrderRowContent = (o: CustomerOrder, orderIdx: number) => {
@@ -7978,6 +8235,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                 });
 
                 const isExpanded = Boolean(expandedOrderIds[o.id]);
+                const showFullRow = isExpanded || isFullRow(o.id);
                 const isEvenRow = orderIdx % 2 === 1;
                 const rowBg = o.status === OrderStatus.NEGATIVE_MARGIN
                   ? 'bg-rose-50/30'
@@ -7987,8 +8245,153 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                   ? 'bg-slate-100/60'
                   : 'bg-white';
 
+                // What both the compact and the full row show of an order.
+                const forceAuth = (o.status === OrderStatus.NEGATIVE_MARGIN || (Boolean((o as any).marginHoldOpen) && !marginBlanket(o, { contracts, orders }) && !isInternalStockOrder(o as any) && o.status !== OrderStatus.IN_HOLD && o.status !== OrderStatus.REJECTED)) && (
+                  <button
+                    onClick={() => setDecisionModal({ type: 'marginRelease', entityId: o.id, entityName: o.internalOrderNumber })}
+                    className="px-1.5 py-1 min-h-[32px] bg-rose-600 hover:bg-rose-700 text-white rounded-lg text-[8px] font-black uppercase shadow-sm shadow-rose-200 shrink-0 flex flex-col items-center justify-center text-center leading-tight"
+                    title="Force Margin Authorization"
+                  >
+                    <span>{language === 'ar' ? 'اعتماد' : 'Force'}</span>
+                    <span>{language === 'ar' ? 'إجباري' : 'Auth'}</span>
+                  </button>
+                );
+                const moreActions = () => {
+                  // R46: pay this PO with money already in the customer's wallets (general or any of its project wallets)
+                  const custR46 = (customers || []).find(c => String(c.name || '').trim().toLowerCase() === String(o.customerName || '').trim().toLowerCase());
+                  const isAr = language === 'ar';
+                  const item = 'w-full flex items-center gap-2.5 px-3 py-2 text-[12px] font-semibold text-start transition-colors';
+                  return (
+                    <div className="shrink-0" data-actions-menu>
+                      <button
+                        type="button"
+                        data-testid={`finance-more-actions-${o.id}`}
+                        onClick={(e) => toggleActionsMenu(o.id, e.currentTarget)}
+                        className={`w-8 h-8 rounded-lg border flex items-center justify-center transition-colors ${actionsMenu?.id === o.id ? 'bg-slate-800 text-white border-slate-800' : 'bg-white text-slate-500 border-slate-200 hover:bg-slate-100'}`}
+                        title={isAr ? 'إجراءات أخرى' : 'More actions'}
+                        aria-label={isAr ? 'إجراءات أخرى' : 'More actions'}
+                        aria-expanded={actionsMenu?.id === o.id}
+                      >
+                        <i className="fa-solid fa-ellipsis text-xs"></i>
+                      </button>
+                      {actionsMenu?.id === o.id && (
+                        <div style={actionsMenu.style} className="z-[200] bg-white border border-slate-200 rounded-xl shadow-xl py-1" dir={isAr ? 'rtl' : 'ltr'} data-testid={`finance-more-actions-menu-${o.id}`}>
+                          {custR46 && (
+                            <button
+                              type="button"
+                              data-testid={`po-wallet-move-${o.id}`}
+                              onClick={() => { setActionsMenu(null); setMoveModal({ mode: 'wallet', customerId: custR46.id, orderId: o.id }); }}
+                              className={`${item} text-slate-700 hover:bg-blue-50`}
+                              title={isAr ? 'سداد أمر الشراء من أموال محفظة العميل' : 'Pay this PO from the customer wallet'}
+                            >
+                              <i className="fa-solid fa-wallet w-4 text-blue-600"></i>
+                              {isAr ? 'السداد من المحفظة' : 'Use wallet'}
+                            </button>
+                          )}
+                          {!o.einvoiceRequested && (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                setActionsMenu(null);
+                                if (window.confirm(`Request official Gov. E-Invoice for ${o.internalOrderNumber}?`)) {
+                                  await dataService.requestEInvoice(o.id);
+                                  fetchData();
+                                }
+                              }}
+                              className={`${item} text-slate-700 hover:bg-amber-50`}
+                              title="Request Gov. E-Invoice"
+                            >
+                              <i className="fa-solid fa-landmark w-4 text-amber-600"></i>
+                              {isAr ? 'طلب فاتورة إلكترونية حكومية' : 'Request Gov. e-invoice'}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => { setActionsMenu(null); setDecisionModal({ type: 'orderHold', entityId: o.id, entityName: o.internalOrderNumber, currentValue: o.status === OrderStatus.IN_HOLD }); }}
+                            className={`${item} text-slate-700 hover:bg-amber-50`}
+                            title="Toggle Hold"
+                          >
+                            <i className="fa-solid fa-hand w-4 text-amber-500"></i>
+                            {o.status === OrderStatus.IN_HOLD ? (isAr ? 'إلغاء التعليق' : 'Release hold') : (isAr ? 'تعليق الطلب' : 'Put on hold')}
+                          </button>
+                          <div className="my-1 border-t border-slate-100"></div>
+                          <button
+                            type="button"
+                            onClick={() => { setActionsMenu(null); setDecisionModal({ type: 'orderReject', entityId: o.id, entityName: o.internalOrderNumber }); }}
+                            className={`${item} text-rose-600 hover:bg-rose-50`}
+                            title="Reject Order"
+                          >
+                            <i className="fa-solid fa-ban w-4"></i>
+                            {isAr ? 'رفض الطلب' : 'Reject order'}
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                };
+                const hold = getOrderHoldInfo(o);
+                // Level 1, the compact row: the key facts, in the same columns; a click shows the full row.
+                const statusStyle = getDynamicOrderStatusStyle(o, config);
+                const compactRow = (
+                  <tr
+                    data-testid={`finance-compact-row-${o.id}`}
+                    onClick={() => showOrderDetail(o.id)}
+                    className={`${rowBg} hover:bg-blue-50/60 transition-colors cursor-pointer select-none border-b border-slate-100`}
+                    title={language === 'ar' ? 'انقر لعرض التفاصيل' : 'Click to show details'}
+                  >
+                    {columnOrder.map(col => {
+                      if (col === 'context') return (
+                        <td key={col} className="px-4 py-2.5">
+                          <div className="font-mono text-[11px] font-bold text-blue-600">{o.internalOrderNumber}</div>
+                          <div className="font-semibold text-slate-800 text-[13px] truncate max-w-[420px]">{o.customerName}</div>
+                          <div className="flex flex-wrap gap-x-3 text-[11px] font-medium text-slate-500">
+                            {o.customerReferenceNumber && <span>{language === 'ar' ? 'أمر شراء:' : 'PO:'} {o.customerReferenceNumber}</span>}
+                            {o.invoiceNumber && <span className="text-emerald-700">{language === 'ar' ? 'فاتورة ضريبية:' : 'Tax Invoice:'} {o.invoiceNumber}</span>}
+                            {hold.onHold && <span className="text-amber-700">{hold.kind === 'strategic' ? (language === 'ar' ? 'موقوف من المالية' : 'On hold (Finance)') : (language === 'ar' ? 'معلّق عبر الواجهة البرمجية' : 'On hold (API)')}: {hold.reason || (language === 'ar' ? 'لم يُذكر سبب' : 'No reason provided')}</span>}
+                          </div>
+                        </td>
+                      );
+                      if (col === 'date') return (
+                        <td key={col} className="px-3 py-2.5 text-[13px] font-semibold text-slate-700">{o.orderDate ? new Date(o.orderDate).toLocaleDateString() : 'N/A'}</td>
+                      );
+                      if (col === 'currency') return (
+                        <td key={col} className="px-2.5 py-2.5 text-[13px] font-semibold text-slate-700">{pl.orderCurrency === 'L.E.' && language === 'ar' ? 'ج.م' : pl.orderCurrency}</td>
+                      );
+                      if (col === 'revenue') return (
+                        <td key={col} className="px-3.5 py-2.5 text-[13px] font-bold text-slate-800 whitespace-nowrap">
+                          {pl.grossRevenue.toLocaleString()} {pl.currency === 'L.E.' && language === 'ar' ? 'ج.م' : pl.currency}
+                          <div className="text-[11px] font-medium text-emerald-700">{language === 'ar' ? 'المدفوع:' : 'Paid:'} {pl.paid.toLocaleString()}</div>
+                        </td>
+                      );
+                      if (col === 'markup') return (
+                        <td key={col} className={`px-3 py-2.5 text-[13px] font-bold ${isBreach ? 'text-rose-600' : 'text-emerald-600'}`}>
+                          {pl.markupPct.toFixed(1)}%
+                        </td>
+                      );
+                      if (col === 'status') return (
+                        <td key={col} className="px-3 py-2.5">
+                          <div className={`px-2 py-0.5 rounded text-[10px] font-bold border w-fit bg-${statusStyle.color}-50 text-${statusStyle.color}-600 border-${statusStyle.color}-200`}>
+                            {statusStyle.label}
+                          </div>
+                          <ThresholdSentinel order={o} config={config} />
+                        </td>
+                      );
+                      if (col === 'actions') return (
+                        <td key={col} className="px-4 py-2.5 text-end text-[11px] font-semibold text-blue-600 whitespace-nowrap">
+                          <div className="flex justify-end items-center gap-3">
+                            <span className="inline-flex items-center gap-1.5" onClick={e => e.stopPropagation()}>{forceAuth}{moreActions()}</span>
+                            <button type="button" data-testid={`finance-compact-open-${o.id}`} className="hover:underline">{language === 'ar' ? 'التفاصيل' : 'Details'} <i className="fa-solid fa-chevron-down text-[9px]"></i></button>
+                          </div>
+                        </td>
+                      );
+                      return null;
+                    })}
+                  </tr>
+                );
+
                 return (
                   <React.Fragment key={o.id}>
+                    {showFullRow ? (
                     <tr 
                       onClick={() => toggleOrderExpand(o.id)}
                       className={`${rowBg} hover:bg-blue-50/60 transition-colors cursor-pointer select-none border-b border-slate-100`}
@@ -7997,6 +8400,15 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                         if (col === 'context') return (
                           <td key={col} className="px-4 py-3">
                             <div className="font-mono text-[10px] font-black text-blue-600 uppercase flex items-center gap-2 flex-nowrap whitespace-nowrap">
+                              {/* Back to the compact row (level 1) */}
+                              <button
+                                data-testid={`finance-compact-back-${o.id}`}
+                                onClick={e => { e.stopPropagation(); backToCompactRow(o.id); }}
+                                className="w-5 h-5 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-500 flex items-center justify-center shrink-0"
+                                title={language === 'ar' ? 'عرض مختصر' : 'Show less'}
+                              >
+                                <i className="fa-solid fa-chevron-up text-[9px]"></i>
+                              </button>
                               <span className="whitespace-nowrap shrink-0">{o.internalOrderNumber}</span>
                               {o.customerReferenceNumber && (
                                 <span className="text-slate-500 font-bold normal-case text-[9px] bg-slate-100 px-1.5 py-0.5 rounded border border-slate-200 whitespace-nowrap shrink-0">
@@ -8102,17 +8514,17 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                         );
                         if (col === 'date') return (
                           <td key={col} className="px-3 py-4">
-                            <div className="text-xs font-black text-slate-700 uppercase tracking-tighter">
+                            <div className="text-[13px] font-semibold text-slate-700">
                               {o.orderDate ? new Date(o.orderDate).toLocaleDateString() : 'N/A'}
                             </div>
-                            <div className="text-[9px] text-slate-400 font-bold mt-1">{t("finance.tax.acquisitionDate") || "Acquisition Date"}</div>
+                            <div className="text-[11px] text-slate-400 font-medium mt-1">{t("finance.tax.acquisitionDate") || "Acquisition Date"}</div>
                           </td>
                         );
                         if (col === 'currency') return (
                           <td key={col} className="px-2.5 py-4" onClick={e => e.stopPropagation()}>
                             <div className="flex items-center gap-1">
-                              <span className="px-2 py-0.5 rounded-md bg-slate-900 text-white text-[9px] font-black uppercase">{pl.orderCurrency === 'L.E.' && language === 'ar' ? 'ج.م' : pl.orderCurrency}</span>
-                              <div className="text-[8px] text-slate-400 font-bold uppercase tracking-widest leading-tight">
+                              <span className="text-[13px] font-semibold text-slate-700">{pl.orderCurrency === 'L.E.' && language === 'ar' ? 'ج.م' : pl.orderCurrency}</span>
+                              <div className="text-[10px] text-slate-400 font-semibold leading-tight">
                                 <div>{language === 'ar' ? 'تحويل' : 'Conv.'}</div>
                                 <input
                                   type="number"
@@ -8264,21 +8676,12 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                         if (col === 'actions') return (
                           <td key={col} className="px-3 py-3 text-end" onClick={e => e.stopPropagation()}>
                             <div className="flex justify-end gap-1.5 items-center flex-nowrap">
-                              {(o.status === OrderStatus.NEGATIVE_MARGIN || (Boolean((o as any).marginHoldOpen) && !marginBlanket(o, { contracts, orders }) && !isInternalStockOrder(o as any) && o.status !== OrderStatus.IN_HOLD && o.status !== OrderStatus.REJECTED)) && (
-                                <button
-                                  onClick={() => setDecisionModal({ type: 'marginRelease', entityId: o.id, entityName: o.internalOrderNumber })}
-                                  className="px-1.5 py-1 min-h-[32px] bg-rose-600 hover:bg-rose-700 text-white rounded-lg text-[8px] font-black uppercase shadow-sm shadow-rose-200 shrink-0 flex flex-col items-center justify-center text-center leading-tight"
-                                  title="Force Margin Authorization"
-                                >
-                                  <span>{language === 'ar' ? 'اعتماد' : 'Force'}</span>
-                                  <span>{language === 'ar' ? 'إجباري' : 'Auth'}</span>
-                                </button>
-                              )}
+                              {forceAuth}
                               <button
                                 type="button"
                                 data-testid={`order-invoices-${o.id}`}
                                 onClick={() => setInvoicesOf(o)}
-                                className="px-2 py-1 min-h-[32px] bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-[8px] font-black uppercase shadow-sm shadow-blue-200 shrink-0 flex flex-col items-center justify-center text-center leading-tight"
+                                className="px-2 py-1 min-h-[32px] bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-[11px] font-bold shadow-sm shadow-blue-200 shrink-0 flex flex-col items-center justify-center text-center leading-tight"
                                 title={language === 'ar' ? 'فواتير الأمر: إصدار، إلغاء، تصحيح، تنزيل' : 'Invoices of the order: issue, void, correct, download'}
                               >
                                 <i className={`fa-solid ${isDownloading && printOrder?.id === o.id ? 'fa-circle-notch fa-spin' : 'fa-file-invoice'} text-[9px]`}></i>
@@ -8305,7 +8708,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                                   <button
                                     data-testid={`po-wallet-move-${o.id}`}
                                     onClick={() => setMoveModal({ mode: 'wallet', customerId: custR46.id, orderId: o.id })}
-                                    className="px-2 py-1 min-h-[32px] bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-[8px] font-black uppercase shadow-sm shrink-0 flex flex-col items-center justify-center text-center leading-tight"
+                                    className="px-2 py-1 min-h-[32px] bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-[11px] font-bold shadow-sm shrink-0 flex flex-col items-center justify-center text-center leading-tight"
                                     title={language === 'ar' ? 'سداد أمر الشراء من أموال محفظة العميل' : 'Pay this PO from the customer wallet'}
                                   >
                                     <i className="fa-solid fa-wallet text-[9px]"></i>
@@ -8323,7 +8726,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                                         fetchData();
                                       }
                                     }}
-                                    className="w-8 h-8 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-[8px] font-black uppercase shadow-sm transition-all shrink-0 flex flex-col items-center justify-center text-center leading-none"
+                                    className="w-8 h-8 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-[9px] font-bold shadow-sm transition-all shrink-0 flex flex-col items-center justify-center text-center leading-none"
                                     title="Request Gov. E-Invoice"
                                   >
                                     <i className="fa-solid fa-landmark text-[10px] mb-0.5"></i>
@@ -8331,12 +8734,12 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                                   </button>
                                 )}
                                 {o.einvoiceRequested && !o.einvoiceFile && (
-                                  <span className="w-8 h-8 bg-amber-50 text-amber-600 border border-amber-200 rounded-lg text-[8px] font-black uppercase flex items-center justify-center shrink-0" title="Gov Invoice Requested">
+                                  <span className="w-8 h-8 bg-amber-50 text-amber-600 border border-amber-200 rounded-lg text-[11px] font-bold flex items-center justify-center shrink-0" title="Gov Invoice Requested">
                                     <i className="fa-solid fa-clock"></i>
                                   </span>
                                 )}
-                                <button onClick={() => setDecisionModal({ type: 'orderHold', entityId: o.id, entityName: o.internalOrderNumber, currentValue: o.status === OrderStatus.IN_HOLD })} className="p-1 text-slate-300 hover:text-amber-500 transition-colors shrink-0" title="Toggle Hold"><i className="fa-solid fa-hand text-xs"></i></button>
-                                <button onClick={() => setDecisionModal({ type: 'orderReject', entityId: o.id, entityName: o.internalOrderNumber })} className="p-1 text-slate-300 hover:text-rose-500 transition-colors shrink-0" title="Reject Order"><i className="fa-solid fa-ban text-xs"></i></button>
+                                <button onClick={() => setDecisionModal({ type: 'orderHold', entityId: o.id, entityName: o.internalOrderNumber, currentValue: o.status === OrderStatus.IN_HOLD })} className="p-1 text-slate-400 hover:text-amber-600 transition-colors shrink-0" title="Toggle Hold"><i className="fa-solid fa-hand text-xs"></i></button>
+                                <button onClick={() => setDecisionModal({ type: 'orderReject', entityId: o.id, entityName: o.internalOrderNumber })} className="p-1 text-slate-400 hover:text-rose-600 transition-colors shrink-0" title="Reject Order"><i className="fa-solid fa-ban text-xs"></i></button>
                               </div>
                             </div>
                           </td>
@@ -8344,6 +8747,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                         return null;
                       })}
                     </tr>
+                    ) : compactRow}
 
                     {/* Inline Line Items for Authorization - collapsible */}
                     {isExpanded && (
@@ -8743,6 +9147,8 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                 const latestOrder = groupOrders[0];
                 const isExpanded = Boolean(expandedOrderIds[group.groupId]);
                 const isHistoryExpanded = expandedProjectHistoryIds.has(group.groupId);
+                // Same three levels as the order rows: compact line -> full card (as before, the default) -> opened orders
+                const showFullCard = isExpanded || isHistoryExpanded || isFullRow(group.groupId);
                 const projName = group.projectName || getOrderProjectName(latestOrder);
 
                 let targetItem: CustomerOrderItem | null = null;
@@ -8799,6 +9205,62 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                   return { resourceCount: count, realCost: cost, invoiceTotal: inv, sheetProjectName, projectMissing };
                 })();
 
+                // Level 1, the compact line: project (or order), customer, orders, people, real cost, total invoice, project wallet.
+                if (!showFullCard) {
+                  const money = (v: number) => `${v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${language === 'ar' ? 'ج.م' : 'L.E.'}`;
+                  const walletBal = projName ? getProjectWalletBalance(projName, latestOrder.customerName) : null;
+                  const fig = (label: string, value: string, cls = 'text-slate-800') => (
+                    <div className="flex flex-col leading-tight shrink-0">
+                      <span className="text-[11px] font-medium text-slate-400">{label}</span>
+                      <span className={`text-[13px] font-semibold ${cls}`}>{value}</span>
+                    </div>
+                  );
+                  return (
+                    <tr
+                      key={group.groupId}
+                      data-testid={`finance-compact-blanket-${group.groupId}`}
+                      onClick={() => showOrderDetail(group.groupId)}
+                      className="border-b border-slate-100 bg-slate-50/40 hover:bg-blue-50/60 transition-colors cursor-pointer select-none"
+                      title={language === 'ar' ? 'انقر لعرض التفاصيل' : 'Click to show details'}
+                    >
+                      <td colSpan={columnOrder.length} className="px-4 py-2.5">
+                        <div className="flex items-center gap-6 flex-wrap">
+                          <div className="flex items-center gap-3 min-w-[260px] flex-1">
+                            <i className="fa-solid fa-folder text-violet-500"></i>
+                            <div className="min-w-0">
+                              <div className="text-[12px] font-bold text-violet-700 truncate">
+                                {group.isProjectConsolidated
+                                  ? <>{language === 'ar' ? 'مشروع:' : 'Project:'} {projName}</>
+                                  : <span className="font-mono text-blue-600">{latestOrder.internalOrderNumber}</span>}
+                                <span className="ms-2 text-[11px] font-medium text-slate-400">
+                                  {language === 'ar' ? 'إطاري' : 'Blanket'} · {groupOrders.length} {groupOrders.length === 1 ? (language === 'ar' ? 'طلب' : 'order') : (language === 'ar' ? 'طلبات' : 'orders')}
+                                </span>
+                              </div>
+                              <div className="text-[13px] font-semibold text-slate-800 truncate max-w-[420px]">{latestOrder.customerName}</div>
+                            </div>
+                          </div>
+                          {outsourcingMetrics.projectMissing && (
+                            <span className="text-amber-600 text-[11px] font-semibold" title={`Project "${projName}" is not in the uploaded cost sheet.`}>
+                              <i className="fa-solid fa-triangle-exclamation"></i> {language === 'ar' ? 'المشروع غير موجود في شيت التكلفة' : 'Not in cost sheet'}
+                            </span>
+                          )}
+                          {fig(language === 'ar' ? 'الموارد العاملة' : 'People', outsourcingMetrics.resourceCount > 0 ? String(outsourcingMetrics.resourceCount) : '—')}
+                          {fig(language === 'ar' ? 'التكلفة الفعلية' : 'Real cost', outsourcingMetrics.realCost > 0 ? money(outsourcingMetrics.realCost) : '—')}
+                          {fig(language === 'ar' ? 'إجمالي الفاتورة' : 'Total invoice', outsourcingMetrics.invoiceTotal > 0 ? money(outsourcingMetrics.invoiceTotal) : '—')}
+                          {walletBal !== null && fig(
+                            language === 'ar' ? 'محفظة المشروع' : 'Project wallet',
+                            walletBal < 0 ? `-${money(Math.abs(walletBal))}` : money(walletBal),
+                            walletBal > 0 ? 'text-emerald-600' : walletBal < 0 ? 'text-rose-600' : 'text-slate-500'
+                          )}
+                          <span className="ms-auto text-[11px] font-semibold text-blue-600 whitespace-nowrap">
+                            {language === 'ar' ? 'التفاصيل' : 'Details'} <i className="fa-solid fa-chevron-down text-[9px]"></i>
+                          </span>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                }
+
                 return (
                   <tr key={group.groupId} className="border-b border-slate-200 bg-slate-50/40">
                     <td colSpan={columnOrder.length} className="p-4" onClick={(e) => e.stopPropagation()}>
@@ -8809,6 +9271,20 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                           className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 p-6 bg-slate-100/80 border-b border-slate-200 cursor-pointer hover:bg-slate-200/60 transition-all select-none group"
                         >
                           <div className="flex items-center gap-4">
+                            {/* Back to the compact line (level 1) */}
+                            <button
+                              type="button"
+                              data-testid={`finance-compact-back-${group.groupId}`}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                backToCompactRow(group.groupId);
+                                setExpandedProjectHistoryIds(prev => { const next = new Set(prev); next.delete(group.groupId); return next; });
+                              }}
+                              className="w-6 h-6 rounded-md bg-white hover:bg-slate-200 text-slate-500 border border-slate-200 flex items-center justify-center shrink-0"
+                              title={language === 'ar' ? 'عرض مختصر' : 'Show less'}
+                            >
+                              <i className="fa-solid fa-chevron-up text-[9px]"></i>
+                            </button>
                             <div className={`w-12 h-12 rounded-2xl flex items-center justify-center text-lg transition-all shadow-sm ${
                               isExpanded ? 'bg-blue-600 text-white shadow-blue-200' : 'bg-white text-blue-600 group-hover:bg-blue-50'
                             }`}>
@@ -9391,7 +9867,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                 <div className="text-[10px] text-slate-500 font-bold uppercase mt-1">
                   {language === 'ar' ? 'عرض للقراءة فقط لكل العمليات المالية، كل عملية مرة واحدة: دفعات العملاء وإلغاؤها، مدفوعات ومرتجعات الموردين، القيود اليدوية، الدفعات المقدمة والمردودات والتحويلات، الأرصدة الافتتاحية وسداد الضرائب، وأحداث الفواتير' : 'Read-only list of every money event, each once: customer payments and voids, supplier payments and refunds, manual ledger entries, advances, refunds and wallet transfers, opening balances and tax settlements, plus invoice events'}
                 </div>
-                <div className="text-[8px] text-slate-400 font-bold uppercase mt-1">
+                <div className="text-[11px] text-slate-400 font-medium mt-1">
                   {language === 'ar' ? 'لا توجد أزرار تشغيلية - للعرض فقط' : 'No operational buttons - view only'}
                 </div>
               </div>
@@ -9542,13 +10018,42 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                         : `${amt !== null ? amt.toLocaleString() : ''} ${cur} ${typeLabel(entry.type)}`;
                       const tone = entry.direction === 'in' ? 'bg-emerald-100 text-emerald-600' : entry.direction === 'out' ? 'bg-rose-100 text-rose-600' : entry.direction === 'move' ? 'bg-slate-100 text-slate-600' : entry.direction === 'opening' ? 'bg-blue-100 text-blue-600' : 'bg-amber-100 text-amber-600';
                       const receiptPay = isPayment && entry.reference && order && !entry.voided ? (asList<any>(order.payments).find((p: any) => isObj(p) && p.receiptNumber === entry.reference) || { amount: entry.amount, date: entry.date, receiptNumber: entry.reference, user: entry.user, memo: entry.description }) : null;
+                      const iconCls = `fa-solid ${isPayment ? 'fa-money-bill-wave' : entry.type === 'PAYMENT_VOID' ? 'fa-ban' : entry.type.startsWith('SUPPLIER') ? 'fa-truck-field' : entry.type === 'INVOICE' ? 'fa-file-invoice' : entry.type === 'OPENING' ? 'fa-flag-checkered' : entry.type.startsWith('WALLET') ? 'fa-right-left' : 'fa-book'}`;
+                      // Short line or the full card (default): the view switch, or this entry opened / closed on its own
+                      const hid = String(entry.id);
+                      const isOpen = historyOpenIds[hid] ?? (historyView === 'expanded');
+                      const when = (() => { const dt = entry.timestamp ? new Date(entry.timestamp) : null; return dt && !Number.isNaN(dt.getTime()) ? dt.toLocaleString(language === 'ar' ? 'ar-EG' : 'en-US') : '-'; })();
+                      const amountTone = entry.direction === 'in' ? 'text-emerald-600' : entry.direction === 'out' ? 'text-rose-600' : 'text-slate-700';
                       return (
-                        <div key={`${entry.id}-${idx}`} data-testid="finance-history-entry" data-op-type={entry.type} data-op-id={entry.id} data-order-number={entry.orderNumber || ''} data-amount={entry.amount ?? ''} className="bg-slate-50 rounded-xl border border-slate-200 p-6 hover:bg-white hover:shadow-sm transition-all">
+                        <div key={`${entry.id}-${idx}`} data-testid="finance-history-entry" data-op-type={entry.type} data-op-id={entry.id} data-order-number={entry.orderNumber || ''} data-amount={entry.amount ?? ''} data-open={isOpen ? 'true' : 'false'}>
+                          {!isOpen ? (
+                            <div
+                              data-testid="history-compact"
+                              onClick={() => setHistoryEntryOpen(hid, true)}
+                              className="bg-slate-50 rounded-xl border border-slate-200 px-5 py-3 hover:bg-white hover:shadow-sm transition-all cursor-pointer select-none flex flex-wrap lg:grid lg:grid-cols-[minmax(11rem,0.9fr)_minmax(11rem,1fr)_minmax(8rem,0.8fr)_minmax(12rem,1.6fr)_auto] items-center gap-x-6 gap-y-1"
+                              title={isAr ? 'انقر لعرض التفاصيل' : 'Click to show details'}
+                            >
+                              <span className="text-[13px] font-semibold text-slate-700 whitespace-nowrap">{when}</span>
+                              <span className="flex items-center gap-2 min-w-0 text-[13px] font-semibold text-slate-800">
+                                <span className={`w-6 h-6 rounded-lg flex items-center justify-center text-[11px] shrink-0 ${tone}`}><i className={iconCls}></i></span>
+                                <span className="truncate">{typeLabel(entry.type)}{entry.legacy ? (isAr ? ' (قديم)' : ' (old data)') : ''}</span>
+                              </span>
+                              <span className={`text-[13px] font-bold whitespace-nowrap ${amountTone}`}>{amt !== null ? `${amt.toLocaleString()} ${cur}` : '—'}</span>
+                              <span className="text-[13px] font-semibold text-slate-600 truncate min-w-0">
+                                {reviewOf(entry) && <i className="fa-solid fa-triangle-exclamation text-amber-600 me-1.5" title={reviewOf(entry)}></i>}
+                                {partyOf(entry) || '—'}
+                              </span>
+                              <span className="ms-auto lg:ms-0 lg:justify-self-end text-[11px] font-semibold text-blue-600 whitespace-nowrap">
+                                {isAr ? 'التفاصيل' : 'Details'} <i className="fa-solid fa-chevron-down text-[9px]"></i>
+                              </span>
+                            </div>
+                          ) : (
+                        <div className="bg-slate-50 rounded-xl border border-slate-200 p-6 hover:bg-white hover:shadow-sm transition-all">
                           <div className="flex items-start justify-between gap-6">
                             <div className="flex-1 min-w-0">
                               <div className="flex items-center gap-3 mb-3">
                                 <div className={`w-10 h-10 rounded-xl flex items-center justify-center text-lg shrink-0 ${tone}`}>
-                                  <i className={`fa-solid ${isPayment ? 'fa-money-bill-wave' : entry.type === 'PAYMENT_VOID' ? 'fa-ban' : entry.type.startsWith('SUPPLIER') ? 'fa-truck-field' : entry.type === 'INVOICE' ? 'fa-file-invoice' : entry.type === 'OPENING' ? 'fa-flag-checkered' : entry.type.startsWith('WALLET') ? 'fa-right-left' : 'fa-book'}`}></i>
+                                  <i className={iconCls}></i>
                                 </div>
                                 <div className="min-w-0">
                                   <div className="font-black text-slate-800 text-base uppercase tracking-tight" data-testid="history-heading">{heading}</div>
@@ -9594,8 +10099,20 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                                   {language === 'ar' ? 'إيصال استلام' : 'Receipt'}
                                 </button>
                               )}
+                              {/* Back to the short line */}
+                              <button
+                                type="button"
+                                data-testid="history-show-less"
+                                onClick={() => setHistoryEntryOpen(hid, false)}
+                                className="w-8 h-8 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 text-slate-500 flex items-center justify-center shrink-0"
+                                title={isAr ? 'عرض مختصر' : 'Show less'}
+                              >
+                                <i className="fa-solid fa-chevron-up text-[11px]"></i>
+                              </button>
                             </div>
                           </div>
+                        </div>
+                          )}
                         </div>
                       );
                     })}
@@ -9613,7 +10130,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
           <div className="bg-gradient-to-r from-emerald-900 via-slate-900 to-slate-900 text-white p-8 rounded-[2.5rem] shadow-xl relative overflow-hidden">
             <div className="relative z-10 flex flex-col md:flex-row justify-between items-start md:items-center gap-6">
               <div>
-                <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-500/20 text-emerald-300 text-[10px] font-black uppercase tracking-widest mb-3 border border-emerald-500/30">
+                <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-500/20 text-emerald-300 text-[11px] font-semibold mb-3 border border-emerald-500/30">
                   <i className="fa-solid fa-boxes-stacked"></i> {language === 'ar' ? 'عمليات تعزيز وتغذية المخزون الداخلي' : 'Internal Stock Replenishment Operations'}
                 </div>
                 <h3 className="text-2xl font-black tracking-tight">
@@ -9626,7 +10143,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                 </p>
               </div>
               <div className="text-start md:text-end bg-white/5 backdrop-blur-sm px-6 py-4 rounded-3xl border border-white/10 shrink-0">
-                <div className="text-[10px] font-black uppercase text-emerald-400 tracking-widest flex items-center gap-1.5 md:justify-end">
+                <div className="text-[12px] font-semibold text-emerald-400 flex items-center gap-1.5 md:justify-end">
                   <i className="fa-solid fa-vault"></i> {language === 'ar' ? 'إجمالي قيمة المخزون الكلية' : 'Grand Total Inventory Value'}
                 </div>
                 <div className="text-3xl font-black text-white mt-1 font-mono">
@@ -9644,76 +10161,65 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
             </div>
           </div>
 
-          {/* 3-Way Split Cards + Total Stock Orders */}
+          {/* 3-Way Split Cards + Total Stock Orders: white cards; the small line under the number is always shown */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             {/* 1. Inside Stock */}
-            <div className="bg-white p-6 rounded-[2rem] border-2 border-emerald-100 shadow-sm flex items-center gap-4 hover:border-emerald-200 transition-all">
-              <div className="w-14 h-14 rounded-2xl bg-emerald-50 text-emerald-600 flex items-center justify-center text-2xl shrink-0">
+            <div className="group/card bg-white p-5 rounded-2xl border border-slate-200 hover:border-slate-300 hover:shadow-sm flex items-center gap-4 transition-all">
+              <div className="w-12 h-12 rounded-2xl bg-emerald-50 text-emerald-600 flex items-center justify-center text-xl shrink-0">
                 <i className="fa-solid fa-circle-check"></i>
               </div>
               <div className="min-w-0">
-                <div className="text-[10px] font-black text-emerald-700 uppercase tracking-widest flex items-center gap-1">
-                  <span>{language === 'ar' ? 'داخل المخزون (بالمستودع)' : 'Inside Inventory (Stock)'}</span>
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 inline-block"></span>
-                </div>
+                <div className="text-[12px] font-semibold text-slate-600">{language === 'ar' ? 'داخل المخزون (بالمستودع)' : 'Inside Inventory (Stock)'}</div>
                 <div className="text-xl font-black text-slate-900 font-mono mt-0.5 truncate">
                   {language === 'ar' ? 'ج.م' : 'L.E.'} {stockStats.insideStockValue.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                 </div>
-                <div className="text-[10px] font-bold text-slate-500 mt-0.5">
+                <div className="text-[11px] font-semibold text-slate-500 mt-0.5">
                   {stockStats.insideStockCount} {language === 'ar' ? 'مكونات مستلمة بالمستودع' : 'received components in warehouse'}
                 </div>
               </div>
             </div>
 
             {/* 2. In Transition */}
-            <div className="bg-white p-6 rounded-[2rem] border-2 border-cyan-100 shadow-sm flex items-center gap-4 hover:border-cyan-200 transition-all">
-              <div className="w-14 h-14 rounded-2xl bg-cyan-50 text-cyan-700 flex items-center justify-center text-2xl shrink-0">
+            <div className="group/card bg-white p-5 rounded-2xl border border-slate-200 hover:border-slate-300 hover:shadow-sm flex items-center gap-4 transition-all">
+              <div className="w-12 h-12 rounded-2xl bg-cyan-50 text-cyan-700 flex items-center justify-center text-xl shrink-0">
                 <i className="fa-solid fa-truck-fast"></i>
               </div>
               <div className="min-w-0">
-                <div className="text-[10px] font-black text-cyan-700 uppercase tracking-widest flex items-center gap-1">
-                  <span>{language === 'ar' ? 'قيد التوريد (في الطريق)' : 'In Transition (On The Way)'}</span>
-                  <span className="w-1.5 h-1.5 rounded-full bg-cyan-500 inline-block"></span>
-                </div>
+                <div className="text-[12px] font-semibold text-slate-600">{language === 'ar' ? 'قيد التوريد (في الطريق)' : 'In Transition (On The Way)'}</div>
                 <div className="text-xl font-black text-slate-900 font-mono mt-0.5 truncate">
                   {language === 'ar' ? 'ج.م' : 'L.E.'} {stockStats.inTransitionValue.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                 </div>
-                <div className="text-[10px] font-bold text-slate-500 mt-0.5">
+                <div className="text-[11px] font-semibold text-slate-500 mt-0.5">
                   {stockStats.inTransitionCount} {language === 'ar' ? 'بأمر شراء صادر، بانتظار الاستلام' : 'ordered via PO, pending receipt'}
                 </div>
               </div>
             </div>
 
             {/* 3. Not Ordered Yet */}
-            <div className="bg-white p-6 rounded-[2rem] border-2 border-amber-100 shadow-sm flex items-center gap-4 hover:border-amber-200 transition-all">
-              <div className="w-14 h-14 rounded-2xl bg-amber-50 text-amber-600 flex items-center justify-center text-2xl shrink-0">
+            <div className="group/card bg-white p-5 rounded-2xl border border-slate-200 hover:border-slate-300 hover:shadow-sm flex items-center gap-4 transition-all">
+              <div className="w-12 h-12 rounded-2xl bg-amber-50 text-amber-600 flex items-center justify-center text-xl shrink-0">
                 <i className="fa-solid fa-clock-rotate-left"></i>
               </div>
               <div className="min-w-0">
-                <div className="text-[10px] font-black text-amber-700 uppercase tracking-widest flex items-center gap-1">
-                  <span>{language === 'ar' ? 'لم يتم طلبه بعد' : 'Not Ordered Yet'}</span>
-                  <span className="w-1.5 h-1.5 rounded-full bg-amber-500 inline-block"></span>
-                </div>
+                <div className="text-[12px] font-semibold text-slate-600">{language === 'ar' ? 'لم يتم طلبه بعد' : 'Not Ordered Yet'}</div>
                 <div className="text-xl font-black text-slate-900 font-mono mt-0.5 truncate">
                   {language === 'ar' ? 'ج.م' : 'L.E.'} {stockStats.notOrderedValue.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                 </div>
-                <div className="text-[10px] font-bold text-slate-500 mt-0.5">
+                <div className="text-[11px] font-semibold text-slate-500 mt-0.5">
                   {stockStats.notOrderedCount} {language === 'ar' ? 'في مرحلة الدراسة / العروض / الترسية' : 'in study / RFP / award phase'}
                 </div>
               </div>
             </div>
 
             {/* 4. Total Stock Orders */}
-            <div className="bg-white p-6 rounded-[2rem] border border-slate-200 shadow-sm flex items-center gap-4">
-              <div className="w-14 h-14 rounded-2xl bg-blue-50 text-blue-600 flex items-center justify-center text-2xl shrink-0">
+            <div className="group/card bg-white p-5 rounded-2xl border border-slate-200 hover:border-slate-300 hover:shadow-sm flex items-center gap-4 transition-all">
+              <div className="w-12 h-12 rounded-2xl bg-blue-50 text-blue-600 flex items-center justify-center text-xl shrink-0">
                 <i className="fa-solid fa-clipboard-list"></i>
               </div>
               <div className="min-w-0">
-                <div className="text-[10px] font-black text-slate-400 uppercase tracking-widest">
-                  {language === 'ar' ? 'طلبات المخزون' : 'Stock Orders'}
-                </div>
+                <div className="text-[12px] font-semibold text-slate-600">{language === 'ar' ? 'طلبات المخزون' : 'Stock Orders'}</div>
                 <div className="text-xl font-black text-slate-900 font-mono mt-0.5">{stockStats.totalOrders}</div>
-                <div className="text-[10px] font-bold text-slate-500 mt-0.5">
+                <div className="text-[11px] font-semibold text-slate-500 mt-0.5">
                   {stockStats.activeOrdersCount} {language === 'ar' ? 'نشط' : 'Active'} · {stockStats.fulfilledOrdersCount} {language === 'ar' ? 'مكتمل' : 'Fulfilled'}
                 </div>
               </div>
@@ -9725,23 +10231,11 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
             <div className="p-6 bg-slate-900 text-white flex justify-between items-center">
               <div className="flex items-center gap-3">
                 <i className="fa-solid fa-layer-group text-emerald-400"></i>
-                <span className="text-xs font-black uppercase tracking-widest">
+                <span className="text-[13px] font-semibold">
                   {language === 'ar' ? `أوامر تعزيز المخزون (${filteredStockOrders.length})` : `Stock Replenishment Orders (${filteredStockOrders.length})`}
                 </span>
               </div>
-              {filteredStockOrders.length > 0 && (
-                <button
-                  onClick={() => {
-                    const allExpanded = filteredStockOrders.every(o => expandedOrderIds[o.id]);
-                    filteredStockOrders.forEach(o => {
-                      setExpandedOrderIds(prev => ({ ...prev, [o.id]: !allExpanded }));
-                    });
-                  }}
-                  className="text-[10px] font-black uppercase text-slate-300 hover:text-white transition-colors"
-                >
-                  {filteredStockOrders.every(o => expandedOrderIds[o.id]) ? (language === 'ar' ? 'طي الكل' : 'Collapse All') : (language === 'ar' ? 'توسيع الكل' : 'Expand All')}
-                </button>
-              )}
+              {/* Compact / Full rows / Expand All: the view switch next to the search box (it replaced the Expand All link here) */}
             </div>
 
             {filteredStockOrders.length === 0 ? (
@@ -9749,7 +10243,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                 <div className="w-16 h-16 rounded-3xl bg-slate-100 text-slate-400 flex items-center justify-center mx-auto mb-4 text-2xl">
                   <i className="fa-solid fa-box-open"></i>
                 </div>
-                <h4 className="text-sm font-black text-slate-700 uppercase tracking-wide">
+                <h4 className="text-sm font-bold text-slate-700">
                   {language === 'ar' ? 'لم يتم العثور على أوامر مخزون' : 'No Stock Orders Found'}
                 </h4>
                 <p className="text-xs text-slate-400 font-medium mt-1">
@@ -9789,15 +10283,53 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                   const isFulfilled = order.status === OrderStatus.FULFILLED;
                   const hasReceived = receivedComps > 0;
                   const hasInTransit = allComps.some(c => c.category === 'in_transition');
-
+                  // Levels, as on Finance > Orders: 1 the compact row -> click -> 2 the full row (default) -> click -> 3 the opened line items.
+                  const showFullRow = isExpanded || isFullStockRow(order.id);
+                  const stockStatus = STATUS_CONFIG[order.status || OrderStatus.LOGGED] || STATUS_CONFIG[OrderStatus.LOGGED];
+                  const compactRow = (
+                    <div
+                      data-testid={`finance-compact-row-${order.id}`}
+                      onClick={() => showOrderDetail(order.id)}
+                      className="px-6 py-3 flex flex-wrap lg:grid lg:grid-cols-[minmax(10rem,1.3fr)_minmax(7rem,0.8fr)_minmax(8rem,1fr)_minmax(10rem,1fr)_minmax(9rem,1fr)_auto] items-center gap-x-6 gap-y-1 cursor-pointer select-none hover:bg-blue-50/60 transition-colors"
+                      title={language === 'ar' ? 'انقر لعرض التفاصيل' : 'Click to show details'}
+                    >
+                      <span className="font-mono text-[12px] font-bold text-blue-600 truncate">{order.internalOrderNumber || order.customerReferenceNumber}</span>
+                      <span className="text-[13px] font-semibold text-slate-700">
+                        {order.orderDate ? new Date(order.orderDate).toLocaleDateString(language === 'ar' ? 'ar-EG' : 'en-US') : '—'}
+                      </span>
+                      <span className={`text-[13px] font-semibold ${isFulfilled ? 'text-emerald-600' : 'text-slate-700'}`}>
+                        {receivedComps} / {allComps.length} {language === 'ar' ? 'بالمخزن' : 'in stock'}
+                      </span>
+                      <span className="text-[13px] font-bold text-slate-800 whitespace-nowrap">
+                        {language === 'ar' ? 'ج.م' : 'L.E.'} {totalOrderInventoryVal.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                      </span>
+                      <span className={`px-2 py-0.5 rounded text-[10px] font-bold border w-fit bg-${stockStatus.color}-50 text-${stockStatus.color}-600 border-${stockStatus.color}-200`}>
+                        {stockStatus.label}
+                      </span>
+                      <span className="ms-auto lg:ms-0 lg:justify-self-end text-[11px] font-semibold text-blue-600 whitespace-nowrap">
+                        {language === 'ar' ? 'التفاصيل' : 'Details'} <i className="fa-solid fa-chevron-down text-[9px]"></i>
+                      </span>
+                    </div>
+                  );
                   return (
                     <div key={order.id} className="transition-colors hover:bg-slate-50/50">
+                      {!showFullRow ? compactRow : (
+                      <>
                       {/* Order Row Header */}
                       <div
                         onClick={() => toggleOrderExpand(order.id)}
                         className="p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-4 cursor-pointer select-none"
                       >
                         <div className="flex items-start lg:items-center gap-4">
+                          {/* Back to the compact row (level 1) */}
+                          <button
+                            data-testid={`finance-compact-back-${order.id}`}
+                            className="w-8 h-8 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-500 flex items-center justify-center text-xs shrink-0 transition-all"
+                            onClick={(e) => { e.stopPropagation(); backToCompactRow(order.id); }}
+                            title={language === 'ar' ? 'عرض مختصر' : 'Show less'}
+                          >
+                            <i className="fa-solid fa-chevron-up"></i>
+                          </button>
                           <button
                             className="w-8 h-8 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 flex items-center justify-center text-xs shrink-0 transition-all"
                             onClick={(e) => { e.stopPropagation(); toggleOrderExpand(order.id); }}
@@ -9849,7 +10381,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                         <div className="flex items-center gap-6 self-end lg:self-center">
                           {/* Progress Indicator */}
                           <div className="text-right">
-                            <div className="text-[9px] font-black uppercase tracking-widest text-slate-400 mb-1">
+                            <div className="text-[11px] font-semibold text-slate-500 mb-1">
                               {language === 'ar' ? 'معدل الاستلام' : 'Receiving Progress'}
                             </div>
                             <div className="flex items-center gap-2">
@@ -9878,7 +10410,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
 
                           {/* Current Stock Inventory Value */}
                           <div className="text-right min-w-36">
-                            <div className="text-[9px] font-black uppercase tracking-widest text-emerald-600 mb-1">
+                            <div className="text-[11px] font-semibold text-emerald-600 mb-1">
                               {language === 'ar' ? 'قيمة المخزون' : 'Inventory Value'}
                             </div>
                             <div className="text-sm font-black text-slate-900 font-mono">
@@ -9896,7 +10428,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                             )}
                           </div>
 
-                          {/* Status Badge */}
+                          {/* Cancel Order (the status is the coloured badge next to the order number) */}
                           <div className="min-w-28 text-end flex items-center justify-end gap-2">
                             {order.status !== OrderStatus.REJECTED && (
                               <button
@@ -9915,15 +10447,6 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                                 <span>{language === 'ar' ? 'إلغاء الطلب' : 'Cancel Order'}</span>
                               </button>
                             )}
-                            <span className={`px-3 py-1.5 rounded-xl text-[10px] font-black uppercase tracking-wider inline-block ${
-                              order.status === OrderStatus.FULFILLED ? 'bg-emerald-600 text-white shadow-sm' :
-                              order.status === OrderStatus.WAITING_SUPPLIERS ? 'bg-amber-100 text-amber-800' :
-                              order.status === OrderStatus.TECHNICAL_REVIEW ? 'bg-indigo-100 text-indigo-800' :
-                              order.status === OrderStatus.LOGGED ? 'bg-slate-100 text-slate-700' :
-                              'bg-blue-100 text-blue-800'
-                            }`}>
-                              {order.status}
-                            </span>
                           </div>
                         </div>
                       </div>
@@ -9936,7 +10459,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                               <div key={item.id || itemIdx} className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs">
                                 <div className="flex justify-between items-center mb-3">
                                   <div>
-                                    <div className="text-xs font-black text-slate-800 uppercase flex items-center gap-2">
+                                    <div className="text-[13px] font-bold text-slate-800 flex items-center gap-2">
                                       <span className="w-5 h-5 rounded-md bg-slate-100 text-slate-600 flex items-center justify-center text-[10px]">
                                         {itemIdx + 1}
                                       </span>
@@ -9953,7 +10476,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                                   <div className="ml-7 overflow-x-auto">
                                     <table className="w-full text-left text-xs">
                                       <thead>
-                                        <tr className="border-b border-slate-100 text-[9px] font-black uppercase text-slate-400">
+                                        <tr className="border-b border-slate-100 text-[11px] font-semibold text-slate-500">
                                           <SortTh sorter={fs} table={`stockComp-${order.id}-${item.id || itemIdx}`} col="component" className="py-2">{language === 'ar' ? 'المكون / كود الصنف' : 'Component / SKU'}</SortTh>
                                           <SortTh sorter={fs} table={`stockComp-${order.id}-${item.id || itemIdx}`} col="category" className="py-2">{language === 'ar' ? 'تصنيف المخزون' : 'Stock Category'}</SortTh>
                                           <SortTh sorter={fs} table={`stockComp-${order.id}-${item.id || itemIdx}`} col="supplier" className="py-2">{language === 'ar' ? 'المورد' : 'Supplier'}</SortTh>
@@ -10069,6 +10592,8 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                             ))}
                           </div>
                         </div>
+                      )}
+                      </>
                       )}
                     </div>
                   );
