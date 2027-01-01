@@ -7,6 +7,7 @@ import { movementText } from '../shared/ledgerCorrection'; // R36 batch B2: Arab
 import { useTableSort, SortTh, asDate } from './useTableSort';
 import { printReport, exportReportExcel, ReportMeta, ReportTable, fileStamp } from '../utils/reportExport';
 import { MoneyAccountSelect } from './TreasuryBankView'; // R36 B3
+import { PaymentScheduleButton } from './OrderInvoices'; // t224
 import { plainText } from '../utils'; // blank page gap fix: a stored description shows as text only
 
 // R34 (user order 2026-11-08): Finance "Initial Balances" tab, Finance "Balances & Stock Value" report and the
@@ -924,6 +925,7 @@ export const AccountStatusView: React.FC<{ refreshKey?: number; companyName?: st
                       <tr data-testid={`as-row-${a.key}`} onClick={() => setOpen(open === a.key ? null : a.key)} className="hover:bg-slate-50/50 transition-colors cursor-pointer">
                         <td className="px-6 py-5"><div className="font-black text-slate-800 text-sm break-words">{name(a)}</div>
                           {refLine(a, `as-ref-${a.key}`)}
+                          {a.group === 'customer' && a.customerName && <div className="mt-2"><PaymentScheduleButton customer={a.customerName} name={a.customerName} testid={`as-schedule-${a.key}`} /></div>}
                           <div className="text-[9px] font-bold text-slate-400 uppercase mt-0.5">{a.movementCount} {movesWord(a.movementCount)}</div>
                           {Math.abs(a.undated) > 0.004 && <div className="text-[9px] font-bold text-amber-600 mt-0.5" data-testid={`as-undated-${a.key}`}>{undatedNote(a.undated)}</div>}
                           {a.needsReview && a.needsReview.length > 0 && <div className="text-[9px] font-black text-rose-600 mt-0.5 break-words" data-testid={`as-review-${a.key}`}>{reviewNote(a)}</div>}</td>
@@ -963,6 +965,7 @@ export const AccountStatusView: React.FC<{ refreshKey?: number; companyName?: st
                     <span className="text-sm font-black text-end">{v}</span>
                   </div>
                 ))}
+                {a.group === 'customer' && a.customerName && <PaymentScheduleButton customer={a.customerName} name={a.customerName} testid={`as-card-schedule-${a.key}`} />}
                 <button onClick={() => setOpen(open === a.key ? null : a.key)} data-testid={`as-card-toggle-${a.key}`}
                   className="w-full py-3 min-h-[44px] bg-slate-100 text-slate-600 rounded-2xl text-[10px] font-black uppercase tracking-widest hover:bg-slate-200 transition-all flex items-center justify-center gap-2">
                   <i className={`fa-solid fa-chevron-${open === a.key ? 'up' : 'down'}`}></i> {a.movementCount} {movesWord(a.movementCount)}

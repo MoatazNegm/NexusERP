@@ -3579,3 +3579,25 @@ User request 2026-12-17: the inventory / stock keeper enters the parts he alread
 - **Not changed:** the live data, and a sandbox while the cloud store is switched off.
 - **Known:** a customer form opened before the restore and saved after it still overwrites that one customer (only orders carry a revision). A route that reads the data, waits for something else and then saves can still overwrite what was loaded meanwhile, as before.
 - **Tests:** `test/copySync*.test.js`, sheet FB12820 (`scripts/fb12820/`).
+
+## Several invoices per PO by parts, due dates and the payment schedule (task t224; APP_VERSION left to the release)
+
+- **Rule (user, 2026-12-31):** a trade or manufacturing PO gets any number of invoices, each for stated units of its lines, together never more of a line than ordered, at any status except cancelled. Outsourcing POs and internal stock
+  orders keep one invoice for everything and the status check of before.
+- **Figures** (`shared/invoiceParts.js`): each part has its own net, VAT (the rate of its line) and 1% of the net; the units that finish a line take the rounding rest. So the invoices of a full PO add up to the figures of the PO to the cent: net and
+  gross as before, the 1% as `orderWhtAmountAP` (each line rounded first). The 1% is always stored with the invoice; `dueOf` counts it only when the order says that the customer keeps it back.
+- **Stored** (`shared/orderInvoices.js`): `order.invoices[]` (number, amount, net, VAT, 1%, parts, rate and L.E. figures, issue date, net days, due date). Only issue-invoice, void-invoice and correct-invoice write it. The older fields (`invoiceNumber`,
+  `invoiceNetLE` ...) are filled once the PO is invoiced in full. **Nothing issued is deleted:** `voidedInvoices[].invoice` keeps the whole entry, a credit note keeps its parts.
+- **Sale, VAT and profit per invoice** (`shared/realizedSale.js`, read through `soldOf` / `soldInBooks` of `shared/orderMoney.js`): an invoice realizes its own parts (net, output VAT, 1%, cost by units) at the rate of the order. Once all is invoiced, or the
+  goods have left, or the contract of a call-off is closed, the whole PO is realized with the figures of before; each amount counts once. Orders without an invoice list keep the old rule. Used by the Net VAT, `/reports/orders`, the Ledger, the
+  order card, Profitability (a PO invoiced in part is in both lists: the invoiced parts and the rest) and the Tax tab.
+- **Status:** an invoice for a part moves no status. INVOICED comes when the PO is invoiced in full and the goods are ready (IN_PRODUCT_HUB, ISSUE_INVOICE), also when the goods arrive after the last invoice. Neither an invoice nor a void ends a hold:
+  the stage moves under it (`statusBeforeHold`).
+- **Two users:** the check and the save are one step of the server. `seen` (from `GET /orders/:id/invoices`) gives 409 when open units, a price or a tax rate changed since; a repeated `requestId` answers the first result.
+- **PO edits** (`invoiceGuard` in server.js, on every order route; close-blanket is left out): an invoiced line keeps at least its invoiced units; its price and tax rate stay until the invoice is voided. After the goods left the price may be set right, and then
+  the invoices are corrected. The one invoice of an order from before is written into the list with its old lines when the lines change, so what is added can be invoiced.
+- **Due date:** issue date + 30 days ('Net 30') unless the user gives days or a date. The payment alert goes by overdue invoices for orders that have any.
+- **Payment schedule** (`shared/paymentSchedule.js`; `GET /orders/:id/payment-schedule`, `GET /finance/payment-schedule?customer=`): each invoice is due with its own amount less its own 1%. Payments are not tied to an invoice, so money covers the earliest
+  due date first. In L.E., from the figures of `computeReceivables`, so the totals agree with Accounts receivable (opening balances have no invoice and are not in it).
+- **Screens:** Finance > Orders: Invoices and Payment schedule on each order; the order window; Account Status: Payment schedule on each customer. The printed invoice lists its parts with their tax, net, VAT and total; a long one goes on over the next pages, broken below a whole row.
+- **Tests:** sheet FB12980 (`scripts/fb12980/run.sh`, `ui.sh`), `test/invoiceParts.test.js`, `test/orderInvoices.test.js`, `test/paymentSchedule.test.js`, `test/realizedSale.test.js`, `test/realizedSaleBooks.test.js`, `test/soldOf.test.js`.

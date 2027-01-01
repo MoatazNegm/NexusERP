@@ -2,6 +2,7 @@ import React, { useState, useMemo } from 'react';
 import { isInternalStockOrder } from '../shared/orderMoney';
 import { plainText, numOf } from '../utils'; // blank page gap fix: a stored line / component description shows as text only
 import { compTaxPctAP } from '../shared/arap'; // Tax Clearances NaN fix: the same percent reading as the Ledger tab and the server VAT
+import { soldOf } from '../shared/orderMoney'; // t224
 import { countsAsReportCost } from '../shared/reportCost'; // ERP-LEDGER-VAT-UNBOUGHT (v1.0001332): input VAT only from bought parts
 import { CustomerOrder, Customer, Supplier, LedgerEntry, OrderStatus } from '../types';
 import { dataService } from '../services/dataService';
@@ -41,6 +42,7 @@ interface OrderTaxComputed {
   currency: string;
   projectName: string;
   isInvoiced: boolean;
+  invoicedTaxLE: number | null; // t224: output VAT of the invoiced parts while the PO is invoiced in part
   settledAmount: number;
   remainingTax: number;
   settlementStatus: 'settled' | 'partial' | 'unsettled' | 'exempt';
@@ -196,13 +198,8 @@ export const TaxClearancesView: React.FC<TaxClearancesViewProps> = ({
       outputTax = outputTax * rate;
       const netTaxObligation = Math.max(0, outputTax - inputTax);
 
-      const isInvoiced = [
-        OrderStatus.INVOICED,
-        OrderStatus.HUB_RELEASED,
-        OrderStatus.DELIVERED,
-        OrderStatus.WAITING_GOVE,
-        OrderStatus.FULFILLED
-      ].includes(o.status) || Boolean(o.invoiceNumber);
+      const sold = soldOf(o);
+      const isInvoiced = sold.state === 'all';
 
       let needed = netTaxObligation;
       const linkedSettlements: OrderTaxComputed['linkedSettlements'] = [];
@@ -262,6 +259,7 @@ export const TaxClearancesView: React.FC<TaxClearancesViewProps> = ({
         currency: getOrderCurrency(o),
         projectName: getOrderProjectName(o),
         isInvoiced,
+        invoicedTaxLE: sold.state === 'part' ? sold.vat * rate : null,
         settledAmount,
         remainingTax,
         settlementStatus,
@@ -937,7 +935,7 @@ export const TaxClearancesView: React.FC<TaxClearancesViewProps> = ({
                               </span>
                             ) : (
                               <span className="text-[9px] text-slate-400 font-semibold uppercase">
-                                {language === 'ar' ? 'قيد الفوترة' : 'Uninvoiced'}
+                                {co.invoicedTaxLE !== null ? `${language === 'ar' ? 'مفوتر جزئياً، ضريبتها' : 'Partly invoiced, VAT'} ${co.invoicedTaxLE.toFixed(2)}` : language === 'ar' ? 'قيد الفوترة' : 'Uninvoiced'}
                               </span>
                             )}
                           </div>

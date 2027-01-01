@@ -121,6 +121,8 @@ import { registerAccountMoveGuards } from './shared/accountMovesRoutes.js'; // R
 import { registerCnpRoutes } from './shared/cnpRoutes.js'; // R47: CnP (Cost & Profit) accounts
 import { cnpOfEntry, cnpAccountList, normalizeCnpLines, cnpAutoOfRow, cnpAutoOfSupplierRecord, cnpAutoCopyOf, cnpValueAccountList, lockedKindsOf, kindOfValueId, DIMENSION_LABELS, correctedPartiesOf } from './shared/cnp.js'; // R47: reverse / correct carry the CnP; R48: automatic analysis tags
 import { poDueLE } from './shared/accountMoves.js'; // R47 A2: what a PO still owes (party entry order fill)
+import { invoiceState, invoicesOf, isServiceOnly, issueInvoice, voidInvoice, correctInvoice, valueRefusal, keepOldInvoice, dueOf } from './shared/orderInvoices.js'; // t224: several invoices per PO
+import { orderSchedule, customerSchedule } from './shared/paymentSchedule.js'; // t224: what is due when
 import { statusForChecks, orderHoldNote, keepStatusBeforeHold } from './shared/orderHoldRules.js'; // t99b: a hold does not open what the status before it keeps shut
 import { saveRefusal, createRefusal, actionRefusal, sheetMayMove, keepOwnFields, reviewEnded, leftReviewBeforeBlock, canonStage, checkOpen, records, waitingOutsourcedParts } from './shared/orderStatusRules.js';
 import { stageOnSave, stageBeforeBlock, isFinished } from './shared/stageKeep.js';
@@ -221,7 +223,7 @@ const stockBackOnRemove = (order, entry, so, item, comp, db, target = order, don
 };
 import { linkWriteRefusal, makeDeleteContract } from './shared/contractGuards.js'; // t204
 import { namesContract } from './shared/contractLink.js'; // t193
-import { isInternalStockOrder, isInternalStockMoneyOrder, isRenamedStockOrder, orderPaymentsLE, isRealizedSale, ownLinesAreSales, paymentLE, blanketRootOf, callOffsOfBlanket, trimRef, resolveBlanketLink, blanketLinkRefusal, blanketLinkMap, isRejectedStatus, sameCustomerName } from './shared/orderMoney.js';
+import { isInternalStockOrder, isInternalStockMoneyOrder, isRenamedStockOrder, orderPaymentsLE, isRealizedSale, soldOf, soldInBooks, ownLinesAreSales, paymentLE, blanketRootOf, callOffsOfBlanket, trimRef, resolveBlanketLink, blanketLinkRefusal, blanketLinkMap, isRejectedStatus, sameCustomerName } from './shared/orderMoney.js';
 import { receiveLot, supplierRef, syncLots, takeLots, lotQuantity, supplierRefusal } from './shared/supplierStock.js'; // t100: stock per supplier (lots of a stock record)
 import { takeForPart, takeForDelivery, giveBack, removeReceived, reversePart, receivedSupplier, receiveFromLine } from './shared/supplierMoves.js'; // t100: the supplier of the units an order part takes and gives back
 import { takeStockForLine, shortageText } from './shared/deliveryStock.js'; // t115: units delivered that were not on the stock row
@@ -6829,6 +6831,11 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
     // takes them back out of poReleasedQty (from the stored value), on every route that runs this pass (order save, line edit / add /
     // delete, update-component and every other dispatch action), so the AP never counts the same PO units twice (shared/allocHeld.js)
     if (compKeepBase) settleReleasedRaise(compKeepBase, order, db.orders);
+    // t224: a PO already invoiced in full (invoices issued before the goods were ready) does not wait for an invoice in the hub
+    if ([OrderStatus.IN_PRODUCT_HUB, OrderStatus.ISSUE_INVOICE].includes(order.status) && (order.invoices || []).length && invoiceState(order).full) {
+        order.logs.push(createAuditLog('[AUTO] The PO is invoiced in full already.', OrderStatus.INVOICED, 'System'));
+        order.status = OrderStatus.INVOICED;
+    }
     if (!isNew && !isStockOrder(order)) afterOrderChange(order, compKeepBase);
     return order;
 };
@@ -7012,6 +7019,7 @@ const runThresholdAudit = async () => {
     };
 
     // --- Process each order ---
+    const dueInputs = new Map(scheduleInputs(db, 0).filter(x => x.invoices.length).map(x => [x.orderId, x])); // t224
     for (const order of orders) {
         if (order.status === 'FULFILLED' || order.status === 'REJECTED') continue;
         const isStock = isStockOrder(order);
@@ -7110,8 +7118,16 @@ const runThresholdAudit = async () => {
                 `Order ${order.internalOrderNumber} has a margin of ${markupPct.toFixed(1)}%, below the minimum threshold of ${effectiveMin}%.`);
         }
 
+        // A5a (t224). An order with invoices: each invoice past its due date and not paid in full, whatever the order status
+        const dueA5 = dueInputs.get(order.id);
+        if (dueA5) for (const r of orderSchedule(dueA5, accStDay(new Date().toISOString(), 0)).rows.filter(x => x.state === 'overdue')) {
+            await sendAlertForOrder(order, `payment_due_${order.id}_${r.id}`, 'payment_sla', 'defaultPaymentSlaDays',
+                `[NEXUS] Payment Overdue: ${order.internalOrderNumber}`,
+                `Invoice ${r.number} of order ${order.internalOrderNumber} was due on ${r.dueDate} (${r.days} days ago); ${r.outstanding.toFixed(2)} L.E. is outstanding.`);
+        }
+
         // A5. Payment SLA Overdue (days since invoice - not applicable to stock orders)
-        if (!isStock && (order.status === 'INVOICED' || order.status === 'DELIVERED' || order.status === 'PARTIAL_PAYMENT')) {
+        if (!isStock && !dueA5 && (order.status === 'INVOICED' || order.status === 'DELIVERED' || order.status === 'PARTIAL_PAYMENT')) {
             const slaDays = order.paymentSlaDays || settings.defaultPaymentSlaDays || 30;
             const invoiceLog = [...(order.logs || [])].reverse().find(l => l.status === 'INVOICED' || l.status === 'DELIVERED');
             if (invoiceLog) {
@@ -9259,6 +9275,7 @@ const addToCollection = (col) => (req, res) => {
     if (col === 'orders') delete newItem.keptSupplierPos; // v1.0001218: server-owned (reopen of a cancelled order)
     if (col === 'orders') delete newItem.movedLeftoverShared; // v1.0001223: server-owned share-model marker (validator 17 G3d)
     if (col === 'orders') { delete newItem.surplusAtSpread; delete newItem.surplusAtSpreadLE; } // v1.0001225: server-owned (validator 19 G3f)
+    if (col === 'orders') delete newItem.invoices; // t224: server-owned (issue-invoice, void-invoice, correct-invoice only)
     if (col === 'orders') delete newItem.voidedPayments; // R35 round 2 (G1): server-owned (cancel-payment only)
     if (col === 'orders') delete newItem.reopenHistory; // R36 round 2 (calc G5): server-owned (rollback-to-logged only)
     if (col === 'orders') delete newItem[ALLOC_USED_KEPT_F]; // v1.0001336 (ERP-1336-C1): server-owned record of used allocated units
@@ -9730,6 +9747,8 @@ const updateInCollection = (col) => (req, res) => {
     // v1.0001225 (validator 19 G3f): the marked payments' surplus of the latest reopen is server-owned too
     if (col === 'orders') ['surplusAtSpread', 'surplusAtSpreadLE'].forEach(k => { if (oldItem[k] !== undefined) updated[k] = oldItem[k]; else delete updated[k]; });
     // R35 round 2 (G1): the voided payments (dated history for Finance > Account Status) are server-owned (cancel-payment only)
+    // t224: what is invoiced changes only through issue-invoice, void-invoice and correct-invoice
+    if (col === 'orders') INVOICE_FIELDS.forEach(k => { if (oldItem[k] !== undefined) updated[k] = JSON.parse(JSON.stringify(oldItem[k])); else delete updated[k]; });
     if (col === 'orders') { if (oldItem.voidedPayments !== undefined) updated.voidedPayments = oldItem.voidedPayments; else delete updated.voidedPayments; }
     if (col === 'orders') { if (oldItem.reopenHistory !== undefined) updated.reopenHistory = oldItem.reopenHistory; else delete updated.reopenHistory; } // R36 round 2 (calc G5)
     if (col === 'orders') { if (oldItem[ALLOC_USED_KEPT_F] !== undefined) updated[ALLOC_USED_KEPT_F] = JSON.parse(JSON.stringify(oldItem[ALLOC_USED_KEPT_F])); else delete updated[ALLOC_USED_KEPT_F]; } // v1.0001336 (ERP-1336-C1)
@@ -10246,6 +10265,7 @@ const updateInCollection = (col) => (req, res) => {
         { const lr = linkWriteRefusal(db, 'orders', oldItem, updated, mhOrderHeldForMargin); if (lr) return res.status(400).json(lr); } // t204: no other order's margin hold ends by this write
         { const fsS = ownStockRefusal(db, oldItem, updated); if (fsS) return res.status(400).json(fsS); } // t194
         { const sl_ = sourcelessRefusal(db, oldItem, updated, compReservedQty); if (sl_) return res.status(400).json(sl_); } // t203
+        { const iv = col === 'orders' ? invoiceGuard(oldItem, updated) : null; if (iv) return res.status(iv.status).json({ error: iv.error, errorAr: iv.errorAr }); } // t224
         reconcileInventory(oldItem, updated, db);
         // R38 B11 (row 41): a screen edit names each line change in the order log and in the line's own log (Line Item Activity): line
         // added, line removed, line updated (the fields that changed, old -> new). The plain "Order modified" line stays as before.
@@ -10427,6 +10447,80 @@ app.get('/api/v1/order-wallets', (req, res) => {
     if (customerName) list = list.filter(w => w.customerName === customerName);
     if (projectName) list = list.filter(w => w.projectName === String(projectName).trim());
     res.json(list);
+});
+
+// t224: invoices of a PO (shared/orderInvoices.js) and when they are due (shared/paymentSchedule.js).
+const INVOICE_FIELDS = ['invoices', 'voidedInvoices', 'creditNotes', 'invoiceNumber', 'invoiceCurrency', 'invoiceRate', 'invoiceNetLE', 'invoiceVatLE', 'invoiceGrossLE'];
+const INVOICE_LATE = [OrderStatus.HUB_RELEASED, OrderStatus.DELIVERED, OrderStatus.WAITING_GOVE, OrderStatus.FULFILLED];
+// the user's local day (tz = getTimezoneOffset() of the browser); a sandbox may say which day it is
+const invoiceClock = (req, tz) => {
+    const tzMin = tz !== undefined && tz !== '' && Number.isFinite(Number(tz)) && Math.abs(Number(tz)) <= 900 ? Number(tz) : 0;
+    const asked = String(req.headers['x-sandbox-today'] || '').slice(0, 10);
+    return { tzMin, today: isSandbox(req) && accStValidDay(asked) ? asked : accStDay(new Date().toISOString(), tzMin) };
+};
+// outsourcing POs and internal stock orders keep one invoice for the full value
+const oneInvoiceOnly = (o) => isStockOrder(o) || isServiceOnly(o);
+const govInvoiceAttached = (o) => Boolean(o.einvoiceFile) || (o.logs || []).some(l => l && l.message && String(l.message).includes('Gov. E-Invoice Attached'));
+const invoiceCtx = (req, db, order, user, tz) => {
+    const { today, tzMin } = invoiceClock(req, tz);
+    let taken = null; // read only when a number is needed
+    const takenNumbers = () => new Set((db.orders || []).filter(o => o && o.id !== order.id).flatMap(o => [
+        ...String(o.invoiceNumber || '').split(', '), ...(o.invoices || []).map(i => i && i.number), ...(o.voidedInvoices || []).map(i => i && i.invoiceNumber), ...(o.creditNotes || []).map(c => c && c.creditNoteNumber)]));
+    return { today, now: new Date().toISOString(), user, rate: orderFx(order), status: statusForChecks(order), single: oneInvoiceOnly(order), locked: govInvoiceAttached(order),
+        random: Math.random, isTaken: (n) => (taken = taken || takenNumbers()).has(n), dayOf: (d) => accStDay(d, tzMin) };
+};
+// A changed order may be stored: no invoiced part is taken off or priced anew (null), else the refusal. The one invoice of an order from before the list
+// existed is written into the list with the lines it was issued for, so what is added later can be invoiced.
+const invoiceGuard = (before, after) => {
+    const refused = valueRefusal(before, after, { status: statusForChecks(before) });
+    if (!refused && !isStockOrder(before)) keepOldInvoice(before, after);
+    return refused;
+};
+// an invoice never ends a hold: the stage of an order on hold moves under the hold
+const setInvoiceStage = (order, next) => { if (!next) return; if (statusForChecks(order) !== order.status) order.statusBeforeHold = next; else order.status = next; };
+const invoiceDone = (r) => { if (!r.ok) throw Object.assign(new Error(r.error), { errorAr: r.errorAr, httpStatus: r.status }); return r; };
+// What the schedule reads of each order: the receivable of shared/arap.js (net of the 1% withholding, L.E.), so its totals agree with Accounts receivable.
+// Cancelled and stock orders owe nothing; a contract itself owes only what is invoiced on it (its call-offs carry the rest); opening balances have no invoice.
+function scheduleInputs(db, tzMin, only = () => true) {
+    const byId = new Map((db.orders || []).filter(Boolean).map(o => [o.id, o]));
+    return computeReceivables(db.orders || [], db.ledger || [], db.customers || []).byOrder.filter(r => byId.has(r.orderId) && only(r)).map(r => {
+        const o = byId.get(r.orderId), s = invoiceState(o, (d) => accStDay(d, tzMin));
+        const invoices = s.invoices.map(i => ({ id: i.id, number: i.number, issueDate: i.issueDate, dueDate: i.dueDate, toPay: dueOf(o, i).toPay }));
+        let { committed, paid } = r;
+        if (o.blanketOrder) { committed = r2w(invoices.reduce((t, i) => t + i.toPay, 0) * orderFx(o)); paid = Math.min(paid, committed); }
+        return { orderId: o.id, orderNumber: o.internalOrderNumber || o.id, reference: o.customerReferenceNumber || '', rate: orderFx(o), committed, received: paid, invoices };
+    });
+}
+const orderAsked = (req, res, db) => {
+    const o = (db.orders || []).find(x => x && (x.id === req.params.id || x.internalOrderNumber === req.params.id));
+    if (!o) res.status(404).json({ error: 'Order not found', errorAr: 'الطلب غير موجود' });
+    return o;
+};
+app.get('/api/v1/orders/:id/invoices', (req, res) => {
+    const db = getDb(req), o = orderAsked(req, res, db); if (!o) return;
+    const { today, tzMin } = invoiceClock(req, req.query.tz), s = invoiceState(o, (d) => accStDay(d, tzMin)), st = statusForChecks(o);
+    const single = oneInvoiceOnly(o), locked = govInvoiceAttached(o), late = INVOICE_LATE.includes(st);
+    const early = [OrderStatus.LOGGED, OrderStatus.TECHNICAL_REVIEW, OrderStatus.NEGATIVE_MARGIN].includes(st);
+    const named = (l) => ({ ...l, name: l.description || String(l.lineId) });
+    res.json({ currency: s.value.currency, value: s.value.gross, invoiced: s.invoiced, open: s.open, today, single, seen: s.seen, withholding: Boolean(o.appliesWithholdingTax),
+        lines: s.lines.map(l => ({ lineId: l.lineId, name: named(l).name, unit: l.unit, ordered: l.qty, invoiced: l.invoiced, open: l.open })),
+        invoices: s.invoices.map(i => ({ ...i, wht: dueOf(o, i).wht, parts: (i.parts || []).map(named) })),
+        // what the screen needs to show the figures of an invoice while the user types (shared/invoiceParts.js, the same rule as here)
+        basis: { currency: s.value.currency, items: (o.items || []).map(l => l && ({ id: l.id, description: l.description, unit: l.unit, quantity: l.quantity, alteredQty: l.alteredQty, pricePerUnit: l.pricePerUnit, taxPercent: l.taxPercent })) },
+        canIssue: st !== OrderStatus.REJECTED && !(single && early), canVoid: !late && !locked, canCorrect: late && !locked });
+});
+app.get('/api/v1/orders/:id/payment-schedule', (req, res) => {
+    const db = getDb(req), o = orderAsked(req, res, db); if (!o) return;
+    const { today, tzMin } = invoiceClock(req, req.query.tz);
+    res.json(customerSchedule(scheduleInputs(db, tzMin, r => r.orderId === o.id), today));
+});
+// all orders of one customer together; the same readers as Account Status
+app.get('/api/v1/finance/payment-schedule', (req, res) => {
+    if (!finRolesOf(req).some(r => ['finance', 'management', 'admin'].includes(r))) return res.status(403).json({ error: 'Refused: the payment schedule of a customer is for finance and management', errorAr: 'مرفوض: جدول تحصيل العميل متاح للمالية والإدارة' });
+    const name = String(req.query.customer || '').trim();
+    if (!name) return res.status(400).json({ error: 'Refused: name the customer', errorAr: 'مرفوض: حدد العميل' });
+    const { today, tzMin } = invoiceClock(req, req.query.tz);
+    res.json(customerSchedule(scheduleInputs(getDb(req), tzMin, r => String(r.customerName || '').trim() === name), today));
 });
 
 app.get('/api/v1/orders/:id/wallet', (req, res) => {
@@ -11608,6 +11702,7 @@ app.post('/api/v1/orders/:id/items', (req, res) => {
     // delete and the order save do through reconcileInventory); before, the reservation of the added line was missing (undercount)
     { const fsA = ownStockRefusal(db, compKeepSnap, updated); if (fsA) return res.status(400).json(fsA); } // t194
     { const sl_ = sourcelessRefusal(db, compKeepSnap, updated, compReservedQty); if (sl_) return res.status(400).json(sl_); } // t203
+    { const iv = invoiceGuard(compKeepSnap, updated); if (iv) return res.status(iv.status).json({ error: iv.error, errorAr: iv.errorAr }); } // t224
     reconcileInventory(compKeepSnap, updated, db);
     const idx = db.orders.findIndex(o => o.id === order.id);
     db.orders[idx] = updated;
@@ -11766,6 +11861,7 @@ app.put('/api/v1/orders/:id/items/:itemId', (req, res) => {
     { const fsL = ownStockRefusal(db, compKeepSnap, updated); if (fsL) return res.status(400).json(fsL); } // t194
     // ERP-ALLOC-LEFT (c): a stock allocation this line change or delete drops releases its inventory reservation (as the order save does)
     { const sl_ = sourcelessRefusal(db, compKeepSnap, updated, compReservedQty); if (sl_) return res.status(400).json(sl_); } // t203
+    { const iv = invoiceGuard(compKeepSnap, updated); if (iv) return res.status(iv.status).json({ error: iv.error, errorAr: iv.errorAr }); } // t224
     reconcileInventory(compKeepSnap, updated, db);
     const idx = db.orders.findIndex(o => o.id === order.id);
     db.orders[idx] = updated;
@@ -11809,6 +11905,7 @@ app.delete('/api/v1/orders/:id/items/:itemId', (req, res) => {
     const updated = processedOrderInternal(order, db, user, false, order, false, compKeepSnap);
     // ERP-ALLOC-LEFT (c): a stock allocation this line change or delete drops releases its inventory reservation (as the order save does)
     { const sl_ = sourcelessRefusal(db, compKeepSnap, updated, compReservedQty); if (sl_) return res.status(400).json(sl_); } // t203
+    { const iv = invoiceGuard(compKeepSnap, updated); if (iv) return res.status(iv.status).json({ error: iv.error, errorAr: iv.errorAr }); } // t224
     reconcileInventory(compKeepSnap, updated, db);
     const idx = db.orders.findIndex(o => o.id === order.id);
     db.orders[idx] = updated;
@@ -12089,6 +12186,7 @@ app.get('/api/v1/reports/orders', (req, res) => {
             (o.contractId && o.contractId.toLowerCase().includes(q)) ||
             (o.blanketContractId && o.blanketContractId.toLowerCase().includes(q)) ||
             (o.invoiceNumber && o.invoiceNumber.toLowerCase().includes(q)) ||
+            (o.invoices || []).some(i => i && String(i.number || '').toLowerCase().includes(q)) ||
             (o.orderDate && o.orderDate.toLowerCase().includes(q)) ||
             (isStockOrder(o) && 'stock order internal stock inventory replenishment'.includes(q)) ||
             (o.items || []).some(i =>
@@ -12120,12 +12218,15 @@ app.get('/api/v1/reports/orders', (req, res) => {
     // R38 B6 (user ruling 6): a component that was not bought (no issued supplier PO yet, or cancelled) is no real cost (shared/reportCost.js, the same test as AP).
     enrichedOrders.forEach(o => {
         let net = 0, cost = 0;
-        (o.items || []).forEach(it => {
+        o.lineRealCosts = []; // t224: cost per line, for a PO invoiced in part
+        (o.items || []).forEach((it, itAt) => {
+            const costBefore = cost;
             net += r2c((getItemEffectiveQty(it) || 0) * (it.pricePerUnit || 0));
             // v1.0001347 (ERP-OWNSTOCK-RELEASED-COST): the cost basis kept at a production release (costBasisQty, R31) counts only for a part bought
             // on a supplier PO (its whole PO lot stays order cost); own stock released back to free stock is no cost of the order any more,
             // as the Profitability screen and the Finance card read it (made-up ORD-M4: 2 used of 4 x 50 -> 100, was 200).
             (it.components || []).forEach(c => { if (!countsAsReportCost(c)) return; cost += (Number(c.unitCost) || 0) * (((c.source === 'PROCUREMENT' || (c.poNumber && c.source !== 'STOCK' && !isTakenFromStockEntry(c, db.orders, o))) ? Number(c.costBasisQty) : 0) || Number(c.quantity) || Number(c.receivedQty) || Number(c.consumedQty) || (c.source === 'CONSUMED' ? (Number(getItemEffectiveQty(it)) || 0) : 0)); });
+            o.lineRealCosts[itAt] = cost - costBefore;
         });
         // CX11 (R22): revenue of a foreign-currency order is converted to L.E. at the order's own rate; costs are L.E. already.
         const fxRate = (o.currency && o.currency !== 'L.E.' && Number(o.conversionRate) > 0) ? Number(o.conversionRate) : 1;
@@ -12172,16 +12273,26 @@ app.get('/api/v1/reports/orders', (req, res) => {
     // R34 round 6 (validator 5, O3): an INVOICED order (status INVOICED / HUB_RELEASED, or an invoice number set) is realized revenue as
     // well, the same rule as the Finance > Ledger 'Company Realized Profit' and the Net VAT liability; a USD order counts at its rate
     // in totalRevenue and in its own currency in revenueByCurrency.
-    const isInvoicedRep = (o) => [OrderStatus.INVOICED, OrderStatus.HUB_RELEASED, OrderStatus.DELIVERED, OrderStatus.WAITING_GOVE, OrderStatus.FULFILLED].includes(o.status) || Boolean(o.invoiceNumber);
+// t224: a PO invoiced in part counts with the net and the cost of the invoiced parts (its row in `orders` keeps the whole PO).
+    const soldRep = new Map(enrichedOrders.map(o => [o, soldOf(o, db.orders || [])]));
+    const callOffRep = (o) => o.reportBasis === 'BLANKET_CALL_OFF' || o.reportBasis === 'LINES';
+    const partRep = (o) => !callOffRep(o) && soldRep.get(o).state === 'part';
+    const figRep = (o) => {
+        if (!partRep(o)) return { le: Number(o.totalPrice) || 0, oc: Number(o.totalPriceOrderCurrency) || 0, cost: Number(o.totalRealCost) || 0 };
+        const s = soldRep.get(o), b = soldInBooks(o, s, o.lineRealCosts || []);
+        return { le: b.revenue, oc: s.net, cost: b.cost };
+    };
+    const isInvoicedRep = (o) => INVOICE_LATE.includes(o.status) || o.status === OrderStatus.INVOICED && !(o.invoices || []).length || Boolean(o.invoiceNumber) || soldRep.get(o).state !== 'none';
     // R34 round 7 (validator 6, defect 3): an internal stock order (customer 'Internal Stock' or PO reference 'STOCK-...') is no sale,
     // even with an invoice number: it is left out of the totals, like the Finance > Ledger realized profit.
     const fulfilledOrders = enrichedOrders.filter(o => !isInternalStockOrder(o) && ((o.status !== OrderStatus.REJECTED && isInvoicedRep(o) && o.reportBasis !== 'BLANKET_CALL_OFF') || o.reportBasis === 'LINES'));
-    const totalRevenue = r2c(fulfilledOrders.reduce((sum, o) => sum + (Number(o.totalPrice) || 0), 0));
-    const totalRealCost = r2c(fulfilledOrders.reduce((sum, o) => sum + (Number(o.totalRealCost) || 0), 0));
+    const totalRevenue = r2c(fulfilledOrders.reduce((sum, o) => sum + figRep(o).le, 0));
+    const totalRealCost = r2c(fulfilledOrders.reduce((sum, o) => sum + figRep(o).cost, 0));
     const count = enrichedOrders.length;
 
     const revenueByCurrency = {};
-    fulfilledOrders.forEach(o => { const cur = o.currency || 'L.E.'; revenueByCurrency[cur] = r2c((revenueByCurrency[cur] || 0) + (Number(o.totalPriceOrderCurrency) || 0)); });
+    fulfilledOrders.forEach(o => { const cur = o.currency || 'L.E.'; revenueByCurrency[cur] = r2c((revenueByCurrency[cur] || 0) + figRep(o).oc); });
+    enrichedOrders.forEach(o => { delete o.lineRealCosts; });
     res.json({
         count,
         revenueByCurrency,
@@ -12506,7 +12617,9 @@ const finVatBase = (db) => {
         // R34 round 4 (validator 3, D3): the output VAT of a foreign-currency order is converted at the order rate (prices are in the
         // order currency); procurement costs and their input VAT are already in L.E. (ruling R22 C23), they are not converted.
         inTax += oIn;
-        if (isRealizedSale(o, db.orders || [])) outTax += oOut * rate;
+        // t224: a PO invoiced in part owes the VAT of the invoiced parts
+        const soldV = soldOf(o, db.orders || []);
+        if (soldV.state === 'all') outTax += oOut * rate; else if (soldV.state === 'part') outTax += r2w(soldV.vat * rate);
     });
     const paid = (db.ledger || []).filter(e => e.type === 'COST' && (e.category === 'Tax Settlement' || e.category === 'Tax Payment' || String(e.toAccount || '').toLowerCase().includes('tax') || String(e.toAccount || '').includes('ضرائب'))).reduce((s, e) => s + (Number(e.amount) || 0), 0);
     return r2w(outTax - inTax - paid);
@@ -15190,7 +15303,9 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     : action === 'consume-factory-component' ? { errorAr: `مرفوض: الكمية الكسرية ${bad} غير مسموح بها (وحدات كاملة فقط).` } : {});
         }
         // R30 (23:00): a LOGGED / cancelled order has nothing manufactured or reserved, so production, invoice and delivery are refused.
+        // t224 (user, 2026-12-31): the invoice of a trade / manufacturing PO is issued at any status except cancelled.
         if ([OrderStatus.LOGGED, OrderStatus.REJECTED, OrderStatus.TECHNICAL_REVIEW, OrderStatus.NEGATIVE_MARGIN].includes(statusForChecks(order)) &&
+            !(action === 'issue-invoice' && statusForChecks(order) !== OrderStatus.REJECTED && !oneInvoiceOnly(order)) &&
             ['start-production', 'register-manufacturing', 'consume-factory-component', 'finish-production', 'receive-hub', 'receive-hub-partial', 'issue-invoice', 'approve-dispatch-receipt', 'release-delivery', 'ship-items', 'confirm-delivery', 'request-einvoice', 'attach-einvoice'].includes(action) && !isStockOrder(order)) {
             throw new Error(`Refused: ${action} is not possible on an order in ${statusForChecks(order)} status (nothing manufactured or reserved).${orderHoldNote(order)}`);
         }
@@ -18398,89 +18513,37 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 break;
 
             case 'void-invoice': {
-                // R36 batch B2 (screen check, QUEUE-PLAN-R38 row 4): Finance > Orders 'Void' sent void-invoice, which no case handled
-                // ('Unknown action'), so no invoice could be voided and no reason was checked. Now: finance / management / admin only,
-                // reason required, only while the order is INVOICED with no Gov. e-invoice attached; the order goes back to the
-                // Issue Invoice stage, the voided invoice (number, L.E. figures, reason, user, time) is kept in order.voidedInvoices
-                // and the order log. Payments, wallets and ledger rows are not touched.
-                // (B2b, validation B2-1 G2: a Gov. e-invoice counts as attached when the order holds einvoiceFile OR the log line, the same test
-                // as the e-invoice check of the other order actions)
+                // R36 batch B2, t224: finance / management / admin void one invoice with a reason, before the goods leave and while no Gov. e-invoice is
+                // attached. It is kept whole in order.voidedInvoices and in the log; its quantities are open again; an INVOICED order goes back to Issue Invoice.
                 const rV = finRolesOf(req);
                 if (!(rV.some(x => ['finance', 'management', 'admin'].includes(x)) || isAdminUser(req))) throw new Error(`Refused: invoices are voided by finance / management / admin; ${user} (role ${rV.length ? rV.join(', ') : 'none'}) is refused.`);
-                const reasonV = String((payload && payload.reason) || '').trim();
-                if (!reasonV) throw new Error('Refused: a reason is required to void the invoice.');
-                if (!order.invoiceNumber) throw new Error(`Refused: order ${order.internalOrderNumber} has no issued invoice to void.`);
-                if (order.status !== OrderStatus.INVOICED) throw new Error(`Refused: the invoice of order ${order.internalOrderNumber} can be voided only while the order is INVOICED; it is now ${order.status}.`);
-                if (Boolean(order.einvoiceFile) || (order.logs || []).some(l => l && l.message && String(l.message).includes('Gov. E-Invoice Attached'))) throw new Error(`Refused: the invoice of order ${order.internalOrderNumber} has a Gov. e-invoice attached; it cannot be voided here.`);
-                const invV = order.invoiceNumber;
-                order.voidedInvoices = Array.isArray(order.voidedInvoices) ? order.voidedInvoices : [];
-                order.voidedInvoices.push({ invoiceNumber: invV, invoiceNetLE: order.invoiceNetLE, invoiceVatLE: order.invoiceVatLE, invoiceGrossLE: order.invoiceGrossLE, voidedAt: new Date().toISOString(), user, reason: reasonV });
-                ['invoiceNumber', 'invoiceCurrency', 'invoiceRate', 'invoiceNetLE', 'invoiceVatLE', 'invoiceGrossLE'].forEach(k => { delete order[k]; });
-                order.status = OrderStatus.ISSUE_INVOICE;
+                const doneV = invoiceDone(voidInvoice(order, payload, invoiceCtx(req, db, order, user, payload && payload.tz)));
+                setInvoiceStage(order, doneV.nextStatus);
                 order.logs = order.logs || [];
-                order.logs.push(createAuditLog(`Invoice ${invV} voided (order back to Issue Invoice). Reason: ${reasonV}`, order.status, user));
+                order.logs.push(createAuditLog(`Invoice ${doneV.invoice.number} voided${doneV.nextStatus ? ' (order back to Issue Invoice)' : ''}. Reason: ${String(payload.reason).trim()}`, order.status, user));
                 break;
             }
             case 'correct-invoice': {
-                // ERP-LATE-INVOICE-CORRECTION (supervisor ruling 2026-12-17 (2)): an invoice issued after the goods left the hub (the order stays
-                // HUB_RELEASED / DELIVERED / WAITING_GOVE / FULFILLED, ERP-R49-NONCRIT N4) cannot be voided: void-invoice still needs INVOICED.
-                // A wrong late invoice is corrected credit-note style instead: finance / management / admin, reason required, no Gov. e-invoice
-                // attached (same test as the void). The wrong invoice is cancelled by a credit note (kept in order.voidedInvoices with its
-                // credit note number, L.E. figures, reason, user and time, and in order.creditNotes) and a corrected invoice is issued at once from
-                // the order's current lines and rate (the issue-invoice figures). The order status, payments, wallets and ledger rows are not
-                // touched (the receivable comes from the order lines, never from the invoice figures). Refused (400, nothing changed) otherwise.
+                // ERP-LATE-INVOICE-CORRECTION, t224: after the goods left the hub a wrong invoice is not voided: a credit note cancels it and a corrected
+                // one is issued at once (finance / management / admin, with a reason, no Gov. e-invoice attached). Status, payments and ledger are untouched.
                 const rC = finRolesOf(req);
                 if (!(rC.some(x => ['finance', 'management', 'admin'].includes(x)) || isAdminUser(req))) { const e = new Error(`Refused: invoices are corrected by finance / management / admin; ${user} (role ${rC.length ? rC.join(', ') : 'none'}) is refused.`); e.errorAr = 'مرفوض: تصحيح الفواتير للمالية / الإدارة / المسؤول فقط. لم يتغير شيء.'; throw e; }
-                const reasonC = String((payload && payload.reason) || '').trim();
-                if (!reasonC || reasonC.length > 500) { const e = new Error('Refused: a reason (up to 500 characters) is required to correct the invoice. Nothing was changed.'); e.errorAr = 'مرفوض: يلزم ذكر سبب (حتى 500 حرف) لتصحيح الفاتورة. لم يتغير شيء.'; throw e; }
-                if (!order.invoiceNumber) { const e = new Error(`Refused: order ${order.internalOrderNumber} has no issued invoice to correct. Nothing was changed.`); e.errorAr = `مرفوض: الطلب ${order.internalOrderNumber} ليس له فاتورة صادرة لتصحيحها. لم يتغير شيء.`; throw e; }
-                const lateC = [OrderStatus.HUB_RELEASED, OrderStatus.DELIVERED, OrderStatus.WAITING_GOVE, OrderStatus.FULFILLED];
-                if (!lateC.includes(order.status)) { const e = new Error(`Refused: the invoice of order ${order.internalOrderNumber} is corrected only after the goods left the hub (HUB_RELEASED, DELIVERED, WAITING_GOVE, FULFILLED); it is now ${order.status}${order.status === OrderStatus.INVOICED ? ': use Void instead' : ''}. Nothing was changed.`); e.errorAr = `مرفوض: تصحيح فاتورة الطلب ${order.internalOrderNumber} يتم فقط بعد خروج البضاعة من المخزن؛ حالته الآن ${order.status}. لم يتغير شيء.`; throw e; }
-                if (Boolean(order.einvoiceFile) || (order.logs || []).some(l => l && l.message && String(l.message).includes('Gov. E-Invoice Attached'))) { const e = new Error(`Refused: the invoice of order ${order.internalOrderNumber} has a Gov. e-invoice attached; it is corrected on the Gov. e-invoice system first. Nothing was changed.`); e.errorAr = `مرفوض: فاتورة الطلب ${order.internalOrderNumber} مرفق بها فاتورة إلكترونية حكومية؛ تُصحح على منظومة الفاتورة الإلكترونية أولاً. لم يتغير شيء.`; throw e; }
-                const nowC = new Date().toISOString();
-                const dpC = nowC.slice(2, 10).replace(/-/g, '');
-                const rnd3 = () => Math.floor(Math.random() * 1000).toString().padStart(3, '0');
-                const invOld = order.invoiceNumber;
-                const usedNums = new Set([invOld, ...((order.voidedInvoices || []).map(v => v && v.invoiceNumber)), ...((order.creditNotes || []).map(v => v && v.creditNoteNumber))]);
-                let cnNo = `CN-${dpC}-${rnd3()}`; for (let k = 0; k < 50 && usedNums.has(cnNo); k++) cnNo = `CN-${dpC}-${rnd3()}`;
-                let invNew = `INV-${dpC}-${rnd3()}`; for (let k = 0; k < 50 && usedNums.has(invNew); k++) invNew = `INV-${dpC}-${rnd3()}`;
-                const oldFig = { invoiceNumber: invOld, invoiceCurrency: order.invoiceCurrency, invoiceRate: order.invoiceRate, invoiceNetLE: order.invoiceNetLE, invoiceVatLE: order.invoiceVatLE, invoiceGrossLE: order.invoiceGrossLE };
-                order.voidedInvoices = Array.isArray(order.voidedInvoices) ? order.voidedInvoices : [];
-                order.voidedInvoices.push({ invoiceNumber: invOld, invoiceNetLE: oldFig.invoiceNetLE, invoiceVatLE: oldFig.invoiceVatLE, invoiceGrossLE: oldFig.invoiceGrossLE, voidedAt: nowC, user, reason: reasonC, creditNoteNumber: cnNo, correctedBy: invNew });
-                order.creditNotes = Array.isArray(order.creditNotes) ? order.creditNotes : [];
-                order.creditNotes.push({ creditNoteNumber: cnNo, invoiceNumber: invOld, invoiceCurrency: oldFig.invoiceCurrency, invoiceRate: oldFig.invoiceRate, netLE: oldFig.invoiceNetLE, vatLE: oldFig.invoiceVatLE, grossLE: oldFig.invoiceGrossLE, issuedAt: nowC, user, reason: reasonC, correctedInvoiceNumber: invNew });
-                {
-                    const fxC = orderFx(order); let netC = 0, vatC = 0;
-                    (order.items || []).forEach(it => { const l = (getItemEffectiveQty(it) || 0) * (it.pricePerUnit || 0); netC += l; vatC += l * ((it.taxPercent || 0) / 100); });
-                    order.invoiceNumber = invNew; order.invoiceCurrency = 'L.E.'; order.invoiceRate = fxC;
-                    order.invoiceNetLE = Math.round(netC * fxC * 100) / 100; order.invoiceVatLE = Math.round(vatC * fxC * 100) / 100; order.invoiceGrossLE = Math.round((netC + vatC) * fxC * 100) / 100;
-                }
+                const doneC = invoiceDone(correctInvoice(order, payload, invoiceCtx(req, db, order, user, payload && payload.tz)));
                 order.logs = order.logs || [];
-                order.logs.push(createAuditLog(`Credit note ${cnNo} issued: invoice ${invOld} cancelled (gross ${oldFig.invoiceGrossLE} L.E.). Reason: ${reasonC}`, order.status, user));
-                order.logs.push(createAuditLog(`Corrected Tax Invoice Generated: ${invNew} (replaces ${invOld}; gross ${order.invoiceGrossLE} L.E.). Status unchanged; payments and ledger unchanged.`, order.status, user));
+                order.logs.push(createAuditLog(`Credit note ${doneC.creditNoteNumber} issued: invoice ${doneC.replaced.number} cancelled (gross ${doneC.replaced.grossLE} L.E.). Reason: ${String(payload.reason).trim()}`, order.status, user));
+                order.logs.push(createAuditLog(`Corrected Tax Invoice Generated: ${doneC.invoice.number} (replaces ${doneC.replaced.number}; gross ${doneC.invoice.grossLE} L.E.; due ${doneC.invoice.dueDate}). Status unchanged; payments and ledger unchanged.`, order.status, user));
                 break;
             }
-            case 'issue-invoice':
-                // CX16: an invoice is issued once; a repeat is refused and not logged.
-                if (order.invoiceNumber) throw new Error(`Refused: already invoiced (${order.invoiceNumber})`);
-                // ERP-R49-NONCRIT N4: the status never moves backward because of invoicing. An order already released from the hub,
-                // delivered, waiting for the Gov. e-invoice or fulfilled keeps its status; the invoice (number, L.E. amounts, log line) is
-                // still recorded. Every earlier status moves to INVOICED as before.
-                if (![OrderStatus.HUB_RELEASED, OrderStatus.DELIVERED, OrderStatus.WAITING_GOVE, OrderStatus.FULFILLED].includes(statusForChecks(order))) order.status = OrderStatus.INVOICED;
-                if (!order.invoiceNumber) {
-                    const datePart = new Date().toISOString().slice(2, 10).replace(/-/g, '');
-                    const randomPart = Math.floor(Math.random() * 1000).toString().padStart(3, '0');
-                    order.invoiceNumber = `INV-${datePart}-${randomPart}`;
-                }
-                {
-                    // R30 (23:00, OS09): the Gov E-Invoice is issued in L.E. after conversion at the order rate.
-                    const fxI = orderFx(order); let netI = 0, vatI = 0;
-                    (order.items || []).forEach(it => { const l = (getItemEffectiveQty(it) || 0) * (it.pricePerUnit || 0); netI += l; vatI += l * ((it.taxPercent || 0) / 100); });
-                    order.invoiceCurrency = 'L.E.'; order.invoiceRate = fxI;
-                    order.invoiceNetLE = Math.round(netI * fxI * 100) / 100; order.invoiceVatLE = Math.round(vatI * fxI * 100) / 100; order.invoiceGrossLE = Math.round((netI + vatI) * fxI * 100) / 100;
-                }
-                order.logs.push(createAuditLog(`Official Tax Invoice Generated: ${order.invoiceNumber}${orderFx(order) !== 1 ? ` (invoice in L.E. at rate ${orderFx(order)}: gross ${order.invoiceGrossLE})` : ''}`, order.status, user));
+            case 'issue-invoice': {
+                // t224: any number of invoices, each for stated quantities of the PO lines, together never more of a line than ordered. The check and the save are in one
+                // step of this server (nothing is awaited in between), so two users cannot pass it together; a screen that shows an old figure gets 409.
+                const doneI = invoiceDone(issueInvoice(order, payload, invoiceCtx(req, db, order, user, payload && payload.tz)));
+                if (doneI.repeated) return res.json(order); // the same request sent twice
+                setInvoiceStage(order, doneI.nextStatus);
+                const { invoice: iv, full: ivFull } = doneI;
+                order.logs.push(createAuditLog(`Official Tax Invoice Generated: ${iv.number}${iv.rate !== 1 ? ` (invoice in L.E. at rate ${iv.rate}: gross ${iv.grossLE})` : ''} (${iv.amount.toFixed(2)} ${order.currency || 'L.E.'}, due ${iv.dueDate}${ivFull && order.invoices.length === 1 ? '' : `; ${iv.parts.map(p => `${p.qty} x ${p.description || p.lineId}`).join(', ')}`})`, order.status, user));
                 break;
+            }
 
             case 'approve-dispatch-receipt': {
                 // Finance adding receipt for dispatch
@@ -19101,7 +19164,8 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
         // Run through status processor (handles margin evaluation etc)
         // Skip status eval for rollback-to-logged to prevent auto-advancement
         // Also skip it for a sheet upload on a record still under review, so the upload moves no status.
-        const skipStatusEval = action === 'rollback-to-logged' || (action === 'upload-cost-sheet' && stillUnderReview(oldOrder));
+        // t224: an invoice action sets its own status (or none): issuing at an early status releases nothing into review or production.
+        const skipStatusEval = action === 'rollback-to-logged' || (action === 'upload-cost-sheet' && stillUnderReview(oldOrder)) || ['issue-invoice', 'void-invoice', 'correct-invoice'].includes(action);
         // v1.0001319 (validator 1319 round 2): e.g. update-component setting a part's id to the id of the stock-allocation part
         { const dupD = dupPartLinkRefusal(oldOrder, order.items); if (dupD) { const e = new Error(dupD.error); e.errorAr = dupD.errorAr; throw e; } }
         // Round 1325 (ERP-STOCK-DUPPART-ALLOC): no action may put a part id twice on one line of a stock order (e.g. update-component
@@ -19111,6 +19175,8 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
         // t194: a receipt brings its own units into stock, so it takes none of the free ones
         if (action !== 'receive-component') { const fsD = ownStockRefusal(db, oldOrder, order); if (fsD) return res.status(400).json(fsD); }
         { const sl_ = sourcelessRefusal(db, oldOrder, order, compReservedQty); if (sl_) return res.status(400).json(sl_); } // t203
+        // t224: no action takes invoiced parts off the PO (closing a contract settles it at what was called off)
+        { const iv = action === 'close-blanket' ? null : invoiceGuard(oldOrder, order); if (iv) return res.status(iv.status).json({ error: iv.error, errorAr: iv.errorAr }); }
         // t204: a rollback to Logged (as a blanket, or a reopen) ends no other order's margin hold
         if (action === 'rollback-to-logged') { const orders0 = db.orders.map((o, i) => i === index ? oldOrder : o); const lr = linkWriteRefusal({ ...db, orders: orders0 }, 'orders', oldOrder, order, mhOrderHeldForMargin); if (lr) return res.status(400).json(lr); }
         reconcileInventory(oldOrder, order, db);

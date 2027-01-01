@@ -489,7 +489,8 @@ export interface CustomerOrder {
   dataEntryTimestamp?: string;
   status?: OrderStatus;
   previousStatus?: OrderStatus;
-  invoiceNumber?: string;
+  invoiceNumber?: string; // t224: set once the PO is invoiced in full (several numbers: joined with ', ')
+  invoices?: { id: string; number: string; amount: number; net: number; vat: number; wht: number; parts: { lineId: string; description: string; unit: string; qty: number; pricePerUnit: number; taxPercent: number; net: number; vat: number; wht: number }[]; rate: number; netLE: number; vatLE: number; grossLE: number; issueDate: string; netDays: number; dueDate: string; issuedAt: string; user: string }[];
   googleDriveLink?: string;
   googleDriveFileId?: string;
   googleDriveFileName?: string;

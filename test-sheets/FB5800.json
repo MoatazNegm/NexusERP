@@ -78,8 +78,8 @@
   },
   {
     "step_number": "12",
-    "description": "[FB5820 section C: an order held from LOGGED is not invoiced, e-invoiced or manufactured (400)]  Hold olog as fin1; issue-invoice as fin1, attach-einvoice as gov1, register-manufacturing as fac1.",
-    "success_symptom": "Each 400; the text says that the order is on hold; every stored order is byte for byte as before. Before: 200.",
+    "description": "[FB5820 section C: an order held from LOGGED is not e-invoiced or manufactured (400); its PO may be invoiced and stays on hold (t224)]  Hold olog as fin1; attach-einvoice as gov1, register-manufacturing as fac1, then issue-invoice as fin1.",
+    "success_symptom": "The first two 400; the text says that the order is on hold; every stored order is byte for byte as before. The invoice is 200 and the order stays IN_HOLD (any status, user order 2026-12-31). Before: 200.",
     "points": 1,
     "record": "status"
   },
@@ -92,8 +92,8 @@
   },
   {
     "step_number": "14",
-    "description": "[FB5822 section C: an invoice on an order held from IN_PRODUCT_HUB moves it to INVOICED, as before]  As fin1 on ohub: hold, issue-invoice.",
-    "success_symptom": "200; INVOICED.",
+    "description": "[FB5822 section C: the invoice of an order held from IN_PRODUCT_HUB keeps the hold; the release gives INVOICED (t224)]  As fin1 on ohub: hold, issue-invoice, release.",
+    "success_symptom": "200; IN_HOLD after the invoice, INVOICED after the release.",
     "points": 1,
     "record": "status"
   },

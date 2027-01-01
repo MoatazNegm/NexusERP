@@ -26,7 +26,7 @@ D = {
  'FB5813': ('Hold olog2 and send rollback-to-logged as sales1.', H4), 'FB5814': ('Hold oroll and send rollback-to-logged as sales1.', '200; no longer IN_HOLD, rolledBackToLogged is true, no statusBeforeHold.'),
  'FB5820': ('Hold olog as fin1; issue-invoice as fin1, attach-einvoice as gov1, register-manufacturing as fac1.', 'Each ' + H4 + ' Before: 200.'),
  'FB5821': ('As fin1 on osent: hold, issue-invoice, release.', '200 each; the invoice number is stored, the status stays IN_HOLD, then HUB_RELEASED. Before: INVOICED, hold lost.'),
- 'FB5822': ('As fin1 on ohub: hold, issue-invoice.', '200; INVOICED.'), 'FB5823': ('Hold onewl and add a trading line as sales1.', '201; the part of the new line is NEW. Before: PENDING_OFFER.'),
+ 'FB5822': ('As fin1 on ohub: hold, issue-invoice, release.', '200; IN_HOLD after the invoice, INVOICED after the release.'), 'FB5823': ('Hold onewl and add a trading line as sales1.', '201; the part of the new line is NEW. Before: PENDING_OFFER.'),
  'FB5824': ('Hold orev as fin1; add-component as pln1.', '200; IN_HOLD; the line is no longer accepted. Before: it stayed accepted.'),
  'FB5830': ('As sales1 on olog and oneg: hold, save price 120, release.', '200 each; price 120; LOGGED and NEGATIVE_MARGIN after the release.'),
  'FB5831': ('As sales1 on oold and ooldb: read, save price 130, release.', '200 each; price 130; no longer IN_HOLD.'), 'FB5832': ('As sales1 on ooldi: read, save price 130, release.', '200 each.'),

@@ -1,0 +1,198 @@
+[
+  {
+    "step_number": "1",
+    "description": "[FB12980 section A] Invoice 4 of 10 units (10 x 100.00 + 14%) of a Logged PO; on another PO 5 units (45 days), 1 unit (due in 10 days), then the rest. Private test copy only, made-up data.",
+    "success_symptom": "456.00 with VAT 56.00, status unchanged, due +30 days; 570.00, 114.00, 456.00 due +45, +10, +30 days; three own numbers; the older invoice fields are filled only at the end (net 1,000, VAT 140).",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "2",
+    "description": "[FB12981 section A] On a manufacturing PO with 9 of 10 units invoiced: ask 2 units, half a unit, 0, a line of another order, a due date of yesterday, 1 unit with the amount 113 on the screen, 1 unit, then 1 more; invoice a cancelled PO; invoice as crm. Private test copy only, made-up data.",
+    "success_symptom": "Only the 1 unit is accepted. The other amount is 409, crm 403, all others 400, in English and Arabic; the store is unchanged.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "3",
+    "description": "[FB12982 section A] 20 requests of 3 units at once by two users on 10 units; void one; then two users ask 1 unit, both having seen 4 open. Private test copy only, made-up data.",
+    "success_symptom": "Three stored; of the two one 200 and one 409, although both quantities fit.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "4",
+    "description": "[FB12983 section A] The same request three times at once. Private test copy only, made-up data.",
+    "success_symptom": "One invoice; every answer 200.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "5",
+    "description": "[FB12984 section A] Invoice 5 units of a USD PO at rate 50. Private test copy only, made-up data.",
+    "success_symptom": "570.00 USD; 28,500.00 L.E. (net 25,000, VAT 3,500).",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "6",
+    "description": "[FB12985 section A] PO with 3 x 33.333 at 14% and 10 x 100.00 without tax, 1% kept back: 1 unit of the first line; the whole second line; the rest. Private test copy only, made-up data.",
+    "success_symptom": "33.33 + 4.67 (1%: 0.33); 1,000.00 + 0.00 (1%: 10.00); together net 1,100.00, VAT 14.00, gross 1,114.00, 1% 11.00 = the PO.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "7",
+    "description": "[FB12986 section B] PO in the hub: invoice 9 units, then the rest; void the first without a reason, without saying which, then properly; invoice 9 units again. Private test copy only, made-up data.",
+    "success_symptom": "Hub, then INVOICED; two refusals; ISSUE_INVOICE with 114.00 left; INVOICED again. The voided invoice is kept whole, every field.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "8",
+    "description": "[FB12987 section B] PO released from the hub: invoice 6 units (60 days); void it; correct it to 11 units, then to 5. Private test copy only, made-up data.",
+    "success_symptom": "Void and the first correction refused; then 570.00 with the same due date and a credit note with the old parts; the old invoice is kept whole; the status stays.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "9",
+    "description": "[FB12988 section B] PO with one invoice of 2026-12-01 from before. Private test copy only, made-up data.",
+    "success_symptom": "Due 2026-12-31, nothing open; a further invoice refused; void works and keeps its figures; some units can be invoiced then.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "10",
+    "description": "[FB12989 section B] Outsourcing PO: invoice while Logged; some units; the whole with 15 days; a second one. Stock order: some units. Private test copy only, made-up data.",
+    "success_symptom": "Only the whole one is accepted (228.00).",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "11",
+    "description": "[FB12990 section B] Invoice a PO in full before it is bought; then its goods arrive in the hub. Private test copy only, made-up data.",
+    "success_symptom": "The status stays until the goods arrive, then INVOICED at once.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "12",
+    "description": "[FB12991 section B] PO in the hub on hold: invoice in full, release; hold again, void, release. Private test copy only, made-up data.",
+    "success_symptom": "IN_HOLD after the invoice and after the void; INVOICED after the first release, ISSUE_INVOICE after the second.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "13",
+    "description": "[FB12992 section C] PO of 10 units with 5 invoiced: quantity 4 (order save and line route), delete the line, quantity 5, price 99, quantity 10. Private test copy only, made-up data.",
+    "success_symptom": "4, the delete and the price are refused (400, naming the line), 5 is saved (nothing open), 10 opens 570.00 again.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "14",
+    "description": "[FB12993 section C] Save the order with other invoices, an invoice number and voided invoices in the body. Private test copy only, made-up data.",
+    "success_symptom": "The stored invoices stay.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "15",
+    "description": "[FB12994 section C] Search the orders by the number of a part invoice. Private test copy only, made-up data.",
+    "success_symptom": "The order is found.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "16",
+    "description": "[FB12995 section C] PO with one invoice from before: add a line of 2 x 100.00 at 5%, then invoice the rest. Private test copy only, made-up data.",
+    "success_symptom": "The old invoice keeps 1,140.00 and its units, 2 units are open; the second invoice is 210.00; together 1,350.00, VAT 150.00.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "17",
+    "description": "[FB13020 section D] Invoices of 5 units (60 days) and 3 units (10 days), 400 received. Private test copy only, made-up data.",
+    "success_symptom": "342.00 paid; 570.00 partly paid, 512.00 outstanding; 228.00 has no due date.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "18",
+    "description": "[FB13021 section D] Schedule of the customer with three POs (one with the 1% kept back, 5 units invoiced). Private test copy only, made-up data.",
+    "success_symptom": "Earliest due first; that invoice is due with 565.00; three open parts; the total equals Accounts receivable.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "19",
+    "description": "[FB13022 section D] Read the customer schedule as management and factory, without a name; an unknown order. Private test copy only, made-up data.",
+    "success_symptom": "200, 403, 400, 404.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "20",
+    "description": "[FB13023 section D] Schedule of a cancelled PO, a stock order and the PO from before. Private test copy only, made-up data.",
+    "success_symptom": "Nothing, nothing, 1,140.00 due 2026-12-31.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "21",
+    "description": "[FB13024 section D] PO with two tax rates, the line without tax invoiced (10 x 100.00, 1% kept back). Private test copy only, made-up data.",
+    "success_symptom": "990.00 is due, 113.00 has no due date.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "22",
+    "description": "[FB13028 section F] VAT owed (Finance > position): invoice the line without tax, 1 unit at 14%, then the rest. Private test copy only, made-up data.",
+    "success_symptom": "+0.00, +4.67, +14.00 in all.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "23",
+    "description": "[FB13029 section F] Orders report: invoice 4 of 10 units, the rest, then void the first. Private test copy only, made-up data.",
+    "success_symptom": "Sale / cost 400 / 40, then 1,000 / 100, then 600 / 60; profit is the difference.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "24",
+    "description": "[FB13030 section F] PO released from the hub without an invoice: invoice 5 units, then the rest. Private test copy only, made-up data.",
+    "success_symptom": "VAT owed and sale do not move: the whole PO counts since the goods left.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "25",
+    "description": "[FB13031 section F] Invoice 5 units, then put the PO on hold. Private test copy only, made-up data.",
+    "success_symptom": "VAT owed +70.00, also on hold.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "26",
+    "description": "[FB13025 section E] Screen, Finance > Orders > Invoices: 5 units with 45 days; then the payment schedule of that order. Private test copy only, made-up data.",
+    "success_symptom": "Net 500.00, VAT 70.00, amount 570.00 are shown while typing; the invoice is listed with its part, tax and due date; the schedule shows it and 570.00 with no due date.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "27",
+    "description": "[FB13026 section E] Screen, Account Status: Payment schedule of a customer; Escape. Private test copy only, made-up data.",
+    "success_symptom": "The window shows all orders of the customer and closes.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "28",
+    "description": "[FB13027 section E] The same at 360 px wide and in Arabic. Private test copy only, made-up data.",
+    "success_symptom": "No sideways scroll in the windows, cards instead of the table, right to left.",
+    "points": "1",
+    "record": "status"
+  }
+]

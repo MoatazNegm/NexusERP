@@ -14,7 +14,7 @@ const costQtyOf = (c: any, orders: any[], own: any) => numOf(c && c.quantity) + 
 import { computeCashBank, directPaymentIds, isDirectRecord } from '../shared/cashBank';
 import { computeReceivables, computePayables, orderPaidInAP, orderPaidInLE, orderWhtAmountAP, orderFxAP, keptDeliveredPoCostByOrder, compTaxPctAP, taxPctLabel, supplierAllocViewAP, viewAllocationsOfAP, isOwnSupplierPoRowAP } from '../shared/arap';
 import { countsAsReportCost } from '../shared/reportCost'; // ERP-FIN-AWARD-AP (v1.0001330): ruling 6, a part not bought is no cost
-import { paymentLE, orderPaymentsLE, isRealizedSale, ownLinesAreSales, isInternalStockOrder, isRenamedStockOrder } from '../shared/orderMoney';
+import { paymentLE, orderPaymentsLE, soldOf, soldInBooks, ownLinesAreSales, isInternalStockOrder, isRenamedStockOrder } from '../shared/orderMoney';
 import { STATUS_CONFIG, getDynamicOrderStatusStyle } from '../constants';
 import { useLanguage, LanguageProvider } from '../contexts/LanguageContext';
 import { LanguageToggle } from './LanguageToggle';
@@ -25,6 +25,7 @@ import { TaxClearancesView } from './TaxClearancesView';
 import { InitialBalancesView, FinancialPositionView, AccountStatusView } from './FinanceBalances';
 import { TreasuryBankView, MoneyAccountSelect, moneyAccountMissingText, useMoneyAccounts } from './TreasuryBankView'; // R36 B3, R39
 import { paymentLinks, ledgerRowMoneyAccount, shownCashSides, moneyAccountLabel, findMoneyAccount, UNASSIGNED_MONEY_ACCOUNT } from '../shared/moneyAccounts'; // R39
+import { OrderInvoices, PaymentScheduleButton } from './OrderInvoices'; // t224
 import { StatementModal } from './FinanceStatement';
 import { AccountMoveModal, AccountMovePicker } from './AccountMoveForm'; // R46
 import { cnpOfEntry, partyLabel, CNP_UNALLOCATED, dimContext, tagsOfEvent, cnpRowOfEvent } from '../shared/cnp'; // R47 WP3: CnP columns, filter and Edit CnP on the Ledger
@@ -911,8 +912,10 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
       // R34 round 6 (validator 5, O5): a closed blanket contract's own lines are no sale (its closed value is what was called off,
       // carried by the call-offs); the call-offs of a closed contract are realized (shared/orderMoney.js, same rule as the server VAT)
       const salesLines = ownLinesAreSales(o);
+      const lineCosts: number[] = []; // t224: cost per line, for a PO invoiced in part
 
-      (o.items || []).forEach(it => {
+      (o.items || []).forEach((it, itAt) => {
+        const costBefore = netCost;
         // odd-tax fix (Ledger tab): figures through numOf and the component percent through compTaxPctAP, the same readings as the
         // server VAT (finance position) and the AP figures, so one odd figure no longer turns the balance sheet into NaN
         const lineNet = salesLines ? numOf(getItemEffectiveQty(it)) * numOf(it.pricePerUnit) : 0;
@@ -937,13 +940,15 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
           const cTax = compTaxPctAP(c, 0);
           orderInputTax += cNet * (cTax / 100);
         });
+        lineCosts[itAt] = netCost - costBefore;
       });
 
       // R34 round 4 (validator 3, D3): prices are in the order currency, so revenue and output VAT are converted at the order rate;
       // procurement costs and input VAT are already in L.E. (ruling R22 C23) and are not converted. Every figure here is L.E.
       const revenueLE = netRevenue * rate;
       const costLE = netCost;
-      const isInvoiced = isRealizedSale(o, orders as any[]); // invoiced (status / invoice number) or a call-off of a closed blanket
+      const sold = soldOf(o, orders as any[]); // t224: all of it, the invoiced parts or nothing (shared/orderMoney.js)
+      const isInvoiced = sold.state === 'all';
       if (isInvoiced) overpaidRealized += overpaidByOrder.get(o.id) || 0;
 
       const projProfit = revenueLE - costLE;
@@ -957,6 +962,13 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
         totalOutputTax += orderOutputTax * rate;
         // the 1% withholding the customer keeps is not in the receivable (ruling 2026-10-21 22:08); it is held as a tax certificate
         if (o.appliesWithholdingTax && !o.blanketOrder) withholdingKept += orderWhtAmountAP(o) * rate;
+      } else if (sold.state === 'part') {
+        const b = soldInBooks(o, sold, lineCosts, orderPaidInLE(o), arByOrder.get(o.id) || 0);
+        totalRealizedProfit += b.profit;
+        totalOutputTax += b.outputVat;
+        withholdingKept += b.withheld;
+        totalWIP += b.inProgress;
+        openOrders += b.openOrder;
       } else {
         totalWIP += costLE;
         openOrders += orderPaidInLE(o) + (arByOrder.get(o.id) || 0); // round 5 item 4: L.E. received (exact amountLE)
@@ -2668,8 +2680,10 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
     // row (own-stock parts: source STOCK, no supplier, no PO). A cost, never a supplier payable.
     let noSupplierGrossCost = 0;
     let plannedCost = 0; // ERP-FIN-AWARD-AP: every part's cost, bought or not (the minimum-margin alert keeps the planned cost, as Profitability)
+    const lineCosts: number[] = []; // t224
 
-    order.items.forEach(it => {
+    order.items.forEach((it, itAt) => {
+      const costBefore = cost;
       // odd-tax fix (Finance Operations order cards and summary): stored figures read through numOf and the component percent through
       // shared/arap.js compTaxPctAP (missing = 14, the percent the server applies when it records supplier money; null = 0 as before;
       // unreadable = 0), so one odd figure no longer prints NaN or drops the order from "Committed Supplier AP". Numbers read as before.
@@ -2709,6 +2723,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
         if (isOwnSupplierPoRowAP(c, orders, order)) grossSourcedCost += (cCostNet + cTax);
         else noSupplierGrossCost += (cCostNet + cTax);
       });
+      lineCosts[itAt] = cost - costBefore;
     });
 
     // R34 round 5 (validator 4, item 5, ruling R22 C23): procurement costs (and input VAT) are ALREADY in L.E.; prices and customer
@@ -2734,22 +2749,20 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
     const markupPct = costInOrderCurrency > 0 ? ((revenue - costInOrderCurrency) / costInOrderCurrency) * 100 : (revenue > 0 ? 100 : 0);
     const targetRev = targetRevOrderCurrency * rate;
 
-    const isInvoiced = [
-      OrderStatus.INVOICED,
-      OrderStatus.HUB_RELEASED,
-      OrderStatus.DELIVERED,
-      OrderStatus.WAITING_GOVE,
-      OrderStatus.FULFILLED
-    ].includes(order.status) || Boolean(order.invoiceNumber);
+    // t224: a PO invoiced in part is recognized for the invoiced parts (shared/orderMoney.js); a call-off of a closed contract keeps its own card reading
+    const sold = soldOf(order);
+    const isInvoiced = sold.state === 'all';
+    const part = sold.state === 'part' ? soldInBooks(order, sold, lineCosts) : null;
+    const partTarget = part ? part.revenue + part.outputVat - part.withheld : 0;
 
     // Output Tax recognized upon invoicing (0 if pre-invoiced)
-    const recognizedOutputTax = isInvoiced ? outputTax : 0;
+    const recognizedOutputTax = isInvoiced ? outputTax : part ? part.outputVat : 0;
     // Net Tax Owed for this order = Output Tax (liability) - Input Tax (credit)
     const netTaxOwed = recognizedOutputTax - inputTax;
 
     // Customer AR (Unpaid debt on issued invoice) & Advance Prepayment (Pre-invoice cash or overpayment)
-    const customerAR = isInvoiced ? Math.max(0, targetRev - paid) : 0;
-    const customerAdvance = isInvoiced ? Math.max(0, paid - targetRev) : paid;
+    const customerAR = isInvoiced ? Math.max(0, targetRev - paid) : Math.max(0, partTarget - paid);
+    const customerAdvance = isInvoiced ? Math.max(0, paid - targetRev) : Math.max(0, paid - partTarget);
 
     // Supplier payments disbursed to this order via allocation
     const supplierPaidForOrder = (supplierPayments || []).reduce((s, sp) => {
@@ -2767,12 +2780,12 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
     const costWithoutPayable = Math.max(0, noSupplierGrossCost - Math.max(0, supplierPaidForOrder - grossCostInOrderCurrency));
 
     // Work In Progress (WIP) asset vs Cost of Goods Sold (COGS)
-    const wip = isInvoiced ? 0 : costInOrderCurrency;
-    const cogs = isInvoiced ? costInOrderCurrency : 0;
+    const wip = isInvoiced ? 0 : part ? part.inProgress : costInOrderCurrency;
+    const cogs = isInvoiced ? costInOrderCurrency : part ? part.cost : 0;
 
     // Projected Profit (pipeline estimate) vs Realized Profit (officially recognized on invoice)
     const projectedProfit = revenue - costInOrderCurrency;
-    const realizedProfit = isInvoiced ? projectedProfit : 0;
+    const realizedProfit = isInvoiced ? projectedProfit : part ? part.profit : 0;
 
     // Double-Entry Balance Equation Check:
     // Assets (Debit): Cash Collected - Paid to suppliers + Customer AR + WIP
@@ -2807,6 +2820,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
       markupPct,
       // Enterprise Financials:
       isInvoiced,
+      partInvoiced: part,
       outputTax,
       inputTax,
       recognizedOutputTax,
@@ -2877,6 +2891,13 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
             totalRealizedProfit += pl.realizedProfit;
             totalOutputTax += pl.outputTax;
           } else {
+            if (pl.partInvoiced) {
+              totalInvoicedGross += pl.partInvoiced.revenue + pl.partInvoiced.outputVat;
+              totalInvoicedNet += pl.partInvoiced.revenue;
+              totalAR += pl.customerAR;
+              totalRealizedProfit += pl.realizedProfit;
+              totalOutputTax += pl.partInvoiced.outputVat;
+            }
             totalAdvances += pl.customerAdvance;
             totalWip += pl.wip;
           }
@@ -3981,6 +4002,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
 
       // 3. Invoice number
       if ((o.invoiceNumber || '').toLowerCase().includes(q)) return true;
+      if ((o.invoices || []).some(i => i && String(i.number || '').toLowerCase().includes(q))) return true;
 
       // 4. Contract & Project Name search (supports matching any part of project name, 'project', or 'non-project')
       if ((o.contractId || '').toLowerCase().includes(q)) return true;
@@ -4405,17 +4427,27 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
     }
   };
 
-  const [printOrder, setPrintOrder] = useState<CustomerOrder | null>(null);
+  // t224: an invoice is printed with its own parts, quantities and taxes
+  type PrintInvoice = { id: string; number: string; amount: number; net: number; vat: number; wht: number; issueDate: string; dueDate: string; parts: { lineId: string; description: string; unit: string; qty: number; pricePerUnit: number; taxPercent: number; net: number; vat: number }[] };
+  type PrintOrder = CustomerOrder & { printInvoice?: PrintInvoice };
+  const [invoicesOf, setInvoicesOf] = useState<CustomerOrder | null>(null);
+  const [printOrder, setPrintOrder] = useState<PrintOrder | null>(null);
   const printOrderRef = React.useRef<HTMLDivElement>(null);
   const [isDownloading, setIsDownloading] = useState(false);
 
-  const handleDownloadInvoice = async (order: CustomerOrder) => {
+  const printInvoice = (order: CustomerOrder, invoice: any) => {
+    const items = objList<any>(invoice.parts).map(p => ({ id: p.lineId, description: p.description || p.lineId, unit: p.unit, quantity: p.qty, pricePerUnit: p.pricePerUnit, taxPercent: p.taxPercent, lineTotal: numOf(p.net) + numOf(p.vat) }));
+    handleDownloadInvoice({ ...order, invoiceNumber: invoice.number, printInvoice: invoice, items: items as any });
+  };
+  const handleDownloadInvoice = async (order: PrintOrder) => {
     setPrintOrder(order);
     setTimeout(async () => {
       if (!printOrderRef.current) return;
       setIsDownloading(true);
       try {
-        const canvas = await safeHtml2Canvas(printOrderRef.current, {
+        const sheet = printOrderRef.current, box = sheet.getBoundingClientRect();
+        const ends = Array.from(sheet.querySelectorAll('[data-print-row]')).map(x => (x.getBoundingClientRect().bottom - box.top) * 210 / box.width);
+        const canvas = await safeHtml2Canvas(sheet, {
           scale: 2, useCORS: true, backgroundColor: '#ffffff', logging: false,
         });
         const imgData = canvas.toDataURL('image/png');
@@ -4423,7 +4455,14 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
         const pdf = new jsPDF('p', 'mm', 'a4');
         const imgWidth = pdf.internal.pageSize.getWidth();
         const imgHeight = (canvas.height * imgWidth) / canvas.width;
-        pdf.addImage(imgData, 'PNG', 0, 0, imgWidth, imgHeight);
+        // an invoice with many parts goes on over the next pages; a page ends below a whole row (mm from the top)
+        const pageHeight = pdf.internal.pageSize.getHeight();
+        for (let from = 0, more = true; more;) {
+          const next = ends.filter(e => e > from && e <= from + pageHeight).pop() || from + pageHeight;
+          more = (ends[ends.length - 1] || imgHeight) > next + 0.1;
+          pdf.addImage(imgData, 'PNG', 0, -from, imgWidth, imgHeight);
+          if (more) { pdf.setFillColor(255, 255, 255); pdf.rect(0, next - from + 0.3, imgWidth, pageHeight, 'F'); pdf.addPage(); from = next; }
+        }
         pdf.save(`Invoice-${order.invoiceNumber || order.internalOrderNumber}.pdf`);
       } catch (e) {
         console.error("PDF Fail", e);
@@ -4435,8 +4474,12 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
     }, 600);
   };
 
+  // columns of the printed invoice: a price with 3 decimals or an amount of millions stays inside its column
+  const PRINT_COLS: React.CSSProperties = { gridTemplateColumns: 'minmax(0, 4fr) minmax(0, 2.2fr) minmax(0, 1.2fr) minmax(0, 1.1fr) minmax(0, 2.5fr)' };
+  const printMoney = (n: unknown) => numOf(n).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const getPrintTotal = () => {
     if (!printOrder) return 0;
+    if (printOrder.printInvoice) return printOrder.printInvoice.amount;
     return objList<any>(printOrder.items).reduce((sum, item) => sum + (getItemEffectiveQty(item) * item.pricePerUnit), 0);
   };
 
@@ -4668,9 +4711,15 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                 </div>
                 <div className="border-2 divide-y-2" style={{ borderColor: '#0f172a' }}>
                   <div className="grid grid-cols-3">
-                    <div className="col-span-2 p-3 font-black text-sm text-center tracking-widest" style={{ color: '#0f172a' }}>{new Date().toLocaleDateString()}</div>
+                    <div className="col-span-2 p-3 font-black text-sm text-center tracking-widest" style={{ color: '#0f172a' }}>{printOrder.printInvoice?.issueDate || new Date().toLocaleDateString()}</div>
                     <div className="col-span-1 p-3 border-l-2 font-bold text-xs" style={{ backgroundColor: '#f8fafc', borderColor: '#0f172a', color: '#0f172a' }}>Date:</div>
                   </div>
+                  {printOrder.printInvoice && (
+                    <div className="grid grid-cols-3">
+                      <div className="col-span-2 p-3 font-black text-sm text-center tracking-widest" style={{ color: '#0f172a' }}>{printOrder.printInvoice.dueDate}</div>
+                      <div className="col-span-1 p-3 border-l-2 font-bold text-xs" style={{ backgroundColor: '#f8fafc', borderColor: '#0f172a', color: '#0f172a' }}>Due date:</div>
+                    </div>
+                  )}
                   <div className="p-3 text-center font-bold text-[10px]" style={{ backgroundColor: '#f8fafc', color: '#0f172a' }}>Tax Authority - Cairo</div>
                   <div className="grid grid-cols-3">
                     <div className="col-span-2 p-3 font-mono font-black text-xs text-center tracking-widest" style={{ color: '#0f172a' }}>522 803 435</div>
@@ -4679,28 +4728,34 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                 </div>
               </div>
               <div className="border-2 mb-10 min-h-[400px] flex flex-col" style={{ borderColor: '#0f172a' }}>
-                <div className="grid grid-cols-12 border-b-2 text-[11px] font-black uppercase text-center" style={{ backgroundColor: '#f8fafc', borderColor: '#0f172a', color: '#0f172a' }}>
-                  <div className="col-span-6 p-3 border-r-2" style={{ borderColor: '#0f172a' }}>{t("finance.billing.description") || "Description"}</div>
-                  <div className="col-span-1 p-3 border-r-2" style={{ borderColor: '#0f172a' }}>{t("common.price") || "Price"}</div>
-                  <div className="col-span-1 p-3 border-r-2" style={{ borderColor: '#0f172a' }}>{t("finance.billing.qty") || "Qty"}</div>
-                  <div className="col-span-2 p-3 border-r-2" style={{ borderColor: '#0f172a' }}>{t("finance.billing.taxPercent") || "Tax %"}</div>
-                  <div className="col-span-2 p-3">Total</div>
+                <div className="grid border-b-2 text-[11px] font-black uppercase text-center" style={{ ...PRINT_COLS, backgroundColor: '#f8fafc', borderColor: '#0f172a', color: '#0f172a' }}>
+                  <div className="p-3 border-r-2" style={{ borderColor: '#0f172a' }}>{t("finance.billing.description") || "Description"}</div>
+                  <div className="px-2 py-3 border-r-2" style={{ borderColor: '#0f172a' }}>{t("common.price") || "Price"}</div>
+                  <div className="px-2 py-3 border-r-2" style={{ borderColor: '#0f172a' }}>{t("finance.billing.qty") || "Qty"}</div>
+                  <div className="px-2 py-3 border-r-2" style={{ borderColor: '#0f172a' }}>{t("finance.billing.taxPercent") || "Tax %"}</div>
+                  <div className="px-2 py-3">Total</div>
                 </div>
                 {objList<any>(printOrder.items).map(item => (
-                  <div key={item.id} className="grid grid-cols-12 border-b-2 text-center font-black text-sm" style={{ borderColor: '#0f172a', color: '#0f172a' }}>
-                    <div className="col-span-6 p-4 border-r-2 text-start" style={{ borderColor: '#0f172a' }}>{plainText(item.description)}</div>
-                    <div className="col-span-1 p-4 border-r-2" style={{ borderColor: '#0f172a' }}>{numOf(item.pricePerUnit).toLocaleString()}</div>
-                    <div className="col-span-1 p-4 border-r-2" style={{ borderColor: '#0f172a' }}>{getItemEffectiveQty(item)}</div>
-                    <div className="col-span-2 p-4 border-r-2" style={{ borderColor: '#0f172a' }}>{plainText(item.taxPercent)}%</div>
-                    <div className="col-span-2 p-4">{((getItemEffectiveQty(item) * item.pricePerUnit) * (1 + item.taxPercent / 100)).toLocaleString()}</div>
+                  <div key={item.id} data-print-row className="grid border-b-2 text-center font-black text-sm" style={{ ...PRINT_COLS, borderColor: '#0f172a', color: '#0f172a' }}>
+                    <div className="p-4 border-r-2 text-start" style={{ borderColor: '#0f172a', overflowWrap: 'anywhere' }}>{plainText(item.description)}</div>
+                    <div className="px-2 py-4 border-r-2" style={{ borderColor: '#0f172a' }}>{numOf(item.pricePerUnit).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 6 })}</div>
+                    <div className="px-2 py-4 border-r-2" style={{ borderColor: '#0f172a' }}>{getItemEffectiveQty(item)}</div>
+                    <div className="px-2 py-4 border-r-2" style={{ borderColor: '#0f172a' }}>{plainText(item.taxPercent)}%</div>
+                    <div className="px-2 py-4">{printMoney(printOrder.printInvoice ? item.lineTotal : (getItemEffectiveQty(item) * item.pricePerUnit) * (1 + item.taxPercent / 100))}</div>
                   </div>
                 ))}
               </div>
               <div className="flex justify-end">
-                <div className="w-64 border-2 divide-y-2 font-black" style={{ borderColor: '#0f172a' }}>
-                  <div className="grid grid-cols-2" style={{ backgroundColor: '#f1f5f9' }}>
+                <div data-print-row className="border-2 divide-y-2 font-black" style={{ width: '340px', borderColor: '#0f172a' }}>
+                  {printOrder.printInvoice && ([['Net', printOrder.printInvoice.net], ['VAT', printOrder.printInvoice.vat]] as [string, number][]).map(([k, n]) => (
+                    <div key={k} className="grid" style={{ gridTemplateColumns: '115px minmax(0, 1fr)' }}>
+                      <div className="p-3 border-r-2 text-xs uppercase" style={{ borderColor: '#0f172a', color: '#0f172a' }}>{k}</div>
+                      <div className="p-3 text-end text-sm" style={{ color: '#0f172a' }}>{printMoney(n)}</div>
+                    </div>
+                  ))}
+                  <div className="grid" style={{ gridTemplateColumns: '115px minmax(0, 1fr)', backgroundColor: '#f1f5f9' }}>
                     <div className="p-3 border-r-2 text-sm uppercase" style={{ borderColor: '#0f172a', color: '#0f172a' }}>GRAND TOTAL</div>
-                    <div className="p-3 text-end text-xl" style={{ color: '#0f172a' }}>{getPrintTotal().toLocaleString()} {getOrderCurrency(printOrder)}</div>
+                    <div className="p-3 text-end text-xl" style={{ color: '#0f172a' }}>{printMoney(getPrintTotal())} {getOrderCurrency(printOrder)}</div>
                   </div>
                 </div>
               </div>
@@ -4708,6 +4763,8 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
           )}
         </div>
 
+      {invoicesOf && <OrderInvoices orderId={invoicesOf.id} name={`${invoicesOf.internalOrderNumber || invoicesOf.id} - ${invoicesOf.customerName}`} onClose={() => setInvoicesOf(null)}
+        onPrint={i => printInvoice(invoicesOf, i)} onChanged={() => { fetchData(); }} />}
       {/* Hidden Payment Receipt/Invoice Template */}
       <div className="fixed -left-[3000px] top-0 overflow-visible">
         {paymentInvoiceData && (() => {
@@ -7865,8 +7922,6 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
 
                 if (!showRow) return null;
 
-                const isInvoicedOrLater = [OrderStatus.INVOICED, OrderStatus.HUB_RELEASED, OrderStatus.DELIVERED].includes(o.status);
-
                 let totalAuthorizedGross = 0;
                 let draftSum = 0;
                 o.items.forEach(it => {
@@ -8069,7 +8124,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                                   <span className="text-slate-400">{language === 'ar' ? 'المدفوع: 0' : 'Paid: 0'}</span>
                                 )}
                                 <span>•</span>
-                                {pl.isInvoiced ? (
+                                {pl.isInvoiced || (pl.partInvoiced && pl.customerAR > 0) ? (
                                   pl.customerAR > 0 ? (
                                     <span className="text-rose-600 font-black bg-rose-50 px-1.5 py-0.5 rounded border border-rose-200/60" title="Accounts Receivable (Unpaid debt on invoice)">
                                       {language === 'ar' ? 'مستحق:' : 'AR:'} {pl.customerAR.toLocaleString()} {pl.currency === 'L.E.' && language === 'ar' ? 'ج.م' : pl.currency}
@@ -8085,14 +8140,14 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                                       {language === 'ar' ? 'دفعة مقدمة:' : 'Adv:'} {pl.customerAdvance.toLocaleString()} {pl.currency === 'L.E.' && language === 'ar' ? 'ج.م' : pl.currency}
                                     </span>
                                   ) : (
-                                    <span className="text-slate-400 font-semibold">{language === 'ar' ? 'غير مفوتر' : 'Uninvoiced'}</span>
+                                    <span className="text-slate-400 font-semibold">{pl.partInvoiced ? (language === 'ar' ? 'مفوتر جزئياً' : 'Partly invoiced') : (language === 'ar' ? 'غير مفوتر' : 'Uninvoiced')}</span>
                                   )
                                 )}
                               </div>
                               <div className="text-[8px] text-slate-400 font-bold flex items-center gap-1 flex-wrap">
                                 <span>{language === 'ar' ? 'الضريبة:' : 'VAT:'} {pl.outputTax.toFixed(2)}</span>
                                 <span className={`px-1 py-0.2 rounded text-[7px] font-black uppercase ${pl.isInvoiced ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-500'}`}>
-                                  {pl.isInvoiced ? (language === 'ar' ? 'معترف بها' : 'Recognized') : (language === 'ar' ? 'تقديرية' : 'Quoted')}
+                                  {pl.isInvoiced ? (language === 'ar' ? 'معترف بها' : 'Recognized') : pl.partInvoiced ? (language === 'ar' ? 'معترف بجزء منها' : 'Partly recognized') : (language === 'ar' ? 'تقديرية' : 'Quoted')}
                                 </span>
                               </div>
                             </div>
@@ -8108,12 +8163,13 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                                 <span className="text-[9px] font-bold text-slate-400">({pl.marginPct.toFixed(1)}% {language === 'ar' ? 'ربحية' : 'Mgn'})</span>
                               </div>
                               <div className="text-[9px] font-bold flex items-center gap-1 flex-wrap">
-                                {pl.isInvoiced ? (
+                                {(pl.isInvoiced || pl.partInvoiced) && (
                                   <span data-testid={`bill-profit-${o.id}`} className="text-emerald-700 font-black bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200/60 flex items-center gap-1" title="Realized Profit recognized upon issuing invoice">
                                     <i className="fa-solid fa-circle-check text-[8px]"></i>
                                     {language === 'ar' ? 'الربح:' : 'Profit:'} {pl.realizedProfit.toLocaleString()} {pl.currency === 'L.E.' && language === 'ar' ? 'ج.م' : pl.currency}
                                   </span>
-                                ) : (
+                                )}
+                                {!pl.isInvoiced && (
                                   <div className="flex items-center gap-1 flex-wrap">
                                     <span className="text-amber-700 font-black bg-amber-50 px-1.5 py-0.5 rounded border border-amber-200/60" title="Pre-invoicing costs held in Work In Progress (WIP) inventory asset">
                                       {language === 'ar' ? 'قيد التشغيل:' : 'WIP:'} {pl.wip.toLocaleString()}
@@ -8161,37 +8217,6 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                         if (col === 'actions') return (
                           <td key={col} className="px-3 py-3 text-end" onClick={e => e.stopPropagation()}>
                             <div className="flex justify-end gap-1.5 items-center flex-nowrap">
-                              {isInvoicedOrLater && (
-                                <>
-                                  <button
-                                    onClick={() => handleDownloadInvoice(o)}
-                                    className="w-8 h-8 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center hover:bg-blue-100 transition-all border border-blue-200 shrink-0"
-                                    title="Download Tax Invoice"
-                                  >
-                                    {isDownloading && printOrder?.id === o.id ? <i className="fa-solid fa-circle-notch fa-spin text-xs"></i> : <i className="fa-solid fa-file-arrow-down text-xs"></i>}
-                                  </button>
-                                  <button
-                                    onClick={() => setDecisionModal({ type: 'cancelInvoice', entityId: o.id, entityName: o.internalOrderNumber })}
-                                    className="w-8 h-8 bg-rose-50 text-rose-600 border border-rose-200 rounded-lg text-[8px] font-black uppercase hover:bg-rose-100 transition-all flex flex-col items-center justify-center text-center leading-none shrink-0"
-                                    title="Void current invoice and return to Billing stage"
-                                  >
-                                    <i className="fa-solid fa-file-circle-xmark text-[10px] mb-0.5"></i>
-                                    <span>{language === 'ar' ? 'إلغاء' : 'Void'}</span>
-                                  </button>
-                                  {/* ERP-NC7-3: only where the server accepts the correction (late statuses, no Gov. e-invoice attached) */}
-                                  {o.invoiceNumber && [OrderStatus.HUB_RELEASED, OrderStatus.DELIVERED, OrderStatus.WAITING_GOVE, OrderStatus.FULFILLED].includes(o.status) && !o.einvoiceFile && !(Array.isArray(o.logs) ? o.logs : []).some((l: any) => l && l.message && String(l.message).includes('Gov. E-Invoice Attached')) && (
-                                    <button
-                                      data-testid="correct-invoice"
-                                      onClick={() => setDecisionModal({ type: 'correctInvoice', entityId: o.id, entityName: o.internalOrderNumber })}
-                                      className="w-8 h-8 bg-amber-50 text-amber-700 border border-amber-200 rounded-lg text-[8px] font-black uppercase hover:bg-amber-100 transition-all flex flex-col items-center justify-center text-center leading-none shrink-0"
-                                      title={language === 'ar' ? 'تصحيح الفاتورة بإشعار دائن وإصدار فاتورة مصححة (الحالة لا تتغير)' : 'Correct the invoice: a credit note cancels it and a corrected invoice is issued (status unchanged)'}
-                                    >
-                                      <i className="fa-solid fa-file-pen text-[10px] mb-0.5"></i>
-                                      <span>{language === 'ar' ? 'تصحيح' : 'Fix'}</span>
-                                    </button>
-                                  )}
-                                </>
-                              )}
                               {(o.status === OrderStatus.NEGATIVE_MARGIN || (Boolean((o as any).marginHoldOpen) && !marginBlanket(o, { contracts, orders }) && !isInternalStockOrder(o as any) && o.status !== OrderStatus.IN_HOLD && o.status !== OrderStatus.REJECTED)) && (
                                 <button
                                   onClick={() => setDecisionModal({ type: 'marginRelease', entityId: o.id, entityName: o.internalOrderNumber })}
@@ -8203,14 +8228,17 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                                 </button>
                               )}
                               <button
-                                onClick={() => setDecisionModal({ type: 'billing', entityId: o.id, entityName: o.internalOrderNumber })}
-                                className="px-2 py-1 min-h-[32px] bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-[8px] font-black uppercase shadow-sm shadow-blue-200 shrink-0 flex flex-col items-center justify-center text-center leading-tight transition-all"
-                                title="Generate Tax Invoice"
+                                type="button"
+                                data-testid={`order-invoices-${o.id}`}
+                                onClick={() => setInvoicesOf(o)}
+                                className="px-2 py-1 min-h-[32px] bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-[8px] font-black uppercase shadow-sm shadow-blue-200 shrink-0 flex flex-col items-center justify-center text-center leading-tight"
+                                title={language === 'ar' ? 'فواتير الأمر: إصدار، إلغاء، تصحيح، تنزيل' : 'Invoices of the order: issue, void, correct, download'}
                               >
-                                <i className="fa-solid fa-file-invoice text-[9px]"></i>
-                                <span className="mt-0.5">{language === 'ar' ? 'إصدار' : 'Generate'}</span>
-                                <span>{language === 'ar' ? 'فاتورة' : 'Invoice'}</span>
+                                <i className={`fa-solid ${isDownloading && printOrder?.id === o.id ? 'fa-circle-notch fa-spin' : 'fa-file-invoice'} text-[9px]`}></i>
+                                <span className="mt-0.5">{language === 'ar' ? 'الفواتير' : 'Invoices'}</span>
                               </button>
+                              {!isInternalStockOrder(o as any) && <PaymentScheduleButton orderId={o.id} name={`${o.internalOrderNumber || o.id} - ${o.customerName}`} testid={`order-schedule-${o.id}`}
+                                className="px-2 py-1 min-h-[32px] bg-indigo-50 text-indigo-700 border border-indigo-200 rounded-lg text-[8px] font-black shrink-0 flex flex-col items-center justify-center text-center leading-tight" />}
                               <button
                                 onClick={() => {
                                   setDecisionModal({ type: 'payment', entityId: o.id, entityName: o.internalOrderNumber });
@@ -8311,7 +8339,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                                           </span>
                                         )}
                                         <span className={`px-2.5 py-1.5 rounded-xl text-xs font-black uppercase border ${pl.isInvoiced ? 'bg-blue-50 text-blue-700 border-blue-200' : 'bg-slate-100 text-slate-600 border-slate-200'}`}>
-                                          {pl.isInvoiced ? (language === 'ar' ? 'مفوتر / محقق' : 'Invoiced / Realized') : (language === 'ar' ? 'مرحلة ما قبل الفاتورة / WIP' : 'Pre-Invoice / WIP Stage')}
+                                          {pl.isInvoiced ? (language === 'ar' ? 'مفوتر / محقق' : 'Invoiced / Realized') : pl.partInvoiced ? (language === 'ar' ? 'مفوتر جزئياً' : 'Partly invoiced') : (language === 'ar' ? 'مرحلة ما قبل الفاتورة / WIP' : 'Pre-Invoice / WIP Stage')}
                                         </span>
                                       </div>
                                     </div>
@@ -8405,7 +8433,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                                             <div className="flex justify-between items-center text-slate-600">
                                               <span>{language === 'ar' ? 'الاعتراف بالإيراد:' : 'Recognition:'}</span>
                                               <span className={`text-[9px] font-black uppercase ${pl.isInvoiced ? 'text-emerald-700' : 'text-amber-700'}`}>
-                                                {pl.isInvoiced ? (language === 'ar' ? 'مفوتر في الأرباح والخسائر' : 'Invoiced to P&L') : (language === 'ar' ? 'مؤجل في WIP' : 'Deferred in WIP')}
+                                                {pl.isInvoiced ? (language === 'ar' ? 'مفوتر في الأرباح والخسائر' : 'Invoiced to P&L') : pl.partInvoiced ? (language === 'ar' ? 'الجزء المفوتر في الأرباح والخسائر' : 'Invoiced part to P&L') : (language === 'ar' ? 'مؤجل في WIP' : 'Deferred in WIP')}
                                               </span>
                                             </div>
                                           </div>
@@ -8435,7 +8463,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                                             <div className="flex justify-between items-center text-slate-600">
                                               <span>{language === 'ar' ? 'الموقف الضريبي:' : 'Tax Status:'}</span>
                                               <span className="text-[9px] font-black uppercase text-purple-700">
-                                                {pl.isInvoiced ? (language === 'ar' ? 'معترف بها' : 'Recognized') : (language === 'ar' ? 'تقديرية / قبل الضريبة' : 'Quoted / Pre-Tax')}
+                                                {pl.isInvoiced ? (language === 'ar' ? 'معترف بها' : 'Recognized') : pl.partInvoiced ? (language === 'ar' ? 'معترف بجزء منها' : 'Partly recognized') : (language === 'ar' ? 'تقديرية / قبل الضريبة' : 'Quoted / Pre-Tax')}
                                               </span>
                                             </div>
                                           </div>
