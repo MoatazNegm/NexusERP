@@ -139,6 +139,7 @@ import { receiptKeepStored, isReceivedPart, isForStockBySpelling, RECEIPT_FIELDS
 import { recordRevMiddleware, staleRefusal } from './shared/orderRev.js'; // a save from an old copy of an order is refused
 import { mergeBackgroundChanges } from './shared/backgroundMerge.js';
 import { openHistory, openAll as openHistories, copyHistory, cloneData } from './shared/storedHistory.js';
+import { createGuard } from './shared/readGuard.js';
 import { dropNonLines } from './shared/orderLines.js'; // t158: entries of an order's lines that are no line
 import { makeTextSafe, mayHoldToString, statusGate } from './shared/textGuard.js';
 import { fieldTextGate, jsonCopy, nextInternalNumber } from './shared/fieldText.js';
@@ -285,6 +286,11 @@ const saveSandboxLoginSnapshot = (owner) => {
     const sanitized = sanitizeUsername(owner);
     const sandboxPath = getSandboxDbPath(sanitized);
     const snapshotPath = getSandboxLoginSnapshotPath(sanitized);
+    // t158: a data file that cannot be read is no login state; the last good snapshot (data, files, journal) stays as it is.
+    if (dbReadGuard.check(sandboxPath, readDb)) {
+        console.error(`[Sandbox] No login snapshot for ${sanitized}: its data file cannot be read, the last one is kept.`);
+        return;
+    }
     if (fs.existsSync(sandboxPath)) {
         try {
             fs.copyFileSync(sandboxPath, snapshotPath);
@@ -1290,27 +1296,33 @@ const fillMissingSupplierAdvance = (db) => {
         p.unallocatedAdvance = Math.max(0, r2a(amt - sumAmt(p.allocations) - back)); auditFill();
     });
 };
+// t158: a data file whose last read failed is never overwritten by a save made from the older copy (shared/readGuard.js). Changes are
+// refused (503) and health says read-only until the file reads well again (repaired by hand) or is replaced by a restore.
+const dbReadGuard = createGuard((file) => {
+  try { const s = fs.statSync(file); return [s.size, s.mtimeMs, s.ctimeMs, s.ino].join(':'); } catch (err) { return err?.code === 'ENOENT' ? 'missing' : `error:${err?.code}`; }
+});
+const DB_UNREADABLE = 'the stored data could not be read';
 const readDb = (customPath = null) => {
   const targetPath = customPath || DB_PATH;
   if (cnpTx && cnpTx.path === targetPath) return makeTextSafe(cloneData(cnpTx.db));
   const isLive = targetPath === DB_PATH;
   const bakPath = targetPath + '.local.bak';
 
-  if (!fs.existsSync(targetPath)) {
-    if (isLive) {
-      if (fs.existsSync(bakPath)) {
-        fs.copyFileSync(bakPath, targetPath);
+  return dbReadGuard.read(targetPath, () => {
+    if (!fs.existsSync(targetPath)) {
+      if (isLive) {
+        if (fs.existsSync(bakPath)) {
+          fs.copyFileSync(bakPath, targetPath);
+        } else {
+          const stubPath = path.join(__dirname, 'db.stub.json');
+          if (fs.existsSync(stubPath)) fs.copyFileSync(stubPath, targetPath);
+          else return {};
+        }
       } else {
-        const stubPath = path.join(__dirname, 'db.stub.json');
-        if (fs.existsSync(stubPath)) fs.copyFileSync(stubPath, targetPath);
-        else return {};
+        return {};
       }
-    } else {
-      return {};
     }
-  }
 
-  try {
     const raw = fs.readFileSync(targetPath, 'utf8');
     // The walk that marks odd stored values is slow on a large file, so it runs only when the text can hold one.
     const mark = mayHoldToString(raw) ? makeTextSafe : (data) => data;
@@ -1329,7 +1341,7 @@ const readDb = (customPath = null) => {
     fillMissingSupplierAdvance(db); // Round 1329 (ERP-UNALLOC-PAY, money)
     noteMarginHolds(db);
     return db;
-  } catch (err) {
+  }, (err) => {
     console.error(`[DB] Read error on ${targetPath}:`, err);
     if (fs.existsSync(bakPath)) {
       try {
@@ -1343,7 +1355,7 @@ const readDb = (customPath = null) => {
       } catch {}
     }
     return {};
-  }
+  });
 };
 
 const { createClient } = require('@libsql/client/web');
@@ -1919,6 +1931,7 @@ setInterval(() => {
 
 const scrubText = (t) => (t == null ? t : String(t).replace(/(libsql|https?|wss?):\/\/\S+/gi, '[url]'));
 const persistenceHealth = () => {
+    const unreadable = persistState.readOnly ? null : dbReadGuard.check(DB_PATH, readDb);
     let counts = persistState.localCounts;
     let dbSchemaVersion = null;
     let liveDbForHealth = null;
@@ -1931,16 +1944,16 @@ const persistenceHealth = () => {
     const dropbox = dropboxHealth(liveDbForHealth);
     const strictDegraded = STRICT_REMOTE.on && (!dropbox.configured || dropbox.reachable === false || !persistState.remoteLoaded);
     return {
-        status: persistState.readOnly ? 'read-only' : ((persistState.lastPush.ok === false || strictDegraded) ? 'degraded' : 'ok'),
+        status: persistState.readOnly || unreadable ? 'read-only' : ((persistState.lastPush.ok === false || strictDegraded) ? 'degraded' : 'ok'),
         strict: { on: STRICT_REMOTE.on, by: STRICT_REMOTE.by, remoteLoaded: STRICT_REMOTE.on ? persistState.remoteLoaded : null, pendingPush: persistState.pendingPush },
         appVersion: SERVER_APP_VERSION,
         dbSchemaVersion,
         currentSchemaVersion: CURRENT_SCHEMA_VERSION,
         dataSource: persistState.source,
         counts,
-        readOnly: persistState.readOnly,
-        readOnlyReason: scrubText(persistState.readOnlyReason) || null,
-        readOnlySince: persistState.readOnlySince,
+        readOnly: persistState.readOnly || Boolean(unreadable),
+        readOnlyReason: unreadable ? DB_UNREADABLE : (scrubText(persistState.readOnlyReason) || null),
+        readOnlySince: unreadable || persistState.readOnlySince,
         turso: {
             enabled: persistState.turso.enabled,
             enabledBy: persistState.turso.by,
@@ -1966,6 +1979,10 @@ const writeDb = (data, customPath = null, opts = {}) => {
   if (data && Array.isArray(data.inventory)) data.inventory.forEach(r => syncLots(r)); // supplier lots follow the stock figures
   const targetPath = customPath || DB_PATH;
   if (cnpTx && cnpTx.path === targetPath) { cnpTx.db = data; return true; } // R47: kept in the open CnP transaction
+  if (!dbReadGuard.mayWrite(targetPath, opts.force || opts.replace)) {
+    console.error(`[DB] Write refused on ${targetPath}: its last read failed.`);
+    return false;
+  }
   const isLive = targetPath === DB_PATH;
   if (isLive && !opts.force) {
     if (persistState.readOnly) {
@@ -1998,6 +2015,7 @@ const writeDb = (data, customPath = null, opts = {}) => {
     schedulePush(data, targetPath, opts).catch(() => {});
 
     try { fs.copyFileSync(targetPath, bakPath); } catch {}
+    if (opts.force || opts.replace) dbReadGuard.replaced(targetPath);
     return true;
   } catch (err) {
     try {
@@ -7132,6 +7150,8 @@ app.use((req, res, next) => {
 });
 
 // --- MULTI-TENANT SANDBOX MIDDLEWARE (must run before any /api/v1/* route) ---
+// Paths that never work on the data of the request's sandbox: they stay open while that sandbox has no file.
+const SANDBOX_FREE_PATHS = /^\/api\/(health|v1\/(login|logout|auth\/.*|admin\/(sandboxes|switch-sandbox|persistence\/.*)))$/i;
 // Resolves x-sandbox-owner into req.sandboxDbPath / req.sandboxOwner / req.roles.
 // Live mode (no header) is a zero-disk-IO pass-through; roles are evaluated
 // downstream by each handler that needs them.
@@ -7200,7 +7220,8 @@ app.use((req, res, next) => {
         const isAdmin = liveUserIsAdmin(liveDb, liveUser); // v1.0001240 (F5): admin directly or through a live group
 
         // Auto-create sandbox file if it doesn't exist (owner, admin, or API key owner accessing own sandbox)
-        if (!fs.existsSync(sandboxPath) && liveUser && (isOwner || isAdmin || (keyRec && keyRec.username.toLowerCase() === sanitizedOwner.toLowerCase()))) {
+        const mayMake = Boolean(liveUser && (isOwner || isAdmin || (keyRec && keyRec.username.toLowerCase() === sanitizedOwner.toLowerCase())));
+        if (!fs.existsSync(sandboxPath) && mayMake) {
             const stubPath = path.join(__dirname, 'db.stub.json');
             let stubDb = fs.existsSync(stubPath) ? JSON.parse(fs.readFileSync(stubPath, 'utf8')) : {};
             const liveAi = getLiveAiSettings();
@@ -7281,6 +7302,11 @@ app.use((req, res, next) => {
             } else {
                 return res.status(403).json({ error: 'ACCESS_REVOKED', message: 'Access to this sandbox has been restricted.' });
             }
+        } else if (/^\/api\//i.test(req.path) && !SANDBOX_FREE_PATHS.test(req.path)) {
+            // t158: a sandbox request without a sandbox file never works on the live data.
+            if (!mayMake) return res.status(403).json({ error: 'ACCESS_REVOKED', message: 'Access to this sandbox has been restricted.' });
+            console.error(`[Sandbox] ${sanitizedOwner} has no data file and none could be made: request refused.`);
+            return res.status(503).json({ error: 'The sandbox could not be opened, so nothing was read or changed. Try again later.', errorAr: 'تعذر فتح بيئة الاختبار، لذلك لم تتم قراءة أي شيء أو تغييره. حاول مرة أخرى لاحقًا.' });
         }
     } else if (username) {
         // Live mode: req.roles = the stored roles of the identified user (ERP-LIVE-ROLES-EMPTY, v1.0001328: a signed-in session too,
@@ -7295,6 +7321,20 @@ app.use((req, res, next) => {
         req.roleSource = liveUser ? 'stored' : (keyRec ? 'key' : null);
     }
     next();
+});
+
+// t158: while the live file (or the request's own sandbox file) cannot be read, every change is refused, with the same open paths as the
+// read-only mode above. It stands here because the sandbox of the request is known only now.
+app.use((req, res, next) => {
+    if (['GET', 'HEAD', 'OPTIONS'].includes(req.method) || !req.path.startsWith('/api/')) return next();
+    if (/\/(login|logout)\b|\/auth\/|\/(full-)?restore$|\/admin\/persistence\//.test(req.path)) return next();
+    if (![DB_PATH, getDbPath(req)].some(file => dbReadGuard.check(file, readDb))) return next();
+    return res.status(503).json({
+        error: 'READ_ONLY',
+        readOnly: true,
+        message: `Not stored: ${DB_UNREADABLE}, so changes are refused until the data file is repaired or restored.`,
+        messageAr: 'لم يتم الحفظ: تعذرت قراءة البيانات المخزنة، لذلك تُرفض كل التغييرات حتى يتم إصلاح ملف البيانات أو استعادته من نسخة احتياطية.'
+    });
 });
 
 // ERP-LIVE-ROLES-EMPTY (v1.0001328): every role refusal answers in English and Arabic. A 4xx answer whose English error is a known role
@@ -14132,8 +14172,19 @@ app.post('/api/v1/sandbox/revert-login', async (req, res) => {
   try {
     // 1. Revert DB from login snapshot
     const snapshotDb = readDb(snapshotPath);
+    if (dbReadGuard.failedSince(snapshotPath)) {
+      return res.status(409).json({
+        error: 'The login snapshot of this sandbox cannot be read, so nothing was changed. Sign in to the sandbox again to make a new one.',
+        errorAr: 'تعذرت قراءة نسخة تسجيل الدخول لهذه البيئة التجريبية، لذلك لم يتغير شيء. سجّل الدخول إلى البيئة التجريبية مرة أخرى لإنشاء نسخة جديدة.'
+      });
+    }
     snapshotDb.settings = renewRecords(snapshotDb.settings);
-    writeDb(snapshotDb, sandboxPath);
+    if (!writeDb(snapshotDb, sandboxPath)) {
+      return res.status(503).json({
+        error: 'The sandbox data could not be stored, so nothing was changed.',
+        errorAr: 'تعذر حفظ بيانات البيئة التجريبية، لذلك لم يتغير شيء.'
+      });
+    }
 
     // 2. Revert Files from login snapshot & session journal
     const journal = readSandboxJournal(owner);
@@ -19187,7 +19238,7 @@ app.post('/api/v1/restore', requireAdminFor(RESTORE_ADMIN_ERROR), async (req, re
 
     // Live restore is an explicit admin action: forced past the shrink guard and read-only mode
     // (the previous Turso copy is kept as a live.<timestamp> snapshot).
-    if (writeDb(cleanDb, getDbPath(req), { force: !isSandbox(req) })) {
+    if (writeDb(cleanDb, getDbPath(req), { force: !isSandbox(req), replace: true })) {
         // If restoring in Live and sandboxes are in the JSON payload, restore each sandbox too
         if (!isSandbox(req) && (_sandboxes || sandboxes)) {
             const sMap = _sandboxes || sandboxes;
@@ -19196,7 +19247,7 @@ app.post('/api/v1/restore', requireAdminFor(RESTORE_ADMIN_ERROR), async (req, re
                     const targetPath = getSandboxDbPath(owner);
                     try { if (sDb && Array.isArray(sDb.settings) && sDb.settings[0] && fs.existsSync(targetPath)) keepStoredRelayPassword(sDb.settings[0], (JSON.parse(fs.readFileSync(targetPath, 'utf8')).settings || [])[0]); } catch {} // R37
                     applySchemaMigrations(sDb, targetPath);
-                    writeDb(sDb, targetPath);
+                    writeDb(sDb, targetPath, { replace: true });
                 } catch (e) {
                     console.error(`[Restore] Error restoring sandbox for ${owner}:`, e);
                 }
@@ -19306,7 +19357,7 @@ app.post('/api/v1/full-restore', requireAdminFor(RESTORE_ADMIN_ERROR), restoreDi
 
         applySchemaMigrations(db, getDbPath(req));
         if (!db.contracts) db.contracts = [];
-        writeDb(db, getDbPath(req));
+        writeDb(db, getDbPath(req), { replace: true });
       }
       const extractedUploads = path.join(tempDir, 'uploads');
       if (fs.existsSync(extractedUploads)) {
@@ -19374,7 +19425,7 @@ app.post('/api/v1/full-restore', requireAdminFor(RESTORE_ADMIN_ERROR), restoreDi
             const targetSandboxPath = path.join(__dirname, file);
             try { if (Array.isArray(sandboxDb.settings) && sandboxDb.settings[0] && fs.existsSync(targetSandboxPath)) keepStoredRelayPassword(sandboxDb.settings[0], (JSON.parse(fs.readFileSync(targetSandboxPath, 'utf8')).settings || [])[0]); } catch {} // R37
             applySchemaMigrations(sandboxDb, targetSandboxPath);
-            writeDb(sandboxDb, targetSandboxPath);
+            writeDb(sandboxDb, targetSandboxPath, { replace: true });
           } catch (sbErr) {
             console.error(`[Full Restore] Failed to restore sandbox file ${file}:`, sbErr);
           }

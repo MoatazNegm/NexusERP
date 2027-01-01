@@ -1,0 +1,79 @@
+[
+  {
+    "step_number": "1",
+    "description": "[FB12310 section A] An older copy lies beside the live data file. The newer file holds a new order and cannot be read (4 causes: an empty order in the list, an order's lines stored as an object, as a text, a file cut off in the middle). Open the order list, add a customer, save an order, delete a customer, send an order action, open /api/health. Private test copy only, made-up data.",
+    "success_symptom": "The list opens from the older copy. Every change answers 503 READ_ONLY with a text in English and Arabic that names no path and no stored value. The data file and the copy are unchanged. Health: read-only, 'the stored data could not be read', with a time (before the fix: 201, and the new order was gone).",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "2",
+    "description": "[FB12311 section B] After such a refusal put a repaired file with the new order in place, without a restart, and add a customer. Private test copy only, made-up data.",
+    "success_symptom": "The time of the first failed read was kept in health. The save is stored, the new order is there, health is ok again with no reason and no time.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "3",
+    "description": "[FB12312 section C] Restart the server while the live file cannot be read, sign in as an admin, add a customer. Private test copy only, made-up data.",
+    "success_symptom": "The start leaves the file as it is, the sign-in answers 200, the save 503, health says read-only.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "4",
+    "description": "[FB12313 section D] Restore the live data over an unreadable live file. Then make a sandbox file unreadable and restore live data that carries that sandbox. Private test copy only, made-up data.",
+    "success_symptom": "Both restores answer 200, the restored orders are in the live file and in the sandbox file, and the next save in each is stored.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "5",
+    "description": "[FB12314 section E] Make only a sandbox file unreadable: save in the sandbox and in the live data, restore the sandbox. Then make the live file unreadable and save in the sandbox. Private test copy only, made-up data.",
+    "success_symptom": "The sandbox save answers 503, the live save is stored, health stays ok. After the sandbox restore its saves are stored. An unreadable live file refuses the sandbox save too and stays as it is.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "6",
+    "description": "[FB12315 section F] Make a full archive backup with a sandbox. Make the live file and the sandbox file unreadable and restore the archive; then make the sandbox file unreadable again and restore the archive from inside the sandbox. Private test copy only, made-up data.",
+    "success_symptom": "200 each time, the live file and the sandbox file hold the restored orders, and the next saves are stored.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "7",
+    "description": "[FB12316 section G] Neighbours: the live file is missing; an order's lines hold an empty entry; twenty saves in a row; the live file is unreadable and there is no copy. Private test copy only, made-up data.",
+    "success_symptom": "The missing file comes back from the copy and the save is stored; the empty entry is cleaned and the save is stored; all twenty are stored; with no copy nothing is written over the file.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "8",
+    "description": "[FB12317 section H] Sandbox with two orders and one file, signed in, then changed. Make the sandbox file unreadable (the 4 causes), sign in to the sandbox again, repair the file and go back to login. Then make the login snapshot itself unreadable, with an older copy beside it, and go back to login. Also: an unreadable sandbox with no snapshot yet, a sandbox file that cannot be written, a good sandbox. Private test copy only, made-up data.",
+    "success_symptom": "The sign-in keeps the last good snapshot, its files and the journal; back to login answers 200 and gives the orders, user and file of the last good sign-in, never an empty sandbox. An unreadable snapshot answers 409 in English and Arabic, a file that cannot be written 503, and nothing is changed. No snapshot is made of an unreadable file; the next request after the repair makes one. A good sandbox goes back as before.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "9",
+    "description": "[FB12318 section I] In a sandbox make the data file unreadable (the 4 causes) and open the order list there. Then move the file away, or delete it. Each time: save two customers in the sandbox one after the other; restore a sandbox backup; open the order list. The live data holds two orders of its own. Private test copy only, made-up data.",
+    "success_symptom": "Both saves answer 201 and are in a new sandbox file, the restore is in the sandbox, the list is empty and never shows the live orders. A moved file keeps every byte. The live data is unchanged.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "10",
+    "description": "[FB12319 section J] Remove the sandbox file and make it impossible to make a new one (a link into a folder that is not there, a folder in place of the temporary file). With the sandbox chosen: open the orders and customers, add a customer, change a live order, restore a backup, reset the sandbox, go back to login. Then make the sandbox possible again and save. Private test copy only, made-up data.",
+    "success_symptom": "Every request answers 503 with a text in English and Arabic and shows no live data; the live data is unchanged (before the fix: these requests read and changed the live data). The list of environments, the list of sandboxes and requests to live work as before. As soon as the file can be made, the save is stored in the sandbox.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "11",
+    "description": "[FB12320 section K] A user who is no admin and not the owner asks for a sandbox that has no file: open the orders and customers, add a customer, change a live order, restore a backup. Private test copy only, made-up data.",
+    "success_symptom": "403 ACCESS_REVOKED each time, no sandbox file is made, the live data is unchanged, and the user still works in live.",
+    "points": "1",
+    "record": "status"
+  }
+]
