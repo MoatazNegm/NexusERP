@@ -14,7 +14,7 @@ import AdmZip from 'adm-zip';
 import { createRequire } from 'module';
 const require = createRequire(import.meta.url);
 const archiver = require('archiver');
-const unzipper = require('unzipper');
+import { decryptArchive, unpackArchive } from './shared/unpackArchive.js'; // t263: a restore takes the whole archive or nothing
 import { API_USER_GUIDE_MARKDOWN, API_USER_GUIDE_JSON, getUserGuideMarkdown, getUserGuideJson } from './api_user_guide.js';
 import * as XLSX from 'xlsx';
 
@@ -19719,6 +19719,7 @@ app.post('/api/v1/restore', requireAdminFor(RESTORE_ADMIN_ERROR), async (req, re
 const restoreDiskUpload = multer({ dest: os.tmpdir() });
 app.post('/api/v1/full-restore', requireAdminFor(RESTORE_ADMIN_ERROR), restoreDiskUpload.single('archive'), async (req, res) => {
   const tempDir = path.join(os.tmpdir(), `nexus-restore-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`);
+  const zipFile = `${tempDir}.zip`; // the decrypted archive, not inside tempDir: what is in there is restored
   fs.mkdirSync(tempDir, { recursive: true });
   let livePush = null;
   let restoredUploadsDropbox = null; // v1.0001201 strict: Dropbox result for the restored uploads
@@ -19737,36 +19738,17 @@ app.post('/api/v1/full-restore', requireAdminFor(RESTORE_ADMIN_ERROR), restoreDi
       return res.status(400).json({ error: "Invalid archive format." });
     }
 
-    const fd = fs.openSync(req.file.path, 'r');
-    const salt = Buffer.alloc(16);
-    const iv = Buffer.alloc(12);
-    const authTag = Buffer.alloc(16);
-    
-    fs.readSync(fd, salt, 0, 16, 0);
-    fs.readSync(fd, iv, 0, 12, 16);
-    fs.readSync(fd, authTag, 0, 16, fileSize - 16);
-
-    const key = crypto.pbkdf2Sync(password, salt, 100000, 32, 'sha256');
-    const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
-    decipher.setAuthTag(authTag);
-
-    const readStream = fs.createReadStream(req.file.path, { fd, start: 28, end: fileSize - 17, autoClose: true });
-    
+    // t263: everything in the archive is unpacked and compared with its own list before anything is replaced below.
     try {
-      await new Promise((resolve, reject) => {
-        readStream.pipe(decipher)
-          .on('error', err => reject(new Error("Decryption failed. Incorrect password or corrupted archive.")))
-          .pipe(unzipper.Extract({ path: tempDir }))
-          .on('close', resolve)
-          .on('error', err => reject(new Error("Archive extraction failed: " + err.message)));
-      });
+      await decryptArchive(req.file.path, password, zipFile);
+      try { fs.unlinkSync(req.file.path); } catch {} // never three copies on the disk at once
+      await unpackArchive(zipFile, tempDir);
     } catch (err) {
-      console.error("Restore stream extraction failed:", err);
-      try { fs.unlinkSync(req.file.path); } catch {}
-      return res.status(401).json({ error: err.message });
+      console.error("Restore refused, nothing was changed:", err);
+      return res.status(err.status || 500).json({ error: err.message });
+    } finally {
+      for (const file of [req.file.path, zipFile]) { try { fs.unlinkSync(file); } catch {} }
     }
-    
-    try { fs.unlinkSync(req.file.path); } catch {}
 
     if (isSandbox(req)) {
       // Restoring inside a single sandbox
