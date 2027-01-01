@@ -1718,6 +1718,7 @@ const sandboxRow = async (sql, args) => {
     const row = (await (await sandboxClient()).execute({ sql, args })).rows[0];
     return row ? { version: `${Number(row.revision || 0)}|${row.updated_at || ''}`, at: Date.parse(String(row.updated_at || '').replace(' ', 'T') + 'Z') || 0, text: row.json_data == null ? null : String(row.json_data) } : null;
 };
+const asideOwners = new Map(); // owner -> false: no copy is waiting (spares a look at the folder for every request)
 const sandboxSync = createCopySync({
     log: (m) => console.warn(`[Turso] Sandbox ${m}`),
     store: {
@@ -1728,8 +1729,26 @@ const sandboxSync = createCopySync({
             if (r.kept) console.warn(`[Turso] Sandbox ${owner}: a restore replaced other data; the replaced copy is kept as ${r.kept.id}`);
             return r;
         },
+        // A copy of this server that was replaced before the store had it. The same text is not stored twice, and the same copy sent again changes nothing.
+        keep: async (owner, name, text) => {
+            const id = 'sandbox.' + owner, keptId = `kept.${id}.${name}`;
+            let body = text; try { body = JSON.stringify(JSON.parse(text)); } catch {}
+            const r = await (await sandboxClient()).execute({ sql: `WITH one(text) AS (SELECT ?) INSERT INTO nexus_state (id, json_data, updated_at, revision)
+                SELECT ?, one.text, CURRENT_TIMESTAMP, 0 FROM one WHERE NOT EXISTS (SELECT 1 FROM nexus_state WHERE id = ? AND json_data = one.text) ON CONFLICT(id) DO NOTHING RETURNING id`, args: [body, keptId, id] });
+            if (r.rows.length) console.warn(`[Turso] Sandbox ${owner}: saves that had not reached the store were replaced; they are kept as ${keptId}`);
+        },
     },
     files: {
+        // Copies set aside (t225): db.sandbox.<owner>.sync.aside.<time>.<id>, until the store has them.
+        aside: (owner, text) => { const f = `${sandboxNotePath(owner)}.aside.${Date.now()}.${crypto.randomUUID()}`; fs.writeFileSync(f + '.tmp', text, 'utf8'); fs.renameSync(f + '.tmp', f); asideOwners.set(owner, true); },
+        asides: (owner) => {
+            if (asideOwners.get(owner) === false) return [];
+            const at = sandboxNotePath(owner) + '.aside.', start = path.basename(at);
+            const names = fs.readdirSync(path.dirname(at)).filter(f => f.startsWith(start) && !f.endsWith('.tmp')).sort().map(f => f.slice(start.length));
+            asideOwners.set(owner, names.length > 0);
+            return names.map(name => ({ name, get text() { return fs.readFileSync(at + name, 'utf8'); } })); // read one at a time, only when sent
+        },
+        asideDone: (owner, name) => { fs.unlinkSync(`${sandboxNotePath(owner)}.aside.${name}`); },
         read: (owner) => { try { const f = getSandboxDbPath(owner); return { text: fs.readFileSync(f, 'utf8'), at: fs.statSync(f).mtimeMs }; } catch { return null; } },
         write: (owner, text) => {
             const f = getSandboxDbPath(owner);
@@ -2111,6 +2130,10 @@ const writeDb = (data, customPath = null, opts = {}) => {
         return false;
       }
     }
+  }
+  const wholeOwner = opts.force && !isLive ? sandboxOwnerOf(targetPath) : null;
+  if (wholeOwner && sandboxCloud()) { // t225: saves still on their way to the store are kept; if that fails, nothing is replaced
+    try { sandboxSync.replacing(wholeOwner); } catch (e) { console.error(`[DB] ${targetPath} not replaced, its unsent saves could not be kept:`, e.message); return false; }
   }
   const bakPath = targetPath + '.local.bak';
   const content = JSON.stringify(data, null, 2);
@@ -19491,7 +19514,7 @@ app.post('/api/v1/full-restore', requireAdminFor(RESTORE_ADMIN_ERROR), restoreDi
 
         applySchemaMigrations(db, getDbPath(req));
         if (!db.contracts) db.contracts = [];
-        writeDb(db, getDbPath(req), { force: true });
+        if (!writeDb(db, getDbPath(req), { force: true })) return res.status(500).json({ error: 'Restore failed during file write', errorAr: 'فشلت الاستعادة أثناء كتابة ملف البيانات' }); // t225: nothing was replaced
       }
       const extractedUploads = path.join(tempDir, 'uploads');
       if (fs.existsSync(extractedUploads)) {

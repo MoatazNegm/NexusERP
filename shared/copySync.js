@@ -1,6 +1,8 @@
 // Keeps this server's copy of a record the same as the one in the shared store. The two parts handed in (`store`, `files`) are made in server.js (t223).
 // The note of a key holds what a restart needs: `v` (store version the copy is based on), `dirty` (a save is not yet in the
-// store), `whole` (that save is a whole replacement) and `sent` (mark of a text whose `put` has not answered).
+// store), `whole` (that save is a whole replacement), `sent` (mark of a text whose `put` has not answered), `since` (the first save that
+// is not in the store) and `late` (the store did not take it at the first try, so its sender may have been told "saved").
+// A text with such saves is set aside before it is replaced here, and then kept in the store (t225).
 import { createHash } from 'node:crypto';
 
 const OK = { ok: true };
@@ -23,6 +25,8 @@ const content = (text) => {
     return value ? JSON.stringify(value, byName) : `!${text}`;
 };
 const markOf = (text) => createHash('sha256').update(content(text)).digest('base64');
+const LATE_MS = 4000; // less than a request waits for the store (5 s)
+const revisionOf = (version) => Number(/^(\d+)\|/.exec(version ?? '')?.[1] ?? NaN);
 const answer = (waiters, result) => waiters.forEach((resolve) => resolve({ ...result }));
 
 export const createCopySync = ({ store, files, log = () => {} }) => {
@@ -45,10 +49,29 @@ export const createCopySync = ({ store, files, log = () => {} }) => {
     const noteOf = (key) => files.note(key) || {};
     const keep = (key, note) => files.setNote(key, Object.fromEntries(Object.entries(note).filter(([, x]) => x !== undefined && x !== null && x !== false)));
 
+    // Puts the local text aside before it is replaced. At once and on disk: nothing can come in between, a restart does not lose it.
+    const setAside = (key) => {
+        const local = files.read(key);
+        if (local) files.aside?.(key, local.text);
+    };
+    // Brings what was set aside into the store, as kept rows; the file goes only when the store has answered.
+    const sendAside = async (key) => {
+        for (let list; (list = files.asides?.(key) ?? []).length;) { // again until none came meanwhile
+            for (const { name, text } of list) {
+                await store.keep(key, name, text);
+                files.asideDone(key, name);
+            }
+        }
+    };
+
     // One attempt to bring the local text into the store. Answers the saves it covers; `null`: try again.
     const send = async (key, st) => {
         let covered = null; // saves whose content is in the text being put
         const end = (result) => {
+            if (!result.ok && result.reason !== 'conflict') {
+                const note = noteOf(key);
+                if (note.dirty && !note.late) keep(key, { ...note, late: true });
+            }
             answer(covered ?? st.waiters.splice(0), result);
             return result;
         };
@@ -65,15 +88,22 @@ export const createCopySync = ({ store, files, log = () => {} }) => {
                 const local = files.read(key);
                 if (landed && !note.whole && local && markOf(local.text) === sent.mark) {
                     delete note.dirty;
+                    delete note.since;
+                    delete note.late;
                     keep(key, note);
                     return end(OK);
                 }
                 keep(key, note);
             }
+            // Before the row is replaced; what comes later is not in the text read next. A copy the store does not take stays on the disk and is
+            // tried again; it must not hold up the saves that come after it.
+            await sendAside(key).catch(() => {});
             const note = noteOf(key);
             const local = files.read(key);
             if (!local) {
                 delete note.dirty;
+                delete note.since;
+                delete note.late;
                 delete note.whole;
                 keep(key, note);
                 return end(OK);
@@ -89,7 +119,11 @@ export const createCopySync = ({ store, files, log = () => {} }) => {
                 const after = noteOf(key);
                 after.v = put.version;
                 delete after.sent;
-                if (st.saves === saves) delete after.dirty;
+                if (st.saves === saves) {
+                    delete after.dirty;
+                    delete after.since;
+                }
+                delete after.late;
                 keep(key, after);
                 return end(OK);
             }
@@ -112,9 +146,11 @@ export const createCopySync = ({ store, files, log = () => {} }) => {
                 return null;
             }
             if (!parseRecord(held.text)) return end(UNREADABLE);
+            if (after.late || !(Date.now() - after.since < LATE_MS)) setAside(key); // a sender may have been told that it was saved
             files.write(key, held.text);
             keep(key, { v: held.version });
             covered.push(...st.waiters.splice(0));
+            await sendAside(key).catch(() => {}); // else at the next send
             try {
                 log(`copy of ${key}: somebody else saved in between; the shared copy was loaded and the unsent saves of this server were dropped`);
             } catch {
@@ -144,6 +180,7 @@ export const createCopySync = ({ store, files, log = () => {} }) => {
     };
 
     const check = async (key, st) => {
+        await sendAside(key).catch(() => {});
         for (;;) {
             const flushed = await flush(key, st);
             if (!flushed.ok && flushed.reason !== 'conflict') return flushed;
@@ -178,12 +215,16 @@ export const createCopySync = ({ store, files, log = () => {} }) => {
                     return OK;
                 }
                 if (!newer) {
+                    // A copy from the time without versions, or a store that went back: nobody knows whether the store ever had this copy.
+                    if (unknown || revisionOf(note.v) > revisionOf(head.version)) setAside(key);
                     files.write(key, got.text);
                     keep(key, { v: got.version });
+                    await sendAside(key).catch(() => {});
                     return OK;
                 }
             }
             // The local copy is the one that counts: send it.
+            note.since ??= Date.now();
             note.dirty = true;
             keep(key, note);
             const result = await flush(key, st);
@@ -206,6 +247,7 @@ export const createCopySync = ({ store, files, log = () => {} }) => {
         // After a save of the copy. The note is written before this returns.
         changed: (key, { whole = false } = {}) => {
             const note = noteOf(key);
+            if (!note.dirty) note.since = Date.now();
             note.dirty = true;
             if (whole) note.whole = true;
             keep(key, note);
@@ -215,6 +257,10 @@ export const createCopySync = ({ store, files, log = () => {} }) => {
             queue(key, st, () => drain(key, st).catch((e) => answer(st.waiters.splice(0), unreachable(e))));
             return result;
         },
-        unsent: (key) => !!files.note(key)?.dirty,
+        // Before a whole replacement (a restore) is written over the local copy: saves that the store does not have yet are kept.
+        replacing: (key) => {
+            if (noteOf(key).dirty) setAside(key);
+        },
+        unsent: (key) => !!files.note(key)?.dirty || !!files.asides?.(key).length,
     };
 };
