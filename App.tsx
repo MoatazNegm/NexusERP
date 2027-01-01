@@ -5,7 +5,7 @@ import { OrderManagement } from './components/OrderManagement';
 import { ProcurementModule } from './components/ProcurementModule';
 import { TechnicalReviewModule } from './components/TechnicalReviewModule';
 import { InventoryModule } from './components/InventoryModule';
-import { SupplierModule } from './components/SupplierModule';
+import { SupplierModule, SupplierMainTab, SUPPLIER_TAB_LABELS } from './components/SupplierModule';
 import { ShipmentModule, ShipmentTab, SHIPMENT_TABS, SHIPMENT_TAB_LABELS, shipmentTabCounts } from './components/ShipmentModule';
 import { ModuleGate } from './components/ModuleGate';
 import { DashboardCard } from './components/DashboardCard';
@@ -350,6 +350,7 @@ const App: React.FC = () => {
     // Shipment
     shipment: { tabs: SHIPMENT_TABS, label: t => SHIPMENT_TAB_LABELS[menuLanguage][t as ShipmentTab], badges: shipmentTabCounts(orders) },
     // Suppliers
+    suppliers: { tabs: effectiveRoles.includes('admin') ? ['active', 'deleted'] : ['active'], label: t => SUPPLIER_TAB_LABELS[menuLanguage][t as SupplierMainTab], badges: badgesOf('suppliers'), badgeCalm: { active: true, deleted: true } }, // Deleted Parts: admins only
     // Settings
   };
 
@@ -821,7 +822,7 @@ const App: React.FC = () => {
       case 'factory': return <FactoryModule config={config} refreshKey={refreshKey} currentUser={currentUser} />;
       case 'inventory': return <InventoryModule config={config} refreshKey={refreshKey} currentUser={currentUser} userRoles={effectiveRoles} />;
       case 'shipment': return <ShipmentModule config={config} refreshKey={refreshKey} currentUser={currentUser} {...tabProps<ShipmentTab>('shipment')} />;
-      case 'suppliers': return <SupplierModule currentUser={currentUser} userRoles={effectiveRoles} refreshKey={refreshKey} config={config} />;
+      case 'suppliers': return <SupplierModule currentUser={currentUser} userRoles={effectiveRoles} refreshKey={refreshKey} config={config} {...tabProps<SupplierMainTab>('suppliers')} onTabBadges={onTabBadges('suppliers')} />;
       case 'crm': return <CRMModule refreshKey={refreshKey} currentUser={currentUser} />;
       case 'reporting': return <ProfitabilityReport orders={orders} contracts={contracts} config={config} printedBy={currentUser?.username} />;
       case 'accountStatus': return <LanguageProvider pageId="finance"><div className="p-4 md:p-8 max-w-[1600px] mx-auto" data-testid="mgmt-account-status"><AccountStatusView refreshKey={refreshKey} companyName={config.settings.companyName} printedBy={currentUser?.username} /></div></LanguageProvider>;

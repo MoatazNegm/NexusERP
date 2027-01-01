@@ -3,6 +3,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { dataService } from '../services/dataService';
 import { Supplier, SupplierPart, LogEntry, User, UserRole, AppConfig } from '../types';
 import { plainText } from '../utils'; // blank page gap fix: a component description from an order shows as text only
+import { TabCounts } from './TabCounts';
 import * as XLSX from 'xlsx';
 import { GoogleGenAI } from '@google/genai';
 
@@ -12,7 +13,7 @@ const LogTimeline: React.FC<{ logs: LogEntry[] }> = ({ logs }) => (
       <div key={i} className="relative">
         <div className="absolute -left-[21px] top-1.5 w-2 h-2 rounded-full bg-blue-500 border-2 border-white shadow-sm"></div>
         <div className="text-[11px] font-bold text-slate-800">{log.message}</div>
-        <div className="text-[9px] text-slate-400 mt-0.5 flex items-center gap-1.5">
+        <div className="text-[11px] text-slate-400 mt-0.5 flex items-center gap-1.5">
           <i className="fa-solid fa-clock opacity-50"></i>
           {new Date(log.timestamp).toLocaleString()}
         </div>
@@ -24,14 +25,24 @@ const LogTimeline: React.FC<{ logs: LogEntry[] }> = ({ logs }) => (
 
 type SupplierTab = 'form' | 'pricelist' | 'history';
 
+// Active Suppliers / Deleted Parts open from the side bar dropdown (same names as the old tabs; Deleted Parts is admins-only).
+export type SupplierMainTab = 'active' | 'deleted';
+export const SUPPLIER_TAB_LABELS: Record<'en' | 'ar', Record<SupplierMainTab, string>> = {
+  en: { active: 'Active Suppliers', deleted: 'Deleted Parts' },
+  ar: { active: 'الموردون النشطون', deleted: 'الأجزاء المحذوفة' },
+};
+
 interface SupplierModuleProps {
   currentUser: User;
   userRoles: UserRole[];
   refreshKey?: number;
   config: AppConfig;
+  requestedTab?: { tab: SupplierMainTab; n: number };
+  onTabChange?: (tab: SupplierMainTab) => void;
+  onTabBadges?: (badges: Partial<Record<SupplierMainTab, number>>) => void; // the counts beside the tabs in the side menu
 }
 
-export const SupplierModule: React.FC<SupplierModuleProps> = ({ currentUser, userRoles, refreshKey, config }) => {
+export const SupplierModule: React.FC<SupplierModuleProps> = ({ currentUser, userRoles, refreshKey, config, requestedTab, onTabChange, onTabBadges }) => {
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
   const [suppForm, setSuppForm] = useState<Omit<Supplier, 'id' | 'logs' | 'priceList'>>({
     name: '',
@@ -137,7 +148,10 @@ export const SupplierModule: React.FC<SupplierModuleProps> = ({ currentUser, use
     }
   };
 
-  const [mainTab, setMainTab] = useState<'active' | 'deleted'>('active');
+  const [mainTab, setMainTab] = useState<SupplierMainTab>(requestedTab?.tab || 'active');
+  // Switching tab from the side bar closes an open form, as the old tab buttons did.
+  useEffect(() => { if (requestedTab) { setMainTab(requestedTab.tab); resetForm(); } }, [requestedTab?.tab, requestedTab?.n]);
+  useEffect(() => { onTabChange?.(mainTab); }, [mainTab]);
   const [deletedSearchQuery, setDeletedSearchQuery] = useState('');
 
   const activeSuppliers = React.useMemo(() => {
@@ -147,6 +161,8 @@ export const SupplierModule: React.FC<SupplierModuleProps> = ({ currentUser, use
   const deletedSupplier = React.useMemo(() => {
     return suppliers.find(s => s.isDeletedSupplier || s.name.trim().toLowerCase() === 'deleted suppliers' || s.name.trim().toLowerCase() === 'deleted suppleirs');
   }, [suppliers]);
+  const deletedPartsCount = (deletedSupplier?.priceList || []).length;
+  useEffect(() => { onTabBadges?.({ active: activeSuppliers.length, deleted: deletedPartsCount }); }, [activeSuppliers.length, deletedPartsCount]);
 
   const deletedParts = React.useMemo(() => {
     const list = deletedSupplier?.priceList || [];
@@ -835,43 +851,8 @@ Sample rows: ${JSON.stringify(sampleRows)}
         )}
       </div>
 
-      {/* Top-Level Navigation Tabs */}
-      <div className="flex items-center gap-3 border-b border-slate-200 pb-3">
-        <button
-          type="button"
-          onClick={() => { setMainTab('active'); resetForm(); }}
-          className={`px-5 py-2.5 rounded-xl font-bold text-xs uppercase tracking-wider flex items-center gap-2 transition-all ${
-            mainTab === 'active'
-              ? 'bg-blue-600 text-white shadow-md shadow-blue-100'
-              : 'bg-white text-slate-500 hover:bg-slate-50 border border-slate-200'
-          }`}
-        >
-          <i className="fa-solid fa-industry"></i>
-          <span>Active Suppliers</span>
-          <span className={`ml-1 px-2 py-0.5 rounded-full text-[10px] font-black ${mainTab === 'active' ? 'bg-blue-700 text-white' : 'bg-slate-100 text-slate-600'}`}>
-            {activeSuppliers.length}
-          </span>
-        </button>
-
-        {isAdmin && (
-          <button
-            type="button"
-            onClick={() => { setMainTab('deleted'); resetForm(); }}
-            className={`px-5 py-2.5 rounded-xl font-bold text-xs uppercase tracking-wider flex items-center gap-2 transition-all ${
-              mainTab === 'deleted'
-                ? 'bg-amber-600 text-white shadow-md shadow-amber-100'
-                : 'bg-white text-slate-500 hover:bg-slate-50 border border-slate-200'
-            }`}
-          >
-            <i className="fa-solid fa-box-archive"></i>
-            <span>Deleted Parts</span>
-            <span className={`ml-1 px-2 py-0.5 rounded-full text-[10px] font-black ${mainTab === 'deleted' ? 'bg-amber-700 text-white' : 'bg-amber-100 text-amber-800'}`}>
-              {(deletedSupplier?.priceList || []).length}
-            </span>
-          </button>
-        )}
-      </div>
-
+      {/* Active Suppliers / Deleted Parts are picked in the side menu (App.tsx); their counts stay here. Deleted Parts is for admins only. */}
+      <TabCounts testid="supplier-tab-counts" counts={[{ tab: 'active', label: SUPPLIER_TAB_LABELS.en.active, count: activeSuppliers.length }, ...(isAdmin ? [{ tab: 'deleted', label: SUPPLIER_TAB_LABELS.en.deleted, count: deletedPartsCount }] : [])]} />
       {mainTab === 'deleted' && isAdmin ? (
         <div className="space-y-6 animate-in fade-in duration-300">
           {/* Read-Only Vault Banner */}
@@ -880,9 +861,9 @@ Sample rows: ${JSON.stringify(sampleRows)}
               <i className="fa-solid fa-lock text-lg"></i>
             </div>
             <div className="space-y-1">
-              <div className="font-black uppercase tracking-wider text-xs text-amber-950 flex items-center gap-2">
+              <div className="font-bold text-xs text-amber-950 flex items-center gap-2">
                 <span>Deleted Parts Vault (Permanent & Immutable)</span>
-                <span className="px-2 py-0.5 rounded bg-amber-200/60 text-amber-900 text-[10px] font-black uppercase">Admin Only</span>
+                <span className="px-2 py-0.5 rounded bg-amber-200/60 text-amber-900 text-[12px] font-bold">Admin Only</span>
               </div>
               <div className="text-xs text-amber-800 font-medium leading-relaxed">
                 When a part is deleted from any supplier, it is permanently preserved in this vault for historical and audit traceability. Parts in this vault cannot be edited, altered, or deleted by anyone, including administrators.
@@ -911,7 +892,7 @@ Sample rows: ${JSON.stringify(sampleRows)}
           {/* Table */}
           <div className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
             <table className="w-full text-left text-sm">
-              <thead className="bg-slate-50 text-[10px] font-black uppercase text-slate-400 tracking-widest border-b border-slate-200">
+              <thead className="bg-slate-50 text-[12px] font-bold text-slate-400 border-b border-slate-200">
                 <tr>
                   <th className="px-6 py-4">Part Number / SKU</th>
                   <th className="px-6 py-4">Description</th>
@@ -945,7 +926,7 @@ Sample rows: ${JSON.stringify(sampleRows)}
                         >
                           <i className="fa-solid fa-clock-rotate-left"></i>
                         </button>
-                        <span className="px-2.5 py-1 rounded-full text-[9px] font-black uppercase bg-amber-100 text-amber-800 border border-amber-200 inline-flex items-center gap-1">
+                        <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-amber-100 text-amber-800 border border-amber-200 inline-flex items-center gap-1">
                           <i className="fa-solid fa-lock text-[8px]"></i> Locked
                         </span>
                       </div>
@@ -974,7 +955,7 @@ Sample rows: ${JSON.stringify(sampleRows)}
               <div className="flex border-b border-slate-100 overflow-x-auto">
                 <button
                   onClick={() => setActiveTab('form')}
-                  className={`flex-1 min-w-[150px] px-6 py-4 text-xs font-black uppercase tracking-widest flex items-center justify-center gap-2 transition-all relative ${activeTab === 'form' ? 'text-blue-600 bg-blue-50/30' : 'text-slate-400 hover:text-slate-600'}`}
+                  className={`flex-1 min-w-[150px] px-6 py-4 text-xs font-bold flex items-center justify-center gap-2 transition-all relative ${activeTab === 'form' ? 'text-blue-600 bg-blue-50/30' : 'text-slate-400 hover:text-slate-600'}`}
                 >
                   <i className={`fa-solid ${editingSupplier ? 'fa-truck-field' : 'fa-truck-fast'}`}></i>
                   {editingSupplier ? 'Update Supplier Record' : 'Register New Supplier'}
@@ -984,7 +965,7 @@ Sample rows: ${JSON.stringify(sampleRows)}
                   <>
                     <button
                       onClick={() => setActiveTab('pricelist')}
-                      className={`flex-1 min-w-[150px] px-6 py-4 text-xs font-black uppercase tracking-widest flex items-center justify-center gap-2 transition-all relative ${activeTab === 'pricelist' ? 'text-amber-600 bg-amber-50/30' : 'text-slate-400 hover:text-slate-600'}`}
+                      className={`flex-1 min-w-[150px] px-6 py-4 text-xs font-bold flex items-center justify-center gap-2 transition-all relative ${activeTab === 'pricelist' ? 'text-amber-600 bg-amber-50/30' : 'text-slate-400 hover:text-slate-600'}`}
                     >
                       <i className="fa-solid fa-list-check"></i>
                       Commercial Price List
@@ -992,7 +973,7 @@ Sample rows: ${JSON.stringify(sampleRows)}
                     </button>
                     <button
                       onClick={() => setActiveTab('history')}
-                      className={`flex-1 min-w-[150px] px-6 py-4 text-xs font-black uppercase tracking-widest flex items-center justify-center gap-2 transition-all relative ${activeTab === 'history' ? 'text-indigo-600 bg-indigo-50/30' : 'text-slate-400 hover:text-slate-600'}`}
+                      className={`flex-1 min-w-[150px] px-6 py-4 text-xs font-bold flex items-center justify-center gap-2 transition-all relative ${activeTab === 'history' ? 'text-indigo-600 bg-indigo-50/30' : 'text-slate-400 hover:text-slate-600'}`}
                     >
                       <i className="fa-solid fa-clock-rotate-left"></i>
                       Update History
@@ -1007,29 +988,29 @@ Sample rows: ${JSON.stringify(sampleRows)}
                   <form onSubmit={handleSubmit}>
                     <div className="p-8 space-y-10 animate-in fade-in duration-300">
                       <div className="space-y-4">
-                        <h4 className="text-[10px] font-black text-slate-400 uppercase tracking-[0.2em] border-b pb-1 flex items-center gap-2">
+                        <h4 className="text-[12px] font-bold text-slate-400 border-b pb-1 flex items-center gap-2">
                           <i className="fa-solid fa-industry"></i>
                           Supplier Details
                         </h4>
                         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
                           <div className="space-y-1">
-                            <label className="text-xs font-bold text-slate-500 uppercase">Supplier Name <span className="text-rose-500">*</span></label>
+                            <label className="text-xs font-bold text-slate-500">Supplier Name <span className="text-rose-500">*</span></label>
                             <input required disabled={!canEdit} className="w-full px-3 py-2 border rounded-lg bg-white text-slate-900 focus:ring-2 focus:ring-blue-500 outline-none disabled:bg-slate-50 disabled:text-slate-500" value={suppForm.name} onChange={e => setSuppForm({ ...suppForm, name: e.target.value })} />
                           </div>
                           <div className="space-y-1">
-                            <label className="text-xs font-bold text-slate-500 uppercase">Sales Email</label>
+                            <label className="text-xs font-bold text-slate-500">Sales Email</label>
                             <input type="email" disabled={!canEdit} className="w-full px-3 py-2 border rounded-lg bg-white text-slate-900 focus:ring-2 focus:ring-blue-500 outline-none disabled:bg-slate-50 disabled:text-slate-500" value={suppForm.email} onChange={e => setSuppForm({ ...suppForm, email: e.target.value })} />
                           </div>
                           <div className="space-y-1">
-                            <label className="text-xs font-bold text-slate-500 uppercase">Switchboard / Phone</label>
+                            <label className="text-xs font-bold text-slate-500">Switchboard / Phone</label>
                             <input disabled={!canEdit} className="w-full px-3 py-2 border rounded-lg bg-white text-slate-900 focus:ring-2 focus:ring-blue-500 outline-none disabled:bg-slate-50 disabled:text-slate-500" value={suppForm.phone} onChange={e => setSuppForm({ ...suppForm, phone: e.target.value })} />
                           </div>
                           <div className="md:col-span-2 space-y-1">
-                            <label className="text-xs font-bold text-slate-500 uppercase">Office Address</label>
+                            <label className="text-xs font-bold text-slate-500">Office Address</label>
                             <input disabled={!canEdit} className="w-full px-3 py-2 border rounded-lg bg-white text-slate-900 focus:ring-2 focus:ring-blue-500 outline-none disabled:bg-slate-50 disabled:text-slate-500" value={suppForm.address} onChange={e => setSuppForm({ ...suppForm, address: e.target.value })} />
                           </div>
                           <div className="space-y-1">
-                            <label className="text-xs font-bold text-slate-500 uppercase">Google Maps Location</label>
+                            <label className="text-xs font-bold text-slate-500">Google Maps Location</label>
                             <div className="flex gap-2">
                               <input disabled={!canEdit} className="flex-1 px-3 py-2 border rounded-lg bg-white text-slate-900 focus:ring-2 focus:ring-blue-500 outline-none text-xs disabled:bg-slate-50 disabled:text-slate-500" placeholder="https://google.com/maps/..." value={suppForm.location} onChange={e => setSuppForm({ ...suppForm, location: e.target.value })} />
                               {canEdit && (
@@ -1049,25 +1030,25 @@ Sample rows: ${JSON.stringify(sampleRows)}
                       </div>
 
                       <div className="space-y-4">
-                        <h4 className="text-[10px] font-black text-slate-400 uppercase tracking-[0.2em] border-b pb-1 flex items-center gap-2">
+                        <h4 className="text-[12px] font-bold text-slate-400 border-b pb-1 flex items-center gap-2">
                           <i className="fa-solid fa-user-tie"></i>
                           Point of Contact
                         </h4>
                         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
                           <div className="space-y-1">
-                            <label className="text-xs font-bold text-slate-500 uppercase">Contact Name</label>
+                            <label className="text-xs font-bold text-slate-500">Contact Name</label>
                             <input disabled={!canEdit} className="w-full px-3 py-2 border rounded-lg bg-white text-slate-900 focus:ring-2 focus:ring-blue-500 outline-none disabled:bg-slate-50 disabled:text-slate-500" value={suppForm.contactName} onChange={e => setSuppForm({ ...suppForm, contactName: e.target.value })} />
                           </div>
                           <div className="space-y-1">
-                            <label className="text-xs font-bold text-slate-500 uppercase">Contact Email</label>
+                            <label className="text-xs font-bold text-slate-500">Contact Email</label>
                             <input type="email" disabled={!canEdit} className="w-full px-3 py-2 border rounded-lg bg-white text-slate-900 focus:ring-2 focus:ring-blue-500 outline-none disabled:bg-slate-50 disabled:text-slate-500" value={suppForm.contactEmail} onChange={e => setSuppForm({ ...suppForm, contactEmail: e.target.value })} />
                           </div>
                           <div className="space-y-1">
-                            <label className="text-xs font-bold text-slate-500 uppercase">Contact Mobile</label>
+                            <label className="text-xs font-bold text-slate-500">Contact Mobile</label>
                             <input disabled={!canEdit} className="w-full px-3 py-2 border rounded-lg bg-white text-slate-900 focus:ring-2 focus:ring-blue-500 outline-none disabled:bg-slate-50 disabled:text-slate-500" value={suppForm.contactPhone} onChange={e => setSuppForm({ ...suppForm, contactPhone: e.target.value })} />
                           </div>
                           <div className="md:col-span-3 space-y-1">
-                            <label className="text-xs font-bold text-slate-500 uppercase">Personal Contact Address (If different)</label>
+                            <label className="text-xs font-bold text-slate-500">Personal Contact Address (If different)</label>
                             <input disabled={!canEdit} className="w-full px-3 py-2 border rounded-lg bg-white text-slate-900 focus:ring-2 focus:ring-blue-500 outline-none disabled:bg-slate-50 disabled:text-slate-500" value={suppForm.contactAddress} onChange={e => setSuppForm({ ...suppForm, contactAddress: e.target.value })} />
                           </div>
                         </div>
@@ -1088,11 +1069,11 @@ Sample rows: ${JSON.stringify(sampleRows)}
                 ) : activeTab === 'pricelist' ? (
                   <div className="p-8 space-y-8 animate-in fade-in duration-300">
                     <div className="flex justify-between items-center mb-4">
-                      <h4 className="text-[10px] font-black text-slate-400 uppercase tracking-[0.2em] flex items-center gap-2">
+                      <h4 className="text-[12px] font-bold text-slate-400 flex items-center gap-2">
                         <i className="fa-solid fa-list-ul"></i>
                         Supplier Price List
                       </h4>
-                      <div className="text-[9px] text-slate-400 uppercase font-bold">{editingSupplier?.priceList?.length || 0} items defined</div>
+                      <div className="text-[11px] text-slate-400 font-bold">{editingSupplier?.priceList?.length || 0} items defined</div>
                     </div>
 
                     {canEdit && (
@@ -1100,7 +1081,7 @@ Sample rows: ${JSON.stringify(sampleRows)}
                         <button
                           type="button"
                           onClick={downloadPriceListTemplate}
-                          className="px-4 py-2 bg-emerald-600 text-white text-xs font-black uppercase tracking-wider rounded-lg hover:bg-emerald-700 transition-colors flex items-center gap-2"
+                          className="px-4 py-2 bg-emerald-600 text-white text-xs font-bold rounded-lg hover:bg-emerald-700 transition-colors flex items-center gap-2"
                         >
                           <i className="fa-solid fa-file-excel"></i>
                           Download Template
@@ -1108,7 +1089,7 @@ Sample rows: ${JSON.stringify(sampleRows)}
                         <button
                           type="button"
                           onClick={() => priceListFileInputRef.current?.click()}
-                          className="px-4 py-2 bg-indigo-600 text-white text-xs font-black uppercase tracking-wider rounded-lg hover:bg-indigo-700 transition-colors flex items-center gap-2"
+                          className="px-4 py-2 bg-indigo-600 text-white text-xs font-bold rounded-lg hover:bg-indigo-700 transition-colors flex items-center gap-2"
                         >
                           <i className="fa-solid fa-upload"></i>
                           Bulk Upload
@@ -1124,7 +1105,7 @@ Sample rows: ${JSON.stringify(sampleRows)}
                     )}
 
                     {priceListUploadMessage && (
-                      <div className={`p-3 rounded-lg border text-xs font-bold uppercase tracking-wide ${priceListUploadMessage.type === 'success'
+                      <div className={`p-3 rounded-lg border text-xs font-bold ${priceListUploadMessage.type === 'success'
                         ? 'bg-emerald-50 border-emerald-100 text-emerald-700'
                         : priceListUploadMessage.type === 'info'
                           ? 'bg-blue-50 border-blue-100 text-blue-700'
@@ -1137,15 +1118,15 @@ Sample rows: ${JSON.stringify(sampleRows)}
                     {canEdit && (
                       <form onSubmit={handleAddPart} className="grid grid-cols-1 md:grid-cols-4 gap-4 p-6 bg-slate-50 rounded-xl border border-slate-200">
                         <div className="space-y-1">
-                          <label className="text-[9px] font-black text-slate-400 uppercase">Part Number</label>
+                          <label className="text-[11px] font-bold text-slate-400">Part Number</label>
                           <input required className="w-full px-3 py-2 border rounded-lg text-sm bg-white outline-none focus:ring-2 focus:ring-blue-500" placeholder="e.g. PN-1234" value={newPart.partNumber} onChange={e => setNewPart({ ...newPart, partNumber: e.target.value })} />
                         </div>
                         <div className="md:col-span-2 space-y-1">
-                          <label className="text-[9px] font-black text-slate-400 uppercase">Item Description</label>
+                          <label className="text-[11px] font-bold text-slate-400">Item Description</label>
                           <input required className="w-full px-3 py-2 border rounded-lg text-sm bg-white outline-none focus:ring-2 focus:ring-blue-500" placeholder="e.g. Industrial Valve M-series" value={newPart.description} onChange={e => setNewPart({ ...newPart, description: e.target.value })} />
                         </div>
                         <div className="space-y-1 flex flex-col justify-end">
-                          <label className="text-[9px] font-black text-slate-400 uppercase">Unit Price (L.E.)</label>
+                          <label className="text-[11px] font-bold text-slate-400">Unit Price (L.E.)</label>
                           <div className="flex gap-2">
                             <input type="number" step="any" required className="flex-1 px-3 py-2 border rounded-lg text-sm bg-white outline-none focus:ring-2 focus:ring-blue-500" placeholder="0.00" value={newPart.price} onChange={e => setNewPart({ ...newPart, price: parseFloat(e.target.value) })} />
                             <button type="submit" className="px-4 py-2 bg-blue-600 text-white font-bold rounded-lg hover:bg-blue-700 transition-colors shadow-sm">
@@ -1158,7 +1139,7 @@ Sample rows: ${JSON.stringify(sampleRows)}
 
                     <div className="overflow-hidden rounded-xl border border-slate-100 shadow-sm bg-white">
                       <table className="w-full text-left text-sm">
-                        <thead className="bg-slate-50 text-[10px] font-black uppercase text-slate-400 tracking-widest border-b border-slate-200">
+                        <thead className="bg-slate-50 text-[12px] font-bold text-slate-400 border-b border-slate-200">
                           <tr>
                             <th className="px-6 py-4">Part Number</th>
                             <th className="px-6 py-4">Description</th>
@@ -1293,11 +1274,11 @@ Sample rows: ${JSON.stringify(sampleRows)}
                 ) : (
                   <div className="p-8 animate-in fade-in slide-in-from-bottom-2 duration-300 min-h-[400px]">
                     <div className="flex justify-between items-center mb-6">
-                      <h4 className="text-xs font-black text-slate-400 uppercase tracking-widest flex items-center gap-2">
+                      <h4 className="text-xs font-bold text-slate-400 flex items-center gap-2">
                         <i className="fa-solid fa-list-check"></i>
                         Full Audit History for {editingSupplier?.name}
                       </h4>
-                      <div className="text-[10px] text-slate-400 font-medium italic">Chronological list of all system modifications</div>
+                      <div className="text-[12px] text-slate-400 font-medium italic">Chronological list of all system modifications</div>
                     </div>
                     {editingSupplier && <LogTimeline logs={editingSupplier.logs} />}
                   </div>
@@ -1316,9 +1297,9 @@ Sample rows: ${JSON.stringify(sampleRows)}
               <table className="w-full text-left">
                 <thead className="bg-slate-50 border-b border-slate-200">
                   <tr>
-                    <th className="px-6 py-4 text-[10px] font-black uppercase text-slate-400 tracking-widest">Supplier & Location</th>
-                    <th className="px-6 py-4 text-[10px] font-black uppercase text-slate-400 tracking-widest">Primary Contact</th>
-                    <th className="px-6 py-4 text-[10px] font-black uppercase text-slate-400 tracking-widest text-right">Actions</th>
+                    <th className="px-6 py-4 text-[12px] font-bold text-slate-400">Supplier & Location</th>
+                    <th className="px-6 py-4 text-[12px] font-bold text-slate-400">Primary Contact</th>
+                    <th className="px-6 py-4 text-[12px] font-bold text-slate-400 text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -1406,13 +1387,13 @@ Sample rows: ${JSON.stringify(sampleRows)}
                     <i className="fa-solid fa-clock-rotate-left"></i>
                   </div>
                   <div>
-                    <h3 className="text-xl font-black text-slate-800 uppercase tracking-tight">Part Order & Customer History</h3>
+                    <h3 className="text-xl font-bold text-slate-800">Part Order & Customer History</h3>
                     <div className="text-xs font-bold text-slate-500 mt-0.5">
                       <span className="font-mono text-blue-600 font-black">{partHistoryModal.partNumber || 'N/A'}</span> — {partHistoryModal.description}
                     </div>
                   </div>
                 </div>
-                <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mt-2">Found {partHistoryModal.items.length} historical customer order instances</p>
+                <p className="text-[12px] font-bold text-slate-400 mt-2">Found {partHistoryModal.items.length} historical customer order instances</p>
               </div>
               <button onClick={() => setPartHistoryModal(null)} className="w-10 h-10 rounded-full bg-slate-100 flex items-center justify-center text-slate-400 hover:bg-rose-50 hover:text-rose-500 transition-all">
                 <i className="fa-solid fa-xmark"></i>
@@ -1421,7 +1402,7 @@ Sample rows: ${JSON.stringify(sampleRows)}
 
             <div className="overflow-y-auto flex-1 border border-slate-100 rounded-3xl">
               <table className="w-full text-left text-xs">
-                <thead className="bg-slate-50 text-[10px] font-black uppercase text-slate-400 tracking-widest border-b border-slate-100 sticky top-0">
+                <thead className="bg-slate-50 text-[12px] font-bold text-slate-400 border-b border-slate-100 sticky top-0">
                   <tr>
                     <th className="px-6 py-4">Order / Customer</th>
                     <th className="px-6 py-4">Component Details</th>
@@ -1437,32 +1418,32 @@ Sample rows: ${JSON.stringify(sampleRows)}
                       <td className="px-6 py-4">
                         <div className="font-bold text-slate-800">{h.orderNumber || 'Historical Order'}</div>
                         <div className="text-[10px] text-slate-600 font-semibold">{h.customerName}</div>
-                        {h.customerPo && <div className="text-[9px] text-slate-400">PO: {h.customerPo}</div>}
-                        <div className="text-[9px] text-slate-400 mt-0.5">{new Date(h.date).toLocaleDateString()}</div>
+                        {h.customerPo && <div className="text-[11px] text-slate-400">PO: {h.customerPo}</div>}
+                        <div className="text-[11px] text-slate-400 mt-0.5">{new Date(h.date).toLocaleDateString()}</div>
                       </td>
                       <td className="px-6 py-4">
                         <div className="font-bold text-slate-800">{plainText(h.description)}</div>
                         {h.componentNumber && <div className="text-[10px] font-mono text-blue-600 font-bold">Code: {h.componentNumber}</div>}
-                        {h.productName && <div className="text-[9px] text-slate-400 italic">Item: {h.productName}</div>}
+                        {h.productName && <div className="text-[11px] text-slate-400 italic">Item: {h.productName}</div>}
                       </td>
                       <td className="px-6 py-4">
                         <div className="font-bold text-slate-700">{h.supplierName}</div>
-                        {h.poNumber && <div className="text-[9px] text-slate-400">PO: {h.poNumber}</div>}
+                        {h.poNumber && <div className="text-[11px] text-slate-400">PO: {h.poNumber}</div>}
                       </td>
-                      <td className="px-6 py-4 text-right font-bold text-slate-700">{h.quantity} <span className="text-[9px] text-slate-400 font-normal">{h.unit || ''}</span></td>
+                      <td className="px-6 py-4 text-right font-bold text-slate-700">{h.quantity} <span className="text-[11px] text-slate-400 font-normal">{h.unit || ''}</span></td>
                       <td className="px-6 py-4 text-right">
-                        <div className="font-black text-slate-900">{(h.price ?? h.unitCost ?? 0).toLocaleString()} <span className="text-[9px] text-slate-400 font-normal">L.E.</span></div>
+                        <div className="font-bold text-slate-900">{(h.price ?? h.unitCost ?? 0).toLocaleString()} <span className="text-[11px] text-slate-400 font-normal">L.E.</span></div>
                       </td>
                       <td className="px-6 py-4 text-center">
-                        <span className="px-2.5 py-1 rounded-full text-[8px] font-black uppercase bg-slate-100 text-slate-700 border border-slate-200">
-                          {h.status || 'LOGGED'}
+                        <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-slate-100 text-slate-700 border border-slate-200">
+                          {(() => { const t = String(h.status || 'logged').replace(/_/g, ' ').toLowerCase(); return t.charAt(0).toUpperCase() + t.slice(1); })()}
                         </span>
                       </td>
                     </tr>
                   ))}
                   {partHistoryModal.items.length === 0 && (
                     <tr>
-                      <td colSpan={6} className="px-6 py-12 text-center text-[10px] font-black uppercase text-slate-300 italic tracking-[0.2em]">
+                      <td colSpan={6} className="px-6 py-12 text-center text-[12px] font-bold text-slate-300 italic">
                         No historical customer orders found for this part
                       </td>
                     </tr>
@@ -1472,7 +1453,7 @@ Sample rows: ${JSON.stringify(sampleRows)}
             </div>
 
             <div className="mt-6 flex justify-end">
-              <button onClick={() => setPartHistoryModal(null)} className="px-8 py-3 bg-slate-900 text-white rounded-xl text-[10px] font-black uppercase shadow-lg shadow-slate-200 hover:bg-black transition-colors">Close History</button>
+              <button onClick={() => setPartHistoryModal(null)} className="px-8 py-3 bg-slate-900 text-white rounded-xl text-[12px] font-bold shadow-lg shadow-slate-200 hover:bg-black transition-colors">Close History</button>
             </div>
           </div>
         </div>
