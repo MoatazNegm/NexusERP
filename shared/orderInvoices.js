@@ -17,6 +17,9 @@ const isObj = (x) => x !== null && typeof x === 'object';
 const list = (x) => (Array.isArray(x) ? x : []).filter(isObj);
 const given = (x) => x !== undefined && x !== null && x !== '';
 const round2 = (x) => Math.round(x * 100) / 100 + 0; // + 0: never -0
+// t275: the L.E. value of a NEW invoice is rounded as Accounts Receivable rounds the order (0.05 USD at 47.30 is 2.37 on both).
+// Invoices that are issued already keep their stored figures; what round2 reads out of an old header stays as it was.
+const roundLE = (x) => Math.round((x + Number.EPSILON) * 100) / 100 + 0;
 const cents = (x) => Math.round(x * 100);
 const same = (a, b) => Math.abs(a - b) < 0.005;
 const num = (x) => {
@@ -336,7 +339,7 @@ const newNumber = (prefix, ctx, used) => {
 // the new invoice from a quote, next to `others`
 const makeInvoice = (order, others, q, number, dueDate, ctx, requestId) => {
     const rate = ctx.rate;
-    let netLE = round2(q.net * rate), grossLE = round2(q.amount * rate);
+    let netLE = roundLE(q.net * rate), grossLE = roundLE(q.amount * rate);
     const invoice = {
         id: `inv_${number}`, number, amount: q.amount, net: q.net, vat: q.vat, wht: q.wht, parts: copy(q.parts), rate,
         netLE, vatLE: 0, grossLE, issueDate: ctx.today, netDays: daysBetween(ctx.today, dueDate), dueDate,
@@ -348,8 +351,8 @@ const makeInvoice = (order, others, q, number, dueDate, ctx, requestId) => {
     if (allInvoiced(order, all) && same(sumOf(all, 'amount'), f.gross)
         && others.every(i => num(i.rate) === rate && Number.isFinite(num(i.netLE)) && Number.isFinite(num(i.grossLE)))) {
         // without tax the rest gross can be a piastre below the rest net: vatLE is then negative and the sums still add up
-        netLE = round2(round2(f.net * rate) - sumOf(others, 'netLE'));
-        grossLE = round2(round2(f.gross * rate) - sumOf(others, 'grossLE'));
+        netLE = round2(roundLE(f.net * rate) - sumOf(others, 'netLE'));
+        grossLE = round2(roundLE(f.gross * rate) - sumOf(others, 'grossLE'));
     }
     Object.assign(invoice, { netLE, grossLE, vatLE: round2(grossLE - netLE) });
     return invoice;

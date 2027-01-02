@@ -15,6 +15,7 @@ import { keptDeliveredPart } from './cancelKeep.js'; // t149
 import { shareById } from './shareById.js'; // t178
 import { poReleasedQty, isTakenFromStockEntry, ownRowAllocIndex, heldAwayQty, isOwnPoRowEntry, heldOnCancelIds, partStatusAP } from './allocHeld.js'; // v1.0001334 (ERP-MFG-RELEASE-PO-AP-DROP); v1.0001341: the PO quantity of a stock part (ERP-INTRANSIT-AP-DOUBLE, ERP-ALLOC-G1)
 import { isDeadLink } from './deadLink.js';
+import { rateRounding } from './contractClosing.js'; // t275
 
 const REJECTED = 'REJECTED';
 const r2w = x => Math.round((Number(x) + Number.EPSILON) * 100) / 100;
@@ -131,15 +132,21 @@ export const orderCommittedLE = (o) => o.blanketOrder ? contractClaimOf(o).amoun
 // what it owes; what it paid above that (an overpaid call-off) joins the money the contract kept, and that pool pays the call-offs that
 // still owe (same customer, in order). The contract row shows what is left of the pool (0 after a balanced close, never the negative
 // kept money of a close whose surplus came from an overpaid call-off). The adjustments add up to 0, so the rows add up to the total.
+// t275: a contract in foreign currency that is paid in full in its own currency is settled: the cents missing in L.E. only because every call-off and payment is
+// rounded by itself (shared/contractClosing.js) count as paid on the contract. rounding: Map rootId -> these L.E.
 // Returns { covered: Map callOffId -> L.E. (+ paid by the pool, - its own overpayment taken into the pool), applied: Map rootId -> L.E.
 // (the net the contract row hands to its call-offs) }.
 export const closedContractCoverage = (orders = []) => {
-    const covered = new Map(), applied = new Map();
+    const covered = new Map(), applied = new Map(), rounding = new Map();
     (orders || []).forEach(root => {
         if (!root || root.status === REJECTED || !isClosedBlanketRoot(root) || isInternalStockOrder(root)) return;
         const calls = callOffsOfBlanket(root, orders).filter(c => !isInternalStockOrder(c) && sameCustomerName(c.customerName, root.customerName));
         if (!calls.length) return;
-        let pool = r2w(orderPaidInLE(root));
+        const family = [root, ...calls], cents = family.every(o => orderFxAP(o) === 1) ? 0 : rateRounding({
+            owed: calls.map(c => ({ amount: r2w(orderCommitmentGrossAP(c) - (c.appliesWithholdingTax ? orderWhtAmountAP(c) : 0)), home: orderCommittedLE(c) })),
+            paid: family.map(o => ({ amount: orderPaidInAP(o), home: orderPaidInLE(o), figures: (o.payments || []).length + (Number(o.surplusMovedToWallet) ? 1 : 0) })) });
+        if (cents > 0) rounding.set(root.id, cents);
+        let pool = r2w(orderPaidInLE(root) + cents);
         const own = new Map();
         calls.forEach(c => {
             const committed = orderCommittedLE(c), paid = r2w(orderPaidInLE(c));
@@ -159,13 +166,13 @@ export const closedContractCoverage = (orders = []) => {
         if (Math.abs(net) > 0.004) applied.set(root.id, net);
         calls.forEach(c => { if (Math.abs(covered.get(c.id) || 0) <= 0.004) covered.delete(c.id); });
     });
-    return { covered, applied };
+    return { covered, applied, rounding };
 };
 // What an order still owes in L.E. after the closed-contract coverage (the byOrder receivable).
 export const orderReceivableLE = (order, orders = []) => {
     if (!order || order.status === REJECTED || isInternalStockOrder(order)) return 0;
-    const { covered, applied } = closedContractCoverage(orders);
-    return r2w(Math.max(0, orderCommittedLE(order) - (orderPaidInLE(order) + (covered.get(order.id) || 0) - (applied.get(order.id) || 0))));
+    const { covered, applied, rounding } = closedContractCoverage(orders);
+    return r2w(Math.max(0, orderCommittedLE(order) - (orderPaidInLE(order) + (covered.get(order.id) || 0) - (applied.get(order.id) || 0) + (rounding.get(order.id) || 0))));
 };
 
 export const computeReceivables = (orders = [], ledger = null, customers = null) => {
@@ -182,15 +189,16 @@ export const computeReceivables = (orders = [], ledger = null, customers = null)
         // The 1% withholding the customer keeps (base NET) is cleared in the Tax tab: it is not a receivable (ruling 2026-10-21 22:08).
         const fx = orderFxAP(o);
         const committedOC = o.blanketOrder ? contractClaimOf(o).amount : r2w(orderCommitmentGrossAP(o) - (o.appliesWithholdingTax ? orderWhtAmountAP(o) : 0));
-        const covLE = cov.covered.get(o.id) || 0, appLE = cov.applied.get(o.id) || 0; // R34 round 12: closed-contract coverage
-        const paidOC = r2w(orderPaidInAP(o) + (covLE - appLE) / fx);
-        const committed = r2w(committedOC * fx), paid = r2w(orderPaidInLE(o) + covLE - appLE);
+        const covLE = cov.covered.get(o.id) || 0, appLE = cov.applied.get(o.id) || 0, rndLE = cov.rounding.get(o.id) || 0; // R34 round 12: closed-contract coverage
+        const paidOC = r2w(orderPaidInAP(o) + (covLE - appLE + rndLE) / fx);
+        const committed = r2w(committedOC * fx), paid = r2w(orderPaidInLE(o) + covLE - appLE + rndLE);
         const row = { orderId: o.id, internalOrderNumber: o.internalOrderNumber, customerName: o.customerName, projectName: orderProjectNameAP(o, orders) || '(No Project)', status: o.status, blanketOrder: Boolean(o.blanketOrder), committed, paid, receivable: r2w(Math.max(0, committed - paid)), overpaid: r2w(Math.max(0, paid - committed)) };
         if (covLE > 0.004) row.coveredByContract = r2w(covLE);
         if (appLE > 0.004) row.appliedToCallOffs = r2w(appLE);
         // R34 round 13 (defect 3): an overpayment of a call-off that the close already moved (with the contract) to the general wallet
         if (covLE < -0.004) row.overpaymentSettledByClose = r2w(-covLE);
         if (appLE < -0.004) row.callOffOverpaymentsSettled = r2w(-appLE);
+        if (rndLE > 0) row.rateRounding = rndLE; // t275
         if (fx !== 1) Object.assign(row, { currency: o.currency, conversionRate: fx, committedOrderCurrency: committedOC, paidOrderCurrency: paidOC, receivableOrderCurrency: r2w(Math.max(0, committedOC - paidOC)) });
         rows.push(row);
     });

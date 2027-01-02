@@ -1,0 +1,28 @@
+// FB14980 (t275): made-up customers, orders and contracts in USD and L.E., and the server they run on. Used by live.mjs; before.json is this data after `live.mjs <released tree> <port> old before.json` on v1.0001376.
+import { spawn } from 'node:child_process'; import crypto from 'node:crypto'; import fs from 'node:fs'; import path from 'node:path';
+const J = JSON.stringify; export const PASS = 'FB14600made', day = d => new Date(Date.now() - d * 864e5).toISOString();
+const user = (n, roles) => ({ id: 'u_' + n, username: n, name: n, email: n + '@example.invalid', roles, groupIds: [], liveAccess: true, sandboxAccess: true, password: crypto.createHash('sha256').update(PASS).digest('hex') });
+const item = (k, j, [q, p, t]) => ({ id: `i_${k}_${j}`, orderNumber: `N-${k}-${j}`, description: 'widget', quantity: q, unit: 'pcs', pricePerUnit: p, taxPercent: t, productionType: 'TRADING', isAccepted: true, components: [], logs: [] });
+const ord = (k, c, fx, lines, m = {}) => ({ id: 'o_' + k, internalOrderNumber: 'N-' + k, customerName: 'Customer ' + c, customerReferenceNumber: 'REF-' + k, status: 'DELIVERED', orderDate: day(90).slice(0, 10), dataEntryTimestamp: day(90), currency: fx === 1 ? 'L.E.' : 'USD', conversionRate: fx, paymentSlaDays: 30, projectName: 'P1', appliesWithholdingTax: false, logs: [{ timestamp: day(80), message: 's', status: 'DELIVERED', user: 'u' }], payments: [], items: lines.map((l, j) => item(k, j, l)), ...m });
+const frame = (k, c, fx) => ord(k, c, fx, [[1000, 100, 14]], { blanketOrder: true }), call = (k, root, c, fx, lines) => ord(k, c, fx, lines, { blanketContractId: 'o_' + root });
+export const names = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L'];
+const orders = () => [
+  ord('O1', 'A', 47.3, [[1, 100, 0]]), ord('O5', 'A', 47.3, [[1, 100, 0]]), ord('O2', 'B', 47.3, [[1, 4.3, 5]]), ord('O3', 'G', 47.3, [[1, 100, 0]]), ord('O4', 'I', 1, [[1, 4.3, 5]]),
+  frame('K1', 'C', 47.3), call('K1a', 'K1', 'C', 47.3, [[12, 341.69, 14], [3, 139.27, 14]]), call('K1b', 'K1', 'C', 47.3, [[6, 280.71, 14], [2, 86.95, 10]]),
+  frame('K2', 'D', 47.3), call('K2a', 'K2', 'D', 47.3, [[12, 213.71, 5]]), frame('K3', 'E', 47.3), call('K3a', 'K3', 'E', 47.3, [[5, 71.95, 0]]),
+  frame('K4', 'F', 50.25), call('K4a', 'K4', 'F', 50.25, [[1, 33.33, 0]]), call('K4b', 'K4', 'F', 50.25, [[1, 44.45, 0]]), call('K4c', 'K4', 'F', 50.25, [[1, 21.31, 0]]),
+  frame('K5', 'H', 47.3), call('K5a', 'K5', 'H', 47.3, [[1, 100.01, 0]]), call('K5b', 'K5', 'H', 47.3, [[1, 50.03, 0]]),
+  frame('K6', 'K', 47.3), call('K6a', 'K6', 'K', 47.3, [[1, 45.11, 0]]), call('K6b', 'K6', 'K', 47.3, [[1, 198.78, 0]]),
+  ord('L1', 'L', 47.3, [[3, 0.015, 0]], { status: 'IN_PRODUCT_HUB', items: [{ ...item('L1', 0, [3, 0.015, 0]), manufacturedQty: 3, hubReceivedQty: 3 }] }),
+  ...[1, 2, 3, 4].map(n => ord('P' + n, 'J', 47.3, [[1, 100, 0]]))]; // the last payment of these is made on the screen (ui.mjs)
+export const makeDb = (version) => ({ settings: [{ id: 'system_settings', dbSchemaVersion: version, minimumMarginPct: 1, defaultPaymentSlaDays: 30, enableNewOrderAlerts: false, enableDeliveryAlerts: false, storageBackend: 'local', useTurso: false, companyName: 'Made-up' }],
+  modules: [{ id: 'system_modules', orderManagement: true, procurement: true, crm: true, inventory: true, technicalReview: true, suppliers: true, shipping: true, reception: true, finance: true, factory: true, govEInvoice: true }], userGroups: [], notifications: [], contracts: [], apiKeys: [], ledger: [], inventory: [], procurement: [], supplierPayments: [], supplierInvoices: [],
+  moneyAccounts: [{ id: 'ma_cash', name: 'Main Cash', kind: 'cash', active: true }], suppliers: [], users: [user('fin', ['finance']), user('adm', ['admin'])], orders: orders(),
+  customers: names.map((c, i) => ({ id: 'k' + i, name: 'Customer ' + c, logs: [], walletBalances: c === 'G' ? { '(General Advance / Future Orders)': 1000 } : {}, walletBalance: c === 'G' ? 1000 : 0 })) });
+export const schema = (app) => Number(/CURRENT_SCHEMA_VERSION = (\d+)/.exec(fs.readFileSync(path.join(app, 'server.js'), 'utf8'))[1]);
+export const start = async (app, port, dir, db) => { fs.mkdirSync(dir, { recursive: true }); const file = path.join(dir, 'db.json'); fs.writeFileSync(file, J(db)); let log = '';
+  const p = spawn(process.execPath, ['server.js'], { cwd: app, env: { PATH: process.env.PATH, HOME: dir, TMPDIR: dir, PORT: String(port), DB_PATH: file, UPLOADS_PATH: path.join(dir, 'up'), TURSO_ENABLED: '0', STRICT_REMOTE: '0', TZ: 'UTC', QRP_SECRET: 'made-up-sandbox-secret' } }); for (const s of [p.stdout, p.stderr]) s.on('data', d => { log = (log + d).slice(-6000); }); process.on('exit', () => p.kill());
+  for (let i = 0; ; i++) { try { if ((await fetch(`http://127.0.0.1:${port}/api/health`)).ok) break; } catch { /* not up yet */ } if (i > 300 || p.exitCode !== null) throw new Error('no start ' + log); await new Promise(r => setTimeout(r, 200)); }
+  let cookie; const ask = async (m, url, body) => { const r = await fetch(`http://127.0.0.1:${port}/api/v1${url}`, { method: m, headers: { 'content-type': 'application/json', ...(cookie ? { cookie } : {}) }, body: body && J(body) }), text = await r.text(); let b; try { b = JSON.parse(text); } catch { b = text; } return { code: r.status, body: b, text, set: r.headers.getSetCookie() }; };
+  const l = await ask('POST', '/login', { username: 'fin', password: PASS, environment: 'live' }); if (l.code !== 200) throw new Error('login ' + l.text); cookie = l.set.map(c => c.split(';')[0]).join('; ');
+  return { ask, db: () => JSON.parse(fs.readFileSync(file, 'utf8')), stop: () => new Promise(r => { p.once('exit', r); p.kill(); }) }; };
