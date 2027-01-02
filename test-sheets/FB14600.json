@@ -142,7 +142,7 @@
  {
   "step_number": "21",
   "description": "[FB14620 the menu] Sign in as finance, admin, management, sales, inventory. Made-up data on one private server, never the live database. Runner: scripts/fb14600/ui.sh.",
-  "success_symptom": "Finance and admin have the entry Finance Dashboard, the others not. A finance user still starts on Finance Operations.",
+  "success_symptom": "Finance and admin have the entry Finance Dashboard, the others not. A finance user starts on the Finance Dashboard, nobody else (since t271).",
   "points": "1",
   "record": "status"
  },
