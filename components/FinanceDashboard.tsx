@@ -83,6 +83,10 @@ const PieCard: React.FC<PieCardProps> = ({ slices, chartLabel, currency, isAr, c
   );
 };
 
+// an answer without the figures is an error to show, not a page to draw (t271)
+const NO_FIGURES = { message: 'The answer holds no figures. They are asked for again with the next refresh.', errorAr: 'الرد لا يحتوي على الأرقام. سيُعاد طلبها مع التحديث التالي.' };
+const hasFigures = (d: any) => [[d?.slices, SLICES], [d?.supplierSlices, SUPPLIER_SLICES]].every(([s, keys]) => keys.every(({ key }: { key: string }) => key === 'credit' || Number.isFinite(s?.[key]?.amount)));
+
 interface Props { refreshKey?: number; onSliceClick: (f: FinanceDashboardFilter) => void }
 
 const FinanceDashboardInner: React.FC<Props> = ({ refreshKey, onSliceClick }) => {
@@ -96,7 +100,7 @@ const FinanceDashboardInner: React.FC<Props> = ({ refreshKey, onSliceClick }) =>
   useEffect(() => {
     if (asking.current) return;
     asking.current = true;
-    dataService.getFinanceDashboard().then(d => { setData(d); setError(null); }).catch((e: any) => setError({ en: e.message || String(e), ar: e.errorAr })).finally(() => { asking.current = false; });
+    dataService.getFinanceDashboard().then(d => { if (!hasFigures(d)) throw NO_FIGURES; setData(d); setError(null); }).catch((e: any) => setError({ en: e.message || String(e), ar: e.errorAr })).finally(() => { asking.current = false; });
   }, [refreshKey]);
 
   const label = (k: FinanceSliceKey) => t(`financeDashboard.slices.${k}`);
