@@ -177,7 +177,7 @@ import { settingsSecretsWrapJson, prepareSettingsSave } from './shared/settingsS
 import { UNASSIGNED_MONEY_ACCOUNT, UNASSIGNED_LABEL, moneyAccountsOf, findMoneyAccount, isMoneyAccountLabel, moneyAccountMovements, computeTreasuryReport, lowestBalanceFrom } from './shared/moneyAccounts.js'; // R36 B3
 import { countsAsReportCost, isUnboughtComponent } from './shared/reportCost.js';
 import { orderCustomerKey, orderRefKey, duplicateOrderOf, whitespaceDuplicateOrderOf, duplicateOrderRefusal, CUSTOMER_REQUIRED, CUSTOMER_REQUIRED_AR, orderCustomerMissing } from './shared/orderInput.js'; // R38 B9
-import { computeReceivables, computePayables, orderPaidInLE, orderReceivableLE, orderCommittedLE, closedContractCoverage, orderCommitmentGrossAP, orderWhtAmountAP, orderFxAP, figAP, compTaxPctAP, taxPctOrDefault, isSupplierPoPartAP, isOwnSupplierPoRowAP, apPoQtyAP, apOwnRowIndexAP, supplierAllocViewAP, viewAllocationsOfAP, supplierPoRowsAP } from './shared/arap.js'; // v1.0001341: own PO rows + PO quantity once
+import { computeReceivables, computePayables, orderPaidInLE, orderReceivedLE, orderReceivableLE, orderCommittedLE, closedContractCoverage, orderCommitmentGrossAP, orderWhtAmountAP, orderFxAP, figAP, compTaxPctAP, taxPctOrDefault, isSupplierPoPartAP, isOwnSupplierPoRowAP, apPoQtyAP, apOwnRowIndexAP, supplierAllocViewAP, viewAllocationsOfAP, supplierPoRowsAP } from './shared/arap.js'; // v1.0001341: own PO rows + PO quantity once
 import { releaseShares } from './shared/releaseShares.js'; // t181: parts that share an id
 import { noNumberAmendRefusal } from './shared/noNumberAmendKeep.js';
 import { amendFacts } from './shared/noNumberAmendBase.js';
@@ -1259,11 +1259,7 @@ const mhKeepOldStatus = (db, order, notOwingBefore) => {
     });
 };
 
-const orderWhtAmount = (order) => {
-    let net = 0;
-    (order.items || []).forEach(it => { net += Math.round(((getItemEffectiveQty(it) || 0) * (it.pricePerUnit || 0) + Number.EPSILON) * 100) / 100; });
-    return Math.round(net) / 100;
-};
+const orderWhtAmount = (order) => orderWhtAmountAP(order); // t271: one calculation, shared/arap.js
 
 const isOrderFullyPaid = (order) => {
     if (!order.payments) return false;
@@ -14505,7 +14501,9 @@ const computeStatement = (db, kind, id, from, to, tzMin) => {
                 });
                 if (Math.abs(committed - prevVal) > 0.004) add(rh[rh.length - 1].reopenedAt || curStart, r2w(committed - prevVal), `${label}: order value changed after the rollback`, o.id, { kind: 'ORDER' });
             } else add(curStart, committed, `${label}: ${valueText}`, o.id, { kind: 'ORDER' });
-            (o.payments || []).forEach(p => { if (p) add(p.date || o.orderDate || '', -paymentLE(p, fx), `${label}: ${p.transfer ? (Number(p.amount) < 0 ? 'wallet transfer out of the PO' : 'wallet transfer into the PO') : 'payment'}${p.receiptNumber ? ' ' + p.receiptNumber : ''}${p.memo ? ' - ' + p.memo : ''}`, p.receiptNumber || o.id, { kind: p.transfer ? 'WALLET' : 'PAYMENT' }); });
+            // t271: the payments add up to the money of the receivable: the part of a cent a rate leaves goes to the last one
+            const payRows = (o.payments || []).filter(Boolean), lastPay = payRows[payRows.length - 1], payLE = (p) => r2w(paymentLE(p, fx)), payRest = orderReceivedLE(o) - payRows.reduce((t, p) => t + payLE(p), 0);
+            payRows.forEach(p => { add(p.date || o.orderDate || '', -(payLE(p) + (p === lastPay ? payRest : 0)), `${label}: ${p.transfer ? (Number(p.amount) < 0 ? 'wallet transfer out of the PO' : 'wallet transfer into the PO') : 'payment'}${p.receiptNumber ? ' ' + p.receiptNumber : ''}${p.memo ? ' - ' + p.memo : ''}`, p.receiptNumber || o.id, { kind: p.transfer ? 'WALLET' : 'PAYMENT' }); });
             voidsO.forEach(v => { // CALC6-G3: newer void records and the rebuilt older ones
                 if (!v) return;
                 add(v.date || o.orderDate || '', -(Number(v.amountLE) || 0), `${label}: payment ${v.receiptNumber || ''} (voided later)`, v.receiptNumber || o.id, { kind: 'PAYMENT' });
