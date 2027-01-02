@@ -177,7 +177,7 @@ import { settingsSecretsWrapJson, prepareSettingsSave } from './shared/settingsS
 import { UNASSIGNED_MONEY_ACCOUNT, UNASSIGNED_LABEL, moneyAccountsOf, findMoneyAccount, isMoneyAccountLabel, moneyAccountMovements, computeTreasuryReport, lowestBalanceFrom } from './shared/moneyAccounts.js'; // R36 B3
 import { countsAsReportCost, isUnboughtComponent } from './shared/reportCost.js';
 import { orderCustomerKey, orderRefKey, duplicateOrderOf, whitespaceDuplicateOrderOf, duplicateOrderRefusal, CUSTOMER_REQUIRED, CUSTOMER_REQUIRED_AR, orderCustomerMissing } from './shared/orderInput.js'; // R38 B9
-import { computeReceivables, computePayables, orderPaidInLE, receivedRowsLE, orderReceivableLE, orderCommittedLE, closedContractCoverage, orderCommitmentGrossAP, orderWhtAmountAP, orderFxAP, figAP, compTaxPctAP, taxPctOrDefault, isSupplierPoPartAP, isOwnSupplierPoRowAP, apPoQtyAP, apOwnRowIndexAP, supplierAllocViewAP, viewAllocationsOfAP, supplierPoRowsAP } from './shared/arap.js'; // v1.0001341: own PO rows + PO quantity once
+import { computeReceivables, computePayables, orderPaidInLE, receivedRowsLE, orderReceivableLE, orderCommittedLE, orderKeepsAP, orderKeepsGrossAP, orderKeepsGrossLE, closedContractCoverage, orderCommitmentGrossAP, orderWhtAmountAP, orderFxAP, figAP, compTaxPctAP, taxPctOrDefault, isSupplierPoPartAP, isOwnSupplierPoRowAP, apPoQtyAP, apOwnRowIndexAP, supplierAllocViewAP, viewAllocationsOfAP, supplierPoRowsAP } from './shared/arap.js'; // v1.0001341: own PO rows + PO quantity once
 import { releaseShares } from './shared/releaseShares.js'; // t181: parts that share an id
 import { noNumberAmendRefusal } from './shared/noNumberAmendKeep.js';
 import { amendFacts } from './shared/noNumberAmendBase.js';
@@ -8009,16 +8009,14 @@ const orderPaidOut = (order, supplierPayments = []) => {
     return r2w(y);
 };
 // One calculation for the server and the screens, shared/arap.js (t271). User ruling 2026-10-21 (22:08): the 1% withholding is not part of revenue, AR or AP; it is a separate Tax-tab line (base = NET).
-const orderCommitmentGross = (order) => orderCommitmentGrossAP(order);
 // R36 batch B2 (ERP-R36-WHTSURPLUS, decision 3.5 of QUEUE-PLAN-R38, accepted 2026-11-29; R30: withholding lowers the amount owed
 // at once): the money a PO keeps is the amount DUE = commitment gross minus the 1% withholding the customer keeps (the same
 // commitment AR uses). A payment above that amount due moves to the customer general wallet (1,000 net + 14% VAT, 1% withholding:
 // due 1,130; a payment of 1,200 moves 70, before 60). Every surplus step (record-payment, a ledger payment or wallet transfer into
 // the PO, the take-back of a void) uses this one base. Orders without withholding: unchanged (base = gross).
 const orderSurplusBase = (order) => {
-    const g = orderCommitmentGross(order);
-    if (!order || !order.appliesWithholdingTax || order.blanketOrder || order.blanketContractId) return g;
-    return r2w(g - (Number(orderWhtAmount(order)) || 0));
+    // t271: an order that was settled or invoiced when half a cent was rounded down keeps that figure, as in the receivables (orderKeepsAP)
+    return order && order.appliesWithholdingTax && (order.blanketOrder || order.blanketContractId) ? orderKeepsGrossAP(order) : orderKeepsAP(order);
 };
 
 // --- CUSTOMER WALLET HELPER ---
@@ -10913,7 +10911,7 @@ app.get('/api/v1/orders/:id/invoices', (req, res) => {
         lines: s.lines.map(l => ({ lineId: l.lineId, name: named(l).name, unit: l.unit, ordered: l.qty, invoiced: l.invoiced, open: l.open })),
         invoices: s.invoices.map(i => ({ ...i, wht: dueOf(o, i).wht, parts: (i.parts || []).map(named) })),
         // what the screen needs to show the figures of an invoice while the user types (shared/invoiceParts.js, the same rule as here)
-        basis: { currency: s.value.currency, items: (o.items || []).map(l => l && ({ id: l.id, description: l.description, unit: l.unit, quantity: l.quantity, alteredQty: l.alteredQty, pricePerUnit: l.pricePerUnit, taxPercent: l.taxPercent })) },
+        basis: { currency: s.value.currency, ...(s.olderCents ? { olderCents: true } : {}), items: (o.items || []).map(l => l && ({ id: l.id, description: l.description, unit: l.unit, quantity: l.quantity, alteredQty: l.alteredQty, pricePerUnit: l.pricePerUnit, taxPercent: l.taxPercent })) },
         canIssue: st !== OrderStatus.REJECTED && !(single && early), canVoid: !late && !locked, canCorrect: late && !locked });
 });
 app.get('/api/v1/orders/:id/payment-schedule', (req, res) => {
@@ -15665,8 +15663,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 {
                     const wasRejected = rollbackOld.status === OrderStatus.REJECTED;
                     const rejLog = wasRejected ? (rollbackOld.logs || []).filter(l => l && String(l.message || '').startsWith('ORDER REJECTED')).slice(-1)[0] : null;
-                    const fxR = orderFxAP(rollbackOld);
-                    const comR = rollbackOld.blanketOrder ? 0 : r2w(r2w(orderCommitmentGrossAP(rollbackOld) - (rollbackOld.appliesWithholdingTax ? orderWhtAmountAP(rollbackOld) : 0)) * fxR);
+                    const comR = rollbackOld.blanketOrder ? 0 : orderCommittedLE(rollbackOld, orderPaidInLE({ ...rollbackOld, status: '', paymentMovedToWallet: 0, paymentMovedToWalletLE: 0 })); // t271: the figure the receivable had
                     order.reopenHistory = Array.isArray(order.reopenHistory) ? order.reopenHistory : [];
                     order.reopenHistory.push({ previousOrderDate: rollbackOld.orderDate || rollbackOld.dataEntryTimestamp || null, previousCommittedLE: comR, wasCancelled: wasRejected,
                         cancelledAt: wasRejected ? ((rejLog && rejLog.timestamp) || rollbackOld.rejectedAt || null) : null, reopenedAt: nowIso, user,
@@ -18497,10 +18494,10 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
 
                 // User ruling 2026-10-21 (22:52): the project wallet first shows the FULL payment incl. the 1% withholding, then the 1% goes to the tax-authority account (display lines only; wallet totals unchanged).
                 if (order.appliesWithholdingTax && !order.whtLedgerBooked && isOrderFullyPaid(order)) {
-                    const whtA = orderWhtAmount(order);
+                    const fullA = orderKeepsGrossAP(order), whtA = order.blanketOrder || order.blanketContractId ? orderWhtAmount(order) : r2w(fullA - orderKeepsAP(order));
                     if (whtA > 0) {
                         const poAcctW = acctLabel(order.customerName, 'ORDER', order.internalOrderNumber);
-                        ledgerPush(db, { type: 'TRANSFER', amount: Math.round(orderCommitmentGross(order) * orderFx(order) * 100) / 100, description: `PO ${order.internalOrderNumber}: full payment shown in the PO account incl. the 1% withholding (withholding ${whtA.toFixed(2)}; full payment shown ${(orderCommitmentGross(order)).toFixed(2)})`, category: 'Withholding Tax', fromAccount: `Customer ${order.customerName} / Withholding held by customer`, toAccount: poAcctW, orderId: order.id }, user);
+                        ledgerPush(db, { type: 'TRANSFER', amount: Math.round(fullA * orderFx(order) * 100) / 100, description: `PO ${order.internalOrderNumber}: full payment shown in the PO account incl. the 1% withholding (withholding ${whtA.toFixed(2)}; full payment shown ${fullA.toFixed(2)})`, category: 'Withholding Tax', fromAccount: `Customer ${order.customerName} / Withholding held by customer`, toAccount: poAcctW, orderId: order.id }, user);
                         ledgerPush(db, { type: 'TRANSFER', amount: Math.round(whtA * orderFx(order) * 100) / 100, description: `PO ${order.internalOrderNumber}: 1% withholding to the tax-authority account (waiting for the certificate)`, category: 'Withholding Tax', fromAccount: poAcctW, toAccount: 'Tax Authority / Withholding', orderId: order.id }, user);
                         order.whtLedgerBooked = true;
                     }
@@ -19039,7 +19036,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 // first (5 x 2.449 at 14%: 13.97 against AR 13.96; two lines 1 x 1.004: 2.28 against AR 2.29), so a call-off paid in full
                 // was closed with a phantom 0.01 under- or overpayment (the overpayment went to the customer general wallet and the ledger).
                 let deliveredGross = 0;
-                calls.forEach(o => { deliveredGross += orderCommitmentGross(o); });
+                calls.forEach(o => { deliveredGross += orderKeepsGrossAP(o); }); // t271: a call-off paid at the older figure is closed at it
                 deliveredGross = r2w(deliveredGross);
                 const paidAll = [order, ...calls].reduce((t, o) => t + (o.payments || []).reduce((s, p) => s + (Number(p.amount) || 0), 0), 0);
                 const roundedPaid = Math.round(paidAll * 100) / 100;
@@ -19051,7 +19048,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 // rate: 200 USD paid, 114 USD called off at rate 50 -> 86 USD = 4,300.00 L.E. (not 86 L.E.).
                 const paidAllLE = r2w([order, ...calls].reduce((t, o) => t + orderPaymentsLE(o), 0));
                 let deliveredGrossLE = 0;
-                calls.forEach(o => { deliveredGrossLE += orderCommitmentGross(o) * orderFx(o); }); // ERP-T73-ROUNDING: same figure x its rate
+                calls.forEach(o => { deliveredGrossLE += orderKeepsGrossLE(o); }); // ERP-T73-ROUNDING: same figure x its rate; t271: rounded per call-off, as its receivable
                 deliveredGrossLE = r2w(deliveredGrossLE);
                 const diffLE = r2w(paidAllLE - deliveredGrossLE);
                 const fxClose = orderFx(order);

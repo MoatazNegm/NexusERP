@@ -13,6 +13,7 @@ const txt = (s) => String(s === undefined || s === null ? '' : s).trim();
 const r2 = (x) => Math.round((Number(x) + Number.EPSILON) * 100) / 100;
 const REJECTED = 'REJECTED';
 import { orderRateProblem } from './walletView.js';
+import { contractValueLE } from './arap.js';
 import { blanketRootOf, callOffsOfBlanket, isBlanketRootOrder, isRejectedStatus } from './orderMoney.js';
 
 // R46 fix round (validator G2, supervisor decision 2026-12-05): ONE customer match for the money movement list AND the server.
@@ -46,7 +47,7 @@ export const poRateProblem = (order) => {
     `مرفوض: أمر الشراء ${po} بعملة ${cur} وليس له سعر تحويل صالح (${p === 'missing' ? 'لا يوجد سعر مسجل' : 'السعر المسجل 1 يعني "لم يُحدد بعد"'})، فلا يمكن وضع مبلغ بالجنيه عليه أو أخذه منه. أدخل سعر تحويل الأمر أولاً. لم يُنقل شيء.`);
 };
 // G3 (ruling R27): a blanket contract and its call-offs are ONE account until finance settles (closes) the contract. Value = the
-// contract's gross in L.E. (closed: the called-off gross, arap.orderCommitmentGrossAP); paid = money on the contract plus money on
+// contract's gross in L.E. (closed: the called-off gross, shared/arap.js contractValueLE); paid = money on the contract plus money on
 // its live call-offs (arap.orderPaidInLE, surplus / cancel moves taken off). Room = value - paid: nothing may be paid above it.
 export const contractRootOf = (order, orders = []) => {
   if (!order) return null;
@@ -56,9 +57,9 @@ export const contractRootOf = (order, orders = []) => {
 export const contractRoomLE = (root, orders, arap) => {
   if (!root) return null;
   const fx = Number(root.conversionRate) > 0 && (root.currency || 'L.E.') !== 'L.E.' ? Number(root.conversionRate) : 1;
-  const value = r2(arap.orderCommitmentGrossAP(root) * fx);
   const calls = callOffsOfBlanket(root, orders || []);
   const paid = r2(arap.orderPaidInLE(root) + calls.reduce((s, c) => s + arap.orderPaidInLE(c), 0));
+  const value = contractValueLE(root, fx, paid); // t271: full at the older figure stays full
   return { value, paid, room: r2(Math.max(0, value - paid)), calls };
 };
 export const contractOverRefusal = (root, room, amountLE) => {
@@ -220,7 +221,8 @@ export const poDueLE = (order, orders, arap) => {
   }
   if (order.blanketOrder) {
     const fx = Number(order.conversionRate) > 0 && (order.currency || 'L.E.') !== 'L.E.' ? Number(order.conversionRate) : 1;
-    return Math.max(0, r2(arap.orderCommitmentGrossAP(order) * fx - arap.orderPaidInLE(order)));
+    const paid = arap.orderPaidInLE(order);
+    return Math.max(0, r2(contractValueLE(order, fx, paid) - paid));
   }
   return Math.max(0, r2(arap.orderReceivableLE(order, orders)));
 };

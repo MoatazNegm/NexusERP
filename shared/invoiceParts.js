@@ -3,7 +3,8 @@
 import { roundCents } from './halfCent.js';
 const cents = (n) => Math.max(0, Math.round(roundCents(Number.isFinite(n) ? n : 0) * 100)); // the rounding of the order value in the receivables
 const centsAsPayables = (n) => Math.max(0, Math.round(((Number.isFinite(n) ? n : 0) + Number.EPSILON) * 100));
-const centsFor = (order) => (order?.supplierPo === true ? centsAsPayables : cents); // a supplier PO (shared/supplierInvoices.js) is rounded as in the payables
+// a supplier PO (shared/supplierInvoices.js) is rounded as in the payables; `olderCents`: an order settled when half a cent was rounded that way too (orderInvoices.js asSettled)
+const centsFor = (order) => (order?.supplierPo === true || order?.olderCents === true ? centsAsPayables : cents);
 const money = (c) => Math.max(0, c) / 100;
 const num = (v) => { const n = typeof v === 'string' && v.trim() ? Number(v) : v; return typeof n === 'number' && Number.isFinite(n) ? Math.max(0, n) : 0; }; // figures stored as text still count
 const idText = (v) => v == null || typeof v === 'object' ? '' : String(v);
@@ -49,7 +50,7 @@ function figures(order) {
     const net = cents(rawNet.reduce((a, b) => a + b, 0));
     const gross = cents(lines.reduce((a, l) => a + l.qty * l.pricePerUnit * (1 + l.taxPercent / 100), 0));
     const vat = Math.max(0, gross - net);
-    const wht = cents(rawNet.reduce((a, v) => a + cents(v), 0) / 10000); // 1% of the net, in cents
+    const net1 = rawNet.reduce((a, v) => a + cents(v), 0) / 100, wht = order?.olderCents === true ? Math.round(net1) : cents(net1 / 100); // 1% of the net, in cents
     const nets = shareOut(net, rawNet), vats = shareOut(vat, rawVat), whts = shareOut(wht, rawNet);
     const full = lines.map((l, i) => ({ ...l, net: money(nets[i]), vat: money(vats[i]), wht: money(whts[i]) }));
     return { currency: text(order?.currency) || 'L.E.', net, vat, gross, wht, lines: full };

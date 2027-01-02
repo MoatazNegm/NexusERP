@@ -1,7 +1,6 @@
 import { orderFigures, allInvoiced } from './invoiceParts.js';
 import { vatOwed } from './invoiceMoney.js';
-import { withOldLineTax } from './oldLineTax.js';
-import { isServiceOnly } from './orderInvoices.js';
+import { isServiceOnly, asSettled } from './orderInvoices.js';
 import { soldPart, bookedFigures } from './realizedSale.js';
 import { statusForChecks } from './orderHoldRules.js';
 // Shared order money helpers (R34 round 5, validator 4 items 4, 6, 7). ONE implementation for the server (server.js), Cash / Bank
@@ -157,7 +156,7 @@ export const soldOf = (o, orders = []) => {
 // order as its lines say it, for an order from before (no invoice list).
 export const orderVatOwedLE = (o, sold, wholeLE) => {
     const invoices = isClosedBlanketRoot(o) || !Array.isArray(o.invoices) ? [] : o.invoices.filter(Boolean);
-    return vatOwed({ state: sold.state, invoices, full: invoices.length > 0 && allInvoiced(o, invoices), vat: orderFigures(withOldLineTax(o, invoices)).vat, rate: orderFxRate(o), whole: wholeLE });
+    return vatOwed({ state: sold.state, invoices, full: invoices.length > 0 && allInvoiced(o, invoices), vat: orderFigures(asSettled(o, invoices)).vat, rate: orderFxRate(o), whole: wholeLE });
 };
 // The books of an order that is realized in part, in L.E. (lineCosts: the cost of each entry of order.items).
 export const soldInBooks = (o, sold, lineCosts, paid = 0, receivable = 0) => {
