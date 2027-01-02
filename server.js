@@ -129,6 +129,7 @@ import { invoiceState, invoicesOf, isServiceOnly, issueInvoice, voidInvoice, cor
 import { oldLineId, giveOldLineIds, withOldLineIds } from './shared/oldLineIds.js'; // t224: older lines stored without an id
 import { orderSchedule, customerSchedule } from './shared/paymentSchedule.js'; // t224: what is due when
 import { ordersByPaymentState, purchasesByPaymentState, openingsOf, withOpenings } from './shared/financeDashboard.js';
+import { receivablePlan, payablePlan } from './shared/paymentPlan.js'; // t279, t280
 import { registerSupplierInvoiceRoutes } from './shared/supplierInvoiceRoutes.js'; // t260: supplier invoices per supplier PO
 import { namesNoPo, allPurchasesWithMoney } from './shared/supplierPos.js'; // t260: a payment on invoices of several POs names those POs
 import { inputVatOf } from './shared/inputVat.js'; // t260: the one place that books input VAT
@@ -13178,14 +13179,28 @@ app.get('/api/v1/finance/position', (req, res) => {
     res.json({ generatedAt: new Date().toISOString(), accounts, summary, stock, canEnterOpening: roles.includes('finance') });
 });
 // Finance Dashboard: customer orders and supplier POs by payment state. Read-only; the rules are in shared/financeDashboard.js.
-app.get('/api/v1/finance/dashboard', (req, res) => {
-    if (!finRolesOf(req).some(r => ['finance', 'admin'].includes(r))) return res.status(403).json({ error: 'Refused: the finance dashboard is for finance and admin', errorAr: 'مرفوض: لوحة المالية متاحة لقسم المالية والمسؤول (admin) فقط' });
+// What both dashboard routes read, for finance and admin only; undefined when refused.
+const dashboardData = (req, res) => {
+    if (!finRolesOf(req).some(r => ['finance', 'admin'].includes(r))) return void res.status(403).json({ error: 'Refused: the finance dashboard is for finance and admin', errorAr: 'مرفوض: لوحة المالية متاحة لقسم المالية والمسؤول (admin) فقط' });
     const stored = getDb(req), db = { ...stored, orders: (stored.orders || []).filter(Boolean) };
-    const { today, tzMin } = invoiceClock(req, req.query.tz), slaDays = Number(((db.settings || [])[0] || {}).defaultPaymentSlaDays) || 30;
-    const openings = openingsOf(db); // t271
+    return { db, ...invoiceClock(req, req.query.tz), slaDays: Number(((db.settings || [])[0] || {}).defaultPaymentSlaDays) || 30, now: Date.now() };
+};
+app.get('/api/v1/finance/dashboard', (req, res) => {
+    const d = dashboardData(req, res); if (!d) return;
+    const { db, today, tzMin, slaDays, now } = d, openings = openingsOf(db); // t271
     res.json({ generatedAt: new Date().toISOString(), today, currency: 'L.E.',
-        slices: withOpenings(ordersByPaymentState(scheduleInputs(db, tzMin), db.orders, { today, slaDays, now: Date.now() }), openings.customers),
+        accounts: { receivable: computeReceivables(db.orders, db.ledger || [], db.customers || []).total, payable: computePayables(db).total }, // t279, t280: the two tiles
+        slices: withOpenings(ordersByPaymentState(scheduleInputs(db, tzMin), db.orders, { today, slaDays, now }), openings.customers),
         supplierSlices: withOpenings(purchasesByPaymentState(allPurchasesWithMoney(db), today), openings.suppliers) });
+});
+// t279, t280: the time plan behind a tile (shared/paymentPlan.js). Read-only.
+app.get('/api/v1/finance/payment-plan', (req, res) => {
+    const d = dashboardData(req, res); if (!d) return;
+    const { db, today, tzMin, slaDays, now } = d, side = req.query.side;
+    if (side !== 'customers' && side !== 'suppliers') return res.status(400).json({ error: 'Refused: name the side, customers or suppliers', errorAr: 'مرفوض: حدد الجانب، العملاء أو الموردين' });
+    const plan = side === 'customers' ? receivablePlan({ inputs: scheduleInputs(db, tzMin), receivables: computeReceivables(db.orders, db.ledger || [], db.customers || []), db, today, slaDays, now })
+        : payablePlan({ purchases: allPurchasesWithMoney(db), payables: computePayables(db), db, today });
+    res.json({ generatedAt: new Date().toISOString(), today, currency: 'L.E.', side, ...plan });
 });
 // Audit list of the opening balances.
 app.get('/api/v1/finance/opening-balances', (req, res) => {

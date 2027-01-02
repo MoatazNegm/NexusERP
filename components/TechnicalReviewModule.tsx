@@ -1666,7 +1666,7 @@ export const TechnicalReviewModule: React.FC<TechnicalReviewModuleProps> = ({ co
                                     </div>
 
                                     {showCompSuggestions && (rankedSuggestions.length > 0 || (compSearch || partNumSearch)) && (
-                                      <div className="absolute top-14 left-0 right-0 mt-3 bg-white border border-slate-200 rounded-[2rem] shadow-2xl z-[110] overflow-hidden divide-y divide-slate-50 max-h-80 overflow-y-auto animate-in slide-in-from-top-2 duration-300">
+                                      <div className="absolute top-14 left-0 right-0 mt-3 bg-white border border-slate-200 rounded-[2rem] shadow-2xl z-[55] overflow-hidden divide-y divide-slate-50 max-h-80 overflow-y-auto animate-in slide-in-from-top-2 duration-300">
                                         {rankedSuggestions.map((suggestion) => {
                                           if (suggestion.type === 'INVENTORY') {
                                             const i = suggestion.inventory;

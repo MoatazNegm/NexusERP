@@ -1,5 +1,5 @@
 
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { INITIAL_CONFIG, STATUS_CONFIG } from './constants';
 import { OrderManagement, ManagementTab, ORDER_TABS, ORDER_TAB_LABELS, loggedOrdersCount } from './components/OrderManagement';
 import { ProcurementModule, ProcurementTab, PROCUREMENT_TABS, PROCUREMENT_TAB_LABEL_KEYS } from './components/ProcurementModule';
@@ -13,6 +13,7 @@ import { DashboardFinanceCards, AccountStatusView } from './components/FinanceBa
 import { OrderDetailsModal } from './components/OrderDetailsModal';
 import { FinanceModule, FinanceTab, visibleFinanceTabs } from './components/FinanceModule';
 import FinanceDashboard, { FinanceDashboardFilter } from './components/FinanceDashboard';
+import type { PlanView } from './components/PaymentPlan';
 import { LanguageProvider, LANGUAGE_CHANGE_EVENT, Language } from './contexts/LanguageContext';
 import { translations } from './locales/translations';
 import { unreadableFigures, UnreadableNotice } from './components/UnreadableFigures';
@@ -64,7 +65,13 @@ const App: React.FC = () => {
   const [activeView, setActiveView] = useState<View>('dashboard');
   // the Finance Dashboard slice the user clicked; Finance Operations shows only what is in it until cleared
   const [financeDashboardFilter, setFinanceDashboardFilter] = useState<FinanceDashboardFilter | null>(null);
-  useEffect(() => setFinanceDashboardFilter(null), [currentUser?.username, currentUser?.sandboxOwner]); // it names orders of the data it was made from: gone with another user or sandbox
+  const [paymentPlan, setPaymentPlan] = useState<PlanView | null>(null); // the time plan open on the Finance Dashboard, with its search, order and page (t279, t280)
+  // t277: whatever is opened from the Finance Dashboard starts at the top of the page, and so does the dashboard itself. Before the browser draws, so nothing jumps.
+  const [dashboardClicks, setDashboardClicks] = useState(0);
+  const onDashboard = activeView === 'financeDashboard';
+  useLayoutEffect(() => { if (dashboardClicks) window.scrollTo(0, 0); }, [dashboardClicks]);
+  useLayoutEffect(() => { if (onDashboard) window.scrollTo(0, 0); }, [onDashboard]);
+  useEffect(() => { setFinanceDashboardFilter(null); setPaymentPlan(null); }, [currentUser?.username, currentUser?.sandboxOwner]); // it names orders of the data it was made from: gone with another user or sandbox
   const [config, setConfig] = useState<AppConfig>(INITIAL_CONFIG);
 
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(true);
@@ -92,6 +99,7 @@ const App: React.FC = () => {
 
   const [isSidebarFocused, setIsSidebarFocused] = useState(false); // the keyboard focus is in the menu: it unfolds as under the mouse
 
+  // Opened under the mouse or the keyboard focus the menu lies over the page (z-60; windows lie above it). The page beside it follows isSidebarCollapsed only, so it never moves then (t281).
   const effectivelyCollapsed = isSidebarCollapsed && !isSidebarHovered && !isSidebarFocused;
 
   const handleConfirmReset = async () => {
@@ -830,8 +838,9 @@ const App: React.FC = () => {
         );
       case 'orders': return <OrderManagement config={config} refreshKey={refreshKey} currentUser={currentUser} {...tabProps<ManagementTab>('orders')} />;
       case 'technicalReview': return <TechnicalReviewModule config={config} contracts={contracts} refreshKey={refreshKey} currentUser={currentUser} {...tabProps<TechReviewTab>('technicalReview')} />;
-      case 'financeDashboard': return <FinanceDashboard refreshKey={refreshKey} onSliceClick={(f) => { setFinanceDashboardFilter(f); openTab('finance', sliceTab(f)); }} />;
-      case 'finance': return <FinanceModule config={config} refreshKey={refreshKey} currentUser={currentUser} dashboardFilter={financeDashboardFilter} onClearDashboardFilter={() => setFinanceDashboardFilter(null)} {...tabProps<FinanceTab>('finance')} />;
+      case 'financeDashboard': return <FinanceDashboard refreshKey={refreshKey} onSliceClick={(f) => { setFinanceDashboardFilter(f); openTab('finance', sliceTab(f)); setDashboardClicks(n => n + 1); }}
+        plan={paymentPlan} onPlan={(v) => { if (!v || !paymentPlan) setDashboardClicks(n => n + 1); setPaymentPlan(v); }} />;
+      case 'finance': return <FinanceModule config={config} refreshKey={refreshKey} currentUser={currentUser} dashboardFilter={financeDashboardFilter} onClearDashboardFilter={() => setFinanceDashboardFilter(null)} onBackToPlan={paymentPlan ? () => setActiveView('financeDashboard') : undefined} {...tabProps<FinanceTab>('finance')} />;
       case 'sourcing': return <SourcingModule config={config} refreshKey={refreshKey} currentUser={currentUser} />;
       case 'procurement': return <ProcurementModule config={config} contracts={contracts} refreshKey={refreshKey} currentUser={currentUser} {...tabProps<ProcurementTab>('procurement')} />;
       case 'factory': return <FactoryModule config={config} refreshKey={refreshKey} currentUser={currentUser} />;
@@ -895,12 +904,14 @@ const App: React.FC = () => {
         onMouseLeave={() => setIsSidebarHovered(false)}
         onFocus={e => { if (e.target.matches(':focus-visible')) setIsSidebarFocused(true); }}
         onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setIsSidebarFocused(false); }}
-        className={`${effectivelyCollapsed ? 'w-20' : 'w-72'} bg-slate-900 text-slate-300 flex flex-col fixed h-full z-[60] transition-all duration-300 shadow-2xl border-r border-white/5`}
+        className={`${effectivelyCollapsed ? 'w-20' : 'w-72'} bg-slate-900 text-slate-300 fixed h-full z-[60] overflow-hidden transition-all duration-300 shadow-2xl border-r border-white/5`}
       >
-        <div className="p-6 mb-2">
+        {/* as wide as the menu will be, from the start: while it opens no label breaks into lines and no entry moves under the mouse (t281) */}
+        <div className={`h-full flex flex-col ${effectivelyCollapsed ? 'w-20' : 'w-72'}`}>
+        <div className="p-6 mb-2 min-h-32">{/* the same height folded and open, and no movement: the entries below stay where they are */}
           <div className="flex items-start justify-between w-full">
-            <div className={`flex items-center transition-all duration-300 ${effectivelyCollapsed ? 'flex-col gap-2 w-full justify-center' : 'gap-4'}`}>
-              <div className={`flex items-center justify-center transition-all duration-300 ${effectivelyCollapsed ? 'w-10 h-10' : 'w-20 h-20'}`}>
+            <div className={`flex items-center ${effectivelyCollapsed ? 'flex-col gap-2 w-full justify-center' : 'gap-4'}`}>
+              <div className={`flex items-center justify-center ${effectivelyCollapsed ? 'w-10 h-10' : 'w-20 h-20'}`}>
                 {config.settings.companyLogo ? (
                   <img 
                     src={config.settings.companyLogo} 
@@ -959,7 +970,7 @@ const App: React.FC = () => {
                       // From another screen an item with tabs opens its first tab, as before; Finance with a slice of the dashboard applied opens the tab of that slice (t271).
                       if (sub && activeView !== view) openTab(view, view === 'finance' && financeDashboardFilter ? sliceTab(financeDashboardFilter) : sub.tabs[0]);
                       else if (sub) changeMenu(m => ({ opened: { ...m.opened, [view]: true } }));
-                      else setActiveView(view);
+                      else { if (view === 'financeDashboard') { setPaymentPlan(null); setDashboardClicks(n => n + 1); } setActiveView(view); } // the menu entry shows the dashboard itself, never a plan left open
                     }}
                     data-testid={`sidebar-${item.id}`}
                     aria-current={activeView === view ? 'page' : undefined}
@@ -1037,8 +1048,9 @@ const App: React.FC = () => {
             </div>
           </div>
         )}
+        </div>
       </aside>
-       <main key={currentUser ? `${currentUser.username}_${currentUser.sandboxOwner || 'live'}` : 'anonymous'} className={`flex-1 transition-all duration-300 min-w-0 ${effectivelyCollapsed ? 'ml-20' : 'ml-72'}`}>
+       <main key={currentUser ? `${currentUser.username}_${currentUser.sandboxOwner || 'live'}` : 'anonymous'} className={`flex-1 transition-all duration-300 min-w-0 ${isSidebarCollapsed ? 'ml-20' : 'ml-72'}`}>
          {currentUser?.sandbox && (
            <div className="bg-amber-500/10 border-b border-amber-500/30 px-6 py-2 flex flex-wrap items-center justify-between gap-3 text-amber-400 text-xs font-semibold">
              <div className="flex items-center gap-2 flex-wrap">

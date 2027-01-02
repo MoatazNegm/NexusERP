@@ -17,6 +17,18 @@ export const translations: Record<string, any> = {
       supplierFilterBanner: 'Finance Dashboard: showing {{count}} {{slice}} supplier PO(s)',
       openingOne: '{{count}} opening balance', openingMany: '{{count}} opening balances', hintCredit: 'we owe the customer; not in the pie', hintSupplierCredit: 'the supplier owes us; not in the pie',
       openingsTitle: 'Opening balances in this slice', openingsBanner: 'Finance Dashboard: {{slice}} ({{count}}), no orders or POs',
+      // t279, t280: the two tiles and the time plan behind each
+      tiles: { customers: 'Accounts receivable', suppliers: 'Accounts payable', customersHint: 'Owed by customers', suppliersHint: 'Owed to suppliers', open: 'Open the time plan' },
+      plan: {
+        customers: 'Accounts receivable: time plan', suppliers: 'Accounts payable: time plan', back: 'Finance Dashboard', total: 'Total', until: 'to {{date}}',
+        parts: { overdue: 'Overdue', week: 'This week', month: 'Later this month', next: 'Next month', later: 'After that', undated: 'Not invoiced yet', openings: 'Opening balances', credit: 'Credit (deducted)', rounding: 'Rounding' },
+        noDate: 'no due date', lateSum: 'payment days over: {{amount}}', late: 'Payment days over', one: '{{count}} line', many: '{{count}} lines',
+        customer: 'Customer', supplier: 'Supplier', order: 'Order', po: 'Supplier PO', invoice: 'Invoice', due: 'Due date', amount: 'Amount', days: 'Days late',
+        openingCredit: 'Opening balance in their favour', overpaid: 'Paid above the value of another order', supplierCredit: 'Opening balance in our favour', noPoNumber: 'No PO number',
+        search: 'Search name, number or invoice', showAll: 'Show all', found: '{{count}} lines, {{amount}}', none: 'Nothing to show.', retry: 'Try again',
+        page: 'Page {{page}} of {{pages}}', prev: 'Previous', next: 'Next', sort: 'Sort by {{column}}', openOrder: 'Open the order', openPo: 'Open the supplier PO',
+        banner: 'From the time plan: {{what}}', backToPlan: 'Back to the time plan',
+      },
     },
     // R48 Finance > CnP positions: analysis kinds (design erp-cnp-r48-design.md 3.5); one label per kind, used by the CnP tab, print and Excel
     cnpDims: {
@@ -687,6 +699,17 @@ export const translations: Record<string, any> = {
       supplierFilterBanner: 'لوحة المالية: عرض {{count}} من أوامر شراء الموردين ({{slice}})',
       openingOne: '{{count}} رصيد افتتاحي', openingMany: '{{count}} أرصدة افتتاحية', hintCredit: 'مستحق للعميل علينا؛ خارج الرسم', hintSupplierCredit: 'مستحق لنا على المورد؛ خارج الرسم',
       openingsTitle: 'الأرصدة الافتتاحية في هذا الجزء', openingsBanner: 'لوحة المالية: {{slice}} ({{count}})، بدون طلبات أو أوامر شراء',
+      tiles: { customers: 'ذمم مدينة', suppliers: 'ذمم دائنة', customersHint: 'المستحق على العملاء', suppliersHint: 'المستحق للموردين', open: 'فتح الجدول الزمني' },
+      plan: {
+        customers: 'الذمم المدينة: الجدول الزمني', suppliers: 'الذمم الدائنة: الجدول الزمني', back: 'لوحة المالية', total: 'الإجمالي', until: 'حتى {{date}}',
+        parts: { overdue: 'متأخر السداد', week: 'هذا الأسبوع', month: 'باقي هذا الشهر', next: 'الشهر القادم', later: 'بعد ذلك', undated: 'لم يُفوتر بعد', openings: 'أرصدة افتتاحية', credit: 'أرصدة مخصومة', rounding: 'فرق تقريب' },
+        noDate: 'بدون تاريخ استحقاق', lateSum: 'تجاوز مدة السداد: {{amount}}', late: 'تجاوز مدة السداد', one: '{{count}} سطر', many: '{{count}} سطر',
+        customer: 'العميل', supplier: 'المورد', order: 'الطلب', po: 'أمر الشراء', invoice: 'الفاتورة', due: 'تاريخ الاستحقاق', amount: 'المبلغ', days: 'أيام التأخير',
+        openingCredit: 'رصيد افتتاحي لصالح العميل', overpaid: 'مدفوع فوق قيمة طلب آخر', supplierCredit: 'رصيد افتتاحي لصالحنا', noPoNumber: 'بدون رقم أمر شراء',
+        search: 'ابحث بالاسم أو الرقم أو الفاتورة', showAll: 'عرض الكل', found: '{{count}} سطر، {{amount}}', none: 'لا يوجد ما يُعرض.', retry: 'إعادة المحاولة',
+        page: 'صفحة {{page}} من {{pages}}', prev: 'السابق', next: 'التالي', sort: 'ترتيب حسب {{column}}', openOrder: 'فتح الطلب', openPo: 'فتح أمر الشراء',
+        banner: 'من الجدول الزمني: {{what}}', backToPlan: 'العودة إلى الجدول الزمني',
+      },
     },
     // R48: أنواع التحليل في تبويب التكلفة والربح
     cnpDims: {

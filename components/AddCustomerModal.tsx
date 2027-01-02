@@ -35,7 +35,7 @@ export const AddCustomerModal: React.FC<AddCustomerModalProps> = ({ initialName,
     };
 
     return (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-sm p-4 animate-in fade-in duration-200">
+        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-900/50 backdrop-blur-sm p-4 animate-in fade-in duration-200">
             <div className="bg-white w-full max-w-2xl rounded-3xl shadow-2xl border border-slate-200 overflow-hidden animate-in zoom-in-95 duration-300">
                 <div className="p-6 bg-slate-50 border-b border-slate-100 flex justify-between items-center">
                     <div className="flex items-center gap-4">

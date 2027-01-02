@@ -13,7 +13,7 @@ const cents = (x) => Math.round((Number(x) || 0) * 100);
 
 // An order invoiced or delivered before there were invoices on it: late when the payment days of the order are over, counted as the payment alert does.
 // An order on hold counts as in the status before the hold: a hold does not move what is due.
-const lateWithoutInvoice = (order, { now, slaDays }) => {
+export const lateWithoutInvoice = (order, { now, slaDays }) => {
     if (!GOODS_BILLED.includes(statusForChecks(order))) return false;
     const log = (Array.isArray(order.logs) ? order.logs : []).filter(l => l && (l.status === 'INVOICED' || l.status === 'DELIVERED')).pop();
     return Boolean(log) && (now - Date.parse(log.timestamp)) / DAY > (order.paymentSlaDays || slaDays);

@@ -3673,6 +3673,13 @@ A screen for finance and admin with two pies by payment state: customer orders (
 - **Receivables everywhere** (`shared/arap.js`): an order whose units were all returned owes nothing, whatever its bought parts cost. The server and the screens use this one calculation. Nothing stored is rewritten. An order value that ends on exactly half a cent is still counted down where the computer's fraction lies just below it (4.30 and 5%: 4.515 is 4.51); rounding it up was tried and taken out, because orders, invoices, wallets and closed contracts settled before then show two amounts: a task of its own.
 - Tests: `test/financeDashboardOpenings|returnedOrderOwesNothing|startScreen.test.js`, sheet FB14800 (`scripts/fb14800/`).
 
+**t277 to t281 (APP_VERSION left to the push):**
+- **Tiles and time plans**: "Accounts receivable" is the total of `GET /api/v1/ar`, "Accounts payable" that of `GET /api/v1/ap`. A click opens the time plan (`components/PaymentPlan.tsx`, `GET /api/v1/finance/payment-plan?side=customers|suppliers&tz=`, same rights as the dashboard, only reads). `shared/paymentPlan.js` sorts the lines of the existing payment schedules (`customerSchedule`, `supplierSchedule`) into periods and calculates no debt of its own. Parts: overdue, this week (Saturday to Friday), later this month, next month, after that, not invoiced yet (no due date; what is past its payment days is said in red), opening balances, credit, and a rounding line when a PO on several orders differs by a cent. Their sum is the tile.
+- Not in the plan, as not in the two accounts: money on wallets and advances to suppliers; the one invoice of an open contract from before there was an invoice list (its call-offs carry the debt).
+- **Top of the page**: a click on the dashboard, and the way back, set the page to its top before it is painted (`onDashboard` in `App.tsx`); a filter changed by hand does not.
+- **Side menu**: opened by the mouse or the keyboard it lies over the page (z-60), whose margin follows only the button that opens it for good. Windows are at z-70 or more, menus of a row at z-55: keep new ones so.
+- Tests: `test/paymentPlan.test.js`, sheet FB14850 (`scripts/fb14850/`).
+
 ## Follow-ups of several invoices per PO (task t224; APP_VERSION left to the release)
 - A line added with POST /api/v1/orders/:id/items keeps its tax percent (none sent: 14; not 0 to 100: refused). POST /api/v1/orders drops all invoice fields of the request (shared/newOrderInput.js).
 - VAT owed is the sum of the invoices (L.E. figures of each invoice); once the goods have left also the VAT of what is not invoiced. Orders from before, without an invoice list, count as before (orderVatOwedLE in shared/orderMoney.js, shared/invoiceMoney.js).

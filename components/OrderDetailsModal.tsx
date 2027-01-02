@@ -353,7 +353,7 @@ export const OrderDetailsModal: React.FC<OrderDetailsModalProps> = ({ order: ini
   const showInvoiceButton = !(order.invoices?.length && (order.invoices.length > 1 || !order.invoiceNumber)) && [OrderStatus.INVOICED, OrderStatus.HUB_RELEASED, OrderStatus.DELIVERED].includes(order.status);
 
   return (
-    <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-md z-50 flex items-center justify-center p-4">
+    <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-md z-[70] flex items-center justify-center p-4">
       {/* Hidden Invoice Template */}
       <div className="fixed -left-[2000px] top-0 overflow-visible">
         <div ref={invoiceTemplateRef} className="p-12" style={{ width: '800px', minHeight: '1100px', fontVariantLigatures: 'normal', direction: 'ltr', backgroundColor: '#ffffff', color: '#0f172a' }}>

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import * as XLSX from 'xlsx';
 import { dataService } from '../services/dataService';
 import { CustomerOrder, Customer, Supplier, OrderStatus, AppConfig, User, getItemEffectiveStatus, CustomerOrderItem, ManufacturingComponent, CostSheetRecord } from '../types';
@@ -143,6 +143,7 @@ interface FinanceModuleProps {
   // a Finance Dashboard slice: Orders shows only its orders (Active / Fulfilled does not count), or Supplier Reporting > Supplier PO Orders only its POs (poKeys)
   dashboardFilter?: FinanceDashboardFilter | null;
   onClearDashboardFilter?: () => void;
+  onBackToPlan?: () => void; // the order or PO was opened from a line of a time plan (t279, t280)
   // Side bar dropdown (App.tsx): open this tab; n changes on every click, so the same tab can be picked again.
   requestedTab?: { tab: FinanceTab; n: number };
   // Tells App.tsx which tab is open, so the side bar dropdown can highlight it.
@@ -2247,7 +2248,7 @@ export const visibleFinanceTabs = (roles: string[], settings: any): FinanceTab[]
   FINANCE_TABS.filter(tab => tab !== 'cnp' || (roles || []).some(r => ['finance', 'management', 'admin'].includes(r)))
     .filter(tab => tab !== 'initial_balances' || settings?.showFinanceOpeningTab !== false);
 
-const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, currentUser, dashboardFilter, onClearDashboardFilter, requestedTab, onTabChange }) => {
+const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, currentUser, dashboardFilter, onClearDashboardFilter, onBackToPlan, requestedTab, onTabChange }) => {
   const { list: maListInnerR39 } = useMoneyAccounts(); // R39: names of the cash boxes / banks (operations log, payment history, receipt)
   const { t, language } = useLanguage();
   const [activeTab, setActiveTab] = useState<FinanceTab>(requestedTab?.tab || 'orders');
@@ -2488,7 +2489,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
           <i className="fa-solid fa-ellipsis text-xs"></i>
         </button>
         {isMenuOpen && (
-          <div style={actionsMenu!.style} className="z-[200] bg-white border border-slate-200 rounded-xl shadow-xl py-1 normal-case tracking-normal" dir={isAr ? 'rtl' : 'ltr'} data-testid={testid.replace('more-actions', 'more-actions-menu')}>
+          <div style={actionsMenu!.style} className="z-[55] bg-white border border-slate-200 rounded-xl shadow-xl py-1 normal-case tracking-normal" dir={isAr ? 'rtl' : 'ltr'} data-testid={testid.replace('more-actions', 'more-actions-menu')}>
             {items}
           </div>
         )}
@@ -4506,6 +4507,13 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
 
     return items;
   }, [metricFilteredOrders, isOrderBlanket, getOrderProjectName]);
+  // A line of a time plan opens its one order: the order is shown with all its details, once (t279).
+  const openedLine = useRef<FinanceDashboardFilter | null>(null);
+  useEffect(() => {
+    if (!dashboardFilter?.line || dashboardFilter.poKeys || dashboardFilter.orderIds.length !== 1 || openedLine.current === dashboardFilter || !groupedFinanceOrderItems.length) return;
+    openedLine.current = dashboardFilter;
+    setExpandedOrderIds(Object.fromEntries(groupedFinanceOrderItems.flatMap(item => item.type === 'blanket_project_group' ? [[item.groupId, true], ...item.orders.map(o => [o.id, true])] : [[item.order.id, true]])));
+  }, [dashboardFilter, groupedFinanceOrderItems]);
 
 
   const handleRecordAndGenerateReceipt = async () => {
@@ -6325,6 +6333,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
             {dashboardFilter && dashboardFilter.poKeys && (
               <div className="flex items-center justify-between gap-3 px-4 py-2 rounded-xl bg-blue-50 border border-blue-200" data-testid="finance-dashboard-supplier-filter">
                 <span className="text-xs font-bold text-blue-800"><i className="fa-solid fa-chart-pie me-2"></i>{sliceBanner(t, dashboardFilter)}</span>
+                {dashboardFilter.line && onBackToPlan && <button type="button" onClick={onBackToPlan} className="ms-auto text-[12px] font-bold text-blue-700 hover:text-blue-900" data-testid="finance-back-to-plan">{t('financeDashboard.plan.backToPlan')}</button>}
                 <button type="button" onClick={() => onClearDashboardFilter && onClearDashboardFilter()} className="text-[12px] font-bold text-blue-700 hover:text-blue-900" data-testid="finance-dashboard-supplier-filter-clear">{t('financeDashboard.clearFilter')}</button>
               </div>
             )}
@@ -7932,6 +7941,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
             {dashboardFilter && !dashboardFilter.poKeys && (
               <div className="flex items-center justify-between gap-3 px-4 py-2 rounded-xl bg-blue-50 border border-blue-200" data-testid="finance-dashboard-filter">
                 <span className="text-xs font-bold text-blue-800"><i className="fa-solid fa-chart-pie me-2"></i>{sliceBanner(t, dashboardFilter)}</span>
+                {dashboardFilter.line && onBackToPlan && <button type="button" onClick={onBackToPlan} className="ms-auto text-[12px] font-bold text-blue-700 hover:text-blue-900" data-testid="finance-back-to-plan">{t('financeDashboard.plan.backToPlan')}</button>}
                 <button type="button" onClick={() => onClearDashboardFilter && onClearDashboardFilter()} className="text-[12px] font-bold text-blue-700 hover:text-blue-900" data-testid="finance-dashboard-filter-clear">{t('financeDashboard.clearFilter')}</button>
               </div>
             )}
@@ -11464,7 +11474,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
         }
 
         return (
-          <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 flex items-center justify-center p-4 animate-fadeIn">
+          <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-[70] flex items-center justify-center p-4 animate-fadeIn">
             <div className="bg-white w-full max-w-6xl max-h-[90vh] rounded-[2.5rem] shadow-2xl border border-slate-200 flex flex-col overflow-hidden animate-scaleUp">
               {/* Header */}
               <div className="px-8 py-6 bg-slate-900 text-white flex items-center justify-between border-b border-white/10 shrink-0">

@@ -7,6 +7,7 @@ type T = (key: string, params?: Record<string, string>) => string;
 
 // what Finance Operations says above the list: the orders or POs of the slice, or that it holds opening balances only
 export const sliceBanner = (t: T, f: FinanceDashboardFilter) => {
+  if (f.line) return t('financeDashboard.plan.banner', { what: f.line });
   const ids = f.poKeys || f.orderIds, openings = f.openings || [], slice = t(`financeDashboard.${f.poKeys ? 'supplierSlices' : 'slices'}.${f.slice}`);
   if (!ids.length && openings.length) return t('financeDashboard.openingsBanner', { count: String(openings.length), slice });
   return t(f.poKeys ? 'financeDashboard.supplierFilterBanner' : 'financeDashboard.filterBanner', { count: String(ids.length), slice });

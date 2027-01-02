@@ -5934,7 +5934,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
             };
 
             return (
-              <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 flex items-center justify-center p-4" onClick={() => setPoDownloadModal(null)}>
+              <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-[70] flex items-center justify-center p-4" onClick={() => setPoDownloadModal(null)}>
                 <div
                   className="bg-white rounded-3xl max-w-2xl w-full max-h-[88vh] shadow-2xl overflow-hidden border border-slate-100 flex flex-col animate-in zoom-in-95 duration-200"
                   onClick={(e) => e.stopPropagation()}

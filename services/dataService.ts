@@ -68,9 +68,18 @@ export interface FinanceOpening { id: string; name: string; amount: number } // 
 export interface FinanceDashboardSlice { count: number; amount: number; late: number; orderIds?: string[]; poKeys?: string[]; openings?: FinanceOpening[] }
 export interface FinanceDashboardData {
   generatedAt: string; currency: string;
+  accounts: { receivable: number; payable: number }; // t279, t280: the tiles
   slices: Record<'fully_paid' | 'overdue' | 'partially_paid' | 'not_due' | 'credit', FinanceDashboardSlice>;
   supplierSlices: Record<'paid' | 'overdue' | 'not_due' | 'credit', FinanceDashboardSlice>;
 }
+// t279, t280: the time plan behind a tile (shared/paymentPlan.js); its parts add up to the total
+export type PlanSide = 'customers' | 'suppliers';
+export type PlanPart = 'overdue' | 'week' | 'month' | 'next' | 'later' | 'undated' | 'openings' | 'credit' | 'rounding';
+export interface PlanLine {
+  part: PlanPart; name: string; amount: number; number?: string; reference?: string; invoice?: string; dueDate?: string; days?: number;
+  late?: boolean; why?: 'opening' | 'overpaid'; orderIds?: string[]; poKeys?: string[];
+}
+export interface PaymentPlanData { currency: string; total: number; ends: { week: string; month: string; next: string }; parts: Record<PlanPart, { count: number; amount: number }>; lines: PlanLine[] }
 class DataService {
   private appStartTime = Date.now();
 
@@ -231,6 +240,7 @@ class DataService {
   }
   // Finance Dashboard: customer orders and supplier POs by payment state (finance + admin)
   async getFinanceDashboard(): Promise<FinanceDashboardData> { return this.moneyCall(`dashboard?tz=${new Date().getTimezoneOffset()}`); }
+  async getPaymentPlan(side: PlanSide): Promise<PaymentPlanData> { return this.moneyCall(`payment-plan?side=${side}&tz=${new Date().getTimezoneOffset()}`); }
   async getMoneyAccounts(): Promise<any> { return this.moneyCall('money-accounts'); }
   async saveMoneyAccounts(accounts: any[]): Promise<any> { return this.moneyCall('money-accounts', { method: 'PUT', body: JSON.stringify({ accounts }) }); }
   async getTreasuryReport(from: string, to: string): Promise<any> {
