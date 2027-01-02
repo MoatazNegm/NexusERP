@@ -4,8 +4,6 @@
 import { orderFigures, lineState, quote, allInvoiced, shareOut } from './invoiceParts.js';
 import { emptyLines, raiseRefusal } from './invoiceRules.js';
 import { withOldLineTax } from './oldLineTax.js';
-import { roundCents } from './halfCent.js';
-import { moneyStoodAt } from './stoodAt.js';
 
 export const DEFAULT_NET_DAYS = 30;
 export const MAX_NET_DAYS = 3650;
@@ -133,7 +131,7 @@ const oldNetDays = (order) => { const n = num(order.paymentSlaDays); return Numb
 // the one invoice of an order from before, which has it only in the header
 const oldInvoice = (order, dayOf) => {
     const number = headerNumber(order);
-    const figures = orderFigures(paidAtOlder(order, order) ? olderOf(order) : order);
+    const figures = orderFigures(order);
     const storedRate = num(order.invoiceRate);
     const rate = storedRate > 0 ? storedRate : 1;
     // (a sum too large to be cut into cents is not read)
@@ -204,29 +202,16 @@ export const invoicesOf = (order, dayOf) => {
     try { return copy(readInvoices(order, dayOf)); } catch { return []; }
 };
 
-// t271: an order paid in full when half a cent was rounded down is invoiced for that amount, so that its invoice, its receivable and its money agree
-const olderOf = (order) => ({ ...order, olderCents: true });
-const paidAtOlder = (stored, order) => {
-    const due = (o) => { const f = orderFigures(o); return round2(f.gross - (stored.appliesWithholdingTax === true ? f.wht : 0)); };
-    return moneyStoodAt(stored, due(olderOf(order)), due(order));
-};
-export const asSettled = (stored, invoices) => {
-    const order = withOldLineTax(stored, invoices);
-    return !allInvoiced(order, invoices) && paidAtOlder(stored, order) ? olderOf(order) : order;
-};
-
 const stateOf = (stored, invoices) => {
-    let order = asSettled(stored, invoices), f = orderFigures(order);
-    const olderCents = order.olderCents === true;
-    // invoiced in full at the older figure: that is what it is worth, no cent is open
-    if (!olderCents && allInvoiced(order, invoices) && same(sumOf(invoices, 'amount'), orderFigures(olderOf(order)).gross)) { order = olderOf(order); f = orderFigures(order); }
+    const order = withOldLineTax(stored, invoices);
+    const f = orderFigures(order);
     const lines = lineState(order, invoices);
     const invoiced = sumOf(invoices, 'amount');
     return {
         value: { currency: f.currency, net: f.net, vat: f.vat, gross: f.gross, wht: f.wht },
         lines, invoices, invoiced,
         open: Math.max(0, round2(f.gross - invoiced)),
-        full: allInvoiced(order, invoices), olderCents,
+        full: allInvoiced(order, invoices),
         seen: JSON.stringify(lines.map(l => [l.lineId, l.open, l.pricePerUnit, l.taxPercent])),
     };
 };
@@ -350,8 +335,8 @@ const newNumber = (prefix, ctx, used) => {
 
 // the new invoice from a quote, next to `others`
 const makeInvoice = (order, others, q, number, dueDate, ctx, requestId) => {
-    const rate = ctx.rate, le = order.olderCents === true ? round2 : roundCents; // t271: half a cent of the L.E. as in the receivables
-    let netLE = le(q.net * rate), grossLE = le(q.amount * rate);
+    const rate = ctx.rate;
+    let netLE = round2(q.net * rate), grossLE = round2(q.amount * rate);
     const invoice = {
         id: `inv_${number}`, number, amount: q.amount, net: q.net, vat: q.vat, wht: q.wht, parts: copy(q.parts), rate,
         netLE, vatLE: 0, grossLE, issueDate: ctx.today, netDays: daysBetween(ctx.today, dueDate), dueDate,
@@ -363,8 +348,8 @@ const makeInvoice = (order, others, q, number, dueDate, ctx, requestId) => {
     if (allInvoiced(order, all) && same(sumOf(all, 'amount'), f.gross)
         && others.every(i => num(i.rate) === rate && Number.isFinite(num(i.netLE)) && Number.isFinite(num(i.grossLE)))) {
         // without tax the rest gross can be a piastre below the rest net: vatLE is then negative and the sums still add up
-        netLE = round2(le(f.net * rate) - sumOf(others, 'netLE'));
-        grossLE = round2(le(f.gross * rate) - sumOf(others, 'grossLE'));
+        netLE = round2(round2(f.net * rate) - sumOf(others, 'netLE'));
+        grossLE = round2(round2(f.gross * rate) - sumOf(others, 'grossLE'));
     }
     Object.assign(invoice, { netLE, grossLE, vatLE: round2(grossLE - netLE) });
     return invoice;
@@ -415,7 +400,7 @@ export const issueInvoice = (stored, rawAsk, rawCtx) => guarded(() => {
     if (ctx.status === 'REJECTED') stop(400, 'the order is rejected.', 'أمر الشراء مرفوض.');
     checkDayAndRate(ctx);
 
-    order = asSettled(stored, invoices);
+    order = withOldLineTax(stored, invoices);
     const state = stateOf(order, invoices);
     const currency = state.value.currency;
     if (!(state.value.gross > 0)) stop(400, 'the order is worth nothing.', 'قيمة أمر الشراء صفر.');
@@ -515,7 +500,7 @@ export const correctInvoice = (stored, rawAsk, rawCtx) => guarded(() => {
     checkDayAndRate(ctx);
     const target = entries[at], old = target.read;
     const others = entries.filter((e, k) => k !== at).map(e => e.read);
-    const order = asSettled(stored, others);
+    const order = withOldLineTax(stored, others);
 
     let asked;
     if (!ctx.single) {

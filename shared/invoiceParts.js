@@ -1,10 +1,6 @@
 // The figures of part invoices: what each line of an order is worth, how much of it is invoiced, and the exact figures of an invoice for some units.
 // Pure functions, whole cents inside, amounts in the order's own currency.
-import { roundCents } from './halfCent.js';
-const cents = (n) => Math.max(0, Math.round(roundCents(Number.isFinite(n) ? n : 0) * 100)); // the rounding of the order value in the receivables
-const centsAsPayables = (n) => Math.max(0, Math.round(((Number.isFinite(n) ? n : 0) + Number.EPSILON) * 100));
-// a supplier PO (shared/supplierInvoices.js) is rounded as in the payables; `olderCents`: an order settled when half a cent was rounded that way too (orderInvoices.js asSettled)
-const centsFor = (order) => (order?.supplierPo === true || order?.olderCents === true ? centsAsPayables : cents);
+const cents = (n) => Math.max(0, Math.round(((Number.isFinite(n) ? n : 0) + Number.EPSILON) * 100)); // the rounding of the app's other money figures
 const money = (c) => Math.max(0, c) / 100;
 const num = (v) => { const n = typeof v === 'string' && v.trim() ? Number(v) : v; return typeof n === 'number' && Number.isFinite(n) ? Math.max(0, n) : 0; }; // figures stored as text still count
 const idText = (v) => v == null || typeof v === 'object' ? '' : String(v);
@@ -44,14 +40,13 @@ export function shareOut(total, weights) {
 }
 
 function figures(order) {
-    const lines = linesOf(order), cents = centsFor(order);
+    const lines = linesOf(order);
     const rawNet = lines.map(l => l.qty * l.pricePerUnit);
     const rawVat = lines.map((l, i) => rawNet[i] * l.taxPercent / 100);
     const net = cents(rawNet.reduce((a, b) => a + b, 0));
     const gross = cents(lines.reduce((a, l) => a + l.qty * l.pricePerUnit * (1 + l.taxPercent / 100), 0));
     const vat = Math.max(0, gross - net);
-    // 1% of the net, in cents; the older figure added up as the receivables did (shared/arap.js orderWhtAmountAP)
-    const wht = order?.olderCents === true ? Math.round(rawNet.reduce((a, v) => a + cents(v) / 100, 0)) : cents(rawNet.reduce((a, v) => a + cents(v), 0) / 10000);
+    const wht = Math.round(rawNet.reduce((a, v) => a + cents(v), 0) / 100);
     const nets = shareOut(net, rawNet), vats = shareOut(vat, rawVat), whts = shareOut(wht, rawNet);
     const full = lines.map((l, i) => ({ ...l, net: money(nets[i]), vat: money(vats[i]), wht: money(whts[i]) }));
     return { currency: text(order?.currency) || 'L.E.', net, vat, gross, wht, lines: full };
@@ -112,7 +107,7 @@ function allocateTargets(states, metric, orderCount) {
 }
 
 export function quote(order, invoices, ask) {
-    const f = figures(order), states = stateFor(f, invoices), cents = centsFor(order);
+    const f = figures(order), states = stateFor(f, invoices);
     if (ask != null && !Array.isArray(ask)) return { ok: false, code: 'not-a-list' };
     let requests = ask == null || ask.length === 0 ? states.filter(s => s.open > 0).map(s => ({ lineId: s.lineId, qty: s.open })) : ask;
     const requested = new Map();

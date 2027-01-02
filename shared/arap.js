@@ -10,13 +10,11 @@
 import { isPoWithoutSupplier } from './issuedPo.js';
 import { invoicesOf, dueOf } from './orderInvoices.js';
 import { contractClaim } from './invoiceMoney.js';
-import { isInternalStockOrder, orderFxRate, orderPaymentsLE, paymentLE, blanketRootOf, isClosedBlanketRoot, callOffsOfBlanket, sameCustomerName } from './orderMoney.js';
+import { isInternalStockOrder, orderFxRate, orderPaymentsLE, blanketRootOf, isClosedBlanketRoot, callOffsOfBlanket, sameCustomerName } from './orderMoney.js';
 import { keptDeliveredPart } from './cancelKeep.js'; // t149
 import { shareById } from './shareById.js'; // t178
 import { poReleasedQty, isTakenFromStockEntry, ownRowAllocIndex, heldAwayQty, isOwnPoRowEntry, heldOnCancelIds, partStatusAP } from './allocHeld.js'; // v1.0001334 (ERP-MFG-RELEASE-PO-AP-DROP); v1.0001341: the PO quantity of a stock part (ERP-INTRANSIT-AP-DOUBLE, ERP-ALLOC-G1)
 import { isDeadLink } from './deadLink.js';
-import { roundCents } from './halfCent.js';
-import { moneyStoodAt } from './stoodAt.js';
 
 const REJECTED = 'REJECTED';
 const r2w = x => Math.round((Number(x) + Number.EPSILON) * 100) / 100;
@@ -69,13 +67,12 @@ const effQtyAP = (item) => {
     if (item && item.alteredQty === 0) return 0; // v1.0001341 (ERP-IT18-ZEROQTY): a line altered to 0 units counts 0 (was 1); missing / older quantity data as before
     return qty || 1;
 };
-// t271: half a cent goes up, as by hand (shared/halfCent.js). `round` = r2w gives the figure the app had before (orderValue below).
-export const orderWhtAmountAP = (order, round = roundCents) => {
+export const orderWhtAmountAP = (order) => {
     let net = 0;
-    (order.items || []).forEach(it => { net += round((effQtyAP(it) || 0) * (it.pricePerUnit || 0)); });
-    return round === roundCents ? roundCents(net / 100) : Math.round(net) / 100;
+    (order.items || []).forEach(it => { net += Math.round(((effQtyAP(it) || 0) * (it.pricePerUnit || 0) + Number.EPSILON) * 100) / 100; });
+    return Math.round(net) / 100;
 };
-export const orderCommitmentGrossAP = (order, round = roundCents) => {
+export const orderCommitmentGrossAP = (order) => {
     if (order.blanketOrder && order.contractClosed && order.closedDeliveredGross !== undefined) return r2w(order.closedDeliveredGross);
     let gross = 0, cost = 0;
     (order.items || []).forEach(it => {
@@ -84,7 +81,7 @@ export const orderCommitmentGrossAP = (order, round = roundCents) => {
         // ERP-NULL-PART (O1-money): a null part (odd stored data) counts 0, as a plain-value part already does
         partsOfAP(it).forEach(c => { if (!c) return; cost += (c.quantity || 0) * (c.unitCost || 0); });
     });
-    return round(gross > 0 ? gross : cost);
+    return r2w(gross > 0 ? gross : cost);
 };
 // money received from the customer on this PO (account transfers in/out of the PO included)
 export const orderPaidInAP = (order) => {
@@ -101,23 +98,14 @@ export const orderFxAP = orderFxRate;
 // R34 round 5 (validator 4, item 4): the money received on a PO in L.E. Payments entered in L.E. keep their exact L.E. amount
 // (amountLE); the money moved from the PO to the customer general wallet (cancelled PO, surplus above the PO gross) is taken off
 // at the L.E. value that was credited to the wallet (paymentMovedToWalletLE / surplusMovedToWalletLE, else x the rate).
-// t271: all payments of a PO in L.E., half a cent up; once money was moved off the PO, rounded as orderPaymentsLE, from which that money was worked out
-export const orderReceivedLE = (order) => order.surplusMovedToWallet || order.surplusMovedToWalletLE || order.paymentMovedToWallet || order.paymentMovedToWalletLE
-    ? orderPaymentsLE(order) : roundCents((order.payments || []).reduce((s, p) => s + paymentLE(p, orderFxRate(order)), 0));
-// t271: the same money as rows, one per payment, each in L.E. as paymentLE gives it; the cent of a half cent that went up is on the last payment
-export const receivedRowsLE = (order) => {
-    const rows = (order.payments || []).filter(Boolean).map(p => ({ p, le: paymentLE(p, orderFxRate(order)) })), cent = r2w(orderReceivedLE(order) - orderPaymentsLE(order));
-    if (cent && rows.length) rows[rows.length - 1].le = r2w(rows[rows.length - 1].le) + cent;
-    return rows;
-};
 export const orderPaidInLE = (order) => {
     if (!order) return 0;
     const fx = orderFxRate(order);
+    const paidLE = orderPaymentsLE(order);
     const movedLE = (le, oc) => (le !== undefined && le !== null && Number.isFinite(Number(le))) ? Number(le) : (Number(oc) || 0) * fx;
     // v1.0001220 (N1): both moves are taken off whatever the status (a reopened cancelled order keeps paymentMovedToWallet only for
     // the part its reopen could not take back from the general wallet, so the customer money is counted once).
     const outLE = r2w(movedLE(order.surplusMovedToWalletLE, order.surplusMovedToWallet) + movedLE(order.paymentMovedToWalletLE, order.paymentMovedToWallet));
-    const paidLE = orderReceivedLE(order);
     if (order.status === REJECTED) return Math.max(0, r2w(paidLE - outLE));
     return r2w(paidLE - outLE);
 };
@@ -135,37 +123,7 @@ const orderProjectNameAP = (order, orders = []) => {
 // t224: an invoice issued on the contract itself is owed like any other (open contract only; a closed one is settled by its call-offs). The one invoice of a
 // contract from before there was a list (id 'old-...') stays out, as it always did: its call-offs are receivables already.
 const contractClaimOf = (o) => contractClaim({ closed: isClosedBlanketRoot(o), rate: orderFxAP(o), invoices: invoicesOf(o).filter(i => !String(i.id).startsWith('old-')).map(i => dueOf(o, i)) });
-// t271: before, half a cent was often rounded down. An order that was invoiced or paid at that older figure stays at it: no cent (at a rate: no half
-// pound) becomes due again. `paidLE` = the money that pays the order. Returns { amount (order currency), amountLE }, as contractClaim does.
-const valueAt = (o, round) => { const amount = r2w(orderCommitmentGrossAP(o, round) - (o.appliesWithholdingTax ? orderWhtAmountAP(o, round) : 0)); return { amount, amountLE: round(amount * orderFxAP(o)) }; };
-// The older figure stays when the invoices say it, when the money kept on the order came to it once (shared/stoodAt.js), or when `paidLE` is that money.
-const standsBefore = (o, now, before) => now.amount !== before.amount
-    && (roundCents(invoicesOf(o).reduce((t, i) => t + dueOf(o, i).toPay, 0)) === before.amount || moneyStoodAt(o, before.amount, now.amount));
-const orderValue = (o, paidLE) => {
-    if (o.blanketOrder) return contractClaimOf(o);
-    const now = valueAt(o, roundCents), before = valueAt(o, r2w);
-    if (Math.abs(now.amountLE - before.amountLE) < 0.004) return now;
-    if (standsBefore(o, now, before)) return before;
-    return paidLE > before.amountLE - 0.004 && paidLE < Math.max(now.amountLE, before.amountLE + 0.01) - 0.004 ? before : now;
-};
-// t271: what the customer has to pay for an order, in its own currency, at the figure it stands at: money above it is an overpayment. `gross`: with the
-// 1% withholding in it, as the close of a blanket contract counts it.
-export const orderKeepsAP = (o) => {
-    const now = valueAt(o, roundCents), before = valueAt(o, r2w);
-    return (standsBefore(o, now, before) ? before : now).amount;
-};
-export const orderKeepsGrossAP = (o) => {
-    const now = orderCommitmentGrossAP(o), before = orderCommitmentGrossAP(o, r2w);
-    if (now === before) return now;
-    return standsBefore(o, valueAt(o, roundCents), valueAt(o, r2w)) || moneyStoodAt(o, before, now) ? before : now;
-};
-export const orderKeepsGrossLE = (o) => o.appliesWithholdingTax || o.blanketOrder ? roundCents(orderKeepsGrossAP(o) * orderFxAP(o)) : orderCommittedLE(o);
-// t271: the value of a blanket contract in L.E.; a contract whose money (`paidLE`, its call-offs' too) filled it at the older figure stays full.
-export const contractValueLE = (root, fx, paidLE) => {
-    const now = r2w(orderCommitmentGrossAP(root) * fx), before = r2w(orderCommitmentGrossAP(root, r2w) * fx);
-    return paidLE > before - 0.004 && paidLE < now ? before : now;
-};
-export const orderCommittedLE = (o, paidLE = orderPaidInLE(o)) => orderValue(o, paidLE).amountLE;
+export const orderCommittedLE = (o) => o.blanketOrder ? contractClaimOf(o).amountLE : r2w(r2w(orderCommitmentGrossAP(o) - (o.appliesWithholdingTax ? orderWhtAmountAP(o) : 0)) * orderFxAP(o));
 // R34 round 12 (validator 11, defect 5): the money a CLOSED blanket contract keeps after its close (paid - the surplus moved to the
 // customer general wallet) is the payment for its call-offs.
 // R34 round 13 (validator 12, defect 3): the close settles the contract and its call-offs as ONE account (paid on all of them minus the
@@ -181,22 +139,18 @@ export const closedContractCoverage = (orders = []) => {
         if (!root || root.status === REJECTED || !isClosedBlanketRoot(root) || isInternalStockOrder(root)) return;
         const calls = callOffsOfBlanket(root, orders).filter(c => !isInternalStockOrder(c) && sameCustomerName(c.customerName, root.customerName));
         if (!calls.length) return;
-        // t271: a contract closed with the older figures has no money for the cents of today. While the account (contract and call-offs together)
-        // is short, one call-off after the other goes back to its older figure, those paid above their value first; a settled account stays settled.
-        const rows = calls.map(c => ({ c, value: orderCommittedLE(c), paid: r2w(orderPaidInLE(c)) }));
-        let pool = r2w(orderPaidInLE(root)), short = r2w(rows.reduce((t, r) => t + r.value - r.paid, 0) - pool);
-        for (const r of short > 0.004 ? [...rows.filter(r => r.paid > r.value), ...rows.filter(r => r.paid <= r.value)] : []) {
-            if (short <= 0.004) break;
-            const less = r.c.blanketOrder ? 0 : r2w(r.value - valueAt(r.c, r2w).amountLE);
-            if (less > 0.004) { r.value = r2w(r.value - less); short = r2w(short - less); }
-        }
-        rows.forEach(({ c, value, paid }) => {
-            const over = r2w(paid - value);
-            if (over > 0.004) { pool = r2w(pool + over); covered.set(c.id, r2w((covered.get(c.id) || 0) - over)); }
+        let pool = r2w(orderPaidInLE(root));
+        const own = new Map();
+        calls.forEach(c => {
+            const committed = orderCommittedLE(c), paid = r2w(orderPaidInLE(c));
+            const over = r2w(paid - committed);
+            if (over > 0.004) { own.set(c.id, committed); pool = r2w(pool + over); covered.set(c.id, r2w((covered.get(c.id) || 0) - over)); }
+            else own.set(c.id, paid);
         });
-        rows.forEach(({ c, value, paid }) => {
-            const open = r2w(value - paid);
-            if (pool <= 0.004 || open <= 0.004) return;
+        calls.forEach(c => {
+            if (pool <= 0.004) return;
+            const open = r2w(orderCommittedLE(c) - own.get(c.id));
+            if (open <= 0.004) return;
             const take = r2w(Math.min(open, pool));
             covered.set(c.id, r2w((covered.get(c.id) || 0) + take));
             pool = r2w(pool - take);
@@ -211,8 +165,7 @@ export const closedContractCoverage = (orders = []) => {
 export const orderReceivableLE = (order, orders = []) => {
     if (!order || order.status === REJECTED || isInternalStockOrder(order)) return 0;
     const { covered, applied } = closedContractCoverage(orders);
-    const paid = r2w(orderPaidInLE(order) + (covered.get(order.id) || 0) - (applied.get(order.id) || 0));
-    return r2w(Math.max(0, orderCommittedLE(order, paid) - paid));
+    return r2w(Math.max(0, orderCommittedLE(order) - (orderPaidInLE(order) + (covered.get(order.id) || 0) - (applied.get(order.id) || 0))));
 };
 
 export const computeReceivables = (orders = [], ledger = null, customers = null) => {
@@ -228,9 +181,10 @@ export const computeReceivables = (orders = [], ledger = null, customers = null)
         // A blanket order commits nothing by itself: the customer owes what is CALLED OFF (each call-off carries its own amount).
         // The 1% withholding the customer keeps (base NET) is cleared in the Tax tab: it is not a receivable (ruling 2026-10-21 22:08).
         const fx = orderFxAP(o);
+        const committedOC = o.blanketOrder ? contractClaimOf(o).amount : r2w(orderCommitmentGrossAP(o) - (o.appliesWithholdingTax ? orderWhtAmountAP(o) : 0));
         const covLE = cov.covered.get(o.id) || 0, appLE = cov.applied.get(o.id) || 0; // R34 round 12: closed-contract coverage
         const paidOC = r2w(orderPaidInAP(o) + (covLE - appLE) / fx);
-        const paid = r2w(orderPaidInLE(o) + covLE - appLE), { amount: committedOC, amountLE: committed } = orderValue(o, paid);
+        const committed = r2w(committedOC * fx), paid = r2w(orderPaidInLE(o) + covLE - appLE);
         const row = { orderId: o.id, internalOrderNumber: o.internalOrderNumber, customerName: o.customerName, projectName: orderProjectNameAP(o, orders) || '(No Project)', status: o.status, blanketOrder: Boolean(o.blanketOrder), committed, paid, receivable: r2w(Math.max(0, committed - paid)), overpaid: r2w(Math.max(0, paid - committed)) };
         if (covLE > 0.004) row.coveredByContract = r2w(covLE);
         if (appLE > 0.004) row.appliedToCallOffs = r2w(appLE);

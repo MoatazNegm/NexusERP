@@ -36,8 +36,8 @@
  },
  {
   "step_number": "6",
-  "description": "[FB14805 half a cent] Orders of 4.30 with 5% tax (4.515): one new, one paid with 4.52, one paid with 4.51; the same in USD at 47.30, one new and one paid with 4.52. Made-up data on one private server, never the live database. Runner: scripts/fb14800/run.sh.",
-  "success_symptom": "The value is 4.52, in USD 213.80 L.E. Fully paid: 3 orders, 222.83 (4.52 + 4.51 + 213.80); not due: 2, 218.32. No paid order is left with a rest.",
+  "description": "[FB14805 what is settled stays settled] Made-up settled accounts of orders of 4.30 with 5% tax (4.51): a closed contract with a call-off of 4.51 paid with 50.00 and one of 114.00 paid with 68.51; a closed contract with one call-off of 4.51 paid with 50.00, 45.49 of it moved to the customer general wallet; the same in USD at 47.30; three orders of 4.51, two paid with 50.00 (45.49 each moved to the wallet), one paid with 4.51. Open the accounts and the dashboard; pay 0.01 on the closed contracts and their call-offs; pay 1.00 more on one order; issue the invoice of the order paid with 4.51; take the payment of 50.00 on the third order back. Made-up data on one private server, never the live database. Runner: scripts/fb14800/run.sh.",
+  "success_symptom": "Nothing is open or overpaid, all 7 orders (349.87) are fully paid, every customer statement ends at 0.00 and nothing stored changes. The 0.01 is refused on the closed contracts and their call-offs. The whole 1.00 goes to the wallet (90.98, then 91.98). The invoice says 4.51, as the payment. The payment is taken back with exactly the 45.49 it had put into the wallet (46.49 left), and this order is open again with 4.51.",
   "points": "1",
   "record": "status"
  },
@@ -72,7 +72,7 @@
  {
   "step_number": "11",
   "description": "[FB14810 where each role starts] Sign in as two finance users, as a user who has the finance role only through a group, and as ten other roles, admin and management included. Made-up data on one private server, never the live database. Runner: scripts/fb14800/ui.sh.",
-  "success_symptom": "The finance users start on the Finance Dashboard; the user of the group where they did before (CRM Contacts), because the server gives such a user no figures; admin and management on the Dashboard, all others on the first entry of their menu, as before (shipment on the Help Center, its own entry is switched on a moment later).",
+  "success_symptom": "The finance users start on the Finance Dashboard; the user of the group on Finance Operations as before, because the server gives such a user no figures; admin and management on the Dashboard, all others on the first entry of their menu, as before (shipment on the Help Center, its own entry is switched on a moment later).",
   "points": "1",
   "record": "status"
  },
@@ -185,13 +185,6 @@
   "step_number": "27",
   "description": "[FB14826 script errors] All the screens above. Made-up data on one private server, never the live database. Runner: scripts/fb14800/ui.sh.",
   "success_symptom": "No script error.",
-  "points": "1",
-  "record": "status"
- },
- {
-  "step_number": "28",
-  "description": "[FB14827 settled when half a cent was rounded down] Made-up data as the version before left it, when half a cent was rounded down (4.30 with 5% tax, 4.515, stood at 4.51): a closed contract with a call-off of 4.51 paid with 50.00 and one of 114.00 paid with 68.51; a closed contract with one call-off of 4.51 paid with 50.00, 45.49 of it moved to the customer general wallet; the same in USD at 47.30; three orders of 4.51, two paid with 50.00 (45.49 each moved to the wallet), one paid with 4.51. Open the accounts and the dashboard; pay 0.01 on the closed contracts and their call-offs; pay 1.00 more on one order; issue the invoice of the order paid with 4.51; take the payment of 50.00 on the third order back. Made-up data on one private server, never the live database. Runner: scripts/fb14800/run.sh.",
-  "success_symptom": "Nothing is open or overpaid, all 7 orders (349.87) are fully paid, every customer statement ends at 0.00 and nothing stored changes. The 0.01 is refused on the closed contracts and their call-offs. The whole 1.00 goes to the wallet (90.98, then 91.98). The invoice says 4.51, as the payment. The payment is taken back with exactly the 45.49 it had put into the wallet (46.49 left), and this order is open again with 4.52, today's figure.",
   "points": "1",
   "record": "status"
  }
