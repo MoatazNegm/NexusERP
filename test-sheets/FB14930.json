@@ -1,0 +1,58 @@
+[
+ {
+  "step_number": "1",
+  "description": "[FB14930 sync-all with a cut-off local copy] The stored file is 300,000 bytes, the local one is its first part. Press \"Sync All Existing Documents\". Made-up data on private servers, no network, small disks in memory, never the live database. Runner: scripts/fb14930/run.sh.",
+  "success_symptom": "The stored file stays whole, the local one is fetched again and named.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "2",
+  "description": "[FB14931 other content] A shorter local file with other content; the same length; a name that differs in capitals only. Made-up data on private servers, no network, small disks in memory, never the live database. Runner: scripts/fb14930/run.sh.",
+  "success_symptom": "Both files stay and are named with both sizes, in English and Arabic.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "3",
+  "description": "[FB14932 a longer local file] A longer local file over a stored one. Made-up data on private servers, no network, small disks in memory, never the live database. Runner: scripts/fb14930/run.sh.",
+  "success_symptom": "It is stored; the former one stands in \"replaced/\" and is named.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "4",
+  "description": "[FB14933 the store misbehaves] 429, 500, an odd answer, no answer, a broken or short download, a file that changes in between. Made-up data on private servers, no network, small disks in memory, never the live database. Runner: scripts/fb14930/run.sh.",
+  "success_symptom": "Nothing is replaced, each is counted as an error or named; the next sync-all does it.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "5",
+  "description": "[FB14934 full upload disk] The whole file does not fit. Made-up data on private servers, no network, small disks in memory, never the live database. Runner: scripts/fb14930/run.sh.",
+  "success_symptom": "The cut-off copy stays as it was and is named; nothing is left behind.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "6",
+  "description": "[FB14935 after a restore] Full restore, live, sandbox and strict, with longer, equal and shorter stored files. Made-up data on private servers, no network, small disks in memory, never the live database. Runner: scripts/fb14930/run.sh.",
+  "success_symptom": "A restored file wins when it is not shorter; the former one is set aside; a longer stored file stays and is named above the Dropbox buttons (\"Last sync on this server\").",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "7",
+  "description": "[FB14936 documents under their own name] Send \"scan.pdf\" with an order twice, with other content. Made-up data on private servers, no network, small disks in memory, never the live database. Runner: scripts/fb14930/run.sh.",
+  "success_symptom": "Both stay, the second as \"scan (1).pdf\"; the answer has its real name.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "8",
+  "description": "[FB14937 many files] 200 equal files; 30 short files with other content. Made-up data on private servers, no network, small disks in memory, never the live database. Runner: scripts/fb14930/run.sh.",
+  "success_symptom": "One call for each equal file; the text stays short, all 30 are in the answer and the log.",
+  "points": "1",
+  "record": "status"
+ }
+]

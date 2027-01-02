@@ -40,6 +40,7 @@ import {
 import { isInternalStockOrder } from '../shared/orderMoney';
 import { lowerText } from '../utils'; // blank page gap fix: the order search reads a stored description as text only
 import { MOCK_ORDERS, MOCK_CUSTOMERS, MOCK_INVENTORY, MOCK_SUPPLIERS, INITIAL_USER_GROUPS, DEFAULT_USERS, INITIAL_CONFIG } from '../constants';
+import { fromHeader } from '../shared/archiveNotice.js';
 import { orderModelsByHealth, settingsSaveBody } from '../shared/aiModels.js';
 // Blank screens from odd stored records: every fetch( in this file goes through the read-side text guard (services/textGuard.ts).
 import { guardedFetch as fetch } from './textGuard';
@@ -1113,7 +1114,7 @@ class DataService {
       const err = await response.json().catch(() => ({}));
       throw new Error(err.error || 'Failed to read Dropbox status');
     }
-    return response.json() as Promise<{ configured: boolean; connected: boolean; enabled: boolean; strict?: boolean; reachable?: boolean | null; autoUploadExternalSubmissions: boolean; folderPath: string; appKey: string; appSecretConfigured: boolean; refreshTokenConfigured: boolean; connectedAccount?: string; connectedAt?: string; callbackUrl?: string }>;
+    return response.json() as Promise<{ configured: boolean; connected: boolean; enabled: boolean; strict?: boolean; reachable?: boolean | null; autoUploadExternalSubmissions: boolean; folderPath: string; appKey: string; appSecretConfigured: boolean; refreshTokenConfigured: boolean; connectedAccount?: string; connectedAt?: string; lastSync?: { at: string; message: string; messageAr: string } | null; callbackUrl?: string }>;
   }
 
   async testDropbox(credentials?: { appKey?: string; appSecret?: string; refreshToken?: string }) {
@@ -1200,7 +1201,7 @@ class DataService {
       const err = await response.json().catch(() => ({}));
       throw new Error(err.error || 'Failed to sync documents to Dropbox');
     }
-    return response.json() as Promise<{ success: boolean; count: number; errors: number; message: string }>;
+    return response.json() as Promise<{ success: boolean; count: number; errors: number; message: string; messageAr?: string; kept?: { file: string }[] }>;
   }
 
   async uploadExternalSubmission(file: File, metadata: { orderId?: string; internalOrderNumber?: string; customerReferenceNumber?: string; customerName?: string }) {
@@ -1773,7 +1774,7 @@ class DataService {
   // Backup/Restore needs to be updated to use API export/import if we want it.
   // The user asked to migrate data to backend. 
   // We can implement 'exportSecureBackup' by fetching all data from API.
-  async exportSecureBackup(config: AppConfig, passcode: string): Promise<Blob> {
+  async exportSecureBackup(config: AppConfig, passcode: string): Promise<Blob & { missing?: { count: number; names: string[] } | null }> {
     try {
       const response = await fetch(`${BACKEND_URL}/api/v1/backup`, {
         headers: this.getAuthHeaders()
@@ -1788,7 +1789,7 @@ class DataService {
       // If we want to support the previous "Secure" flow, we would need crypto-js.
       // Assuming straightforward dump for now.
 
-      return new Blob([jsonStr], { type: 'application/json' });
+      return Object.assign(new Blob([jsonStr], { type: 'application/json' }), { missing: fromHeader(response.headers.get('X-Archive-Missing')) }); // t266: data that could not be read
     } catch (err: any) {
       console.error(`Backup failed: ${err.message}`);
       throw err;
@@ -1812,7 +1813,8 @@ class DataService {
       });
 
       if (!response.ok) {
-        throw new Error("Server rejected restore request");
+        const err = await response.json().catch(() => ({}));
+        throw new Error(err.error || "Server rejected restore request"); // t268: the server says what was refused
       }
 
       const currentConfig = await this.getAppConfig();
@@ -1835,15 +1837,21 @@ class DataService {
     return true;
   }
 
-  async exportFullSystemBackup(passcode: string): Promise<Blob> {
-    const response = await fetch(`${BACKEND_URL}/api/v1/full-backup?password=${encodeURIComponent(passcode)}`, {
+  async exportFullSystemBackup(passcode: string): Promise<Blob & { missing?: { count: number; names: string[] } | null }> {
+    // t266: the server breaks the download off when a file cannot be taken whole; why is asked with the same `run`. Asked after every
+    // download: a proxy may hand on a broken one as a complete one.
+    const run = Array.from(crypto.getRandomValues(new Uint8Array(12)), b => b.toString(16).padStart(2, '0')).join('');
+    const failed = (err: any) => Object.assign(new Error(err.error || "Full backup failed"), err.errorAr ? { errorAr: err.errorAr } : {});
+    const response = await fetch(`${BACKEND_URL}/api/v1/full-backup?password=${encodeURIComponent(passcode)}&run=${run}`, {
       headers: this.getAuthHeaders()
     });
-    if (!response.ok) {
-      const err = await response.json().catch(() => ({}));
-      throw new Error(err.error || "Full backup failed");
-    }
-    return await response.blob();
+    if (!response.ok) throw failed(await response.json().catch(() => ({})));
+    const blob = await response.blob().catch(() => null);
+    const stopped: any = await fetch(`${BACKEND_URL}/api/v1/full-backup/stopped?run=${run}`, { headers: this.getAuthHeaders() })
+      .then(r => r.ok ? r.json() : {}).catch(() => ({}));
+    if (stopped.error) throw failed(stopped);
+    if (!blob) throw failed({ error: 'The archive broke off before it was complete. No archive was made. Please start it again.', errorAr: 'انقطع تنزيل الأرشيف قبل اكتماله. لم يتم إنشاء أي أرشيف. يرجى البدء من جديد.' });
+    return Object.assign(blob, { missing: fromHeader(response.headers.get('X-Archive-Missing')) }); // t267: files behind links that are not in it
   }
 
 

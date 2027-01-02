@@ -59,3 +59,6 @@ scripts/cnp-harness/downloads/
 scripts/cnp-harness/__pycache__/
 
 db.sandbox.*.sync*
+# t268: a mark beside the kept sign-in state, and a new file before it takes the place of the old one
+db.sandbox.*.older
+db.*.tmp

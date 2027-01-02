@@ -1,0 +1,58 @@
+[
+ {
+  "step_number": "1",
+  "description": "[FB14920 saves of live data] Fill the data disk; then a new customer, an order save, a customer advance, a supplier payment; read; make room and save again. Made-up data on private servers, no network, small disks in memory, never the live database. Runner: scripts/fb14920/run.sh.",
+  "success_symptom": "Each save is refused with \"no space left\" in both languages (507); the data file and its kept copy are as before, nothing is left beside them; reading goes on; with room the next save works and holds only its own change.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "2",
+  "description": "[FB14921 data file behind a link, or with a mount of its own] The same with such a data file, also through a linked folder with a relative link. Made-up data on private servers, no network, small disks in memory, never the live database. Runner: scripts/fb14920/run.sh.",
+  "success_symptom": "The same; the link stays a link; the file keeps its rights and owner.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "3",
+  "description": "[FB14922 a sandbox] The same in a sandbox; empty the sandbox on a full disk. Made-up data on private servers, no network, small disks in memory, never the live database. Runner: scripts/fb14920/run.sh.",
+  "success_symptom": "Refused; the data and its upload files stay.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "4",
+  "description": "[FB14923 uploaded files] Fill the upload disk: upload a document, send a base64 cost sheet, open a file that is only in the file store; the connection breaks while it is opened. Made-up data on private servers, no network, small disks in memory, never the live database. Runner: scripts/fb14920/run.sh.",
+  "success_symptom": "Refused without a part left; the opened file is shown and no cut-off copy is kept.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "5",
+  "description": "[FB14924 sign-in state of a sandbox] Sign in to a sandbox whose files do not fit a second time; \"back to the sign-in state\"; restart in between; a journal that does not fit. Made-up data on private servers, no network, small disks in memory, never the live database. Runner: scripts/fb14920/run.sh.",
+  "success_symptom": "Sign-in works, the kept state stays whole; going back is refused (409 or 507) and loses nothing; after a sign-in with room it works.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "6",
+  "description": "[FB14925 older data with sheets inside] A data file of an older version with cost sheets inside, on a full disk, read many times; a file of the same name with other content stands there. Made-up data on private servers, no network, small disks in memory, never the live database. Runner: scripts/fb14920/run.sh.",
+  "success_symptom": "Each sheet gets one file, once; the file that stood there stays and the sheet gets another name.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "7",
+  "description": "[FB14926 a restore that brings sandboxes] JSON restore and users / groups restore where a sandbox does not fit. Made-up data on private servers, no network, small disks in memory, never the live database. Runner: scripts/fb14920/run.sh.",
+  "success_symptom": "The answer names the sandboxes that were not stored; the live part is stored.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "8",
+  "description": "[FB14927 missing data file and the remote store] Start without the data file on a full disk; start that loads the remote store; a refused save with a remote store. Made-up data on private servers, no network, small disks in memory, never the live database. Runner: scripts/fb14920/run.sh.",
+  "success_symptom": "No empty or cut file; a refused save is not sent to the store.",
+  "points": "1",
+  "record": "status"
+ }
+]
