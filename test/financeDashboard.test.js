@@ -62,3 +62,10 @@ test('a supplier PO without a recorded invoice is never late, however old it is 
     const db = { orders: [order], supplierInvoices: [], supplierPayments: [{ id: 'p', supplierId: 's1', amount: 30, date: '2020-04-01', allocations: [{ componentId: 'C', orderId: 'o', amount: 30 }] }] };
     assert.deepEqual(seen(purchasesByPaymentState(allPurchasesWithMoney(db), TODAY)), { not_due: [270, 0, 's1|A', 's1|B', 's1|C'] });
 });
+test('the rows of Supplier POs find their slice, also a PO somebody numbered "N/A" next to one without a number', async () => {
+    const { poKeyOfRow } = await import('../shared/supplierPos.js');
+    const part = (id, poNumber) => ({ id, supplierId: 's1', supplierName: 's1', ...(poNumber ? { poNumber } : {}), source: 'PROCUREMENT', status: 'ORDERED', description: id, quantity: 1, unitCost: 100, taxPercent: 0 });
+    const keys = allPurchasesWithMoney({ orders: [{ id: 'o', internalOrderNumber: 'N', status: 'LOGGED', items: [{ id: 'l', components: [part('A', 'N/A'), part('B'), part('C', 'P1')] }] }], supplierInvoices: [], supplierPayments: [] }).map(p => p.key);
+    const row = (num, more = '') => poKeyOfRow({ id: `o__s1__${num}${more}`, orderId: 'o', supplierId: 's1', poNumber: num === 'NO_PO' ? 'N/A' : num });
+    assert.deepEqual([row('N/A'), row('NO_PO'), row('P1')].sort(), keys.sort()); assert.equal(row('NO_PO', '__kept_rv'), row('NO_PO'));
+});

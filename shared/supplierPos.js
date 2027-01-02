@@ -85,3 +85,10 @@ export const invoicesFit = (purchases, records) => {
             && s.invoices.every(i => list(i.parts).every(p => { const l = lines.get(p.lineId); return l && Math.abs(l.pricePerUnit - p.pricePerUnit) < 1e-9 && Math.abs(l.taxPercent - p.taxPercent) < 1e-9; }));
     });
 };
+
+// t271: the key above for a row of Finance > Supplier POs, which shows "N/A" for a PO without a number; "N/A" can also be the number somebody typed.
+// The id of the row (order__supplier__number) tells them apart.
+export const poKeyOfRow = (row) => {
+    const without = `${row.orderId}__${row.supplierId}__NO_PO`;
+    return row.id === without || row.id === `${without}__kept_rv` ? `${row.supplierId}||${row.orderId}` : `${row.supplierId}|${row.poNumber}`;
+};
