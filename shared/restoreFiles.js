@@ -3,9 +3,7 @@
 // A link stays a link, its target gets the files. A file that is only on the disk stays. What is written over can be put back (undo).
 import fs from 'node:fs';
 import path from 'node:path';
-import { createRequire } from 'node:module';
-
-const unzipper = createRequire(import.meta.url)('unzipper');
+import unzipper from 'unzipper'; // a plain import: Vercel packs only the modules it can see, and the server does not start without one (t276)
 
 const WORK = '.restore-'; // the folder for the files on their way: in the uploads folder, and in each folder below it that lies on another disk
 const NOTHING = ['Nothing was restored.', 'لم تتم استعادة أي شيء.'];
