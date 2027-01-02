@@ -1,0 +1,58 @@
+[
+ {
+  "step_number": "1",
+  "description": "[FB14940 a file that may not be read] Full backup, live and sandbox, with such a file in the folder. Made-up data on private servers, no network, small disks in memory, never the live database. Runner: scripts/fb14940/run.sh.",
+  "success_symptom": "Refused with its name in both languages.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "2",
+  "description": "[FB14941 a save and an upload that fail half way] Fill the data disk and save a customer; fill the upload disk and upload a document. Made-up data on private servers, no network, small disks in memory, never the live database. Runner: scripts/fb14940/run.sh.",
+  "success_symptom": "Both refused; the data file is byte for byte as before; no part of the upload stays.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "3",
+  "description": "[FB14942 a backup in the middle of it] With the data disk still full, a link out, a link to a stand-in key, a name that is no valid text and an unreadable sandbox file: full backup. Made-up data on private servers, no network, small disks in memory, never the live database. Runner: scripts/fb14940/run.sh.",
+  "success_symptom": "Whole; every file byte for byte; it names the link, the odd name and the sandbox file, and holds nothing of the key.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "4",
+  "description": "[FB14943 a file goes away during the backup] Move a file away while the download runs; restore what came. Made-up data on private servers, no network, small disks in memory, never the live database. Runner: scripts/fb14940/run.sh.",
+  "success_symptom": "The download is cut and the reason names the file; the restore of it is refused and changes nothing.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "5",
+  "description": "[FB14944 a restore that does not fit] Change two files, fill the upload disk, restore the backup. Made-up data on private servers, no network, small disks in memory, never the live database. Runner: scripts/fb14940/run.sh.",
+  "success_symptom": "Refused; every file and the data as before.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "6",
+  "description": "[FB14945 restore on an empty server] Restore the backup of FB14942 into an empty folder and compare every file. Made-up data on private servers, no network, small disks in memory, never the live database. Runner: scripts/fb14940/run.sh.",
+  "success_symptom": "Every file is there byte for byte and none besides; the customers are the stored ones; each document opens.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "7",
+  "description": "[FB14946 the same with a file store] The store holds a longer, an equally long and an equal file. Backup, restore. Made-up data on private servers, no network, small disks in memory, never the live database. Runner: scripts/fb14940/run.sh.",
+  "success_symptom": "The longer one stays and is named; the equally long one is replaced and its former content kept; the other files are stored.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "8",
+  "description": "[FB14947 a cut-off copy and a full upload disk] Sync-all without room, then with room, then a backup. Made-up data on private servers, no network, small disks in memory, never the live database. Runner: scripts/fb14940/run.sh.",
+  "success_symptom": "Without room nothing is lost and it is named; with room the whole file is fetched and the backup holds it.",
+  "points": "1",
+  "record": "status"
+ }
+]

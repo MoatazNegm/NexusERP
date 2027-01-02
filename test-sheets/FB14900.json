@@ -1,0 +1,44 @@
+[
+ {
+  "step_number": "1",
+  "description": "[FB14900 new install and a quiet folder] Full backup, live, in a sandbox and with a sandbox-only key: on a new install without any file, then with 300 files, hidden, empty and Arabic names, links. Made-up data on private servers, no network, small disks in memory, never the live database. Runner: scripts/fb14900/run.sh.",
+  "success_symptom": "The backup ends; every file, link and folder is in it byte for byte with its rights.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "2",
+  "description": "[FB14901 a file goes away while the backup runs] Move a file, then a folder, away before its turn; move the file away that is being read. Made-up data on private servers, no network, small disks in memory, never the live database. Runner: scripts/fb14900/run.sh.",
+  "success_symptom": "Before its turn: the download is cut, is no archive, and the screen names the file in English or Arabic. While it is read: the file is in the archive, whole.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "3",
+  "description": "[FB14902 a file changes while it is read] Cut it short, make it longer, write it over in the same second. Made-up data on private servers, no network, small disks in memory, never the live database. Runner: scripts/fb14900/run.sh.",
+  "success_symptom": "Each time the download is cut and the file is named; never an archive that looks whole.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "4",
+  "description": "[FB14903 known before the first byte] A pipe in the folder; the uploads folder itself gone; the uploads folder is a link. Made-up data on private servers, no network, small disks in memory, never the live database. Runner: scripts/fb14900/run.sh.",
+  "success_symptom": "The first two are refused with the name (500, both languages), nothing is downloaded. With the link the backup is whole.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "5",
+  "description": "[FB14904 names and data that cannot be read] A file whose name is no valid text; the data file of a sandbox that is no JSON. Full backup and JSON backup. Made-up data on private servers, no network, small disks in memory, never the live database. Runner: scripts/fb14900/run.sh.",
+  "success_symptom": "The backup is made with all the rest and names them (header X-Archive-Missing, and on the screen in the yellow or blue message with the warning sign, not the green one).",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "6",
+  "description": "[FB14905 around it] The caller leaves half way; two backups at once; a user who is no admin; the download by the screen. Made-up data on private servers, no network, small disks in memory, never the live database. Runner: scripts/fb14900/run.sh.",
+  "success_symptom": "No file stays open; each backup has its own answer; 403; the screen hands over a whole archive only.",
+  "points": "1",
+  "record": "status"
+ }
+]
