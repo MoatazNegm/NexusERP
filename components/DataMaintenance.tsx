@@ -3,6 +3,7 @@ import { dataService } from '../services/dataService';
 import { MoneyAccountsEditor, moneyErrorText, useMoneyAccounts, ledgerAccountLabel } from './TreasuryBankView'; // R36 B3: money accounts (cash boxes and banks) in Settings
 import { useLanguage } from '../contexts/LanguageContext';
 import { CnpAccountsEditor } from './CnpAccountsEditor'; // R47 WP4: Settings > CnP accounts
+import { noticeText } from '../shared/archiveNotice.js';
 import { CLAUDE_MODELS, DEFAULT_CLAUDE_MODEL, OPENROUTER_DEFAULT_MODELS, MAX_AI_MODELS, AI_MODEL_NAME_RE, isOpenRouterUrl, normalizeModelList } from '../shared/aiModels';
 import { AppConfig, UserGroup, UserRole, User, OpenAIConfig, EmailConfig, HelpLink, GoogleDriveConfig, LocalStorageConfig, StorageBackend, ApiKey, SandboxMember, DropboxConfig } from '../types';
 
@@ -61,7 +62,7 @@ export const DataMaintenance: React.FC<DataMaintenanceProps> = ({ config, onConf
   useEffect(() => { if (requestedTab) setActiveTab(requestedTab.tab); }, [requestedTab?.tab, requestedTab?.n]);
   useEffect(() => { onTabChange?.(activeTab); }, [activeTab]);
   const [isProcessing, setIsProcessing] = useState(false);
-  const [message, setMessage] = useState<{ type: 'success' | 'error' | 'info', text: string } | null>(null);
+  const [message, setMessage] = useState<{ type: 'success' | 'error' | 'info' | 'warning', text: string } | null>(null);
   const { language } = useLanguage(); // R36 B3c: refusal text of a ledger account name in the screen language
   // REL-OBS item 1: the money accounts (read only) so the Ledger accounts list can show a money account's English name on an English screen
   const { list: moneyAccountList } = useMoneyAccounts();
@@ -1144,7 +1145,7 @@ export const DataMaintenance: React.FC<DataMaintenanceProps> = ({ config, onConf
       link.download = backupFileName.endsWith('.nxback') ? backupFileName : `${backupFileName}.nxback`;
       link.click();
 
-      setMessage({ type: 'success', text: 'Encrypted backup generated.' });
+      setMessage(blob.missing ? { type: 'warning', text: noticeText(blob.missing, language) } : { type: 'success', text: 'Encrypted backup generated.' });
       setPasscode('');
     } catch (e) {
       setMessage({ type: 'error', text: 'Backup failed.' });
@@ -1164,7 +1165,7 @@ export const DataMaintenance: React.FC<DataMaintenanceProps> = ({ config, onConf
       link.download = backupFileName.endsWith('.nxarchive') ? backupFileName : `${backupFileName}.nxarchive`;
       link.click();
 
-      setMessage({ type: 'success', text: 'Secure full system archive generated successfully.' });
+      setMessage(blob.missing ? { type: 'warning', text: noticeText(blob.missing, language) } : { type: 'success', text: 'Secure full system archive generated successfully.' });
       setPasscode('');
     } catch (e: any) {
       setMessage({ type: 'error', text: (language === 'ar' && e.errorAr) || e.message || 'Secure full backup failed.' });
@@ -1389,7 +1390,7 @@ export const DataMaintenance: React.FC<DataMaintenanceProps> = ({ config, onConf
         <div className={`p-4 rounded-2xl text-sm font-bold flex items-center gap-3 animate-in fade-in slide-in-from-top-2 ${message.type === 'success' ? 'bg-emerald-50 text-emerald-700 border border-emerald-100' :
           message.type === 'error' ? 'bg-rose-50 text-rose-700 border border-rose-100' : 'bg-blue-50 text-blue-700 border border-blue-100'
           }`}>
-          <i className={`fa-solid ${message.type === 'success' ? 'fa-circle-check' : message.type === 'error' ? 'fa-triangle-exclamation' : 'fa-circle-notch fa-spin'}`}></i>
+          <i className={`fa-solid ${message.type === 'success' ? 'fa-circle-check' : message.type === 'error' || message.type === 'warning' ? 'fa-triangle-exclamation' : 'fa-circle-notch fa-spin'}`}></i>
           {message.text}
         </div>
       )}

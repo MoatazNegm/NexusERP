@@ -15,6 +15,8 @@ import { createRequire } from 'module';
 const require = createRequire(import.meta.url);
 const archiver = require('archiver');
 import { readyEntries, sendArchive, stoppedArchive } from './shared/packArchive.js'; // t266: an archive holds every file or is broken off
+import { listFolder, usedNames } from './shared/folderList.js'; // t267: files behind links in the uploads folder
+import { toHeader } from './shared/archiveNotice.js';
 import { decryptArchive, unpackArchive } from './shared/unpackArchive.js'; // t263: a restore takes the whole archive or nothing
 import { bringIn, linksOf, refusal } from './shared/restoreFiles.js'; // t264: the files first, the data last, and everything looked at before
 import { API_USER_GUIDE_MARKDOWN, API_USER_GUIDE_JSON, getUserGuideMarkdown, getUserGuideJson } from './api_user_guide.js';
@@ -19511,9 +19513,17 @@ const BACKUP_ADMIN_ERROR = 'Admin privileges are required to export a backup.';
 const RESTORE_ADMIN_ERROR = 'Admin privileges are required to restore a backup.';
 const USERS_GROUPS_ADMIN_ERROR = 'Admin privileges are required to export or restore users and groups.';
 const requireAdminFor = (msg) => (req, res, next) => (isAdminUser(req) ? next() : res.status(403).json({ error: msg }));
+// t266, t267: what a backup does not hold, or not completely, is said with the good answer, for the screen and for scripts.
+const sayMissing = (res, missing) => {
+    if (!missing.length) return;
+    console.warn(`[Backup] Not, or not completely, in the archive: ${missing.slice(0, 20).join(', ')}${missing.length > 20 ? ` and ${missing.length - 20} more` : ''}`);
+    res.set('X-Archive-Missing', toHeader(missing));
+    res.set('Access-Control-Expose-Headers', 'X-Archive-Missing');
+};
 app.get('/api/v1/backup', (req, res) => {
     if (!isAdminUser(req)) return res.status(403).json({ error: BACKUP_ADMIN_ERROR });
     const db = getDb(req);
+    const unread = dbReadGuard.failedSince(getDbPath(req)) ? ['db.json'] : [];
     // CX10: a backup must always restore; add the collections the restore requires when the database has none yet.
     for (const col of ['customers', 'orders', 'inventory', 'suppliers', 'procurement', 'userGroups', 'users', 'settings', 'modules']) {
         if (!db[col]) db[col] = [];
@@ -19527,13 +19537,16 @@ app.get('/api/v1/backup', (req, res) => {
                 const owner = file.replace('db.sandbox.', '').replace('.json', '');
                 try {
                     sandboxes[owner] = JSON.parse(fs.readFileSync(path.join(__dirname, file), 'utf8'));
-                } catch {}
+                } catch { unread.push(file); }
             }
         } catch (e) {
+            unread.push('db.sandbox.*.json');
             console.error("[Backup] Error bundling sandboxes:", e);
         }
+        sayMissing(res, unread);
         res.json(stripRelayPasswordsDb({ ...db, _sandboxes: sandboxes })); // R37: no relay password in a backup
     } else {
+        sayMissing(res, unread);
         res.json(stripRelayPasswordsDb(db));
     }
 });
@@ -19547,32 +19560,46 @@ app.get('/api/v1/full-backup', async (req, res) => {
         }
 
         const entries = []; // t266: what goes into the archive, see shared/packArchive.js
+        const stores = []; // t267: the data whose records say which files behind links are used
+        const unread = []; // t266: data files that cannot be read: said like the files that are missing
         if (isSandbox(req)) {
             const sandboxDb = getDb(req);
             entries.push({ name: "db.json", text: JSON.stringify(stripRelayPasswordsDb(sandboxDb), null, 2) }); // R37
-            entries.push({ name: 'uploads', folder: UPLOADS_BASE }); // made when the server starts: not there = refused, never an archive without the files
+            if (dbReadGuard.failedSince(getDbPath(req))) unread.push('db.json');
+            if (!uploadsNoLiveAccess(req)) stores.push(sandboxDb); // a limited caller can write the store: its values open nothing outside
         } else {
             const liveDb = readDb(DB_PATH);
             entries.push({ name: "db.json", text: JSON.stringify(stripRelayPasswordsDb(liveDb), null, 2) }); // R37
+            if (dbReadGuard.failedSince(DB_PATH)) unread.push('db.json'); // what was packed is the kept older copy
+            stores.push(liveDb);
 
             try {
                 const files = fs.readdirSync(__dirname).filter(f => f.startsWith('db.sandbox.') && f.endsWith('.json') && !f.endsWith('.local.bak') && !f.endsWith('.tmp'));
                 for (const file of files) {
-                    // R37: sandbox files go in without the relay password (an unreadable file is left out and logged)
-                    try { entries.push({ name: file, text: JSON.stringify(stripRelayPasswordsDb(JSON.parse(fs.readFileSync(path.join(__dirname, file), 'utf8'))), null, 2) }); }
-                    catch (e) { console.error(`[Full Backup] Sandbox file ${file} left out (not readable as JSON): ${e.message}`); }
+                    // R37: sandbox files go in without the relay password (an unreadable file is left out, logged and named in the answer)
+                    try {
+                        const data = JSON.parse(fs.readFileSync(path.join(__dirname, file), 'utf8'));
+                        entries.push({ name: file, text: JSON.stringify(stripRelayPasswordsDb(data), null, 2) });
+                        stores.push(data);
+                    }
+                    catch (e) { unread.push(file); console.error(`[Full Backup] Sandbox file ${file} left out (not readable as JSON): ${e.message}`); }
                 }
             } catch (e) {
+                unread.push('db.sandbox.*.json');
                 console.error("[Full Backup] Error bundling sandboxes:", e);
             }
-
-            entries.push({ name: 'uploads', folder: UPLOADS_BASE }); // made when the server starts: not there = refused, never an archive without the files
         }
 
+        const used = usedNames(stores, ['uploads', '/uploads', './uploads', UPLOADS_BASE, path.relative(__dirname, UPLOADS_BASE)], 'uploads');
+        const types = [...UPLOAD_TYPES_DOC_IMAGE, ...UPLOAD_TYPES_RECEIPT, ...UPLOAD_TYPES_COST_SHEET];
+        const { entries: files, missing: away } = await listFolder({ folder: UPLOADS_BASE, name: 'uploads', used, types });
+        const missing = [...unread, ...away];
+        for (const file of files) entries.push(file); // the folder is made when the server starts: not there = refused, never an archive without the files
         const ready = await readyEntries(entries); // throws, with the name, when a file cannot be taken: nothing has been sent yet
         const date = new Date().toISOString().slice(0, 10);
         res.set('Content-Type', 'application/octet-stream');
         res.set('Content-Disposition', `attachment; filename=nexus-full-archive-${date}.nxarchive`);
+        sayMissing(res, missing);
         await sendArchive(res, ready, { password, zip: new archiver.ZipArchive({ zlib: { level: 9 } }), run: req.query.run });
     } catch (err) {
         console.error("Full secure backup failed:", err);
