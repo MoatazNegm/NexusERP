@@ -7,6 +7,7 @@ import * as XLSX from 'xlsx';
 import { SupplierScheduleButton } from './SupplierInvoices'; // t260
 import { PartHistory } from './PartHistory';
 import { useLanguage, LanguageProvider } from '../contexts/LanguageContext';
+import { focusNext } from '../utils/focusNext';
 import { LanguageToggle } from './LanguageToggle';
 import { getItemEffectiveQty, getOrderPoType, getPoTypeConfig, safeHtml2Canvas, plainText, lowerText, numOf, asList, objList } from '../utils';
 import { getDynamicOrderStatusStyle } from '../constants';
@@ -779,10 +780,10 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
   useEffect(() => { onTabChange?.(activeTab); }, [activeTab]);
   const [searchTerm, setSearchTerm] = useState('');
   const [expandedOrderIds, setExpandedOrderIds] = useState<Set<string>>(new Set());
-  // Trade/Manufacture and Outsourcing view switch: 1 compact row per order -> 2 the full order card (as before; the default, so nothing is hidden) -> 3 the card with its components.
+  // Trade/Manufacture and Outsourcing view switch: 1 compact row per order (the default, t272) -> 2 the full order card -> 3 the card with its components.
   // rowsLevelByTab applies to every order of that tab, also ones that load later; fullRowIds holds per-order exceptions keyed `${tab}:${group id}`
   // (true = full card opened from its compact row, false = folded back to the compact row).
-  const [rowsLevelByTab, setRowsLevelByTab] = useState<Record<'purchases' | 'outsourcing', 1 | 2 | 3>>({ purchases: 2, outsourcing: 2 });
+  const [rowsLevelByTab, setRowsLevelByTab] = useState<Record<'purchases' | 'outsourcing', 1 | 2 | 3>>({ purchases: 1, outsourcing: 1 });
   const [fullRowIds, setFullRowIds] = useState<Record<string, boolean>>({});
 
   const toggleOrderExpand = (orderId: string) => {
@@ -3121,7 +3122,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                   return { resourceCount: count, realCost: cost, invoiceTotal: inv, sheetProjectName, projectMissing };
                 })();
 
-                // Trade/Manufacture and Outsourcing levels: 1 the compact row -> click -> 2 the full card (as before, the default) -> click its header -> 3 its components.
+                // Trade/Manufacture and Outsourcing levels: 1 the compact row (the default) -> click -> 2 the full card -> click its header -> 3 its components.
                 const rowsTabKey: 'purchases' | 'outsourcing' = activeTab === 'outsourcing' ? 'outsourcing' : 'purchases';
                 const fullRowKey = `${rowsTabKey}:${group.id}`;
                 const showFullCard = isExpanded || (fullRowIds[fullRowKey] ?? rowsLevelByTab[rowsTabKey] >= 2);
@@ -3177,12 +3178,14 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                             <i className="fa-solid fa-file-export fa-flip-horizontal"></i>
                           </button>
                         )}
-                        <span
-                          className="text-[12px] font-semibold text-blue-600 whitespace-nowrap cursor-pointer"
-                          onClick={() => setFullRowIds(prev => ({ ...prev, [fullRowKey]: true }))}
+                        <button
+                          type="button"
+                          data-testid={`proc-compact-open-${group.id}`}
+                          className="text-[12px] font-semibold text-blue-600 whitespace-nowrap cursor-pointer hover:underline"
+                          onClick={(e) => { focusNext(e, `proc-compact-back-${group.id}`); setFullRowIds(prev => ({ ...prev, [fullRowKey]: true })); }}
                         >
                           {isAr ? 'التفاصيل' : 'Details'} <i className="fa-solid fa-chevron-down text-[9px]"></i>
-                        </span>
+                        </button>
                       </span>
                     </div>
                   );
@@ -3201,6 +3204,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                           data-testid={`proc-compact-back-${group.id}`}
                           onClick={(e) => {
                             e.stopPropagation();
+                            focusNext(e, `proc-compact-open-${group.id}`);
                             setFullRowIds(prev => ({ ...prev, [fullRowKey]: false }));
                             setExpandedOrderIds(prev => { const next = new Set(prev); next.delete(group.id); next.delete(o.id); return next; });
                           }}
@@ -3285,10 +3289,10 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                             <span className="text-[11px] text-slate-500 font-bold inline-flex flex-wrap items-center gap-1.5 bg-slate-50 px-2 py-0.5 rounded-md border border-slate-200">
                               <span className="whitespace-nowrap">{comps.length} {t('procurement.component.components')}</span>
                               <span className="text-slate-300">•</span>
-                              <span className="text-blue-600 font-bold flex items-center gap-1 hover:text-blue-700">
+                              <button type="button" className="text-blue-600 font-bold flex items-center gap-1 hover:text-blue-700">
                                 {isExpanded ? 'Click to collapse' : 'Expand to show components'}
                                 <i className={`fa-solid ${isExpanded ? 'fa-chevron-up' : 'fa-chevron-down'} text-[8px]`}></i>
-                              </span>
+                              </button>
                             </span>
                           </div>
 

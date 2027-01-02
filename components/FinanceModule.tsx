@@ -18,6 +18,7 @@ import { printPages } from '../shared/printPages';
 import { paymentLE, orderPaymentsLE, soldOf, soldInBooks, orderVatOwedLE, ownLinesAreSales, isInternalStockOrder, isRenamedStockOrder } from '../shared/orderMoney';
 import { STATUS_CONFIG, getDynamicOrderStatusStyle } from '../constants';
 import { useLanguage, LanguageProvider } from '../contexts/LanguageContext';
+import { focusNext } from '../utils/focusNext';
 import { LanguageToggle } from './LanguageToggle';
 import { SortableTable, ColumnDef } from './SortableTable';
 import { useTableSort, SortTh, SortDiv, sortRows, asDate } from './useTableSort';
@@ -2408,10 +2409,10 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
       [orderId]: !prev[orderId]
     }));
   };
-  // Finance > Orders levels: 1 compact row -> click -> 2 the full row (as before; the default, so nothing is hidden) -> click -> 3 the
+  // Finance > Orders levels: 1 compact row (the default, t272) -> click -> 2 the full row -> click -> 3 the
   // opened order panel. fullRows is what the view switch set for the list; detailOrderIds holds the rows opened or folded one by one
   // since then. An order whose panel is open (expandedOrderIds) always shows the full row.
-  const [fullRows, setFullRows] = useState<{ orders: boolean; stock: boolean }>({ orders: true, stock: true });
+  const [fullRows, setFullRows] = useState<{ orders: boolean; stock: boolean }>({ orders: false, stock: false });
   const [detailOrderIds, setDetailOrderIds] = useState<Record<string, boolean>>({});
   const isFullRow = (id: string) => detailOrderIds[id] ?? fullRows.orders;
   const isFullStockRow = (id: string) => detailOrderIds[id] ?? fullRows.stock;
@@ -2491,7 +2492,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
     return 0;
   };
 
-  // Finance > Stock Orders: the same three levels and view switch as Orders. 1 compact row -> 2 the full row (default) ->
+  // Finance > Stock Orders: the same three levels and view switch as Orders. 1 compact row (default) -> 2 the full row ->
   // 3 the opened line items. Uses detailOrderIds / expandedOrderIds keyed by the stock order id; only the listed stock orders change.
   const setStockRowsLevel = (level: 1 | 2 | 3) => {
     const ids = filteredStockOrders.map(o => o.id);
@@ -8373,6 +8374,12 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                           <div className={`px-2 py-0.5 rounded text-[10px] font-bold border w-fit bg-${statusStyle.color}-50 text-${statusStyle.color}-600 border-${statusStyle.color}-200`}>
                             {statusStyle.label}
                           </div>
+                          {totalAuthorizedGross + draftSum > pl.paid + 0.01 && (
+                            <div data-testid={`finance-compact-overdispatch-${o.id}`} className="mt-1 w-fit px-2 py-0.5 rounded bg-rose-600 text-white text-[10px] font-bold flex items-center gap-1">
+                              <i className="fa-solid fa-triangle-exclamation"></i>
+                              {language === 'ar' ? 'التسليم يتجاوز المدفوع' : 'Dispatch Exceeds Payment'}
+                            </div>
+                          )}
                           <ThresholdSentinel order={o} config={config} />
                         </td>
                       );
@@ -8380,7 +8387,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                         <td key={col} className="px-4 py-2.5 text-end text-[11px] font-semibold text-blue-600 whitespace-nowrap">
                           <div className="flex justify-end items-center gap-3">
                             <span className="inline-flex items-center gap-1.5" onClick={e => e.stopPropagation()}>{forceAuth}{moreActions()}</span>
-                            <button type="button" data-testid={`finance-compact-open-${o.id}`} className="hover:underline">{language === 'ar' ? 'التفاصيل' : 'Details'} <i className="fa-solid fa-chevron-down text-[9px]"></i></button>
+                            <button type="button" data-testid={`finance-compact-open-${o.id}`} onClick={e => focusNext(e, `finance-compact-back-${o.id}`)} className="hover:underline">{language === 'ar' ? 'التفاصيل' : 'Details'} <i className="fa-solid fa-chevron-down text-[9px]"></i></button>
                           </div>
                         </td>
                       );
@@ -8403,7 +8410,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                               {/* Back to the compact row (level 1) */}
                               <button
                                 data-testid={`finance-compact-back-${o.id}`}
-                                onClick={e => { e.stopPropagation(); backToCompactRow(o.id); }}
+                                onClick={e => { e.stopPropagation(); focusNext(e, `finance-compact-open-${o.id}`); backToCompactRow(o.id); }}
                                 className="w-5 h-5 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-500 flex items-center justify-center shrink-0"
                                 title={language === 'ar' ? 'عرض مختصر' : 'Show less'}
                               >
@@ -8450,10 +8457,10 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                               <span className="text-[9px] text-slate-500 font-bold uppercase inline-flex items-center gap-1.5 bg-slate-50 px-2 py-0.5 rounded-md border border-slate-200 whitespace-nowrap shrink-0">
                                 <span className="whitespace-nowrap">{o.items.length} {o.items.length === 1 ? (language === 'ar' ? 'بند' : 'item') : (language === 'ar' ? 'بنود' : 'items')}</span>
                                 <span className="text-slate-300">•</span>
-                                <span className="text-blue-600 font-black inline-flex items-center gap-1 hover:text-blue-700 whitespace-nowrap">
+                                <button type="button" className="text-blue-600 font-black inline-flex items-center gap-1 hover:text-blue-700 whitespace-nowrap">
                                   {isExpanded ? (language === 'ar' ? 'انقر للطي' : 'Click to collapse') : (language === 'ar' ? 'توسيع لعرض المكونات' : 'Expand to show components')}
                                   <i className={`fa-solid ${isExpanded ? 'fa-chevron-up' : 'fa-chevron-down'} text-[8px]`}></i>
-                                </span>
+                                </button>
                               </span>
                               {!isBlanketOrder && (() => {
                                 // R39 gap fix (G1): the credit this order's Receive Payment window offers; no badge when it is zero
@@ -9147,7 +9154,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                 const latestOrder = groupOrders[0];
                 const isExpanded = Boolean(expandedOrderIds[group.groupId]);
                 const isHistoryExpanded = expandedProjectHistoryIds.has(group.groupId);
-                // Same three levels as the order rows: compact line -> full card (as before, the default) -> opened orders
+                // Same three levels as the order rows: compact line (the default) -> full card -> opened orders
                 const showFullCard = isExpanded || isHistoryExpanded || isFullRow(group.groupId);
                 const projName = group.projectName || getOrderProjectName(latestOrder);
 
@@ -9252,9 +9259,9 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                             walletBal < 0 ? `-${money(Math.abs(walletBal))}` : money(walletBal),
                             walletBal > 0 ? 'text-emerald-600' : walletBal < 0 ? 'text-rose-600' : 'text-slate-500'
                           )}
-                          <span className="ms-auto text-[11px] font-semibold text-blue-600 whitespace-nowrap">
+                          <button type="button" data-testid={`finance-compact-open-${group.groupId}`} onClick={e => focusNext(e, `finance-compact-back-${group.groupId}`)} className="ms-auto text-[11px] font-semibold text-blue-600 whitespace-nowrap hover:underline">
                             {language === 'ar' ? 'التفاصيل' : 'Details'} <i className="fa-solid fa-chevron-down text-[9px]"></i>
-                          </span>
+                          </button>
                         </div>
                       </td>
                     </tr>
@@ -9277,6 +9284,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                               data-testid={`finance-compact-back-${group.groupId}`}
                               onClick={(e) => {
                                 e.stopPropagation();
+                                focusNext(e, `finance-compact-open-${group.groupId}`);
                                 backToCompactRow(group.groupId);
                                 setExpandedProjectHistoryIds(prev => { const next = new Set(prev); next.delete(group.groupId); return next; });
                               }}
@@ -9330,10 +9338,10 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                                 <span className="text-[9px] text-slate-500 font-bold uppercase inline-flex items-center gap-1.5 bg-slate-50 px-2 py-0.5 rounded-md border border-slate-200 whitespace-nowrap shrink-0">
                                   <span className="whitespace-nowrap">{groupOrders.length} {groupOrders.length === 1 ? (language === 'ar' ? 'طلب' : 'Order') : (language === 'ar' ? 'طلبات' : 'Orders')}</span>
                                   <span className="text-slate-300">•</span>
-                                  <span className="text-blue-600 font-black flex items-center gap-1 hover:text-blue-700 whitespace-nowrap">
+                                  <button type="button" className="text-blue-600 font-black flex items-center gap-1 hover:text-blue-700 whitespace-nowrap">
                                     {isExpanded ? (language === 'ar' ? 'انقر للطي' : 'Click to collapse') : (language === 'ar' ? 'توسيع لعرض الطلبات والتفاصيل المالية' : 'Expand to show orders & financial details')}
                                     <i className={`fa-solid ${isExpanded ? 'fa-chevron-up' : 'fa-chevron-down'} text-[8px]`}></i>
-                                  </span>
+                                  </button>
                                 </span>
                                 {/* R46: a blanket contract or call-off card has no Receive Payment button; pay each of its orders from the customer's wallets */}
                                 {groupOrders.map((go: any) => {
@@ -10283,7 +10291,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                   const isFulfilled = order.status === OrderStatus.FULFILLED;
                   const hasReceived = receivedComps > 0;
                   const hasInTransit = allComps.some(c => c.category === 'in_transition');
-                  // Levels, as on Finance > Orders: 1 the compact row -> click -> 2 the full row (default) -> click -> 3 the opened line items.
+                  // Levels, as on Finance > Orders: 1 the compact row (default) -> click -> 2 the full row -> click -> 3 the opened line items.
                   const showFullRow = isExpanded || isFullStockRow(order.id);
                   const stockStatus = STATUS_CONFIG[order.status || OrderStatus.LOGGED] || STATUS_CONFIG[OrderStatus.LOGGED];
                   const compactRow = (
@@ -10306,9 +10314,9 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                       <span className={`px-2 py-0.5 rounded text-[10px] font-bold border w-fit bg-${stockStatus.color}-50 text-${stockStatus.color}-600 border-${stockStatus.color}-200`}>
                         {stockStatus.label}
                       </span>
-                      <span className="ms-auto lg:ms-0 lg:justify-self-end text-[11px] font-semibold text-blue-600 whitespace-nowrap">
+                      <button type="button" data-testid={`finance-compact-open-${order.id}`} onClick={e => focusNext(e, `finance-compact-back-${order.id}`)} className="ms-auto lg:ms-0 lg:justify-self-end text-[11px] font-semibold text-blue-600 whitespace-nowrap hover:underline">
                         {language === 'ar' ? 'التفاصيل' : 'Details'} <i className="fa-solid fa-chevron-down text-[9px]"></i>
-                      </span>
+                      </button>
                     </div>
                   );
                   return (
@@ -10325,7 +10333,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                           <button
                             data-testid={`finance-compact-back-${order.id}`}
                             className="w-8 h-8 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-500 flex items-center justify-center text-xs shrink-0 transition-all"
-                            onClick={(e) => { e.stopPropagation(); backToCompactRow(order.id); }}
+                            onClick={(e) => { e.stopPropagation(); focusNext(e, `finance-compact-open-${order.id}`); backToCompactRow(order.id); }}
                             title={language === 'ar' ? 'عرض مختصر' : 'Show less'}
                           >
                             <i className="fa-solid fa-chevron-up"></i>
