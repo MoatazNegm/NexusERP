@@ -50,7 +50,8 @@ function figures(order) {
     const net = cents(rawNet.reduce((a, b) => a + b, 0));
     const gross = cents(lines.reduce((a, l) => a + l.qty * l.pricePerUnit * (1 + l.taxPercent / 100), 0));
     const vat = Math.max(0, gross - net);
-    const net1 = rawNet.reduce((a, v) => a + cents(v), 0) / 100, wht = order?.olderCents === true ? Math.round(net1) : cents(net1 / 100); // 1% of the net, in cents
+    // 1% of the net, in cents; the older figure added up as the receivables did (shared/arap.js orderWhtAmountAP)
+    const wht = order?.olderCents === true ? Math.round(rawNet.reduce((a, v) => a + cents(v) / 100, 0)) : cents(rawNet.reduce((a, v) => a + cents(v), 0) / 10000);
     const nets = shareOut(net, rawNet), vats = shareOut(vat, rawVat), whts = shareOut(wht, rawNet);
     const full = lines.map((l, i) => ({ ...l, net: money(nets[i]), vat: money(vats[i]), wht: money(whts[i]) }));
     return { currency: text(order?.currency) || 'L.E.', net, vat, gross, wht, lines: full };
