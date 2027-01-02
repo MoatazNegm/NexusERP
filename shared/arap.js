@@ -16,6 +16,7 @@ import { shareById } from './shareById.js'; // t178
 import { poReleasedQty, isTakenFromStockEntry, ownRowAllocIndex, heldAwayQty, isOwnPoRowEntry, heldOnCancelIds, partStatusAP } from './allocHeld.js'; // v1.0001334 (ERP-MFG-RELEASE-PO-AP-DROP); v1.0001341: the PO quantity of a stock part (ERP-INTRANSIT-AP-DOUBLE, ERP-ALLOC-G1)
 import { isDeadLink } from './deadLink.js';
 import { roundCents } from './halfCent.js';
+import { moneyStoodAt } from './stoodAt.js';
 
 const REJECTED = 'REJECTED';
 const r2w = x => Math.round((Number(x) + Number.EPSILON) * 100) / 100;
@@ -137,12 +138,32 @@ const contractClaimOf = (o) => contractClaim({ closed: isClosedBlanketRoot(o), r
 // t271: before, half a cent was often rounded down. An order that was invoiced or paid at that older figure stays at it: no cent (at a rate: no half
 // pound) becomes due again. `paidLE` = the money that pays the order. Returns { amount (order currency), amountLE }, as contractClaim does.
 const valueAt = (o, round) => { const amount = r2w(orderCommitmentGrossAP(o, round) - (o.appliesWithholdingTax ? orderWhtAmountAP(o, round) : 0)); return { amount, amountLE: round(amount * orderFxAP(o)) }; };
+// The older figure stays when the invoices say it, when the money kept on the order came to it once (shared/stoodAt.js), or when `paidLE` is that money.
+const standsBefore = (o, now, before) => now.amount !== before.amount
+    && (roundCents(invoicesOf(o).reduce((t, i) => t + dueOf(o, i).toPay, 0)) === before.amount || moneyStoodAt(o, before.amount, now.amount));
 const orderValue = (o, paidLE) => {
     if (o.blanketOrder) return contractClaimOf(o);
     const now = valueAt(o, roundCents), before = valueAt(o, r2w);
     if (Math.abs(now.amountLE - before.amountLE) < 0.004) return now;
-    if (now.amount !== before.amount && roundCents(invoicesOf(o).reduce((t, i) => t + dueOf(o, i).toPay, 0)) === before.amount) return before;
+    if (standsBefore(o, now, before)) return before;
     return paidLE > before.amountLE - 0.004 && paidLE < Math.max(now.amountLE, before.amountLE + 0.01) - 0.004 ? before : now;
+};
+// t271: what the customer has to pay for an order, in its own currency, at the figure it stands at: money above it is an overpayment. `gross`: with the
+// 1% withholding in it, as the close of a blanket contract counts it.
+export const orderKeepsAP = (o) => {
+    const now = valueAt(o, roundCents), before = valueAt(o, r2w);
+    return (standsBefore(o, now, before) ? before : now).amount;
+};
+export const orderKeepsGrossAP = (o) => {
+    const now = orderCommitmentGrossAP(o), before = orderCommitmentGrossAP(o, r2w);
+    if (now === before) return now;
+    return standsBefore(o, valueAt(o, roundCents), valueAt(o, r2w)) || moneyStoodAt(o, before, now) ? before : now;
+};
+export const orderKeepsGrossLE = (o) => o.appliesWithholdingTax || o.blanketOrder ? roundCents(orderKeepsGrossAP(o) * orderFxAP(o)) : orderCommittedLE(o);
+// t271: the value of a blanket contract in L.E.; a contract whose money (`paidLE`, its call-offs' too) filled it at the older figure stays full.
+export const contractValueLE = (root, fx, paidLE) => {
+    const now = r2w(orderCommitmentGrossAP(root) * fx), before = r2w(orderCommitmentGrossAP(root, r2w) * fx);
+    return paidLE > before - 0.004 && paidLE < now ? before : now;
 };
 export const orderCommittedLE = (o, paidLE = orderPaidInLE(o)) => orderValue(o, paidLE).amountLE;
 // R34 round 12 (validator 11, defect 5): the money a CLOSED blanket contract keeps after its close (paid - the surplus moved to the
@@ -160,21 +181,22 @@ export const closedContractCoverage = (orders = []) => {
         if (!root || root.status === REJECTED || !isClosedBlanketRoot(root) || isInternalStockOrder(root)) return;
         const calls = callOffsOfBlanket(root, orders).filter(c => !isInternalStockOrder(c) && sameCustomerName(c.customerName, root.customerName));
         if (!calls.length) return;
-        let pool = r2w(orderPaidInLE(root));
-        const own = new Map();
-        calls.forEach(c => {
-            const committed = orderCommittedLE(c), paid = r2w(orderPaidInLE(c));
-            const over = r2w(paid - committed);
-            if (over > 0.004) { own.set(c.id, committed); pool = r2w(pool + over); covered.set(c.id, r2w((covered.get(c.id) || 0) - over)); }
-            else own.set(c.id, paid);
+        // t271: a contract closed with the older figures has no money for the cents of today. While the account (contract and call-offs together)
+        // is short, one call-off after the other goes back to its older figure, those paid above their value first; a settled account stays settled.
+        const rows = calls.map(c => ({ c, value: orderCommittedLE(c), paid: r2w(orderPaidInLE(c)) }));
+        let pool = r2w(orderPaidInLE(root)), short = r2w(rows.reduce((t, r) => t + r.value - r.paid, 0) - pool);
+        for (const r of short > 0.004 ? [...rows.filter(r => r.paid > r.value), ...rows.filter(r => r.paid <= r.value)] : []) {
+            if (short <= 0.004) break;
+            const less = r.c.blanketOrder ? 0 : r2w(r.value - valueAt(r.c, r2w).amountLE);
+            if (less > 0.004) { r.value = r2w(r.value - less); short = r2w(short - less); }
+        }
+        rows.forEach(({ c, value, paid }) => {
+            const over = r2w(paid - value);
+            if (over > 0.004) { pool = r2w(pool + over); covered.set(c.id, r2w((covered.get(c.id) || 0) - over)); }
         });
-        // t271: a pool that cannot pay every call-off at the figure of today pays them at the older figure the contract was closed with
-        const openOf = (c, value) => r2w(value - own.get(c.id)), nowOf = (c) => orderCommittedLE(c, own.get(c.id));
-        const short = r2w(calls.reduce((t, c) => t + Math.max(0, openOf(c, nowOf(c))), 0)) > pool + 0.004;
-        calls.forEach(c => {
-            if (pool <= 0.004) return;
-            const open = openOf(c, short && !c.blanketOrder ? Math.min(nowOf(c), valueAt(c, r2w).amountLE) : nowOf(c));
-            if (open <= 0.004) return;
+        rows.forEach(({ c, value, paid }) => {
+            const open = r2w(value - paid);
+            if (pool <= 0.004 || open <= 0.004) return;
             const take = r2w(Math.min(open, pool));
             covered.set(c.id, r2w((covered.get(c.id) || 0) + take));
             pool = r2w(pool - take);

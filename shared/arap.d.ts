@@ -3,6 +3,11 @@ export declare function computePayables(db: { orders?: any[]; supplierPayments?:
 export declare function orderPaidInAP(order: any): number;
 export declare function orderWhtAmountAP(order: any): number;
 export declare function orderCommitmentGrossAP(order: any): number;
+export declare function orderCommittedLE(order: any, paidLE?: number): number;
+export declare function orderKeepsAP(order: any): number;
+export declare function orderKeepsGrossAP(order: any): number;
+export declare function orderKeepsGrossLE(order: any): number;
+export declare function contractValueLE(root: any, fx: number, paidLE: number): number;
 export declare function orderFxAP(order: any): number;
 export declare function orderPaidInLE(order: any): number;
 export declare function orderReceivableLE(order: any, orders?: any[]): number; // R46
