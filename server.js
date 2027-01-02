@@ -259,6 +259,7 @@ import { takeStockForLine, shortageText } from './shared/deliveryStock.js'; // t
 import { saveMain } from './shared/mainRow.js'; // t226: saves the live row; keeps the newest safety copies and the last one of every day
 import { replaceRow } from './shared/keptRows.js'; // t225: what a restore replaces stays in the cloud store
 import { createCopySync } from './shared/copySync.js'; // t223: one sandbox copy for all servers
+import { createConnectionStates, connectionPage, CONNECTION_TEXT } from './shared/storageConnection.js'; // t301
 import { saveFile, copyFile, isFull } from './shared/fileSaver.js'; // t268: a data file is replaced as a whole, never written in place
 import { dropClientLots, keepStoredLots } from './shared/ownedLots.js'; // t100: supplierLots / takenSupplierLots are server owned
 import { markCostSheetsRemoved, unrecordedFileOf, keepRemovedCostSheets, newCostSheetId, costSheetRecords, keepDroppedCostSheets } from './shared/removedCostSheets.js'; // t249, t252: a removed cost sheet stays stored, marked
@@ -1725,18 +1726,27 @@ const sandboxOwnerOf = (dbPath) => {
     const m = /^db\.sandbox\.([a-z0-9_]+)\.json$/.exec(path.basename(dbPath)); // not the login snapshot or the journal
     return m ? m[1] : null;
 };
+// t301: a sandbox has no store of its own: its data and the server's token go to the store of live only, whatever address its settings hold.
 let sandboxCloudKept = null;
-const sandboxCloud = () => {
+const storeOfLive = () => {
     let at = 0;
     try { at = fs.statSync(DB_PATH).mtimeMs; } catch {}
     if (!sandboxCloudKept || sandboxCloudKept.at !== at) {
         let live = null;
         try { live = JSON.parse(fs.readFileSync(DB_PATH, 'utf8')); } catch {}
-        const cfg = tursoConfigFromDb(live);
-        sandboxCloudKept = { at, cfg: cfg.enabled && cfg.url && cfg.token ? cfg : null };
+        sandboxCloudKept = { at, cfg: tursoConfigFromDb(live) };
     }
     return sandboxCloudKept.cfg;
 };
+const sandboxCloud = () => { const cfg = storeOfLive(); return cfg.enabled && cfg.url && cfg.token ? cfg : null; };
+const SANDBOX_STORE_NOTE = {
+    note: 'In a sandbox the address and the token typed here are not used: the sandbox data goes only to the cloud store of live, which is set in live.',
+    noteAr: 'في البيئة التجريبية لا يُستخدم العنوان والرمز المكتوبان هنا: تُحفظ بيانات البيئة التجريبية فقط في التخزين السحابي للنظام الفعلي، ويتم ضبطه هناك.'
+};
+const sandboxStoreNote = () => (sandboxCloud() ? SANDBOX_STORE_NOTE : {
+    note: SANDBOX_STORE_NOTE.note + ' That store is switched off now, so the sandbox data is kept on this server only.',
+    noteAr: SANDBOX_STORE_NOTE.noteAr + ' هذا التخزين متوقف الآن، لذلك تبقى بيانات البيئة التجريبية على هذا الخادم فقط.'
+});
 const sandboxNotePath = (owner) => getSandboxDbPath(owner).replace(/\.json$/, '.sync');
 const sandboxClient = async () => {
     const cfg = sandboxCloud();
@@ -1835,7 +1845,7 @@ const schedulePush = (data, dbPath, opts = {}) => {
         lastPushPromise.set(dbPath, saved);
         return saved;
     }
-    const cfg = tursoConfigFromDb(data);
+    const cfg = isLive ? tursoConfigFromDb(data) : storeOfLive(); // t301
     if (isLive) persistState.turso = { enabled: !!cfg.enabled, by: cfg.by, configured: !!(cfg.url && cfg.token) };
     if (!cfg.enabled || !cfg.url || !cfg.token) return Promise.resolve({ ok: null, skipped: 'turso-off' });
     if (!opts.force && isLive && persistState.hydrate.skippedRemote) {
@@ -2984,6 +2994,7 @@ const warnNoMailPassword = (readStored) => {
 // The stored record over the defaults, as it may be written into a record.
 const settingsWithoutVariable = (db, isSandboxReq = false) => {
     const stored = db ? db.settings : undefined;
+    const ofSandbox = isSandboxReq || !!askedBy.get(db)?.sandboxDbPath; // t301: the server's store token never gets into the record of a sandbox
     const rawDbSettings = (stored && Array.isArray(stored) && stored.length > 0)
         ? stored[0]
         : (stored || {});
@@ -3047,8 +3058,8 @@ const settingsWithoutVariable = (db, isSandboxReq = false) => {
             : (dbSettings.googleDriveConfig?.refreshToken ? 'google-drive' : 'local-storage'),
         dropboxConfig: effectiveDropbox,
         useTurso: (dbSettings.useTurso !== undefined && dbSettings.tursoUrl) ? !!dbSettings.useTurso : false,
-        tursoUrl: (dbSettings.tursoUrl && String(dbSettings.tursoUrl).trim()) || process.env.TURSO_DATABASE_URL || DEFAULT_TURSO_URL,
-        tursoAuthToken: (dbSettings.tursoAuthToken && String(dbSettings.tursoAuthToken).trim()) || process.env.TURSO_AUTH_TOKEN || getDefaultTursoToken()
+        tursoUrl: (dbSettings.tursoUrl && String(dbSettings.tursoUrl).trim()) || (ofSandbox ? '' : process.env.TURSO_DATABASE_URL || DEFAULT_TURSO_URL),
+        tursoAuthToken: (dbSettings.tursoAuthToken && String(dbSettings.tursoAuthToken).trim()) || (ofSandbox ? '' : process.env.TURSO_AUTH_TOKEN || getDefaultTursoToken())
     };
 
     if (isSandboxReq) {
@@ -19758,7 +19769,7 @@ app.post('/api/v1/restore', requireAdminFor(RESTORE_ADMIN_ERROR), async (req, re
 
     // Preserve active Dropbox and Turso configuration so restoring older backups never wipes them out
     try {
-        const existingDb = readDb(getDbPath(req));
+        const existingDb = getDb(req);
         const existingSettings = resolveSettings(existingDb);
         if (!cleanDb.settings || !Array.isArray(cleanDb.settings) || cleanDb.settings.length === 0) {
             cleanDb.settings = [existingDb.settings?.[0] || settingsWithoutVariable(existingDb)];
@@ -20790,23 +20801,61 @@ app.get('/api/v1/integrations/google-drive/status', (req, res) => {
 // Google Drive, Dropbox and local storage) change or use the live storage settings: admin only, like Settings itself.
 // The file upload routes stay open to every signed-in user (orders attach documents through them).
 // The two OAuth callbacks are browser redirects from Google / Dropbox (no x-user header): they accept only a one-time
-// state that the admin-only auth-url route issued (15 min), so nobody can connect the ERP to a storage account of their own.
+// state that the admin-only auth-url route issued (15 min).
 const STORAGE_ADMIN_ERROR = 'Admin privileges are required to change the storage integration settings.';
-const OAUTH_STATE_TTL_MS = 15 * 60 * 1000;
-const oauthStates = new Map(); // state -> { provider, exp }
-const issueOAuthState = (provider) => {
-    const now = Date.now();
-    for (const [k, v] of oauthStates) if (v.exp < now) oauthStates.delete(k);
-    const st = crypto.randomBytes(24).toString('hex');
-    oauthStates.set(st, { provider, exp: now + OAUTH_STATE_TTL_MS });
-    return st;
+// t301: the state is made for the place it was started in (a sandbox or live) and for its user (shared/storageConnection.js); the return works there only.
+const connectionStates = createConnectionStates({
+    // Several servers: the store of live knows which state was used, so none is used at two of them.
+    claim: async (id) => {
+        if (!MANY_SERVERS || !sandboxCloud()) return true;
+        const r = await (await sandboxClient()).execute({ sql: `INSERT INTO nexus_state (id, json_data, updated_at, revision) VALUES (?, 'null', CURRENT_TIMESTAMP, 0) ON CONFLICT(id) DO NOTHING RETURNING id`, args: [`used.connection.${id}`] });
+        return r.rows.length > 0;
+    }
+});
+const liveUserNamed = (liveDb, name) => (liveDb.users || []).find(u => sameUserName(u && u.username, name));
+const startConnection = (provider, req) => connectionStates.issue({ provider, sandbox: req.sandboxOwner || '', user: String(req.user || ''), ofLive: !!liveUserNamed(readDb(DB_PATH), req.user) });
+// May this user still change the storage settings of that place? Read again at the return, by the same rules as when it was started.
+const mayFinishConnection = ({ sandbox, user, ofLive }) => {
+    const liveDb = readDb(DB_PATH), liveUser = liveUserNamed(liveDb, user);
+    if (ofLive !== !!liveUser) return false; // gone from live, live cannot be read, or a live user has this name now: not the one who started
+    if (!sandbox) return !!liveUser && liveUser.liveAccess !== false && liveUserIsAdmin(liveDb, liveUser);
+    const file = getSandboxDbPath(sandbox);
+    if (!fs.existsSync(file)) return false;
+    if (liveUser) return liveUserIsAdmin(liveDb, liveUser);
+    const entry = (readDb(file).users || []).find(u => sameUserName(u && u.username, user));
+    return !!entry && (entry.roles || []).includes('admin') && (!!entry.sandboxAccess || sanitizeUsername(user) === sandbox);
 };
-const consumeOAuthState = (provider, st) => {
-    const key = String(st || '');
-    const rec = oauthStates.get(key);
-    if (!rec) return false;
-    oauthStates.delete(key);
-    return rec.provider === provider && rec.exp >= Date.now();
+// Opens the place of the state for the rest of the request. Answers the request and returns false when there is none.
+const openConnection = async (provider, req, res) => {
+    req.sandboxOwner = null;
+    req.sandboxDbPath = null;
+    let st = null;
+    try { st = await connectionStates.take(provider, req.query.state); } catch (e) {
+        console.error('[Storage] The state of a connection could not be checked:', scrubText(e.message));
+        connectionPage(res, 503, CONNECTION_TEXT.notChecked);
+        return false;
+    }
+    if (!st) { connectionPage(res, 403, CONNECTION_TEXT.badState); return false; }
+    if (st.sandbox && !(await freshSandbox(st.sandbox))) { connectionPage(res, 503, SANDBOX_NOT_READY); return false; }
+    if (!mayFinishConnection(st)) { connectionPage(res, 403, CONNECTION_TEXT.notAllowed); return false; }
+    if (st.sandbox) { req.sandboxOwner = st.sandbox; req.sandboxDbPath = getSandboxDbPath(st.sandbox); }
+    req.connection = st;
+    return true;
+};
+const connectedPlace = (req) => (req.sandboxOwner ? `<p>Sandbox: ${req.sandboxOwner}. Live is not changed.</p><p dir="rtl">البيئة التجريبية: ${req.sandboxOwner}. لم يتغير شيء في النظام الفعلي.</p>` : '');
+// The data is read again here: what others saved while the service was asked stays.
+const putConnection = (req, part, connection) => {
+    const db = getDb(req);
+    if (!Array.isArray(db.settings) || db.settings.length === 0) db.settings = [{}];
+    db.settings[0] = encryptSettings({ ...settingsWithoutVariable(db), [part]: connection }, db.settings[0]);
+    return writeDb(db, getDbPath(req));
+};
+// Stores it at the end of a return. The rights are read once more: they, or the sandbox itself, may have ended while the service was asked. Then it answers and returns false.
+const keepConnection = async (req, res, part, connection) => {
+    if (!mayFinishConnection(req.connection)) { connectionPage(res, 403, CONNECTION_TEXT.notAllowed); return false; }
+    if (!putConnection(req, part, connection)) throw new Error('the connection could not be stored'); // t268
+    if (MANY_SERVERS && (await withinWait(awaitPush(getDbPath(req)))).ok === false) throw new Error('the cloud store did not confirm the connection');
+    return true;
 };
 app.get('/api/v1/integrations/local-storage/status', async (req, res) => {
     try {
@@ -20839,19 +20888,14 @@ app.get('/api/v1/integrations/local-storage/status', async (req, res) => {
 
 app.post('/api/v1/integrations/local-storage/buckets', requireAdminFor(STORAGE_ADMIN_ERROR), bodyParser.json(), async (req, res) => {
     try {
-        const db = getDb(req);
-        if (!db.settings || !Array.isArray(db.settings) || db.settings.length === 0) {
-            db.settings = [{}];
-        }
-        const settings = resolveSettings(db);
+        const settings = resolveSettings(getDb(req));
         const bucketName = await createLocalStorageBucket(settings, req.body?.bucketName);
         const local = getLocalStorageConfig(settings);
         settings.localStorageConfig = {
             ...local,
             bucketName
         };
-        db.settings[0] = encryptSettings(settings, db.settings[0]);
-        writeDb(db, getDbPath(req));
+        putConnection(req, 'localStorageConfig', settings.localStorageConfig); // t301
         return res.json({ success: true, bucketName });
     } catch (err) {
         if (settingsKeyReply(res, err)) return;
@@ -20869,7 +20913,7 @@ app.get('/api/v1/integrations/google-drive/auth-url', requireAdminFor(STORAGE_AD
         }
 
         const callbackUrl = getGoogleCallbackUrl(req, settings);
-        const state = issueOAuthState('google-drive');
+        const state = startConnection('google-drive', req);
 
         const params = new URLSearchParams({
             client_id: oauthFromSettings.clientId,
@@ -20889,22 +20933,20 @@ app.get('/api/v1/integrations/google-drive/auth-url', requireAdminFor(STORAGE_AD
 
 app.get('/api/v1/integrations/google-drive/callback', async (req, res) => {
     try {
+        if (!(await openConnection('google-drive', req, res))) return; // t301
         const db = getDb(req);
-        const settings = resolveSettings(db);
+        const settings = settingsWithoutVariable(db);
         const oauth = getGoogleOAuthConfig(settings);
         if (!oauth.configured) {
-            return res.status(400).send('Google OAuth is not configured on this server.');
+            return connectionPage(res, 400, CONNECTION_TEXT.stopped('Google OAuth is not configured on this server.'));
         }
 
         const { code, error } = req.query;
         if (error) {
-            return res.status(400).send(`Google authorization failed: ${error}`);
-        }
-        if (!consumeOAuthState('google-drive', req.query.state)) {
-            return res.status(403).send('Invalid or expired authorization state. An admin starts the connection again from Settings.');
+            return connectionPage(res, 400, CONNECTION_TEXT.refusedBy('Google', error));
         }
         if (!code) {
-            return res.status(400).send('Missing authorization code.');
+            return connectionPage(res, 400, CONNECTION_TEXT.stopped('Missing authorization code.'));
         }
 
         const callbackUrl = getGoogleCallbackUrl(req, settings);
@@ -20924,7 +20966,7 @@ app.get('/api/v1/integrations/google-drive/callback', async (req, res) => {
 
         if (!tokenResponse.ok) {
             const errText = await tokenResponse.text();
-            return res.status(500).send(`Token exchange failed: ${errText}`);
+            return connectionPage(res, 500, CONNECTION_TEXT.stopped(`Token exchange failed: ${errText}`));
         }
 
         const tokenData = await tokenResponse.json();
@@ -20944,13 +20986,10 @@ app.get('/api/v1/integrations/google-drive/callback', async (req, res) => {
             }
         }
 
-        if (!db.settings || !Array.isArray(db.settings) || db.settings.length === 0) {
-            db.settings = [{}];
-        }
         const prev = settings.googleDriveConfig || {};
         const refreshToken = tokenData.refresh_token || prev.refreshToken || '';
         if (!refreshToken) {
-            return res.status(500).send('No refresh token returned by Google and no existing token is stored. Revoke app access in Google Account and retry consent.');
+            return connectionPage(res, 500, CONNECTION_TEXT.stopped('No refresh token returned by Google and no existing token is stored. Revoke app access in Google Account and retry consent.'));
         }
         settings.googleDriveConfig = {
             ...prev,
@@ -20963,14 +21002,13 @@ app.get('/api/v1/integrations/google-drive/callback', async (req, res) => {
             folderId: prev.folderId || ''
         };
 
-        db.settings[0] = encryptSettings(settings, db.settings[0]);
-        if (!writeDb(db, getDbPath(req))) throw new Error('the connection could not be stored'); // t268
+        if (!(await keepConnection(req, res, 'googleDriveConfig', settings.googleDriveConfig))) return;
 
-        return res.send('<html><body style="font-family: Arial, sans-serif; padding: 24px;"><h3>Google Drive connected.</h3><p>You can close this window and return to Nexus ERP.</p><script>setTimeout(function(){window.close();},1200);</script></body></html>');
+        return res.send('<html><body style="font-family: Arial, sans-serif; padding: 24px;"><h3>Google Drive connected.</h3>' + connectedPlace(req) + '<p>You can close this window and return to Nexus ERP.</p><script>setTimeout(function(){window.close();},1200);</script></body></html>');
     } catch (err) {
         if (settingsKeyReply(res, err)) return;
         console.error('[GoogleDrive] OAuth callback failed:', err);
-        return res.status(500).send(`OAuth callback failed: ${err.message || err}`);
+        return connectionPage(res, 500, CONNECTION_TEXT.failed(err.message || err));
     }
 });
 
@@ -21068,13 +21106,13 @@ app.get('/api/v1/integrations/turso/status', async (req, res) => {
         const db = getDb(req);
         const settings = resolveSettings(db);
         // v1.0001200: same resolution as the sync itself (TURSO_ENABLED env first, then the Settings switch)
-        const tcfg = resolveTursoConfig(settings);
+        const ofSandbox = isSandbox(req), tcfg = ofSandbox ? storeOfLive() : resolveTursoConfig(settings), note = ofSandbox ? sandboxStoreNote() : {}; // t301
         const rawUrl = tcfg.url;
         const authToken = tcfg.token;
         const useTurso = !!tcfg.enabled;
 
         if (!rawUrl || !authToken) {
-            return res.json({ configured: false, connected: false, enabled: useTurso, enabledBy: tcfg.by, strict: STRICT_REMOTE.on });
+            return res.json({ configured: false, connected: false, enabled: useTurso, enabledBy: tcfg.by, strict: STRICT_REMOTE.on, ...note });
         }
 
         const dbUrl = rawUrl.startsWith('libsql://') ? rawUrl.replace(/^libsql:\/\//, 'https://') : rawUrl;
@@ -21088,7 +21126,7 @@ app.get('/api/v1/integrations/turso/status', async (req, res) => {
             enabled: useTurso,
             enabledBy: tcfg.by,
             strict: STRICT_REMOTE.on,
-            databaseUrl: rawUrl,
+            ...(ofSandbox ? note : { databaseUrl: rawUrl }),
             syncedStatesCount: count,
             readOnly: persistState.readOnly,
             lastPush: persistState.lastPush
@@ -21099,6 +21137,7 @@ app.get('/api/v1/integrations/turso/status', async (req, res) => {
             connected: false,
             enabled: true,
             strict: STRICT_REMOTE.on,
+            ...(isSandbox(req) ? sandboxStoreNote() : {}),
             error: err.message
         });
     }
@@ -21113,7 +21152,7 @@ app.post('/api/v1/integrations/turso/test', bodyParser.json(), async (req, res) 
     try {
         const db = getDb(req);
         const settings = resolveSettings(db);
-        const saved = resolveTursoConfig(settings);
+        const saved = isSandbox(req) ? storeOfLive() : resolveTursoConfig(settings); // t301
         const savedUrl = String(saved.url || '').trim();
         const savedTokens = [saved.token, settings && settings.tursoAuthToken, process.env.TURSO_AUTH_TOKEN, getDefaultTursoToken()]
             .map(t => String(t || '').trim()).filter(Boolean);
@@ -21124,6 +21163,7 @@ app.post('/api/v1/integrations/turso/test', bodyParser.json(), async (req, res) 
         if (!rawUrl) return res.status(400).json({ error: 'No Turso URL is saved or entered.' });
         if (!/^(libsql|https?):\/\/[^\s]+$/i.test(rawUrl)) return res.status(400).json({ error: 'The Turso URL must start with libsql://, https:// or http://.' });
         const sameUrl = normTursoUrl(rawUrl) === normTursoUrl(savedUrl);
+        if (!sameUrl && isSandbox(req)) return res.status(400).json({ error: SANDBOX_STORE_NOTE.note, errorAr: SANDBOX_STORE_NOTE.noteAr, code: 'SANDBOX_STORE_OF_LIVE' });
         let authToken;
         if (sameUrl) {
             authToken = typedToken || String(saved.token || '').trim();
@@ -21211,9 +21251,6 @@ app.post('/api/v1/integrations/dropbox/test', requireAdminFor(STORAGE_ADMIN_ERRO
         const email = account?.email || '';
 
         // Persist connected account and credentials to database settings
-        if (!db.settings || !Array.isArray(db.settings) || db.settings.length === 0) {
-            db.settings = [{}];
-        }
         const prev = settings.dropboxConfig || {};
         settings.dropboxConfig = withoutEnvDropboxCreds({
             ...prev,
@@ -21224,8 +21261,7 @@ app.post('/api/v1/integrations/dropbox/test', requireAdminFor(STORAGE_ADMIN_ERRO
             connectedAccount: accountName,
             connectedAt: new Date().toISOString()
         }, prev); // DROPBOX-ENV-FIRST: env-supplied values are never copied into the saved settings
-        db.settings[0] = encryptSettings(settings, db.settings[0]);
-        writeDb(db, getDbPath(req));
+        putConnection(req, 'dropboxConfig', settings.dropboxConfig); // t301
 
         return res.json({
             success: true,
@@ -21254,7 +21290,7 @@ app.post('/api/v1/integrations/dropbox/auth-url', requireAdminFor(STORAGE_ADMIN_
         const dbx = new Dropbox({ clientId: appKey });
         const authUrl = await dbx.auth.getAuthenticationUrl(
             redirectUri,
-            issueOAuthState('dropbox'),
+            startConnection('dropbox', req),
             'code',
             'offline',
             null,
@@ -21301,9 +21337,6 @@ app.post('/api/v1/integrations/dropbox/exchange-token', requireAdminFor(STORAGE_
             console.warn('[Dropbox] Failed to fetch account info after exchange:', e.message);
         }
 
-        if (!db.settings || !Array.isArray(db.settings) || db.settings.length === 0) {
-            db.settings = [{}];
-        }
         const prev = settings.dropboxConfig || {};
         settings.dropboxConfig = {
             ...prev,
@@ -21311,8 +21344,7 @@ app.post('/api/v1/integrations/dropbox/exchange-token', requireAdminFor(STORAGE_
             connectedAccount: accountName || prev.connectedAccount || '',
             connectedAt: new Date().toISOString()
         };
-        db.settings[0] = encryptSettings(settings, db.settings[0]);
-        writeDb(db, getDbPath(req));
+        putConnection(req, 'dropboxConfig', settings.dropboxConfig); // t301
 
         return res.json({
             success: true,
@@ -21328,21 +21360,18 @@ app.post('/api/v1/integrations/dropbox/exchange-token', requireAdminFor(STORAGE_
 
 app.get('/api/v1/integrations/dropbox/callback', async (req, res) => {
     try {
+        if (!(await openConnection('dropbox', req, res))) return; // t301
         const db = getDb(req);
-        const settings = resolveSettings(db);
+        const settings = settingsWithoutVariable(db);
         const cfg = getDropboxConfig(settings);
 
         const { code, error, error_description } = req.query;
         if (error) {
-            return res.status(400).send(`Dropbox authorization failed: ${error_description || error}`);
+            return connectionPage(res, 400, CONNECTION_TEXT.refusedBy('Dropbox', error_description || error));
         }
         if (!code) {
-            return res.status(400).send('Missing authorization code.');
+            return connectionPage(res, 400, CONNECTION_TEXT.stopped('Missing authorization code.'));
         }
-        if (!consumeOAuthState('dropbox', req.query.state)) {
-            return res.status(403).send('Invalid or expired authorization state. An admin starts the connection again from Settings.');
-        }
-
         const baseUrl = getBaseUrlFromRequest(req);
         const redirectUri = `${baseUrl}/api/v1/integrations/dropbox/callback`;
 
@@ -21361,9 +21390,6 @@ app.get('/api/v1/integrations/dropbox/callback', async (req, res) => {
             console.warn('[Dropbox] Failed to fetch account info in callback:', e.message);
         }
 
-        if (!db.settings || !Array.isArray(db.settings) || db.settings.length === 0) {
-            db.settings = [{}];
-        }
         const prev = settings.dropboxConfig || {};
         settings.dropboxConfig = {
             ...prev,
@@ -21373,14 +21399,13 @@ app.get('/api/v1/integrations/dropbox/callback', async (req, res) => {
             enabled: prev.enabled !== false,
             autoUploadExternalSubmissions: prev.autoUploadExternalSubmissions !== false
         };
-        db.settings[0] = encryptSettings(settings, db.settings[0]);
-        if (!writeDb(db, getDbPath(req))) throw new Error('the connection could not be stored'); // t268
+        if (!(await keepConnection(req, res, 'dropboxConfig', settings.dropboxConfig))) return;
 
-        return res.send(`<html><body style="font-family: Arial, sans-serif; padding: 24px;"><h3>Dropbox connected successfully.</h3><p>You can close this window and return to Nexus ERP.</p><script>if (window.opener) { window.opener.postMessage({ type: 'DROPBOX_AUTH_SUCCESS' }, '*'); } setTimeout(function(){window.close();},1200);</script></body></html>`);
+        return res.send(`<html><body style="font-family: Arial, sans-serif; padding: 24px;"><h3>Dropbox connected successfully.</h3>${connectedPlace(req)}<p>You can close this window and return to Nexus ERP.</p><script>if (window.opener) { window.opener.postMessage({ type: 'DROPBOX_AUTH_SUCCESS' }, '*'); } setTimeout(function(){window.close();},1200);</script></body></html>`);
     } catch (err) {
         if (settingsKeyReply(res, err)) return;
         console.error('[Dropbox] OAuth callback failed:', err);
-        return res.status(500).send(`OAuth callback failed: ${err.message || err}`);
+        return connectionPage(res, 500, CONNECTION_TEXT.failed(err.message || err));
     }
 });
 
@@ -22290,6 +22315,10 @@ app.post('/api/v1/ai/test-config', async (req, res) => {
         // v1.0001238 (validator G2): a typed base URL may not point at loopback, link-local or private addresses (server-side
         // request forgery); the saved base URL is allowed as it is (an admin may run a local OpenAI-compatible server).
         const savedBase = String(saved.baseUrl || '').trim().replace(/\/+$/, '');
+        if (isSandbox(req) && keySource === 'saved' && baseUrl !== (savedBase || 'https://api.openai.com/v1')) { // t301: the key of live goes only to the address set in live
+            return res.json({ ...base, ok: false, code: 'bad_request', reason: 'In a sandbox the saved AI key is the one of live, and it is sent only to the address set in live. To test another address, type the key for it.',
+                reasonAr: 'في البيئة التجريبية مفتاح الذكاء الاصطناعي المحفوظ هو مفتاح النظام الفعلي، ولا يُرسل إلا إلى العنوان المضبوط هناك. لاختبار عنوان آخر اكتب المفتاح الخاص به.' });
+        }
         if (baseUrl !== savedBase && (isPrivateHostUrl(baseUrl) || await resolvesToPrivate(baseUrl))) {
             return res.json({ ...base, ok: false, code: 'bad_request', reason: 'The base URL points at a local or private address; save it first if this server is intended.' });
         }

@@ -1138,7 +1138,7 @@ class DataService {
       const err = await response.json().catch(() => ({}));
       throw new Error(err.error || 'Failed to read Turso status');
     }
-    return response.json() as Promise<{ configured: boolean; connected: boolean; enabled: boolean; strict?: boolean; enabledBy?: string; databaseUrl?: string; syncedStatesCount?: number; error?: string }>;
+    return response.json() as Promise<{ configured: boolean; connected: boolean; enabled: boolean; strict?: boolean; enabledBy?: string; databaseUrl?: string; syncedStatesCount?: number; error?: string; note?: string; noteAr?: string }>;
   }
 
   async testTursoConnection(credentials?: { tursoUrl?: string; tursoAuthToken?: string }) {
@@ -1149,7 +1149,7 @@ class DataService {
     });
     const data = await response.json().catch(() => ({}));
     if (!response.ok) {
-      throw new Error(data.error || 'Failed to connect to Turso database');
+      throw Object.assign(new Error(data.error || 'Failed to connect to Turso database'), data.errorAr ? { errorAr: data.errorAr } : {});
     }
     return data as { success: boolean; message: string; count?: number };
   }
@@ -1751,7 +1751,7 @@ class DataService {
 
   // v1.0001237: Settings > AI Engine "Test configuration". The server makes one minimal call to the provider with the typed key
   // (if any) or the saved one and answers { ok, model, code?, reason? }; the key is never returned.
-  async testAiConfig(req: { provider: 'gemini' | 'openai' | 'claude'; apiKey?: string; modelName?: string; baseUrl?: string }): Promise<{ ok: boolean; model?: string; code?: string; reason?: string; keyHint?: string; latencyMs?: number }> {
+  async testAiConfig(req: { provider: 'gemini' | 'openai' | 'claude'; apiKey?: string; modelName?: string; baseUrl?: string }): Promise<{ ok: boolean; model?: string; code?: string; reason?: string; reasonAr?: string; keyHint?: string; latencyMs?: number }> {
     const res = await fetch(`${BACKEND_URL}/api/v1/ai/test-config`, {
       method: 'POST',
       headers: this.getHeaders(),

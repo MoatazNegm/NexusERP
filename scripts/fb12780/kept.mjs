@@ -47,13 +47,13 @@ const run = async () => {
   // 5 a server started later, live data
   const C = await up('C', 7103); check('5 a new server shows the sandbox', await C.orders(), 'fail0'); check('5 no kept row became a sandbox file', fs.readdirSync(C.sbDir).filter(x => /^db\..*kept/.test(x)), []);
   check('5 the live row is untouched', text(cloud.db.prepare("select json_data j from nexus_state where id='live'").get()?.j ?? J(live)), 'L0/'); check('5 starting it kept no copy and dropped none', kept().length - c0, 1);
-  // 6 the live store switch is off, the sandbox has its own: these pushes are not checked by the store
+  // 6 the live store switch is off and the sandbox settings hold an address: a sandbox uses the store of live only, so its saves stay on this server (t301)
   const env = { TURSO_ENABLED: undefined, TURSO_DATABASE_URL: `http://127.0.0.1:${WAY}` }, D0 = await inst('D', kind, src, 7104, { live, env }); await D0.stop();
   fs.writeFileSync(`${D0.sbDir}/db.sandbox.adm1.json`, J(data('own', 1, { useTurso: true, tursoUrl: `http://127.0.0.1:${WAY}` })));
-  c0 = kept().length; const before = row(); const D = await up('D', 7105, { keep: true, env, own: true }); codes = new Set([await buy(D, 'o', 'Own')]); await zz(500);
-  check('6 the first push keeps the unseen copy', [[...codes], row(), kept().length - c0, text(kept().at(-1)?.j ?? J(live))], [[201], 'own0/Own', 1, before]);
-  for (let i = 0; i < 20; i++) codes.add(await buy(D, 'o' + i, 'Own ' + i)); await zz(500); check('6 20 more pushes keep none', [[...codes], JSON.parse(raw().j).customers.length, kept().length - c0], [[201], 21, 1]);
-  await restore(D, data('back', 1)); await zz(500); check('6 a restore there keeps what it replaces', [row(), kept().length - c0, JSON.parse(kept().at(-1).j).customers.length], ['back0/', 2, 21]);
+  c0 = kept().length; const before = J(raw()); const D = await up('D', 7105, { keep: true, env, own: true }); codes = new Set([await buy(D, 'o', 'Own')]); await zz(500);
+  const here = () => text(fs.readFileSync(`${D0.sbDir}/db.sandbox.adm1.json`, 'utf8')); check('6 a save is stored on this server, the store is not touched', [[...codes], here(), J(raw()) === before, kept().length - c0], [[201], 'own0/Own', true, 0]);
+  for (let i = 0; i < 20; i++) codes.add(await buy(D, 'o' + i, 'Own ' + i)); await zz(500); check('6 20 more saves: the same', [[...codes], here().split(',').length, J(raw()) === before, kept().length - c0], [[201], 21, true, 0]);
+  await restore(D, data('back', 1)); await zz(500); check('6 a restore there: the same', [here(), J(raw()) === before, kept().length - c0], ['back0/', true, 0]);
 };
 try { await run(); } catch (e) { bad++; console.log('ERR', e.stack.slice(0, 500)); } finally { for (const s of S) await s.stop(); proxy.close(); cs.close(); }
 console.log(`${n - bad} of ${n} steps passed`); process.exit(bad ? 1 : 0);

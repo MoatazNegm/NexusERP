@@ -36,8 +36,8 @@
   },
   {
     "step_number": "6",
-    "description": "[FB12785 a sandbox with a cloud switch of its own] The live cloud switch is off, the sandbox has its own; a server that never saw the stored copy saves, then saves 20 times more, then restores. Private servers, one made-up cloud store, made-up data only; never the live database. Runner: scripts/fb12780/run.sh, same step numbers.",
-    "success_symptom": "The first push keeps the unseen copy; the 20 others keep none; the restore keeps the copy with the 21 customers.",
+    "description": "[FB12785 a sandbox with an address of its own] The live cloud switch is off, the settings of the sandbox hold a switch and an address of their own; save, then save 20 times more, then restore. Private servers, one made-up cloud store, made-up data only; never the live database. Runner: scripts/fb12780/run.sh, same step numbers.",
+    "success_symptom": "A sandbox uses the store of live only: everything is stored on this server, the store is not touched and no copy is added (t301).",
     "points": "1",
     "record": "status"
   }

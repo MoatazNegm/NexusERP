@@ -109,7 +109,7 @@ export const DataMaintenance: React.FC<DataMaintenanceProps> = ({ config, onConf
       const r = await dataService.testAiConfig({ provider, apiKey: draft.apiKey || '', modelName: testModel, baseUrl: provider === 'openai' ? (draft.baseUrl || '') : undefined });
       setAiTest(prev => ({ ...prev, [provider]: r.ok
         ? { state: 'ok', text: `Working (model ${r.model || testModel})` }
-        : { state: 'fail', text: r.reason || 'Test failed.' } }));
+        : { state: 'fail', text: (language === 'ar' && r.reasonAr) || r.reason || 'Test failed.' } }));
     } catch (e: any) {
       setAiTest(prev => ({ ...prev, [provider]: { state: 'fail', text: 'Network error: the ERP server could not be reached.' } }));
     }
@@ -174,7 +174,7 @@ export const DataMaintenance: React.FC<DataMaintenanceProps> = ({ config, onConf
   const [tursoAuthToken, setTursoAuthToken] = useState(savedOrDefault(config.settings.tursoAuthToken, (config.settings as any).tursoAuthTokenSet, DEFAULT_TURSO_CLIENT_CONFIG.tursoAuthToken));
   const [showTursoToken, setShowTursoToken] = useState(false);
   const [useTurso, setUseTurso] = useState(config.settings.useTurso !== undefined ? !!config.settings.useTurso : DEFAULT_TURSO_CLIENT_CONFIG.useTurso);
-  const [tursoStatus, setTursoStatus] = useState<{ configured: boolean; connected: boolean; enabled: boolean; strict?: boolean; enabledBy?: string; databaseUrl?: string; syncedStatesCount?: number; error?: string } | null>(null);
+  const [tursoStatus, setTursoStatus] = useState<{ configured: boolean; connected: boolean; enabled: boolean; strict?: boolean; enabledBy?: string; databaseUrl?: string; syncedStatesCount?: number; error?: string; note?: string; noteAr?: string } | null>(null);
   const [isTursoBusy, setIsTursoBusy] = useState(false);
   const [localStorageStatus, setLocalStorageStatus] = useState<{ configured: boolean; reachable: boolean; enabled: boolean; autoUploadExternalSubmissions: boolean; storageIp: string; apiPort: number; consolePort: number; bucketName: string; buckets: string[] } | null>(null);
   const [dropboxDraft, setDropboxDraft] = useState<DropboxConfig>({
@@ -820,7 +820,7 @@ export const DataMaintenance: React.FC<DataMaintenanceProps> = ({ config, onConf
         tursoUrl: (tursoUrl || '').trim() || DEFAULT_TURSO_CLIENT_CONFIG.tursoUrl,
         tursoAuthToken: (tursoAuthToken || '').trim() || savedOrDefault('', (config.settings as any).tursoAuthTokenSet, DEFAULT_TURSO_CLIENT_CONFIG.tursoAuthToken)
       });
-      setMessage({ type: 'success', text: 'Turso DB settings saved successfully. The server will sync in the background.' });
+      setMessage({ type: 'success', text: (language === 'ar' && tursoStatus?.noteAr) || tursoStatus?.note || 'Turso DB settings saved successfully. The server will sync in the background.' });
       refreshTursoStatus();
     } catch (error: any) {
       setMessage({ type: 'error', text: error?.message || 'Failed to save Turso DB settings.' });
@@ -833,13 +833,14 @@ export const DataMaintenance: React.FC<DataMaintenanceProps> = ({ config, onConf
     setIsTursoBusy(true);
     try {
       const res = await dataService.testTursoConnection({
-        tursoUrl: (tursoUrl || '').trim() || DEFAULT_TURSO_CLIENT_CONFIG.tursoUrl,
+        // t301: in a sandbox without an address of its own the store of live is tested
+        tursoUrl: tursoStatus?.note && !config.settings.tursoUrl && tursoUrl === DEFAULT_TURSO_CLIENT_CONFIG.tursoUrl ? undefined : (tursoUrl || '').trim() || DEFAULT_TURSO_CLIENT_CONFIG.tursoUrl,
         tursoAuthToken: (tursoAuthToken || '').trim() || savedOrDefault('', (config.settings as any).tursoAuthTokenSet, DEFAULT_TURSO_CLIENT_CONFIG.tursoAuthToken)
       });
       setMessage({ type: 'success', text: res.message || 'Successfully connected to Turso database!' });
       refreshTursoStatus();
     } catch (error: any) {
-      setMessage({ type: 'error', text: error?.message || 'Failed to connect to Turso database.' });
+      setMessage({ type: 'error', text: (language === 'ar' && error?.errorAr) || error?.message || 'Failed to connect to Turso database.' });
     } finally {
       setIsTursoBusy(false);
     }
@@ -2581,7 +2582,7 @@ export const DataMaintenance: React.FC<DataMaintenanceProps> = ({ config, onConf
                           <p className="font-bold">{tursoStatus.connected ? 'Connected to Turso Cloud' : 'Not Connected'}</p>
                           <p className="text-[11px] opacity-80">
                             {tursoStatus.connected 
-                              ? `${tursoStatus.databaseUrl} (${tursoStatus.syncedStatesCount || 0} system states in cloud)`
+                              ? `${tursoStatus.databaseUrl || 'The cloud store of live'} (${tursoStatus.syncedStatesCount || 0} system states in cloud)`
                               : (tursoStatus.error || 'Please verify URL and Auth Token')}
                           </p>
                         </div>
@@ -2592,6 +2593,11 @@ export const DataMaintenance: React.FC<DataMaintenanceProps> = ({ config, onConf
                         {tursoStatus.connected ? 'Active Sync' : 'Offline'}
                       </span>
                     </div>
+                  )}
+                  {tursoStatus?.note && (
+                    <p data-testid="sandbox-store-note" className="-mx-8 sm:mx-0 px-4 sm:px-3 py-3 sm:rounded-xl border border-sky-200 bg-sky-50 text-xs font-bold text-sky-800 [overflow-wrap:anywhere]" dir={language === 'ar' ? 'rtl' : 'ltr'}>
+                      {(language === 'ar' && tursoStatus.noteAr) || tursoStatus.note}
+                    </p>
                   )}
 
                   {/* v1.0001201: in strict mode (Render) the server keeps Turso on; the switch cannot turn it off. */}

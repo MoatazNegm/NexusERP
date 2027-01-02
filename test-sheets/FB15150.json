@@ -1,0 +1,72 @@
+[
+ {
+  "step_number": "1",
+  "description": "[FB15150 a connection started in a sandbox] Google Drive and Dropbox are connected from a sandbox by: an admin without live access, an admin by group, an admin of the sandbox only (Google Drive), a sandbox-only key, a live admin in the own sandbox. Made-up data on a private server, stand-ins for Google, Dropbox and the store, no network, never the live database. Runner: scripts/fb15150/run.sh.",
+  "success_symptom": "Connected in that sandbox only; live and the other sandboxes keep their connections. The page names the sandbox in English and Arabic.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "2",
+  "description": "[FB15151 a connection started in live] A live admin connects Google Drive and Dropbox in live. Made-up data on a private server, stand-ins for Google, Dropbox and the store, no network, never the live database. Runner: scripts/fb15150/run.sh.",
+  "success_symptom": "Connected in live as before, with the same page; no sandbox is changed.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "3",
+  "description": "[FB15152 a start counts once] The return of a connection is used a second time, for the other service, changed, without a start, with a start of the version before, with the sandbox and session of another user, and after the service was declined. Made-up data on a private server, stand-ins for Google, Dropbox and the store, no network, never the live database. Runner: scripts/fb15150/run.sh.",
+  "success_symptom": "Refused in both languages, nothing changed. Who comes with the return does not move the place. The reason of the service is shown as text.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "4",
+  "description": "[FB15153 rights that ended in between] Between start and return the user is no admin any more, has no live access any more, is no member of the sandbox any more, or is gone from live; live cannot be read; the sandbox is moved away. Before the return and while the service is asked. Made-up data on a private server, stand-ins for Google, Dropbox and the store, no network, never the live database. Runner: scripts/fb15150/run.sh.",
+  "success_symptom": "Refused in both languages, nothing changed.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "5",
+  "description": "[FB15154 work of others in between] A customer is saved while Google or Dropbox is asked, in live and in a sandbox; the same with the Dropbox test, a Dropbox code typed by hand and a new bucket on the own storage server. Made-up data on a private server, stand-ins for Google, Dropbox and the store, no network, never the live database. Runner: scripts/fb15150/run.sh.",
+  "success_symptom": "What was asked for is stored and the customer stays.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "6",
+  "description": "[FB15155 a store address typed in a sandbox] An address is saved in the settings of a sandbox, and comes with a restore in another; then data is saved, and status and test are called. With the store of live off and on. Made-up data on a private server, stand-ins for Google, Dropbox and the store, no network, never the live database. Runner: scripts/fb15150/run.sh.",
+  "success_symptom": "Saved, and nothing is sent to that address. The test of it says in both languages that it is not used. The typed address stays stored.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "7",
+  "description": "[FB15156 status, record and AI key] The status of the cloud store in a sandbox; the record of a sandbox after a change of the storage settings and after a restore; the AI test in a sandbox with a typed address, with the address of live, and with an own key. Made-up data on a private server, stand-ins for Google, Dropbox and the store, no network, never the live database. Runner: scripts/fb15150/run.sh.",
+  "success_symptom": "The status tells in both languages that the store of live is used, and that the data stays on this server while it is off; it names no address. The record does not get the token of the server. The saved AI key of live goes only to the address set in live; the other tests are as before.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "8",
+  "description": "[FB15157 after a restart, the store of live is on] Connections begun before the restart are finished after it. Sandbox data is saved, the status and the test without an address are called. Made-up data on a private server, stand-ins for Google, Dropbox and the store, no network, never the live database. Runner: scripts/fb15150/run.sh.",
+  "success_symptom": "The connections are refused in both languages, nothing changed. The data is in the store of live; status and test are good.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "9",
+  "description": "[FB15158 live as before] Status, test and save in live. Made-up data on a private server, stand-ins for Google, Dropbox and the store, no network, never the live database. Runner: scripts/fb15150/run.sh.",
+  "success_symptom": "As before, with the address.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "10",
+  "description": "[FB15159 several servers (QRP)] Connections are started on one server and finished on another, then used again on a third; the cloud store does not answer. Made-up data on a private server, stand-ins for Google, Dropbox and the store, no network, never the live database. Runner: scripts/fb15150/run.sh.",
+  "success_symptom": "Connected once in the right place. Used again: refused. Without the store: refused in a text, nothing changed. In NexusERP this step does not exist.",
+  "points": "1",
+  "record": "status"
+ }
+]

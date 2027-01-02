@@ -3646,6 +3646,16 @@ User request 2026-12-17: the inventory / stock keeper enters the parts he alread
 - **Known:** a customer form opened before the restore and saved after it still overwrites that one customer (only orders carry a revision). A route that reads the data, waits for something else and then saves can still overwrite what was loaded meanwhile, as before.
 - **Tests:** `test/copySync*.test.js`, sheet FB12820 (`scripts/fb12820/`).
 
+## Storage connections and the cloud store in a sandbox (task t301; APP_VERSION left to the release)
+- **Connections (Google Drive, Dropbox):** a connection belongs to the place where it was started, a sandbox or live. `shared/storageConnection.js` makes the state of the start: sealed, for one service, one place and one user, good once and for 15 minutes. The return of the browser takes its place from the state only, reads the rights of the user again, also just before it stores the connection (live: admin with live access; sandbox: admin with access to it; a user who is gone from live, or live that cannot be read: refused), and writes there, or shows a refusal in English and Arabic.
+- Several servers (QRP on Vercel): the state opens on every server (key from `QRP_SECRET`); which one was used stands in the store of live as a row `used.connection.<id>`. One server alone makes a key at its start, so a connection begun before a restart is started again from Settings.
+- The settings are read again just before the connection is stored (`putConnection`), so what others saved meanwhile stays. The Dropbox test, a Dropbox code typed by hand and a new bucket use it too. New code that asks a service and then stores the answer takes it as well.
+- **Cloud store:** a sandbox has no store of its own. Its data and the token of the server go to the store of live only (`storeOfLive` in `server.js`), whatever address its settings hold. A typed address stays stored but is not used; the status, the test and the screen say so in both languages (`SANDBOX_STORE_NOTE`). While the store of live is off, sandbox data stays on the server, and the note says so.
+- The settings record of a sandbox does not get the store address and token of the server.
+- **AI test:** the saved key of live goes from a sandbox only to the address set in live; another address needs its own key.
+- New code that uses the cloud store for a sandbox takes `storeOfLive()` or `sandboxCloud()`, never `resolveTursoConfig` with the settings of the sandbox.
+- **Tests:** `test/storageConnection.test.js`, sheet FB15150 (`scripts/fb15150/`), step 6 of FB12780.
+
 ## Cents of the exchange rate in the receivables (task t275; APP_VERSION left to the release)
 - **No order value changes.** An order's amount stays `orderCommittedLE` (`shared/arap.js`); half a cent is rounded as before (4.515 is 4.51 everywhere). What is corrected is the money side, and nothing stored is rewritten.
 - **Close of a contract:** its value in L.E. is the sum of what its call-offs show (`closingValue`, `shared/contractClosing.js`); voiding a payment on a closed contract uses the same figure.
