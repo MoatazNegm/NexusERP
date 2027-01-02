@@ -139,6 +139,7 @@ When asked to change a feature, land on the row below, not on the file. All line
   - "View Sheet" and "Real Cost to Company" always show and evaluate against the latest uploaded sheet only.
   - Older historical sheets are download-only and cannot be opened in the interactive editor.
   - A small Delete button appears under the latest sheet chip. Clicking it triggers `delete-cost-sheet-record` (`server.js:3320`), which removes the record, promotes the previous record as active, restores previous `costSheetFile` and metrics (`workingResourceCount`, `realCost`, `invoiceTotal`), and syncs component costs. When only 1 sheet remains, the Delete button is disabled/dimmed to preserve the active cost sheet.
+  - A removed or replaced cost sheet stays stored (task t249, `shared/removedCostSheets.js`): its record moves from `costSheets[]` to the line's `removedCostSheets[]`, marked `removedAt` and `removedBy`, and its file stays. Remove, "replace wrong data" and an upload over a current file that no record holds do this. The list is server owned (what a client sends is dropped, the stored list is kept); no figure, list, total or screen reads it.
 
 ### Inventory
 

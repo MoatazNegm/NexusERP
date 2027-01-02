@@ -447,6 +447,7 @@ export interface CustomerOrderItem {
   costSheetCellColors?: Record<string, string>;
   noRfpNeeded?: boolean;
   costSheets?: CostSheetRecord[];
+  removedCostSheets?: (Partial<CostSheetRecord> & { removedAt: string; removedBy: string })[]; // t249: removed or replaced records, server owned
   workingResourceCount?: number;
   realCost?: number;
   invoiceTotal?: number;
