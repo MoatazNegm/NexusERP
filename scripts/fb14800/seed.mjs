@@ -10,6 +10,18 @@ const made = (components) => ({ m: { productionType: 'MANUFACTURING', components
 // customers: 1,000 - 400 open at A, 250.50 at B, 75 of our debt to C, 0 left at D. suppliers: 700 open at s60, s90 owes us 30. Wallet openings are no debt.
 export const ledger = () => [opening('AR:k1', 1000), opening('AR:k1', -400, 1), opening('AR:k2', 250.5), opening('AR:k3', -75), opening('AR:k4', 500), opening('AR:k4', -500, 1), opening('AP:s60', 700), opening('AP:s90', -30), opening('CUST_SELF:k1', 5000), opening('SUP_GEN:s30', 4000), opening('BANK', 90000)];
 export const orders = () => [order('new'), order('part', { payments: [pay('b', 140)] }), order('bought', { status: 'WAITING_SUPPLIERS', payments: [pay('c', 1140)] }, made([part('a', 's30', 'N/A'), part('b', 's30', 'PO-1')]))]; // one PO somebody numbered "N/A"
+// Stored as the version before left it: 4.30 and 5% are 4.515 and stood at 4.51. Two contracts and one in USD at 47.30 closed and settled, three orders
+// paid in full; what was paid above the value went to the customer general wallet. 4.51 x 47.30 = 213.32; 50 USD = 2,365.00, less 213.32 = 2,151.68.
+export const settledBefore = () => {
+  const half = (k, c, payments, m = {}, l = {}) => order(k, { customerName: 'Customer ' + c, status: 'DELIVERED', payments: payments.map((a, i) => pay(k + i, a, { date: day(9 - i) })), ...m }, { q: 1, p: 4.3, m: { taxPercent: 5 }, ...l });
+  const contract = (k, c, m) => half(k, c, [], { status: 'FULFILLED', blanketOrder: true, contractClosed: true, ...m }, { q: 1000, p: 10, m: {} }), usd = { currency: 'USD', conversionRate: 47.3 }, over = (oc, le = oc) => ({ surplusMovedToWallet: oc, surplusMovedToWalletLE: le });
+  const wallet = { k2: 45.49, k3: 2151.68, k4: 90.98 };
+  return { ...people, customers: people.customers.map(c => ({ ...c, walletBalance: wallet[c.id] || 0, walletBalances: { '(General Advance / Future Orders)': wallet[c.id] || 0 } })), orders: [
+    contract('ctr1', 'A', { closedDeliveredGross: 118.51 }), half('c1a', 'A', [50], { blanketContractId: 'o_ctr1' }), half('c1b', 'A', [68.51], { blanketContractId: 'o_ctr1' }, { q: 10, p: 10, m: {} }),
+    contract('ctr2', 'B', { closedDeliveredGross: 4.51, ...over(45.49) }), half('c2a', 'B', [50], { blanketContractId: 'o_ctr2' }),
+    contract('ctr3', 'C', { closedDeliveredGross: 4.51, ...usd, ...over(45.49, 2151.68) }), half('c3a', 'C', [50], { blanketContractId: 'o_ctr3', ...usd }),
+    half('more', 'D', [50], over(45.49)), half('undo', 'D', [50], over(45.49)), half('bill', 'D', [4.51], { status: 'IN_PRODUCT_HUB' })] };
+};
 export const makeDb = (version) => shell(version, { ...people, orders: orders(), ledger: ledger() });
 
 // ---------- a data set with its own calculation: amounts in whole cents, percents in whole percent, rates in hundredths; half a cent up ----------
