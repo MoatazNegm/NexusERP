@@ -1387,7 +1387,7 @@ export const DataMaintenance: React.FC<DataMaintenanceProps> = ({ config, onConf
       </div>
 
       {message && (
-        <div className={`p-4 rounded-2xl text-sm font-bold flex items-center gap-3 animate-in fade-in slide-in-from-top-2 ${message.type === 'success' ? 'bg-emerald-50 text-emerald-700 border border-emerald-100' :
+        <div className={`p-4 rounded-2xl text-sm font-bold [overflow-wrap:anywhere] flex items-center gap-3 animate-in fade-in slide-in-from-top-2 ${message.type === 'success' ? 'bg-emerald-50 text-emerald-700 border border-emerald-100' :
           message.type === 'error' ? 'bg-rose-50 text-rose-700 border border-rose-100' : 'bg-blue-50 text-blue-700 border border-blue-100'
           }`}>
           <i className={`fa-solid ${message.type === 'success' ? 'fa-circle-check' : message.type === 'error' || message.type === 'warning' ? 'fa-triangle-exclamation' : 'fa-circle-notch fa-spin'}`}></i>
