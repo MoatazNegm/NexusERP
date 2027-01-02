@@ -10335,6 +10335,10 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                       </span>
                       <span className={`text-[13px] font-semibold ${isFulfilled ? 'text-emerald-600' : 'text-slate-700'}`}>
                         {receivedComps} / {allComps.length} {language === 'ar' ? 'بالمخزن' : 'in stock'}
+                        {/* The mark of the full row, with its condition: the amount beside it is missing when the parts have no price yet (t272) */}
+                        {!isFulfilled && !hasReceived && !hasInTransit && (
+                          <span data-testid={`finance-compact-notyet-${order.id}`} className="block w-fit mt-0.5 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800">{language === 'ar' ? 'لم يتم طلبه بعد' : 'Not Ordered Yet'}</span>
+                        )}
                       </span>
                       <span className="text-[13px] font-bold text-slate-800 whitespace-nowrap">
                         {language === 'ar' ? 'ج.م' : 'L.E.'} {totalOrderInventoryVal.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
