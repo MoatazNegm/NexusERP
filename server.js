@@ -18,6 +18,7 @@ const archiver = require('archiver');
 import { readyEntries, sendArchive, stoppedArchive } from './shared/packArchive.js'; // t266: an archive holds every file or is broken off
 import { listFolder, usedNames } from './shared/folderList.js'; // t267: files behind links in the uploads folder
 import { toHeader } from './shared/archiveNotice.js';
+import { keepAnAdmin, keepUserSecrets, withoutPassword, withoutUserSecrets } from './shared/userSecrets.js'; // t295: no stored password leaves with a sandbox backup
 import { decryptArchive, unpackArchive } from './shared/unpackArchive.js'; // t263: a restore takes the whole archive or nothing
 import { bringIn, linksOf, refusal } from './shared/restoreFiles.js'; // t264: the files first, the data last, and everything looked at before
 import { API_USER_GUIDE_MARKDOWN, API_USER_GUIDE_JSON, getUserGuideMarkdown, getUserGuideJson } from './api_user_guide.js';
@@ -19613,6 +19614,9 @@ const sayMissing = (res, missing, onlySandbox = false) => {
     res.set('X-Archive-Missing', toHeader(missing, onlySandbox));
     res.set('Access-Control-Expose-Headers', 'X-Archive-Missing');
 };
+// t295: the data of a backup, for a caller without live access without the stored passwords and API keys (see shared/userSecrets.js)
+const forCaller = (req, data) => (uploadsNoLiveAccess(req) ? withoutUserSecrets(data) : data);
+const storedData = (file) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; } };
 app.get('/api/v1/backup', (req, res) => {
     if (!isAdminUser(req)) return res.status(403).json({ error: BACKUP_ADMIN_ERROR });
     const db = getDb(req);
@@ -19640,7 +19644,7 @@ app.get('/api/v1/backup', (req, res) => {
         res.json(stripRelayPasswordsDb({ ...db, _sandboxes: sandboxes })); // R37: no relay password in a backup
     } else {
         sayMissing(res, unread);
-        res.json(stripRelayPasswordsDb(db));
+        res.json(stripRelayPasswordsDb(forCaller(req, db)));
     }
 });
 
@@ -19670,7 +19674,7 @@ app.get('/api/v1/full-backup', async (req, res) => {
         const unread = []; // t266: data files that cannot be read: said like the files that are missing
         if (isSandbox(req)) {
             const sandboxDb = getDb(req);
-            entries.push({ name: "db.json", text: JSON.stringify(stripRelayPasswordsDb(sandboxDb), null, 2) }); // R37
+            entries.push({ name: "db.json", text: JSON.stringify(stripRelayPasswordsDb(forCaller(req, sandboxDb)), null, 2) }); // R37
             if (dbReadGuard.failedSince(getDbPath(req))) unread.push('db.json');
             stores.push(sandboxDb);
         } else {
@@ -19778,6 +19782,8 @@ app.post('/api/v1/restore', requireAdminFor(RESTORE_ADMIN_ERROR), async (req, re
         console.warn('[Restore] Cloud settings preservation note:', preserveErr.message);
     }
     cleanDb.settings = sealRestored(cleanDb.settings, getDbPath(req));
+    keepUserSecrets(cleanDb, readDb(getDbPath(req))); // t295
+    if (!isSandbox(req)) keepAnAdmin(cleanDb, readDb(DB_PATH));
 
     // If restoring into a sandbox, merge existing sandbox users + owner + admins into the restored data
     // This ensures nobody loses access after a restore (e.g. restoring live data into user's sandbox)
@@ -19799,14 +19805,14 @@ app.post('/api/v1/restore', requireAdminFor(RESTORE_ADMIN_ERROR), async (req, re
         // Ensure sandbox owner is present
         const liveOwner = (liveDb.users || []).find(u => sanitizeUsername(u.username) === ownerName);
         if (liveOwner && !cleanDb.users.some(u => sanitizeUsername(u.username) === ownerName)) {
-            cleanDb.users.push(liveOwner);
+            cleanDb.users.push(withoutPassword(liveOwner));
         }
 
-        // Ensure all live admins are present
+        // Ensure all live admins are present, so that no restore locks them out. t295: without their password, sign-in asks live for it
         const liveAdmins = (liveDb.users || []).filter(u => (u.roles || []).includes('admin'));
         for (const admin of liveAdmins) {
             if (!cleanDb.users.some(u => u.username.toLowerCase() === admin.username.toLowerCase())) {
-                cleanDb.users.push(admin);
+                cleanDb.users.push(withoutPassword(admin));
             }
         }
     }
@@ -19825,6 +19831,7 @@ app.post('/api/v1/restore', requireAdminFor(RESTORE_ADMIN_ERROR), async (req, re
                 try {
                     const targetPath = getSandboxDbPath(owner);
                     try { if (sDb && Array.isArray(sDb.settings) && sDb.settings[0] && fs.existsSync(targetPath)) keepStoredRelayPassword(sDb.settings[0], (JSON.parse(fs.readFileSync(targetPath, 'utf8')).settings || [])[0]); } catch {} // R37
+                    keepUserSecrets(sDb, storedData(targetPath)); // t295
                     applySchemaMigrations(sDb, targetPath);
                     if (!writeDb(sDb, targetPath, { force: true })) refused.push(owner);
                 } catch (e) {
@@ -19908,6 +19915,7 @@ app.post('/api/v1/full-restore', requireAdminFor(RESTORE_ADMIN_ERROR), restoreDi
         const existingUsers = existingSandboxDb.users || [];
 
         db.users = db.users || [];
+        keepUserSecrets(db, existingSandboxDb); // t295
 
         // Merge all existing sandbox users (they had access before — keep them)
         for (const existingUser of existingUsers) {
@@ -19919,14 +19927,14 @@ app.post('/api/v1/full-restore', requireAdminFor(RESTORE_ADMIN_ERROR), restoreDi
         // Ensure sandbox owner is present
         const liveOwner = (liveDb.users || []).find(u => sanitizeUsername(u.username) === ownerName);
         if (liveOwner && !db.users.some(u => sanitizeUsername(u.username) === ownerName)) {
-            db.users.push(liveOwner);
+            db.users.push(withoutPassword(liveOwner));
         }
 
-        // Ensure all live admins are present
+        // Ensure all live admins are present, so that no restore locks them out. t295: without their password, sign-in asks live for it
         const liveAdmins = (liveDb.users || []).filter(u => (u.roles || []).includes('admin'));
         for (const admin of liveAdmins) {
             if (!db.users.some(u => u.username.toLowerCase() === admin.username.toLowerCase())) {
-                db.users.push(admin);
+                db.users.push(withoutPassword(admin));
             }
         }
 
@@ -19983,6 +19991,7 @@ app.post('/api/v1/full-restore', requireAdminFor(RESTORE_ADMIN_ERROR), restoreDi
             }
         } catch (pe) {}
         db.settings = sealRestored(db.settings, DB_PATH);
+        keepAnAdmin(keepUserSecrets(db, readDb(DB_PATH)), readDb(DB_PATH)); // t295
         applySchemaMigrations(db, DB_PATH);
         if (!db.contracts) db.contracts = [];
       }
@@ -20011,6 +20020,7 @@ app.post('/api/v1/full-restore', requireAdminFor(RESTORE_ADMIN_ERROR), restoreDi
             if (Array.isArray(sandboxDb.settings)) sandboxDb.settings = renewRecords(dropClaudeKeyCopies(sandboxDb.settings, fullRestoreClaudeKeys || (fullRestoreClaudeKeys = restoreClaudeKeys(req, [sandboxDb.settings])))); // v1.0001239 (G6)
             const targetSandboxPath = path.join(__dirname, file);
             try { if (Array.isArray(sandboxDb.settings) && sandboxDb.settings[0] && fs.existsSync(targetSandboxPath)) keepStoredRelayPassword(sandboxDb.settings[0], (JSON.parse(fs.readFileSync(targetSandboxPath, 'utf8')).settings || [])[0]); } catch {} // R37
+            keepUserSecrets(sandboxDb, storedData(targetSandboxPath)); // t295
             applySchemaMigrations(sandboxDb, targetSandboxPath);
             if (!writeDb(sandboxDb, targetSandboxPath, { force: true })) throw new Error('its data file could not be written');
           } catch (sbErr) {
@@ -20060,7 +20070,7 @@ app.get('/api/v1/backup-users-groups', requireAdminFor(USERS_GROUPS_ADMIN_ERROR)
             ? db.settings[0]
             : (db.settings || {});
         const payload = {
-            users: db.users || [],
+            users: forCaller(req, db).users || [],
             userGroups: db.userGroups || [],
             helpLinks: dbSettings.helpLinks || [],
             helpVideos: dbSettings.helpVideos || []
@@ -20148,7 +20158,8 @@ app.post('/api/v1/restore-users-groups', requireAdminFor(USERS_GROUPS_ADMIN_ERRO
         }
 
         const db = getDb(req);
-        db.users = data.users;
+        keepUserSecrets(data, db); // t295
+        db.users = (isSandbox(req) ? data : keepAnAdmin(data, db)).users;
         db.userGroups = data.userGroups;
 
         // Restore help content if present in archive
@@ -20172,7 +20183,7 @@ app.post('/api/v1/restore-users-groups', requireAdminFor(USERS_GROUPS_ADMIN_ERRO
                         const targetPath = getSandboxDbPath(owner);
                         if (fs.existsSync(targetPath)) {
                             const sDb = readDb(targetPath);
-                            if (sData.users) sDb.users = sData.users;
+                            if (sData.users) sDb.users = keepUserSecrets(sData, sDb).users; // t295
                             if (sData.userGroups) sDb.userGroups = sData.userGroups;
                             if (!writeDb(sDb, targetPath)) refused.push(owner);
                         }
@@ -20537,9 +20548,12 @@ app.post('/api/v1/login', (req, res) => {
   // branch above); the sandbox itself trusts the live identity it auto-syncs
   // from. Admin / shared-sandbox access control is still enforced via `hasAccess`
   // above — this only removes the redundant per-sandbox password re-prompt.
-  if (!authedViaApiKey && sandboxUser.password !== hashPassword(password) && liveTargetUser?.password !== hashPassword(password)) {
+  // t295: for a user of live only the live password counts. The one in the sandbox is data its admin can restore at will, and this session may open live.
+  const signer = (liveDb.users || []).find(u => sameUserName(u && u.username, username)) || sandboxUser;
+  if (!authedViaApiKey && signer.password !== hashPassword(password)) {
     return res.status(401).json({ error: "Invalid username or password for this sandbox." });
   }
+  res.locals.sandboxOnly = signer === sandboxUser; // t295: the session of someone let in by sandbox data never becomes one of a live user (shared/requestIdentity.js)
 
   if (liveTargetUser && sandboxUser) {
     sandboxUser.roles = liveTargetUser.roles || [];

@@ -153,7 +153,7 @@ export function createIdentityGate({ findApiKey, readLiveDb, writeLiveDb, now = 
             const u = findUser(liveDb, s.username);
             if (!u) return false;
             if (!s.keyId && s.cred && credMark(u) !== s.cred) return false;
-        }
+        } else if (s.sandboxOwner && findUser(liveDb, s.username)) return false; // t295: signed in with sandbox data only (no such live user then, or live unreadable): never that live user
         return true;
     };
     // A listed user with liveAccess false bans live for every identity of that user (a key's allowLive does not lift it).
@@ -169,7 +169,7 @@ export function createIdentityGate({ findApiKey, readLiveDb, writeLiveDb, now = 
         if (!liveDb) return false;
         if (s.keyId) {
             const k = findKeyRow(liveDb, s.keyId);
-            return !!k && k.enabled !== false && k.allowLive === true && userLiveOk(liveDb, s.username);
+            return !!k && k.enabled !== false && k.allowLive === true && !!findUser(liveDb, s.username) && userLiveOk(liveDb, s.username); // t295: as the direct key, not for a user who is gone from live
         }
         const u = findUser(liveDb, s.username);
         if (u) return u.liveAccess !== false;
@@ -235,7 +235,7 @@ export function createIdentityGate({ findApiKey, readLiveDb, writeLiveDb, now = 
                     if (old) sessions.delete(old.key);
                     const value = crypto.randomBytes(32).toString('base64url');
                     let liveUser = null;
-                    try { liveUser = findUser(readLiveDb(), body.username) || null; } catch { liveUser = null; }
+                    try { liveUser = (!res.locals?.sandboxOnly && findUser(readLiveDb(), body.username)) || null; } catch { liveUser = null; }
                     const knownUser = !!liveUser;
                     // G2: a key sign-in ties the session to its key (by id); no key record found means no session.
                     const sent = req.body || {};
