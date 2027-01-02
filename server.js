@@ -128,7 +128,7 @@ import { contractClaim } from './shared/invoiceMoney.js'; // t224
 import { invoiceState, invoicesOf, isServiceOnly, issueInvoice, voidInvoice, correctInvoice, valueRefusal, keepOldInvoice, dueOf } from './shared/orderInvoices.js'; // t224: several invoices per PO
 import { oldLineId, giveOldLineIds, withOldLineIds } from './shared/oldLineIds.js'; // t224: older lines stored without an id
 import { orderSchedule, customerSchedule } from './shared/paymentSchedule.js'; // t224: what is due when
-import { ordersByPaymentState, purchasesByPaymentState } from './shared/financeDashboard.js';
+import { ordersByPaymentState, purchasesByPaymentState, openingsOf, withOpenings } from './shared/financeDashboard.js';
 import { registerSupplierInvoiceRoutes } from './shared/supplierInvoiceRoutes.js'; // t260: supplier invoices per supplier PO
 import { namesNoPo, allPurchasesWithMoney } from './shared/supplierPos.js'; // t260: a payment on invoices of several POs names those POs
 import { inputVatOf } from './shared/inputVat.js'; // t260: the one place that books input VAT
@@ -13178,9 +13178,10 @@ app.get('/api/v1/finance/dashboard', (req, res) => {
     if (!finRolesOf(req).some(r => ['finance', 'admin'].includes(r))) return res.status(403).json({ error: 'Refused: the finance dashboard is for finance and admin', errorAr: 'مرفوض: لوحة المالية متاحة لقسم المالية والمسؤول (admin) فقط' });
     const stored = getDb(req), db = { ...stored, orders: (stored.orders || []).filter(Boolean) };
     const { today, tzMin } = invoiceClock(req, req.query.tz), slaDays = Number(((db.settings || [])[0] || {}).defaultPaymentSlaDays) || 30;
+    const openings = openingsOf(db); // t271
     res.json({ generatedAt: new Date().toISOString(), today, currency: 'L.E.',
-        slices: ordersByPaymentState(scheduleInputs(db, tzMin), db.orders, { today, slaDays, now: Date.now() }),
-        supplierSlices: purchasesByPaymentState(allPurchasesWithMoney(db), today) });
+        slices: withOpenings(ordersByPaymentState(scheduleInputs(db, tzMin), db.orders, { today, slaDays, now: Date.now() }), openings.customers),
+        supplierSlices: withOpenings(purchasesByPaymentState(allPurchasesWithMoney(db), today), openings.suppliers) });
 });
 // Audit list of the opening balances.
 app.get('/api/v1/finance/opening-balances', (req, res) => {

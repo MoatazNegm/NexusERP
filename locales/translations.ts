@@ -3,18 +3,20 @@ export const translations: Record<string, any> = {
     // Finance Dashboard (components/FinanceDashboard.tsx) and its filter line in Finance Operations
     financeDashboard: {
       title: 'Finance Dashboard',
-      intro: 'Customer orders by payment state, in {{currency}} (incl. VAT, minus 1% WHT where it applies). Fully paid shows the order value; the other slices show the amount still owed. Click a slice to open those orders in Finance Operations.',
+      intro: 'Customer orders by payment state, in {{currency}} (incl. VAT, minus 1% WHT where it applies). Fully paid shows the order value; the other slices show the amount still owed. Click a slice to open those orders in Finance Operations. An open opening balance of a customer has no due date, so it counts as not due.',
       chartLabel: 'Orders by payment state', loading: 'Loading...',
-      slices: { fully_paid: 'Fully paid', overdue: 'Overdue', partially_paid: 'Partially paid', not_due: 'Not due' },
+      slices: { fully_paid: 'Fully paid', overdue: 'Overdue', partially_paid: 'Partially paid', not_due: 'Not due', credit: 'Opening balances in favour of customers' },
       hintValue: 'order value', hintOwed: 'still owed', hintLate: 'of it past due: {{amount}}',
       orderOne: '{{count}} order', orderMany: '{{count}} orders',
       filterBanner: 'Finance Dashboard: showing {{count}} {{slice}} order(s)', clearFilter: 'Clear filter',
       ordersTitle: 'Customer orders', suppliersTitle: 'Supplier POs',
-      supplierIntro: 'Supplier POs by payment state (incl. VAT). Overdue = a recorded supplier invoice is past its due date and not paid in full; a PO without an invoice is not due. Paid shows the PO value; the other slices show the amount still owed. Click a slice to open those POs.',
+      supplierIntro: 'Supplier POs by payment state (incl. VAT). Overdue = a recorded supplier invoice is past its due date and not paid in full; a PO without an invoice is not due. Paid shows the PO value; the other slices show the amount still owed. Click a slice to open those POs. An open opening balance of a supplier has no due date, so it counts as not due.',
       supplierChartLabel: 'Supplier POs by payment state',
-      supplierSlices: { paid: 'Paid', overdue: 'Overdue', not_due: 'Not due' },
+      supplierSlices: { paid: 'Paid', overdue: 'Overdue', not_due: 'Not due', credit: 'Opening balances in our favour' },
       hintPoValue: 'PO value', poOne: '{{count}} PO', poMany: '{{count}} POs',
       supplierFilterBanner: 'Finance Dashboard: showing {{count}} {{slice}} supplier PO(s)',
+      openingOne: '{{count}} opening balance', openingMany: '{{count}} opening balances', hintCredit: 'we owe the customer; not in the pie', hintSupplierCredit: 'the supplier owes us; not in the pie',
+      openingsTitle: 'Opening balances in this slice', openingsBanner: 'Finance Dashboard: {{slice}} ({{count}}), no orders or POs',
     },
     // R48 Finance > CnP positions: analysis kinds (design erp-cnp-r48-design.md 3.5); one label per kind, used by the CnP tab, print and Excel
     cnpDims: {
@@ -671,18 +673,20 @@ export const translations: Record<string, any> = {
     // Finance Dashboard
     financeDashboard: {
       title: 'لوحة المالية',
-      intro: 'طلبات العملاء حسب حالة السداد، بعملة {{currency}} (شاملة ضريبة القيمة المضافة، مخصوماً منها 1% ضريبة الخصم من المنبع إن وُجدت). المسدد بالكامل يعرض قيمة الطلب، وباقي الأجزاء تعرض المبلغ المتبقي. اضغط على أي جزء لفتح هذه الطلبات في العمليات المالية.',
+      intro: 'طلبات العملاء حسب حالة السداد، بعملة {{currency}} (شاملة ضريبة القيمة المضافة، مخصوماً منها 1% ضريبة الخصم من المنبع إن وُجدت). المسدد بالكامل يعرض قيمة الطلب، وباقي الأجزاء تعرض المبلغ المتبقي. اضغط على أي جزء لفتح هذه الطلبات في العمليات المالية. الرصيد الافتتاحي المفتوح للعميل ليس له تاريخ استحقاق، لذلك يُحسب غير مستحق بعد.',
       chartLabel: 'الطلبات حسب حالة السداد', loading: 'جارٍ التحميل...',
-      slices: { fully_paid: 'مسدد بالكامل', overdue: 'متأخر السداد', partially_paid: 'مسدد جزئياً', not_due: 'غير مستحق بعد' },
+      slices: { fully_paid: 'مسدد بالكامل', overdue: 'متأخر السداد', partially_paid: 'مسدد جزئياً', not_due: 'غير مستحق بعد', credit: 'أرصدة افتتاحية لصالح العملاء' },
       hintValue: 'قيمة الطلب', hintOwed: 'المبلغ المتبقي', hintLate: 'منه متأخر: {{amount}}',
       orderOne: '{{count}} طلب', orderMany: '{{count}} طلبات',
       filterBanner: 'لوحة المالية: عرض {{count}} من الطلبات ({{slice}})', clearFilter: 'إلغاء التصفية',
       ordersTitle: 'طلبات العملاء', suppliersTitle: 'أوامر شراء الموردين',
-      supplierIntro: 'أوامر شراء الموردين حسب حالة السداد (شاملة ضريبة القيمة المضافة). متأخر السداد = فاتورة مورد مسجلة تجاوزت تاريخ استحقاقها ولم تُسدد بالكامل؛ وأمر الشراء بدون فاتورة غير مستحق بعد. المسدد يعرض قيمة أمر الشراء، وباقي الأجزاء تعرض المبلغ المتبقي. اضغط على أي جزء لفتح أوامر الشراء هذه.',
+      supplierIntro: 'أوامر شراء الموردين حسب حالة السداد (شاملة ضريبة القيمة المضافة). متأخر السداد = فاتورة مورد مسجلة تجاوزت تاريخ استحقاقها ولم تُسدد بالكامل؛ وأمر الشراء بدون فاتورة غير مستحق بعد. المسدد يعرض قيمة أمر الشراء، وباقي الأجزاء تعرض المبلغ المتبقي. اضغط على أي جزء لفتح أوامر الشراء هذه. الرصيد الافتتاحي المفتوح للمورد ليس له تاريخ استحقاق، لذلك يُحسب غير مستحق بعد.',
       supplierChartLabel: 'أوامر شراء الموردين حسب حالة السداد',
-      supplierSlices: { paid: 'مسدد', overdue: 'متأخر السداد', not_due: 'غير مستحق بعد' },
+      supplierSlices: { paid: 'مسدد', overdue: 'متأخر السداد', not_due: 'غير مستحق بعد', credit: 'أرصدة افتتاحية لصالحنا' },
       hintPoValue: 'قيمة أمر الشراء', poOne: '{{count}} أمر شراء', poMany: '{{count}} أوامر شراء',
       supplierFilterBanner: 'لوحة المالية: عرض {{count}} من أوامر شراء الموردين ({{slice}})',
+      openingOne: '{{count}} رصيد افتتاحي', openingMany: '{{count}} أرصدة افتتاحية', hintCredit: 'مستحق للعميل علينا؛ خارج الرسم', hintSupplierCredit: 'مستحق لنا على المورد؛ خارج الرسم',
+      openingsTitle: 'الأرصدة الافتتاحية في هذا الجزء', openingsBanner: 'لوحة المالية: {{slice}} ({{count}})، بدون طلبات أو أوامر شراء',
     },
     // R48: أنواع التحليل في تبويب التكلفة والربح
     cnpDims: {

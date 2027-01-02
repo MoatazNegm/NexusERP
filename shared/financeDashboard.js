@@ -5,6 +5,7 @@
 import { orderSchedule } from './paymentSchedule.js';
 import { scheduleInput } from './supplierCover.js';
 import { statusForChecks } from './orderHoldRules.js';
+import { computeReceivables, computePayables } from './arap.js';
 
 const DAY = 86400000;
 const GOODS_BILLED = ['INVOICED', 'HUB_RELEASED', 'DELIVERED', 'WAITING_GOVE', 'FULFILLED', 'PARTIAL_PAYMENT'];
@@ -21,7 +22,7 @@ const lateWithoutInvoice = (order, { now, slaDays }) => {
 const allReturned = ({ items }) => Array.isArray(items) && items.length > 0 && items.every(it => it && it.alteredQty === 0);
 
 const collect = (keys, list) => {
-    const slices = Object.fromEntries(keys.map(k => [k, { count: 0, amount: 0, late: 0, [list]: [] }]));
+    const slices = Object.fromEntries(keys.map(k => [k, { count: 0, amount: 0, late: 0, [list]: [], openings: [] }]));
     const put = (key, id, amount, late) => { const s = slices[key]; s.count += 1; s.amount += cents(amount); s.late += cents(late); s[list].push(id); };
     const done = () => { Object.values(slices).forEach(s => { s.amount /= 100; s.late /= 100; }); return slices; };
     return { put, done };
@@ -56,4 +57,27 @@ export const purchasesByPaymentState = (purchases, today) => {
         else put('not_due', po.key, outstanding, 0);
     });
     return done();
+};
+
+// t271: what is still open of the opening balances, one entry per customer and per supplier account: the sum of its opening entries as Accounts receivable and
+// Accounts payable add it (the same code reads it). Payments are never set against an opening balance: it is lowered by another opening entry only, which may
+// also be a correction, so it is not shown as partly paid, and a balance of 0 is not shown as paid. An opening on a wallet or on a PO wallet is no debt and
+// stays out: the money counts on the order that is paid with it.
+export const openingsOf = ({ ledger, customers, suppliers }) => {
+    const people = (list) => (Array.isArray(list) ? list : []).filter(Boolean), open = (x) => Math.abs(x.amount) > 0.004;
+    return {
+        customers: computeReceivables([], people(ledger), people(customers)).byCustomer.map(r => ({ id: r.customerId, name: r.customerName, amount: r.openingBalance })).filter(open),
+        suppliers: computePayables({ ledger: people(ledger), suppliers: people(suppliers) }).bySupplier.map(r => ({ id: r.supplierId, name: r.supplierName, amount: r.openingBalance })).filter(open),
+    };
+};
+
+// An opening balance has no due date, so it is never late: it is in `not_due`. One with the opposite sign (we owe the customer, the supplier owes us) cannot be
+// a part of a pie and belongs to no order: it is in `credit`, below zero, so the open slices and the credit add up to the accounts.
+export const withOpenings = (slices, openings) => {
+    const out = { ...slices, credit: { count: 0, amount: 0, late: 0, [slices.not_due.poKeys ? 'poKeys' : 'orderIds']: [], openings: [] } };
+    openings.forEach(o => {
+        const key = o.amount > 0 ? 'not_due' : 'credit', s = out[key];
+        out[key] = { ...s, count: s.count + 1, amount: (cents(s.amount) + cents(o.amount)) / 100, openings: [...s.openings, o] };
+    });
+    return out;
 };

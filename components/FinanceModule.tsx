@@ -37,6 +37,7 @@ import { CnpTagChips, dimKindLabel } from './CnpLinesEditor'; // R48 release 2 (
 import { kindOfValueId } from '../shared/cnp';
 import { CnpEntryEditModal, cnpAccountName } from './CnpEntryEditModal'; // R47 WP3
 import type { FinanceDashboardFilter } from './FinanceDashboard';
+import { OpeningRows, sliceBanner } from './OpeningRows'; // t271
 import { LedgerEntryModal } from './LedgerEntryModal'; // R47 WP2: the new Ledger > Add entry popup (payer, receiver, CnP lines)
 import { CnpPositionsView } from './CnpPositionsView'; // R47 WP4: Finance > CnP positions
 import { CnpAccountsEditor, cnpCanEdit } from './CnpAccountsEditor';
@@ -6269,10 +6270,11 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
         <div className="bg-white rounded-[2.5rem] border border-slate-200 shadow-sm overflow-x-auto min-h-[60vh] p-8 space-y-8">
             {dashboardFilter && dashboardFilter.poKeys && (
               <div className="flex items-center justify-between gap-3 px-4 py-2 rounded-xl bg-blue-50 border border-blue-200" data-testid="finance-dashboard-supplier-filter">
-                <span className="text-xs font-bold text-blue-800"><i className="fa-solid fa-chart-pie me-2"></i>{t('financeDashboard.supplierFilterBanner', { count: String(dashboardFilter.poKeys.length), slice: t(`financeDashboard.supplierSlices.${dashboardFilter.slice}`) })}</span>
+                <span className="text-xs font-bold text-blue-800"><i className="fa-solid fa-chart-pie me-2"></i>{sliceBanner(t, dashboardFilter)}</span>
                 <button type="button" onClick={() => onClearDashboardFilter && onClearDashboardFilter()} className="text-[12px] font-bold text-blue-700 hover:text-blue-900" data-testid="finance-dashboard-supplier-filter-clear">{t('financeDashboard.clearFilter')}</button>
               </div>
             )}
+            {dashboardFilter && dashboardFilter.poKeys && <OpeningRows filter={dashboardFilter} />}
           {/* Header & View Mode Switcher */}
           <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4 border-b border-slate-100 pb-6">
             <div>
@@ -7869,10 +7871,11 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
           <div className="space-y-3">
             {dashboardFilter && !dashboardFilter.poKeys && (
               <div className="flex items-center justify-between gap-3 px-4 py-2 rounded-xl bg-blue-50 border border-blue-200" data-testid="finance-dashboard-filter">
-                <span className="text-xs font-bold text-blue-800"><i className="fa-solid fa-chart-pie me-2"></i>{t('financeDashboard.filterBanner', { count: String(dashboardFilter.orderIds.length), slice: t(`financeDashboard.slices.${dashboardFilter.slice}`) })}</span>
+                <span className="text-xs font-bold text-blue-800"><i className="fa-solid fa-chart-pie me-2"></i>{sliceBanner(t, dashboardFilter)}</span>
                 <button type="button" onClick={() => onClearDashboardFilter && onClearDashboardFilter()} className="text-[12px] font-bold text-blue-700 hover:text-blue-900" data-testid="finance-dashboard-filter-clear">{t('financeDashboard.clearFilter')}</button>
               </div>
             )}
+            {dashboardFilter && !dashboardFilter.poKeys && <OpeningRows filter={dashboardFilter} />}
             {/* Header bar */}
             <div className="flex flex-wrap items-center justify-between gap-3 px-1">
               <div className="flex flex-wrap items-center gap-2">
