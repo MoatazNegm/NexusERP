@@ -72,7 +72,7 @@
  {
   "step_number": "11",
   "description": "[FB14810 where each role starts] Sign in as two finance users, as a user who has the finance role only through a group, and as ten other roles, admin and management included. Made-up data on one private server, never the live database. Runner: scripts/fb14800/ui.sh.",
-  "success_symptom": "The finance users start on the Finance Dashboard; the user of the group on Finance Operations as before, because the server gives such a user no figures; admin and management on the Dashboard, all others on the first entry of their menu, as before (shipment on the Help Center, its own entry is switched on a moment later).",
+  "success_symptom": "The finance users start on the Finance Dashboard; the user of the group where they did before (CRM Contacts), because the server gives such a user no figures; admin and management on the Dashboard, all others on the first entry of their menu, as before (shipment on the Help Center, its own entry is switched on a moment later).",
   "points": "1",
   "record": "status"
  },
