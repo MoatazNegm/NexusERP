@@ -1,5 +1,6 @@
 // Cost sheets taken off an order line stay stored in line.removedCostSheets (oldest first), each marked with removedAt and removedBy.
 // The list is server owned and no figure, list or total reads it. Every step that takes a cost sheet out of use marks it here.
+import { partnersById } from './leftCostSheetValues.js';
 
 export const newCostSheetId = () => `cs_${Date.now()}_${Math.random().toString(36).substr(2, 5)}`;
 
@@ -52,26 +53,20 @@ export function keepDroppedCostSheets(before, line, user) {
 }
 
 // For a save: the list comes only from the stored lines, never from the caller. A stored list goes to one line:
-// by id first (lines that share an id: in their order), then by position when both lists have the same length. What the stored line named and the sent one does not
+// by id first (lines that share an id: by what they hold, then in their order), then by position when both lists have the same length. What the stored line named and the sent one does not
 // is added to it. Changes the sent lines in place.
 export function keepRemovedCostSheets(storedLines, sentLines, user) {
     if (!Array.isArray(sentLines)) return;
     const stored = Array.isArray(storedLines) ? storedLines : [];
-    const taken = new Set();
-    const idText = id => (id === undefined || id === null || id === '' || typeof id === 'object' ? null : String(id)); // 5 and '5' are one id
-    const from = sentLines.map(line => {
-        const id = idText(line?.id);
-        if (id === null) return -1;
-        const idx = stored.findIndex((s, k) => !taken.has(k) && idText(s?.id) === id);
-        if (idx === -1) return -1;
-        taken.add(idx);
-        return idx;
-    });
+    const idText = line => { const id = line?.id; return id === undefined || id === null || id === '' || typeof id === 'object' ? null : String(id); }; // 5 and '5' are one id
+    const partner = partnersById(stored, sentLines, idText);
+    const from = sentLines.map(() => -1);
+    partner.forEach((idx, k) => { if (idx !== -1) from[idx] = k; });
     sentLines.forEach((line, idx) => {
         if (line === null || typeof line !== 'object') return;
         delete line.removedCostSheets;
         let source = from[idx];
-        if (source === -1 && stored.length === sentLines.length && !taken.has(idx)) source = idx;
+        if (source === -1 && stored.length === sentLines.length && partner[idx] === -1) source = idx;
         const list = stored[source]?.removedCostSheets;
         if (entries(list).length) line.removedCostSheets = list;
         if (stored[source] && typeof stored[source] === 'object') keepDroppedCostSheets(stored[source], line, user);

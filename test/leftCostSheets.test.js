@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { keepLeftCostSheets } from '../shared/leftCostSheets.js';
+import { keepRemovedCostSheets } from '../shared/removedCostSheets.js';
 
 const card = (...rows) => ({ id: 'c1', items: rows });
 
@@ -113,4 +114,81 @@ test('merge: an odd kept list on a line that stays is not overwritten', () => {
     const now = card({ id: 'r', costSheetText: 'new', removedCostSheets: { old: 1 } });
     keepLeftCostSheets(card({ id: 'r', costSheetText: 'typed', removedCostSheets: { old: 1 } }), now, 'sam');
     assert.deepEqual([now.items[0].removedCostSheets[0], now.items[0].removedCostSheets[1].costSheetText], [{ old: 1 }, 'typed']);
+});
+
+// Older orders can hold lines, and parts, that share an id. Whichever goes: everything it held is found again, and what stays is not touched.
+const held = (name, over) => ({
+    costSheetFile: `files/${name}`, costSheetFileName: `${name}.csv`, costSheets: [{ id: `h-${name}`, fileData: `files/h-${name}` }],
+    ...over,
+});
+const twinPart = name => ({ id: 'P', description: `part ${name}`, ...held(name) });
+const twin = (name, id = 'L') => ({
+    id, description: `line ${name}`, ...held(name, { costSheetText: `text ${name}`, costSheetEditableCells: [`MARK ${name}`] }),
+    removedCostSheets: [{ id: `old-${name}`, fileData: `files/old-${name}`, removedAt: 'then', removedBy: 'kim' }],
+    components: [twinPart(`${name}1`), twinPart(`${name}2`)],
+});
+const thingsIn = value => new Set(JSON.stringify(value).match(/(files\/|text |MARK )[^"]+/g));
+const allThere = (was, now, why) => assert.deepEqual([...thingsIn(was)].filter(v => !thingsIn(now).has(v)), [], why);
+const byAddress = (was, k) => { const now = structuredClone(was); now.items.splice(k, 1); keepLeftCostSheets(was, now, 'sam'); return now; };
+const bySave = (was, k, change = () => {}) => {
+    const now = structuredClone(was);
+    now.items.splice(k, 1);
+    change(now);
+    keepRemovedCostSheets(was.items, now.items, 'sam');
+    keepLeftCostSheets(was, now, 'sam');
+    return now;
+};
+
+for (const [way, go] of [['by its address', byAddress], ['by a whole save', bySave]]) {
+    test(`lines that share an id, each deleted in turn ${way}: all it held is on the order, marked; the others are as they were`, () => {
+        for (const ids of [['L', 'L'], ['L', 'L', 'L'], [5, '5'], ['5', 5, 5]]) {
+            for (let k = 0; k < ids.length; k++) {
+                const was = card(...ids.map((id, i) => twin('abc'[i], id)));
+                const now = go(was, k), why = `${JSON.stringify(ids)} ${k}`, gone = was.items[k];
+                allThere(was, now, why);
+                assert.deepEqual(now.items, was.items.filter((_, i) => i !== k), why);
+                const list = now.removedCostSheets;
+                assert.deepEqual(list.map(e => e.fileData).filter(Boolean).sort(), [...thingsIn(gone)].filter(v => v.startsWith('files/')).sort(), why);
+                assert.ok(list.every(e => e.fromItemId === gone.id && e.fromItemDescription === gone.description), why);
+                assert.equal(list.filter(e => e.costSheetText === gone.costSheetText).length, 1, why);
+                const size = JSON.stringify(now).length;
+                keepLeftCostSheets(was, now, 'sam');
+                assert.equal(JSON.stringify(now).length, size, `${why}: a second run adds nothing`);
+            }
+        }
+    });
+}
+
+test('lines that share an id: one deleted, the one left changed or sent with the other kind of id in the same save', () => {
+    const changes = {
+        'new text': l => { l.costSheetText = 'text new'; }, 'new file': l => { l.costSheetFile = 'files/new'; l.costSheets = []; },
+        'new name': l => { l.description = 'other'; }, 'emptied': l => { for (const f of Object.keys(l)) if (f !== 'id') delete l[f]; },
+        'no kept list': l => { delete l.removedCostSheets; }, 'parts gone': l => { l.components = []; }, 'id as text': l => { l.id = String(l.id); },
+    };
+    for (const ids of [['L', 'L'], ['L', 'L', 'L'], [5, 5], [5, '5']]) for (let k = 0; k < ids.length; k++) for (const [why, change] of Object.entries(changes)) {
+        const was = card(...ids.map((id, i) => twin('abc'[i], id)));
+        const now = bySave(was, k, c => c.items.forEach(change));
+        allThere(was, now, `${JSON.stringify(ids)} ${k} ${why}`);
+    }
+});
+
+test('lines that share an id and change places keep their own kept lists', () => {
+    const was = card(twin('a'), twin('b'), twin('c')), now = structuredClone(was);
+    now.items.reverse();
+    const sent = structuredClone(now);
+    keepRemovedCostSheets(was.items, now.items, 'sam');
+    keepLeftCostSheets(was, now, 'sam');
+    assert.deepEqual(now, sent);
+});
+
+test('parts that share an id, each deleted in turn: what it held is on the line, with its name', () => {
+    for (const ids of [['L'], ['L', 'L']]) for (let i = 0; i < ids.length; i++) for (let k = 0; k < 2; k++) for (const save of [false, true]) {
+        const was = card(...ids.map((id, n) => twin('ab'[n], id))), now = structuredClone(was);
+        const [gone] = now.items[i].components.splice(k, 1);
+        if (save) keepRemovedCostSheets(was.items, now.items, 'sam');
+        keepLeftCostSheets(was, now, 'sam');
+        allThere(was, now, `${ids} ${i} ${k} ${save}`);
+        const list = now.items[i].removedCostSheets.filter(e => e.fromPartId === 'P');
+        assert.deepEqual(list.map(e => [e.fileData, e.fromPartDescription]).sort(), [...thingsIn(gone)].sort().map(f => [f, gone.description]));
+    }
 });

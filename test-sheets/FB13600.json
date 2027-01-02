@@ -61,5 +61,12 @@
     "success_symptom": "After every step each record, file, text and mark the order ever had is still stored on it, marked with who and when; no program error; an order nobody touched is unchanged.",
     "points": "1",
     "record": "status"
+  },
+  {
+    "step_number": "10",
+    "description": "[FB13609 lines and parts that share a number] Older orders whose two or three lines have one number (also 5 and \"5\"), each line with a file, a history, a text, marks, parts of one number and an older removed sheet: let each line go in turn, by its own address, by an order save, and by an order save that also changes the others; let each of two parts with one number go by an order save and a line save; save such an order unchanged and with its lines turned round. Then the random life of FB13608 twice with such lines and parts. Private test copy only, made-up data. Runner: scripts/fb13600/run.sh.",
+    "success_symptom": "All the gone line held is in the removed list of the order, with its number and its name; the gone part's in the list of its line. The lines left are as they were, each with its own removed list; unchanged and turned saves add nothing. The random runs end with lost 0.",
+    "points": "1",
+    "record": "status"
   }
 ]

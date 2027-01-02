@@ -4,7 +4,7 @@
 // (marked fromItemId, fromItemDescription) and the text and marks replaced on the order itself go to the order's own list.
 // The same place and marks as t249, t252 and t254; what is held there is not stored twice. Server side only.
 import { keepDroppedCostSheets, storedEntries } from './removedCostSheets.js';
-import { isObject, objects, hasValue, valueKey, valuesKey, entryKey } from './leftCostSheetValues.js';
+import { isObject, objects, hasValue, valueKey, valuesKey, entryKey, partnersById } from './leftCostSheetValues.js';
 
 const FIGURES = ['costSheetText', 'costSheetEditableCells', 'costSheetCellColors', 'workingResourceCount', 'realCost', 'invoiceTotal'];
 const STATE = ['costSheetFile', 'costSheetFileName', ...FIGURES];
@@ -107,25 +107,23 @@ function dropped(source, ownLists, held, user) {
 
 // Each row of `before` with its partner in `after` (or none), and the rows of `after` that are new.
 function pairRows(beforeRows, afterRows) {
-    const byId = new Map();
-    for (const row of afterRows) {
-        if (isBlank(row.id)) continue;
-        if (!byId.has(row.id)) byId.set(row.id, { rows: [], next: 0 });
-        byId.get(row.id).rows.push(row);
-    }
-    const pairs = beforeRows.map(row => {
-        const same = isBlank(row.id) ? undefined : byId.get(row.id);
-        return [row, same && same.next < same.rows.length ? same.rows[same.next++] : null];
-    });
-    const newRows = afterRows.filter(row => isBlank(row.id));
-    for (const { rows, next } of byId.values()) for (let i = next; i < rows.length; i++) newRows.push(rows[i]);
-    return { pairs, newRows };
+    const partner = partnersById(beforeRows, afterRows, row => (isBlank(row.id) ? null : row.id));
+    const taken = new Set(partner);
+    return { pairs: beforeRows.map((row, i) => [row, afterRows[partner[i]] || null]), newRows: afterRows.filter((_, i) => !taken.has(i)) };
+}
+
+// The ids (as text) that more than one row has.
+function sharedIds(rows) {
+    const seen = new Set(), shared = new Set();
+    for (const id of rows.filter(r => !isBlank(r.id)).map(r => String(r.id))) (seen.has(id) ? shared : seen).add(id);
+    return shared;
 }
 
 export function keepLeftCostSheets(before, after, user) {
     if (!isObject(before) || !isObject(after)) return;
     const afterRows = objects(after.items);
     const { pairs, newRows } = pairRows(objects(before.items), afterRows);
+    const shared = sharedIds(objects(before.items));
     const held = heldIn(after, afterRows);
     const own = indexCardList(after.removedCostSheets);
     const newStates = new Set(newRows.map(r => valuesKey(r, FIGURES)));
@@ -163,6 +161,11 @@ export function keepLeftCostSheets(before, after, user) {
                 if (!twin && !stored) add(after, { ...newState(fields, user), ...rowMarks });
             }
         } else { // the line stays: its files and records are kept by keepDroppedCostSheets (t252)
+            // Lines that share an id can be taken for one another on the way here: what nothing holds any more is kept on the line left.
+            if (shared.has(String(row.id))) {
+                for (const old of recordsIn(row.removedCostSheets)) if (!held.records.has(recordKey(old))) add(partner, old);
+                for (const e of dropped(row, [], held, user)) add(partner, e);
+            }
             if (!rowIndexes.has(partner)) rowIndexes.set(partner, indexRowList(partner.removedCostSheets));
             const index = rowIndexes.get(partner);
             const entry = replaced(row, partner, index, user);
