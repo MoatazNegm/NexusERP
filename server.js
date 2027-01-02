@@ -251,7 +251,7 @@ import { saveMain } from './shared/mainRow.js'; // t226: saves the live row; kee
 import { replaceRow } from './shared/keptRows.js'; // t225: what a restore replaces stays in the cloud store
 import { createCopySync } from './shared/copySync.js'; // t223: one sandbox copy for all servers
 import { dropClientLots, keepStoredLots } from './shared/ownedLots.js'; // t100: supplierLots / takenSupplierLots are server owned
-import { markCostSheetsRemoved, unrecordedFileOf, keepRemovedCostSheets, newCostSheetId, costSheetRecords } from './shared/removedCostSheets.js'; // t249: a removed cost sheet stays stored, marked
+import { markCostSheetsRemoved, unrecordedFileOf, keepRemovedCostSheets, newCostSheetId, costSheetRecords, keepDroppedCostSheets } from './shared/removedCostSheets.js'; // t249, t252: a removed cost sheet stays stored, marked
 import { S3Client, ListBucketsCommand, CreateBucketCommand, PutObjectCommand } from '@aws-sdk/client-s3';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -10625,7 +10625,11 @@ const updateInCollection = (col) => (req, res) => {
             });
             // supplier lot records are server-owned: the stored ones go back before the processing, which may write new ones
             keepStoredLots(oldItem.items, updated.items);
-            keepRemovedCostSheets(oldItem.items, updated.items); // t249: server-owned
+            keepRemovedCostSheets(oldItem.items, updated.items, user); // t249: server-owned; t252: what a line no longer names is kept
+        }
+        if (col === 'orders') { // t252: older orders hold a cost sheet and its history on the order itself; its removed list is server-owned too
+            if (oldItem.removedCostSheets !== undefined) updated.removedCostSheets = oldItem.removedCostSheets; else delete updated.removedCostSheets;
+            keepDroppedCostSheets(oldItem, updated, user);
         }
         // R34 round 10 (validator 9, defect 3): the lines of a call-off of a CLOSED blanket contract are the called-off value the close
         // settled (paid - called-off gross went to the customer general wallet; the call-off is a realized sale): their quantities,
@@ -12266,6 +12270,7 @@ app.put('/api/v1/orders/:id/items/:itemId', (req, res) => {
       { const osRs = ownStockRaises(order, [nextItems[itemIdx]]); const osR = ownStockRaiseRefusal(db, order, osRs); if (osR) return res.status(400).json(osR); applyOwnStockRaises(osRs); } }
     const compKeepSnap = jsonCopy(order); // ERP-COMPKEEP: the order before this request
     order.items[itemIdx] = { ...oldItem, ...req.body };
+    keepDroppedCostSheets(oldItem, order.items[itemIdx], user); // t252
     // Same rule as in processedOrderInternal, which cannot see the stored line here (this route passes the changed record as the old one).
     { const droppedSup = dropSupplierOnOutsourcing(oldItem, order.items[itemIdx], compKeepSnap, order);
       if (droppedSup) order.logs.push(createAuditLog(`[AUTO] Item ${itemIdx + 1} is OUTSOURCING: supplier removed from ${droppedSup} part(s) not bought yet (an order number left on them is released).`, order.status, user)); }
@@ -16413,6 +16418,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 const recIdx = dcsItem.costSheets.findIndex(r => r && r.id === payload.recordId);
                 if (recIdx === -1) throw new Error("Cost sheet record not found");
 
+                const dcsBefore = { costSheetFile: dcsItem.costSheetFile, costSheetFileName: dcsItem.costSheetFileName };
                 const deletedRec = dcsItem.costSheets[recIdx];
                 dcsItem.costSheets.splice(recIdx, 1);
                 markCostSheetsRemoved(dcsItem, [deletedRec], user); // t249
@@ -16421,6 +16427,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 const newLatest = costSheetRecords(dcsItem.costSheets).pop();
                 dcsItem.costSheetFile = newLatest.fileData || undefined;
                 dcsItem.costSheetFileName = newLatest.fileName || undefined;
+                keepDroppedCostSheets(dcsBefore, dcsItem, user); // t252: an older current file that no record names stays found
 
                 // Re-extract metrics from the newly active sheet
                 let newMetrics = { resourceCount: 0, realCost: 0, invoiceTotal: 0 };

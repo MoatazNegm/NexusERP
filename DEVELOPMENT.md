@@ -3707,3 +3707,10 @@ A screen for finance and admin with two pies by payment state: customer orders (
 - **Lines stored without an id (older orders).** An invoice names such a line by its place (`#1`). The first save gives the line the id `item_<order id>_line<place>` (the same on every server and every save) and the invoice parts take it over in the same save (`shared/oldLineIds.js`); an older screen that sends the line without an id gets the same id again. Reading stores nothing.
 - **Type after an invoice.** An order becomes an outsourcing order (one invoice for everything) only when it has no invoice or one that covers everything; otherwise `valueRefusal` refuses until finance voids its invoices.
 - **Tests:** sheet FB12980 (`scripts/fb12980/run.sh`, `ui.sh`), `test/invoiceParts.test.js`, `test/orderInvoices.test.js`, `test/paymentSchedule.test.js`, `test/realizedSale.test.js`, `test/realizedSaleBooks.test.js`, `test/soldOf.test.js`.
+
+### t252: a cost sheet file that a line referred to can always be found again (customer data)
+
+- **Fault:** removing a cost sheet record, or an order / line save with another, an empty or no `costSheetFile` or a shorter `costSheets`, dropped the only reference to a file.
+- **Now:** `keepDroppedCostSheets(before, line, user)` (`shared/removedCostSheets.js`) compares the line before and after: records that left `costSheets`, and a former `costSheetFile` that no record names, go to `removedCostSheets` with `removedAt` / `removedBy`. Used by `delete-cost-sheet-record`, the order save (`keepRemovedCostSheets` for the lines, `keepDroppedCostSheets` for the order itself, whose `removedCostSheets` is server owned too) and the line save. Every new place that replaces these fields must call it.
+- No figure, list or screen reads `removedCostSheets`; older orders are not rewritten.
+- **Tests:** `test/removedCostSheets.test.js`, sheet FB13580 (`scripts/fb13580/`).
