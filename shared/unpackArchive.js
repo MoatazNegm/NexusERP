@@ -4,10 +4,8 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { createRequire } from 'node:module';
 import { pipeline } from 'node:stream/promises';
-
-const unzipper = createRequire(import.meta.url)('unzipper');
+import unzipper from 'unzipper'; // a plain import: Vercel packs only the modules it can see, and the server does not start without one (t276)
 const NOTHING = 'Nothing was restored.';
 
 // `status` is the HTTP status for the caller: a fault of this server's disk is not a fault of the archive.
