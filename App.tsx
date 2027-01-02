@@ -375,7 +375,7 @@ const App: React.FC = () => {
     const s = start.current;
     if (activeView !== s.view) s.settled = true;
     const rolesKnown = !currentUser.groupIds?.length || groupsLoadedFor === currentUser.username;
-    const next = screenToOpen({ view: activeView, ids: navItems.map(item => item.id), roles: effectiveRoles, starting: !s.settled && rolesKnown }) as View | null;
+    const next = screenToOpen({ view: activeView, ids: navItems.map(item => item.id), roles: effectiveRoles, own: currentUser.roles || [], starting: !s.settled && rolesKnown }) as View | null;
     if (rolesKnown) s.settled = true;
     if (next) { s.view = next; setActiveView(next); }
   }, [activeView, navItems, isDbReady, currentUser, effectiveRoles, groupsLoadedFor]);
