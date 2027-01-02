@@ -724,7 +724,7 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
   const { t, language } = useLanguage();
   const glSort = useTableSort();
   // The company balance sheet box is open at first (nothing hidden); "Hide balance sheet" folds it to one line with the balance check.
-  const [showBalanceSheet, setShowBalanceSheet] = useState(true);
+  const [showBalanceSheet, setShowBalanceSheet] = useState(false); // starts folded to one line (t272)
   const [showAddModal, setShowAddModal] = useState(false);
   const [loading, setLoading] = useState(false);
   const [type, setType] = useState<'COST' | 'ADDITION'>('COST');
@@ -1594,7 +1594,7 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
           <button
             type="button"
             data-testid="ledger-balance-toggle"
-            onClick={() => setShowBalanceSheet(true)}
+            onClick={e => { focusNext(e, 'ledger-balance-toggle'); setShowBalanceSheet(true); }}
             className="px-3 py-2 rounded-xl text-[12px] font-semibold text-blue-600 hover:bg-blue-50 inline-flex items-center gap-1.5 transition-colors"
           >
             {language === 'ar' ? 'عرض الميزانية' : 'Show balance sheet'} <i className="fa-solid fa-chevron-down text-[10px]"></i>
@@ -1645,7 +1645,7 @@ const GeneralLedgerView: React.FC<GeneralLedgerViewProps> = ({ entries, orders, 
             <button
               type="button"
               data-testid="ledger-balance-toggle"
-              onClick={() => setShowBalanceSheet(false)}
+              onClick={e => { focusNext(e, 'ledger-balance-toggle'); setShowBalanceSheet(false); }}
               className="px-3 py-2 rounded-xl text-[12px] font-semibold text-slate-300 hover:text-white hover:bg-white/10 inline-flex items-center gap-1.5 transition-colors"
             >
               {language === 'ar' ? 'إخفاء الميزانية' : 'Hide balance sheet'} <i className="fa-solid fa-chevron-up text-[10px]"></i>
@@ -2290,14 +2290,14 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
   const [historyTo, setHistoryTo] = useState('');
   const [blanketHistorySearch, setBlanketHistorySearch] = useState('');
   const [projectWalletSearch, setProjectWalletSearch] = useState('');
-  // Finance > Project Wallets: false = the project is folded to its short line (every project starts as its full card)
+  // Finance > Project Wallets: true = the project is opened to its full card (every project starts as its short line, t272)
   const [pwOpenProjects, setPwOpenProjects] = useState<Record<string, boolean>>({});
   const [sortConfig, setSortConfig] = useState<{ key: string, direction: 'asc' | 'desc' }>({ key: 'orderDate', direction: 'desc' });
   // v1.0001247: the History tab's 'Sort by' selection has its own state (it shared sortConfig with the Orders tab headers)
   const [historySort, setHistorySort] = useState<{ key: string, direction: 'asc' | 'desc' }>({ key: 'timestamp', direction: 'desc' });
-  // Finance > Transaction History: every entry starts as its full card; the switch or "Show less" folds it to one short line. historyView is what the
+  // Finance > Transaction History: every entry starts as one short line (t272); the switch or a click opens its full card. historyView is what the
   // view switch set (Compact / Expand All); historyOpenIds holds the entries opened or closed one by one since then.
-  const [historyView, setHistoryView] = useState<'compact' | 'expanded'>('expanded');
+  const [historyView, setHistoryView] = useState<'compact' | 'expanded'>('compact');
   const [historyOpenIds, setHistoryOpenIds] = useState<Record<string, boolean>>({});
   const setHistoryEntryOpen = (id: string, open: boolean) => setHistoryOpenIds(prev => {
     const next = { ...prev };
@@ -6031,8 +6031,8 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
           <div className="px-3 sm:px-8 pb-8 space-y-3">
             {projectWallets.map(item => {
               const isDebt = item.totalBalance < 0;
-              // Short line (project, customers, balance) after Show less; Details opens the full card again
-              if (pwOpenProjects[item.projectName] === false) {
+              // Short line (project, customers, balance): how every project starts; Details opens the full card, Show less folds it
+              if (!pwOpenProjects[item.projectName]) {
                 const pwCur = language === 'ar' ? 'ج.م' : 'L.E.';
                 const pwCustomers = item.allocations.map(a => a.customer.name).join(', ');
                 const openPw = () => setPwOpenProjects(prev => ({ ...prev, [item.projectName]: true }));
@@ -6040,11 +6040,12 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                   <div
                     key={item.projectName}
                     data-testid="pw-compact"
+                    data-focus={`pw-open-${item.projectName}`}
                     data-project={item.projectName}
                     role="button"
                     tabIndex={0}
                     onClick={openPw}
-                    onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openPw(); } }}
+                    onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); focusNext(e, `pw-less-${item.projectName}`); openPw(); } }}
                     className={`flex items-center gap-6 flex-wrap px-4 sm:px-6 py-3 border rounded-2xl cursor-pointer select-none transition-colors ${isDebt ? 'border-rose-200 bg-rose-50/40 hover:bg-rose-50' : 'border-slate-200 bg-white hover:bg-blue-50/60'}`}
                     title={language === 'ar' ? 'انقر لعرض التفاصيل' : 'Click to show details'}
                   >
@@ -6085,7 +6086,8 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                       <button
                         type="button"
                         data-testid="pw-show-less"
-                        onClick={() => setPwOpenProjects(prev => ({ ...prev, [item.projectName]: false }))}
+                        data-focus={`pw-less-${item.projectName}`}
+                        onClick={e => { focusNext(e, `pw-open-${item.projectName}`); setPwOpenProjects(prev => ({ ...prev, [item.projectName]: false })); }}
                         className="w-6 h-6 mt-1.5 sm:mt-0 rounded-md bg-white/10 hover:bg-white/20 text-white/80 border border-white/20 flex items-center justify-center shrink-0"
                         title={language === 'ar' ? 'عرض مختصر' : 'Show less'}
                       >
@@ -10027,7 +10029,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                       const tone = entry.direction === 'in' ? 'bg-emerald-100 text-emerald-600' : entry.direction === 'out' ? 'bg-rose-100 text-rose-600' : entry.direction === 'move' ? 'bg-slate-100 text-slate-600' : entry.direction === 'opening' ? 'bg-blue-100 text-blue-600' : 'bg-amber-100 text-amber-600';
                       const receiptPay = isPayment && entry.reference && order && !entry.voided ? (asList<any>(order.payments).find((p: any) => isObj(p) && p.receiptNumber === entry.reference) || { amount: entry.amount, date: entry.date, receiptNumber: entry.reference, user: entry.user, memo: entry.description }) : null;
                       const iconCls = `fa-solid ${isPayment ? 'fa-money-bill-wave' : entry.type === 'PAYMENT_VOID' ? 'fa-ban' : entry.type.startsWith('SUPPLIER') ? 'fa-truck-field' : entry.type === 'INVOICE' ? 'fa-file-invoice' : entry.type === 'OPENING' ? 'fa-flag-checkered' : entry.type.startsWith('WALLET') ? 'fa-right-left' : 'fa-book'}`;
-                      // Short line or the full card (default): the view switch, or this entry opened / closed on its own
+                      // Short line (default) or the full card: the view switch, or this entry opened / closed on its own
                       const hid = String(entry.id);
                       const isOpen = historyOpenIds[hid] ?? (historyView === 'expanded');
                       const when = (() => { const dt = entry.timestamp ? new Date(entry.timestamp) : null; return dt && !Number.isNaN(dt.getTime()) ? dt.toLocaleString(language === 'ar' ? 'ar-EG' : 'en-US') : '-'; })();
@@ -10051,9 +10053,9 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                                 {reviewOf(entry) && <i className="fa-solid fa-triangle-exclamation text-amber-600 me-1.5" title={reviewOf(entry)}></i>}
                                 {partyOf(entry) || '—'}
                               </span>
-                              <span className="ms-auto lg:ms-0 lg:justify-self-end text-[11px] font-semibold text-blue-600 whitespace-nowrap">
+                              <button type="button" data-testid={`history-open-${hid}`} onClick={e => focusNext(e, `history-less-${hid}`)} className="ms-auto lg:ms-0 lg:justify-self-end text-[11px] font-semibold text-blue-600 whitespace-nowrap hover:underline">
                                 {isAr ? 'التفاصيل' : 'Details'} <i className="fa-solid fa-chevron-down text-[9px]"></i>
-                              </span>
+                              </button>
                             </div>
                           ) : (
                         <div className="bg-slate-50 rounded-xl border border-slate-200 p-6 hover:bg-white hover:shadow-sm transition-all">
@@ -10111,7 +10113,8 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                               <button
                                 type="button"
                                 data-testid="history-show-less"
-                                onClick={() => setHistoryEntryOpen(hid, false)}
+                                data-focus={`history-less-${hid}`}
+                                onClick={e => { focusNext(e, `history-open-${hid}`); setHistoryEntryOpen(hid, false); }}
                                 className="w-8 h-8 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 text-slate-500 flex items-center justify-center shrink-0"
                                 title={isAr ? 'عرض مختصر' : 'Show less'}
                               >
