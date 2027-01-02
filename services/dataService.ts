@@ -1813,7 +1813,8 @@ class DataService {
       });
 
       if (!response.ok) {
-        throw new Error("Server rejected restore request");
+        const err = await response.json().catch(() => ({}));
+        throw new Error(err.error || "Server rejected restore request"); // t268: the server says what was refused
       }
 
       const currentConfig = await this.getAppConfig();

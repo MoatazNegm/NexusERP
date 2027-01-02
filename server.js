@@ -46,6 +46,7 @@ import crypto from 'crypto';
 import net from 'net';
 import { promises as dns } from 'dns';
 import multer from 'multer';
+import { Writable } from 'node:stream';
 import { isMarginBreach } from './shared/margin.js';
 import { sourcelessRefusal, holdBackReceipt } from './shared/noSourceFree.js';
 import { freeStockRefusal } from './shared/ownStockFree.js';
@@ -254,6 +255,7 @@ import { takeStockForLine, shortageText } from './shared/deliveryStock.js'; // t
 import { saveMain } from './shared/mainRow.js'; // t226: saves the live row; keeps the newest safety copies and the last one of every day
 import { replaceRow } from './shared/keptRows.js'; // t225: what a restore replaces stays in the cloud store
 import { createCopySync } from './shared/copySync.js'; // t223: one sandbox copy for all servers
+import { saveFile, copyFile, isFull } from './shared/fileSaver.js'; // t268: a data file is replaced as a whole, never written in place
 import { dropClientLots, keepStoredLots } from './shared/ownedLots.js'; // t100: supplierLots / takenSupplierLots are server owned
 import { S3Client, ListBucketsCommand, CreateBucketCommand, PutObjectCommand } from '@aws-sdk/client-s3';
 
@@ -284,7 +286,7 @@ const readSandboxJournal = (owner) => {
 const writeSandboxJournal = (owner, journal) => {
     try {
         const journalPath = getSandboxJournalPath(owner);
-        fs.writeFileSync(journalPath, JSON.stringify(journal, null, 2), 'utf8');
+        saveFile(journalPath, JSON.stringify(journal, null, 2));
     } catch (e) {
         console.error(`[Sandbox Journal] Failed to write journal for ${owner}:`, e.message);
     }
@@ -311,6 +313,11 @@ const recordSandboxFileChange = (owner, filePath, action = 'add') => {
     }
 };
 
+// t268: without a filter cpSync reports a full disk as EIO (Node 22), with one as ENOSPC.
+const copyFolder = (from, to) => fs.cpSync(from, to, { recursive: true, filter: () => true });
+// t268: owners whose state at the last sign-in could not be kept; going back would bring an older one. An empty file beside the kept state says it after a restart too.
+const loginNotKept = new Set(), olderMark = (owner) => `${getSandboxLoginSnapshotPath(owner)}.older`;
+
 const saveSandboxLoginSnapshot = (owner) => {
     const sanitized = sanitizeUsername(owner);
     const sandboxPath = getSandboxDbPath(sanitized);
@@ -320,28 +327,25 @@ const saveSandboxLoginSnapshot = (owner) => {
         console.error(`[Sandbox] No login snapshot for ${sanitized}: its data file cannot be read, the last one is kept.`);
         return;
     }
-    if (fs.existsSync(sandboxPath)) {
-        try {
-            fs.copyFileSync(sandboxPath, snapshotPath);
-            console.log(`[Sandbox] Saved database login snapshot for ${sanitized}`);
-        } catch (e) {
-            console.error(`[Sandbox] Failed to save DB login snapshot for ${sanitized}:`, e);
-        }
-    }
-    // Snapshot sandbox files & reset session journal
+    // t268: files, data and journal belong together. The files are copied beside the last snapshot first; when anything does not fit, all of the last one stays.
+    const sbUploads = getSandboxUploadsPath(sanitized), sbSnapshotUploads = getSandboxLoginSnapshotUploadsPath(sanitized), fresh = `${sbSnapshotUploads}.new`;
     try {
-        const sbUploads = getSandboxUploadsPath(sanitized);
-        const sbSnapshotUploads = getSandboxLoginSnapshotUploadsPath(sanitized);
-        if (fs.existsSync(sbSnapshotUploads)) {
-            fs.rmSync(sbSnapshotUploads, { recursive: true, force: true });
-        }
-        if (fs.existsSync(sbUploads)) {
-            fs.cpSync(sbUploads, sbSnapshotUploads, { recursive: true });
-        }
-        writeSandboxJournal(sanitized, { loginTime: new Date().toISOString(), addedFiles: [], amendedFiles: [] });
-        console.log(`[Sandbox] Saved files login snapshot & initialized journal for ${sanitized}`);
+        // Until all is kept. A folder that takes no new file takes no mark either; the kept files that are there are still written (saveFile, in place).
+        try { fs.writeFileSync(olderMark(sanitized), ''); } catch (e) { if (!['EACCES', 'EPERM', 'EROFS'].includes(e.code)) throw e; }
+        fs.rmSync(fresh, { recursive: true, force: true });
+        if (fs.existsSync(sbUploads)) copyFolder(sbUploads, fresh);
+        // The journal goes before the data: with the one of an older sign-in, going back would take files of the kept state out of the remote store.
+        saveFile(getSandboxJournalPath(sanitized), JSON.stringify({ loginTime: new Date().toISOString(), addedFiles: [], amendedFiles: [] }, null, 2));
+        if (fs.existsSync(sandboxPath)) copyFile(sandboxPath, snapshotPath);
+        fs.rmSync(sbSnapshotUploads, { recursive: true, force: true });
+        if (fs.existsSync(fresh)) fs.renameSync(fresh, sbSnapshotUploads);
+        fs.rmSync(olderMark(sanitized), { force: true });
+        loginNotKept.delete(sanitized);
+        console.log(`[Sandbox] Saved login snapshot (data, files, journal) for ${sanitized}`);
     } catch (e) {
-        console.error(`[Sandbox] Failed to save files login snapshot for ${sanitized}:`, e.message);
+        loginNotKept.add(sanitized);
+        try { fs.rmSync(fresh, { recursive: true, force: true }); } catch {}
+        console.error(`[Sandbox] No new login snapshot for ${sanitized}, the last one is kept:`, e.message);
     }
 };
 
@@ -496,6 +500,8 @@ const uploadTypeFilter = (exts) => (req, file, cb) => {
     return cb(e);
 };
 const limitedUpload = (storage, exts, maxBytes = MAX_UPLOAD_BYTES) => {
+    const handle = storage._handleFile; // t268: when the disk is full, the part that was written goes again (`this`: the file stream that failed)
+    storage._handleFile = (req, file, cb) => handle.call(storage, req, file, function (err, info) { if (err && this?.path) fs.unlink(this.path, () => cb(err, info)); else cb(err, info); });
     const m = multer({ storage, ...(maxBytes ? { limits: { fileSize: maxBytes } } : {}), ...(exts ? { fileFilter: uploadTypeFilter(exts) } : {}) });
     return { single: (field) => (req, res, next) => m.single(field)(req, res, (err) => {
         if (!err) return next();
@@ -580,7 +586,7 @@ const saveBase64CostSheetToFile = (base64String, req = null, opts = {}) => {
         const fileName = `cost-sheet-${Date.now()}-${Math.round(Math.random() * 1E9)}${ext}`;
         const filePath = path.join(uploadDir, fileName);
 
-        fs.writeFileSync(filePath, Buffer.from(b64Data, 'base64'));
+        saveFile(filePath, Buffer.from(b64Data, 'base64'));
 
         mirrorToSandboxIfApplicable(req, 'cost_sheets', filePath);
         const relativePath = isLive ? `uploads/cost_sheets/${fileName}` : `uploads/sandbox/${req.sandboxOwner}/cost_sheets/${fileName}`;
@@ -1341,10 +1347,10 @@ const readDb = (customPath = null) => {
     if (!fs.existsSync(targetPath)) {
       if (isLive) {
         if (fs.existsSync(bakPath)) {
-          fs.copyFileSync(bakPath, targetPath);
+          copyFile(bakPath, targetPath);
         } else {
           const stubPath = path.join(__dirname, 'db.stub.json');
-          if (fs.existsSync(stubPath)) fs.copyFileSync(stubPath, targetPath);
+          if (fs.existsSync(stubPath)) copyFile(stubPath, targetPath);
           else return {};
         }
       } else {
@@ -1758,7 +1764,7 @@ const sandboxSync = createCopySync({
     },
     files: {
         // Copies set aside (t225): db.sandbox.<owner>.sync.aside.<time>.<id>, until the store has them.
-        aside: (owner, text) => { const f = `${sandboxNotePath(owner)}.aside.${Date.now()}.${crypto.randomUUID()}`; fs.writeFileSync(f + '.tmp', text, 'utf8'); fs.renameSync(f + '.tmp', f); asideOwners.set(owner, true); },
+        aside: (owner, text) => { const f = `${sandboxNotePath(owner)}.aside.${Date.now()}.${crypto.randomUUID()}`; saveFile(f, text); asideOwners.set(owner, true); },
         asides: (owner) => {
             if (asideOwners.get(owner) === false) return [];
             const at = sandboxNotePath(owner) + '.aside.', start = path.basename(at);
@@ -1770,12 +1776,11 @@ const sandboxSync = createCopySync({
         read: (owner) => { try { const f = getSandboxDbPath(owner); return { text: fs.readFileSync(f, 'utf8'), at: fs.statSync(f).mtimeMs }; } catch { return null; } },
         write: (owner, text) => {
             const f = getSandboxDbPath(owner);
-            fs.writeFileSync(f + '.tmp', text, 'utf8');
-            fs.renameSync(f + '.tmp', f);
-            try { fs.copyFileSync(f, f + '.local.bak'); } catch {}
+            saveFile(f, text);
+            try { copyFile(f, f + '.local.bak'); } catch {}
         },
         note: (owner) => { try { return JSON.parse(fs.readFileSync(sandboxNotePath(owner), 'utf8')); } catch { return null; } },
-        setNote: (owner, n) => { const f = sandboxNotePath(owner); fs.writeFileSync(f + '.tmp', JSON.stringify(n), 'utf8'); fs.renameSync(f + '.tmp', f); },
+        setNote: (owner, n) => { const f = sandboxNotePath(owner); saveFile(f, JSON.stringify(n)); },
     },
 });
 const SANDBOX_WAIT_MS = 5000; // a cloud that does not answer must not hold a request longer
@@ -1890,7 +1895,7 @@ const syncSandboxesWithTurso = async (client) => {
             const sbPath = path.join(__dirname, `db.sandbox.${sbOwner}.json`);
             try {
                 if (!fs.existsSync(sbPath)) {
-                    fs.writeFileSync(sbPath, row.json_data, 'utf8');
+                    saveFile(sbPath, String(row.json_data));
                     console.log(`[Turso] Sandbox ${sbOwner} successfully restored from cloud.`);
                 }
             } catch (e) {}
@@ -2032,13 +2037,13 @@ const hydrateLiveFromTurso = async (why = 'boot') => {
                 // Strict: remote always wins; keep the replaced local cache once for a manual look.
                 try {
                     if (fs.readFileSync(DB_PATH, 'utf8') !== remoteRaw) {
-                        fs.copyFileSync(DB_PATH, DB_PATH + '.pre-hydrate.bak');
+                        copyFile(DB_PATH, DB_PATH + '.pre-hydrate.bak');
                         if (localOrders > remoteOrders) console.warn(`[Strict] Local cache had more orders (${localOrders}) than Turso (${remoteOrders}); Turso wins, the local copy is kept as db.json.pre-hydrate.bak.`);
                     }
                 } catch {}
             }
-            fs.writeFileSync(DB_PATH, remoteRaw, 'utf8');
-            try { fs.copyFileSync(DB_PATH, DB_PATH + '.local.bak'); } catch {}
+            saveFile(DB_PATH, remoteRaw);
+            try { copyFile(DB_PATH, DB_PATH + '.local.bak'); } catch {}
             persistState.source = 'turso';
             console.log(`[Turso] Live database successfully restored from cloud (${remoteOrders} orders, revision ${remoteRev}).`);
         } else if (!STRICT_REMOTE.on && localTotal >= Math.max(1, TURSO_MIN_RECORDS)) {
@@ -2130,7 +2135,12 @@ const persistenceHealth = () => {
     };
 };
 
-// opts.force: restore / wipe routes; skips the shrink guard and the read-only refusal.
+// t268: the answer of a restore whose live part is stored while the data of some sandboxes was refused.
+const boxesNotStored = (owners) => ({ notRestored: owners,
+  error: `The live data is restored. The data of these sandboxes could not be stored and stays as it was: ${owners.join(', ')}. Check the free disk space and restore again.`,
+  errorAr: `تمت استعادة البيانات الحية. تعذر حفظ بيانات البيئات التجريبية التالية فبقيت كما كانت: ${owners.join('، ')}. تحقق من المساحة المتاحة على القرص ثم أعد الاستعادة.` });
+
+// opts.force: restore / wipe routes; skips the shrink guard and the read-only refusal. opts.req: the request, when `data` is not what getDb gave it (t268).
 const writeDb = (data, customPath = null, opts = {}) => {
   if (data && Array.isArray(data.inventory)) data.inventory.forEach(r => syncLots(r)); // supplier lots follow the stock figures
   const targetPath = customPath || DB_PATH;
@@ -2160,34 +2170,40 @@ const writeDb = (data, customPath = null, opts = {}) => {
   }
   const bakPath = targetPath + '.local.bak';
   const content = JSON.stringify(data, null, 2);
-  try {
-    const tmpPath = targetPath + '.tmp';
-    fs.writeFileSync(tmpPath, content, 'utf8');
-    try {
-      fs.renameSync(tmpPath, targetPath);
-    } catch (renameErr) {
-      // Fallback for Windows / OneDrive filesystem locks
-      fs.writeFileSync(targetPath, content, 'utf8');
-      try { fs.unlinkSync(tmpPath); } catch {}
-    }
-    if (isLive) persistState.localCounts = countRecords(data);
-
-    // Trigger background sync to cloud (serialized per target; restore routes await it via awaitPush)
-    schedulePush(data, targetPath, opts).catch(() => {});
-
-    try { fs.copyFileSync(targetPath, bakPath); } catch {}
-    if (opts.force || opts.replace) dbReadGuard.replaced(targetPath);
-    return true;
-  } catch (err) {
-    try {
-      fs.writeFileSync(targetPath, content, 'utf8');
-      try { fs.copyFileSync(targetPath, bakPath); } catch {}
-      return true;
-    } catch (fallbackErr) {
-      console.error(`[DB] Write error on ${targetPath}:`, fallbackErr);
-      return false;
-    }
+  // t268: refused when the file cannot be stored (a full disk): it stays as it was, and so do the counts, the cloud copy and the kept copy.
+  try { saveFile(targetPath, content); } catch (err) {
+    console.error(`[DB] Not saved, ${targetPath} stays as it was:`, err.message);
+    notSaved(data, targetPath, err, opts.req);
+    return false;
   }
+  notSaved(data, targetPath, null, opts.req);
+  if (isLive) persistState.localCounts = countRecords(data);
+  // Trigger background sync to cloud (serialized per target; restore routes await it via awaitPush)
+  try { schedulePush(data, targetPath, opts).catch(() => {}); } catch (err) { console.error(`[DB] ${targetPath} is saved here, but not sent to the cloud store:`, err.message); }
+  try { copyFile(targetPath, bakPath); } catch (err) { console.error(`[DB] ${targetPath} is saved; its kept copy stays the older one:`, err.message); }
+  if (opts.force || opts.replace) dbReadGuard.replaced(targetPath);
+  return true;
+};
+
+// t268: many routes do not look at the answer of writeDb. A change request whose last save of a file failed is never answered as done: whatever the
+// route answers, other than a refusal of its own (4xx), becomes this refusal. A read goes on.
+const unsavedOf = new WeakMap(); // request -> Map(file -> error of its last save)
+const notSaved = (data, file, err, asked) => {
+  const req = asked || (data && typeof data === 'object' ? askedBy.get(data) : null), res = req?.res;
+  if (!res || res.headersSent || ['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return;
+  const files = unsavedOf.get(req);
+  if (!err) { files?.delete(file); return; }
+  if (files) { files.set(file, err); return; }
+  const failed = new Map([[file, err]]), json = res.json.bind(res);
+  unsavedOf.set(req, failed);
+  res.json = (body) => {
+    const [first] = failed.values();
+    if (!first || (res.statusCode >= 400 && res.statusCode < 500)) return json(body);
+    res.status(isFull(first) ? 507 : 500);
+    return json(isFull(first)
+      ? { error: 'Not saved: there is no space left on the disk. The stored data is unchanged. Free some space and try again.', errorAr: 'لم يتم الحفظ: لا توجد مساحة كافية على القرص. البيانات المخزنة لم تتغير. وفّر بعض المساحة ثم حاول مرة أخرى.' }
+      : { error: `Not saved: the data file cannot be written (${first.code || 'error'}). The stored data is unchanged.`, errorAr: `لم يتم الحفظ: تعذرت كتابة ملف البيانات (${first.code || 'error'}). البيانات المخزنة لم تتغير.` });
+  };
 };
 
 const askedBy = new WeakMap(); // t260: the request a copy of the data was read for
@@ -3721,6 +3737,15 @@ const migrations = [
     }
 ];
 
+// t268: a migration that cannot be stored runs again at each read. The name of a sheet comes from its place and content, so its file is made once.
+// A file of that name with other content (cut off or changed from outside) stays, and the sheet gets the next name: it is taken out of the data.
+const sheetFile = (uploadDir, place, b64Data, ext, turn = 0) => {
+    const fileName = `cost-sheet-${crypto.createHash('sha256').update(place + (turn ? '.' + turn : '') + ' ' + b64Data).digest('hex').slice(0, 24)}${ext}`, filePath = path.join(uploadDir, fileName);
+    const bytes = Buffer.from(b64Data, 'base64');
+    if (!fs.existsSync(filePath)) saveFile(filePath, bytes);
+    else if (fs.statSync(filePath).size !== bytes.length || !fs.readFileSync(filePath).equals(bytes)) return sheetFile(uploadDir, place, b64Data, ext, turn + 1);
+    return fileName;
+};
 const applySchemaMigrations = (db, targetPath = DB_PATH) => {
     if (!db.settings || !Array.isArray(db.settings) || db.settings.length === 0) return;
     let settings = db.settings[0];
@@ -3803,7 +3828,7 @@ const applySchemaMigrations = (db, targetPath = DB_PATH) => {
             if (migratedOrders > 0) console.log(`[System] v5→v6 migration: updated ${migratedOrders} outsourcing order(s) to RUNNING_OUTSOURCING_CONTRACT.`);
         }
         if (version === 8 && Array.isArray(db.orders)) {
-            let extractedFiles = 0;
+            let extractedFiles = 0, sheets = 0;
             const isLive = targetPath === DB_PATH;
             const targetSandboxOwner = isLive ? null : path.basename(targetPath).replace('db.sandbox.', '').replace('.json', '');
             const uploadDir = isLive ? path.join(UPLOADS_BASE, 'cost_sheets') : path.join(getSandboxUploadsPath(targetSandboxOwner), 'cost_sheets');
@@ -3824,10 +3849,7 @@ const applySchemaMigrations = (db, targetPath = DB_PATH) => {
                             }
                             
                             const b64Data = it.costSheetFile.split(';base64,').pop();
-                            const fileName = `cost-sheet-${Date.now()}-${Math.round(Math.random() * 1E9)}${ext}`;
-                            const filePath = path.join(uploadDir, fileName);
-                            
-                            fs.writeFileSync(filePath, Buffer.from(b64Data, 'base64'));
+                            const fileName = sheetFile(uploadDir, `8.${++sheets}`, b64Data, ext);
                             
                             // Map path format to frontend expectations
                             it.costSheetFile = isLive ? `uploads/cost_sheets/${fileName}` : `uploads/sandbox/${targetSandboxOwner}/cost_sheets/${fileName}`;
@@ -3852,7 +3874,7 @@ const applySchemaMigrations = (db, targetPath = DB_PATH) => {
             console.log(`[System] v8→v9 migration: Registered 'sourcing' (taslemat) role and navigation mapping.`);
         }
         if (version === 10 && Array.isArray(db.orders)) {
-            let extractedFiles = 0;
+            let extractedFiles = 0, sheets = 0;
             const isLive = targetPath === DB_PATH;
             const targetSandboxOwner = isLive ? null : path.basename(targetPath).replace('db.sandbox.', '').replace('.json', '');
             const uploadDir = isLive ? path.join(UPLOADS_BASE, 'cost_sheets') : path.join(getSandboxUploadsPath(targetSandboxOwner), 'cost_sheets');
@@ -3870,9 +3892,7 @@ const applySchemaMigrations = (db, targetPath = DB_PATH) => {
                         else if (mime.includes('word')) ext = '.docx';
                     }
                     const b64Data = b64String.split(';base64,').pop();
-                    const fileName = `cost-sheet-${Date.now()}-${Math.round(Math.random() * 1E9)}${ext}`;
-                    const filePath = path.join(uploadDir, fileName);
-                    fs.writeFileSync(filePath, Buffer.from(b64Data, 'base64'));
+                    const fileName = sheetFile(uploadDir, `10.${++sheets}`, b64Data, ext);
                     extractedFiles++;
                     return isLive ? `uploads/cost_sheets/${fileName}` : `uploads/sandbox/${targetSandboxOwner}/cost_sheets/${fileName}`;
                 } catch (e) {
@@ -7546,7 +7566,7 @@ app.use(async (req, res, next) => {
                 req.roles = liveUser ? storedRolesOf(liveDb, liveUser) : (userEntry ? (userEntry.roles || []) : (keyRec?.roles || []));
                 req.roleSource = (liveUser || userEntry) ? 'stored' : (keyRec ? 'key' : null);
                 const snapshotPath = getSandboxLoginSnapshotPath(sanitizedOwner);
-                if (!fs.existsSync(snapshotPath)) {
+                if (!fs.existsSync(snapshotPath) && !loginNotKept.has(sanitizedOwner)) { // t268: a copy of all files that does not fit is not tried again at each request
                     saveSandboxLoginSnapshot(sanitizedOwner);
                 }
             } else {
@@ -7755,8 +7775,12 @@ app.use('/uploads', async (req, res, next) => {
                     try {
                         const cacheDir = path.dirname(localCachePath);
                         if (!fs.existsSync(cacheDir)) fs.mkdirSync(cacheDir, { recursive: true });
-                        const writeCache = fs.createWriteStream(localCachePath);
-                        stream.pipe(writeCache);
+                        // t268: kept only when all of it has come and fits. A cut off file would be served from then on, and sync-all would put it over the whole one.
+                        const got = [];
+                        stream.pipe(new Writable({
+                            write: (chunk, _enc, done) => { got.push(chunk); done(); },
+                            final: (done) => { try { saveFile(localCachePath, Buffer.concat(got)); } catch (err) { console.warn(`[Dropbox] No local copy of ${relPath}:`, err.message); } done(); }
+                        }));
                     } catch (_) {}
                     stream.pipe(res);
                     return true;
@@ -14855,7 +14879,7 @@ app.post('/api/v1/sandbox/reset', async (req, res) => {
     orders: [], customers: [], inventory: [], notifications: [], contracts: [], supplierPayments: [], supplierInvoices: [],
     ...(Array.isArray(currentDb.cnpAccounts) ? { cnpAccounts: currentDb.cnpAccounts } : {}) // R47: CnP accounts are configuration
   };
-  writeDb(resetDb, getDbPath(req));
+  if (!writeDb(resetDb, getDbPath(req), { req })) return res.status(503).json({ error: 'The sandbox data could not be stored, so nothing was changed.', errorAr: 'تعذر حفظ بيانات البيئة التجريبية، لذلك لم يتغير شيء.' }); // t268: the files go only after the data
   const uploadsDir = getSandboxUploadsPath(owner);
   const snapshotUploadsDir = getSandboxLoginSnapshotUploadsPath(owner);
   if (fs.existsSync(uploadsDir)) {
@@ -14885,6 +14909,12 @@ app.post('/api/v1/sandbox/revert-login', async (req, res) => {
   const owner = sanitizeUsername(req.sandboxOwner);
   const snapshotPath = getSandboxLoginSnapshotPath(owner);
   const sandboxPath = getDbPath(req);
+  if (loginNotKept.has(owner) || fs.existsSync(olderMark(owner))) { // t268: what came after the older sign-in would be lost without a word
+    return res.status(409).json({
+      error: 'The state at your last sign-in could not be kept (see the free disk space), so there is nothing to go back to. Nothing was changed. Sign in to the sandbox again to keep its state from then on.',
+      errorAr: 'تعذر حفظ حالة البيئة التجريبية عند آخر تسجيل دخول (تحقق من المساحة المتاحة على القرص)، لذلك لا توجد حالة للرجوع إليها. لم يتغير شيء. سجّل الدخول إلى البيئة التجريبية مرة أخرى لحفظ حالتها من ذلك الوقت.'
+    });
+  }
   if (!fs.existsSync(snapshotPath)) {
     return res.status(404).json({ error: "No initial login snapshot found for this sandbox session." });
   }
@@ -14898,7 +14928,21 @@ app.post('/api/v1/sandbox/revert-login', async (req, res) => {
       });
     }
     snapshotDb.settings = renewRecords(snapshotDb.settings);
+    // t268: the files are copied first, beside the old ones; when they do not fit, nothing is changed.
+    const sbUploads = getSandboxUploadsPath(owner), sbSnapshotUploads = getSandboxLoginSnapshotUploadsPath(owner), fresh = `${sbSnapshotUploads}.new`;
+    try {
+      fs.rmSync(fresh, { recursive: true, force: true });
+      if (fs.existsSync(sbSnapshotUploads)) copyFolder(sbSnapshotUploads, fresh); else fs.mkdirSync(fresh, { recursive: true });
+    } catch (err) {
+      try { fs.rmSync(fresh, { recursive: true, force: true }); } catch {}
+      console.error(`[Sandbox Revert] The files of ${owner} could not be copied:`, err.message);
+      return res.status(isFull(err) ? 507 : 500).json({
+        error: `The files of the sandbox could not be copied (${isFull(err) ? 'there is no space left on the disk' : err.code || 'error'}), so nothing was changed.`,
+        errorAr: `تعذر نسخ ملفات البيئة التجريبية (${isFull(err) ? 'لا توجد مساحة كافية على القرص' : err.code || 'error'})، لذلك لم يتغير شيء.`
+      });
+    }
     if (!writeDb(snapshotDb, sandboxPath)) {
+      fs.rmSync(fresh, { recursive: true, force: true });
       return res.status(503).json({
         error: 'The sandbox data could not be stored, so nothing was changed.',
         errorAr: 'تعذر حفظ بيانات البيئة التجريبية، لذلك لم يتغير شيء.'
@@ -14907,17 +14951,8 @@ app.post('/api/v1/sandbox/revert-login', async (req, res) => {
 
     // 2. Revert Files from login snapshot & session journal
     const journal = readSandboxJournal(owner);
-    const sbUploads = getSandboxUploadsPath(owner);
-    const sbSnapshotUploads = getSandboxLoginSnapshotUploadsPath(owner);
-
-    if (fs.existsSync(sbUploads)) {
-      fs.rmSync(sbUploads, { recursive: true, force: true });
-    }
-    if (fs.existsSync(sbSnapshotUploads)) {
-      fs.cpSync(sbSnapshotUploads, sbUploads, { recursive: true });
-    } else {
-      fs.mkdirSync(sbUploads, { recursive: true });
-    }
+    fs.rmSync(sbUploads, { recursive: true, force: true });
+    fs.renameSync(fresh, sbUploads);
 
     // 3. Clean up Dropbox session additions if Dropbox is configured
     try {
@@ -19710,7 +19745,8 @@ app.post('/api/v1/restore', requireAdminFor(RESTORE_ADMIN_ERROR), async (req, re
 
     // Live restore is an explicit admin action: forced past the shrink guard and read-only mode
     // (the previous Turso copy is kept for ever as kept.live.<timestamp>.<id>, t226).
-    if (writeDb(cleanDb, getDbPath(req), { force: true })) { // t223: in a sandbox too, the restored data wins over any other save
+    if (writeDb(cleanDb, getDbPath(req), { force: true, req })) { // t223: in a sandbox too, the restored data wins over any other save
+        const refused = []; // t268
         // If restoring in Live and sandboxes are in the JSON payload, restore each sandbox too
         if (!isSandbox(req) && (_sandboxes || sandboxes)) {
             const sMap = _sandboxes || sandboxes;
@@ -19719,7 +19755,7 @@ app.post('/api/v1/restore', requireAdminFor(RESTORE_ADMIN_ERROR), async (req, re
                     const targetPath = getSandboxDbPath(owner);
                     try { if (sDb && Array.isArray(sDb.settings) && sDb.settings[0] && fs.existsSync(targetPath)) keepStoredRelayPassword(sDb.settings[0], (JSON.parse(fs.readFileSync(targetPath, 'utf8')).settings || [])[0]); } catch {} // R37
                     applySchemaMigrations(sDb, targetPath);
-                    writeDb(sDb, targetPath, { force: true });
+                    if (!writeDb(sDb, targetPath, { force: true })) refused.push(owner);
                 } catch (e) {
                     console.error(`[Restore] Error restoring sandbox for ${owner}:`, e);
                 }
@@ -19729,6 +19765,7 @@ app.post('/api/v1/restore', requireAdminFor(RESTORE_ADMIN_ERROR), async (req, re
         if (!isSandbox(req)) {
             const push = await awaitPush(DB_PATH);
             settleForcedLivePush(push, 'restore');
+            if (refused.length) return res.status(500).json({ ...boxesNotStored(refused), push, readOnly: persistState.readOnly });
             return res.json({ message: "Restored", push, readOnly: persistState.readOnly });
         }
         res.json({ message: "Restored" });
@@ -20054,6 +20091,7 @@ app.post('/api/v1/restore-users-groups', requireAdminFor(USERS_GROUPS_ADMIN_ERRO
         }
 
         if (writeDb(db, getDbPath(req))) {
+            const refused = []; // t268
             // If in Live ERP and sandbox identities are present in archive, restore into each sandbox
             if (!isSandbox(req) && data.sandboxes) {
                 for (const [owner, sData] of Object.entries(data.sandboxes)) {
@@ -20063,7 +20101,7 @@ app.post('/api/v1/restore-users-groups', requireAdminFor(USERS_GROUPS_ADMIN_ERRO
                             const sDb = readDb(targetPath);
                             if (sData.users) sDb.users = sData.users;
                             if (sData.userGroups) sDb.userGroups = sData.userGroups;
-                            writeDb(sDb, targetPath);
+                            if (!writeDb(sDb, targetPath)) refused.push(owner);
                         }
                     } catch (e) {
                         console.error(`[Restore Users/Groups] Failed for sandbox ${owner}:`, e);
@@ -20072,6 +20110,7 @@ app.post('/api/v1/restore-users-groups', requireAdminFor(USERS_GROUPS_ADMIN_ERRO
             }
 
             console.log(`[System] Users, groups, and help content restored at ${new Date().toISOString()}`);
+            if (refused.length) return res.status(500).json(boxesNotStored(refused));
             res.json({ message: "Users, groups, and help content restored successfully" });
         } else {
             res.status(500).json({ error: "Restore failed during file write" });
@@ -20838,7 +20877,7 @@ app.get('/api/v1/integrations/google-drive/callback', async (req, res) => {
         };
 
         db.settings[0] = encryptSettings(settings, db.settings[0]);
-        writeDb(db, getDbPath(req));
+        if (!writeDb(db, getDbPath(req))) throw new Error('the connection could not be stored'); // t268
 
         return res.send('<html><body style="font-family: Arial, sans-serif; padding: 24px;"><h3>Google Drive connected.</h3><p>You can close this window and return to Nexus ERP.</p><script>setTimeout(function(){window.close();},1200);</script></body></html>');
     } catch (err) {
@@ -21247,7 +21286,7 @@ app.get('/api/v1/integrations/dropbox/callback', async (req, res) => {
             autoUploadExternalSubmissions: prev.autoUploadExternalSubmissions !== false
         };
         db.settings[0] = encryptSettings(settings, db.settings[0]);
-        writeDb(db, getDbPath(req));
+        if (!writeDb(db, getDbPath(req))) throw new Error('the connection could not be stored'); // t268
 
         return res.send(`<html><body style="font-family: Arial, sans-serif; padding: 24px;"><h3>Dropbox connected successfully.</h3><p>You can close this window and return to Nexus ERP.</p><script>if (window.opener) { window.opener.postMessage({ type: 'DROPBOX_AUTH_SUCCESS' }, '*'); } setTimeout(function(){window.close();},1200);</script></body></html>`);
     } catch (err) {
@@ -22280,7 +22319,7 @@ const renewStoredSecrets = () => {
                     const file = paths.get(name);
                     if (name === 'live' && !fs.existsSync(file)) {
                         if (!fs.existsSync(file + '.local.bak')) return {}; // a first start: nothing is stored yet
-                        fs.copyFileSync(file + '.local.bak', file); // as readDb does
+                        copyFile(file + '.local.bak', file); // as readDb does
                     }
                     return JSON.parse(fs.readFileSync(file, 'utf8'));
                 },
