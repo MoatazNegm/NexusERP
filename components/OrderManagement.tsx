@@ -293,6 +293,7 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
   const [externalSubmissionSnapshot, setExternalSubmissionSnapshot] = useState<{ name: string; type: string; base64: string } | null>(null);
   const [processingId, setProcessingId] = useState<string | null>(null);
   const [showAddCustomerModal, setShowAddCustomerModal] = useState(false);
+  const customerWindow = useRef(0); // t272: counts the tab picks; a customer saved after its window was closed by a pick is not put into the form of the next tab
   const [sortConfig, setSortConfig] = useState<{ key: string, direction: 'asc' | 'desc' }>({ key: 'orderDate', direction: 'asc' });
 
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -1712,9 +1713,11 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
   };
 
   const handleSaveNewCustomer = async (data: any) => {
+    const openedFor = customerWindow.current;
     try {
       const newCust = await dataService.addCustomer(data);
       setCustomers(prev => [...prev, newCust]);
+      if (openedFor !== customerWindow.current) { setMessage({ type: 'success', text: 'New Customer Entity Registered.' }); return; }
       setCustomerName(String(newCust?.name ?? data?.name ?? '')); // Ensure exact casing match (R38 B9: never a non-text name)
       setIsNewCustomerCreated(true);
       setShowAddCustomerModal(false);
@@ -1946,6 +1949,8 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
 
   // What a click on each tab did in the old tab bar, kept as is: a pick in the side menu (App.tsx) now runs it.
   const selectTab = (tab: ManagementTab) => {
+    setShowAddCustomerModal(false); // t272: the window for a new customer belongs to the form of the tab it was opened on and closes with it
+    customerWindow.current += 1;
     if (tab === 'new') { setActiveTab('new'); resetForm(); setBlanketOrder(false); }
     else if (tab === 'blanket') { setActiveTab('blanket'); resetForm(); setBlanketOrder(true); setContractListMessage(null); }
     else if (tab === 'stock') {
@@ -1964,8 +1969,9 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({ config, refres
     }
     else { closeOpen(); setActiveTab('logged'); }
   };
-  // A side bar pick runs the same click. When the page first opens on New Orders it is not run, so nothing is reset on arrival.
-  const firstTabRequest = useRef(true);
+  // A side bar pick runs the same click. When the pick itself opened this page on New Orders it is not run, so nothing is reset on
+  // arrival. A page that opened without a pick (the first screen of a user) runs every pick, the first one too (t272).
+  const firstTabRequest = useRef(Boolean(requestedTab));
   useEffect(() => {
     if (!requestedTab) return;
     const first = firstTabRequest.current;
