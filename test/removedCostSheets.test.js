@@ -86,3 +86,12 @@ test('t252: an odd removed list survives a save', () => {
   keepRemovedCostSheets([{ id: 'l1', removedCostSheets: { old: 1 } }], sent, 'sam');
   assert.deepEqual(sent[0].removedCostSheets, { old: 1 });
 });
+test('t256: lines that share an id keep their files in their order, records with empty ids are compared whole', () => {
+  const stored = ['1', '2', '3'].map(k => ({ id: 'same', costSheetFile: `f/${k}.csv`, costSheets: [] }));
+  const sent = [{ id: 'same', costSheetFile: 'f/1.csv' }, { id: 'same', costSheetFile: 'f/new.csv' }];
+  keepRemovedCostSheets(stored, sent, 'sam');
+  assert.deepEqual(sent.map(gone), [[], ['f/2.csv']]);
+  const l = { costSheets: [] };
+  keepDroppedCostSheets({ costSheets: [{ id: '', fileData: '', note: 1 }, { id: '', fileData: '', note: 2 }] }, l, 'sam');
+  assert.deepEqual(l.removedCostSheets.map(r => r.note), [1, 2]);
+});

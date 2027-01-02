@@ -3720,7 +3720,7 @@ A screen for finance and admin with two pies by payment state: customer orders (
 - **Fault:** the action `rollback-to-logged` deleted the cost sheet file, its name, typed text, history, cell marks and figures from every line and from the order itself; they were stored nowhere afterwards.
 - **Now:** `takeCostSheetsOutOfUse(line or order, user, reason)` (`shared/rolledBackCostSheets.js`, server side only) takes them out of use as before and moves them to `removedCostSheets`: every record as it was, a current file that no record names, then one state entry with the text, marks, figures and a name that no record tells. Each has `removedAt`, `removedBy` and `removedReason`. An older history that is no list of records is kept whole in the state entry.
 - The list of the order itself is server owned like that of a line: the order save restores it, a new order takes none from the client. Figures, lists and the planning from scratch are as before.
-- Not covered here: the parts a roll back takes off the lines, with what they hold (t256).
+- The cost sheet files of the parts a roll back takes off the lines are kept by t256 (below).
 - **Tests:** `test/rolledBackCostSheets.test.js`, sheet FB13590 (`scripts/fb13590/run.sh`).
 
 ### Unchanged save of parts without ids that look alike (t251)
@@ -3728,3 +3728,11 @@ A screen for finance and admin with two pies by payment state: customer orders (
 - **Now:** `shared/loosePairs.js` pairs all stored parts without ids with the sent ones, the most alike first (whole part, then server fields with terms, then server fields; same place, same line, any line). What is left goes to the parts under check, so a real change is still seen and refused. Parts with ids are paired as before.
 - **Used by:** `matchIssuedPoParts` (the PO lock, the terms of an issued PO, `idlessIssuedPoPairs`) and `stockPartsStatusRefusal` in `shared/orderPermissions.js`.
 - **Tests:** `test/loosePairs.test.js`, `test/loosePairsSave.test.js`, sheet FB13560 (`scripts/fb13560/run.sh`).
+
+### t256: what leaves an order, or is replaced on it, stays stored (customer data)
+
+- **Fault:** a deleted line took its cost sheets, text, marks and figures with it; a new text or upload overwrote the old text or cell marks; a part that went, or got another file, took its file and records with it.
+- **Now:** `keepLeftCostSheets(before, after, user)` (`shared/leftCostSheets.js`, `shared/leftCostSheetValues.js`) is the last step of `processedOrderInternal`, so it sees every route and action. It compares the order as stored with the order about to be stored. What a line that stays lost (texts, marks, files of its parts) goes to the line's `removedCostSheets`; what a deleted line held, and the text and marks of the order itself, go to the order's `removedCostSheets`, with `fromItemId`, `fromItemDescription`, `fromPartId`, `fromPartDescription`.
+- What is still held somewhere on the order is not stored again, so older copies saved in turn do not let the lists grow. A part moved to another line, or a line with another id, is not taken as lost.
+- Files and records of a line that stays: `keepDroppedCostSheets` (t252). Not kept: the other fields of a deleted line or part (price, supplier, notes).
+- **Tests:** `test/leftCostSheets.test.js`, sheet FB13600 (`scripts/fb13600/run.sh`).

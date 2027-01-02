@@ -253,6 +253,7 @@ import { createCopySync } from './shared/copySync.js'; // t223: one sandbox copy
 import { dropClientLots, keepStoredLots } from './shared/ownedLots.js'; // t100: supplierLots / takenSupplierLots are server owned
 import { markCostSheetsRemoved, unrecordedFileOf, keepRemovedCostSheets, newCostSheetId, costSheetRecords, keepDroppedCostSheets } from './shared/removedCostSheets.js'; // t249, t252: a removed cost sheet stays stored, marked
 import { takeCostSheetsOutOfUse } from './shared/rolledBackCostSheets.js'; // t254: a roll back to Logged keeps the cost sheets, out of use
+import { keepLeftCostSheets } from './shared/leftCostSheets.js'; // t256: what leaves an order or is replaced on it stays stored
 import { S3Client, ListBucketsCommand, CreateBucketCommand, PutObjectCommand } from '@aws-sdk/client-s3';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -6926,6 +6927,7 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
         order.status = OrderStatus.INVOICED;
     }
     if (!isNew && !isStockOrder(order)) afterOrderChange(order, compKeepBase);
+    if (compKeepBase) keepLeftCostSheets(compKeepBase, order, user); // t256: the last step, on every way an order changes
     return order;
 };
 

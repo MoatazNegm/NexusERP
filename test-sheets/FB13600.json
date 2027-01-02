@@ -1,0 +1,65 @@
+[
+  {
+    "step_number": "1",
+    "description": "[FB13600 a deleted line] Delete an order line that has two cost sheets, a typed text, marked cells and an older removed sheet; on another order save the order without the line; on a third one the line has only a file that no record names. Private test copy only, made-up data. Runner: scripts/fb13600/run.sh.",
+    "success_symptom": "The line is gone as before. Everything it held is in the removed list of the order, with who and when and the number and name of the line it came from.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "2",
+    "description": "[FB13601 a new text, new marks] Change the typed text of a line three times, once back to an older one; upload a sheet with other marked cells; save the order and the line with another or no text. Private test copy only, made-up data. Runner: scripts/fb13600/run.sh.",
+    "success_symptom": "Each text and each set of marks that was replaced is in the removed list of the line, once; the marks with the file they belong to.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "3",
+    "description": "[FB13602 a part that holds a file] Remove such a part by an order save, a line save, the remove action and a roll back to Logged; give a part another file; change the line to trading; delete the line of such a part. Private test copy only, made-up data. Runner: scripts/fb13600/run.sh.",
+    "success_symptom": "The file and the records of the part are in the removed list of the line (of the order for a deleted line), with the name of the part.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "4",
+    "description": "[FB13603 text and marks on the order itself] Save an older order with another text and other marks on the order itself; save two such copies in turn 20 times. Private test copy only, made-up data. Runner: scripts/fb13600/run.sh.",
+    "success_symptom": "The replaced ones are in the removed list of the order; only two entries after 20 saves.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "5",
+    "description": "[FB13604 older copies] Save an older copy that brings a deleted line back and delete it again; save two and three older copies in turn, again and again. Send an empty, a null and a made-up removed list. Private test copy only, made-up data. Runner: scripts/fb13600/run.sh.",
+    "success_symptom": "Nothing is lost, nothing is stored twice, the lists do not grow; the caller can not change them.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "6",
+    "description": "[FB13605 backup and restore] Back up and restore the store. Private test copy only, made-up data. Runner: scripts/fb13600/run.sh.",
+    "success_symptom": "The kept entries are there after the restore.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "7",
+    "description": "[FB13606 what must stay] Saves that lose nothing, a part moved to another line, a line that gets another number, a refused delete, the texts of the order history. Private test copy only, made-up data. Runner: scripts/fb13600/run.sh.",
+    "success_symptom": "No list appears and nothing is stored as removed; the history texts are as before.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "8",
+    "description": "[FB13607 odd older data] Lines and histories with empty or odd entries. Private test copy only, made-up data. Runner: scripts/fb13600/run.sh.",
+    "success_symptom": "Every step is accepted or refused as before; no program error.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "9",
+    "description": "[FB13608 random life of an order] 300 random steps, two different runs: upload, replace, clear, remove, new text, roll back, lines deleted, added, moved and put in the place of another, parts deleted, moved and given another file, saves from the newest and older copies. Private test copy only, made-up data. Runner: scripts/fb13600/run.sh.",
+    "success_symptom": "After every step each record, file, text and mark the order ever had is still stored on it, marked with who and when; no program error; an order nobody touched is unchanged.",
+    "points": "1",
+    "record": "status"
+  }
+]

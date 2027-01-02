@@ -31,7 +31,7 @@ export function unrecordedFileOf(line, nextFile) {
 
 // Two entries stand for one record: the same id and file; older entries that have neither are compared whole.
 const sameRecord = (a, b) => (a.id ?? null) === (b.id ?? null) && (a.fileData ?? null) === (b.fileData ?? null)
-    && ((a.id ?? a.fileData ?? null) !== null || JSON.stringify(unmarked(a)) === JSON.stringify(unmarked(b)));
+    && (a.id || a.fileData || JSON.stringify(unmarked(a)) === JSON.stringify(unmarked(b)));
 const unmarked = ({ removedAt, removedBy, removedReason, ...rest }) => rest;
 const holdsNothing = r => Object.keys(r).length === 0;
 
@@ -52,20 +52,18 @@ export function keepDroppedCostSheets(before, line, user) {
 }
 
 // For a save: the list comes only from the stored lines, never from the caller. A stored list goes to one line:
-// by id first, then by position when both lists have the same length. What the stored line named and the sent one does not
+// by id first (lines that share an id: in their order), then by position when both lists have the same length. What the stored line named and the sent one does not
 // is added to it. Changes the sent lines in place.
 export function keepRemovedCostSheets(storedLines, sentLines, user) {
     if (!Array.isArray(sentLines)) return;
     const stored = Array.isArray(storedLines) ? storedLines : [];
     const taken = new Set();
-    const usedIds = new Set();
     const idText = id => (id === undefined || id === null || id === '' || typeof id === 'object' ? null : String(id)); // 5 and '5' are one id
     const from = sentLines.map(line => {
         const id = idText(line?.id);
-        if (id === null || usedIds.has(id)) return -1;
-        const idx = stored.findIndex(s => idText(s?.id) === id);
+        if (id === null) return -1;
+        const idx = stored.findIndex((s, k) => !taken.has(k) && idText(s?.id) === id);
         if (idx === -1) return -1;
-        usedIds.add(id);
         taken.add(idx);
         return idx;
     });
