@@ -252,6 +252,9 @@ import { saveMain } from './shared/mainRow.js'; // t226: saves the live row; kee
 import { replaceRow } from './shared/keptRows.js'; // t225: what a restore replaces stays in the cloud store
 import { createCopySync } from './shared/copySync.js'; // t223: one sandbox copy for all servers
 import { dropClientLots, keepStoredLots } from './shared/ownedLots.js'; // t100: supplierLots / takenSupplierLots are server owned
+import { markCostSheetsRemoved, unrecordedFileOf, keepRemovedCostSheets, newCostSheetId, costSheetRecords, keepDroppedCostSheets } from './shared/removedCostSheets.js'; // t249, t252: a removed cost sheet stays stored, marked
+import { takeCostSheetsOutOfUse } from './shared/rolledBackCostSheets.js'; // t254: a roll back to Logged keeps the cost sheets, out of use
+import { keepLeftCostSheets } from './shared/leftCostSheets.js'; // t256: what leaves an order or is replaced on it stays stored
 import { S3Client, ListBucketsCommand, CreateBucketCommand, PutObjectCommand } from '@aws-sdk/client-s3';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -6925,6 +6928,7 @@ const processedOrderInternal = (order, db, user, isNew, oldOrder = null, skipSta
         order.status = OrderStatus.INVOICED;
     }
     if (!isNew && !isStockOrder(order)) afterOrderChange(order, compKeepBase);
+    if (compKeepBase) keepLeftCostSheets(compKeepBase, order, user); // t256: the last step, on every way an order changes
     return order;
 };
 
@@ -9660,6 +9664,7 @@ const addToCollection = (col) => (req, res) => {
     if (col === 'orders') keepOwnFields(null, newItem);
     if (col === 'orders' && Array.isArray(newItem.items)) newItem.items.forEach(it => capitaliseType(it)); // line types in capitals, before any rule reads them
     if (col === 'orders') { dropClientLots(newItem); keepStoredLots([], newItem.items); } // supplier lots are server-owned
+    if (col === 'orders') keepRemovedCostSheets([], newItem.items); // t249: server-owned
     if (col === 'inventory') { // stock comes from a known supplier; the lot fields are written by the server only
         const units = Number(newItem.quantityInStock !== undefined ? newItem.quantityInStock : newItem.quantity) || 0;
         const supplierId = newItem.supplierId;
@@ -9677,6 +9682,7 @@ const addToCollection = (col) => (req, res) => {
     if (col === 'orders') { delete newItem.surplusAtSpread; delete newItem.surplusAtSpreadLE; } // v1.0001225: server-owned (validator 19 G3f)
     if (col === 'orders') withoutInvoiceData(newItem); // t224: server-owned (issue-invoice, void-invoice, correct-invoice only)
     if (col === 'orders') delete newItem.voidedPayments; // R35 round 2 (G1): server-owned (cancel-payment only)
+    if (col === 'orders') delete newItem.removedCostSheets; // t254: server-owned
     if (col === 'orders') delete newItem.reopenHistory; // R36 round 2 (calc G5): server-owned (rollback-to-logged only)
     if (col === 'orders') delete newItem[ALLOC_USED_KEPT_F]; // v1.0001336 (ERP-1336-C1): server-owned record of used allocated units
     if (col === 'orders') delete newItem[ALLOC_HELD_CANCEL_F]; // v1.0001341 round 2 (ERP-1341-F2): server-owned record of held kept entries
@@ -10624,6 +10630,11 @@ const updateInCollection = (col) => (req, res) => {
             });
             // supplier lot records are server-owned: the stored ones go back before the processing, which may write new ones
             keepStoredLots(oldItem.items, updated.items);
+            keepRemovedCostSheets(oldItem.items, updated.items, user); // t249: server-owned; t252: what a line no longer names is kept
+        }
+        if (col === 'orders') { // t252: older orders hold a cost sheet and its history on the order itself; its removed list is server-owned too
+            if (oldItem.removedCostSheets !== undefined) updated.removedCostSheets = oldItem.removedCostSheets; else delete updated.removedCostSheets;
+            keepDroppedCostSheets(oldItem, updated, user);
         }
         // R34 round 10 (validator 9, defect 3): the lines of a call-off of a CLOSED blanket contract are the called-off value the close
         // settled (paid - called-off gross went to the customer general wallet; the call-off is a realized sale): their quantities,
@@ -12097,6 +12108,7 @@ app.post('/api/v1/orders/:id/items', (req, res) => {
     { const os = ownStockDupPartRefusal(order, [...(order.items || []), newItem], order.internalOrderNumber || order.id); if (os) return res.status(400).json(os); }
 
     keepStoredLots([], [newItem]); // supplier lot records are server-owned: a new line gets none from the client
+    keepRemovedCostSheets([], [newItem]); // t249: server-owned
     exemptFlagsKeepStored([], [newItem]); // Round 1324 (ERP-IDLESS-PO-PART): a new line's parts get no client exemption field
     const poDroppedA = poFieldsKeepStored([], [newItem]); // Round 1325 round 3 (validator 2 must-fix, money): nor a client PO number / PO group (a copy with FAKE-H1)
     const rcvOutA = []; newPartsServerFields([], [newItem], { out: rcvOutA }); // Round 1326 (ERP-PART-RECEIVED-CLIENT (1)): nor a client received quantity / status
@@ -12191,6 +12203,7 @@ app.put('/api/v1/orders/:id/items/:itemId', (req, res) => {
     if (req.body && typeof req.body === 'object') {
         // supplier lot records are server-owned: the line keeps its stored ones (the merge below), the sent parts get theirs back
         dropClientLots(req.body);
+        delete req.body.removedCostSheets; // t249: server-owned, the line keeps its stored list
         if (Array.isArray(req.body.components)) keepStoredLots([oldItem], [{ id: oldItem.id, components: req.body.components }]);
         if (Array.isArray(req.body.components)) exemptFlagsKeepStored([oldItem], [{ id: oldItem.id, components: req.body.components }]);
         if (award) keepReservedSuppliers(award.partOf, takenOnPo(order, db.orders || [])); // t157-g1 (money)
@@ -12262,6 +12275,7 @@ app.put('/api/v1/orders/:id/items/:itemId', (req, res) => {
       { const osRs = ownStockRaises(order, [nextItems[itemIdx]]); const osR = ownStockRaiseRefusal(db, order, osRs); if (osR) return res.status(400).json(osR); applyOwnStockRaises(osRs); } }
     const compKeepSnap = jsonCopy(order); // ERP-COMPKEEP: the order before this request
     order.items[itemIdx] = { ...oldItem, ...req.body };
+    keepDroppedCostSheets(oldItem, order.items[itemIdx], user); // t252
     // Same rule as in processedOrderInternal, which cannot see the stored line here (this route passes the changed record as the old one).
     { const droppedSup = dropSupplierOnOutsourcing(oldItem, order.items[itemIdx], compKeepSnap, order);
       if (droppedSup) order.logs.push(createAuditLog(`[AUTO] Item ${itemIdx + 1} is OUTSOURCING: supplier removed from ${droppedSup} part(s) not bought yet (an order number left on them is released).`, order.status, user)); }
@@ -15805,29 +15819,13 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     delete item.technicalReviewStatus;
                     delete item.bomConfigured;
 
-                    // Remove any database of cost sheet and delete the cost sheets
-                    delete item.costSheetFile;
-                    delete item.costSheetFileName;
-                    delete item.costSheetText;
-                    delete item.costSheets;
-                    delete item.costSheetEditableCells;
-                    delete item.costSheetCellColors;
-                    delete item.workingResourceCount;
-                    delete item.realCost;
-                    delete item.invoiceTotal;
+                    // Take the cost sheets out of use: they stay stored in the line's removedCostSheets, marked with who, when and why (t254)
+                    takeCostSheetsOutOfUse(item, user, payload?.reason || 'Manual rollback');
                     delete item.noRfpNeeded;
                 });
 
-                // Clear any order-level cost sheet properties
-                delete order.costSheetFile;
-                delete order.costSheetFileName;
-                delete order.costSheetText;
-                delete order.costSheets;
-                delete order.costSheetEditableCells;
-                delete order.costSheetCellColors;
-                delete order.workingResourceCount;
-                delete order.realCost;
-                delete order.invoiceTotal;
+                // The same for the cost sheets on the order itself (older orders)
+                takeCostSheetsOutOfUse(order, user, payload?.reason || 'Manual rollback');
                 delete order.noRfpNeeded;
 
                 // v1.0001337 (ERP-1337-C4, stored stock): the stock row reservations are released once, by the reconcileInventory after the
@@ -16321,7 +16319,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 }
 
                 const newRecord = payload.costSheetFile ? {
-                    id: `cs_${Date.now()}_${Math.random().toString(36).substr(2, 5)}`,
+                    id: newCostSheetId(),
                     fileName: payload.costSheetFileName || 'cost-sheet.xlsx',
                     uploadedAt: new Date().toISOString(),
                     fileData: payload.costSheetFile,
@@ -16331,10 +16329,17 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     monthLabel: new Date().toLocaleDateString('en-US', { month: 'short', year: 'numeric' })
                 } : null;
 
-                if (!ucsItem.costSheets) ucsItem.costSheets = [];
+                if (!Array.isArray(ucsItem.costSheets)) { // older data may hold something else than a list: it stays stored, out of use
+                    const ucsOdd = ucsItem.costSheets;
+                    ucsItem.costSheets = [];
+                    markCostSheetsRemoved(ucsItem, ucsOdd, user);
+                }
+                // t249: a current file that no record holds would be named nowhere once replaced
+                const ucsUnrecorded = unrecordedFileOf(ucsItem, payload.costSheetFile);
 
                 if (replaceWrongData) {
-                    // Erase current wrong uploaded data: overwrite active and replace records
+                    // Take the wrong uploaded data out of use: the old records stay stored, marked as removed
+                    markCostSheetsRemoved(ucsItem, ucsItem.costSheets, user);
                     ucsItem.costSheets = newRecord ? [newRecord] : [];
                     ucsItem.costSheetFile = payload.costSheetFile || undefined;
                     ucsItem.costSheetFileName = payload.costSheetFileName || undefined;
@@ -16346,6 +16351,8 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     ucsItem.costSheetFile = payload.costSheetFile || undefined;
                     ucsItem.costSheetFileName = payload.costSheetFileName || undefined;
                 }
+
+                if (ucsUnrecorded) markCostSheetsRemoved(ucsItem, [ucsUnrecorded], user);
 
                 ucsItem.workingResourceCount = metrics.resourceCount || ucsItem.workingResourceCount || 0;
                 ucsItem.realCost = metrics.realCost || ucsItem.realCost || 0;
@@ -16407,20 +16414,23 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 if (dcsItemIdx === -1) throw new Error("Item not found");
                 const dcsItem = order.items[dcsItemIdx];
 
-                if (!dcsItem.costSheets || dcsItem.costSheets.length <= 1) {
+                if (costSheetRecords(dcsItem.costSheets).length <= 1) { // an empty entry of an older history is no record
                     throw new Error("Cannot delete the only cost sheet record - at least one must remain.");
                 }
 
-                const recIdx = dcsItem.costSheets.findIndex(r => r.id === payload.recordId);
+                const recIdx = dcsItem.costSheets.findIndex(r => r && r.id === payload.recordId);
                 if (recIdx === -1) throw new Error("Cost sheet record not found");
 
+                const dcsBefore = { costSheetFile: dcsItem.costSheetFile, costSheetFileName: dcsItem.costSheetFileName };
                 const deletedRec = dcsItem.costSheets[recIdx];
                 dcsItem.costSheets.splice(recIdx, 1);
+                markCostSheetsRemoved(dcsItem, [deletedRec], user); // t249
 
                 // Promote the new last record as the active sheet
-                const newLatest = dcsItem.costSheets[dcsItem.costSheets.length - 1];
+                const newLatest = costSheetRecords(dcsItem.costSheets).pop();
                 dcsItem.costSheetFile = newLatest.fileData || undefined;
                 dcsItem.costSheetFileName = newLatest.fileName || undefined;
+                keepDroppedCostSheets(dcsBefore, dcsItem, user); // t252: an older current file that no record names stays found
 
                 // Re-extract metrics from the newly active sheet
                 let newMetrics = { resourceCount: 0, realCost: 0, invoiceTotal: 0 };

@@ -1,3 +1,4 @@
+import { pairLooseParts } from './loosePairs.js'; // t251
 import { keepReleasedNumber } from './releasedNumber.js';
 import { freeToTake } from './usedUnits.js'; // t209
 import { OWNED_FIELDS, applyOwned, dropOwned } from './callerMarks.js';
@@ -232,15 +233,20 @@ const matchIssuedPoParts = (storedOrder, newItems, orders, opts = {}) => {
             const k = sent.findIndex((c, i) => !used.has(i) && test(p, c));
             if (k >= 0) { used.add(k); match.set(p, k); }
         });
-        // (1) same id and same PO number: same line first, then any line; a part without an id: same PO number and description
+        // (1) same id and same PO number: same line first, then any line
         pass((p, c) => sameId(p, c) && hasPo(p) && samePo(p, c) && (sentPl.get(c) || {}).lk === (storedPl.get(p) || {}).lk);
         pass((p, c) => sameId(p, c) && hasPo(p) && samePo(p, c));
-        pass((p, c) => !partIdKey(p) && !partIdKey(c) && samePo(p, c) && String(c.description ?? '') === String(p.description ?? ''));
         // (2) same id at the same place; (3) any other part of that id, a part holding a PO number first
         pass((p, c) => { const a = sentPl.get(c), b = storedPl.get(p); return sameId(p, c) && !!a && !!b && a.lk === b.lk && a.n === b.n; });
         pass((p, c) => sameId(p, c) && String(c.poNumber ?? '') !== '');
         pass((p, c) => sameId(p, c));
     };
+    // t251: a part without an id: same PO number and description, the most alike first, and every stored part without an id takes part, also
+    // one this check does not ask about (taken from stock, no status), so that it is not taken for the bought part beside it
+    const loose = (list, pl) => list.filter(c => !partIdKey(c)).map(c => ({ part: c, line: (pl.get(c) || {}).lk, place: (pl.get(c) || {}).n }));
+    const sentAt = sent.map((c, i) => i).filter(i => !partIdKey(sent[i]));
+    pairLooseParts(loose([...storedPl.keys()], storedPl), loose(sent, sentPl), [...issued, ...consumed].filter(p => !partIdKey(p)))
+        .forEach((k, p) => { if (issued.includes(p) || consumed.includes(p)) { used.add(sentAt[k]); match.set(p, sentAt[k]); } });
     pairAll(issued);
     pairAll(consumed);
     return { issued, consumed, sent, match, storedIdCount, sentIdCount, hasPo };
@@ -602,11 +608,15 @@ export const stockPartsStatusRefusal = (storedItems, sentItems) => {
     if (!Array.isArray(sentItems)) return null;
     const stored = new Map();
     (Array.isArray(storedItems) ? storedItems : []).forEach(l => { if (isObjPart(l) && Array.isArray(l.components)) l.components.forEach(c => { if (isObjPart(c) && c.id !== undefined && c.id !== null && c.id !== '' && !stored.has(String(c.id))) stored.set(String(c.id), c); }); });
+    // t251: a stored part without an id that is sent back with its source and status as stored is that part, not a new one
+    const loose = (items) => [...partPlaces(items)].filter(([c]) => !partIdKey(c)).map(([c, at]) => ({ part: c, line: at.lk, place: at.n }));
+    const sentLoose = loose(sentItems), kept = new Map();
+    if (sentLoose.length) pairLooseParts(loose(storedItems), sentLoose, []).forEach((k, s) => kept.set(sentLoose[k].part, s));
     for (const l of sentItems) {
         if (!isObjPart(l) || !Array.isArray(l.components)) continue;
         for (const p of l.components) {
             if (!isObjPart(p)) continue;
-            const st = (p.id !== undefined && p.id !== null && p.id !== '') ? stored.get(String(p.id)) : undefined;
+            const st = (p.id !== undefined && p.id !== null && p.id !== '') ? stored.get(String(p.id)) : kept.get(p);
             const r = stockPartPoStatusRefusal(st || {}, p);
             if (r) return r;
         }

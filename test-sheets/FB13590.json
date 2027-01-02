@@ -1,0 +1,65 @@
+[
+  {
+    "step_number": "1",
+    "description": "[FB13590 a line with cost sheets] A line has two cost sheets, a typed text, marked cells with colors and three figures. Roll the order back to Logged with a reason. Private test copy only, made-up data. Runner: scripts/fb13590/run.sh.",
+    "success_symptom": "Everything is in the removed list of the line: both records as they were, then one entry with the text, the marks and the figures, each with who, when and the reason. The line itself has none of them in use; parts, price, status and log are as before this change.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "2",
+    "description": "[FB13591 cost sheets on the order itself] The same on an older order that holds the sheets on the order itself. Private test copy only, made-up data. Runner: scripts/fb13590/run.sh.",
+    "success_symptom": "The same, in the removed list of the order.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "3",
+    "description": "[FB13592 an older line with only a file, and a renamed file] An older line has a current file that no record names; another line has a file whose name was changed by a save. Roll back both. Private test copy only, made-up data. Runner: scripts/fb13590/run.sh.",
+    "success_symptom": "The file is kept as a record with its name; the name given last is kept too.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "4",
+    "description": "[FB13593 a second roll back] Roll back, plan the order again, upload a new sheet, type a text, roll back again. Private test copy only, made-up data. Runner: scripts/fb13590/run.sh.",
+    "success_symptom": "The entries of the first roll back are unchanged and come first; the new ones follow with the second reason.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "5",
+    "description": "[FB13594 saves after the roll back] Save the order and the line as read, with an empty, a null and a made-up removed list, and as an older browser that does not know the list. Create a new order with a made-up list. Private test copy only, made-up data. Runner: scripts/fb13590/run.sh.",
+    "success_symptom": "The removed lists stay as they were; the new order has none.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "6",
+    "description": "[FB13595 backup and restore, reopened order] Back up and restore the store; roll back a cancelled order. Private test copy only, made-up data. Runner: scripts/fb13590/run.sh.",
+    "success_symptom": "The kept entries are there after the restore; the reopened order keeps its sheets the same way.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "7",
+    "description": "[FB13596 empty and odd histories] The history of an older line holds empty entries or is no list; the removed list holds an empty entry. Private test copy only, made-up data. Runner: scripts/fb13590/run.sh.",
+    "success_symptom": "The roll back is accepted; the whole odd value is kept, and every file is still named.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "8",
+    "description": "[FB13597 removed, replaced, uploaded again, rolled back, an older copy saved] Remove a record, upload, replace wrong data, roll back, then save a copy of the order read before all that. Private test copy only, made-up data. Runner: scripts/fb13590/run.sh.",
+    "success_symptom": "Every file the line ever had is still named on it, before and after the older copy.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "9",
+    "description": "[FB13598 random life of an order] 250 random steps on three lines and the order itself: upload, replace, clear, remove, roll back, saves from the newest and from older copies by two people in turn, with fields left out; two different runs. Private test copy only, made-up data. Runner: scripts/fb13590/run.sh.",
+    "success_symptom": "After every step each record and file the order ever had is still stored on it, marked with who and when; no program error; an order nobody touched is unchanged.",
+    "points": "1",
+    "record": "status"
+  }
+]

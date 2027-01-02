@@ -175,6 +175,7 @@ When asked to change a feature, land on the row below, not on the file. All line
   - "View Sheet" and "Real Cost to Company" always show and evaluate against the latest active uploaded sheet.
   - Older historical sheets are download-only and cannot be opened in the interactive editor.
   - A small Delete button appears under the latest sheet chip. Clicking it triggers `delete-cost-sheet-record` (`server.js:4214`), which removes the record, promotes the previous record as active, restores previous `costSheetFile` and metrics (`workingResourceCount`, `realCost`, `invoiceTotal`), and syncs component costs. When only 1 sheet remains, the Delete button is disabled/dimmed to preserve the active cost sheet.
+  - A removed or replaced cost sheet stays stored (task t249, `shared/removedCostSheets.js`): its record moves from `costSheets[]` to the line's `removedCostSheets[]`, marked `removedAt` and `removedBy`, and its file stays. Remove, "replace wrong data" and an upload over a current file that no record holds do this. The list is server owned (what a client sends is dropped, the stored list is kept); no figure, list, total or screen reads it.
 - **Blanket Order Project Consolidation & Project Orders History:**
   - In the Procurement Outsourcing tab (`components/ProcurementModule.tsx`), blanket orders (`isOrderBlanketType(order)`) sharing the same project name (`getOrderProjName(order)`) are consolidated into a single card ("as if they were one large order").
   - The card header prominently displays quick info for the "latest" order in that project: Customer PO Number, Internal Order Number, and PO Received Date.
@@ -3713,3 +3714,33 @@ A screen for finance and admin with two pies by payment state: customer orders (
 - **Lines stored without an id (older orders).** An invoice names such a line by its place (`#1`). The first save gives the line the id `item_<order id>_line<place>` (the same on every server and every save) and the invoice parts take it over in the same save (`shared/oldLineIds.js`); an older screen that sends the line without an id gets the same id again. Reading stores nothing.
 - **Type after an invoice.** An order becomes an outsourcing order (one invoice for everything) only when it has no invoice or one that covers everything; otherwise `valueRefusal` refuses until finance voids its invoices.
 - **Tests:** sheet FB12980 (`scripts/fb12980/run.sh`, `ui.sh`), `test/invoiceParts.test.js`, `test/orderInvoices.test.js`, `test/paymentSchedule.test.js`, `test/realizedSale.test.js`, `test/realizedSaleBooks.test.js`, `test/soldOf.test.js`.
+
+### t252: a cost sheet file that a line referred to can always be found again (customer data)
+
+- **Fault:** removing a cost sheet record, or an order / line save with another, an empty or no `costSheetFile` or a shorter `costSheets`, dropped the only reference to a file.
+- **Now:** `keepDroppedCostSheets(before, line, user)` (`shared/removedCostSheets.js`) compares the line before and after: records that left `costSheets`, and a former `costSheetFile` that no record names, go to `removedCostSheets` with `removedAt` / `removedBy`. Used by `delete-cost-sheet-record`, the order save (`keepRemovedCostSheets` for the lines, `keepDroppedCostSheets` for the order itself, whose `removedCostSheets` is server owned too) and the line save. Every new place that replaces these fields must call it.
+- No figure, list or screen reads `removedCostSheets`; older orders are not rewritten.
+- **Tests:** `test/removedCostSheets.test.js`, sheet FB13580 (`scripts/fb13580/`).
+
+### t254: a roll back to Logged keeps the cost sheets, out of use (critical, customer data)
+
+- **Fault:** the action `rollback-to-logged` deleted the cost sheet file, its name, typed text, history, cell marks and figures from every line and from the order itself; they were stored nowhere afterwards.
+- **Now:** `takeCostSheetsOutOfUse(line or order, user, reason)` (`shared/rolledBackCostSheets.js`, server side only) takes them out of use as before and moves them to `removedCostSheets`: every record as it was, a current file that no record names, then one state entry with the text, marks, figures and a name that no record tells. Each has `removedAt`, `removedBy` and `removedReason`. An older history that is no list of records is kept whole in the state entry.
+- The list of the order itself is server owned like that of a line: the order save restores it, a new order takes none from the client. Figures, lists and the planning from scratch are as before.
+- The cost sheet files of the parts a roll back takes off the lines are kept by t256 (below).
+- **Tests:** `test/rolledBackCostSheets.test.js`, sheet FB13590 (`scripts/fb13590/run.sh`).
+
+### Unchanged save of parts without ids that look alike (t251)
+- **Before:** a part without an id was found by its PO number and description only, first come first served. A part taken from stock, without a status, NEW, CANCELLED or used up that stood before a bought part with the same two values was taken for it, and the order save, the line edit and every action that goes through `poPartsDropRefusal` answered 400 although nothing had changed. An older used-up part (source CONSUMED, status RECEIVED) without an id was refused even alone, by `stockPartsStatusRefusal`.
+- **Now:** `shared/loosePairs.js` pairs all stored parts without ids with the sent ones, the most alike first (whole part, then server fields with terms, then server fields; same place, same line, any line). What is left goes to the parts under check, so a real change is still seen and refused. Parts with ids are paired as before.
+- **Used by:** `matchIssuedPoParts` (the PO lock, the terms of an issued PO, `idlessIssuedPoPairs`) and `stockPartsStatusRefusal` in `shared/orderPermissions.js`.
+- **Tests:** `test/loosePairs.test.js`, `test/loosePairsSave.test.js`, sheet FB13560 (`scripts/fb13560/run.sh`).
+
+### t256: what leaves an order, or is replaced on it, stays stored (customer data)
+
+- **Fault:** a deleted line took its cost sheets, text, marks and figures with it; a new text or upload overwrote the old text or cell marks; a part that went, or got another file, took its file and records with it.
+- **Now:** `keepLeftCostSheets(before, after, user)` (`shared/leftCostSheets.js`, `shared/leftCostSheetValues.js`) is the last step of `processedOrderInternal`, so it sees every route and action. It compares the order as stored with the order about to be stored. What a line that stays lost (texts, marks, files of its parts) goes to the line's `removedCostSheets`; what a deleted line held, and the text and marks of the order itself, go to the order's `removedCostSheets`, with `fromItemId`, `fromItemDescription`, `fromPartId`, `fromPartDescription`.
+- What is still held somewhere on the order is not stored again, so older copies saved in turn do not let the lists grow. A part moved to another line, or a line with another id, is not taken as lost.
+- **Lines that share an id (older orders):** `partnersById` (`shared/leftCostSheetValues.js`) tells them apart by what they hold, in the save and in the last step, so the deleted line is the one whose sheets go to the order's list, and the lines left keep their own. What still nothing holds afterwards is kept on the line left. Before, pairing by place took the last one for deleted, and the history and removed sheets of the deleted one were named nowhere.
+- Files and records of a line that stays: `keepDroppedCostSheets` (t252). Not kept: the other fields of a deleted line or part (price, supplier, notes).
+- **Tests:** `test/leftCostSheets.test.js`, sheet FB13600 (`scripts/fb13600/run.sh`).
