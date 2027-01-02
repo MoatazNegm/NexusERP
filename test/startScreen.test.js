@@ -22,3 +22,7 @@ test('once started, nobody is moved from an allowed screen', () => {
     assert.equal(ask('financeDashboard', FIN, ['finance'], false), null);
 });
 test('without the finance module a finance user starts on the first entry left', () => assert.equal(ask('dashboard', ['help'], ['finance']), 'help'));
+test('a user without any menu entry never keeps the screen of the user before', () => {
+    for (const view of ['financeDashboard', 'finance', 'orders']) for (const starting of [true, false]) assert.equal(ask(view, [], ['sales'], starting), 'dashboard');
+    assert.equal(ask('dashboard', [], [], false), null);
+});

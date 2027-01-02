@@ -5,5 +5,6 @@ export const screenToOpen = ({ view, ids, roles, starting }) => {
     const go = (to) => (to === view ? null : to);
     // a finance user starts on the Finance Dashboard; an admin starts where the menu starts, also one with the finance role
     if (starting && roles.includes('finance') && !roles.includes('admin') && ids.includes('financeDashboard')) return go('financeDashboard');
-    return ids.length && !ids.includes(view) ? ids[0] : null;
+    if (!ids.length) return go('dashboard'); // no menu entry at all: what such a user sees after a fresh sign-in, never the screen of the user before
+    return ids.includes(view) ? null : ids[0];
 };
