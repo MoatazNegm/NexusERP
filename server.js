@@ -130,6 +130,8 @@ import { poDueLE } from './shared/accountMoves.js'; // R47 A2: what a PO still o
 import { lineTax, withoutInvoiceData } from './shared/newOrderInput.js'; // t224: what a new order and a new line may bring
 import { headerWhenFull } from './shared/invoiceRules.js'; // t224
 import { contractClaim } from './shared/invoiceMoney.js'; // t224
+import { closingValue } from './shared/contractClosing.js'; // t275
+import { homeValue, splitValue } from './shared/paymentValue.js'; // t275
 import { invoiceState, invoicesOf, isServiceOnly, issueInvoice, voidInvoice, correctInvoice, valueRefusal, keepOldInvoice, dueOf } from './shared/orderInvoices.js'; // t224: several invoices per PO
 import { oldLineId, giveOldLineIds, withOldLineIds } from './shared/oldLineIds.js'; // t224: older lines stored without an id
 import { orderSchedule, customerSchedule } from './shared/paymentSchedule.js'; // t224: what is due when
@@ -10090,6 +10092,20 @@ const closedCallOffPaymentRefusal = (db, order, amountLE) => {
     const cov = closedContractCoverage(db.orders || []).covered.get(order.id) || 0;
     return `Refused: order ${order.internalOrderNumber} is a call-off of the closed blanket contract ${root.internalOrderNumber}; the closed settlement is final and the call-off still owes ${owe.toFixed(2)} L.E.${cov > 0.004 ? ` (the money the contract kept at its close pays ${cov.toFixed(2)} L.E. of it)` : ''} - a payment of ${(Number(amountLE) || 0).toFixed(2)} L.E. is above that; record a customer advance to the general wallet instead.`;
 };
+// t275: the L.E. value of a payment typed in the order's currency (shared/paymentValue.js). Open is what Accounts Receivable shows for the order; for a closed contract
+// what its call-offs owe together.
+// home: what is booked. asked: the same for the refusal on a closed contract: a payment of not more than what is open in the order's currency is not refused
+// only because amount x rate is rounded above what is open in L.E.
+const paymentHomeValue = (db, order, amount) => {
+    const rate = orderFx(order);
+    if (rate === 1) { const home = r2w(Number(amount) || 0); return { home, asked: home }; }
+    const ids = order.blanketOrder && order.contractClosed ? callOffsOfBlanket(order, db.orders || []).map(c => c.id) : [order.id];
+    const rows = computeReceivables(db.orders || []).byOrder.filter(r => ids.includes(r.orderId) && r.conversionRate === rate);
+    const open = r2w(rows.reduce((t, r) => t + r.receivableOrderCurrency, 0)), openHome = r2w(rows.reduce((t, r) => t + r.receivable, 0));
+    const home = homeValue({ amount, rate, open, openHome });
+    const rest = openHome > 0.004 && r2w(amount) <= open && home > openHome && home - openHome < rate * 0.005;
+    return { home, asked: rest ? openHome : home };
+};
 // R34 round 11 (validator 10): the call-offs of a blanket contract (orders whose blanketContractId names it by id, internal number or
 // customer reference, as blanketRootOf resolves the link).
 // R34 round 12 (validator 11, defects 2 and 4): the shared link rule (callOffsOfBlanket); a REJECTED call-off is no live call-off any
@@ -11326,7 +11342,7 @@ function moveOrderSurplusToGeneralWallet(db, order, user, opts = {}) {
     const prevLE = (order.surplusMovedToWalletLE !== undefined && order.surplusMovedToWalletLE !== null) ? Number(order.surplusMovedToWalletLE) || 0 : (Number(order.surplusMovedToWallet) || 0) * fxS;
     const leftLE = (order.paymentMovedToWalletLE !== undefined && order.paymentMovedToWalletLE !== null) ? Number(order.paymentMovedToWalletLE) || 0 : leftOC * fxS;
     const surplusLE = (order.payments || []).some(p => p && p.amountLE !== undefined && p.amountLE !== null)
-        ? Math.max(0, Math.round((orderPaymentsLE(order) - leftLE - prevLE - gross * fxS) * 100) / 100)
+        ? Math.max(0, Math.round((orderPaymentsLE(order) - leftLE - prevLE - r2w(gross * fxS)) * 100) / 100)
         : Math.round(surplus * fxS * 100) / 100;
     custS.walletBalances = custS.walletBalances || {};
     custS.walletBalances[SELF_WALLET_KEY] = Math.round(((custS.walletBalances[SELF_WALLET_KEY] || 0) + surplusLE) * 100) / 100;
@@ -14409,6 +14425,7 @@ const computeStatement = (db, kind, id, from, to, tzMin) => {
         const ar = computeReceivables(orders, ledger, db.customers || []);
         const row = ar.byCustomer.find(r => r.customerName === c.name);
         current = row ? r2w(row.receivable) : 0;
+        const rateCents = closedContractCoverage(orders).rounding; // t275
         const lvgS = legacyVoidGroups(orders, ledger); // R36 round 3f: the shared older-void rule
         orders.forEach(o => {
             if (!o || o.customerName !== c.name || isInternalStockOrder(o)) return;
@@ -14660,6 +14677,11 @@ const computeStatement = (db, kind, id, from, to, tzMin) => {
             // R36 round 2 (calc G2): the overpayment a blanket close moved to the customer general wallet, on the close date
             ledger.filter(e => e && e.type === 'TRANSFER' && !e.accountStatusOnly && e.orderId === o.id && rowNumOf(e, /^Blanket close (.+?): overpayment/) === numNow)
                 .forEach(e => add(e.date, Number(e.amount) || 0, `${label}: blanket close - overpayment moved to the customer general wallet`, e.id, { kind: 'SURPLUS' }));
+            if (rateCents.get(o.id)) { // t275: dated by the close, or by the later payment that settled the contract
+                const closeLog = (o.logs || []).filter(l => l && String(l.message || '').startsWith('Blanket order closed by finance')).slice(-1)[0];
+                const days = [closeLog && closeLog.timestamp, ...[o, ...callOffsOfBlanket(o, orders)].flatMap(x => (x.payments || []).map(p => p && p.date))].filter(d => Number.isFinite(tOf(d)));
+                add(days.sort((a, b) => tOf(b) - tOf(a))[0] || curStart, -rateCents.get(o.id), `${label}: closed contract - cents from rounding at the exchange rate`, o.id, { kind: 'SURPLUS' });
+            }
             if (isRej) {
                 // V2-G6: on the cancel day (cancelAt, found above). What THIS cancel moved to the general wallet is paymentMovedByCancelLE
                 // (v1.0001221+) plus what later voids took back of it (C3-G1, curBack); an order cancelled before that field existed moved
@@ -17662,9 +17684,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     if (rootC && rootC.contractClosed && prevC > 0.004 && order.status !== OrderStatus.REJECTED) {
                         const callsC = callOffsOfBlanket(rootC, db.orders || []); // R34 round 12: shared link rule
                         if (order !== rootC && !callsC.includes(order)) callsC.push(order);
-                        const r2c = x => Math.round((x + Number.EPSILON) * 100) / 100;
-                        let delOC = 0, delLE = 0;
-                        callsC.forEach(o => { const fxD = orderFx(o); (o.items || []).forEach(it => { const ln = r2c((getItemEffectiveQty(it) || 0) * (it.pricePerUnit || 0)); const g = ln + r2c(ln * (it.taxPercent || 0) / 100); delOC += g; delLE += g * fxD; }); });
+                        const { amount: delOC, home: delLE } = closingValue(callsC.map(o => ({ amount: orderCommitmentGross(o), rate: orderFx(o) }))); // t275: the figure of the close
                         const pv = order.payments[payload.index];
                         const paidOC = [rootC, ...callsC].reduce((t, o) => t + (o.payments || []).reduce((s, p) => s + (Number(p.amount) || 0), 0), 0) - (Number(pv.amount) || 0);
                         const paidLE = r2w([rootC, ...callsC].reduce((t, o) => t + orderPaymentsLE(o), 0) - paymentLE(pv, orderFx(order)));
@@ -18430,7 +18450,8 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 // R36 round 3 fix (validation 3, V3-G1): no customer payment on an internal stock order (the same test as Cash / Bank); a
                 // negative amount keeps its earlier handling.
                 if (isInternalStockOrder(order) && !(Number(payload && payload.amount) < 0)) throw new Error(`Refused: order ${order.internalOrderNumber} is an internal stock order; it takes no customer payment (internal stock money is not customer cash).`);
-                { const cpR = closedCallOffPaymentRefusal(db, order, r2w((Number(payload && payload.amount) || 0) * orderFx(order))); if (cpR) throw new Error(cpR); }
+                const { home: homeP, asked: askedP } = paymentHomeValue(db, order, payload.amount); // t275: before the payment is added
+                { const cpR = closedCallOffPaymentRefusal(db, order, askedP); if (cpR) throw new Error(cpR); }
                 // R36 B3b (validation B3-1 G1): answer the refusal with the English error AND the Arabic errorAr, as every other money write
                 // does (a thrown Error carried only the English text). Nothing is written before this point.
                 const maRp = maPick(db, payload && payload.moneyAccount); if (maRp && maRp.error) return res.status(400).json(maRp.body); // R36 B3
@@ -18525,7 +18546,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                         // the payment is typed in the ORDER currency, the wallet holds L.E. (item 1/3: a USD PO at rate 50 takes 50 L.E. per USD)
                         const fxW = orderFx(order);
                         const deductAmt = Math.round(Math.min(Number(payload.amount) || 0, walletFloorCents(availW / fxW)) * 100) / 100; // crit A: cut DOWN to cents, never above the credit
-                        const deductLE = Math.round(Math.min(availW, deductAmt * fxW) * 100) / 100;
+                        const deductLE = splitValue({ amount: payload.amount, rate: fxW, home: homeP, fromWallet: deductAmt, credit: availW }).wallet; // t275
                         walletUsedForLedger = deductAmt;
                         walletUsedLE = deductLE;
                         const usedW = [];
@@ -18573,7 +18594,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     // 228 USD @ 47.3 = 10,784.40 = TRANSFER 5,000.00 + cash 5,784.40.
                     const fxP = orderFx(order);
                     const walletLE = fromWalletAmt > 0 ? Math.round((walletUsedLE || fromWalletAmt * fxP) * 100) / 100 : 0;
-                    const cashLE = fromWalletAmt > 0 ? Math.round((payAmt * fxP - walletLE) * 100) / 100 : Math.round(cashAmt * fxP * 100) / 100;
+                    const cashLE = fromWalletAmt > 0 ? (cashAmt > 0 ? r2w(homeP - walletLE) : 0) : homeP; // t275
                     if (cashAmt > 0 && cashLE > 0.004) ledgerPush(db, { ...(maRp ? { moneyAccount: maRp.id } : {}), type: 'ADDITION', amount: cashLE, description: `Customer Payment: ${order.customerName} - PO ${order.internalOrderNumber} - ${payload.memo || 'Regular payment'}`, category: 'Customer Payment', fromAccount: poAcct, toAccount: 'Bank Account', customerName: order.customerName, orderId: order.id, poNumber: order.internalOrderNumber, receiptNumber, payId: paymentEntry.payId }, user);
                     if (cashAmt > 0 && cashLE > 0.004) cnpAutoStamp(db, db.ledger[db.ledger.length - 1], 'customerPayment'); // R48: automatic analysis tags of the cash row
                     if (fromWalletAmt > 0) ledgerPush(db, { type: 'TRANSFER', amount: walletLE, description: `Wallet applied to PO ${order.internalOrderNumber}`, category: 'Account Transfer', fromAccount: acctLabel(order.customerName, 'SELF', 'Self'), toAccount: poAcct, customerName: order.customerName, orderId: order.id, poNumber: order.internalOrderNumber, receiptNumber, payId: paymentEntry.payId }, user);
@@ -18585,6 +18606,10 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     // New payments are booked at the rate of their moment; payments stored before keep their old reading (no data rewrite).
                     if (fxP !== 1) paymentEntry.amountLE = r2w(walletLE + (cashAmt > 0 && cashLE > 0.004 ? cashLE : 0));
                 }
+
+                // t275: the last payment also takes the cents the exchange rate left open; the order's log says by how much
+                const aboveP = orderFx(order) === 1 ? 0 : r2w(paymentEntry.amountLE - r2w(r2w(payload.amount) * orderFx(order)));
+                if (aboveP > 0.004) order.logs.push(createAuditLog(`Exchange rate rounding: ${payload.amount.toFixed(2)} ${order.currency} at rate ${orderFx(order)} booked as ${paymentEntry.amountLE.toFixed(2)} L.E., ${aboveP.toFixed(2)} L.E. more, so that no cents stay open.`, order.status, user));
 
                 // User ruling 2026-10-21 (21:45): no refund action. A customer payment above the PO gross moves to the customer GENERAL wallet; the PO keeps exactly its commitment.
                 moveOrderSurplusToGeneralWallet(db, order, user);
@@ -19132,9 +19157,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 // (orderCommitmentGross, the whole call-off rounded once), the figure AR shows. Before, each line's net and VAT were rounded
                 // first (5 x 2.449 at 14%: 13.97 against AR 13.96; two lines 1 x 1.004: 2.28 against AR 2.29), so a call-off paid in full
                 // was closed with a phantom 0.01 under- or overpayment (the overpayment went to the customer general wallet and the ledger).
-                let deliveredGross = 0;
-                calls.forEach(o => { deliveredGross += orderCommitmentGross(o); });
-                deliveredGross = r2w(deliveredGross);
+                const delivered = closingValue(calls.map(o => ({ amount: orderCommitmentGross(o), rate: orderFx(o) }))), deliveredGross = delivered.amount; // t275
                 const paidAll = [order, ...calls].reduce((t, o) => t + (o.payments || []).reduce((s, p) => s + (Number(p.amount) || 0), 0), 0);
                 const roundedPaid = Math.round(paidAll * 100) / 100;
                 // R27: closing is a finance decision. Whether the customer paid more or less than the delivered gross value,
@@ -19144,9 +19167,7 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                 // received (payments x their order rate, exact amountLE where entered in L.E.) minus the delivered gross x the call-off
                 // rate: 200 USD paid, 114 USD called off at rate 50 -> 86 USD = 4,300.00 L.E. (not 86 L.E.).
                 const paidAllLE = r2w([order, ...calls].reduce((t, o) => t + orderPaymentsLE(o), 0));
-                let deliveredGrossLE = 0;
-                calls.forEach(o => { deliveredGrossLE += orderCommitmentGross(o) * orderFx(o); }); // ERP-T73-ROUNDING: same figure x its rate
-                deliveredGrossLE = r2w(deliveredGrossLE);
+                const deliveredGrossLE = delivered.home; // t275: each call-off in L.E. as Accounts Receivable shows it, then added
                 const diffLE = r2w(paidAllLE - deliveredGrossLE);
                 const fxClose = orderFx(order);
                 const cust = db.customers.find(c => c.name === order.customerName);

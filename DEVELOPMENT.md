@@ -3646,6 +3646,15 @@ User request 2026-12-17: the inventory / stock keeper enters the parts he alread
 - **Known:** a customer form opened before the restore and saved after it still overwrites that one customer (only orders carry a revision). A route that reads the data, waits for something else and then saves can still overwrite what was loaded meanwhile, as before.
 - **Tests:** `test/copySync*.test.js`, sheet FB12820 (`scripts/fb12820/`).
 
+## Cents of the exchange rate in the receivables (task t275; APP_VERSION left to the release)
+- **No order value changes.** An order's amount stays `orderCommittedLE` (`shared/arap.js`); half a cent is rounded as before (4.515 is 4.51 everywhere). What is corrected is the money side, and nothing stored is rewritten.
+- **Close of a contract:** its value in L.E. is the sum of what its call-offs show (`closingValue`, `shared/contractClosing.js`); voiding a payment on a closed contract uses the same figure.
+- **A closed contract that is paid in full in its own currency is settled:** the L.E. cents that are missing count as paid on the contract (`rateRounding`, at most half a cent for each rounded figure; map `rounding` of `closedContractCoverage`, field `rateRounding` of its receivables row, one line in the customer statement). Worked out when read, so contracts closed before are cured too.
+- **A payment of exactly what is open in the order's currency** is booked at what is open in L.E. (`homeValue`, `splitValue`, `shared/paymentValue.js`, called by `paymentHomeValue` in server.js), never below amount x rate and by less than half a cent of the currency more (up to 0.24 L.E. at 47.30); the order's log says by how much. On a closed contract it is no longer refused because amount x rate is a cent above what is open.
+- **A new invoice** rounds its L.E. as the receivables do (`roundLE` in `shared/orderInvoices.js`: 3 x 0.015 USD at 47.30 is 2.37 on both). Issued invoices and old headers are read as before.
+- Left: orders (no contracts) that are open by cents from before stay open and can be paid by an entry in L.E.; with the 1% withholding about 1 of 20,000 orders has an invoice 0.01 below the receivable.
+- **Tests:** `test/contractClosing*.test.js`, `test/paymentValue*.test.js`, `test/invoiceRounding.test.js`, sheet FB14980 (`scripts/fb14980/run.sh`, `ui.sh`).
+
 ## Supplier invoices per supplier PO, payments on them, payment schedule (task t260; APP_VERSION left to the release)
 
 - **What**: finance records the invoices a supplier sends for a supplier PO, several per PO, each for some units, with the supplier's number, issue date, due date and a document. A payment can name the invoices it covers. The schedule shows what is due when, per PO and per supplier.
