@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { dataService } from '../services/dataService';
 import { useLanguage } from '../contexts/LanguageContext';
 import { DashboardCard } from './DashboardCard';
+import { CardDetail, cardOnDemand } from './CardDetail';
 import { accountMatches } from '../shared/accountSearch';
 import { movementText } from '../shared/ledgerCorrection'; // R36 batch B2: Arabic movement descriptions
 import { useTableSort, SortTh, asDate } from './useTableSort';
@@ -588,13 +589,13 @@ export const FinancialPositionView: React.FC<{ refreshKey?: number }> = ({ refre
     <div className="space-y-8 animate-in fade-in duration-500" data-testid="financial-position-view">
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         {SUMMARY_TILES.map(tile => (
-          <div key={tile.key} className="group/card bg-white p-6 rounded-[2rem] border border-slate-200 shadow-sm hover:border-slate-300 hover:shadow-md transition-all" data-testid={`fp-sum-${tile.key}`}>
+          <div key={tile.key} {...(tile.key === 'customerWallets' ? cardOnDemand() : {})} className="group/card bg-white p-6 rounded-[2rem] border border-slate-200 shadow-sm hover:border-slate-300 hover:shadow-md transition-all" data-testid={`fp-sum-${tile.key}`}>
             <div className="text-[12px] font-semibold text-slate-600 mb-2 flex items-center gap-2"><i className={`fa-solid ${tile.icon} ${tile.color}`}></i>{isAr ? tile.ar : tile.en}</div>
             <div className={`text-2xl font-black tracking-tight break-words ${tile.color}`}>{fmt(pos.summary[tile.key] as number)} <span className="text-sm">{cur}</span></div>
             {tile.key === 'customerWallets' && pos.summary.customerWalletsOutsidePOs !== undefined && (
-              <div className="text-[11px] font-medium text-slate-500 mt-2 break-words" data-testid="fp-sum-customerWallets-split">
+              <CardDetail className="text-[11px] font-medium text-slate-500 mt-2 break-words" data-testid="fp-sum-customerWallets-split">
                 {isAr ? `خارج أوامر الشراء ${fmt(pos.summary.customerWalletsOutsidePOs)} (= دفتر الأستاذ) · محافظ الأوامر ${fmt(pos.summary.poWallets || 0)}` : `Outside POs ${fmt(pos.summary.customerWalletsOutsidePOs)} (= Ledger) · PO wallets ${fmt(pos.summary.poWallets || 0)}`}
-              </div>
+              </CardDetail>
             )}
           </div>
         ))}

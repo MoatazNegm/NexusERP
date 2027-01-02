@@ -20,6 +20,7 @@ import { STATUS_CONFIG, getDynamicOrderStatusStyle } from '../constants';
 import { useLanguage, LanguageProvider } from '../contexts/LanguageContext';
 import { focusNext } from '../utils/focusNext';
 import { LanguageToggle } from './LanguageToggle';
+import { CardDetail, cardOnDemand } from './CardDetail';
 import { SortableTable, ColumnDef } from './SortableTable';
 import { useTableSort, SortTh, SortDiv, sortRows, asDate } from './useTableSort';
 import { extractCostSheetMetrics, extractCostSheetProjectMetrics } from './ProcurementModule';
@@ -212,6 +213,7 @@ interface OrdersKPICardProps {
   subtext: string;
   badge?: string;
   badgeClass?: string;
+  badgeAlert?: boolean;
   description: string;
   formula?: string;
   alignBalloon?: 'left' | 'right' | 'center';
@@ -232,6 +234,7 @@ const OrdersKPICard: React.FC<OrdersKPICardProps> = ({
   subtext,
   badge,
   badgeClass = "bg-slate-100 text-slate-600",
+  badgeAlert = false,
   description,
   formula,
   alignBalloon = 'center',
@@ -260,10 +263,10 @@ const OrdersKPICard: React.FC<OrdersKPICardProps> = ({
   const { pos: balloonPos, arrow: arrowPos } = getBalloonAlignment();
 
   return (
-    <div 
-      onClick={onClick}
+    <div
+      {...cardOnDemand(onClick)}
       // Simpler cards: plain white; the selected card (the active filter) keeps its colour border. The small line and tag
-      // under the number (subtext / badge) are always shown, in full.
+      // under the number (subtext / badge) show on demand; a tag that is a warning (badgeAlert) always shows.
       className={`group/card p-3 sm:p-3.5 rounded-2xl transition-all relative overflow-visible select-none bg-white ${
         onClick ? 'cursor-pointer' : ''
       } ${
@@ -321,11 +324,14 @@ const OrdersKPICard: React.FC<OrdersKPICardProps> = ({
       <div className={`text-base sm:text-lg font-black font-mono tracking-tight ${textColor} truncate`} title={value}>
         {value}
       </div>
+      {badge && badgeAlert && (
+        <div className="mt-1"><span className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] font-bold ${badgeClass}`}><i className="fa-solid fa-triangle-exclamation"></i>{badge}</span></div>
+      )}
       {(subtext || badge) && (
-        <div className="text-[10px] font-semibold text-slate-500 mt-1 flex flex-wrap items-center justify-between gap-1">
+        <CardDetail className="text-[10px] font-semibold text-slate-500 mt-1 flex flex-wrap items-center justify-between gap-1">
           <span className="min-w-0 break-words">{subtext}</span>
-          {badge && <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold shrink-0 ${badgeClass}`}>{badge}</span>}
-        </div>
+          {badge && !badgeAlert && <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold shrink-0 ${badgeClass}`}>{badge}</span>}
+        </CardDetail>
       )}
     </div>
   );
@@ -5561,78 +5567,78 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
           {/* ALL CUSTOMER ACCOUNTS VIEW */}
           {customerViewMode === 'all_accounts' && (
             <div className="px-8 pb-8 space-y-6">
-              {/* 6 Summary Cards: white, as on Finance > Orders; the small line under the number is always shown */}
+              {/* 6 Summary Cards: white, as on Finance > Orders; the small line under the number shows on demand (CardDetail) */}
               <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-4">
-                <div className="group/card p-4 rounded-2xl bg-white border border-slate-200 hover:border-slate-300 hover:shadow-sm transition-all">
+                <div {...cardOnDemand()} className="group/card p-4 rounded-2xl bg-white border border-slate-200 hover:border-slate-300 hover:shadow-sm transition-all">
                   <div className="text-[11px] font-semibold text-slate-600 mb-1 flex items-center gap-1.5">
                     <i className="fa-solid fa-users text-slate-500"></i> {language === 'ar' ? 'العملاء النشطون' : 'Active Customers'}
                   </div>
                   <div className="text-xl font-black text-slate-800 font-mono">
                     {customerAccountsView.length}
                   </div>
-                  <div className="text-[10px] font-semibold text-slate-500 mt-1">
+                  <CardDetail className="text-[10px] font-semibold text-slate-500 mt-1">
                     {language === 'ar' ? 'باستثناء المخزون الداخلي' : 'Excl. Internal Stock'}
-                  </div>
+                  </CardDetail>
                 </div>
 
-                <div className="group/card p-4 rounded-2xl bg-white border border-slate-200 hover:border-slate-300 hover:shadow-sm transition-all">
+                <div {...cardOnDemand()} className="group/card p-4 rounded-2xl bg-white border border-slate-200 hover:border-slate-300 hover:shadow-sm transition-all">
                   <div className="text-[11px] font-semibold text-slate-600 mb-1 flex items-center gap-1.5">
                     <i className="fa-solid fa-file-invoice text-blue-600"></i> {language === 'ar' ? 'المبيعات المفوترة' : 'Invoiced Sales'}
                   </div>
                   <div className="text-xl font-black text-blue-900 font-mono">
                     {customerAccountsView.reduce((s, c) => s + c.totalInvoicedGross, 0).toLocaleString()}
                   </div>
-                  <div className="text-[10px] font-semibold text-slate-500 mt-1">
+                  <CardDetail className="text-[10px] font-semibold text-slate-500 mt-1">
                     {language === 'ar' ? `صافي: ${customerAccountsView.reduce((s, c) => s + c.totalInvoicedNet, 0).toLocaleString()} ج.م` : `Net: ${customerAccountsView.reduce((s, c) => s + c.totalInvoicedNet, 0).toLocaleString()} L.E.`}
-                  </div>
+                  </CardDetail>
                 </div>
 
-                <div className="group/card p-4 rounded-2xl bg-white border border-slate-200 hover:border-slate-300 hover:shadow-sm transition-all">
+                <div {...cardOnDemand()} className="group/card p-4 rounded-2xl bg-white border border-slate-200 hover:border-slate-300 hover:shadow-sm transition-all">
                   <div className="text-[11px] font-semibold text-slate-600 mb-1 flex items-center gap-1.5">
                     <i className="fa-solid fa-money-bill-wave text-emerald-600"></i> {language === 'ar' ? 'التحصيلات النقدية' : 'Cash Collections'}
                   </div>
                   <div className="text-xl font-black text-emerald-900 font-mono">
                     {customerAccountsView.reduce((s, c) => s + c.totalPaid, 0).toLocaleString()}
                   </div>
-                  <div className="text-[10px] font-semibold text-slate-500 mt-1">
+                  <CardDetail className="text-[10px] font-semibold text-slate-500 mt-1">
                     {language === 'ar' ? 'المحصل حتى تاريخه (ج.م)' : 'Paid to Date (L.E.)'}
-                  </div>
+                  </CardDetail>
                 </div>
 
-                <div className="group/card p-4 rounded-2xl bg-white border border-slate-200 hover:border-slate-300 hover:shadow-sm transition-all">
+                <div {...cardOnDemand()} className="group/card p-4 rounded-2xl bg-white border border-slate-200 hover:border-slate-300 hover:shadow-sm transition-all">
                   <div className="text-[11px] font-semibold text-slate-600 mb-1 flex items-center gap-1.5">
                     <i className="fa-solid fa-circle-exclamation text-rose-600"></i> {language === 'ar' ? 'مستحقات العملاء (AR)' : 'Customer AR (Due)'}
                   </div>
                   <div className="text-xl font-black text-rose-900 font-mono">
                     {customerAccountsView.reduce((s, c) => s + c.totalAR, 0).toLocaleString()}
                   </div>
-                  <div className="text-[10px] font-semibold text-slate-500 mt-1">
+                  <CardDetail className="text-[10px] font-semibold text-slate-500 mt-1">
                     {language === 'ar' ? 'فواتير قيد السداد' : 'Outstanding Invoices'}
-                  </div>
+                  </CardDetail>
                 </div>
 
-                <div className="group/card p-4 rounded-2xl bg-white border border-slate-200 hover:border-slate-300 hover:shadow-sm transition-all">
+                <div {...cardOnDemand()} className="group/card p-4 rounded-2xl bg-white border border-slate-200 hover:border-slate-300 hover:shadow-sm transition-all">
                   <div className="text-[11px] font-semibold text-slate-600 mb-1 flex items-center gap-1.5">
                     <i className="fa-solid fa-wallet text-teal-600"></i> {language === 'ar' ? 'الدفعات المقدمة والمحافظ' : 'Advances / Wallets'}
                   </div>
                   <div className="text-xl font-black text-teal-900 font-mono">
                     {customerAccountsView.reduce((s, c) => s + c.combinedWalletBalance, 0).toLocaleString()}
                   </div>
-                  <div className="text-[10px] font-semibold text-slate-500 mt-1">
+                  <CardDetail className="text-[10px] font-semibold text-slate-500 mt-1">
                     {language === 'ar' ? 'دفعات مقدمة محتجزة' : 'Prepayments Held'}
-                  </div>
+                  </CardDetail>
                 </div>
 
-                <div className="group/card p-4 rounded-2xl bg-white border border-slate-200 hover:border-slate-300 hover:shadow-sm transition-all">
+                <div {...cardOnDemand()} className="group/card p-4 rounded-2xl bg-white border border-slate-200 hover:border-slate-300 hover:shadow-sm transition-all">
                   <div className="text-[11px] font-semibold text-slate-600 mb-1 flex items-center gap-1.5">
                     <i className="fa-solid fa-chart-line text-indigo-600"></i> {language === 'ar' ? 'الأرباح المحققة' : 'Realized Profit'}
                   </div>
                   <div className="text-xl font-black text-indigo-900 font-mono">
                     {customerAccountsView.reduce((s, c) => s + c.totalRealizedProfit, 0).toLocaleString()}
                   </div>
-                  <div className="text-[10px] font-semibold text-slate-500 mt-1">
+                  <CardDetail className="text-[10px] font-semibold text-slate-500 mt-1">
                     {language === 'ar' ? `تقديري: ${customerAccountsView.reduce((s, c) => s + c.totalProjectedProfit, 0).toLocaleString()} ج.م` : `Est: ${customerAccountsView.reduce((s, c) => s + c.totalProjectedProfit, 0).toLocaleString()} L.E.`}
-                  </div>
+                  </CardDetail>
                 </div>
               </div>
 
@@ -6361,14 +6367,14 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
           </div>
 
           {/* Supplier Financial KPI Summary Cards: white, as on Finance > Orders; the selected card (the active filter) keeps its colour
-              border and a still dot; the small line under the number is always shown */}
+              border and a still dot; the small line under the number shows on demand (CardDetail) */}
           <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-4">
             {/* 1. Committed POs (Gross) - Default */}
             <div
-              onClick={() => {
+              {...cardOnDemand(() => {
                 setSupplierPoViewMode('orders');
                 setSupplierMetricFilter('gross');
-              }}
+              })}
               className={`group/card p-4 rounded-2xl transition-all cursor-pointer select-none ${
                 supplierMetricFilter === 'gross'
                   ? 'bg-white border-2 border-blue-600 shadow-sm ring-2 ring-blue-500/25 z-20'
@@ -6387,17 +6393,17 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
               <div className="text-xl font-black text-blue-950 font-mono">
                 {supplierPoSummaryMetrics.totalGross.toLocaleString(undefined, { maximumFractionDigits: 0 })}
               </div>
-              <div className="text-[10px] font-semibold text-slate-500 mt-1">
+              <CardDetail className="text-[10px] font-semibold text-slate-500 mt-1">
                 {language === 'ar' ? `صافي: ${supplierPoSummaryMetrics.totalNetValue.toLocaleString(undefined, { maximumFractionDigits: 0 })} ج.م` : `Net: ${supplierPoSummaryMetrics.totalNetValue.toLocaleString(undefined, { maximumFractionDigits: 0 })} L.E.`}
-              </div>
+              </CardDetail>
             </div>
 
             {/* 2. Input VAT (14%) */}
             <div
-              onClick={() => {
+              {...cardOnDemand(() => {
                 setSupplierPoViewMode('orders');
                 setSupplierMetricFilter(supplierMetricFilter === 'vat' ? 'gross' : 'vat');
-              }}
+              })}
               className={`group/card p-4 rounded-2xl transition-all cursor-pointer select-none ${
                 supplierMetricFilter === 'vat'
                   ? 'bg-white border-2 border-purple-600 shadow-sm ring-2 ring-purple-500/25 z-20'
@@ -6416,17 +6422,17 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
               <div className="text-xl font-black text-purple-950 font-mono">
                 {supplierPoSummaryMetrics.totalTax.toLocaleString(undefined, { maximumFractionDigits: 0 })}
               </div>
-              <div className="text-[10px] font-semibold text-slate-500 mt-1">
+              <CardDetail className="text-[10px] font-semibold text-slate-500 mt-1">
                 {language === 'ar' ? 'ضريبة مدخلات قابلة للخصم' : 'Recoverable Tax Credit'}
-              </div>
+              </CardDetail>
             </div>
 
             {/* 3. Delivered Value */}
             <div
-              onClick={() => {
+              {...cardOnDemand(() => {
                 setSupplierPoViewMode('orders');
                 setSupplierMetricFilter(supplierMetricFilter === 'delivered' ? 'gross' : 'delivered');
-              }}
+              })}
               className={`group/card p-4 rounded-2xl transition-all cursor-pointer select-none ${
                 supplierMetricFilter === 'delivered'
                   ? 'bg-white border-2 border-teal-600 shadow-sm ring-2 ring-teal-500/25 z-20'
@@ -6445,17 +6451,17 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
               <div className="text-xl font-black text-teal-950 font-mono">
                 {supplierAnalytics.reduce((s, x) => s + x.delivered, 0).toLocaleString(undefined, { maximumFractionDigits: 0 })}
               </div>
-              <div className="text-[10px] font-semibold text-slate-500 mt-1">
+              <CardDetail className="text-[10px] font-semibold text-slate-500 mt-1">
                 {language === 'ar' ? 'بضائع مستلمة فعلياً' : 'Physical Receipt at Hub'}
-              </div>
+              </CardDetail>
             </div>
 
             {/* 4. Paid to Suppliers */}
             <div
-              onClick={() => {
+              {...cardOnDemand(() => {
                 setSupplierPoViewMode('orders');
                 setSupplierMetricFilter(supplierMetricFilter === 'paid' ? 'gross' : 'paid');
-              }}
+              })}
               className={`group/card p-4 rounded-2xl transition-all cursor-pointer select-none ${
                 supplierMetricFilter === 'paid'
                   ? 'bg-white border-2 border-emerald-600 shadow-sm ring-2 ring-emerald-500/25 z-20'
@@ -6474,21 +6480,21 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
               <div className="text-xl font-black text-emerald-950 font-mono">
                 <span data-testid="sup-paid-card-total">{(supplierPoSummaryMetrics.totalPaid + supplierUnallocatedTotal).toLocaleString(undefined, { maximumFractionDigits: 0 })}</span>
               </div>
-              <div className="text-[10px] font-semibold text-slate-500 mt-1">
+              <CardDetail className="text-[10px] font-semibold text-slate-500 mt-1">
                 {language === 'ar' ? 'إجمالي المدفوعات المسجلة (ج.م)' : 'Recorded Disbursements (L.E.)'}
-              </div>
+              </CardDetail>
               {/* R36 batch B2 (screen check): a payment not yet allocated to a PO is paid money too (the card showed 0 against 300 unallocated) */}
-              <div data-testid="sup-paid-card-unallocated" className="text-[10px] font-semibold text-slate-500 mt-0.5">
+              <CardDetail data-testid="sup-paid-card-unallocated" className="text-[10px] font-semibold text-slate-500 mt-0.5">
                 {language === 'ar' ? `منها غير مخصص لأوامر شراء: ${supplierUnallocatedTotal.toLocaleString(undefined, { maximumFractionDigits: 2 })}` : `of which not allocated to a PO: ${supplierUnallocatedTotal.toLocaleString(undefined, { maximumFractionDigits: 2 })}`}
-              </div>
+              </CardDetail>
             </div>
 
             {/* 5. Open AP Balance (Due) */}
             <div
-              onClick={() => {
+              {...cardOnDemand(() => {
                 setSupplierPoViewMode('orders');
                 setSupplierMetricFilter(supplierMetricFilter === 'due' ? 'gross' : 'due');
-              }}
+              })}
               className={`group/card p-4 rounded-2xl transition-all cursor-pointer select-none ${
                 supplierMetricFilter === 'due'
                   ? 'bg-white border-2 border-rose-600 shadow-sm ring-2 ring-rose-500/25 z-20'
@@ -6507,17 +6513,17 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
               <div className="text-xl font-black text-rose-950 font-mono">
                 {supplierPoSummaryMetrics.totalBalanceDue.toLocaleString(undefined, { maximumFractionDigits: 0 })}
               </div>
-              <div className="text-[10px] font-semibold text-slate-500 mt-1">
+              <CardDetail className="text-[10px] font-semibold text-slate-500 mt-1">
                 {language === 'ar' ? 'ديون مستحقة السداد (ج.م)' : 'Outstanding Liabilities (L.E.)'}
-              </div>
+              </CardDetail>
             </div>
 
             {/* 6. Fulfillment Status */}
             <div
-              onClick={() => {
+              {...cardOnDemand(() => {
                 setSupplierPoViewMode('orders');
                 setSupplierMetricFilter(supplierMetricFilter === 'fulfillment' ? 'gross' : 'fulfillment');
-              }}
+              })}
               className={`group/card p-4 rounded-2xl transition-all cursor-pointer select-none ${
                 supplierMetricFilter === 'fulfillment'
                   ? 'bg-white border-2 border-slate-700 shadow-sm ring-2 ring-slate-500/25 z-20'
@@ -6536,9 +6542,9 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
               <div className="text-xl font-black text-slate-900 font-mono">
                 {supplierPoSummaryMetrics.allReceivedCount} / {supplierPoSummaryMetrics.totalCount}
               </div>
-              <div className="text-[10px] font-semibold text-slate-500 mt-1">
+              <CardDetail className="text-[10px] font-semibold text-slate-500 mt-1">
                 {supplierPoSummaryMetrics.partialReceivedCount} {language === 'ar' ? 'جزئي' : 'Partial'} • {supplierPoSummaryMetrics.pendingDeliveryCount} {language === 'ar' ? 'قيد التوريد' : 'Pending'}
-              </div>
+              </CardDetail>
             </div>
           </div>
 
@@ -8118,6 +8124,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                 subtext={language === 'ar' ? `أرباح محققة: +${ordersSummaryMetrics.totalRealizedProfit.toLocaleString(undefined, { maximumFractionDigits: 0 })} ج.م` : `Realized Profit: +${ordersSummaryMetrics.totalRealizedProfit.toLocaleString(undefined, { maximumFractionDigits: 0 })} L.E.`}
                 badge={language === 'ar' ? `${ordersSummaryMetrics.balancedOrdersCount}/${ordersSummaryMetrics.totalOrdersCount} متطابق` : `${ordersSummaryMetrics.balancedOrdersCount}/${ordersSummaryMetrics.totalOrdersCount} OK`}
                 badgeClass={ordersSummaryMetrics.isOverallBalanced ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'}
+                badgeAlert={!ordersSummaryMetrics.isOverallBalanced}
                 description={language === 'ar' ? 'مطابقة القيد المزدوج: التحقق من معادلة التوازن المحاسبي (الأصول = الخصوم + الربح المحقق). التباين 0.00 يؤكد توازن الدفاتر المحاسبية بالكامل.' : 'Double-Entry Verification: Checks that Total Assets (Cash collected - paid to suppliers + AR + WIP) exactly equal Total Liabilities + Realized Equity (AP + Advances + Net VAT + Realized Profit). A variance of 0.00 mathematically proves balanced books.'}
                 formula={language === 'ar' ? 'المعادلة: الأصول (نقدية+مدينون+WIP) = الخصوم (دائنون+دفعات+ضريبة) + الربح' : 'Equation: Assets (Cash + AR + WIP) === Liab (AP + Adv + Tax) + Realized Profit'}
                 alignBalloon="right"
@@ -10164,10 +10171,10 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
             </div>
           </div>
 
-          {/* 3-Way Split Cards + Total Stock Orders: white cards; the small line under the number is always shown */}
+          {/* 3-Way Split Cards + Total Stock Orders: white cards; the small line under the number shows on demand (CardDetail) */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             {/* 1. Inside Stock */}
-            <div className="group/card bg-white p-5 rounded-2xl border border-slate-200 hover:border-slate-300 hover:shadow-sm flex items-center gap-4 transition-all">
+            <div {...cardOnDemand()} className="group/card bg-white p-5 rounded-2xl border border-slate-200 hover:border-slate-300 hover:shadow-sm flex items-center gap-4 transition-all">
               <div className="w-12 h-12 rounded-2xl bg-emerald-50 text-emerald-600 flex items-center justify-center text-xl shrink-0">
                 <i className="fa-solid fa-circle-check"></i>
               </div>
@@ -10176,14 +10183,14 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                 <div className="text-xl font-black text-slate-900 font-mono mt-0.5 truncate">
                   {language === 'ar' ? 'ج.م' : 'L.E.'} {stockStats.insideStockValue.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                 </div>
-                <div className="text-[11px] font-semibold text-slate-500 mt-0.5">
+                <CardDetail className="text-[11px] font-semibold text-slate-500 mt-0.5">
                   {stockStats.insideStockCount} {language === 'ar' ? 'مكونات مستلمة بالمستودع' : 'received components in warehouse'}
-                </div>
+                </CardDetail>
               </div>
             </div>
 
             {/* 2. In Transition */}
-            <div className="group/card bg-white p-5 rounded-2xl border border-slate-200 hover:border-slate-300 hover:shadow-sm flex items-center gap-4 transition-all">
+            <div {...cardOnDemand()} className="group/card bg-white p-5 rounded-2xl border border-slate-200 hover:border-slate-300 hover:shadow-sm flex items-center gap-4 transition-all">
               <div className="w-12 h-12 rounded-2xl bg-cyan-50 text-cyan-700 flex items-center justify-center text-xl shrink-0">
                 <i className="fa-solid fa-truck-fast"></i>
               </div>
@@ -10192,14 +10199,14 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                 <div className="text-xl font-black text-slate-900 font-mono mt-0.5 truncate">
                   {language === 'ar' ? 'ج.م' : 'L.E.'} {stockStats.inTransitionValue.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                 </div>
-                <div className="text-[11px] font-semibold text-slate-500 mt-0.5">
+                <CardDetail className="text-[11px] font-semibold text-slate-500 mt-0.5">
                   {stockStats.inTransitionCount} {language === 'ar' ? 'بأمر شراء صادر، بانتظار الاستلام' : 'ordered via PO, pending receipt'}
-                </div>
+                </CardDetail>
               </div>
             </div>
 
             {/* 3. Not Ordered Yet */}
-            <div className="group/card bg-white p-5 rounded-2xl border border-slate-200 hover:border-slate-300 hover:shadow-sm flex items-center gap-4 transition-all">
+            <div {...cardOnDemand()} className="group/card bg-white p-5 rounded-2xl border border-slate-200 hover:border-slate-300 hover:shadow-sm flex items-center gap-4 transition-all">
               <div className="w-12 h-12 rounded-2xl bg-amber-50 text-amber-600 flex items-center justify-center text-xl shrink-0">
                 <i className="fa-solid fa-clock-rotate-left"></i>
               </div>
@@ -10208,23 +10215,23 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                 <div className="text-xl font-black text-slate-900 font-mono mt-0.5 truncate">
                   {language === 'ar' ? 'ج.م' : 'L.E.'} {stockStats.notOrderedValue.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                 </div>
-                <div className="text-[11px] font-semibold text-slate-500 mt-0.5">
+                <CardDetail className="text-[11px] font-semibold text-slate-500 mt-0.5">
                   {stockStats.notOrderedCount} {language === 'ar' ? 'في مرحلة الدراسة / العروض / الترسية' : 'in study / RFP / award phase'}
-                </div>
+                </CardDetail>
               </div>
             </div>
 
             {/* 4. Total Stock Orders */}
-            <div className="group/card bg-white p-5 rounded-2xl border border-slate-200 hover:border-slate-300 hover:shadow-sm flex items-center gap-4 transition-all">
+            <div {...cardOnDemand()} className="group/card bg-white p-5 rounded-2xl border border-slate-200 hover:border-slate-300 hover:shadow-sm flex items-center gap-4 transition-all">
               <div className="w-12 h-12 rounded-2xl bg-blue-50 text-blue-600 flex items-center justify-center text-xl shrink-0">
                 <i className="fa-solid fa-clipboard-list"></i>
               </div>
               <div className="min-w-0">
                 <div className="text-[12px] font-semibold text-slate-600">{language === 'ar' ? 'طلبات المخزون' : 'Stock Orders'}</div>
                 <div className="text-xl font-black text-slate-900 font-mono mt-0.5">{stockStats.totalOrders}</div>
-                <div className="text-[11px] font-semibold text-slate-500 mt-0.5">
+                <CardDetail className="text-[11px] font-semibold text-slate-500 mt-0.5">
                   {stockStats.activeOrdersCount} {language === 'ar' ? 'نشط' : 'Active'} · {stockStats.fulfilledOrdersCount} {language === 'ar' ? 'مكتمل' : 'Fulfilled'}
-                </div>
+                </CardDetail>
               </div>
             </div>
           </div>

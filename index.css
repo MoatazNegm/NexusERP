@@ -17,3 +17,20 @@
 body {
     background-color: #f8fafc;
 }
+
+/* The small line of a card, see components/CardDetail.tsx: three dots stand in its place until it is shown (once per card). */
+.card-detail:not(.card-detail + .card-detail)::after {
+  content: '\2022\2022\2022';
+  position: absolute;
+  top: 0;
+  inset-inline-start: 0;
+  font-size: 9px;
+  line-height: 1.5;
+  letter-spacing: 2px;
+  color: #94a3b8;
+  pointer-events: none;
+}
+.group\/card:hover .card-detail.card-detail::after,
+.group\/card:focus-within .card-detail.card-detail::after {
+  content: none;
+}

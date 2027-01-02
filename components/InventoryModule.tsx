@@ -7,6 +7,7 @@ import { SortableTable, ColumnDef } from './SortableTable';
 import { TabCounts } from './TabCounts';
 import { useLanguage, LanguageProvider } from '../contexts/LanguageContext';
 import { LanguageToggle } from './LanguageToggle';
+import { CardDetail, cardOnDemand } from './CardDetail';
 import { InventoryOpeningBalance } from './InventoryOpeningBalance';
 import {
   NO_SUPPLIER, lotKey, lotsForView, viewForSupplier, matchesSearch, orderItemLots, partLots, partShare, partReceived, partConsumed, partInView, lineBelongsTo, intakeView,
@@ -1900,10 +1901,7 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
           <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-4 p-6 bg-slate-50/70 border-b border-slate-100">
             {/* 1. Total Value */}
             <div
-              role="button"
-              tabIndex={0}
-              onClick={() => setStockMetricFilter('total')}
-              onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setStockMetricFilter('total'); } }}
+              {...cardOnDemand(() => setStockMetricFilter('total'))}
               title={stockMetricFilter === 'total' ? (isAr ? 'القائمة المعروضة حالياً: كافة البنود' : 'Currently displaying: All items') : (isAr ? 'انقر لعرض كافة البنود (القيمة الإجمالية)' : 'Click to display all items (Total Value)')}
               className={`group/card p-4 rounded-2xl cursor-pointer transition-all duration-200 select-none relative overflow-hidden flex flex-col justify-between gap-3 ${
                 stockMetricFilter === 'total'
@@ -1942,16 +1940,13 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
                 <div className={`text-base font-black font-mono truncate ${stockMetricFilter === 'total' ? 'text-blue-950' : 'text-slate-900'}`}>
                   {isAr ? '' : 'L.E. '}{activeMetrics.totalVal.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}{isAr ? ' ج.م.' : ''}
                 </div>
-                <div className="text-[11px] font-bold text-slate-400 truncate mt-0.5">{t('inventory.metrics.totalValueHint')}</div>
+                <CardDetail className="text-[11px] font-bold text-slate-400 truncate mt-0.5">{t('inventory.metrics.totalValueHint')}</CardDetail>
               </div>
             </div>
 
             {/* 2. PO Linked Value */}
             <div
-              role="button"
-              tabIndex={0}
-              onClick={() => setStockMetricFilter('linked')}
-              onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setStockMetricFilter('linked'); } }}
+              {...cardOnDemand(() => setStockMetricFilter('linked'))}
               title={stockMetricFilter === 'linked' ? (isAr ? 'القائمة المعروضة حالياً: البنود المرتبطة' : 'Currently displaying: PO Linked items') : (isAr ? 'انقر لعرض البنود المرتبطة بأمر شراء' : 'Click to display PO Linked items')}
               className={`group/card p-4 rounded-2xl cursor-pointer transition-all duration-200 select-none relative overflow-hidden flex flex-col justify-between gap-3 ${
                 stockMetricFilter === 'linked'
@@ -1990,16 +1985,13 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
                 <div className={`text-base font-black font-mono truncate ${stockMetricFilter === 'linked' ? 'text-indigo-950' : 'text-indigo-900'}`}>
                   {isAr ? '' : 'L.E. '}{activeMetrics.poLinkedVal.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}{isAr ? ' ج.م.' : ''}
                 </div>
-                <div className="text-[11px] font-bold text-indigo-400 truncate mt-0.5">{t('inventory.metrics.poLinkedValueHint')}</div>
+                <CardDetail className="text-[11px] font-bold text-indigo-400 truncate mt-0.5">{t('inventory.metrics.poLinkedValueHint')}</CardDetail>
               </div>
             </div>
 
             {/* 3. Reserved Value */}
             <div
-              role="button"
-              tabIndex={0}
-              onClick={() => setStockMetricFilter('reserved')}
-              onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setStockMetricFilter('reserved'); } }}
+              {...cardOnDemand(() => setStockMetricFilter('reserved'))}
               title={stockMetricFilter === 'reserved' ? (isAr ? 'القائمة المعروضة حالياً: البنود المحجوزة' : 'Currently displaying: Reserved items') : (isAr ? 'انقر لعرض البنود المحجوزة' : 'Click to display Reserved items')}
               className={`group/card p-4 rounded-2xl cursor-pointer transition-all duration-200 select-none relative overflow-hidden flex flex-col justify-between gap-3 ${
                 stockMetricFilter === 'reserved'
@@ -2038,16 +2030,13 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
                 <div className={`text-base font-black font-mono truncate ${stockMetricFilter === 'reserved' ? 'text-amber-950' : 'text-amber-900'}`}>
                   {isAr ? '' : 'L.E. '}{activeMetrics.reservedVal.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}{isAr ? ' ج.م.' : ''}
                 </div>
-                <div className="text-[11px] font-bold text-amber-400 truncate mt-0.5">{t('inventory.metrics.reservedValueHint')}</div>
+                <CardDetail className="text-[11px] font-bold text-amber-400 truncate mt-0.5">{t('inventory.metrics.reservedValueHint')}</CardDetail>
               </div>
             </div>
 
             {/* 4. Stocked Value */}
             <div
-              role="button"
-              tabIndex={0}
-              onClick={() => setStockMetricFilter('stocked')}
-              onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setStockMetricFilter('stocked'); } }}
+              {...cardOnDemand(() => setStockMetricFilter('stocked'))}
               title={stockMetricFilter === 'stocked' ? (isAr ? 'القائمة المعروضة حالياً: بنود المخزون العام' : 'Currently displaying: Stocked items') : (isAr ? 'انقر لعرض بنود المخزون العام' : 'Click to display Stocked items')}
               className={`group/card p-4 rounded-2xl cursor-pointer transition-all duration-200 select-none relative overflow-hidden flex flex-col justify-between gap-3 ${
                 stockMetricFilter === 'stocked'
@@ -2086,17 +2075,14 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
                 <div className={`text-base font-black font-mono truncate ${stockMetricFilter === 'stocked' ? 'text-emerald-950' : 'text-emerald-900'}`}>
                   {isAr ? '' : 'L.E. '}{activeMetrics.stockedVal.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}{isAr ? ' ج.م.' : ''}
                 </div>
-                <div className="text-[11px] font-bold text-emerald-400 truncate mt-0.5">{t('inventory.metrics.stockedValueHint')}</div>
+                <CardDetail className="text-[11px] font-bold text-emerald-400 truncate mt-0.5">{t('inventory.metrics.stockedValueHint')}</CardDetail>
               </div>
             </div>
 
             {/* 5. Free Warehouse Stock (on hand, not reserved for a PO) */}
             <div
-              role="button"
               data-testid="free-stock-card"
-              tabIndex={0}
-              onClick={() => setStockMetricFilter('free')}
-              onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setStockMetricFilter('free'); } }}
+              {...cardOnDemand(() => setStockMetricFilter('free'))}
               title={stockMetricFilter === 'free' ? (isAr ? 'القائمة المعروضة حالياً: المخزون الحر بالمستودع' : 'Currently displaying: Free Warehouse Stock') : (isAr ? 'انقر لعرض المخزون الحر بالمستودع' : 'Click to display Free Warehouse Stock')}
               className={`group/card p-4 rounded-2xl cursor-pointer transition-all duration-200 select-none relative overflow-hidden flex flex-col justify-between gap-3 ${
                 stockMetricFilter === 'free'
@@ -2135,7 +2121,7 @@ const InventoryModuleInner: React.FC<InventoryModuleProps> = ({ config, refreshK
                 <div data-testid="free-stock-value" className={`text-base font-black font-mono truncate ${stockMetricFilter === 'free' ? 'text-teal-950' : 'text-teal-900'}`}>
                   {isAr ? '' : 'L.E. '}{activeMetrics.freeVal.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}{isAr ? ' ج.م.' : ''}
                 </div>
-                <div className="text-[11px] font-bold text-teal-400 truncate mt-0.5">{t('inventory.metrics.freeStockHint')}</div>
+                <CardDetail className="text-[11px] font-bold text-teal-400 truncate mt-0.5">{t('inventory.metrics.freeStockHint')}</CardDetail>
               </div>
             </div>
           </div>
