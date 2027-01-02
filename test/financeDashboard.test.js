@@ -56,3 +56,9 @@ test('the work grows with the number of POs, not with its square', () => {
     assert.deepEqual([overdue.count, overdue.amount, overdue.late], [N, 60 * N, 60 * N]);
     assert.ok(reads < 40 * N, `${reads} reads for ${N} POs`);
 });
+test('a supplier PO without a recorded invoice is never late, however old it is and however long its goods are here', () => {
+    const part = (id, status) => ({ id, supplierId: 's1', supplierName: 's1', poNumber: id, source: 'PROCUREMENT', status, description: id, quantity: 1, receivedQty: status === 'RECEIVED' ? 1 : 0, unitCost: 100, taxPercent: 0, procurementStartedAt: '2020-01-01T00:00:00Z', statusUpdatedAt: '2020-02-01T00:00:00Z' });
+    const order = { id: 'o', internalOrderNumber: 'N', status: 'FULFILLED', orderDate: '2020-01-01', paymentSlaDays: 1, logs: [{ status: 'DELIVERED', timestamp: '2020-03-01T00:00:00Z' }], items: [{ id: 'l', components: [part('A', 'ORDERED'), part('B', 'RECEIVED'), part('C', 'RECEIVED')] }] };
+    const db = { orders: [order], supplierInvoices: [], supplierPayments: [{ id: 'p', supplierId: 's1', amount: 30, date: '2020-04-01', allocations: [{ componentId: 'C', orderId: 'o', amount: 30 }] }] };
+    assert.deepEqual(seen(purchasesByPaymentState(allPurchasesWithMoney(db), TODAY)), { not_due: [270, 0, 's1|A', 's1|B', 's1|C'] });
+});
