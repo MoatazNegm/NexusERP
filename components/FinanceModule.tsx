@@ -6079,6 +6079,9 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
               if (!pwOpenProjects[item.projectName]) {
                 const pwCur = language === 'ar' ? 'ج.م' : 'L.E.';
                 const pwCustomers = item.allocations.map(a => a.customer.name).join(', ');
+                // A customer in debt is named on the short line too, also when the project as a whole is not in debt (t272)
+                const pwDebts = item.allocations.filter(a => a.balance < 0 || (a.customer.walletBalance || 0) < 0)
+                  .map(a => `${a.customer.name} -${Math.abs(a.balance < 0 ? a.balance : a.customer.walletBalance || 0).toLocaleString()} ${pwCur}`);
                 const openPw = () => setPwOpenProjects(prev => ({ ...prev, [item.projectName]: true }));
                 return (
                   <div
@@ -6105,6 +6108,11 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                         <div className="text-[12px] font-medium text-slate-600 truncate max-w-[520px]" title={pwCustomers}>
                           {pwCustomers || (language === 'ar' ? 'لا توجد تخصيصات للعملاء' : 'No customer allocations')}
                         </div>
+                        {pwDebts.length > 0 && (
+                          <div data-testid="pw-compact-debt" className="text-[12px] font-bold text-rose-600 break-words">
+                            <i className="fa-solid fa-triangle-exclamation text-[10px] me-1"></i>{language === 'ar' ? 'دين / غير مفوتر:' : 'Debt / Uninvoiced:'} {pwDebts.join(', ')}
+                          </div>
+                        )}
                       </div>
                     </div>
                     <div className="flex flex-col leading-tight shrink-0 text-end">
@@ -6488,9 +6496,15 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                 {language === 'ar' ? 'إجمالي المدفوعات المسجلة (ج.م)' : 'Recorded Disbursements (L.E.)'}
               </CardDetail>
               {/* R36 batch B2 (screen check): a payment not yet allocated to a PO is paid money too (the card showed 0 against 300 unallocated) */}
-              <CardDetail data-testid="sup-paid-card-unallocated" className="text-[10px] font-semibold text-slate-500 mt-0.5">
+              {supplierUnallocatedTotal > 0 ? (
+                <div data-testid="sup-paid-card-unallocated" className="text-[10px] font-bold text-amber-700 mt-0.5">
+                {language === 'ar' ? `منها غير مخصص لأوامر شراء: ${supplierUnallocatedTotal.toLocaleString(undefined, { maximumFractionDigits: 2 })}` : `of which not allocated to a PO: ${supplierUnallocatedTotal.toLocaleString(undefined, { maximumFractionDigits: 2 })}`}
+              </div>
+              ) : (
+                <CardDetail data-testid="sup-paid-card-unallocated" className="text-[10px] font-semibold text-slate-500 mt-0.5">
                 {language === 'ar' ? `منها غير مخصص لأوامر شراء: ${supplierUnallocatedTotal.toLocaleString(undefined, { maximumFractionDigits: 2 })}` : `of which not allocated to a PO: ${supplierUnallocatedTotal.toLocaleString(undefined, { maximumFractionDigits: 2 })}`}
               </CardDetail>
+              )}
             </div>
 
             {/* 5. Open AP Balance (Due) */}
@@ -8306,6 +8320,12 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                     <span>{language === 'ar' ? 'إجباري' : 'Auth'}</span>
                   </button>
                 );
+                // The mark that the Gov. e-invoice was asked for: in the full row and in the compact row
+                const govRequested = o.einvoiceRequested && !o.einvoiceFile && (
+                  <span className="w-8 h-8 bg-amber-50 text-amber-600 border border-amber-200 rounded-lg text-[11px] font-bold flex items-center justify-center shrink-0" title="Gov Invoice Requested" role="img" aria-label="Gov Invoice Requested">
+                    <i className="fa-solid fa-clock"></i>
+                  </span>
+                );
                 const moreActions = () => {
                   // R46: pay this PO with money already in the customer's wallets (general or any of its project wallets)
                   const custR46 = (customers || []).find(c => String(c.name || '').trim().toLowerCase() === String(o.customerName || '').trim().toLowerCase());
@@ -8420,7 +8440,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                       if (col === 'actions') return (
                         <td key={col} className="px-4 py-2.5 text-end text-[11px] font-semibold text-blue-600 whitespace-nowrap">
                           <div className="flex justify-end items-center gap-3">
-                            <span className="inline-flex items-center gap-1.5" onClick={e => e.stopPropagation()}>{forceAuth}{moreActions()}</span>
+                            <span className="inline-flex items-center gap-1.5" onClick={e => e.stopPropagation()}>{forceAuth}{govRequested}{moreActions()}</span>
                             <button type="button" data-testid={`finance-compact-open-${o.id}`} onClick={e => focusNext(e, `finance-compact-back-${o.id}`)} className="hover:underline">{language === 'ar' ? 'التفاصيل' : 'Details'} <i className="fa-solid fa-chevron-down text-[9px]"></i></button>
                           </div>
                         </td>
@@ -8744,11 +8764,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                               </button>
                               {/* Use Wallet, Gov, Hold and Reject are in the "⋯" menu, as in the compact row (t272) */}
                               <div className="flex gap-1 items-center shrink-0">
-                                {o.einvoiceRequested && !o.einvoiceFile && (
-                                  <span className="w-8 h-8 bg-amber-50 text-amber-600 border border-amber-200 rounded-lg text-[11px] font-bold flex items-center justify-center shrink-0" title="Gov Invoice Requested">
-                                    <i className="fa-solid fa-clock"></i>
-                                  </span>
-                                )}
+                                {govRequested}
                                 {moreActions()}
                               </div>
                             </div>
@@ -10047,7 +10063,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                               className="bg-slate-50 rounded-xl border border-slate-200 px-5 py-3 hover:bg-white hover:shadow-sm transition-all cursor-pointer select-none flex flex-wrap lg:grid lg:grid-cols-[minmax(11rem,0.9fr)_minmax(11rem,1fr)_minmax(8rem,0.8fr)_minmax(12rem,1.6fr)_auto] items-center gap-x-6 gap-y-1"
                               title={isAr ? 'انقر لعرض التفاصيل' : 'Click to show details'}
                             >
-                              <span className="text-[13px] font-semibold text-slate-700 whitespace-nowrap">{when}</span>
+                              <span className="text-[13px] font-semibold text-slate-700 sm:whitespace-nowrap">{when}</span>
                               <span className="flex items-center gap-2 min-w-0 text-[13px] font-semibold text-slate-800">
                                 <span className={`w-6 h-6 rounded-lg flex items-center justify-center text-[11px] shrink-0 ${tone}`}><i className={iconCls}></i></span>
                                 <span className="truncate">{typeLabel(entry.type)}{entry.legacy ? (isAr ? ' (قديم)' : ' (old data)') : ''}</span>
@@ -10056,6 +10072,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                               <span className="text-[13px] font-semibold text-slate-600 truncate min-w-0">
                                 {reviewOf(entry) && <i className="fa-solid fa-triangle-exclamation text-amber-600 me-1.5" title={reviewOf(entry)}></i>}
                                 {partyOf(entry) || '—'}
+                              {plainText(entry.reason) && <span data-testid="history-compact-reason" className="block whitespace-normal break-words text-[12px] font-bold text-rose-700" title={plainText(entry.reason)}>{isAr ? 'السبب:' : 'Reason:'} {plainText(entry.reason)}</span>}
                               </span>
                               <button type="button" data-testid={`history-open-${hid}`} onClick={e => focusNext(e, `history-less-${hid}`)} className="ms-auto lg:ms-0 lg:justify-self-end text-[11px] font-semibold text-blue-600 whitespace-nowrap hover:underline">
                                 {isAr ? 'التفاصيل' : 'Details'} <i className="fa-solid fa-chevron-down text-[9px]"></i>
@@ -10317,6 +10334,11 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                       </span>
                       <span className="text-[13px] font-bold text-slate-800 whitespace-nowrap">
                         {language === 'ar' ? 'ج.م' : 'L.E.'} {totalOrderInventoryVal.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                        {totalOrderNotOrderedVal > 0 && (
+                          <span data-testid={`finance-compact-notordered-${order.id}`} className="block text-[11px] font-bold text-amber-600 whitespace-normal">
+                            (+ {language === 'ar' ? 'ج.م' : 'L.E.'} {totalOrderNotOrderedVal.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} {language === 'ar' ? 'لم يُطلب بعد' : 'not ordered yet'})
+                          </span>
+                        )}
                       </span>
                       <span className={`px-2 py-0.5 rounded text-[10px] font-bold border w-fit bg-${stockStatus.color}-50 text-${stockStatus.color}-600 border-${stockStatus.color}-200`}>
                         {stockStatus.label}

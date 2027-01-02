@@ -708,10 +708,14 @@ export const TaxClearancesView: React.FC<TaxClearancesViewProps> = ({
           </div>
           <CardDetail className="text-[11px] text-slate-500 font-medium mt-1 flex items-center justify-between">
             <span>{language === 'ar' ? 'المتبقي للسداد: المخرجات - المدخلات - السدادات' : 'Out - In - Gov Settlements'}</span>
-            <span className="font-semibold text-[10px] font-mono">
-              {summaryMetrics.unsettledCount} {language === 'ar' ? 'طلب معلق' : 'due POs'}
-            </span>
+            {!(summaryMetrics.unsettledCount > 0) && <span className="font-semibold text-[10px] font-mono">0 {language === 'ar' ? 'طلب معلق' : 'due POs'}</span>}
           </CardDetail>
+          {/* Orders still due are no small line: they always show */}
+          {summaryMetrics.unsettledCount > 0 && (
+            <div data-testid="tax-due-pos" className="font-semibold text-[11px] font-mono text-amber-700 mt-0.5">
+              {summaryMetrics.unsettledCount} {language === 'ar' ? 'طلب معلق' : 'due POs'}
+            </div>
+          )}
         </div>
       </div>
 

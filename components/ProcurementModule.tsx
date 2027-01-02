@@ -3135,6 +3135,18 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                   }
                   handleInitiateRollback(o);
                 };
+                // What keeps the supplier PO of a standard order waiting: on the short row and on the full card alike, never behind Details (t272)
+                const poWaitMark = isOrderNoRfp(o) ? null : anyOrderProcurementNotReady ? (
+                  <div data-testid={`proc-po-wait-${group.id}`} className="flex items-center gap-1.5 text-[11px] font-bold text-rose-600 bg-rose-50 px-3 py-1.5 rounded-lg">
+                    <i className="fa-solid fa-circle-exclamation"></i>
+                    {t('procurement.actions.notAllReady')}
+                  </div>
+                ) : (!readyForPo && !allOrderedOrHigher) ? (
+                  <div data-testid={`proc-po-wait-${group.id}`} className="flex items-center gap-1.5 text-[11px] font-bold text-amber-600 bg-amber-50 px-3 py-1.5 rounded-lg">
+                    <i className="fa-solid fa-hourglass-half"></i>
+                    {t('procurement.actions.allMustBeAwarded')}
+                  </div>
+                ) : null;
                 if (!showFullCard) {
                   const statusStyle = getDynamicOrderStatusStyle(o, config);
                   return (
@@ -3166,6 +3178,13 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                         <i className={`fa-solid ${statusStyle.icon} text-[9px] me-1`}></i>{statusStyle.label}
                       </span>
                       <span className="text-[12px] font-semibold text-slate-500 whitespace-nowrap">{comps.length} {t('procurement.component.components')}</span>
+                      {poWaitMark}
+                      {outsourcingMetrics.projectMissing && (
+                        <span data-testid={`proc-compact-noproject-${group.id}`} className="flex items-center gap-1.5 text-[11px] font-bold text-amber-700 bg-amber-50 px-2 py-1 rounded-lg" title={`Project "${getOrderProjName(o)}" is not in the uploaded cost sheet — upload a sheet that contains it.`}>
+                          <i className="fa-solid fa-triangle-exclamation"></i>
+                          {isAr ? 'المشروع غير موجود في شيت التكلفة' : 'Not in cost sheet'}
+                        </span>
+                      )}
                       <span className="ms-auto flex items-center gap-3" onClick={(e) => e.stopPropagation()}>
                         {canShowRollback && (
                           <button
@@ -3175,7 +3194,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                             title={anyOrdered ? t('procurement.actions.rollbackLocked') : t('procurement.actions.rollbackOrder')}
                             aria-label={anyOrdered ? t('procurement.actions.rollbackLocked') : t('procurement.actions.rollbackOrder')}
                           >
-                            <i className="fa-solid fa-file-export fa-flip-horizontal"></i>
+                            <i className={anyOrdered ? 'fa-solid fa-lock' : 'fa-solid fa-file-export fa-flip-horizontal'}></i>
                           </button>
                         )}
                         <button
@@ -3707,18 +3726,7 @@ const ProcurementModuleInner: React.FC<ProcurementModuleProps> = ({ config, refr
                               </div>
                             )}
 
-                            {anyOrderProcurementNotReady && (
-                              <div className="flex items-center gap-1.5 text-[11px] font-bold text-rose-600 bg-rose-50 px-3 py-1.5 rounded-lg">
-                                <i className="fa-solid fa-circle-exclamation"></i>
-                                {t('procurement.actions.notAllReady')}
-                              </div>
-                            )}
-                            {!readyForPo && !allOrderedOrHigher && !anyOrderProcurementNotReady && (
-                              <div className="flex items-center gap-1.5 text-[11px] font-bold text-amber-600 bg-amber-50 px-3 py-1.5 rounded-lg">
-                                <i className="fa-solid fa-hourglass-half"></i>
-                                {t('procurement.actions.allMustBeAwarded')}
-                              </div>
-                            )}
+                            {poWaitMark}
                           </>
                         )}
                       </div>
