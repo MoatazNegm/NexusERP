@@ -5,6 +5,7 @@ export const newCostSheetId = () => `cs_${Date.now()}_${Math.random().toString(3
 
 // Older data may hold something else than a list: that counts as its one entry.
 const entries = v => (Array.isArray(v) ? v : [v]).filter(r => r !== undefined && r !== null && r !== '');
+export { entries as storedEntries };
 // The records of a history; a missing or odd list and empty entries count as nothing.
 export const costSheetRecords = list => (Array.isArray(list) ? list : []).filter(r => r && typeof r === 'object');
 const asRecord = r => (typeof r === 'object' ? r : { fileData: r });

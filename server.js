@@ -252,6 +252,7 @@ import { replaceRow } from './shared/keptRows.js'; // t225: what a restore repla
 import { createCopySync } from './shared/copySync.js'; // t223: one sandbox copy for all servers
 import { dropClientLots, keepStoredLots } from './shared/ownedLots.js'; // t100: supplierLots / takenSupplierLots are server owned
 import { markCostSheetsRemoved, unrecordedFileOf, keepRemovedCostSheets, newCostSheetId, costSheetRecords, keepDroppedCostSheets } from './shared/removedCostSheets.js'; // t249, t252: a removed cost sheet stays stored, marked
+import { takeCostSheetsOutOfUse } from './shared/rolledBackCostSheets.js'; // t254: a roll back to Logged keeps the cost sheets, out of use
 import { S3Client, ListBucketsCommand, CreateBucketCommand, PutObjectCommand } from '@aws-sdk/client-s3';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -9678,6 +9679,7 @@ const addToCollection = (col) => (req, res) => {
     if (col === 'orders') { delete newItem.surplusAtSpread; delete newItem.surplusAtSpreadLE; } // v1.0001225: server-owned (validator 19 G3f)
     if (col === 'orders') withoutInvoiceData(newItem); // t224: server-owned (issue-invoice, void-invoice, correct-invoice only)
     if (col === 'orders') delete newItem.voidedPayments; // R35 round 2 (G1): server-owned (cancel-payment only)
+    if (col === 'orders') delete newItem.removedCostSheets; // t254: server-owned
     if (col === 'orders') delete newItem.reopenHistory; // R36 round 2 (calc G5): server-owned (rollback-to-logged only)
     if (col === 'orders') delete newItem[ALLOC_USED_KEPT_F]; // v1.0001336 (ERP-1336-C1): server-owned record of used allocated units
     if (col === 'orders') delete newItem[ALLOC_HELD_CANCEL_F]; // v1.0001341 round 2 (ERP-1341-F2): server-owned record of held kept entries
@@ -15800,29 +15802,13 @@ app.post('/api/v1/orders/:id/dispatch-action', async (req, res) => {
                     delete item.technicalReviewStatus;
                     delete item.bomConfigured;
 
-                    // Remove any database of cost sheet and delete the cost sheets
-                    delete item.costSheetFile;
-                    delete item.costSheetFileName;
-                    delete item.costSheetText;
-                    delete item.costSheets;
-                    delete item.costSheetEditableCells;
-                    delete item.costSheetCellColors;
-                    delete item.workingResourceCount;
-                    delete item.realCost;
-                    delete item.invoiceTotal;
+                    // Take the cost sheets out of use: they stay stored in the line's removedCostSheets, marked with who, when and why (t254)
+                    takeCostSheetsOutOfUse(item, user, payload?.reason || 'Manual rollback');
                     delete item.noRfpNeeded;
                 });
 
-                // Clear any order-level cost sheet properties
-                delete order.costSheetFile;
-                delete order.costSheetFileName;
-                delete order.costSheetText;
-                delete order.costSheets;
-                delete order.costSheetEditableCells;
-                delete order.costSheetCellColors;
-                delete order.workingResourceCount;
-                delete order.realCost;
-                delete order.invoiceTotal;
+                // The same for the cost sheets on the order itself (older orders)
+                takeCostSheetsOutOfUse(order, user, payload?.reason || 'Manual rollback');
                 delete order.noRfpNeeded;
 
                 // v1.0001337 (ERP-1337-C4, stored stock): the stock row reservations are released once, by the reconcileInventory after the

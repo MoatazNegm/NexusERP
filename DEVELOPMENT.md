@@ -3714,3 +3714,11 @@ A screen for finance and admin with two pies by payment state: customer orders (
 - **Now:** `keepDroppedCostSheets(before, line, user)` (`shared/removedCostSheets.js`) compares the line before and after: records that left `costSheets`, and a former `costSheetFile` that no record names, go to `removedCostSheets` with `removedAt` / `removedBy`. Used by `delete-cost-sheet-record`, the order save (`keepRemovedCostSheets` for the lines, `keepDroppedCostSheets` for the order itself, whose `removedCostSheets` is server owned too) and the line save. Every new place that replaces these fields must call it.
 - No figure, list or screen reads `removedCostSheets`; older orders are not rewritten.
 - **Tests:** `test/removedCostSheets.test.js`, sheet FB13580 (`scripts/fb13580/`).
+
+### t254: a roll back to Logged keeps the cost sheets, out of use (critical, customer data)
+
+- **Fault:** the action `rollback-to-logged` deleted the cost sheet file, its name, typed text, history, cell marks and figures from every line and from the order itself; they were stored nowhere afterwards.
+- **Now:** `takeCostSheetsOutOfUse(line or order, user, reason)` (`shared/rolledBackCostSheets.js`, server side only) takes them out of use as before and moves them to `removedCostSheets`: every record as it was, a current file that no record names, then one state entry with the text, marks, figures and a name that no record tells. Each has `removedAt`, `removedBy` and `removedReason`. An older history that is no list of records is kept whole in the state entry.
+- The list of the order itself is server owned like that of a line: the order save restores it, a new order takes none from the client. Figures, lists and the planning from scratch are as before.
+- Not covered here: the parts a roll back takes off the lines, with what they hold (t256).
+- **Tests:** `test/rolledBackCostSheets.test.js`, sheet FB13590 (`scripts/fb13590/run.sh`).
