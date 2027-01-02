@@ -8,6 +8,8 @@ BASE = os.environ['BASE']; APP = os.environ['APP_DIR']; OUT = os.environ['OUT_DI
 SEC = (os.environ.get('SECTION') or 'all').upper()
 CHROME = os.environ.get('CHROME') or '/home/qlean/pw/browsers/chromium-1223/chrome-linux64/chrome'
 H = os.path.join(APP, 'scripts', 'fb3650')
+sys.path.insert(0, os.path.join(APP, 'scripts'))
+from side_menu import unfold  # t272: the balance sheet, the project wallets and the rows start folded
 def want(s): return SEC == 'ALL' or s in SEC.split(',')
 results = []
 ASSETS = '58,700.00'  # total assets of the Ledger tab: 70,200.00 up to round 1 of v1.0001332; round 2 (M2) takes the 11,500 net cost of the
@@ -54,7 +56,7 @@ def num(s):
 
 if want('A'):
     def a_flow(pg):
-        pg.locator('[data-testid="finance-tab-ledger"]').first.click(); pg.wait_for_timeout(2500)
+        pg.locator('[data-testid="finance-tab-ledger"]').first.click(); pg.wait_for_timeout(2500); unfold(pg)
         t = pg.inner_text('body')
         m = re.search(r'Net Tax Liability \(VAT 14%\)\s*Output VAT billed to customers \(([\d,.]+)\) - Deductible Input VAT \(([\d,.]+)\)\s*(-?[\d,.]+) L\.E\.', t)
         out_, in_, net_ = (num(m.group(1)), num(m.group(2)), num(m.group(3))) if m else (None, None, None)
@@ -107,7 +109,7 @@ def ap_rows(pg):
     return out, (num(card.group(1)) if card else None)
 
 def ledger_figs(pg):
-    pg.locator('[data-testid="finance-tab-ledger"]').first.click(); pg.wait_for_timeout(2500)
+    pg.locator('[data-testid="finance-tab-ledger"]').first.click(); pg.wait_for_timeout(2500); unfold(pg)
     t = pg.inner_text('body')
     def after(label):
         i = t.find(label)

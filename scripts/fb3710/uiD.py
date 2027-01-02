@@ -7,6 +7,8 @@ from playwright.sync_api import sync_playwright
 BASE = os.environ['BASE']; APP = os.environ['APP_DIR']; OUT = os.environ['OUT_DIR']
 CHROME = os.environ.get('CHROME') or '/home/qlean/pw/browsers/chromium-1223/chrome-linux64/chrome'
 H = os.path.join(APP, 'scripts', 'fb3650')
+sys.path.insert(0, os.path.join(APP, 'scripts'))
+from side_menu import unfold  # t272: the balance sheet, the project wallets and the rows start folded
 results = []
 def check(sid, name, cond, info=''):
     results.append(bool(cond))
@@ -43,7 +45,7 @@ def read_ui(user='fin1', uid='u3'):
             elif path == '' or path.startswith('?'): rt.fulfill(status=200, body=PAGE, headers={'content-type': 'text/html'})
             else: rt.fulfill(status=404, body='')
         c.route('**/*', route)
-        pg = c.new_page(); pg.goto('http://harness.invalid/?m=fin'); pg.wait_for_timeout(3000)
+        pg = c.new_page(); pg.goto('http://harness.invalid/?m=fin'); pg.wait_for_timeout(3000); unfold(pg)
         t = pg.inner_text('body')
         var = re.search(r'([\d,.]+) Variance', t); ok = re.search(r'(\d+)/(\d+) OK', t)
         cards = {}
@@ -51,7 +53,7 @@ def read_ui(user='fin1', uid='u3'):
             i = t.find(on); seg = t[i:i + 1500] if i >= 0 else ''
             m = re.search(r'Supp\. AP:\s*([-\d,.]+)[ \t]*\n?[ \t]*(Balanced)?', seg)
             cards[on] = (num(m.group(1)), bool(m.group(2))) if m else (None, False)
-        pg.locator('[data-testid="finance-tab-ledger"]').first.click(); pg.wait_for_timeout(2500)
+        pg.locator('[data-testid="finance-tab-ledger"]').first.click(); pg.wait_for_timeout(2500); unfold(pg)
         t2 = pg.inner_text('body')
         l = pg.locator('[data-testid="ledger-costs-no-payable"]')
         cm = re.search(r'([-\d,.]+)\s*L\.E\.', l.first.inner_text()) if l.count() else None

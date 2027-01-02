@@ -8,6 +8,8 @@ from playwright.sync_api import sync_playwright
 BASE = os.environ['BASE']; APP = os.environ['APP_DIR']; OUT = os.environ['OUT_DIR']
 CHROME = os.environ.get('CHROME') or '/home/qlean/pw/browsers/chromium-1223/chrome-linux64/chrome'
 H = os.path.join(APP, 'scripts', 'fb4200')
+sys.path.insert(0, os.path.join(APP, 'scripts'))
+from side_menu import unfold  # t272: the balance sheet, the project wallets and the rows start folded
 results = []
 def check(sid, name, cond, info=''):
     results.append((sid, bool(cond))); print(('PASS ' if cond else 'FAIL ') + sid + ' ' + name + ((' :: ' + str(info)[:900]) if not cond else ''), flush=True)
@@ -132,7 +134,7 @@ check('FB4209', "neighbours and Arabic: paying Alpha Parts (Bank A -> Alpha Part
 
 st3 = {}
 def ledger_tab(pg):
-    pg.locator('[data-testid="finance-tab-ledger"]').first.click(); pg.wait_for_timeout(3000)
+    pg.locator('[data-testid="finance-tab-ledger"]').first.click(); pg.wait_for_timeout(3000); unfold(pg)
     t = pg.inner_text('body')
     st3['bal'] = bool(re.search(r'Equation Balanced \(', t)); st3['var'] = re.search(r'Variance: [\d.]+ L\.E\.', t).group(0) if re.search(r'Variance: [\d.]+ L\.E\.', t) else None
     st3['chip'] = pg.evaluate("""() => Array.from(document.querySelectorAll('tr')).filter(tr => /refund for PO-B1-1 \\(made-up\\)/.test(tr.innerText))

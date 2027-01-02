@@ -24,7 +24,7 @@ for (const lang of ['en', 'ar']) {
   await p.locator('i.fa-hand-holding-dollar').first().waitFor({ state: 'attached' });
   const tabs = await sideTabs(p, 'finance'); console.log('  tabs ' + tabs.join(' '));
   const orders = tabs.find(x => /order/i.test(x)) || tabs.find(x => /billing|invoice/i.test(x)), taxes = tabs.find(x => /tax/i.test(x));
-  const open = async (k) => { await tab(orders); await t('order-invoices-' + k).first().waitFor({ state: 'attached' }); await click('order-invoices-' + k); await t('ip-dialog').waitFor(); };
+  const open = async (k) => { await tab(orders); await click('finance-rows-level-2'); /* short rows since t272 */ await t('order-invoices-' + k).first().waitFor({ state: 'attached' }); await click('order-invoices-' + k); await t('ip-dialog').waitFor(); };
   const shut = async () => { await p.keyboard.press('Escape'); await t('ip-dialog').waitFor({ state: 'detached' }); };
 
   await check(p, `FB13709 ${lang}`, 'the printed invoice: margins, headings, whole lines, a last page with the totals only', async ok => {

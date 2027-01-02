@@ -8,6 +8,8 @@ BASE = os.environ['BASE']; APP = os.environ['APP_DIR']; OUT = os.environ['OUT_DI
 SEC = (os.environ.get('SECTION') or 'all').upper()
 CHROME = os.environ.get('CHROME') or '/home/qlean/pw/browsers/chromium-1223/chrome-linux64/chrome'
 H = os.path.join(APP, 'scripts', 'fb3610')
+sys.path.insert(0, os.path.join(APP, 'scripts'))
+from side_menu import unfold  # t272: the rows start short
 def want(s): return SEC == 'ALL' or s in SEC.split(',')
 results = []
 def check(sid, name, cond, info=''):
@@ -80,6 +82,7 @@ if want('C'):
     rows = ap.get('byOrder') or ap.get('rows') or ap.get('byOrderSupplier') or []
     def ap_of(po): return round(sum(float(x.get('payable', x.get('committed', 0)) or 0) for x in rows if x.get('internalOrderNumber') == po), 2)
     def c_flow(pg):
+        unfold(pg)
         t = pg.inner_text('body')
         def card(po):
             a = t.find(po + 'PO:'); seg = t[a:a + 900] if a >= 0 else ''; m_ = re.search(r'ORD-[A-Z0-9]+PO: ', seg[5:]); seg = seg if not m_ else seg[:m_.start() + 5]

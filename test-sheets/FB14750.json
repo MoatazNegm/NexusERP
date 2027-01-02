@@ -1,0 +1,93 @@
+[
+ {
+  "step_number": "1",
+  "description": "[FB14750 short rows at the start] Sign in as an admin. Open Finance > Orders and Stock Orders, Procurement > Trade/Manufacture and Outsourcing. On each use the switch: Full rows, Expand All, Compact. Made-up data on one private server, never the live database. Runner: scripts/fb14750/ui.sh.",
+  "success_symptom": "Every list opens with short rows and Compact is marked. Full rows shows every row in full, Expand All shows more than that, Compact folds them all again.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "2",
+  "description": "[FB14751 one row opens and folds] On Finance > Orders, Stock Orders and Procurement open one row and fold it again: with the mouse, with the keyboard alone (Tab, Enter), with a tap on a phone 360 px wide. Made-up data on one private server, never the live database. Runner: scripts/fb14750/ui.sh.",
+  "success_symptom": "Only that row opens and folds. With the keyboard the focus goes to the button that folds the row, and back to Details.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "3",
+  "description": "[FB14752 what the short row says] An order with a customer PO, a tax invoice and 321.00 paid, one on hold with a reason, one under the minimum margin, one released for dispatch for more than was paid. Finance > Orders as it opens, English and Arabic. Made-up data on one private server, never the live database. Runner: scripts/fb14750/ui.sh.",
+  "success_symptom": "The short rows show the customer PO, the tax invoice number, what is paid, the hold reason, Force Auth, and the warning Dispatch Exceeds Payment (only on that order).",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "4",
+  "description": "[FB14753 folded at the start] Open Transaction History, Project Wallets and the Ledger as a finance user. Open and fold an entry, a project and the company balance sheet with the keyboard; Expand All on the history. Made-up data on one private server, never the live database. Runner: scripts/fb14750/ui.sh.",
+  "success_symptom": "All three start folded. The folded balance sheet says whether it is balanced. The opened parts show everything, with the same figure as the short line.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "5",
+  "description": "[FB14754 the \"...\" menu of an order] Finance > Orders, short and full rows: open the menu of a normal order, one whose e-invoice is asked for already, one whose customer is not on file, one on hold. Then choose each of the four actions. The program holds the writes back and reads them. Made-up data on one private server, never the live database. Runner: scripts/fb14750/ui.sh.",
+  "success_symptom": "Use wallet, Gov e-invoice, Hold and Reject are in it. Gov is missing when it was asked for (the clock stays in the full row), Use wallet when the customer is not on file, an order on hold offers Release hold. Gov asks first; Hold and Reject open their window and send only after the reason; each sends the request of the right order.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "6",
+  "description": "[FB14755 the \"...\" menu of a customer and of a blanket card] Finance > Customer Accounts & Wallets: open the menu of a customer, choose Move wallet money, then Statement. Finance > Orders: open a blanket project card and its menu. Made-up data on one private server, never the live database. Runner: scripts/fb14750/ui.sh.",
+  "success_symptom": "The two windows open for that customer. The blanket menu lists Use wallet for each of its orders and opens the window for the chosen one.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "7",
+  "description": "[FB14756 the menus with the keyboard and on a phone in Arabic] With the keyboard alone: open the menu of an order, Tab, Escape; open it and Tab past its last entry; open it and choose Hold. Then at 360 px in Arabic tap the menu of an order and of a customer. Made-up data on one private server, never the live database. Runner: scripts/fb14750/ui.sh.",
+  "success_symptom": "Tab goes into the menu; Escape closes it and the focus is on its button; it closes when the focus leaves it; Enter on Hold opens the window. On the phone the whole menu is on the screen, its entries can be tapped and are in Arabic.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "8",
+  "description": "[FB14757 the small lines of the cards, mouse and keyboard] Every card with a small line on Finance > Orders, Stock Orders, Suppliers AP & Reporting, Customer Accounts, Tax Clearances, Balances & Stock Value and on Inventory, English and Arabic, 1500 px: put the mouse on it or give it the keyboard focus, then leave it. Made-up data on one private server, never the live database. Runner: scripts/fb14750/ui.sh.",
+  "success_symptom": "The line is hidden at first, shows while the mouse or the focus is on the card, and hides again.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "9",
+  "description": "[FB14758 the small lines of the cards, touch] The same cards at 360 px on a touch screen: tap each card. Made-up data on one private server, never the live database. Runner: scripts/fb14750/ui.sh.",
+  "success_symptom": "The tap shows the line of that card only. The page does not scroll sideways.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "10",
+  "description": "[FB14759 cards that filter] Suppliers AP & Reporting and Finance > Orders: give a card the keyboard focus, press Enter, then Space. Made-up data on one private server, never the live database. Runner: scripts/fb14750/ui.sh.",
+  "success_symptom": "The card is chosen and let go, as with a click, and its small line shows.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "11",
+  "description": "[FB14760 New Orders and the window for a new customer] Sign in as an order user (Order Management is the first screen). Fill in a customer, click New Orders in the side menu once. Type an unknown customer, leave the field, pick Logged Orders while the window for the new customer is open, go back to New Orders. Made-up data on one private server, never the live database. Runner: scripts/fb14750/ui.sh.",
+  "success_symptom": "The first click already starts an empty form. The window closes when the tab is left and does not come back.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "12",
+  "description": "[FB14761 a customer saved late] Type an unknown customer, save the window for the new customer on a slow line and pick Stock Orders before the answer comes. Made-up data on one private server, never the live database. Runner: scripts/fb14750/ui.sh.",
+  "success_symptom": "The customer is stored once; its name is not put into the stock order.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "13",
+  "description": "[FB14762 no script error] All screens above. Made-up data on one private server, never the live database. Runner: scripts/fb14750/ui.sh.",
+  "success_symptom": "No script error on any of them.",
+  "points": "1",
+  "record": "status"
+ }
+]

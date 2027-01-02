@@ -8,6 +8,8 @@ from playwright.sync_api import sync_playwright
 BASE = os.environ['BASE']; APP = os.environ['APP_DIR']; OUT = os.environ['OUT_DIR']
 CHROME = os.environ.get('CHROME') or '/home/qlean/pw/browsers/chromium-1223/chrome-linux64/chrome'
 H = os.path.join(APP, 'scripts', 'fb3690')
+sys.path.insert(0, os.path.join(APP, 'scripts'))
+from side_menu import unfold  # t272: the balance sheet, the project wallets and the rows start folded
 results = []
 def check(sid, name, cond, info=''):
     results.append((sid, bool(cond))); print(('PASS ' if cond else 'FAIL ') + sid + ' ' + name + ((' :: ' + str(info)[:600]) if not cond else ''), flush=True)
@@ -60,7 +62,7 @@ def money(s):
     return num(m.group(0)) if m else None
 
 def ledger_figs(pg):
-    pg.locator('[data-testid="finance-tab-ledger"]').first.click(); pg.wait_for_timeout(2500)
+    pg.locator('[data-testid="finance-tab-ledger"]').first.click(); pg.wait_for_timeout(2500); unfold(pg)
     t = pg.inner_text('body')
     def tid(x):
         l = pg.locator('[data-testid="%s"]' % x)
@@ -70,7 +72,7 @@ def ledger_figs(pg):
     return {'ap': tid('ledger-ap'), 'nopay': tid('ledger-costs-no-payable'), 'balanced': b.group(1) if b else None, 'variance': v.group(0) if v else None}
 
 def ap_lists(pg):
-    pg.locator('[data-testid="finance-tab-project_wallets"]').first.click(); pg.wait_for_timeout(2500)
+    pg.locator('[data-testid="finance-tab-project_wallets"]').first.click(); pg.wait_for_timeout(2500); unfold(pg)
     t = pg.inner_text('body')
     m = re.search(r'Accounts Payable \(we owe suppliers\)\s*:\s*([\d,.]+)', t, re.I)
     rows = pg.evaluate("""() => { const tb = Array.from(document.querySelectorAll('table')).find(x => /Payable/.test(x.innerText) && /Supplier/.test(x.innerText) && x.querySelectorAll('thead th').length === 2);

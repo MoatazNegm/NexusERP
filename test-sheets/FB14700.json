@@ -50,15 +50,15 @@
  },
  {
   "step_number": "8",
-  "description": "[FB14707 nothing of an order row is hidden] An order with a customer PO, a tax invoice and 321.00 paid, one on hold with a reason, one under the minimum margin. Finance > Orders as it opens, then Compact. Made-up data on one private server, never the live database. Runner: scripts/fb14700/ui.sh.",
-  "success_symptom": "Both views show the customer PO, the tax invoice number, what is paid, the hold reason and Force Auth. The full row (the first view) has the rate field and the buttons Use Wallet, Gov, Hold and Reject.",
+  "description": "[FB14707 nothing of an order row is hidden] An order with a customer PO, a tax invoice and 321.00 paid, one on hold with a reason, one under the minimum margin. Finance > Orders, Full rows, then Compact. Made-up data on one private server, never the live database. Runner: scripts/fb14700/ui.sh.",
+  "success_symptom": "Both views show the customer PO, the tax invoice number, what is paid, the hold reason and Force Auth. The full row has the rate field, and its \"...\" menu Use Wallet, Gov, Hold and Reject (since t272; before they were buttons in the row).",
   "points": "1",
   "record": "status"
  },
  {
   "step_number": "9",
-  "description": "[FB14708 nothing shows only under the mouse] Open all 48 tabs with the mouse at the edge of the page. Made-up data on one private server, never the live database. Runner: scripts/fb14700/ui.sh.",
-  "success_symptom": "No text on any page waits for the mouse to be over it.",
+  "description": "[FB14708 nothing shows only under the mouse] Open all 48 tabs with the mouse at the edge of the page; on each give every card that hides its small line the keyboard focus. Made-up data on one private server, never the live database. Runner: scripts/fb14700/ui.sh.",
+  "success_symptom": "No text on any page waits for the mouse alone: only the small line of a card is hidden (since t272), and it shows with the keyboard focus too.",
   "points": "1",
   "record": "status"
  },

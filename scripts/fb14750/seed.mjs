@@ -1,0 +1,12 @@
+// FB14750 (t272, details hidden on the simpler screens): the made-up data of FB14600 and a few orders more; node seed.mjs <db.json> <schema version>.
+import fs from 'node:fs'; import { makeDb, order, day } from '../fb14600/seed.mjs';
+const db = makeDb(Number(process.argv[3])), made = { productionType: 'MANUFACTURING' };
+db.orders.push(
+  order('full', { status: 'INVOICED', invoiceNumber: 'TAX-777', payments: [{ id: 'pay_full', amount: 321, date: day(3) + 'T10:00:00.000Z', memo: '', user: 'fin2' }] }),
+  order('held', { status: 'IN_HOLD', statusBeforeHold: 'LOGGED', holdReason: 'Waiting for the bank letter', holdKind: 'strategic' }),
+  order('loss', { status: 'NEGATIVE_MARGIN' }, { m: { ...made, components: [{ id: 'c_loss', componentNumber: 'N-loss', description: 'dear part', quantity: 10, unit: 'pcs', unitCost: 500, taxPercent: 14, source: 'PROCUREMENT', status: 'NEW', receivedQty: 0 }] } }),
+  order('over', { status: 'HUB_RELEASED' }, { m: { manufacturedQty: 10, hubReceivedQty: 10, approvedForDispatchQty: 10 } }), // released for 1,140.00, nothing paid
+  order('asked', { einvoiceRequested: true }), order('nowallet', { customerName: 'Customer Not On File' }),
+  order('crew', { status: 'WAITING_SUPPLIERS' }, { m: { productionType: 'OUTSOURCING', components: [{ id: 'c_crew', componentNumber: 'N-crew', description: 'made-up crew', quantity: 1, unit: 'pcs', unitCost: 50, taxPercent: 14, source: 'PROCUREMENT', status: 'PENDING_OFFER', contractDuration: '3 months', scopeOfWork: 'made-up crew', receivedQty: 0 }] } }));
+db.inventory.push({ id: 'n1', sku: 'SKU-1', description: 'free bolt', category: 'Raw', unit: 'pcs', quantityInStock: 5, quantityReserved: 0, lastCost: 25, location: 'A1', logs: [] });
+fs.writeFileSync(process.argv[2], JSON.stringify(db, null, 1));

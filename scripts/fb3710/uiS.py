@@ -9,6 +9,8 @@ from playwright.sync_api import sync_playwright
 BASE = os.environ['BASE']; APP = os.environ['APP_DIR']; OUT = os.environ['OUT_DIR']
 CHROME = os.environ.get('CHROME') or '/home/qlean/pw/browsers/chromium-1223/chrome-linux64/chrome'
 H = os.path.join(APP, 'scripts', 'fb3650')
+sys.path.insert(0, os.path.join(APP, 'scripts'))
+from side_menu import unfold  # t272: the balance sheet, the project wallets and the rows start folded
 def check(sid, name, cond, info=''):
     print(('PASS ' if cond else 'FAIL ') + sid + ' ' + name + ('' if cond else ' :: ' + json.dumps(info)[:900]), flush=True)
 def call(method, path, body=None, user='adm1'):
@@ -43,7 +45,7 @@ def read_ui(po_tab=False):
         c = b.new_context(viewport={'width': 1600, 'height': 1200})
         c.add_init_script("localStorage.setItem('nexus_user', JSON.stringify(%s))" % json.dumps({'id': 'u3', 'username': 'fin1', 'name': 'fin1', 'roles': []}))
         c.route('**/*', route)
-        pg = c.new_page(); pg.goto('http://harness.invalid/?m=fin'); pg.wait_for_timeout(3000)
+        pg = c.new_page(); pg.goto('http://harness.invalid/?m=fin'); pg.wait_for_timeout(3000); unfold(pg)
         t = pg.inner_text('body')
         var = re.search(r'([\d,.]+) Variance', t); ok = re.search(r'(\d+)/(\d+) OK', t)
         cards = {}
@@ -51,7 +53,7 @@ def read_ui(po_tab=False):
             i = t.find(on); seg = t[i:i + 1500] if i >= 0 else ''
             m = re.search(r'Supp\. AP:\s*([-\d,.]+)[ \t]*\n?[ \t]*(Balanced)?', seg)
             cards[on] = (num(m.group(1)), bool(m.group(2))) if m else (None, False)
-        pg.locator('[data-testid="finance-tab-ledger"]').first.click(); pg.wait_for_timeout(2500)
+        pg.locator('[data-testid="finance-tab-ledger"]').first.click(); pg.wait_for_timeout(2500); unfold(pg)
         t2 = pg.inner_text('body')
         i = t2.find('Supplier Accounts Payable (AP)'); seg = t2[i:i + 400] if i >= 0 else ''
         apm = re.search(r'([-\d,]+\.\d\d)\s*L\.E\.', seg)

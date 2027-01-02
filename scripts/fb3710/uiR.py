@@ -9,6 +9,8 @@ from playwright.sync_api import sync_playwright
 BASE = os.environ['BASE']; APP = os.environ['APP_DIR']; OUT = os.environ['OUT_DIR']
 CHROME = os.environ.get('CHROME') or '/home/qlean/pw/browsers/chromium-1223/chrome-linux64/chrome'
 H = os.path.join(APP, 'scripts', 'fb3650')
+sys.path.insert(0, os.path.join(APP, 'scripts'))
+from side_menu import unfold  # t272: the balance sheet, the project wallets and the rows start folded
 results = []
 def check(sid, name, cond, info=''):
     results.append(bool(cond))
@@ -50,7 +52,7 @@ with sync_playwright() as p:
     c.add_init_script("localStorage.setItem('nexus_user', JSON.stringify(%s))" % json.dumps({'id': 'u3', 'username': 'fin1', 'name': 'fin1', 'roles': []}))
     c.route('**/*', route_factory(BASE, BUNDLE, PAGE))
     pg = c.new_page(); pg.goto('http://harness.invalid/?m=fin'); pg.wait_for_timeout(3000)
-    pg.locator('[data-testid="finance-tab-ledger"]').first.click(); pg.wait_for_timeout(2500)
+    pg.locator('[data-testid="finance-tab-ledger"]').first.click(); pg.wait_for_timeout(2500); unfold(pg)
     t2 = re.sub(r'\s+', ' ', pg.inner_text('body'))
     check('FB4048', 'R2-1 Finance > Ledger: the accounting equation reads Balanced with the older used-up stock parts counted as delivered POs', 'Equation Balanced' in t2, t2[t2.find('Equation'):t2.find('Equation') + 120] if 'Equation' in t2 else t2[:200])
     pg.locator('[data-testid="finance-tab-supplier_reporting"]').first.click(); pg.wait_for_timeout(2500)
