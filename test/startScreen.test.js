@@ -1,0 +1,24 @@
+// The first screen after a sign-in and the way out of a screen the user may not see (t271): shared/startScreen.js
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { screenToOpen } from '../shared/startScreen.js';
+
+const FIN = ['finance', 'financeDashboard', 'help'], ask = (view, ids, roles, starting = true) => screenToOpen({ view, ids, roles, starting });
+
+test('a finance user starts on the Finance Dashboard, also with other roles and when the dashboard of orders is open to finance', () => {
+    assert.equal(ask('dashboard', FIN, ['finance']), 'financeDashboard');
+    assert.equal(ask('finance', FIN, ['finance']), 'financeDashboard'); // the role came with a group, after the first pass
+    assert.equal(ask('dashboard', ['dashboard', ...FIN], ['management', 'finance']), 'financeDashboard');
+    assert.equal(ask('financeDashboard', FIN, ['finance']), null);
+});
+test('every other role starts where it did: the first entry of its menu', () => {
+    assert.equal(ask('dashboard', ['dashboard', 'orders', ...FIN], ['admin']), null);
+    assert.equal(ask('dashboard', ['dashboard', 'orders', ...FIN], ['admin', 'finance']), null);
+    assert.equal(ask('dashboard', ['dashboard', 'accountStatus'], ['management']), null);
+    assert.equal(ask('dashboard', ['inventory', 'help'], ['inventory']), 'inventory');
+});
+test('once started, nobody is moved from an allowed screen', () => {
+    assert.equal(ask('finance', FIN, ['finance'], false), null);
+    assert.equal(ask('financeDashboard', FIN, ['finance'], false), null);
+});
+test('without the finance module a finance user starts on the first entry left', () => assert.equal(ask('dashboard', ['help'], ['finance']), 'help'));
