@@ -54,6 +54,8 @@ interface MenuState {
 }
 const EMPTY_MENU: MenuState = { owner: '', opened: {}, current: {}, requests: {}, badges: {} };
 
+const sliceTab = (f: FinanceDashboardFilter) => f.poKeys ? 'supplier_reporting' : 'orders'; // the Finance tab that lists a slice of the Finance Dashboard
+
 const App: React.FC = () => {
   const [currentUser, setCurrentUser] = useState<User | null>(() => {
     const saved = localStorage.getItem('nexus_user');
@@ -828,7 +830,7 @@ const App: React.FC = () => {
         );
       case 'orders': return <OrderManagement config={config} refreshKey={refreshKey} currentUser={currentUser} {...tabProps<ManagementTab>('orders')} />;
       case 'technicalReview': return <TechnicalReviewModule config={config} contracts={contracts} refreshKey={refreshKey} currentUser={currentUser} {...tabProps<TechReviewTab>('technicalReview')} />;
-      case 'financeDashboard': return <FinanceDashboard refreshKey={refreshKey} onSliceClick={(f) => { setFinanceDashboardFilter(f); openTab('finance', f.poKeys ? 'supplier_reporting' : 'orders'); }} />;
+      case 'financeDashboard': return <FinanceDashboard refreshKey={refreshKey} onSliceClick={(f) => { setFinanceDashboardFilter(f); openTab('finance', sliceTab(f)); }} />;
       case 'finance': return <FinanceModule config={config} refreshKey={refreshKey} currentUser={currentUser} dashboardFilter={financeDashboardFilter} onClearDashboardFilter={() => setFinanceDashboardFilter(null)} {...tabProps<FinanceTab>('finance')} />;
       case 'sourcing': return <SourcingModule config={config} refreshKey={refreshKey} currentUser={currentUser} />;
       case 'procurement': return <ProcurementModule config={config} contracts={contracts} refreshKey={refreshKey} currentUser={currentUser} {...tabProps<ProcurementTab>('procurement')} />;
@@ -954,8 +956,8 @@ const App: React.FC = () => {
                 <div className="relative">
                   <button
                     onClick={() => {
-                      // From another screen an item with tabs opens its first tab, as before.
-                      if (sub && activeView !== view) openTab(view, sub.tabs[0]);
+                      // From another screen an item with tabs opens its first tab, as before; Finance with a slice of the dashboard applied opens the tab of that slice (t271).
+                      if (sub && activeView !== view) openTab(view, view === 'finance' && financeDashboardFilter ? sliceTab(financeDashboardFilter) : sub.tabs[0]);
                       else if (sub) changeMenu(m => ({ opened: { ...m.opened, [view]: true } }));
                       else setActiveView(view);
                     }}
