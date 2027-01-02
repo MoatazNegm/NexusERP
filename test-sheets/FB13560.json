@@ -1,0 +1,51 @@
+[
+  {
+    "step_number": "1",
+    "description": "[FB13560 section A] A line holds a bolt taken from a stock order and a bought bolt on the same PO number, both without an id; in both orders, on one line and on two; also with another quantity, another cost or no status on the stock bolt. The order is saved unchanged (and the line, when there is one). Private test copy only, made-up data.",
+    "success_symptom": "Accepted. Nothing changes: each part keeps its figures, its PO number and its stock link; what is owed and the units of the stock order are the same.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "2",
+    "description": "[FB13561 section B] A bolt without a status (also NEW, CANCELLED, AWARDED) stands before an ordered bolt with the same PO number, both without an id. Saved unchanged. Private test copy only, made-up data.",
+    "success_symptom": "Accepted, nothing changes.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "3",
+    "description": "[FB13562 section C] A bolt that production used up (bought on a PO, received), without an id: alone, before an ordered bolt, after a stock bolt. Saved unchanged. Then a new used-up bolt, or a second copy of the stored one, is sent along. Private test copy only, made-up data.",
+    "success_symptom": "The unchanged saves are accepted and change nothing. A new or doubled used-up bolt is refused (400) or stored as a NEW part; nothing more is owed.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "4",
+    "description": "[FB13563 section D] Two PO groups on one PO number; an ordered and a partly received bolt; three bolts on one PO number, one or two of them from stock. Saved unchanged. Private test copy only, made-up data.",
+    "success_symptom": "Accepted, nothing changes.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "5",
+    "description": "[FB13564 section E] The stock bolt and the bought bolt are sent in the other order; then a note is written on the bought bolt. Private test copy only, made-up data.",
+    "success_symptom": "Accepted. Both parts are as before, the note is on the bought bolt.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "6",
+    "description": "[FB13565 section F] Beside a look-alike the bought bolt is turned into a stock part, loses its place to the other one, is left out, set back to NEW, made cheaper, or loses its status; or the stock bolt is made cheaper. Private test copy only, made-up data.",
+    "success_symptom": "Refused (400) every time, in English and Arabic. Nothing changes.",
+    "points": "1",
+    "record": "status"
+  },
+  {
+    "step_number": "7",
+    "description": "[FB13566 section G] The same two bolts with ids: saved unchanged, then with the bought one left out. Private test copy only, made-up data.",
+    "success_symptom": "The first is accepted and changes nothing, the second is refused (400).",
+    "points": "1",
+    "record": "status"
+  }
+]

@@ -3722,3 +3722,9 @@ A screen for finance and admin with two pies by payment state: customer orders (
 - The list of the order itself is server owned like that of a line: the order save restores it, a new order takes none from the client. Figures, lists and the planning from scratch are as before.
 - Not covered here: the parts a roll back takes off the lines, with what they hold (t256).
 - **Tests:** `test/rolledBackCostSheets.test.js`, sheet FB13590 (`scripts/fb13590/run.sh`).
+
+### Unchanged save of parts without ids that look alike (t251)
+- **Before:** a part without an id was found by its PO number and description only, first come first served. A part taken from stock, without a status, NEW, CANCELLED or used up that stood before a bought part with the same two values was taken for it, and the order save, the line edit and every action that goes through `poPartsDropRefusal` answered 400 although nothing had changed. An older used-up part (source CONSUMED, status RECEIVED) without an id was refused even alone, by `stockPartsStatusRefusal`.
+- **Now:** `shared/loosePairs.js` pairs all stored parts without ids with the sent ones, the most alike first (whole part, then server fields with terms, then server fields; same place, same line, any line). What is left goes to the parts under check, so a real change is still seen and refused. Parts with ids are paired as before.
+- **Used by:** `matchIssuedPoParts` (the PO lock, the terms of an issued PO, `idlessIssuedPoPairs`) and `stockPartsStatusRefusal` in `shared/orderPermissions.js`.
+- **Tests:** `test/loosePairs.test.js`, `test/loosePairsSave.test.js`, sheet FB13560 (`scripts/fb13560/run.sh`).
