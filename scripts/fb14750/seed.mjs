@@ -8,5 +8,10 @@ db.orders.push(
   order('over', { status: 'HUB_RELEASED' }, { m: { manufacturedQty: 10, hubReceivedQty: 10, approvedForDispatchQty: 10 } }), // released for 1,140.00, nothing paid
   order('asked', { einvoiceRequested: true }), order('nowallet', { customerName: 'Customer Not On File' }),
   order('crew', { status: 'WAITING_SUPPLIERS' }, { m: { productionType: 'OUTSOURCING', components: [{ id: 'c_crew', componentNumber: 'N-crew', description: 'made-up crew', quantity: 1, unit: 'pcs', unitCost: 50, taxPercent: 14, source: 'PROCUREMENT', status: 'PENDING_OFFER', contractDuration: '3 months', scopeOfWork: 'made-up crew', receivedQty: 0 }] } }));
+// for the warnings: a customer in debt on a project, a voided payment, a payment to a supplier without a PO, a stock order not ordered yet
+db.customers.push({ id: 'k2', name: 'Customer Owing', logs: [] });
+db.orders.push(order('void', { voidedPayments: [{ amount: 75, date: day(4) + 'T10:00:00.000Z', receiptNumber: 'RCP-75', voidedAt: day(2) + 'T10:00:00.000Z', reason: 'typed twice', user: 'fin2' }] }),
+  order('stk', { customerName: 'Internal Stock', customerReferenceNumber: 'STOCK-2', isStockOrder: true }, { m: { ...made, components: [{ id: 'c_stk', componentNumber: 'N-stk', description: 'bolt', quantity: 10, unit: 'pcs', unitCost: 50, taxPercent: 14, source: 'PROCUREMENT', status: 'NEW', receivedQty: 0 }] } }));
+db.supplierPayments.push({ id: 'sp_free', supplierId: 's30', amount: 40, date: day(3), unallocatedAdvance: 40, allocations: [] });
 db.inventory.push({ id: 'n1', sku: 'SKU-1', description: 'free bolt', category: 'Raw', unit: 'pcs', quantityInStock: 5, quantityReserved: 0, lastCost: 25, location: 'A1', logs: [] });
 fs.writeFileSync(process.argv[2], JSON.stringify(db, null, 1));
