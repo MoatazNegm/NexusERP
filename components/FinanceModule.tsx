@@ -2421,23 +2421,27 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
     setDetailOrderIds(prev => ({ ...prev, [orderId]: false }));
     setExpandedOrderIds(prev => ({ ...prev, [orderId]: false }));
   };
-  // The "⋯" menu of a compact order row (Use Wallet, Gov, Hold, Reject: buttons in the full row). Placed with position: fixed next to
-  // its button so the table's scroll box does not clip it; it closes on a click outside it, on Escape, on scroll and on resize.
+  // The "⋯" menu of a row: the less used actions of an order (Use wallet, Gov, Hold, Reject), a blanket card (Use wallet per order) and a
+  // customer (Move wallet money, Statement). Placed with position: fixed next to
+  // its button so the table's scroll box does not clip it; it closes on a click outside it, on Escape, on scroll, on resize and when the
+  // keyboard leaves it.
   const [actionsMenu, setActionsMenu] = useState<{ id: string; style: React.CSSProperties } | null>(null);
-  const toggleActionsMenu = (orderId: string, button: HTMLElement) => {
-    if (actionsMenu?.id === orderId) { setActionsMenu(null); return; }
+  const toggleActionsMenu = (menuId: string, button: HTMLElement) => {
+    if (actionsMenu?.id === menuId) { setActionsMenu(null); return; }
     const r = button.getBoundingClientRect();
     const width = 224;
     const left = Math.max(8, Math.min(window.innerWidth - width - 8, r.right - width));
     const style: React.CSSProperties = r.bottom + 220 > window.innerHeight
-      ? { position: 'fixed', left, bottom: window.innerHeight - r.top + 4, width }
-      : { position: 'fixed', left, top: r.bottom + 4, width };
-    setActionsMenu({ id: orderId, style });
+      ? { position: 'fixed', left, bottom: window.innerHeight - r.top + 4, width, maxHeight: Math.max(120, r.top - 12), overflowY: 'auto' }
+      : { position: 'fixed', left, top: r.bottom + 4, width, maxHeight: window.innerHeight - r.bottom - 12, overflowY: 'auto' };
+    setActionsMenu({ id: menuId, style });
   };
   useEffect(() => {
     if (!actionsMenu) return;
     const onDown = (e: MouseEvent) => { if (!(e.target as HTMLElement)?.closest?.('[data-actions-menu]')) setActionsMenu(null); };
     const close = () => setActionsMenu(null);
+    const onScroll = (e: Event) => { if (!(e.target as HTMLElement)?.closest?.('[data-actions-menu]')) setActionsMenu(null); };
+    const onFocus = (e: FocusEvent) => { if (!(e.target as HTMLElement)?.closest?.('[data-actions-menu]')) setActionsMenu(null); };
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
       const button = document.activeElement?.closest('[data-actions-menu]')?.querySelector('button');
@@ -2446,15 +2450,42 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
     };
     document.addEventListener('keydown', onKey);
     document.addEventListener('mousedown', onDown, true);
-    window.addEventListener('scroll', close, true);
+    document.addEventListener('focusin', onFocus);
+    window.addEventListener('scroll', onScroll, true);
     window.addEventListener('resize', close);
     return () => {
       document.removeEventListener('keydown', onKey);
+      document.removeEventListener('focusin', onFocus);
       document.removeEventListener('mousedown', onDown, true);
-      window.removeEventListener('scroll', close, true);
+      window.removeEventListener('scroll', onScroll, true);
       window.removeEventListener('resize', close);
     };
   }, [actionsMenu]);
+  const actionsMenuItem = 'w-full flex items-center gap-2.5 px-3 py-2 text-[12px] font-semibold text-start transition-colors';
+  const renderActionsMenu = (menuId: string, testid: string, items: React.ReactNode) => {
+    const isAr = language === 'ar';
+    const isMenuOpen = actionsMenu?.id === menuId;
+    return (
+      <div className="shrink-0" data-actions-menu onClick={e => e.stopPropagation()}>
+        <button
+          type="button"
+          data-testid={testid}
+          onClick={(e) => toggleActionsMenu(menuId, e.currentTarget)}
+          className={`w-8 h-8 rounded-lg border flex items-center justify-center transition-colors ${isMenuOpen ? 'bg-slate-800 text-white border-slate-800' : 'bg-white text-slate-500 border-slate-200 hover:bg-slate-100'}`}
+          title={isAr ? 'إجراءات أخرى' : 'More actions'}
+          aria-label={isAr ? 'إجراءات أخرى' : 'More actions'}
+          aria-expanded={isMenuOpen}
+        >
+          <i className="fa-solid fa-ellipsis text-xs"></i>
+        </button>
+        {isMenuOpen && (
+          <div style={actionsMenu!.style} className="z-[200] bg-white border border-slate-200 rounded-xl shadow-xl py-1 normal-case tracking-normal" dir={isAr ? 'rtl' : 'ltr'} data-testid={testid.replace('more-actions', 'more-actions-menu')}>
+            {items}
+          </div>
+        )}
+      </div>
+    );
+  };
 
   const toggleProjectHistory = (groupId: string, e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
@@ -5723,26 +5754,30 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                                     <span>{language === 'ar' ? `الطلبات (${ca.orderCount})` : `Orders (${ca.orderCount})`}</span>
                                     <i className={`fa-solid fa-chevron-${isExpanded ? 'up' : 'down'} text-[8px]`}></i>
                                   </button>
-                                  {/* R46: move money already in this customer's wallet (general or a project wallet) to one of its POs or projects */}
-                                  <button
-                                    type="button"
-                                    data-testid={`wallet-move-${ca.customer.id}`}
-                                    onClick={() => setMoveModal({ mode: 'wallet', customerId: ca.customer.id })}
-                                    className="px-3 py-1.5 rounded-xl text-[11px] font-bold bg-blue-50 border border-blue-200 text-blue-700 hover:bg-blue-100 transition-all inline-flex items-center gap-1 cursor-pointer"
-                                    title={language === 'ar' ? 'نقل أموال من محفظة العميل إلى أمر شراء أو مشروع' : 'Move money from the customer wallet to a PO or a project'}
-                                  >
-                                    <i className="fa-solid fa-right-left text-[8px]"></i>
-                                    <span>{language === 'ar' ? 'نقل أموال المحفظة' : 'Move wallet money'}</span>
-                                  </button>
-                                  <button
-                                    type="button" data-testid={`cust-statement-${ca.customer.id}`}
-                                    onClick={() => setStmtTarget({ kind: 'customer', id: ca.customer.id, name: ca.customer.name })}
-                                    className="px-3 py-1.5 rounded-xl text-[11px] font-bold bg-indigo-50 border border-indigo-200 text-indigo-700 hover:bg-indigo-100 transition-all inline-flex items-center gap-1 cursor-pointer"
-                                    title={language === 'ar' ? 'كشف حساب العميل بالتاريخ مع الطباعة' : 'Dated customer statement with print'}
-                                  >
-                                    <i className="fa-solid fa-file-lines text-[8px]"></i>
-                                    <span>{language === 'ar' ? 'كشف حساب' : 'Statement'}</span>
-                                  </button>
+                                  {/* Less used: R46 move money already in this customer's wallet (general or a project wallet) to one of its POs or projects; the dated statement */}
+                                  {renderActionsMenu(`cust-${ca.customer.id}`, `cust-more-actions-${ca.customer.id}`, (
+                                    <>
+                                      <button
+                                        type="button"
+                                        data-testid={`wallet-move-${ca.customer.id}`}
+                                        onClick={() => { setActionsMenu(null); setMoveModal({ mode: 'wallet', customerId: ca.customer.id }); }}
+                                        className={`${actionsMenuItem} text-slate-700 hover:bg-blue-50`}
+                                        title={language === 'ar' ? 'نقل أموال من محفظة العميل إلى أمر شراء أو مشروع' : 'Move money from the customer wallet to a PO or a project'}
+                                      >
+                                        <i className="fa-solid fa-right-left w-4 text-blue-600"></i>
+                                        <span>{language === 'ar' ? 'نقل أموال المحفظة' : 'Move wallet money'}</span>
+                                      </button>
+                                      <button
+                                        type="button" data-testid={`cust-statement-${ca.customer.id}`}
+                                        onClick={() => { setActionsMenu(null); setStmtTarget({ kind: 'customer', id: ca.customer.id, name: ca.customer.name }); }}
+                                        className={`${actionsMenuItem} text-slate-700 hover:bg-indigo-50`}
+                                        title={language === 'ar' ? 'كشف حساب العميل بالتاريخ مع الطباعة' : 'Dated customer statement with print'}
+                                      >
+                                        <i className="fa-solid fa-file-lines w-4 text-indigo-600"></i>
+                                        <span>{language === 'ar' ? 'كشف حساب' : 'Statement'}</span>
+                                      </button>
+                                    </>
+                                  ))}
                                 </div>
                               </td>
                             </tr>
@@ -8263,22 +8298,9 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                   // R46: pay this PO with money already in the customer's wallets (general or any of its project wallets)
                   const custR46 = (customers || []).find(c => String(c.name || '').trim().toLowerCase() === String(o.customerName || '').trim().toLowerCase());
                   const isAr = language === 'ar';
-                  const item = 'w-full flex items-center gap-2.5 px-3 py-2 text-[12px] font-semibold text-start transition-colors';
-                  return (
-                    <div className="shrink-0" data-actions-menu>
-                      <button
-                        type="button"
-                        data-testid={`finance-more-actions-${o.id}`}
-                        onClick={(e) => toggleActionsMenu(o.id, e.currentTarget)}
-                        className={`w-8 h-8 rounded-lg border flex items-center justify-center transition-colors ${actionsMenu?.id === o.id ? 'bg-slate-800 text-white border-slate-800' : 'bg-white text-slate-500 border-slate-200 hover:bg-slate-100'}`}
-                        title={isAr ? 'إجراءات أخرى' : 'More actions'}
-                        aria-label={isAr ? 'إجراءات أخرى' : 'More actions'}
-                        aria-expanded={actionsMenu?.id === o.id}
-                      >
-                        <i className="fa-solid fa-ellipsis text-xs"></i>
-                      </button>
-                      {actionsMenu?.id === o.id && (
-                        <div style={actionsMenu.style} className="z-[200] bg-white border border-slate-200 rounded-xl shadow-xl py-1" dir={isAr ? 'rtl' : 'ltr'} data-testid={`finance-more-actions-menu-${o.id}`}>
+                  const item = actionsMenuItem;
+                  return renderActionsMenu(o.id, `finance-more-actions-${o.id}`, (
+                        <>
                           {custR46 && (
                             <button
                               type="button"
@@ -8327,10 +8349,8 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                             <i className="fa-solid fa-ban w-4"></i>
                             {isAr ? 'رفض الطلب' : 'Reject order'}
                           </button>
-                        </div>
-                      )}
-                    </div>
-                  );
+                        </>
+                  ));
                 };
                 const hold = getOrderHoldInfo(o);
                 // Level 1, the compact row: the key facts, in the same columns; a click shows the full row.
@@ -8710,45 +8730,14 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                                 <span className="mt-0.5">{language === 'ar' ? 'استلام' : 'Receive'}</span>
                                 <span>{language === 'ar' ? 'دفعة' : 'Payment'}</span>
                               </button>
-                              {(() => { // R46: pay this PO with money already in the customer's wallets (general or any of its project wallets)
-                                const custR46 = (customers || []).find(c => String(c.name || '').trim().toLowerCase() === String(o.customerName || '').trim().toLowerCase());
-                                if (!custR46) return null;
-                                return (
-                                  <button
-                                    data-testid={`po-wallet-move-${o.id}`}
-                                    onClick={() => setMoveModal({ mode: 'wallet', customerId: custR46.id, orderId: o.id })}
-                                    className="px-2 py-1 min-h-[32px] bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-[11px] font-bold shadow-sm shrink-0 flex flex-col items-center justify-center text-center leading-tight"
-                                    title={language === 'ar' ? 'سداد أمر الشراء من أموال محفظة العميل' : 'Pay this PO from the customer wallet'}
-                                  >
-                                    <i className="fa-solid fa-wallet text-[9px]"></i>
-                                    <span className="mt-0.5">{language === 'ar' ? 'من' : 'Use'}</span>
-                                    <span>{language === 'ar' ? 'المحفظة' : 'Wallet'}</span>
-                                  </button>
-                                );
-                              })()}
+                              {/* Use Wallet, Gov, Hold and Reject are in the "⋯" menu, as in the compact row (t272) */}
                               <div className="flex gap-1 items-center shrink-0">
-                                {!o.einvoiceRequested && (
-                                  <button
-                                    onClick={async () => {
-                                      if (window.confirm(`Request official Gov. E-Invoice for ${o.internalOrderNumber}?`)) {
-                                        await dataService.requestEInvoice(o.id);
-                                        fetchData();
-                                      }
-                                    }}
-                                    className="w-8 h-8 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-[9px] font-bold shadow-sm transition-all shrink-0 flex flex-col items-center justify-center text-center leading-none"
-                                    title="Request Gov. E-Invoice"
-                                  >
-                                    <i className="fa-solid fa-landmark text-[10px] mb-0.5"></i>
-                                    <span>{language === 'ar' ? 'حكومي' : 'Gov'}</span>
-                                  </button>
-                                )}
                                 {o.einvoiceRequested && !o.einvoiceFile && (
                                   <span className="w-8 h-8 bg-amber-50 text-amber-600 border border-amber-200 rounded-lg text-[11px] font-bold flex items-center justify-center shrink-0" title="Gov Invoice Requested">
                                     <i className="fa-solid fa-clock"></i>
                                   </span>
                                 )}
-                                <button onClick={() => setDecisionModal({ type: 'orderHold', entityId: o.id, entityName: o.internalOrderNumber, currentValue: o.status === OrderStatus.IN_HOLD })} className="p-1 text-slate-400 hover:text-amber-600 transition-colors shrink-0" title="Toggle Hold"><i className="fa-solid fa-hand text-xs"></i></button>
-                                <button onClick={() => setDecisionModal({ type: 'orderReject', entityId: o.id, entityName: o.internalOrderNumber })} className="p-1 text-slate-400 hover:text-rose-600 transition-colors shrink-0" title="Reject Order"><i className="fa-solid fa-ban text-xs"></i></button>
+                                {moreActions()}
                               </div>
                             </div>
                           </td>
@@ -9346,18 +9335,21 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                                   </button>
                                 </span>
                                 {/* R46: a blanket contract or call-off card has no Receive Payment button; pay each of its orders from the customer's wallets */}
-                                {groupOrders.map((go: any) => {
-                                  const cR46 = (customers || []).find(c => String(c.name || '').trim().toLowerCase() === String(go.customerName || '').trim().toLowerCase());
-                                  if (!cR46 || go.status === OrderStatus.REJECTED) return null;
-                                  return (
-                                    <button key={`wm-${go.id}`} type="button" data-testid={`po-wallet-move-${go.id}`}
-                                      onClick={(e) => { e.stopPropagation(); setMoveModal({ mode: 'wallet', customerId: cR46.id, orderId: go.id }); }}
-                                      className="px-2 py-0.5 rounded-md bg-blue-600 text-white text-[9px] font-black uppercase inline-flex items-center gap-1"
-                                      title={language === 'ar' ? 'سداد هذا الأمر من أموال محفظة العميل' : 'Pay this order from the customer wallet'}>
-                                      <i className="fa-solid fa-wallet text-[8px]"></i> {language === 'ar' ? `من المحفظة: ${go.internalOrderNumber || go.id}` : `Use wallet: ${go.internalOrderNumber || go.id}`}
-                                    </button>
-                                  );
-                                })}
+                                {(() => {
+                                  const items = groupOrders.map((go: any) => {
+                                    const cR46 = (customers || []).find(c => String(c.name || '').trim().toLowerCase() === String(go.customerName || '').trim().toLowerCase());
+                                    if (!cR46 || go.status === OrderStatus.REJECTED) return null;
+                                    return (
+                                      <button key={`wm-${go.id}`} type="button" data-testid={`po-wallet-move-${go.id}`}
+                                        onClick={() => { setActionsMenu(null); setMoveModal({ mode: 'wallet', customerId: cR46.id, orderId: go.id }); }}
+                                        className={`${actionsMenuItem} text-slate-700 hover:bg-blue-50`}
+                                        title={language === 'ar' ? 'سداد هذا الأمر من أموال محفظة العميل' : 'Pay this order from the customer wallet'}>
+                                        <i className="fa-solid fa-wallet w-4 text-blue-600"></i> {language === 'ar' ? `من المحفظة: ${go.internalOrderNumber || go.id}` : `Use wallet: ${go.internalOrderNumber || go.id}`}
+                                      </button>
+                                    );
+                                  }).filter(Boolean);
+                                  return items.length > 0 && renderActionsMenu(`blanket-${group.groupId}`, `finance-more-actions-${group.groupId}`, items);
+                                })()}
                               </div>
 
                               {/* Quick info of latest order & dropdown link to show project orders history subcard */}
