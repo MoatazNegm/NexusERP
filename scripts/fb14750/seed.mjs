@@ -12,6 +12,9 @@ db.orders.push(
 db.customers.push({ id: 'k2', name: 'Customer Owing', logs: [] });
 db.orders.push(order('void', { voidedPayments: [{ amount: 75, date: day(4) + 'T10:00:00.000Z', receiptNumber: 'RCP-75', voidedAt: day(2) + 'T10:00:00.000Z', reason: 'typed twice', user: 'fin2' }] }),
   order('stk', { customerName: 'Internal Stock', customerReferenceNumber: 'STOCK-2', isStockOrder: true }, { m: { ...made, components: [{ id: 'c_stk', componentNumber: 'N-stk', description: 'bolt', quantity: 10, unit: 'pcs', unitCost: 50, taxPercent: 14, source: 'PROCUREMENT', status: 'NEW', receivedQty: 0 }] } }));
+// a running contract with one invoice 30 days late and one not due yet, 100.00 paid; a running contract counts as invoiced in full: 1,140.00 - 100.00 = 1,040.00 owed (o_done of FB14600: fulfilled, 100.00 owed)
+const two = db.orders.find(o => o.id === 'o_two'), runs = JSON.parse(JSON.stringify(two).replace(/\b(o_|i_|v_|INT-|REF-|INV-)two/g, '$1runs').replace(/pay_f\b/g, 'pay_runs'));
+Object.assign(runs, { status: 'RUNNING_OUTSOURCING_CONTRACT', logs: [{ timestamp: new Date().toISOString(), message: 'step', status: 'RUNNING_OUTSOURCING_CONTRACT', user: 'u' }] }); runs.items[0].productionType = 'OUTSOURCING'; db.orders.push(runs);
 db.supplierPayments.push({ id: 'sp_free', supplierId: 's30', amount: 40, date: day(3), unallocatedAdvance: 40, allocations: [] });
 db.inventory.push({ id: 'n1', sku: 'SKU-1', description: 'free bolt', category: 'Raw', unit: 'pcs', quantityInStock: 5, quantityReserved: 0, lastCost: 25, location: 'A1', logs: [] });
 fs.writeFileSync(process.argv[2], JSON.stringify(db, null, 1));

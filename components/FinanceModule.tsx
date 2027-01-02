@@ -8416,6 +8416,10 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                         <td key={col} className="px-3.5 py-2.5 text-[13px] font-bold text-slate-800 whitespace-nowrap">
                           {pl.grossRevenue.toLocaleString()} {pl.currency === 'L.E.' && language === 'ar' ? 'ج.م' : pl.currency}
                           <div className="text-[11px] font-medium text-emerald-700">{language === 'ar' ? 'المدفوع:' : 'Paid:'} {pl.paid.toLocaleString()}</div>
+                          {/* The unpaid debt on invoices, with the condition and the text of the full row: late or not, it shows at once (t272) */}
+                          {(pl.isInvoiced || pl.partInvoiced) && pl.customerAR > 0 && (
+                            <div data-testid={`finance-compact-ar-${o.id}`} className="text-[11px] font-bold text-rose-600" title="Accounts Receivable (Unpaid debt on invoice)">{language === 'ar' ? 'مستحق:' : 'AR:'} {pl.customerAR.toLocaleString()} {pl.currency === 'L.E.' && language === 'ar' ? 'ج.م' : pl.currency}</div>
+                          )}
                         </td>
                       );
                       if (col === 'markup') return (

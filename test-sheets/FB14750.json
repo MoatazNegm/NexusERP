@@ -92,7 +92,14 @@
  },
  {
   "step_number": "14",
-  "description": "[FB14763 no script error] All screens above. Made-up data on one private server, never the live database. Runner: scripts/fb14750/ui.sh.",
+  "description": "[FB14763 the amount owed on the short row] Finance > Orders as it opens, English and Arabic, 1500 and 360 px: a running contract with one invoice 30 days late (100.00 of 1,140.00 paid; it counts as invoiced in full), an invoiced order with 321.00 of 1,140.00 paid, and under Fulfilled an order with 100.00 still owed. Then open each row. Look also at an order that is not invoiced and one that is paid. Made-up data on one private server, never the live database. Runner: scripts/fb14750/ui.sh.",
+  "success_symptom": "The short row says AR: 1,040 L.E., AR: 819 L.E. and AR: 100 L.E. in red under Paid (in Arabic with the Arabic word), the same text as the full row. The order not invoiced and the paid one have no such line. The page does not scroll sideways.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "15",
+  "description": "[FB14764 no script error] All screens above. Made-up data on one private server, never the live database. Runner: scripts/fb14750/ui.sh.",
   "success_symptom": "No script error on any of them.",
   "points": "1",
   "record": "status"
