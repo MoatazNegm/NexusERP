@@ -19586,10 +19586,10 @@ const RESTORE_ADMIN_ERROR = 'Admin privileges are required to restore a backup.'
 const USERS_GROUPS_ADMIN_ERROR = 'Admin privileges are required to export or restore users and groups.';
 const requireAdminFor = (msg) => (req, res, next) => (isAdminUser(req) ? next() : res.status(403).json({ error: msg }));
 // t266, t267: what a backup does not hold, or not completely, is said with the good answer, for the screen and for scripts.
-const sayMissing = (res, missing) => {
-    if (!missing.length) return;
-    console.warn(`[Backup] Not, or not completely, in the archive: ${missing.slice(0, 20).join(', ')}${missing.length > 20 ? ` and ${missing.length - 20} more` : ''}`);
-    res.set('X-Archive-Missing', toHeader(missing));
+const sayMissing = (res, missing, onlySandbox = false) => {
+    if (!missing.length && !onlySandbox) return;
+    if (missing.length) console.warn(`[Backup] Not, or not completely, in the archive: ${missing.slice(0, 20).join(', ')}${missing.length > 20 ? ` and ${missing.length - 20} more` : ''}`);
+    res.set('X-Archive-Missing', toHeader(missing, onlySandbox));
     res.set('Access-Control-Expose-Headers', 'X-Archive-Missing');
 };
 app.get('/api/v1/backup', (req, res) => {
@@ -19623,6 +19623,18 @@ app.get('/api/v1/backup', (req, res) => {
     }
 });
 
+// t293: the files for a caller without live access: the folder of the own sandbox and nothing else. Such a caller can write the records, so what they name
+// opens nothing outside; a recorded file that is not taken is told by its recorded name, without a look whether it is there.
+const listOwnSandbox = async (owner, used, types) => {
+    const name = `uploads/sandbox/${sanitizeUsername(owner)}`, folder = resolveUploadPath(name.slice('uploads/'.length)); // null: a link out, /uploads opens nothing there
+    const listed = folder && (fs.existsSync(folder) || !fs.existsSync(UPLOADS_BASE)); // the whole uploads folder is away: refused (as with live access), never an archive without the files
+    const { entries, missing } = listed ? await listFolder({ folder, name, used: [], types }) : { entries: [], missing: folder ? [] : [name] };
+    const taken = new Set(entries.map(e => e.name)), told = new Set(missing);
+    for (const one of used) {
+        if (/\.[a-z0-9]{1,8}$/i.test(one) && !taken.has(one) && !taken.has(name + one.slice('uploads'.length))) told.add(one); // the second: /uploads looks in the own sandbox first
+    }
+    return { entries: [{ name: 'uploads/', text: '' }, ...entries], missing: [...told].sort() }; // with the folder itself, as in every archive: the restore asks for it
+};
 app.get('/api/v1/full-backup', async (req, res) => {
     if (!isAdminUser(req)) return res.status(403).json({ error: BACKUP_ADMIN_ERROR });
     try {
@@ -19633,12 +19645,13 @@ app.get('/api/v1/full-backup', async (req, res) => {
 
         const entries = []; // t266: what goes into the archive, see shared/packArchive.js
         const stores = []; // t267: the data whose records say which files behind links are used
+        const limited = uploadsNoLiveAccess(req); // t293: an archive holds, and names, only what its caller may open one by one (see /uploads)
         const unread = []; // t266: data files that cannot be read: said like the files that are missing
         if (isSandbox(req)) {
             const sandboxDb = getDb(req);
             entries.push({ name: "db.json", text: JSON.stringify(stripRelayPasswordsDb(sandboxDb), null, 2) }); // R37
             if (dbReadGuard.failedSince(getDbPath(req))) unread.push('db.json');
-            if (!uploadsNoLiveAccess(req)) stores.push(sandboxDb); // a limited caller can write the store: its values open nothing outside
+            stores.push(sandboxDb);
         } else {
             const liveDb = readDb(DB_PATH);
             entries.push({ name: "db.json", text: JSON.stringify(stripRelayPasswordsDb(liveDb), null, 2) }); // R37
@@ -19664,14 +19677,14 @@ app.get('/api/v1/full-backup', async (req, res) => {
 
         const used = usedNames(stores, ['uploads', '/uploads', './uploads', UPLOADS_BASE, path.relative(__dirname, UPLOADS_BASE)], 'uploads');
         const types = [...UPLOAD_TYPES_DOC_IMAGE, ...UPLOAD_TYPES_RECEIPT, ...UPLOAD_TYPES_COST_SHEET];
-        const { entries: files, missing: away } = await listFolder({ folder: UPLOADS_BASE, name: 'uploads', used, types });
+        const { entries: files, missing: away } = limited ? await listOwnSandbox(req.sandboxOwner, used, types) : await listFolder({ folder: UPLOADS_BASE, name: 'uploads', used, types });
         const missing = [...unread, ...away];
         for (const file of files) entries.push(file); // the folder is made when the server starts: not there = refused, never an archive without the files
         const ready = await readyEntries(entries); // throws, with the name, when a file cannot be taken: nothing has been sent yet
         const date = new Date().toISOString().slice(0, 10);
         res.set('Content-Type', 'application/octet-stream');
         res.set('Content-Disposition', `attachment; filename=nexus-full-archive-${date}.nxarchive`);
-        sayMissing(res, missing);
+        sayMissing(res, missing, limited);
         await sendArchive(res, ready, { password, zip: new archiver.ZipArchive({ zlib: { level: 9 } }), run: req.query.run });
     } catch (err) {
         console.error("Full secure backup failed:", err);

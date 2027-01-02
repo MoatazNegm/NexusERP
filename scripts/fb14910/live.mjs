@@ -63,7 +63,8 @@ try {
     check(`${who}: the answer names what is missing`, told(b), { count: MISSING.length, names: MISSING });
     check(`${who}: no name twice`, b.list.length, new Set(b.list.map(e => e.name)).size);
   }
-  { const b = await backup(KEY); check('a sandbox-only key: nothing from outside by its records, the answer names the links', [b.status, text(b, 'uploads/scan.pdf'), b.list.filter(e => /^(scan|disk|abs)/.test(e.text || '')).length, ['uploads/scan.pdf', 'uploads/disk', 'uploads/abs', 'uploads/keys'].every(x => told(b)?.names.includes(x))], [200, 'link', 0, true]); }
+  // t293: a key without live access gets the files of its own sandbox only; of the rest it is told what its records name, and no other name
+  { const b = await backup(KEY), names = told(b)?.names || []; check('a sandbox-only key: nothing of the live folder, not even the names of its links; the answer names the recorded files', [b.status, b.list.map(e => e.name).filter(x => /^uploads\/(?!$|sandbox\/$|sandbox\/boss\/)/.test(x)), ['uploads/scan.pdf', 'uploads/disk/a.pdf', 'uploads/abs/x.pdf', 'uploads/keys/server.key'].every(x => names.includes(x)), names.filter(x => ['uploads/disk', 'uploads/keys', 'uploads/one.key', 'uploads/system', 'uploads/loose'].includes(x))], [200, [], true, []]); }
   check('a backup changed nothing in the folder', J(fs.readdirSync(UP, { recursive: true }).sort()), before);
 
   // restore over the same links: they stay links, their targets get the files

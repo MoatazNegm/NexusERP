@@ -59,9 +59,10 @@ try {
   const want = {}; (function walk(d, rel) { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const f = path.join(d, e.name), r = `${rel}/${e.name}`, m = fs.lstatSync(f).mode.toString(8); if (e.isDirectory()) { want[r + '/'] = [m, '']; walk(f, r); } else want[r] = [m, md5(e.isSymbolicLink() ? fs.readlinkSync(f) : fs.readFileSync(f))]; } })(UP, 'uploads');
   for (const [who, h] of [['live', LIVE], ['sandbox', BOX], ['sandbox-only key', KEY]]) {
     const b = await backup(h), got = await open(b.body) || {}, db = Object.keys(got).filter(k => !k.startsWith('uploads/')), up = Object.fromEntries(Object.entries(got).filter(([k]) => k.startsWith('uploads/')));
-    const expect = who === 'live' || process.env.NARROW !== '1' ? want : null;
+    // t293: a key without live access gets the files of its own sandbox, and every one of them
+    const expect = who === 'sandbox-only key' ? Object.fromEntries(Object.entries(want).filter(([k]) => /^uploads\/sandbox\/boss\/./.test(k))) : process.env.NARROW !== '1' || who === 'live' ? want : null;
     check(`A ${who}: ends, whole`, [b.end, b.type], ['whole', 'application/octet-stream']);
-    if (expect) check(`A ${who}: every file, folder and link with its rights and content`, Object.keys({ ...up, ...expect }).filter(k => J(up[k]) !== J(expect[k])), []);
+    if (expect) check(`A ${who}: every file, folder and link with its rights and content`, Object.keys({ ...up, ...expect }).filter(k => J(up[k]) !== J(expect[k]) && !(k === 'uploads/' && !expect[k] && who === 'sandbox-only key')), []);
     else check(`A ${who}: its own file`, up['uploads/sandbox/boss/own.pdf']?.[1], want['uploads/sandbox/boss/own.pdf'][1]);
     check(`A ${who}: data files`, db.filter(k => !/^db\.(json|sandbox\.boss(\.login_snapshot|_journal)?\.json|sandbox\..*\.json)$/.test(k)).concat(db.includes('db.json') ? [] : ['db.json missing'], (who === 'live') === db.some(k => /sandbox/.test(k)) ? [] : ['sandbox files']), []);
     if (who === 'live') { // and it can be restored

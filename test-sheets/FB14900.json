@@ -2,7 +2,7 @@
  {
   "step_number": "1",
   "description": "[FB14900 new install and a quiet folder] Full backup, live, in a sandbox and with a sandbox-only key: on a new install without any file, then with 300 files, hidden, empty and Arabic names, links. Made-up data on private servers, no network, small disks in memory, never the live database. Runner: scripts/fb14900/run.sh.",
-  "success_symptom": "The backup ends; every file, link and folder is in it byte for byte with its rights.",
+  "success_symptom": "The backup ends; every file, link and folder is in it byte for byte with its rights; with the sandbox-only key those of its own sandbox and no other (since t293, see FB14960).",
   "points": "1",
   "record": "status"
  },

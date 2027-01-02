@@ -51,7 +51,7 @@
  {
   "step_number": "8",
   "description": "[FB14917 a sandbox-only key] Full backup with an API key without live access whose records name a file behind a link. Made-up data on private servers, no network, small disks in memory, never the live database. Runner: scripts/fb14910/run.sh.",
-  "success_symptom": "Nothing from outside the folder; the links are named.",
+  "success_symptom": "Nothing of the live folder, not even the names of its links; the recorded files that are not in it are named (since t293, see FB14960).",
   "points": "1",
   "record": "status"
  }
