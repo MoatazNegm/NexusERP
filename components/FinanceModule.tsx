@@ -2429,9 +2429,10 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
   };
   // The "⋯" menu of a row: the less used actions of an order (Use wallet, Gov, Hold, Reject), a blanket card (Use wallet per order) and a
   // customer (Move wallet money, Statement). Placed with position: fixed next to
-  // its button so the table's scroll box does not clip it; it closes on a click outside it, on Escape, on scroll, on resize and when the
-  // keyboard leaves it.
-  const [actionsMenu, setActionsMenu] = useState<{ id: string; style: React.CSSProperties } | null>(null);
+  // its button so the table's scroll box does not clip it; it closes on a click outside it, on Escape, when its button is scrolled away from it, on resize and
+  // when the keyboard leaves it.
+  const [actionsMenu, setActionsMenu] = useState<{ id: string; style: React.CSSProperties; button: HTMLElement; at: string } | null>(null);
+  const placeOf = (el: HTMLElement) => { const r = el.getBoundingClientRect(); return `${Math.round(r.left)},${Math.round(r.top)}`; };
   const toggleActionsMenu = (menuId: string, button: HTMLElement) => {
     if (actionsMenu?.id === menuId) { setActionsMenu(null); return; }
     const r = button.getBoundingClientRect();
@@ -2440,13 +2441,13 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
     const style: React.CSSProperties = r.bottom + 220 > window.innerHeight
       ? { position: 'fixed', left, bottom: window.innerHeight - r.top + 4, width, maxHeight: Math.max(120, r.top - 12), overflowY: 'auto' }
       : { position: 'fixed', left, top: r.bottom + 4, width, maxHeight: window.innerHeight - r.bottom - 12, overflowY: 'auto' };
-    setActionsMenu({ id: menuId, style });
+    setActionsMenu({ id: menuId, style, button, at: placeOf(button) });
   };
   useEffect(() => {
     if (!actionsMenu) return;
     const onDown = (e: MouseEvent) => { if (!(e.target as HTMLElement)?.closest?.('[data-actions-menu]')) setActionsMenu(null); };
     const close = () => setActionsMenu(null);
-    const onScroll = (e: Event) => { if (!(e.target as HTMLElement)?.closest?.('[data-actions-menu]')) setActionsMenu(null); };
+    const onScroll = () => { if (placeOf(actionsMenu.button) !== actionsMenu.at) setActionsMenu(null); };
     const onFocus = (e: FocusEvent) => { if (!(e.target as HTMLElement)?.closest?.('[data-actions-menu]')) setActionsMenu(null); };
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
@@ -8394,7 +8395,7 @@ const FinanceModuleInner: React.FC<FinanceModuleProps> = ({ config, refreshKey, 
                         </td>
                       );
                       if (col === 'markup') return (
-                        <td key={col} className={`px-3 py-2.5 text-[13px] font-bold ${isBreach ? 'text-rose-600' : 'text-emerald-600'}`}>
+                        <td key={col} data-testid={`finance-compact-markup-${o.id}`} data-breach={isBreach ? 'yes' : 'no'} className={`px-3 py-2.5 text-[13px] font-bold ${isBreach ? 'text-rose-600' : 'text-emerald-600'}`}>
                           {pl.markupPct.toFixed(1)}%
                         </td>
                       );
