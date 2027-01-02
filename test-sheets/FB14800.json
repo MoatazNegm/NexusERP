@@ -1,0 +1,191 @@
+[
+ {
+  "step_number": "1",
+  "description": "[FB14800 opening balances, sign by sign] Made-up opening balances (Finance > Initial Balances): customer A 1,000 and later -400, customer B 250.50, customer C -75 (we owe them), customer D 500 and later -500; supplier s60 700, supplier s90 -30 (they owe us); also 5,000 on a customer wallet, 4,000 on a supplier wallet and 90,000 in the bank. Orders of 1,140.00: one new, one with 140.00 paid, one paid whose two bought parts stand on two supplier POs of 570.00. Open the dashboard as finance. Made-up data on one private server, never the live database. Runner: scripts/fb14800/run.sh.",
+  "success_symptom": "Customers: fully paid 1 order, 1,140.00; partially paid 1, 1,000.00; not due 1 order and 2 opening balances, 1,990.50 (1,140 + 600 + 250.50); in favour of customers 1, -75.00. Suppliers: not due 2 POs and 1 opening balance, 1,840.00; in our favour 1, -30.00. The wallets and the bank are not counted. The open slices and the line below zero add up to Accounts receivable and Accounts payable. Nothing stored changes.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "2",
+  "description": "[FB14801 entered, lowered, turned round] Enter 300 for customer A and 80 for supplier s30 in Initial Balances, then -100 for the customer, then -200 for the customer and -100 for the supplier. Made-up data on one private server, never the live database. Runner: scripts/fb14800/run.sh.",
+  "success_symptom": "Not due 300.00 and 80.00; then 200.00 and 80.00; then no customer entry at all and -20.00 in our favour for the supplier. All five entries are still stored.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "3",
+  "description": "[FB14802 money that comes in, counted once] On the data of the first step a receipt of 1,140.00 on the new order and a payment of 570.00 on one supplier PO. Made-up data on one private server, never the live database. Runner: scripts/fb14800/run.sh.",
+  "success_symptom": "The order and the PO are paid; the opening balances stay as they were: customers not due 850.50 with 2 opening balances, suppliers not due 1,270.00 (570 + 700). The sums still equal the accounts.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "4",
+  "description": "[FB14803 a supplier PO without a recorded invoice] Two supplier POs of 570.00 from 2020, one received, one with 100.00 paid, none with an invoice. Then record an invoice issued 40 days ago (30 days) for the second. Made-up data on one private server, never the live database. Runner: scripts/fb14800/run.sh.",
+  "success_symptom": "First both are not due, 1,040.00, nothing late. Then the second is overdue with 470.00, the first stays not due.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "5",
+  "description": "[FB14804 all units returned] Two delivered, unpaid orders of 10 units at 100 with a bought part: of one all units came back (0 left), of the other 1 unit is left. Made-up data on one private server, never the live database. Runner: scripts/fb14800/run.sh.",
+  "success_symptom": "Overdue: 1 order, 114.00. The order with no unit left owes nothing and is in no slice. The supplier POs are still owed, 1,140.00.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "6",
+  "description": "[FB14805 half a cent] Orders of 4.30 with 5% tax (4.515): one new, one paid with 4.52, one paid with 4.51; the same in USD at 47.30, one new and one paid with 4.52. Made-up data on one private server, never the live database. Runner: scripts/fb14800/run.sh.",
+  "success_symptom": "The value is 4.52, in USD 213.80 L.E. Fully paid: 3 orders, 222.83 (4.52 + 4.51 + 213.80); not due: 2, 218.32. No paid order is left with a rest.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "7",
+  "description": "[FB14806 calculated by hand, 1,200 accounts and orders] Two made-up data sets of 800 orders (L.E. and USD at three rates, 14, 5 and 0% tax, 1% withholding, returned units, one or two part payments), 800 supplier POs with payments and invoices, 260 customers and 140 suppliers with up to three opening entries each, plus and minus. The expected figures come from a separate calculation in whole cents. Made-up data on one private server, never the live database. Runner: scripts/fb14800/run.sh.",
+  "success_symptom": "Every slice, the balance of every customer and supplier, and the closing balance of the account statements are equal to the calculation to the cent.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "8",
+  "description": "[FB14807 who may see it] Ask the server as each of the 16 roles. Made-up data on one private server, never the live database. Runner: scripts/fb14800/run.sh.",
+  "success_symptom": "Only finance and admin get figures; management and all others are refused and get no figure.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "9",
+  "description": "[FB14808 odd entries of older versions] Opening entries of a deleted customer and a deleted supplier, one with its amount as text, one without an account, empty entries in the lists, no list of suppliers. Made-up data on one private server, never the live database. Runner: scripts/fb14800/run.sh.",
+  "success_symptom": "No error; the sums equal the accounts; nothing stored changes.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "10",
+  "description": "[FB14809 speed] 5,000 orders, 5,000 supplier POs, 4,000 opening balances. Made-up data on one private server, never the live database. Runner: scripts/fb14800/run.sh.",
+  "success_symptom": "Answered within 3 seconds; 3,250 entries not due for the customers, 1,445,000.00, and 1,340,000.00 for the suppliers.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "11",
+  "description": "[FB14810 where each role starts] Sign in as two finance users, as a user who has the finance role only through a group, and as ten other roles, admin and management included. Made-up data on one private server, never the live database. Runner: scripts/fb14800/ui.sh.",
+  "success_symptom": "The finance users start on the Finance Dashboard; the user of the group where they did before (CRM Contacts), because the server gives such a user no figures; admin and management on the Dashboard, all others on the first entry of their menu, as before (shipment on the Help Center, its own entry is switched on a moment later).",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "12",
+  "description": "[FB14811 the next sign-in] A finance user opens the Ledger and waits for the refresh; signs out and in again; reloads the page. Made-up data on one private server, never the live database. Runner: scripts/fb14800/ui.sh.",
+  "success_symptom": "Nobody is moved while working; the next sign-in starts on the Finance Dashboard again.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "13",
+  "description": "[FB14812 management] Sign in as management. Made-up data on one private server, never the live database. Runner: scripts/fb14800/ui.sh.",
+  "success_symptom": "No menu entry, no screen, and the server refuses (403).",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "14",
+  "description": "[FB14813 a user without any menu entry after a finance user] A finance user signs out on the Finance Dashboard, then on Finance Operations; a sales user, then a user without a role signs in on the same page. Made-up data on one private server, never the live database. Runner: scripts/fb14800/ui.sh.",
+  "success_symptom": "Nothing of Finance is on the screen, no refusal either.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "15",
+  "description": "[FB14814 the role is taken away] The group of a user loses the finance role while the user looks at the dashboard, and at Finance Operations; then the group gets it back. Made-up data on one private server, never the live database. Runner: scripts/fb14800/ui.sh.",
+  "success_symptom": "The screen closes within the next refresh and the user is on the first entry of the own menu; when the role is back, the user is not moved.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "16",
+  "description": "[FB14815 opening balances on the dashboard, English, 1500 px] The data of the first step, English, 1500 px wide. Made-up data on one private server, never the live database. Runner: scripts/fb14800/ui.sh.",
+  "success_symptom": "The figures of the first step; each line names its orders or POs and its opening balances; the line below zero has no percentage and no part of the pie. Nothing sticks out of the screen.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "17",
+  "description": "[FB14816 opening balances on the dashboard, Arabic, 1500 px] The data of the first step, Arabic, 1500 px wide. Made-up data on one private server, never the live database. Runner: scripts/fb14800/ui.sh.",
+  "success_symptom": "The figures of the first step; each line names its orders or POs and its opening balances; the line below zero has no percentage and no part of the pie. Nothing sticks out of the screen, no English text.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "18",
+  "description": "[FB14817 opening balances on the dashboard, English, 360 px] The data of the first step, English, 360 px wide. Made-up data on one private server, never the live database. Runner: scripts/fb14800/ui.sh.",
+  "success_symptom": "The figures of the first step; each line names its orders or POs and its opening balances; the line below zero has no percentage and no part of the pie. Nothing sticks out of the screen.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "19",
+  "description": "[FB14818 opening balances on the dashboard, Arabic, 360 px] The data of the first step, Arabic, 360 px wide. Made-up data on one private server, never the live database. Runner: scripts/fb14800/ui.sh.",
+  "success_symptom": "The figures of the first step; each line names its orders or POs and its opening balances; the line below zero has no percentage and no part of the pie. Nothing sticks out of the screen, no English text.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "20",
+  "description": "[FB14819 a click lists them, English, 1500 px] Click not due, the line in favour of customers, partially paid, and the same two for the suppliers, English, 1500 px wide; then clear the filter. Made-up data on one private server, never the live database. Runner: scripts/fb14800/ui.sh.",
+  "success_symptom": "Finance Operations lists the orders or POs of the slice and above them each opening balance with name and amount (A 600.00 and B 250.50; C -75.00; none; s60 700.00; s90 -30.00). Clearing the filter takes the list away.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "21",
+  "description": "[FB14820 a click lists them, Arabic, 1500 px] Click not due, the line in favour of customers, partially paid, and the same two for the suppliers, Arabic, 1500 px wide; then clear the filter. Made-up data on one private server, never the live database. Runner: scripts/fb14800/ui.sh.",
+  "success_symptom": "Finance Operations lists the orders or POs of the slice and above them each opening balance with name and amount (A 600.00 and B 250.50; C -75.00; none; s60 700.00; s90 -30.00). Clearing the filter takes the list away.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "22",
+  "description": "[FB14821 a click lists them, English, 360 px] Click not due, the line in favour of customers, partially paid, and the same two for the suppliers, English, 360 px wide; then clear the filter. Made-up data on one private server, never the live database. Runner: scripts/fb14800/ui.sh.",
+  "success_symptom": "Finance Operations lists the orders or POs of the slice and above them each opening balance with name and amount (A 600.00 and B 250.50; C -75.00; none; s60 700.00; s90 -30.00). Clearing the filter takes the list away.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "23",
+  "description": "[FB14822 a click lists them, Arabic, 360 px] Click not due, the line in favour of customers, partially paid, and the same two for the suppliers, Arabic, 360 px wide; then clear the filter. Made-up data on one private server, never the live database. Runner: scripts/fb14800/ui.sh.",
+  "success_symptom": "Finance Operations lists the orders or POs of the slice and above them each opening balance with name and amount (A 600.00 and B 250.50; C -75.00; none; s60 700.00; s90 -30.00). Clearing the filter takes the list away.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "24",
+  "description": "[FB14823 a PO numbered N/A] Click not due of the suppliers; one of its POs has the number \"N/A\". Made-up data on one private server, never the live database. Runner: scripts/fb14800/ui.sh.",
+  "success_symptom": "Both POs are listed.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "25",
+  "description": "[FB14824 Finance again] Click a slice of the suppliers, open the Help Center, then Finance Operations; the same with a slice of the customers; then clear the filter and do it once more. Made-up data on one private server, never the live database. Runner: scripts/fb14800/ui.sh.",
+  "success_symptom": "Finance opens on Supplier POs, then on Orders, with the slice still applied; after clearing it opens on Orders without a filter.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "26",
+  "description": "[FB14825 an answer without figures] The server answers without figures ({}, null, half of them), English and Arabic; then it answers as usual. Made-up data on one private server, never the live database. Runner: scripts/fb14800/ui.sh.",
+  "success_symptom": "A message in the language of the screen instead of a blank page; the figures come back by themselves.",
+  "points": "1",
+  "record": "status"
+ },
+ {
+  "step_number": "27",
+  "description": "[FB14826 script errors] All the screens above. Made-up data on one private server, never the live database. Runner: scripts/fb14800/ui.sh.",
+  "success_symptom": "No script error.",
+  "points": "1",
+  "record": "status"
+ }
+]

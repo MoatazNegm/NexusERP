@@ -9,7 +9,7 @@
  {
   "step_number": "2",
   "description": "[FB14701 the next user in the same window] An admin opens Suppliers > Deleted Parts and signs out, a purchaser signs in and opens Suppliers. An admin opens Stock Orders and signs out, an order user signs in. A finance user opens the Ledger and signs out, another finance user signs in. Made-up data on one private server, never the live database. Runner: scripts/fb14700/ui.sh.",
-  "success_symptom": "Purchaser: the supplier list with New Supplier, no deleted part. Order user: New Orders, nothing filled in. Finance user: Finance Operations on Orders.",
+  "success_symptom": "Purchaser: the supplier list with New Supplier, no deleted part. Order user: New Orders, nothing filled in. Finance user: the Finance Dashboard (since t271), then Finance Operations on Orders.",
   "points": "1",
   "record": "status"
  },

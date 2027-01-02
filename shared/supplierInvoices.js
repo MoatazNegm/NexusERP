@@ -52,7 +52,7 @@ const itemOf = (line) => {
         quantity: qty, alteredQty: qty, pricePerUnit: line.price, taxPercent: missing ? lineTax(undefined).taxPercent : line.taxPercent,
     };
 };
-const orderOf = (purchase) => ({ currency: CURRENCY, items: list(purchase?.lines).map(itemOf) });
+const orderOf = (purchase) => ({ currency: CURRENCY, supplierPo: true, items: list(purchase?.lines).map(itemOf) });
 
 // the lines under the ids they have today
 const linesOf = (purchase) => lineState(orderOf(purchase), []).map((l) => {
@@ -87,7 +87,7 @@ const recordsOf = (purchase, records) => {
 
 // ---------- state ----------
 export const purchaseState = (purchase, records) => {
-    let order = { currency: CURRENCY, items: [] };
+    let order = { currency: CURRENCY, supplierPo: true, items: [] };
     let invoices = [];
     try {
         order = orderOf(purchase);
@@ -98,7 +98,7 @@ export const purchaseState = (purchase, records) => {
         currency: CURRENCY, value: state.value.gross, net: state.value.net, vat: state.value.vat,
         invoiced: state.invoiced, open: state.open, full: state.full, seen: state.seen, lines: state.lines,
         invoices,
-        basis: { currency: CURRENCY, items: order.items },
+        basis: { currency: CURRENCY, supplierPo: true, items: order.items },
     };
 };
 

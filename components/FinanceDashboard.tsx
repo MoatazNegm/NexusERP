@@ -1,24 +1,27 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { dataService, FinanceDashboardSlice } from '../services/dataService';
+import { dataService, FinanceDashboardSlice, FinanceOpening } from '../services/dataService';
 import { useLanguage, LanguageProvider } from '../contexts/LanguageContext';
 import { LanguageToggle } from './LanguageToggle';
 
 // Finance Dashboard: two pies by payment state, customer orders and supplier POs. The server sorts them and adds them up
 // (shared/financeDashboard.js); a click on a slice opens Finance Operations with only the orders or POs in it.
-export type FinanceSliceKey = 'fully_paid' | 'overdue' | 'partially_paid' | 'not_due';
-export type SupplierSliceKey = 'paid' | 'overdue' | 'not_due';
-export interface FinanceDashboardFilter { slice: string; orderIds: string[]; poKeys?: string[] }
+// `credit` (t271) holds the opening balances with the opposite sign; it is below zero, so it stands in the list and not in the pie, and only when there is one.
+export type FinanceSliceKey = 'fully_paid' | 'overdue' | 'partially_paid' | 'not_due' | 'credit';
+export type SupplierSliceKey = 'paid' | 'overdue' | 'not_due' | 'credit';
+export interface FinanceDashboardFilter { slice: string; orderIds: string[]; poKeys?: string[]; openings?: FinanceOpening[] }
 
-const SLICES: { key: FinanceSliceKey; color: string; hint: 'hintValue' | 'hintOwed' }[] = [
+const SLICES: { key: FinanceSliceKey; color: string; hint: 'hintValue' | 'hintOwed' | 'hintCredit' }[] = [
   { key: 'fully_paid', color: '#16a34a', hint: 'hintValue' },
   { key: 'overdue', color: '#dc2626', hint: 'hintOwed' },
   { key: 'partially_paid', color: '#d97706', hint: 'hintOwed' },
   { key: 'not_due', color: '#2563eb', hint: 'hintOwed' },
+  { key: 'credit', color: '#7c3aed', hint: 'hintCredit' },
 ];
-const SUPPLIER_SLICES: { key: SupplierSliceKey; color: string; hint: 'hintPoValue' | 'hintOwed' }[] = [
+const SUPPLIER_SLICES: { key: SupplierSliceKey; color: string; hint: 'hintPoValue' | 'hintOwed' | 'hintSupplierCredit' }[] = [
   { key: 'paid', color: '#16a34a', hint: 'hintPoValue' },
   { key: 'overdue', color: '#dc2626', hint: 'hintOwed' },
   { key: 'not_due', color: '#2563eb', hint: 'hintOwed' },
+  { key: 'credit', color: '#7c3aed', hint: 'hintSupplierCredit' },
 ];
 
 const arcPath = (cx: number, cy: number, r: number, start: number, end: number) => {
@@ -27,10 +30,10 @@ const arcPath = (cx: number, cy: number, r: number, start: number, end: number) 
   return `M ${cx} ${cy} L ${x1} ${y1} A ${r} ${r} 0 ${end - start > Math.PI ? 1 : 0} 1 ${x2} ${y2} Z`;
 };
 
-interface PieSlice { key: string; color: string; label: string; hint: string; count: number; amount: number }
+interface PieSlice { key: string; color: string; label: string; hint: string; count: number; openings: number; amount: number }
 interface PieCardProps {
   slices: PieSlice[]; chartLabel: string; currency: string; isAr: boolean;
-  countText: (n: number) => string; onOpen: (key: string) => void;
+  countText: (n: number, openings: number) => string; onOpen: (key: string) => void;
   sliceTestId: (k: string) => string; legendTestId: (k: string) => string;
 }
 
@@ -38,7 +41,7 @@ const PieCard: React.FC<PieCardProps> = ({ slices, chartLabel, currency, isAr, c
   const [hover, setHover] = useState<string | null>(null);
   const fmt = (n: number) => n.toLocaleString(isAr ? 'ar-EG' : undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const pct = (n: number) => n.toLocaleString(isAr ? 'ar-EG' : undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + '%';
-  const total = slices.reduce((s, x) => s + x.amount, 0);
+  const total = slices.reduce((s, x) => s + Math.max(0, x.amount), 0);
   let angle = 0;
   const arcs = slices.filter(x => x.amount > 0).map(x => {
     const share = x.amount / total;
@@ -59,7 +62,7 @@ const PieCard: React.FC<PieCardProps> = ({ slices, chartLabel, currency, isAr, c
         ))}
       </svg>
       <div className="flex-1 w-full space-y-2">
-        {slices.map(x => (
+        {slices.filter(x => x.key !== 'credit' || x.count > 0).map(x => (
           <button key={x.key} type="button" onClick={() => onOpen(x.key)} disabled={x.count === 0}
             onMouseEnter={() => setHover(x.key)} onMouseLeave={() => setHover(null)}
             className={`w-full flex flex-wrap items-center gap-3 p-3 rounded-xl border text-start transition-colors ${hover === x.key ? 'border-slate-400 bg-slate-50' : 'border-slate-100'} disabled:opacity-50 disabled:cursor-default`}
@@ -67,11 +70,11 @@ const PieCard: React.FC<PieCardProps> = ({ slices, chartLabel, currency, isAr, c
             <span className="w-4 h-4 rounded shrink-0" style={{ background: x.color }} />
             <span className="flex-1 min-w-[5rem]">
               <span className="block text-sm font-black text-slate-800">{x.label}</span>
-              <span className="block text-[11px] text-slate-500">{countText(x.count)} · {x.hint}</span>
+              <span className="block text-[11px] text-slate-500">{countText(x.count - x.openings, x.openings)} · {x.hint}</span>
             </span>
             <span className="text-end ms-auto whitespace-nowrap">
               <span className="block text-sm font-black text-slate-800" dir="ltr">{fmt(x.amount)} {currency}</span>
-              <span className="block text-[11px] text-slate-500">{pct(total > 0 ? (x.amount / total) * 100 : 0)}</span>
+              {x.key !== 'credit' && <span className="block text-[11px] text-slate-500">{pct(total > 0 ? (x.amount / total) * 100 : 0)}</span>}
             </span>
           </button>
         ))}
@@ -79,6 +82,10 @@ const PieCard: React.FC<PieCardProps> = ({ slices, chartLabel, currency, isAr, c
     </div>
   );
 };
+
+// an answer without the figures is an error to show, not a page to draw (t271)
+const NO_FIGURES = { message: 'The answer holds no figures. They are asked for again with the next refresh.', errorAr: 'الرد لا يحتوي على الأرقام. سيُعاد طلبها مع التحديث التالي.' };
+const hasFigures = (d: any) => [[d?.slices, SLICES], [d?.supplierSlices, SUPPLIER_SLICES]].every(([s, keys]) => keys.every(({ key }: { key: string }) => key === 'credit' || Number.isFinite(s?.[key]?.amount)));
 
 interface Props { refreshKey?: number; onSliceClick: (f: FinanceDashboardFilter) => void }
 
@@ -93,7 +100,7 @@ const FinanceDashboardInner: React.FC<Props> = ({ refreshKey, onSliceClick }) =>
   useEffect(() => {
     if (asking.current) return;
     asking.current = true;
-    dataService.getFinanceDashboard().then(d => { setData(d); setError(null); }).catch((e: any) => setError({ en: e.message || String(e), ar: e.errorAr })).finally(() => { asking.current = false; });
+    dataService.getFinanceDashboard().then(d => { if (!hasFigures(d)) throw NO_FIGURES; setData(d); setError(null); }).catch((e: any) => setError({ en: e.message || String(e), ar: e.errorAr })).finally(() => { asking.current = false; });
   }, [refreshKey]);
 
   const label = (k: FinanceSliceKey) => t(`financeDashboard.slices.${k}`);
@@ -109,6 +116,8 @@ const FinanceDashboardInner: React.FC<Props> = ({ refreshKey, onSliceClick }) =>
   );
   // an order or PO with several invoices may owe more than what is past due: say how much of the slice is
   const owedHint = (x: FinanceDashboardSlice) => t('financeDashboard.hintOwed') + (x.late > 0 && x.late < x.amount ? `${isAr ? '،' : ','} ${t('financeDashboard.hintLate', { amount: x.late.toLocaleString(isAr ? 'ar-EG' : undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) })}` : '');
+  const countOf = (one: string, many: string) => (n: number, openings: number) => [n > 0 || !openings ? t(`financeDashboard.${n === 1 ? one : many}`, { count: num(n) }) : '', openings ? t(openings === 1 ? 'financeDashboard.openingOne' : 'financeDashboard.openingMany', { count: num(openings) }) : ''].filter(Boolean).join(isAr ? '، ' : ', ');
+  const pieSlice = (x: { key: string; color: string; hint: string }, s: FinanceDashboardSlice | undefined, name: string): PieSlice => ({ key: x.key, color: x.color, label: name, hint: x.hint === 'hintOwed' && s ? owedHint(s) : t(`financeDashboard.${x.hint}`), count: s?.count || 0, openings: s?.openings?.length || 0, amount: s?.amount || 0 });
   const sectionTitle = (text: string) => <h2 className="text-sm font-black text-slate-700 uppercase tracking-wide mt-8 mb-1">{text}</h2>;
 
   let ordersSection: React.ReactNode;
@@ -118,10 +127,10 @@ const FinanceDashboardInner: React.FC<Props> = ({ refreshKey, onSliceClick }) =>
     <>
       <p className="text-xs text-slate-500 mb-6">{t('financeDashboard.intro', { currency })}</p>
       <PieCard
-        slices={SLICES.map(x => ({ key: x.key, color: x.color, label: label(x.key), hint: x.hint === 'hintOwed' ? owedHint(data.slices[x.key]) : t(`financeDashboard.${x.hint}`), count: data.slices[x.key].count, amount: data.slices[x.key].amount }))}
+        slices={SLICES.map(x => pieSlice(x, data.slices[x.key], label(x.key)))}
         chartLabel={t('financeDashboard.chartLabel')} currency={currency} isAr={isAr}
-        countText={n => t(n === 1 ? 'financeDashboard.orderOne' : 'financeDashboard.orderMany', { count: num(n) })}
-        onOpen={k => onSliceClick({ slice: k, orderIds: data.slices[k as FinanceSliceKey].orderIds || [] })}
+        countText={countOf('orderOne', 'orderMany')}
+        onOpen={k => onSliceClick({ slice: k, orderIds: data.slices[k as FinanceSliceKey].orderIds || [], openings: data.slices[k as FinanceSliceKey].openings })}
         sliceTestId={k => `finance-slice-${k}`} legendTestId={k => `finance-legend-${k}`} />
     </>
   );
@@ -130,10 +139,10 @@ const FinanceDashboardInner: React.FC<Props> = ({ refreshKey, onSliceClick }) =>
     <>
       <p className="text-xs text-slate-500 mb-6">{t('financeDashboard.supplierIntro')}</p>
       <PieCard
-        slices={SUPPLIER_SLICES.map(x => ({ key: x.key, color: x.color, label: supplierLabel(x.key), hint: x.hint === 'hintOwed' ? owedHint(data.supplierSlices[x.key]) : t(`financeDashboard.${x.hint}`), count: data.supplierSlices[x.key].count, amount: data.supplierSlices[x.key].amount }))}
+        slices={SUPPLIER_SLICES.map(x => pieSlice(x, data.supplierSlices[x.key], supplierLabel(x.key)))}
         chartLabel={t('financeDashboard.supplierChartLabel')} currency={currency} isAr={isAr}
-        countText={n => t(n === 1 ? 'financeDashboard.poOne' : 'financeDashboard.poMany', { count: num(n) })}
-        onOpen={k => onSliceClick({ slice: k, orderIds: [], poKeys: data.supplierSlices[k as SupplierSliceKey].poKeys || [] })}
+        countText={countOf('poOne', 'poMany')}
+        onOpen={k => onSliceClick({ slice: k, orderIds: [], poKeys: data.supplierSlices[k as SupplierSliceKey].poKeys || [], openings: data.supplierSlices[k as SupplierSliceKey].openings })}
         sliceTestId={k => `finance-supplier-slice-${k}`} legendTestId={k => `finance-supplier-legend-${k}`} />
     </>
   );

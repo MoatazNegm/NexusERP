@@ -128,7 +128,7 @@ import { contractClaim } from './shared/invoiceMoney.js'; // t224
 import { invoiceState, invoicesOf, isServiceOnly, issueInvoice, voidInvoice, correctInvoice, valueRefusal, keepOldInvoice, dueOf } from './shared/orderInvoices.js'; // t224: several invoices per PO
 import { oldLineId, giveOldLineIds, withOldLineIds } from './shared/oldLineIds.js'; // t224: older lines stored without an id
 import { orderSchedule, customerSchedule } from './shared/paymentSchedule.js'; // t224: what is due when
-import { ordersByPaymentState, purchasesByPaymentState } from './shared/financeDashboard.js';
+import { ordersByPaymentState, purchasesByPaymentState, openingsOf, withOpenings } from './shared/financeDashboard.js';
 import { registerSupplierInvoiceRoutes } from './shared/supplierInvoiceRoutes.js'; // t260: supplier invoices per supplier PO
 import { namesNoPo, allPurchasesWithMoney } from './shared/supplierPos.js'; // t260: a payment on invoices of several POs names those POs
 import { inputVatOf } from './shared/inputVat.js'; // t260: the one place that books input VAT
@@ -177,7 +177,7 @@ import { settingsSecretsWrapJson, prepareSettingsSave } from './shared/settingsS
 import { UNASSIGNED_MONEY_ACCOUNT, UNASSIGNED_LABEL, moneyAccountsOf, findMoneyAccount, isMoneyAccountLabel, moneyAccountMovements, computeTreasuryReport, lowestBalanceFrom } from './shared/moneyAccounts.js'; // R36 B3
 import { countsAsReportCost, isUnboughtComponent } from './shared/reportCost.js';
 import { orderCustomerKey, orderRefKey, duplicateOrderOf, whitespaceDuplicateOrderOf, duplicateOrderRefusal, CUSTOMER_REQUIRED, CUSTOMER_REQUIRED_AR, orderCustomerMissing } from './shared/orderInput.js'; // R38 B9
-import { computeReceivables, computePayables, orderPaidInLE, orderReceivableLE, orderCommittedLE, closedContractCoverage, orderCommitmentGrossAP, orderWhtAmountAP, orderFxAP, figAP, compTaxPctAP, taxPctOrDefault, isSupplierPoPartAP, isOwnSupplierPoRowAP, apPoQtyAP, apOwnRowIndexAP, supplierAllocViewAP, viewAllocationsOfAP, supplierPoRowsAP } from './shared/arap.js'; // v1.0001341: own PO rows + PO quantity once
+import { computeReceivables, computePayables, orderPaidInLE, receivedRowsLE, orderReceivableLE, orderCommittedLE, closedContractCoverage, orderCommitmentGrossAP, orderWhtAmountAP, orderFxAP, figAP, compTaxPctAP, taxPctOrDefault, isSupplierPoPartAP, isOwnSupplierPoRowAP, apPoQtyAP, apOwnRowIndexAP, supplierAllocViewAP, viewAllocationsOfAP, supplierPoRowsAP } from './shared/arap.js'; // v1.0001341: own PO rows + PO quantity once
 import { releaseShares } from './shared/releaseShares.js'; // t181: parts that share an id
 import { noNumberAmendRefusal } from './shared/noNumberAmendKeep.js';
 import { amendFacts } from './shared/noNumberAmendBase.js';
@@ -1259,11 +1259,7 @@ const mhKeepOldStatus = (db, order, notOwingBefore) => {
     });
 };
 
-const orderWhtAmount = (order) => {
-    let net = 0;
-    (order.items || []).forEach(it => { net += Math.round(((getItemEffectiveQty(it) || 0) * (it.pricePerUnit || 0) + Number.EPSILON) * 100) / 100; });
-    return Math.round(net) / 100;
-};
+const orderWhtAmount = (order) => orderWhtAmountAP(order); // t271: one calculation, shared/arap.js
 
 const isOrderFullyPaid = (order) => {
     if (!order.payments) return false;
@@ -8012,16 +8008,8 @@ const orderPaidOut = (order, supplierPayments = []) => {
     });
     return r2w(y);
 };
-const orderCommitmentGross = (order) => {
-    if (order.blanketOrder && order.contractClosed && order.closedDeliveredGross !== undefined) return r2w(order.closedDeliveredGross);
-    let gross = 0, cost = 0;
-    (order.items || []).forEach(it => {
-        gross += (getItemEffectiveQty(it) || 0) * (it.pricePerUnit || 0) * (1 + ((it.taxPercent || 0) / 100));
-        (it.components || []).forEach(c => { if (!c) return; cost += (c.quantity || 0) * (c.unitCost || 0); }); // ERP-NULL-PART (O1-money): a null part counts 0
-    });
-    // User ruling 2026-10-21 (22:08): the 1% withholding is not part of revenue, AR or AP; it is a separate Tax-tab line (base = NET).
-    return r2w(gross > 0 ? gross : cost);
-};
+// One calculation for the server and the screens, shared/arap.js (t271). User ruling 2026-10-21 (22:08): the 1% withholding is not part of revenue, AR or AP; it is a separate Tax-tab line (base = NET).
+const orderCommitmentGross = (order) => orderCommitmentGrossAP(order);
 // R36 batch B2 (ERP-R36-WHTSURPLUS, decision 3.5 of QUEUE-PLAN-R38, accepted 2026-11-29; R30: withholding lowers the amount owed
 // at once): the money a PO keeps is the amount DUE = commitment gross minus the 1% withholding the customer keeps (the same
 // commitment AR uses). A payment above that amount due moves to the customer general wallet (1,000 net + 14% VAT, 1% withholding:
@@ -13190,9 +13178,10 @@ app.get('/api/v1/finance/dashboard', (req, res) => {
     if (!finRolesOf(req).some(r => ['finance', 'admin'].includes(r))) return res.status(403).json({ error: 'Refused: the finance dashboard is for finance and admin', errorAr: 'مرفوض: لوحة المالية متاحة لقسم المالية والمسؤول (admin) فقط' });
     const stored = getDb(req), db = { ...stored, orders: (stored.orders || []).filter(Boolean) };
     const { today, tzMin } = invoiceClock(req, req.query.tz), slaDays = Number(((db.settings || [])[0] || {}).defaultPaymentSlaDays) || 30;
+    const openings = openingsOf(db); // t271
     res.json({ generatedAt: new Date().toISOString(), today, currency: 'L.E.',
-        slices: ordersByPaymentState(scheduleInputs(db, tzMin), db.orders, { today, slaDays, now: Date.now() }),
-        supplierSlices: purchasesByPaymentState(allPurchasesWithMoney(db), today) });
+        slices: withOpenings(ordersByPaymentState(scheduleInputs(db, tzMin), db.orders, { today, slaDays, now: Date.now() }), openings.customers),
+        supplierSlices: withOpenings(purchasesByPaymentState(allPurchasesWithMoney(db), today), openings.suppliers) });
 });
 // Audit list of the opening balances.
 app.get('/api/v1/finance/opening-balances', (req, res) => {
@@ -13983,7 +13972,7 @@ const computeAccountMovements = (db) => {
         // account list without cancelled orders (computeFinanceAccounts without withCancelledPoWallets). A cancelled internal order: as before.
         if (!o || (o.status === OrderStatus.REJECTED && finIsInternalOrder(o)) || (finIsInternalOrder(o) && !renamedStock)) return;
         const fx = orderFx(o);
-        (o.payments || []).forEach(p => { if (p) add(`PO:${o.id}`, p.date || o.orderDate, paymentLE(p, fx), p.transfer ? 'WALLET_TRANSFER' : 'CUSTOMER_PAYMENT', p.memo || `Payment on PO ${o.internalOrderNumber || o.id}${p.receiptNumber ? ' (' + p.receiptNumber + ')' : ''}`, p.receiptNumber || ''); });
+        receivedRowsLE(o).forEach(({ p, le }) => { add(`PO:${o.id}`, p.date || o.orderDate, le, p.transfer ? 'WALLET_TRANSFER' : 'CUSTOMER_PAYMENT', p.memo || `Payment on PO ${o.internalOrderNumber || o.id}${p.receiptNumber ? ' (' + p.receiptNumber + ')' : ''}`, p.receiptNumber || ''); });
         // R35 round 2 (validator 1 G1): a voided payment stays on the PO from its date until the void (order.voidedPayments)
         (Array.isArray(o.voidedPayments) ? o.voidedPayments : []).forEach(v => {
             if (!v) return;
@@ -14513,7 +14502,7 @@ const computeStatement = (db, kind, id, from, to, tzMin) => {
                 });
                 if (Math.abs(committed - prevVal) > 0.004) add(rh[rh.length - 1].reopenedAt || curStart, r2w(committed - prevVal), `${label}: order value changed after the rollback`, o.id, { kind: 'ORDER' });
             } else add(curStart, committed, `${label}: ${valueText}`, o.id, { kind: 'ORDER' });
-            (o.payments || []).forEach(p => { if (p) add(p.date || o.orderDate || '', -paymentLE(p, fx), `${label}: ${p.transfer ? (Number(p.amount) < 0 ? 'wallet transfer out of the PO' : 'wallet transfer into the PO') : 'payment'}${p.receiptNumber ? ' ' + p.receiptNumber : ''}${p.memo ? ' - ' + p.memo : ''}`, p.receiptNumber || o.id, { kind: p.transfer ? 'WALLET' : 'PAYMENT' }); });
+            receivedRowsLE(o).forEach(({ p, le }) => { add(p.date || o.orderDate || '', -le, `${label}: ${p.transfer ? (Number(p.amount) < 0 ? 'wallet transfer out of the PO' : 'wallet transfer into the PO') : 'payment'}${p.receiptNumber ? ' ' + p.receiptNumber : ''}${p.memo ? ' - ' + p.memo : ''}`, p.receiptNumber || o.id, { kind: p.transfer ? 'WALLET' : 'PAYMENT' }); });
             voidsO.forEach(v => { // CALC6-G3: newer void records and the rebuilt older ones
                 if (!v) return;
                 add(v.date || o.orderDate || '', -(Number(v.amountLE) || 0), `${label}: payment ${v.receiptNumber || ''} (voided later)`, v.receiptNumber || o.id, { kind: 'PAYMENT' });

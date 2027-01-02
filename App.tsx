@@ -1,5 +1,5 @@
 
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { INITIAL_CONFIG, STATUS_CONFIG } from './constants';
 import { OrderManagement, ManagementTab, ORDER_TABS, ORDER_TAB_LABELS, loggedOrdersCount } from './components/OrderManagement';
 import { ProcurementModule, ProcurementTab, PROCUREMENT_TABS, PROCUREMENT_TAB_LABEL_KEYS } from './components/ProcurementModule';
@@ -35,6 +35,7 @@ import { AppConfig, OrderStatus, CustomerOrder, AIProvider, User, UserRole, User
 import { getItemEffectiveQty, getOrderCurrency, objList, plainText, numOf } from './utils';
 import { poReleasedQty } from './shared/allocHeld';
 import { marginBlanket } from './shared/contractLink'; // t193
+import { screenToOpen } from './shared/startScreen'; // t271
 
 // Backend handles threshold calculation (isOverdue flag)
 
@@ -53,6 +54,8 @@ interface MenuState {
 }
 const EMPTY_MENU: MenuState = { owner: '', opened: {}, current: {}, requests: {}, badges: {} };
 
+const sliceTab = (f: FinanceDashboardFilter) => f.poKeys ? 'supplier_reporting' : 'orders'; // the Finance tab that lists a slice of the Finance Dashboard
+
 const App: React.FC = () => {
   const [currentUser, setCurrentUser] = useState<User | null>(() => {
     const saved = localStorage.getItem('nexus_user');
@@ -69,6 +72,7 @@ const App: React.FC = () => {
   const [orders, setOrders] = useState<CustomerOrder[]>([]);
   const [contracts, setContracts] = useState<any[] | null>(null); // t193: null = not known (yet)
   const [userGroups, setUserGroups] = useState<UserGroup[]>([]);
+  const [groupsLoadedFor, setGroupsLoadedFor] = useState(''); // t271: the user whose groups (and so all roles) are known
   const [isDbReady, setIsDbReady] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
   const [selectedOrderForModal, setSelectedOrderForModal] = useState<CustomerOrder | null>(null);
@@ -196,6 +200,7 @@ const App: React.FC = () => {
         setOrders(allOrders);
         setContracts(allContracts);
         setUserGroups(allGroups);
+        setGroupsLoadedFor(currentUser.username);
 
         // AUTHORITATIVE SYNC: Backend config overwrites local state on startup
         if (backendConfig && (Object.keys(backendConfig.settings || {}).length > 0 || Object.keys(backendConfig.modules || {}).length > 0)) {
@@ -269,7 +274,7 @@ const App: React.FC = () => {
       { id: 'orders', icon: 'fa-clipboard-list', label: 'Order Management', roles: mapping['orders'] || ['order_management'] as UserRole[], module: 'orderManagement' as keyof AppConfig['modules'] },
       { id: 'technicalReview', icon: 'fa-microscope', label: 'Technical Review', roles: mapping['technicalReview'] || ['planning'] as UserRole[], module: 'technicalReview' as keyof AppConfig['modules'] },
       { id: 'finance', icon: 'fa-hand-holding-dollar', label: 'Finance Operations', roles: mapping['finance'] || ['finance'] as UserRole[], module: 'finance' as keyof AppConfig['modules'] },
-      { id: 'financeDashboard', icon: 'fa-chart-pie', label: 'Finance Dashboard', roles: ['finance'] as UserRole[], module: 'finance' as keyof AppConfig['modules'] }, // finance and admin, as the server; after Finance Operations, which stays the first page of a finance user
+      { id: 'financeDashboard', icon: 'fa-chart-pie', label: 'Finance Dashboard', roles: ['finance'] as UserRole[], module: 'finance' as keyof AppConfig['modules'] }, // finance and admin, as the server; a finance user starts here (shared/startScreen.js)
       { id: 'sourcing', icon: 'fa-dolly', label: 'Sourcing (تسليمات)', roles: mapping['sourcing'] || ['sourcing', 'admin', 'management'] as UserRole[] },
       { id: 'procurement', icon: 'fa-diagram-project', label: 'Procurement', roles: mapping['procurement'] || ['procurement'] as UserRole[], module: 'procurement' as keyof AppConfig['modules'] },
       { id: 'factory', icon: 'fa-industry', label: 'Factory Build', roles: mapping['factory'] || ['factory'] as UserRole[], module: 'factory' as keyof AppConfig['modules'] },
@@ -362,15 +367,18 @@ const App: React.FC = () => {
   };
 
   // View Access Enforcement: Redirect if activeView is not in navItems (missing permission)
+  // t271: and the first screen after a sign-in (shared/startScreen.js), once; not when the user already opened another one.
+  const start = useRef({ settled: false, view: 'dashboard' as View });
   useEffect(() => {
-    if (isDbReady && currentUser && navItems.length > 0) {
-      const isAllowed = navItems.some(item => item.id === activeView);
-      if (!isAllowed) {
-        // Redirect to first available view
-        setActiveView(navItems[0].id as View);
-      }
-    }
-  }, [activeView, navItems, isDbReady, currentUser]);
+    if (!currentUser) { start.current = { settled: false, view: 'dashboard' }; return; }
+    if (!isDbReady) return;
+    const s = start.current;
+    if (activeView !== s.view) s.settled = true;
+    const rolesKnown = !currentUser.groupIds?.length || groupsLoadedFor === currentUser.username;
+    const next = screenToOpen({ view: activeView, ids: navItems.map(item => item.id), roles: effectiveRoles, own: currentUser.roles || [], starting: !s.settled && rolesKnown }) as View | null;
+    if (rolesKnown) s.settled = true;
+    if (next) { s.view = next; setActiveView(next); }
+  }, [activeView, navItems, isDbReady, currentUser, effectiveRoles, groupsLoadedFor]);
 
 
   const dashboardMetrics = useMemo(() => {
@@ -822,7 +830,7 @@ const App: React.FC = () => {
         );
       case 'orders': return <OrderManagement config={config} refreshKey={refreshKey} currentUser={currentUser} {...tabProps<ManagementTab>('orders')} />;
       case 'technicalReview': return <TechnicalReviewModule config={config} contracts={contracts} refreshKey={refreshKey} currentUser={currentUser} {...tabProps<TechReviewTab>('technicalReview')} />;
-      case 'financeDashboard': return <FinanceDashboard refreshKey={refreshKey} onSliceClick={(f) => { setFinanceDashboardFilter(f); openTab('finance', f.poKeys ? 'supplier_reporting' : 'orders'); }} />;
+      case 'financeDashboard': return <FinanceDashboard refreshKey={refreshKey} onSliceClick={(f) => { setFinanceDashboardFilter(f); openTab('finance', sliceTab(f)); }} />;
       case 'finance': return <FinanceModule config={config} refreshKey={refreshKey} currentUser={currentUser} dashboardFilter={financeDashboardFilter} onClearDashboardFilter={() => setFinanceDashboardFilter(null)} {...tabProps<FinanceTab>('finance')} />;
       case 'sourcing': return <SourcingModule config={config} refreshKey={refreshKey} currentUser={currentUser} />;
       case 'procurement': return <ProcurementModule config={config} contracts={contracts} refreshKey={refreshKey} currentUser={currentUser} {...tabProps<ProcurementTab>('procurement')} />;
@@ -948,8 +956,8 @@ const App: React.FC = () => {
                 <div className="relative">
                   <button
                     onClick={() => {
-                      // From another screen an item with tabs opens its first tab, as before.
-                      if (sub && activeView !== view) openTab(view, sub.tabs[0]);
+                      // From another screen an item with tabs opens its first tab, as before; Finance with a slice of the dashboard applied opens the tab of that slice (t271).
+                      if (sub && activeView !== view) openTab(view, view === 'finance' && financeDashboardFilter ? sliceTab(financeDashboardFilter) : sub.tabs[0]);
                       else if (sub) changeMenu(m => ({ opened: { ...m.opened, [view]: true } }));
                       else setActiveView(view);
                     }}

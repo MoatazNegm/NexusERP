@@ -64,11 +64,12 @@ if (typeof window !== 'undefined' && !(window as any).__nexusSignInGuard) {
   };
 }
 
-export interface FinanceDashboardSlice { count: number; amount: number; late: number; orderIds?: string[]; poKeys?: string[] }
+export interface FinanceOpening { id: string; name: string; amount: number } // t271: the open opening balance of a customer or supplier account
+export interface FinanceDashboardSlice { count: number; amount: number; late: number; orderIds?: string[]; poKeys?: string[]; openings?: FinanceOpening[] }
 export interface FinanceDashboardData {
   generatedAt: string; currency: string;
-  slices: Record<'fully_paid' | 'overdue' | 'partially_paid' | 'not_due', FinanceDashboardSlice>;
-  supplierSlices: Record<'paid' | 'overdue' | 'not_due', FinanceDashboardSlice>;
+  slices: Record<'fully_paid' | 'overdue' | 'partially_paid' | 'not_due' | 'credit', FinanceDashboardSlice>;
+  supplierSlices: Record<'paid' | 'overdue' | 'not_due' | 'credit', FinanceDashboardSlice>;
 }
 class DataService {
   private appStartTime = Date.now();
