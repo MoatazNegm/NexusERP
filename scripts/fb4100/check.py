@@ -5,6 +5,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from lib import Server, api, act, login, nav, flat, CHROME, _cookies  # noqa: E402
 from playwright.sync_api import sync_playwright  # noqa: E402
+sys.path.insert(0, os.path.join(HERE, '..'))
+from side_menu import side_tab  # noqa: E402
 
 TREE, OUT, SECTIONS = sys.argv[1], sys.argv[2], sys.argv[3].upper()
 results = []
@@ -88,7 +90,7 @@ def section_a(b, run):
 # ---------------------------------------------------------------- B: purchase history tags
 def history_rows(page):
     nav(page, 'fa-diagram-project')
-    click_button(page, 'history')
+    side_tab(page, 'procurement', 'history')
     rows = page.locator('table tbody tr')
     out = {}
     for i in range(rows.count()):
@@ -190,7 +192,7 @@ def section_e(b, run):
     step('FB4141', 'settle refusal says the call-offs are settled and keep their own status', 'settles all its call-offs' in msg and 'keeps its own status' in msg and 'closes the whole blanket contract and all its call-offs' not in msg, msg[:200])
     page = login(b, run, 'fin1')
     nav(page, 'fa-hand-holding-dollar')
-    click_button(page, '^blanket contracts$')
+    side_tab(page, 'finance', 'contracts')
 
     def dialog():
         page.locator('button[title^="Settle ="]').first.click()
@@ -207,7 +209,7 @@ def section_e(b, run):
         nav(p2, 'fa-hand-holding-dollar')
         p2.locator('button[title="Switch to Arabic"]').first.click()
         p2.wait_for_timeout(1000)
-        p2.get_by_role('button', name=re.compile('العقود الإطارية|الإطاري')).first.click()
+        side_tab(p2, 'finance', 'contracts')
         p2.wait_for_timeout(1500)
         p2.locator('button[title^="تسوية ="]').first.click()
         p2.wait_for_timeout(1000)
@@ -223,7 +225,7 @@ def section_e(b, run):
 # ---------------------------------------------------------------- F: supplier ledger quantity column
 def ledger_rows(page):
     nav(page, 'fa-hand-holding-dollar')
-    click_button(page, 'suppliers ap')
+    side_tab(page, 'finance', 'supplier_reporting')
     click_button(page, 'supplier accounts & ledgers|كشوف حسابات الموردين')
     page.locator('[data-testid=sup-statement-sup2]').locator('xpath=..').locator('button').first.click()
     table = page.locator('table', has=page.locator('th', has_text=re.compile('qty', re.I))).filter(has_text='PF1').last
