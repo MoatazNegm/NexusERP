@@ -103,6 +103,12 @@ export const orderFxAP = orderFxRate;
 // t271: all payments of a PO in L.E., half a cent up; once money was moved off the PO, rounded as orderPaymentsLE, from which that money was worked out
 export const orderReceivedLE = (order) => order.surplusMovedToWallet || order.surplusMovedToWalletLE || order.paymentMovedToWallet || order.paymentMovedToWalletLE
     ? orderPaymentsLE(order) : roundCents((order.payments || []).reduce((s, p) => s + paymentLE(p, orderFxRate(order)), 0));
+// t271: the same money as rows, one per payment, each in L.E. as paymentLE gives it; the cent of a half cent that went up is on the last payment
+export const receivedRowsLE = (order) => {
+    const rows = (order.payments || []).filter(Boolean).map(p => ({ p, le: paymentLE(p, orderFxRate(order)) })), cent = r2w(orderReceivedLE(order) - orderPaymentsLE(order));
+    if (cent && rows.length) rows[rows.length - 1].le = r2w(rows[rows.length - 1].le) + cent;
+    return rows;
+};
 export const orderPaidInLE = (order) => {
     if (!order) return 0;
     const fx = orderFxRate(order);

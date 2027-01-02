@@ -64,3 +64,7 @@ test('a supplier PO keeps the rounding of the payables, so its value, its invoic
     const [po] = allPurchasesWithMoney(db); assert.equal(po.committed, computePayables(db).total);
     assert.equal(quote(po.state.basis, []).amount, po.committed);
 });
+test('the payments of a PO as rows add up to the money received, the cent of a half cent on the last one', async () => {
+    const { receivedRowsLE } = await import('../shared/arap.js'), rows = (...amounts) => receivedRowsLE({ ...order(100, { ...usd, conversionRate: 47.5 }), payments: amounts.map(amount => ({ amount })) }).map(r => Math.round(r.le * 1e6) / 1e6);
+    assert.deepEqual(rows(0.09), [4.28]); assert.deepEqual(rows(2, 4), [95, 190]); assert.deepEqual(rows(), []);
+});
