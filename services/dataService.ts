@@ -1114,7 +1114,7 @@ class DataService {
       const err = await response.json().catch(() => ({}));
       throw new Error(err.error || 'Failed to read Dropbox status');
     }
-    return response.json() as Promise<{ configured: boolean; connected: boolean; enabled: boolean; strict?: boolean; reachable?: boolean | null; autoUploadExternalSubmissions: boolean; folderPath: string; appKey: string; appSecretConfigured: boolean; refreshTokenConfigured: boolean; connectedAccount?: string; connectedAt?: string; callbackUrl?: string }>;
+    return response.json() as Promise<{ configured: boolean; connected: boolean; enabled: boolean; strict?: boolean; reachable?: boolean | null; autoUploadExternalSubmissions: boolean; folderPath: string; appKey: string; appSecretConfigured: boolean; refreshTokenConfigured: boolean; connectedAccount?: string; connectedAt?: string; lastSync?: { at: string; message: string; messageAr: string } | null; callbackUrl?: string }>;
   }
 
   async testDropbox(credentials?: { appKey?: string; appSecret?: string; refreshToken?: string }) {
@@ -1201,7 +1201,7 @@ class DataService {
       const err = await response.json().catch(() => ({}));
       throw new Error(err.error || 'Failed to sync documents to Dropbox');
     }
-    return response.json() as Promise<{ success: boolean; count: number; errors: number; message: string }>;
+    return response.json() as Promise<{ success: boolean; count: number; errors: number; message: string; messageAr?: string; kept?: { file: string }[] }>;
   }
 
   async uploadExternalSubmission(file: File, metadata: { orderId?: string; internalOrderNumber?: string; customerReferenceNumber?: string; customerName?: string }) {

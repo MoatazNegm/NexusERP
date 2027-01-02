@@ -185,7 +185,7 @@ export const DataMaintenance: React.FC<DataMaintenanceProps> = ({ config, onConf
     refreshToken: savedOrDefault(config.settings.dropboxConfig?.refreshToken, (config.settings.dropboxConfig as any)?.refreshTokenSet, DEFAULT_DROPBOX_CLIENT_CONFIG.refreshToken),
     folderPath: config.settings.dropboxConfig?.folderPath || DEFAULT_DROPBOX_CLIENT_CONFIG.folderPath
   });
-  const [dropboxStatus, setDropboxStatus] = useState<{ configured: boolean; connected: boolean; enabled: boolean; strict?: boolean; reachable?: boolean | null; autoUploadExternalSubmissions: boolean; folderPath: string; appKey: string; appSecretConfigured: boolean; refreshTokenConfigured: boolean; connectedAccount?: string; connectedAt?: string; callbackUrl?: string } | null>(null);
+  const [dropboxStatus, setDropboxStatus] = useState<{ configured: boolean; connected: boolean; enabled: boolean; strict?: boolean; reachable?: boolean | null; autoUploadExternalSubmissions: boolean; folderPath: string; appKey: string; appSecretConfigured: boolean; refreshTokenConfigured: boolean; connectedAccount?: string; connectedAt?: string; lastSync?: { at: string; message: string; messageAr: string } | null; callbackUrl?: string } | null>(null);
   const [isDropboxBusy, setIsDropboxBusy] = useState(false);
   const [showDropboxSecret, setShowDropboxSecret] = useState(false);
   const [showDropboxRefreshToken, setShowDropboxRefreshToken] = useState(false);
@@ -946,7 +946,7 @@ export const DataMaintenance: React.FC<DataMaintenanceProps> = ({ config, onConf
     setMessage({ type: 'info', text: 'Syncing all existing documents to Dropbox in the background...' });
     try {
       const res = await dataService.syncDropboxDocuments();
-      setMessage({ type: 'success', text: res.message || `Successfully synced ${res.count} documents to Dropbox!` });
+      setMessage({ type: res.errors || res.kept?.length ? 'error' : 'success', text: (language === 'ar' && res.messageAr) || res.message || `Successfully synced ${res.count} documents to Dropbox!` }); // t274
       await refreshDropboxStatus();
     } catch (err: any) {
       setMessage({ type: 'error', text: err?.message || 'Failed to sync documents to Dropbox.' });
@@ -2468,6 +2468,11 @@ export const DataMaintenance: React.FC<DataMaintenanceProps> = ({ config, onConf
                     </div>
                   </div>
 
+                  {dropboxStatus?.lastSync?.message && ( /* t274: what the last sync (also the one after a restore) did not replace; each server knows only its own, until it starts again */
+                    <p className="p-3 rounded-xl border border-amber-200 bg-amber-50 text-amber-800 text-xs font-bold break-words" dir="auto">
+                      {language === 'ar' ? 'آخر مزامنة على هذا الخادم' : 'Last sync on this server'} ({new Date(dropboxStatus.lastSync.at).toLocaleString()}): {(language === 'ar' && dropboxStatus.lastSync.messageAr) || dropboxStatus.lastSync.message}
+                    </p>
+                  )}
                   <div className="flex flex-wrap items-center gap-3 pt-2">
                     <button
                       onClick={saveDropboxConfig}

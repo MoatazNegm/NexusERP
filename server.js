@@ -8,6 +8,7 @@ import { fileURLToPath } from 'url';
 import fs from 'fs';
 import https from 'https';
 import { Dropbox } from 'dropbox';
+import { putFile, sendAll, notes } from './shared/shelf.js'; // t274: no stored file is lost when a local one is sent
 
 import os from 'os';
 import AdmZip from 'adm-zip';
@@ -3210,20 +3211,53 @@ const testDropboxConnection = async (appKey, appSecret, refreshToken) => {
     return check.result;
 };
 
-const uploadFileToDropbox = async ({ settings, buffer, relativePath, mimeType }) => {
-    const cfg = getDropboxConfig(settings);
-    const folder = cfg.folderPath;
-    const normRel = relativePath.replace(/\\/g, '/').replace(/^\/?uploads\//, '');
-    const targetPath = `${folder}/${normRel}`;
-
-    const dbx = getDropboxClient(settings);
-    const response = await dbx.filesUpload({
-        path: targetPath,
-        contents: buffer,
-        mode: { '.tag': 'overwrite' }
-    });
-    return response.result;
+// t274: the only way in to the Dropbox files for shared/shelf.js. Nothing is replaced blindly: 'add' writes a new file (Dropbox stores the same content
+// once, without a conflict), 'update' replaces a file only when it is still the one that was looked at (its rev). Before that the store itself copies what
+// stands there to <folder>/replaced/<name>.<rev><ext>: its own older versions end after some time. Nothing in the app removes files there.
+const dropboxName = (name) => name.replace(/\\/g, '/').replace(/^\/?uploads\//, '');
+const dropboxPath = (settings, name) => `${getDropboxConfig(settings).folderPath}/${dropboxName(name)}`;
+const dropboxTaken = (err, at) => err?.status === 409 && String(err.error?.error_summary || '').startsWith(`${at}/conflict/file/`);
+const dropboxRemote = (settings) => {
+    const dbx = getDropboxClient(settings), at = (name) => dropboxPath(settings, name);
+    return {
+        add: (name, contents) => dbx.filesUpload({ path: at(name), contents, mode: { '.tag': 'add' } }).then(() => true, (err) => {
+            if (dropboxTaken(err, 'path')) return false;
+            throw err;
+        }),
+        look: async (name) => { // the stored name with its folders; those of the configured folder do not count
+            const { path_display: shown, size, rev } = (await dbx.filesGetMetadata({ path: at(name) })).result;
+            return { name: shown?.split('/').slice(-name.split('/').length).join('/'), size, rev };
+        },
+        setAside: async (name, rev) => {
+            const ext = path.posix.extname(name), to = `replaced/${name.slice(0, name.length - ext.length)}.${rev}${ext}`;
+            const made = await dbx.filesCopyV2({ from_path: at(name), to_path: at(to) }).then(({ result }) => result?.metadata?.name, (err) => {
+                if (dropboxTaken(err, 'to')) return to; // the same copy, from a try that did not end
+                throw err;
+            });
+            if (made === to) { // something stands there already: it must be this very content, else it is no copy
+                const [a, b] = await Promise.all([name, to].map(async (n) => (await dbx.filesGetMetadata({ path: at(n) })).result));
+                if (a.size !== b.size || a.content_hash !== b.content_hash) throw new Error(`another file stands under ${to}`);
+            }
+            if (made) console.warn(`[Dropbox] ${name} is copied to ${to} before it is replaced`); // named also when the replacing fails or its answer is lost
+            return made && to;
+        },
+        replace: (name, contents, rev) => dbx.filesUpload({ path: at(name), contents, mode: { '.tag': 'update', update: rev } }),
+        fetch: async (name) => {
+            const stream = await downloadFileStreamFromDropbox({ settings, relativePath: name }), parts = [];
+            if (stream) for await (const part of stream) parts.push(part);
+            return stream && Buffer.concat(parts);
+        }
+    };
 };
+const uploadFileToDropbox = async ({ settings, buffer, relativePath }) => {
+    const kept = await putFile(dropboxRemote(settings), dropboxName(relativePath), buffer);
+    if (kept?.aside) console.warn(`[Dropbox] ${kept.file} replaced another stored file (${kept.stored} bytes), which is ${kept.aside} now`);
+    else if (kept) throw new Error(`Another file with this name is stored (${kept.stored} bytes); it is not replaced by this one (${kept.local} bytes)`);
+};
+// A document a user sends under its own name: another document of that name stays, the new one is stored as "name (1)". Returns the stored file.
+const addDocumentToDropbox = async ({ settings, buffer, name }) => (await getDropboxClient(settings).filesUpload({
+    path: dropboxPath(settings, name), contents: buffer, mode: { '.tag': 'add' }, autorename: true
+})).result;
 
 const downloadFileStreamFromDropbox = async ({ settings, relativePath }) => {
     const cfg = getDropboxConfig(settings);
@@ -3240,7 +3274,7 @@ const downloadFileStreamFromDropbox = async ({ settings, relativePath }) => {
             method: 'POST',
             headers: {
                 'Authorization': `Bearer ${accessToken}`,
-                'Dropbox-API-Arg': JSON.stringify({ path: targetPath })
+                'Dropbox-API-Arg': JSON.stringify({ path: targetPath }).replace(/[\u007f-\uffff]/g, (c) => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0')) // t274: a header takes ASCII only
             }
         }, (res) => {
             if (res.statusCode !== 200) {
@@ -3441,15 +3475,17 @@ const dropboxHealth = (db) => {
     };
 };
 
-const syncLocalDirectoryToDropbox = async (baseDir, req) => {
+const dropboxSyncs = new Map(); // t274: folder prefix ('' = live) -> what the last run of syncLocalDirectoryToDropbox did, for the admin
+const dropboxSyncPrefix = (req) => isSandbox(req) && req?.sandboxOwner ? `sandbox/${sanitizeUsername(req.sandboxOwner)}/` : '';
+// The files a restore brings from the archive folder `dir` (read before they are moved away), as names below the uploads folder. A link brings nothing.
+const restoredNames = (dir, links) => new Set((fs.existsSync(dir) ? fs.readdirSync(dir, { recursive: true }) : []).filter(n => !links.has(path.join(dir, n))).map(n => n.replace(/\\/g, '/')));
+const syncLocalDirectoryToDropbox = async (baseDir, req, { restored = new Set() } = {}) => {
     try {
         const db = getDb(req);
         const settings = resolveSettings(db);
         if (!isDropboxConfigured(settings)) return { count: 0, errors: 0 };
 
-        const prefix = (isSandbox(req) && baseDir !== UPLOADS_BASE && req?.sandboxOwner) 
-            ? `sandbox/${sanitizeUsername(req.sandboxOwner)}/` 
-            : '';
+        const prefix = baseDir !== UPLOADS_BASE ? dropboxSyncPrefix(req) : '';
 
         const filesToSync = [];
         const walk = (dir) => {
@@ -3460,32 +3496,23 @@ const syncLocalDirectoryToDropbox = async (baseDir, req) => {
                 if (entry.isDirectory()) {
                     walk(fullPath);
                 } else if (entry.isFile()) {
-                    const relInsideUploads = prefix + path.relative(baseDir, fullPath).replace(/\\/g, '/');
-                    filesToSync.push({ fullPath, relativePath: relInsideUploads });
+                    const below = path.relative(baseDir, fullPath).replace(/\\/g, '/');
+                    filesToSync.push({ fullPath, relativePath: prefix + below, restored: restored.has(below) });
                 }
             }
         };
         walk(baseDir);
 
-        let count = 0;
-        let errors = 0;
-        for (const file of filesToSync) {
-            try {
-                const buf = fs.readFileSync(file.fullPath);
-                await uploadFileToDropbox({
-                    settings,
-                    buffer: buf,
-                    relativePath: file.relativePath
-                });
-                dropboxKnown.add(dropboxRelKey(file.relativePath));
-                count++;
-            } catch (err) {
-                console.warn(`[Dropbox Sync] Failed to sync ${file.relativePath}:`, err.message);
-                errors++;
-            }
-        }
-        console.log(`[Dropbox Sync] Completed syncing ${count} files to Dropbox (${errors} errors).`);
-        return { count, errors };
+        // t274: a longer stored file is never replaced by a shorter local one, what is replaced is set aside first; such files are named, a cut-off local copy is fetched again
+        const sent = await sendAll(dropboxRemote(settings), filesToSync, {
+            stored: (name) => dropboxKnown.add(dropboxRelKey(name)),
+            log: (line) => console.warn('[Dropbox Sync]', line)
+        });
+        const { en, ar } = notes(sent);
+        Object.assign(sent, { message: en, messageAr: ar });
+        dropboxSyncs.set(prefix, { at: new Date().toISOString(), ...sent });
+        console.log(`[Dropbox Sync] Completed syncing ${sent.count} files to Dropbox (${sent.errors} errors).`);
+        return sent;
     } catch (e) {
         console.error('[Dropbox Sync] Directory sync error:', e);
         return { count: 0, errors: 1 };
@@ -19864,12 +19891,13 @@ app.post('/api/v1/full-restore', requireAdminFor(RESTORE_ADMIN_ERROR), restoreDi
         const specificSandbox = path.join(extractedUploads, 'sandbox', sanitizeUsername(req.sandboxOwner));
         const targetUploads = getSandboxUploadsPath(req.sandboxOwner);
         const hasFiles = fs.existsSync(specificSandbox), dbPath = getDbPath(req);
+        const restored = restoredNames(specificSandbox, links);
         const files = bringIn({ source: specificSandbox, target: targetUploads, links, room: [[dbPath, JSON.stringify(db, null, 2)]], write: () => writeDb(db, dbPath, { force: true }) });
         noFile = files.noFile;
         const stored = sandboxCloud() ? await withinWait(awaitPush(dbPath)) : null;
         if (stored?.ok === false && stored.reason === 'conflict') files.undo(); else files.finish(); // a conflict: the other data is loaded, the answer says so
         if (hasFiles && stored?.reason !== 'conflict') {
-          syncLocalDirectoryToDropbox(targetUploads, req).catch((err) => console.error('[Dropbox Sync Sandbox Restore Error]', err.message));
+          syncLocalDirectoryToDropbox(targetUploads, req, { restored }).catch((err) => console.error('[Dropbox Sync Sandbox Restore Error]', err.message));
         }
         if (fs.existsSync(extractedUploads)) saveSandboxLoginSnapshot(req.sandboxOwner);
       }
@@ -19914,6 +19942,7 @@ app.post('/api/v1/full-restore', requireAdminFor(RESTORE_ADMIN_ERROR), restoreDi
         applySchemaMigrations(db, DB_PATH);
         if (!db.contracts) db.contracts = [];
       }
+      const restored = restoredNames(extractedUploads, links);
       const files = bringIn({
         source: extractedUploads, target: UPLOADS_BASE, links,
         room: (function* () { yield [DB_PATH, JSON.stringify(db, null, 2)]; for (const f of sandboxFiles) yield [path.join(__dirname, f), fs.readFileSync(path.join(tempDir, f), 'utf8')]; })(),
@@ -19950,12 +19979,12 @@ app.post('/api/v1/full-restore', requireAdminFor(RESTORE_ADMIN_ERROR), restoreDi
       if (fs.existsSync(extractedUploads)) {
         if (STRICT_REMOTE.on) {
           // Strict: the restored files count only once they are in Dropbox; wait and report.
-          restoredUploadsDropbox = await syncLocalDirectoryToDropbox(UPLOADS_BASE, req).catch((err) => ({ count: 0, errors: -1, error: dropboxErrText(err) }));
+          restoredUploadsDropbox = await syncLocalDirectoryToDropbox(UPLOADS_BASE, req, { restored }).catch((err) => ({ count: 0, errors: -1, error: dropboxErrText(err) }));
           await checkDropboxRemote('full-restore').catch(() => {});
           restoredUploadsDropbox = { ...restoredUploadsDropbox, localOnlyFiles: dropboxState.localOnlyFiles };
         } else {
         // Auto-sync restored files from permanent UPLOADS_BASE to Dropbox in background if configured
-        syncLocalDirectoryToDropbox(UPLOADS_BASE, req).catch((err) => console.error('[Dropbox Sync Restore Error]', err.message));
+        syncLocalDirectoryToDropbox(UPLOADS_BASE, req, { restored }).catch((err) => console.error('[Dropbox Sync Restore Error]', err.message));
         }
       }
       livePush = await awaitPush(DB_PATH);
@@ -21091,6 +21120,7 @@ app.get('/api/v1/integrations/dropbox/status', (req, res) => {
             refreshTokenConfigured: !!cfg.refreshToken,
             connectedAccount: cfg.connectedAccount || '',
             connectedAt: cfg.connectedAt || '',
+            ...(isAdminUser(req) ? { lastSync: dropboxSyncs.get(dropboxSyncPrefix(req)) || null } : {}), // t274
             callbackUrl
         });
     } catch (err) {
@@ -21339,12 +21369,7 @@ app.post('/api/v1/integrations/dropbox/upload', uploadGoogleDriveFile.single('fi
         const poPrefix = req.body.customerReferenceNumber ? `${req.body.customerReferenceNumber}_` : '';
         const finalName = `${orderPrefix}${poPrefix}${req.file.originalname}`;
 
-        const uploaded = await uploadFileToDropbox({
-            settings,
-            buffer: req.file.buffer,
-            relativePath: finalName,
-            mimeType: req.file.mimetype
-        });
+        const uploaded = await addDocumentToDropbox({ settings, buffer: req.file.buffer, name: finalName });
 
         return res.json({
             success: true,
@@ -21372,11 +21397,12 @@ app.post('/api/v1/integrations/dropbox/sync-all', requireAdminFor(STORAGE_ADMIN_
         }
 
         const result = await syncLocalDirectoryToDropbox(uploadsDir, req);
+        const only = MANY_SERVERS ? ['Only the files on the server that answered were looked at.', 'تم فحص الملفات الموجودة على الخادم الذي أجاب فقط.'] : [];
         return res.json({
             success: true,
-            count: result.count,
-            errors: result.errors,
-            message: `Successfully synced ${result.count} documents to Dropbox!`
+            ...result,
+            message: [`Successfully synced ${result.count} documents to Dropbox!`, result.message, only[0]].filter(Boolean).join(' '),
+            messageAr: [`تمت مزامنة ${result.count} من المستندات مع Dropbox.`, result.messageAr, only[1]].filter(Boolean).join(' ')
         });
     } catch (err) {
         console.error('[Dropbox] Sync all failed:', err);
@@ -21462,12 +21488,7 @@ app.post('/api/v1/integrations/storage/upload', uploadGoogleDriveFile.single('fi
         } else if (dropboxEnabled) {
             try {
                 const cfg = dropboxCfg;
-                const uploaded = await uploadFileToDropbox({
-                    settings,
-                    buffer: req.file.buffer,
-                    relativePath: finalName,
-                    mimeType: req.file.mimetype
-                });
+                const uploaded = await addDocumentToDropbox({ settings, buffer: req.file.buffer, name: finalName });
                 uploads.dropbox = {
                     id: uploaded.id,
                     name: uploaded.name,
