@@ -8012,16 +8012,8 @@ const orderPaidOut = (order, supplierPayments = []) => {
     });
     return r2w(y);
 };
-const orderCommitmentGross = (order) => {
-    if (order.blanketOrder && order.contractClosed && order.closedDeliveredGross !== undefined) return r2w(order.closedDeliveredGross);
-    let gross = 0, cost = 0;
-    (order.items || []).forEach(it => {
-        gross += (getItemEffectiveQty(it) || 0) * (it.pricePerUnit || 0) * (1 + ((it.taxPercent || 0) / 100));
-        (it.components || []).forEach(c => { if (!c) return; cost += (c.quantity || 0) * (c.unitCost || 0); }); // ERP-NULL-PART (O1-money): a null part counts 0
-    });
-    // User ruling 2026-10-21 (22:08): the 1% withholding is not part of revenue, AR or AP; it is a separate Tax-tab line (base = NET).
-    return r2w(gross > 0 ? gross : cost);
-};
+// One calculation for the server and the screens, shared/arap.js (t271). User ruling 2026-10-21 (22:08): the 1% withholding is not part of revenue, AR or AP; it is a separate Tax-tab line (base = NET).
+const orderCommitmentGross = (order) => orderCommitmentGrossAP(order);
 // R36 batch B2 (ERP-R36-WHTSURPLUS, decision 3.5 of QUEUE-PLAN-R38, accepted 2026-11-29; R30: withholding lowers the amount owed
 // at once): the money a PO keeps is the amount DUE = commitment gross minus the 1% withholding the customer keeps (the same
 // commitment AR uses). A payment above that amount due moves to the customer general wallet (1,000 net + 14% VAT, 1% withholding:

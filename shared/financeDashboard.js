@@ -18,6 +18,8 @@ const lateWithoutInvoice = (order, { now, slaDays }) => {
     return Boolean(log) && (now - Date.parse(log.timestamp)) / DAY > (order.paymentSlaDays || slaDays);
 };
 
+const allReturned = ({ items }) => Array.isArray(items) && items.length > 0 && items.every(it => it && it.alteredQty === 0);
+
 const collect = (keys, list) => {
     const slices = Object.fromEntries(keys.map(k => [k, { count: 0, amount: 0, late: 0, [list]: [] }]));
     const put = (key, id, amount, late) => { const s = slices[key]; s.count += 1; s.amount += cents(amount); s.late += cents(late); s[list].push(id); };
@@ -32,6 +34,7 @@ export const ordersByPaymentState = (inputs, orders, ctx) => {
     inputs.forEach(input => {
         const order = byId.get(input.orderId);
         if (order.blanketOrder && !(input.committed > 0)) return; // a contract owes nothing itself, its call-offs do
+        if (allReturned(order)) return; // it owes nothing, as a PO without a value
         const { outstanding, overdue, received } = orderSchedule(input, ctx.today).totals;
         const late = input.invoices.length ? overdue : lateWithoutInvoice(order, ctx) ? outstanding : 0;
         if (input.committed > 0 && !(outstanding > 0)) put('fully_paid', order.id, input.committed, 0);

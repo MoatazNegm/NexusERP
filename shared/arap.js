@@ -77,6 +77,7 @@ export const orderCommitmentGrossAP = (order) => {
     let gross = 0, cost = 0;
     (order.items || []).forEach(it => {
         gross += (effQtyAP(it) || 0) * (it.pricePerUnit || 0) * (1 + ((it.taxPercent || 0) / 100));
+        if (it.alteredQty === 0) return; // t271: a line whose units were all returned owes nothing, its parts neither
         // ERP-NULL-PART (O1-money): a null part (odd stored data) counts 0, as a plain-value part already does
         partsOfAP(it).forEach(c => { if (!c) return; cost += (c.quantity || 0) * (c.unitCost || 0); });
     });
