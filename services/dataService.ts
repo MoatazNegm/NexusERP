@@ -1836,14 +1836,20 @@ class DataService {
   }
 
   async exportFullSystemBackup(passcode: string): Promise<Blob> {
-    const response = await fetch(`${BACKEND_URL}/api/v1/full-backup?password=${encodeURIComponent(passcode)}`, {
+    // t266: the server breaks the download off when a file cannot be taken whole; why is asked with the same `run`. Asked after every
+    // download: a proxy may hand on a broken one as a complete one.
+    const run = Array.from(crypto.getRandomValues(new Uint8Array(12)), b => b.toString(16).padStart(2, '0')).join('');
+    const failed = (err: any) => Object.assign(new Error(err.error || "Full backup failed"), err.errorAr ? { errorAr: err.errorAr } : {});
+    const response = await fetch(`${BACKEND_URL}/api/v1/full-backup?password=${encodeURIComponent(passcode)}&run=${run}`, {
       headers: this.getAuthHeaders()
     });
-    if (!response.ok) {
-      const err = await response.json().catch(() => ({}));
-      throw new Error(err.error || "Full backup failed");
-    }
-    return await response.blob();
+    if (!response.ok) throw failed(await response.json().catch(() => ({})));
+    const blob = await response.blob().catch(() => null);
+    const stopped: any = await fetch(`${BACKEND_URL}/api/v1/full-backup/stopped?run=${run}`, { headers: this.getAuthHeaders() })
+      .then(r => r.ok ? r.json() : {}).catch(() => ({}));
+    if (stopped.error) throw failed(stopped);
+    if (!blob) throw failed({ error: 'The archive broke off before it was complete. No archive was made. Please start it again.', errorAr: 'انقطع تنزيل الأرشيف قبل اكتماله. لم يتم إنشاء أي أرشيف. يرجى البدء من جديد.' });
+    return blob;
   }
 
 

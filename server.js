@@ -14,6 +14,7 @@ import AdmZip from 'adm-zip';
 import { createRequire } from 'module';
 const require = createRequire(import.meta.url);
 const archiver = require('archiver');
+import { readyEntries, sendArchive, stoppedArchive } from './shared/packArchive.js'; // t266: an archive holds every file or is broken off
 import { decryptArchive, unpackArchive } from './shared/unpackArchive.js'; // t263: a restore takes the whole archive or nothing
 import { bringIn, linksOf, refusal } from './shared/restoreFiles.js'; // t264: the files first, the data last, and everything looked at before
 import { API_USER_GUIDE_MARKDOWN, API_USER_GUIDE_JSON, getUserGuideMarkdown, getUserGuideJson } from './api_user_guide.js';
@@ -19537,75 +19538,49 @@ app.get('/api/v1/backup', (req, res) => {
     }
 });
 
-app.get('/api/v1/full-backup', (req, res) => {
+app.get('/api/v1/full-backup', async (req, res) => {
     if (!isAdminUser(req)) return res.status(403).json({ error: BACKUP_ADMIN_ERROR });
     try {
         const password = req.query.password;
-        if (!password) {
+        if (!password || typeof password !== 'string') {
             return res.status(400).json({ error: "Password is required for secure system export." });
         }
 
-        const date = new Date().toISOString().slice(0, 10);
-        res.set('Content-Type', 'application/octet-stream');
-        res.set('Content-Disposition', `attachment; filename=nexus-full-archive-${date}.nxarchive`);
-
-        const salt = crypto.randomBytes(16);
-        const key = crypto.pbkdf2Sync(password, salt, 100000, 32, 'sha256');
-        const iv = crypto.randomBytes(12);
-        const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
-
-        // Format v2 (Streaming): [16 bytes salt] [12 bytes IV] [Encrypted Payload] [16 bytes AuthTag]
-        // We write salt and iv immediately
-        res.write(salt);
-        res.write(iv);
-
-        const archive = new archiver.ZipArchive({ zlib: { level: 9 } });
-        archive.on('error', err => { 
-            console.error("Archive error:", err);
-            if (!res.headersSent) res.status(500).end();
-        });
-
-        // We handle cipher data manually to append authTag at the exact end
-        cipher.on('data', chunk => res.write(chunk));
-        cipher.on('end', () => {
-            const authTag = cipher.getAuthTag();
-            res.end(authTag);
-        });
-
-        archive.pipe(cipher);
-
+        const entries = []; // t266: what goes into the archive, see shared/packArchive.js
         if (isSandbox(req)) {
             const sandboxDb = getDb(req);
-            archive.append(JSON.stringify(stripRelayPasswordsDb(sandboxDb), null, 2), { name: "db.json" }); // R37
-            if (fs.existsSync(UPLOADS_BASE)) {
-                archive.directory(UPLOADS_BASE, 'uploads');
-            }
+            entries.push({ name: "db.json", text: JSON.stringify(stripRelayPasswordsDb(sandboxDb), null, 2) }); // R37
+            entries.push({ name: 'uploads', folder: UPLOADS_BASE }); // made when the server starts: not there = refused, never an archive without the files
         } else {
             const liveDb = readDb(DB_PATH);
-            archive.append(JSON.stringify(stripRelayPasswordsDb(liveDb), null, 2), { name: "db.json" }); // R37
+            entries.push({ name: "db.json", text: JSON.stringify(stripRelayPasswordsDb(liveDb), null, 2) }); // R37
 
             try {
                 const files = fs.readdirSync(__dirname).filter(f => f.startsWith('db.sandbox.') && f.endsWith('.json') && !f.endsWith('.local.bak') && !f.endsWith('.tmp'));
                 for (const file of files) {
                     // R37: sandbox files go in without the relay password (an unreadable file is left out and logged)
-                    try { archive.append(JSON.stringify(stripRelayPasswordsDb(JSON.parse(fs.readFileSync(path.join(__dirname, file), 'utf8'))), null, 2), { name: file }); }
+                    try { entries.push({ name: file, text: JSON.stringify(stripRelayPasswordsDb(JSON.parse(fs.readFileSync(path.join(__dirname, file), 'utf8'))), null, 2) }); }
                     catch (e) { console.error(`[Full Backup] Sandbox file ${file} left out (not readable as JSON): ${e.message}`); }
                 }
             } catch (e) {
                 console.error("[Full Backup] Error bundling sandboxes:", e);
             }
 
-            if (fs.existsSync(UPLOADS_BASE)) {
-                archive.directory(UPLOADS_BASE, 'uploads');
-            }
+            entries.push({ name: 'uploads', folder: UPLOADS_BASE }); // made when the server starts: not there = refused, never an archive without the files
         }
 
-        archive.finalize();
+        const ready = await readyEntries(entries); // throws, with the name, when a file cannot be taken: nothing has been sent yet
+        const date = new Date().toISOString().slice(0, 10);
+        res.set('Content-Type', 'application/octet-stream');
+        res.set('Content-Disposition', `attachment; filename=nexus-full-archive-${date}.nxarchive`);
+        await sendArchive(res, ready, { password, zip: new archiver.ZipArchive({ zlib: { level: 9 } }), run: req.query.run });
     } catch (err) {
         console.error("Full secure backup failed:", err);
-        if (!res.headersSent) res.status(500).json({ error: "Full secure backup failed" });
+        if (!res.headersSent) res.status(500).json(err.errorAr ? { error: err.message, errorAr: err.errorAr, file: err.file } : { error: "Full secure backup failed" });
     }
 });
+// t266: a download that was broken off cannot say why; the screen asks here, with the `run` it sent. {} = nothing known.
+app.get('/api/v1/full-backup/stopped', requireAdminFor(BACKUP_ADMIN_ERROR), (req, res) => res.json(stoppedArchive(req.query.run) || {}));
 
 // t206: the last step of a restore before anything is written. The settings kept from the running record above are in plain text here
 // (resolveSettings), so every record is encrypted once more. A new secret without a usable key throws: nothing was saved.

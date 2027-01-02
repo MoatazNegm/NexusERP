@@ -1166,8 +1166,8 @@ export const DataMaintenance: React.FC<DataMaintenanceProps> = ({ config, onConf
 
       setMessage({ type: 'success', text: 'Secure full system archive generated successfully.' });
       setPasscode('');
-    } catch (e) {
-      setMessage({ type: 'error', text: 'Secure full backup failed.' });
+    } catch (e: any) {
+      setMessage({ type: 'error', text: (language === 'ar' && e.errorAr) || e.message || 'Secure full backup failed.' });
     } finally { setIsProcessing(false); }
   };
 
